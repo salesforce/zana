@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { closeSync, fsyncSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -101,6 +102,21 @@ describe.each([
     writeFileSync(target, 'old');
     expect(() => write(target, Buffer.from('new'), { fs: lockedFs(1000), sleep: () => undefined })).toThrow('EPERM');
     expect(readFileSync(target, 'utf8')).toBe('old');
+    expect(readdirSync(dir)).toEqual(['projects.json']);
+  });
+
+  it('does not overwrite an external edit made while backing off', () => {
+    const dir = root();
+    const target = join(dir, 'projects.json');
+    writeFileSync(target, 'old');
+    const expectedHash = createHash('sha256').update('old').digest('hex');
+    expect(() => write(target, Buffer.from('new'), {
+      fs: lockedFs(2),
+      expectedHash,
+      // Another process changes the target during the first backoff.
+      sleep: () => writeFileSync(target, 'external')
+    })).toThrow(/changed outside|rejected|conflict|CAS/i);
+    expect(readFileSync(target, 'utf8')).toBe('external');
     expect(readdirSync(dir)).toEqual(['projects.json']);
   });
 });
