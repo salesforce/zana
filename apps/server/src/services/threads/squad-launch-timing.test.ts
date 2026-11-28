@@ -39,4 +39,27 @@ describe('timeSquadLaunchPhase', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^\[squad-launch\] member-activate-start took \d+ms$/);
   });
+
+  it('keeps the phase result when the log callback throws', async () => {
+    const result = await timeSquadLaunchPhase('member-create-admit', async () => 'done', {
+      now: clock(0, 5), log: () => { throw new Error('sink closed'); }
+    });
+    expect(result).toBe('done');
+  });
+
+  it('keeps the phase error when the log callback throws', async () => {
+    const failure = new Error('original');
+    await expect(timeSquadLaunchPhase('member-create-admit', async () => { throw failure; }, {
+      now: clock(0, 5), log: () => { throw new Error('sink closed'); }
+    })).rejects.toBe(failure);
+  });
+
+  it('keeps the phase result when the clock throws', async () => {
+    const lines: string[] = [];
+    const result = await timeSquadLaunchPhase('member-create-admit', async () => 7, {
+      now: () => { throw new Error('clock broke'); }, log: (line) => lines.push(line)
+    });
+    expect(result).toBe(7);
+    expect(lines).toEqual([]);
+  });
 });
