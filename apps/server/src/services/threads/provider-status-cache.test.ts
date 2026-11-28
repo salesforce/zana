@@ -73,19 +73,24 @@ describe('provider status cache', () => {
     await old;
     expect(fast).toHaveBeenCalledTimes(1);
     expect(slow).toHaveBeenCalledTimes(1);
+    // The late old-connection result must not have overwritten the new connection's entry.
+    const unused = vi.fn(async () => status('x'));
+    await expect(cache.get(key('h1', 'c2'), unused, always)).resolves.toEqual(status('b'));
+    expect(unused).not.toHaveBeenCalled();
   });
 
-  it('invalidates one host or all hosts', async () => {
+  it('does not store a late result that a newer settings key superseded', async () => {
     const cache = createProviderStatusCache();
-    const fetch = vi.fn(async () => status('a'));
-    await cache.get(key('h1'), fetch, always);
-    await cache.get(key('h2'), fetch, always);
-    cache.invalidate('h1');
-    await cache.get(key('h1'), fetch, always);
-    await cache.get(key('h2'), fetch, always);
-    expect(fetch).toHaveBeenCalledTimes(3);
-    cache.invalidate();
-    await cache.get(key('h2'), fetch, always);
-    expect(fetch).toHaveBeenCalledTimes(4);
+    let release!: (value: ProviderStatusResult) => void;
+    const slow = () => new Promise<ProviderStatusResult>(resolve => { release = resolve; });
+    const old = cache.get(key('h1', 'c1', 's1'), slow, always);
+    const fresh = vi.fn(() => new Promise<ProviderStatusResult>(() => { /* never settles */ }));
+    void cache.get(key('h1', 'c1', 's2'), fresh, always);
+    release(status('old'));
+    await old;
+    const next = vi.fn(async () => status('next'));
+    // Had the superseded s1 result been stored, this call would be served from it without fetching.
+    await expect(cache.get(key('h1', 'c1', 's1'), next, always)).resolves.toEqual(status('next'));
+    expect(next).toHaveBeenCalledTimes(1);
   });
 });

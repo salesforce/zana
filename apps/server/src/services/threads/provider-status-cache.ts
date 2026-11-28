@@ -31,7 +31,6 @@ export interface ProviderStatusCache {
     fetch: () => Promise<ProviderStatusResult>,
     isUsable: (status: ProviderStatusResult) => boolean
   ): Promise<ProviderStatusResult>;
-  invalidate(hostId?: string): void;
 }
 
 interface StoredEntry { connectionKey: string; settingsKey: string; value: ProviderStatusResult; expiresAt: number }
@@ -55,19 +54,18 @@ export function createProviderStatusCache(options: ProviderStatusCacheOptions = 
       const pending = inFlight.get(key.hostId);
       if (pending && sameKeys(pending, key)) return pending.promise;
       const promise = fetch().then((value) => {
-        if (isUsable(value)) stored.set(key.hostId, { connectionKey: key.connectionKey, settingsKey: key.settingsKey, value, expiresAt: now() + ttlMs });
-        else stored.delete(key.hostId);
+        // Only the newest fetch for this host may write: a fetch that a newer
+        // connection or settings key has superseded must not overwrite its entry.
+        if (inFlight.get(key.hostId)?.promise === promise) {
+          if (isUsable(value)) stored.set(key.hostId, { connectionKey: key.connectionKey, settingsKey: key.settingsKey, value, expiresAt: now() + ttlMs });
+          else stored.delete(key.hostId);
+        }
         return value;
       }).finally(() => {
         if (inFlight.get(key.hostId)?.promise === promise) inFlight.delete(key.hostId);
       });
       inFlight.set(key.hostId, { connectionKey: key.connectionKey, settingsKey: key.settingsKey, promise });
       return promise;
-    },
-    invalidate(hostId) {
-      if (hostId === undefined) { stored.clear(); inFlight.clear(); return; }
-      stored.delete(hostId);
-      inFlight.delete(hostId);
     }
   };
 }

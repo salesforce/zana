@@ -59,11 +59,11 @@ beforeEach(() => {
   commands = [];
   startResult = { providerThreadId: 'native-thread' };
   ctx = { db, dataDir: dir, toProjects: () => [project], projects: { list: () => [project] },
-    config: { getConfig: () => ({}) }, hub: { emit: vi.fn() }, pluginHostArtifacts: artifacts,
+    config: { getConfig: () => ({}), snapshot: () => ({ hash: 'test-hash' }) }, hub: { emit: vi.fn() }, pluginHostArtifacts: artifacts,
     plugins: { get: vi.fn(), toolPolicyReadiness: vi.fn(async () => ({ ready: true, required: [] })), admitDispatch: vi.fn(async () => ({ action: 'proceed' })),
       sessionTools: vi.fn(async () => ({})), emitThreadEvent: vi.fn(async () => {}) },
     pendingInteractions: { interruptPendingInteractionsForThreadIds: vi.fn(), hasPendingThreadInteraction: () => false },
-    hostHub: { resolveHostId: () => hostId, ensureHostSessionReady: () => {}, connectedHostIds: () => [hostId],
+    hostHub: { resolveHostId: () => hostId, ensureHostSessionReady: () => ({ instanceId: 'test-instance', connectedAt: 1 }), connectedHostIds: () => [hostId],
       callHostOnlineRpc: vi.fn(async ({ command }: { command: typeof commands[number] }) => {
         commands.push(command);
         if (command.type === 'provider.status') return { providers: [], extraInstalledAgents: [{ providerId: 'test-provider', installed: true }] };

@@ -133,7 +133,7 @@ export async function preflightSquadRuntime(
   if (!project) throw new Error('squad project is not registered');
   const primary = getPrimaryHost(ctx.db);
   const hostId = ctx.hostHub.resolveHostId(request.hostId ?? project.hostId ?? primary?.id);
-  const session = ctx.hostHub.ensureHostSessionReady(hostId) as { instanceId?: string; connectedAt?: unknown } | void;
+  const session = ctx.hostHub.ensureHostSessionReady(hostId);
   projectOnHost(project, hostId, primary?.id);
   if (project.remote) throw new Error('Modern squad runtime requires a local project');
   // The owning plugin service is the only authority: one strict registry read
@@ -158,9 +158,10 @@ export async function preflightSquadRuntime(
   // for a short time; the key changes on host reconnect and on any settings change.
   let cache = providerStatusCaches.get(ctx.hostHub);
   if (!cache) { cache = createProviderStatusCache(); providerStatusCaches.set(ctx.hostHub, cache); }
-  const configHash = (ctx.config as { snapshot?: () => { hash?: string } } | undefined)?.snapshot?.().hash;
+  // `hash` is null only while no config file exists; that is its own stable key.
+  const settingsKey = ctx.config.snapshot().hash ?? 'no-config-file';
   const status = await timeSquadLaunchPhase('preflight-host-provider-status', () => cache!.get(
-    { hostId, connectionKey: `${session?.instanceId ?? ''}|${String(session?.connectedAt ?? '')}`, settingsKey: configHash ?? '' },
+    { hostId, connectionKey: `${session.instanceId}|${session.connectedAt}`, settingsKey },
     async () => ProviderStatusResultSchema.parse(await ctx.hostHub.callHostOnlineRpc({ hostId, command: { type: 'provider.status' } })),
     result => requestedProviderIds.every(providerId => providerId === 'fake' || providerInstalled(result, providerId))
   ));
