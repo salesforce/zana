@@ -57,8 +57,7 @@ import { ShortcutsHelp } from './components/ShortcutsHelp.js';
 import { AgentModalHost } from './components/AgentModalHost.js';
 import { ThreadModal } from './components/ThreadModal.js';
 import { SessionMoveDialog } from './components/SessionMoveDialog.js';
-import { FavoriteAgentsDrawer } from './components/FavoriteAgentsDrawer.js';
-import { NotificationsDrawer } from './components/NotificationsDrawer.js';
+import { QuickAccessDrawers } from './components/QuickAccessDrawers.js';
 import { HostInstallDrawer } from './components/HostInstallDrawer.js';
 import { Walkthrough } from './components/Walkthrough.js';
 import { OnboardingHost } from './components/onboarding/Onboarding.js';
@@ -977,8 +976,7 @@ function AppShell() {
       <AgentModalHost />
       <ThreadModalHost />
       <SessionMoveDialog />
-      <FavoriteAgentsDrawer />
-      <NotificationsDrawer />
+      <QuickAccessDrawers />
       <HostInstallDrawer />
       <OnboardingHost />
       {!onboardingActive && <WalkthroughHost />}

@@ -20,13 +20,13 @@
 .quick-access-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 52px;
   padding: 0 12px;
   border-bottom: 1px solid var(--border);
 }
 
-.quick-access-tabs { display: flex; align-self: stretch; flex: 1; gap: 16px; min-width: 0; }
+.quick-access-tabs { display: flex; align-self: stretch; flex: 1; gap: clamp(4px, 2.5vw, 16px); min-width: 0; }
 .quick-access-tabs button {
   display: flex;
   align-items: center;
@@ -38,7 +38,22 @@
   color: var(--text-muted);
   font: inherit;
   font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
+}
+.quick-access-tabs svg { flex: none; }
+.quick-access-tab-count {
+  padding: 1px 5px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--success, var(--text-primary));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 355px) {
+  .quick-access-header { padding-inline: 8px; }
+  .quick-access-tabs button { gap: 4px; font-size: 12px; }
+  .quick-access-tabs button svg { display: none; }
 }
 .quick-access-tabs button[aria-selected='true'] { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 600; }
 .quick-access-tabs button:hover { color: var(--text-primary); }
@@ -59,6 +74,8 @@
 .quick-access-icon-button:hover { background: var(--bg-hover); color: var(--text-primary); }
 .quick-access-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 5px; }
 .quick-access-summary { padding: 14px 16px 6px; font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+.quick-access-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.quick-access-view[hidden] { display: none; }
 .quick-access-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
 .quick-access-list { padding: 8px; }
 .quick-access-section + .quick-access-section { margin-top: 16px; }

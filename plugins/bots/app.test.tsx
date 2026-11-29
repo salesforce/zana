@@ -21,7 +21,7 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
   useRealtime: (_channel: string, handler: (payload?: unknown) => void) => { state.realtime.push(handler); }
 }));
 
-import { AdvancedBots, BasicBots, BotAvatar, BotsPanel, BotThreadIcon, BotThreadProfile, BotThreadTitle, botState, cronFor } from './app.tsx';
+import { AdvancedBots, BasicBots, BotAvatar, BotActivityPanel, BotsPanel, BotThreadIcon, BotThreadProfile, BotThreadTitle, botState, cronFor } from './app.tsx';
 
 const memoryRpc = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const scout = {
@@ -46,10 +46,40 @@ afterEach(() => { cleanup(); state.rpc.call.mockReset(); state.navigate.toThread
 
 it('registers the Bots nav panel', () => {
   expect(state.registered).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: 'bots', title: 'Bots', icon: 'Bot', experimental_sidebarSection: AdvancedBots }),
+    expect.objectContaining({ id: 'bots', title: 'Bots', icon: 'Bot', experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel }),
     { id: 'threads', title: 'Bots', icon: 'Bot' },
     expect.objectContaining({ id: 'profile', experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile })
   ]));
+});
+
+it('shows working and recent rows, links to threads or the bot profile, and recovers after a failed refresh', async () => {
+  const recent = [{ id: 'run', bot: scout, title: 'Morning digest', kind: 'routine', state: 'failed', at: 123 }];
+  const working = [{ id: 'job', bot: scout, title: 'Review documents', kind: 'job', state: 'working', threadId: 'job', at: 456 }];
+  const activity = vi.fn()
+    .mockResolvedValueOnce({ hasBots: true, workingCount: 7, working, recent })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ hasBots: true, workingCount: 0, working: [], recent: [] });
+  route({ activity });
+  const onNavigate = vi.fn();
+  const onWorkingCountChange = vi.fn();
+  render(<BotActivityPanel projectId="p1" onNavigate={onNavigate} onWorkingCountChange={onWorkingCountChange} />);
+  expect(screen.getByText('Loading bot activity…')).toBeTruthy();
+  expect(await screen.findByRole('region', { name: 'Working now' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Recent activity' })).toBeTruthy();
+  expect(onWorkingCountChange).toHaveBeenLastCalledWith(7);
+  expect(activity).toHaveBeenCalledWith({ projectId: 'p1' });
+  fireEvent.click(screen.getByRole('button', { name: /Scout Review documents Working/ }));
+  expect(state.navigate.toThread).toHaveBeenCalledWith('job');
+  fireEvent.click(screen.getByRole('button', { name: /Morning digest Scout · Failed/ }));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'scout' });
+  fireEvent.click(screen.getByRole('button', { name: /View all bots/ }));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', undefined);
+  expect(onNavigate).toHaveBeenCalledTimes(3);
+  state.realtime.at(-1)?.();
+  expect(await screen.findByText('Bot activity is unavailable.')).toBeTruthy();
+  expect(onWorkingCountChange).toHaveBeenLastCalledWith(0);
+  state.realtime.at(-1)?.();
+  expect(await screen.findByText('No recent bot activity.')).toBeTruthy();
 });
 
 it('shows five bots at a time in the Advanced sidebar and preserves the thread and panel destinations', async () => {

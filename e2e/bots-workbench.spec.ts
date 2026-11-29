@@ -657,3 +657,53 @@ test('a ten-minute direct routine posts in the main chat without starting a prov
   const { events } = await (await page.request.get(api + '/events')).json();
   expect(events.filter((event: { type: string }) => event.type === 'client/turn/requested')).toHaveLength(0);
 });
+
+test('the Bot activity tab shows live work and opens the routine result', async ({ app, home }) => {
+  const page = app.window;
+  const rpc = async (method: string, args: Record<string, unknown>) => {
+    const response = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, { data: { method, args } });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).value;
+  };
+  const path = join(home, 'bot-activity-project');
+  mkdirSync(path);
+  const response = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  const projectId = (await response.json()).project.id;
+  const bot = 'Project Scout';
+  await rpc('create', { name: bot, projectId, providerId: 'fake' });
+  await rpc('addRoutine', { bot, routine: { name: 'Check supplies', kind: 'reminder', cron: '0 9 * * *', prompt: 'Review the supply list.', enabled: false } });
+
+  await page.locator('.titlebar-bell').click();
+  const panel = page.locator('.quick-access-panel');
+  const tabs = panel.getByRole('tablist');
+  const activityTab = tabs.getByRole('tab', { name: /^Bot activity/ });
+  await expect(tabs.getByRole('tab')).toHaveCount(3);
+  await expect(panel).toContainText('0 unread');
+  await tabs.getByRole('tab', { name: 'Notifications' }).press('End');
+  await expect(activityTab).toBeFocused();
+  const activity = panel.getByRole('tabpanel');
+  await expect(activity.getByText('No recent bot activity.')).toBeVisible();
+  const { threadId } = await rpc('runRoutine', { bot, routineId: 'check-supplies' });
+  const result = activity.getByRole('button', { name: /Check supplies.*Posted to chat/ });
+  await expect(result).toBeVisible();
+
+  await tabs.getByRole('tab', { name: 'Notifications' }).click();
+  await expect(result).toBeHidden();
+  await rpc('send', { bot, message: 'delay:6000 Check the project' });
+  await expect(activityTab).toHaveAccessibleName('Bot activity, 1 working');
+  await activityTab.click();
+  await expect(activity.getByRole('button', { name: /Project Scout Chat Working/ })).toBeVisible();
+  await expect(activityTab).toHaveAccessibleName('Bot activity', { timeout: 12_000 });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect.poll(() => tabs.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.titlebar-bell')).toBeFocused();
+  await page.locator('.titlebar-bell').click();
+  await activityTab.click();
+  await result.click();
+  await expect(panel).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
+  await expect(page.getByTestId('thread-timeline').getByText('Review the supply list.', { exact: true })).toBeVisible();
+});

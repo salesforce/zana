@@ -560,8 +560,9 @@ interface UiState {
   // old nav-to-Inbox behavior). Persisted in localStorage like the favorites
   // drawer. Opening either panel closes the other.
   notificationsDrawerOpen: boolean;
+  notificationsDrawerTab: 'notifications' | 'activity';
   toggleNotificationsDrawer: () => void;
-  setNotificationsDrawerOpen: (open: boolean) => void;
+  setNotificationsDrawerOpen: (open: boolean, tab?: 'notifications' | 'activity') => void;
   /** Right-edge install log drawer — live NDJSON from host-daemon Install/Fix. */
   hostInstallDrawer: HostInstallDrawerState;
   openHostInstallDrawer: (input: { kind: HostInstallKind; target: string }) => void;
@@ -1252,11 +1253,12 @@ export const useUi = create<UiState>((set, get) => ({
     set({ favoritesDrawerOpen: open, ...(open ? { notificationsDrawerOpen: false } : {}) });
   },
   notificationsDrawerOpen: readLocalStorageItem('zcc.notificationsDrawerOpen') === '1',
+  notificationsDrawerTab: 'notifications',
   toggleNotificationsDrawer: () => get().setNotificationsDrawerOpen(!get().notificationsDrawerOpen),
-  setNotificationsDrawerOpen: (open) => {
+  setNotificationsDrawerOpen: (open, tab = 'notifications') => {
     writeLocalStorageItem('zcc.notificationsDrawerOpen', open ? '1' : '0');
     writeLocalStorageItem('zcc.favoritesDrawerOpen', !open && get().favoritesDrawerOpen ? '1' : '0');
-    set({ notificationsDrawerOpen: open, ...(open ? { favoritesDrawerOpen: false } : {}) });
+    set({ notificationsDrawerOpen: open, notificationsDrawerTab: tab, ...(open ? { favoritesDrawerOpen: false } : {}) });
   },
   hostInstallDrawer: EMPTY_HOST_INSTALL_DRAWER,
   openHostInstallDrawer: (input) => set((s) => ({

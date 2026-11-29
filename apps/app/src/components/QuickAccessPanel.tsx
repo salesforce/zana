@@ -1,51 +1,65 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { ArrowUpRight, Bell, Star, X } from 'lucide-react';
+import { ArrowUpRight, Bell, Bot, Star, X } from 'lucide-react';
 import { useUi } from '../store.js';
 import './quick-access-panel.css';
 
-type PanelKind = 'notifications' | 'favorites';
+const TABS = [
+  { id: 'notifications', label: 'Notifications', Icon: Bell },
+  { id: 'favorites', label: 'Favorites', Icon: Star },
+  { id: 'activity', label: 'Bot activity', Icon: Bot }
+] as const;
+
+export type QuickAccessTab = (typeof TABS)[number]['id'];
 
 /** Shared, non-modal quick access surface. The workspace remains interactive. */
-export function QuickAccessPanel({ kind, summary, children, footer, onViewAll }: {
-  kind: PanelKind;
-  summary: string;
+export function QuickAccessPanel({ kind, hasActivity, workingCount, children }: {
+  kind: QuickAccessTab;
+  hasActivity: boolean;
+  workingCount: number;
   children: ReactNode;
-  footer: string;
-  onViewAll: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
-  const setNotificationsOpen = useUi((s) => s.setNotificationsDrawerOpen);
-  const setFavoritesOpen = useUi((s) => s.setFavoritesDrawerOpen);
-  const setOpen = kind === 'notifications' ? setNotificationsOpen : setFavoritesOpen;
-  const trigger = kind === 'notifications' ? '.titlebar-bell' : '.titlebar-fav';
+  const setNotificationsOpen = useUi(s => s.setNotificationsDrawerOpen);
+  const setFavoritesOpen = useUi(s => s.setFavoritesDrawerOpen);
+  const anchor = kind === 'favorites' ? 'favorites' : 'notifications';
+  const setOpen = anchor === 'favorites' ? setFavoritesOpen : setNotificationsOpen;
+  const tabs = hasActivity ? TABS : TABS.slice(0, 2);
+  const label = tabs.find(tab => tab.id === kind)!.label;
+  const select = (tab: QuickAccessTab) => {
+    if (tab === 'favorites') setFavoritesOpen(true);
+    else setNotificationsOpen(true, tab);
+  };
   const close = () => {
     setOpen(false);
+    const trigger = anchor === 'favorites' ? '.titlebar-fav' : '.titlebar-bell';
     const button = document.querySelector<HTMLButtonElement>(trigger);
     const visibleTrigger = button && getComputedStyle(button).display !== 'none' ? button : document.querySelector<HTMLButtonElement>('.sidebar-trigger-overlay > button');
     visibleTrigger?.focus();
   };
 
   useEffect(() => {
+    panel.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
+  }, [kind]);
+
+  useEffect(() => {
     const element = panel.current!;
-    element.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
     const dismiss = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element) || element.contains(target)) return;
-      // Let the two launch buttons toggle/switch the panel in one click.
       if (target.closest('.titlebar-bell, .titlebar-fav')) return;
       setOpen(false);
     };
     document.addEventListener('pointerdown', dismiss, true);
     return () => document.removeEventListener('pointerdown', dismiss, true);
-  }, [kind, setOpen]);
+  }, [setOpen]);
 
   return (
     <aside
       ref={panel}
-      id={`${kind}-panel`}
+      id={`${anchor}-panel`}
       className={`quick-access-panel ${kind}-drawer`}
-      aria-label={kind === 'notifications' ? 'Notifications' : 'Favorites'}
-      onKeyDown={(event) => {
+      aria-label={label}
+      onKeyDown={event => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         event.preventDefault();
         event.stopPropagation();
@@ -53,43 +67,53 @@ export function QuickAccessPanel({ kind, summary, children, footer, onViewAll }:
       }}
     >
       <header className="quick-access-header">
-        <div
-          role="tablist"
-          aria-label="Quick access"
-          className="quick-access-tabs"
-          onKeyDown={(event) => {
+        <div role="tablist" aria-label="Quick access" className="quick-access-tabs"
+          onKeyDown={event => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
-            const next = event.key === 'Home' ? 'notifications' : event.key === 'End' ? 'favorites'
-              : kind === 'notifications' ? 'favorites' : 'notifications';
-            if (next === 'notifications') setNotificationsOpen(true);
-            else setFavoritesOpen(true);
-          }}
-        >
-          <button type="button" role="tab" id="quick-access-notifications" aria-selected={kind === 'notifications'}
-            aria-controls={kind === 'notifications' ? 'quick-access-content' : undefined}
-            tabIndex={kind === 'notifications' ? 0 : -1} onClick={() => setNotificationsOpen(true)}>
-            <Bell size={14} aria-hidden="true" /> Notifications
-          </button>
-          <button type="button" role="tab" id="quick-access-favorites" aria-selected={kind === 'favorites'}
-            aria-controls={kind === 'favorites' ? 'quick-access-content' : undefined}
-            tabIndex={kind === 'favorites' ? 0 : -1} onClick={() => setFavoritesOpen(true)}>
-            <Star size={14} aria-hidden="true" /> Favorites
-          </button>
+            const index = tabs.findIndex(tab => tab.id === kind);
+            const step = event.key === 'ArrowRight' ? 1 : -1;
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+              : (index + step + tabs.length) % tabs.length;
+            select(tabs[next]!.id);
+          }}>
+          {tabs.map(({ id, label, Icon }) => (
+            <button key={id} type="button" role="tab" id={`quick-access-${id}`} aria-selected={kind === id}
+              aria-label={id === 'activity' && workingCount > 0 ? `${label}, ${workingCount} working` : undefined}
+              aria-controls={kind === id ? 'quick-access-content' : undefined}
+              tabIndex={kind === id ? 0 : -1} onClick={() => select(id)}>
+              <Icon size={14} aria-hidden="true" /> {label}
+              {id === 'activity' && workingCount > 0 &&
+                <span className="quick-access-tab-count" aria-hidden="true" title={`${workingCount} working`}>
+                  {workingCount}
+                </span>}
+            </button>
+          ))}
         </div>
         <button type="button" className="quick-access-icon-button" onClick={close}
-          aria-label={`Close ${kind}`} title="Close (Esc)"><X size={16} aria-hidden="true" /></button>
+          aria-label={`Close ${label.toLowerCase()}`} title="Close (Esc)"><X size={16} aria-hidden="true" /></button>
       </header>
-      <div className="quick-access-summary">{summary}</div>
-      <div className="quick-access-content" id="quick-access-content" role="tabpanel"
-        aria-labelledby={`quick-access-${kind}`}>
+      <div className="quick-access-view" id="quick-access-content" role="tabpanel" aria-labelledby={`quick-access-${kind}`}>
         {children}
       </div>
-      <footer className="quick-access-footer">
-        <button type="button" className={kind === 'notifications' ? 'notifications-drawer-view-all' : undefined} onClick={onViewAll}>
-          {footer}<ArrowUpRight size={14} aria-hidden="true" />
-        </button>
-      </footer>
     </aside>
   );
+}
+
+export function QuickAccessPanelContent({ summary, children, footer, onViewAll, footerButtonClass }: {
+  summary: string;
+  children: ReactNode;
+  footer?: string;
+  onViewAll?: () => void;
+  footerButtonClass?: string;
+}) {
+  return <>
+    <div className="quick-access-summary">{summary}</div>
+    <div className="quick-access-content">{children}</div>
+    {footer && <footer className="quick-access-footer">
+      <button type="button" className={footerButtonClass} onClick={onViewAll}>
+        {footer}<ArrowUpRight size={14} aria-hidden="true" />
+      </button>
+    </footer>}
+  </>;
 }

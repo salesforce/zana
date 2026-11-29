@@ -50,6 +50,15 @@ export interface PluginSidebarSectionProps {
   onNavigate?: (event: { preventDefault(): void }) => void;
 }
 
+export interface PluginActivityPanelProps {
+  /** The drawer's project scope, or null when showing all projects. */
+  projectId: string | null;
+  /** Close the drawer after navigating to an activity item. */
+  onNavigate(): void;
+  /** Report the current number of working bots in this project scope. */
+  onWorkingCountChange(count: number): void;
+}
+
 export interface PluginNavPanelRegistration extends PluginSlotBase {
   title: string;
   icon: string;
@@ -66,6 +75,8 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
   experimental_basicSidebarSection?: ComponentType<BasicSidebarSectionProps>;
   /** Replaces the destination row in the expanded desktop sidebar. */
   experimental_sidebarSection?: ComponentType<PluginSidebarSectionProps>;
+  /** Contributes recent or live bot activity to the titlebar's Bot activity tab. */
+  experimental_activityPanel?: ComponentType<PluginActivityPanelProps>;
   headerContent?: ComponentType<PluginNavPanelProps>;
 }
 
@@ -1602,6 +1613,9 @@ export function collectPluginApp(
         if (registration.experimental_sidebarSection !== undefined && typeof registration.experimental_sidebarSection !== 'function') {
           throw new Error(`${kind}: "experimental_sidebarSection" must be a React component function when set`);
         }
+        if (registration.experimental_activityPanel !== undefined && typeof registration.experimental_activityPanel !== 'function') {
+          throw new Error(`${kind}: "experimental_activityPanel" must be a React component function when set`);
+        }
         if (
           registration.placement !== undefined &&
           !PLUGIN_NAV_PANEL_PLACEMENTS.includes(registration.placement)
@@ -1618,6 +1632,7 @@ export function collectPluginApp(
             component: requireComponent(kind, 'component', registration.component),
             ...(registration.experimental_basicSidebarSection ? { experimental_basicSidebarSection: registration.experimental_basicSidebarSection } : {}),
             ...(registration.experimental_sidebarSection ? { experimental_sidebarSection: registration.experimental_sidebarSection } : {}),
+            ...(registration.experimental_activityPanel ? { experimental_activityPanel: registration.experimental_activityPanel } : {}),
             ...(registration.experimental_sidebarAccessory
               ? { experimental_sidebarAccessory: registration.experimental_sidebarAccessory }
               : {}),

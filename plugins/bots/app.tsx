@@ -4,8 +4,9 @@ import { VaultPanel } from './src/vault/VaultPanel.js';
 import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory } from './src/BotMemory.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
+import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, botMemoryTag, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
+import type { BotActivity, BotActivityRow } from './src/activity.js';
 import type { BotJobView, BotView } from './src/service.js';
 import type { PluginSdkProjectMachine } from '@zana-ai/zcc-plugin-sdk/server';
 
@@ -264,6 +265,112 @@ function useBotList() {
   useRealtime(CHANNEL, () => void refresh());
 
   return { bots, loaded, error, refresh };
+}
+
+const activityCss = `
+.bt-activity-panel .bt-av{flex:none}
+.bt-activity-working{flex:none;margin-top:2px;font-size:11px;line-height:1.4;color:var(--success,var(--text-primary))}
+.bt-activity-message{margin:0;padding:8px;font-size:12px;color:var(--text-muted)}
+`;
+
+const activityStatus: Record<BotActivityRow['state'], string> = {
+  working: 'Working',
+  finished: 'Finished',
+  posted: 'Posted to chat',
+  failed: 'Failed'
+};
+
+export function BotActivityPanel({ projectId, onNavigate, onWorkingCountChange }: PluginActivityPanelProps) {
+  const rpc = useRpc();
+  const navigate = useZccNavigate();
+  const refresh = useRef<() => void>(undefined);
+  const [activity, setActivity] = useState<BotActivity>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    let fetching = false;
+    let queued = false;
+    async function load() {
+      if (fetching) {
+        queued = true;
+        return;
+      }
+      fetching = true;
+      try {
+        const result = await rpc.call('activity', { projectId }) as BotActivity;
+        if (!disposed) {
+          setActivity(result);
+          setFailed(false);
+        }
+      } catch {
+        if (!disposed) setFailed(true);
+      } finally {
+        fetching = false;
+        if (queued && !disposed) {
+          queued = false;
+          void load();
+        }
+      }
+    }
+    refresh.current = () => void load();
+    refresh.current();
+    return () => { disposed = true; refresh.current = undefined; };
+  }, [rpc, projectId]);
+  useRealtime(CHANNEL, () => refresh.current?.());
+
+  const workingCount = failed ? 0 : activity?.workingCount ?? 0;
+  useEffect(() => onWorkingCountChange(workingCount), [workingCount, onWorkingCountChange]);
+
+  const open = (row?: BotActivityRow) => {
+    if (row?.threadId) navigate.toThread(row.threadId);
+    else navigate.toPluginPanel('bots', row ? { subPath: row.bot.id } : undefined);
+    onNavigate();
+  };
+
+  const groups = [
+    { title: 'Working now', rows: activity?.working ?? [] },
+    { title: 'Recent activity', rows: activity?.recent ?? [] }
+  ].filter(group => group.rows.length > 0);
+  return <div className="quick-access-list bt-activity-panel">
+    <style>{activityCss}</style>
+    {failed ? (
+      <p role="status" className="bt-activity-message">Bot activity is unavailable.</p>
+    ) : !activity ? (
+      <p role="status" className="bt-activity-message">Loading bot activity…</p>
+    ) : (
+      <>
+        {groups.length === 0 && (
+          <p className="bt-activity-message">{activity.hasBots ? 'No recent bot activity.' : 'No bots in this scope.'}</p>
+        )}
+        {groups.map(group => (
+          <section className="quick-access-section" key={group.title} aria-label={group.title}>
+            <h3 className="quick-access-section-heading">{group.title}</h3>
+            {group.rows.map(row => (
+              <button type="button" className="quick-access-row" key={row.id} onClick={() => open(row)}>
+                <BotAvatar bot={row.bot} size={22} />
+                <span className="quick-access-row-text">
+                  <span className="quick-access-row-title">{row.state === 'working' ? row.bot.name : row.title}</span>
+                  {row.state === 'working' ? <span className="quick-access-row-preview">{row.title}</span> : (
+                    <span className="quick-access-row-meta">
+                      <span className="quick-access-row-project">{row.bot.name} · {activityStatus[row.state]}</span>
+                      <time dateTime={new Date(row.at).toISOString()} title={new Date(row.at).toLocaleString()}>
+                        {new Date(row.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                      </time>
+                    </span>
+                  )}
+                </span>
+                {row.state === 'working' && <span className="bt-activity-working">Working</span>}
+              </button>
+            ))}
+          </section>
+        ))}
+      </>
+    )}
+    <button type="button" className="quick-access-row" onClick={() => open()}>
+      <span className="quick-access-row-preview">View all bots →</span>
+    </button>
+  </div>;
 }
 
 const BASIC_BOT_LIMIT = 5;
@@ -1530,5 +1637,5 @@ export default definePluginApp((app) => {
     experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile
   });
   app.slots.experimental_agentsBoardThreadToggle({ id: 'threads', title: 'Bots', icon: 'Bot' });
-  app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarSection: BasicBots, experimental_sidebarSection: AdvancedBots });
+  app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarSection: BasicBots, experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel });
 });
