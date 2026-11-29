@@ -1202,6 +1202,49 @@ describe('product HTTP', () => {
     ]);
   });
 
+  it('projects visible launch parents on thread detail and roster without changing child ownership', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-thread-launch-parent-'));
+    server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
+    const { db } = server.ctx;
+    const host = upsertHost(db, { name: 'laptop', hostKeyHash: 'h'.repeat(64) });
+    const environment = createEnvironment(db, { projectId: 'proj-1', hostId: host.id, path: '/tmp/proj' });
+    const make = (options: Partial<Parameters<typeof createConversationThread>[1]> = {}) =>
+      createConversationThread(db, { projectId: 'proj-1', hostId: host.id, environmentId: environment.id, providerId: 'codex', ...options });
+    const parent = make({ title: 'Original planner' });
+    const other = make({ title: 'Different planner' });
+    const hidden = make({ visibility: 'hidden' });
+    const explicit = make({ parentThreadId: parent.id });
+    const attributed = make();
+    const fork = make({ parentThreadId: attributed.id, originKind: 'fork' });
+    const told = make();
+    const missingParent = make();
+    const hiddenParent = make({ parentThreadId: hidden.id });
+    const request = (threadId: string, source: 'spawn' | 'tell', from?: string) => appendConversationThreadEvent(db, {
+      threadId, type: 'client/turn/requested',
+      payload: { source, target: { kind: source === 'spawn' ? 'thread-start' : 'new-turn' },
+        ...(from ? { messageSource: { kind: 'thread', pluginId: 'sdk', threadId: from } } : {}) }
+    });
+    request(explicit.id, 'spawn', other.id);
+    request(attributed.id, 'spawn', parent.id);
+    request(attributed.id, 'tell', other.id);
+    request(fork.id, 'spawn', parent.id);
+    request(told.id, 'spawn');
+    request(told.id, 'tell', parent.id);
+    request(missingParent.id, 'spawn', 'missing');
+    archiveConversationThread(db, parent.id);
+    const parentSummary = { id: parent.id, projectId: parent.projectId, title: parent.title };
+    const endpoint = `${server.url}api/v1/threads`;
+    const list = await fetch(endpoint).then(response => response.json());
+    expect(list.threads).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: explicit.id, parentThreadId: parent.id, launchParent: parentSummary }),
+      expect.objectContaining({ id: attributed.id, parentThreadId: null, launchParent: parentSummary }),
+      ...[other, fork, told, missingParent, hiddenParent].map(({ id }) => expect.objectContaining({ id, launchParent: null }))
+    ]));
+    const detail = await fetch(`${endpoint}/${attributed.id}`);
+    expect(detail.status).toBe(200);
+    await expect(detail.json()).resolves.toMatchObject({ thread: { parentThreadId: null, launchParent: parentSummary } });
+  });
+
   it('serves and authorizes menubar threads for the dev Electron client', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-product-menubar-'));
     const projectRoot = mkdtempSync(join(tmpdir(), 'zcc-product-project-'));

@@ -1,0 +1,61 @@
+.thread-parent-link {
+  display: flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 18px;
+  text-decoration: none;
+}
+
+.thread-parent-link > svg {
+  flex: none;
+}
+
+.thread-parent-link > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-parent-link:hover,
+.thread-parent-link:focus-visible {
+  color: var(--accent-blue);
+  text-decoration: underline;
+}
+
+.agent-thread-card-with-parent {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.agent-thread-card-with-parent > .agent-card {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.thread-parent-link--card {
+  padding: 3px 11px;
+  border: 1px dashed var(--border);
+  border-top: 0;
+  border-radius: 0 0 9px 9px;
+  background: var(--bg-elevated);
+}
+
+.thread-parent-link--card:focus-visible {
+  outline-offset: -2px;
+}
+
+.thread-detail-mobile-parent {
+  flex: none;
+  min-width: 0;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.thread-detail-mobile-parent .thread-parent-link {
+  min-height: 32px;
+}

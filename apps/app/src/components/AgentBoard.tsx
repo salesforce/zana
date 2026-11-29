@@ -16,6 +16,7 @@ import { FavoriteStar } from './FavoriteStar.js';
 import { PromptModal } from './PromptModal.js';
 import { FleetKindChip } from './FleetKindChip.js';
 import { ThreadIdentityIcon } from './thread/ThreadIdentityIcon.js';
+import { ThreadParentLink } from './thread/ThreadParentLink.js';
 import { shortRunId } from '../lib/executionIdentity.js';
 import { boardDropAction, boardItemKey, canSwipeClose } from '../lib/agent-board-moves.js';
 import { agentBoardMoves, closeBoardItem, useAgentBoardMoves } from '../stores/agent-board-moves.js';
@@ -1296,7 +1297,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
     );
     const showProjectChip = threadCardShowsProject(Boolean(showProject), grouped);
     const unread = isUnreadThread(item.thread);
-    return (
+    const card = (
       <button
         key={item.id}
         type="button"
@@ -1340,6 +1341,13 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
         </span>
       </button>
     );
+    const parent = item.thread.launchParent;
+    return parent ? (
+      <div key={item.id} className="agent-thread-card-with-parent">
+        {card}
+        <ThreadParentLink parent={parent} inCard />
+      </div>
+    ) : card;
   };
 
   const renderScheduleCard = (
