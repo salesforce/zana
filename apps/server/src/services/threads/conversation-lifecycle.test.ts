@@ -86,6 +86,7 @@ vi.mock('@zana-ai/zcc-db', () => {
     return sequence > 0 && sequence < before ? [{ sequence, events }] : [];
   }),
   getConversationThread: vi.fn(() => thread),
+  getConversationLaunchParent: vi.fn(() => null),
   applyConversationThreadLifecycleEvent: vi.fn((_db, args) => {
     const nextStatus = args.event.type === 'run.started' ? 'active'
       : args.event.type === 'run.failed' ? 'error'
