@@ -45,7 +45,7 @@ function script(match: string, includeItinerary: boolean) {
   }));
 }
 
-async function tap(page: Page, locator: Locator) {
+async function tap(page: Page, locator: Locator, timeout?: number) {
   if (recording) {
     await locator.scrollIntoViewIfNeeded();
     const box = await locator.boundingBox();
@@ -59,7 +59,15 @@ async function tap(page: Page, locator: Locator) {
       ], { duration: 520, fill: 'forwards' }).finished.then(() => cursor.remove());
     }, box);
   }
-  await locator.click();
+  await locator.click({ timeout });
+}
+
+async function tapInPreview(page: Page, target: Locator, result: Locator) {
+  // Under Xvfb the first click can arrive before Chromium routes input into the sandboxed frame.
+  await expect(async () => {
+    if (!(await result.isVisible())) await tap(page, target, 2_000);
+    await expect(result).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 test('demo: build, try and refine Atlas Weekends in Zana Preview', async ({ app }, testInfo) => {
@@ -170,12 +178,13 @@ test('demo: build, try and refine Atlas Weekends in Zana Preview', async ({ app 
   await expect.poll(() => frame.locator('.featured img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   mark('preview');
   await pause(1_700);
-  await tap(page, frame.getByRole('link', { name: 'Explore Lisbon' }));
-  await expect(frame.getByRole('heading', { name: 'Lisbon', exact: true })).toBeVisible();
+  const exploreLisbon = frame.getByRole('link', { name: 'Explore Lisbon' });
+  const lisbon = frame.getByRole('heading', { name: 'Lisbon', exact: true });
+  await tapInPreview(page, exploreLisbon, lisbon);
   await pause(950);
-  await tap(page, frame.getByRole('button', { name: /Save trip/ }));
-  await expect(frame.getByRole('button', { name: /Saved/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(frame.getByRole('heading', { name: 'Your 3-day itinerary' })).toHaveCount(0);
+  await tapInPreview(page, frame.getByRole('button', { name: /Save trip/ }), frame.getByRole('button', { name: /Saved/, pressed: true }));
+  const itinerary = frame.getByRole('heading', { name: 'Your 3-day itinerary' });
+  await expect(itinerary).toHaveCount(0);
   await pause(1_650);
 
   script('Add a three-day itinerary', true);
@@ -188,11 +197,12 @@ test('demo: build, try and refine Atlas Weekends in Zana Preview', async ({ app 
   await expect(page.getByText(/Lisbon now has a three-day itinerary/)).toBeVisible({ timeout: 25_000 });
 
   await openPreview();
-  await tap(page, frame.getByRole('link', { name: 'Explore Lisbon' }));
-  await expect(frame.getByRole('heading', { name: 'Your 3-day itinerary' })).toBeVisible();
+  await expect.poll(() => frame.locator('script').evaluateAll((scripts) => (
+    scripts.some((script) => script.textContent?.includes('A slower Sunday'))
+  ))).toBe(true);
+  await tapInPreview(page, exploreLisbon, itinerary);
   await expect(frame.locator('.itinerary li')).toHaveCount(3);
-  await frame.getByRole('heading', { name: 'Your 3-day itinerary' })
-    .evaluate((heading) => heading.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+  await itinerary.evaluate((heading) => heading.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   await pause(3_400);
   mark('end');
   await page.screenshot({ path: testInfo.outputPath('atlas-weekends-final.png') });
