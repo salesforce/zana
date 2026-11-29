@@ -126,7 +126,7 @@ function SpatialFixture({ children }: { children: ReactNode }): ReactNode {
   );
 }
 
-function Slide({ group }: { group: SurfaceGroup }): ReactNode {
+export function PluginGuideFixture({ group }: { group: SurfaceGroup }): ReactNode {
   if (group.fixtureKind === 'capability-grid') {
     return (
       <div data-guide-responsive-strategy="reflow" className="plugin-guide-reflow">
@@ -278,7 +278,7 @@ export function ProductMap({
                 className="plugin-guide-carousel-item"
                 inert={slideIndex !== index || undefined}
               >
-                <Slide group={entry} />
+                <PluginGuideFixture group={entry} />
               </div>
             ))}
           </div>

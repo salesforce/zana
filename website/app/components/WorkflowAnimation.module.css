@@ -1,0 +1,170 @@
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.4fr);
+  grid-template-areas:
+    "copy visual"
+    "controls visual";
+  align-items: center;
+  align-content: center;
+  gap: 22px clamp(28px, 5vw, 70px);
+  min-height: clamp(490px, 49vw, 630px);
+  padding: 32px 0;
+}
+
+.stage[data-visual-side='left'] {
+  --window-tilt: 10deg;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, .95fr);
+  grid-template-areas:
+    "visual copy"
+    "visual controls";
+}
+
+.copy {
+  grid-area: copy;
+}
+
+.stage[data-visual-side='left'] .copy { align-self: end; }
+.stage[data-visual-side='left'] .playback { align-self: start; }
+
+.stage .copy :is(h2, h3) {
+  margin: 0;
+  font-size: clamp(42px, 4.9vw, 65px);
+  line-height: 1.02;
+  letter-spacing: -.06em;
+  text-wrap: balance;
+}
+
+.copy :is(h2, h3) span {
+  display: block;
+}
+
+.visual {
+  position: relative;
+  isolation: isolate;
+  grid-area: visual;
+  min-width: 0;
+}
+
+.visual::before {
+  position: absolute;
+  z-index: -1;
+  inset: -17% -8% -13% -18%;
+  background: radial-gradient(
+    ellipse,
+    color-mix(in srgb, var(--accent-lavender) 16%, transparent),
+    transparent 66%
+  );
+  pointer-events: none;
+  content: '';
+}
+
+.appWindow {
+  overflow: hidden;
+  border: 1px solid #a9b5c7;
+  border-radius: 13px;
+  background: #f2f5f8;
+  box-shadow: 0 28px 75px -18px #050b1cbb;
+  transform: perspective(2100px) rotateY(var(--window-tilt, -10deg)) rotateX(3deg);
+}
+
+.screen {
+  position: relative;
+  aspect-ratio: 16 / 10;
+}
+
+/* Electron recording captures the tab strip, with space for the native controls. */
+.windowLights {
+  position: absolute;
+  z-index: 1;
+  top: 2.3%;
+  left: .82%;
+  display: flex;
+  justify-content: space-between;
+  width: 4.1%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.windowLights i {
+  width: 24%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #ff5f57;
+  box-shadow: inset 0 0 0 .5px #0002;
+}
+
+.windowLights i:nth-child(2) { background: #febc2e; }
+.windowLights i:nth-child(3) { background: #28c840; }
+
+.capture,
+.motion {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+}
+
+.capture[aria-hidden='false'] {
+  opacity: 1;
+}
+
+.motion[data-visible='true'] {
+  opacity: 1;
+  transition: opacity .2s ease-out;
+}
+
+.playback {
+  grid-area: controls;
+  justify-self: start;
+  min-height: 44px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  min-width: 80px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+.playback:hover { background: var(--bg-hover); }
+
+.playback:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (760px < width <= 900px) {
+  .stage[data-visual-side='left'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "copy" "visual" "controls";
+    min-height: 0;
+  }
+
+  .stage[data-visual-side='left'] .appWindow { transform: none; }
+}
+
+@media (max-width: 760px) {
+  .stage,
+  .stage[data-visual-side='left'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "copy" "visual" "controls";
+    gap: 22px;
+    min-height: 0;
+    padding: 8px 0 18px;
+  }
+
+  .stage .copy :is(h2, h3) {
+    max-width: 15ch;
+    font-size: clamp(37px, 8vw, 58px);
+  }
+
+  .appWindow { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion, .motionPlayback { display: none; }
+}
