@@ -5,6 +5,8 @@ import { site } from '../lib/site';
 import { TourVideo } from './components/TourVideo';
 import { AgentCityDemo } from './components/AgentCityDemo';
 import { AgentArchitecture } from './components/AgentArchitecture';
+import { WorkflowAnimation } from './components/WorkflowAnimation';
+import { SquadFlowDemo } from './components/SquadFlowDemo';
 import styles from './home.module.css';
 
 const ICON = (n: string) => `/walkthrough/icons/${n}`;
@@ -81,7 +83,7 @@ export default function Home() {
                   Download Zana
                 </Link>
                 <a className="fairy-demo-link" href="#demo">
-                  <span aria-hidden="true">▷</span> Watch the tour
+                  <span aria-hidden="true">▷</span> See how it works
                 </a>
               </div>
               <p className="fairy-hero-note">
@@ -123,51 +125,11 @@ export default function Home() {
           aria-labelledby="demo-heading"
         >
           <div className="wrap">
-            <div className="fairy-section-heading">
-              <div>
-                <p className="fairy-kicker">See the real app</p>
-                <h2 id="demo-heading">
-                  From your first task
-                  <br />
-                  <span>to the finished work.</span>
-                </h2>
-              </div>
-              <p>
-                A 90-second tour of starting a task, following your agents,
-                and reviewing the result.
-              </p>
-            </div>
+            <WorkflowAnimation />
+            <SquadFlowDemo />
+            <h3 className={styles.tourHeading}>Watch the full tour</h3>
             <TourVideo />
             <p className="fairy-walkthrough-link"><Link className="text-link" href="/walkthrough/">New to Zana? Take the walkthrough <span aria-hidden="true">→</span></Link></p>
-            <ul className={styles.benefits} aria-label="Why use Zana">
-              <li className={styles.benefit}>
-                <div className={styles.mock} aria-hidden="true">
-                  <span className={styles.mockRow}><i className={styles.dotBlue} />zana-app<b>3</b></span>
-                  <span className={styles.mockRow}><i className={styles.dotTeal} />api-gateway<b>2</b></span>
-                  <span className={styles.mockRow}><i className={styles.dotPink} />docs-site<b>1</b></span>
-                </div>
-                <span className={styles.bIcon} aria-hidden="true"><Glyph d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></span>
-                <h3>Every project in reach.</h3><p>Keep sessions with the project they belong to.</p>
-              </li>
-              <li className={styles.benefit}>
-                <div className={styles.mock} aria-hidden="true">
-                  <span className={styles.mockRow}>Refactor auth<em className={styles.pillWork}>Working</em></span>
-                  <span className={styles.mockRow}>Write tests<em className={styles.pillIdle}>Idle</em></span>
-                  <span className={styles.mockRow}>Pick a schema<em className={styles.pillWait}>Waiting</em></span>
-                </div>
-                <span className={styles.bIcon} aria-hidden="true"><Glyph d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M10 21a2 2 0 0 0 4 0" /></span>
-                <h3>Know what needs you.</h3><p>See working, idle, and waiting agents together.</p>
-              </li>
-              <li className={styles.benefit}>
-                <div className={styles.mock} aria-hidden="true">
-                  <span className={styles.bubble}>Use Postgres or SQLite?</span>
-                  <span className={styles.reply}>Postgres<span>Send</span></span>
-                  <span className={styles.done}>Result ready to review</span>
-                </div>
-                <span className={styles.bIcon} aria-hidden="true"><Glyph d="M5 12h14M13 6l6 6-6 6" /></span>
-                <h3>Keep work moving.</h3><p>Answer a question and return to the result.</p>
-              </li>
-            </ul>
           </div>
         </section>
 

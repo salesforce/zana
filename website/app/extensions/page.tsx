@@ -70,7 +70,7 @@ export default function ExtensionsPage() {
             <span className="zcc-kicker">Plugin Guide</span>
             <h2>Every surface a plugin can own.</h2>
             <p className="section-lede">
-              Explore where your plugin can appear. Each annotated view connects a product surface to its SDK contract.
+              Pick a surface to see it in Zana, find its SDK slot, and copy the implementation details for your agent.
             </p>
           </div>
           <PluginGuideMap />

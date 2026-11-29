@@ -1,0 +1,203 @@
+.demo {
+  margin: 6px auto clamp(50px, 8vw, 96px);
+  scroll-margin-top: 90px;
+}
+
+.heading h3 span { color: var(--muted); }
+
+.heading p {
+  max-width: 39ch;
+  margin: 18px 0 2px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.visual { container-type: inline-size; }
+
+.app {
+  --atlas-capture: url('/product-shots/workflow-atlas-refine.webp?v=midnight');
+  display: grid;
+  grid-template-columns: 16.875% minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  /* Start at the Atlas window's 16:10 ratio and let the graph grow when it needs room. */
+  min-height: 62.5cqw;
+  color-scheme: light;
+  background: #f3f6f8;
+  color: #25334a;
+}
+
+.titlebar {
+  position: relative;
+  grid-column: 1 / -1;
+  aspect-ratio: 1280 / 38;
+  background: #eceff3 var(--atlas-capture) left top / 100% auto no-repeat;
+  border-bottom: 1px solid #d7dfe7;
+}
+
+.titlebar .windowLights { top: 50%; }
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  background: #eceff3;
+  border-right: 1px solid #dce4ee;
+}
+
+/* Keep only the sidebar and its footer from the real 1280 × 800 Atlas capture. */
+.sidebar::before, .sidebar::after {
+  content: '';
+  display: block;
+  width: 100%;
+  background: var(--atlas-capture) no-repeat;
+  background-size: 592.593% auto;
+}
+
+.sidebar::before {
+  aspect-ratio: 216 / 430;
+  background-position: left 10.27%;
+}
+
+.sidebar::after {
+  aspect-ratio: 216 / 44;
+  background-position: left bottom;
+}
+
+.workspace {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 9px;
+  background: #f7f9fc;
+}
+
+.appbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-bottom: 1px solid #dbe3ed;
+  background: #eef2f7;
+  font-size: .73rem;
+  font-weight: 650;
+}
+
+.project small { margin-left: 5px; color: #5f6b7d; font-size: inherit; font-weight: 500; }
+.status { display: flex; align-items: center; gap: 6px; color: #405777; white-space: nowrap; }
+.status::before, .agentStatus::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #4585d5; }
+.status[data-complete='true']::before { background: #268264; }
+
+.canvas {
+  position: relative;
+  flex: 1;
+  min-height: 298px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px #dbe3ed;
+  background:
+    radial-gradient(ellipse at 50% 42%, #e3eafd46, transparent 70%),
+    radial-gradient(circle, #b5c4d87d .85px, transparent 1px) 0 0 / 17px 17px,
+    #f7f9fc;
+}
+
+.graph { position: absolute; inset: 0; }
+.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.handoff { color: #8fa4c0; }
+.handoff[data-active='true'] { color: #ae701f; }
+.handoff[data-complete='true'] { color: #64867e; }
+.loop { color: #2d72cb; }
+.rail { fill: none; stroke: currentColor; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.arrowhead, .packet { fill: currentColor; }
+
+.agent {
+  position: absolute;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-content: center;
+  align-items: start;
+  column-gap: 7px;
+  width: min(218px, 42%);
+  /* Match the vertical coordinates in the flow's 424-unit SVG view box. */
+  height: calc(96 / 424 * 100%);
+  padding: 6px 8px;
+  transform: translateX(-50%);
+  border: 1px solid #c9d5e4;
+  border-radius: 12px;
+  background: white;
+  color: #25334a;
+  box-shadow: 0 4px 10px #12345d10, 0 13px 23px #1d355410;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .35s, box-shadow .35s;
+}
+
+.agent:hover, .agent[aria-expanded='true'] { border-color: #366bb4; }
+.agent:focus-visible { outline: 2px solid #1764b8; outline-offset: 2px; }
+.agent[data-status='active'] { border-color: #83a9e0; box-shadow: 0 3px 12px #3169b71d, 0 0 0 3px #b9d8fb60; }
+.agent[data-status='complete'] { border-color: #9bbfb5; }
+.agent[data-role='orchestrator'] { top: calc(28 / 424 * 100%); left: 50%; }
+.agent[data-role='build'] { top: calc(164 / 424 * 100%); left: 27%; }
+.agent[data-role='research'] { top: calc(164 / 424 * 100%); left: 73%; }
+.agent[data-role='review'] { top: calc(300 / 424 * 100%); left: 50%; }
+
+.icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: #e7e9fd; color: #5a4ca3; }
+.agent[data-role='build'] .icon { background: #e3edff; color: #265fba; }
+.agent[data-role='research'] .icon { background: #e2f2ef; color: #1b726d; }
+.agent[data-role='review'] .icon { background: #f6eddf; color: #865727; }
+
+.agent strong, .task { display: block; line-height: 1.24; }
+.agent strong { font-size: .82rem; font-weight: 680; }
+.task { margin-top: 2px; color: #53647e; font-size: .72rem; }
+.agentStatus { grid-column: 2; display: flex; align-items: center; gap: 6px; margin-top: 4px; color: #53647b; font-size: .69rem; line-height: 1.1; }
+.agentStatus::before { width: 6px; height: 6px; background: #8798ae; }
+.agent[data-status='active'] .agentStatus { color: #1a559a; }
+.agent[data-status='active'] .agentStatus::before { background: #397ed1; }
+.agent[data-status='complete'] .agentStatus { color: #1c6956; }
+.agent[data-status='complete'] .agentStatus::before { background: #2a8a71; }
+
+.detail {
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid #dbe3ed;
+  color: #405777;
+  font-size: .86rem;
+}
+
+@media (max-width: 640px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { display: none; }
+  .titlebar { aspect-ratio: auto; height: 24px; background-size: max(100%, 760px) auto; }
+  .titlebar .windowLights { left: 6px; width: 30px; }
+  .workspace { padding: 6px; }
+}
+
+@container (max-width: 440px) {
+  .appbar { padding-inline: 10px; font-size: .75rem; }
+  .project small { display: none; }
+  .agent { width: min(240px, 44%); grid-template-columns: 22px minmax(0, 1fr); column-gap: 6px; padding: 6px; }
+  .icon { width: 22px; height: 23px; border-radius: 5px; }
+  .icon svg { width: 14px; height: 14px; }
+  .agent strong { font-size: .78rem; }
+  .task { font-size: .71rem; }
+  .agentStatus { font-size: .68rem; }
+}
+
+@container (max-width: 365px) {
+  .canvas { min-height: 370px; }
+  .agent[data-role='orchestrator'], .agent[data-role='review'] { width: min(218px, 55%); }
+}
+
+@container (max-width: 280px) {
+  .agentStatus { grid-column: 1 / -1; }
+}
+
+@container (width > 440px) {
+  .graph { scale: .7; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent { transition: none; }
+}

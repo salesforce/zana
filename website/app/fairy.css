@@ -248,6 +248,7 @@
   line-height: 1.8;
 }
 .fairy-demo-section {
+  overflow: clip;
   background: radial-gradient(
     ellipse at 50% 75%,
     color-mix(in srgb, var(--accent-blue) 5%, transparent),
