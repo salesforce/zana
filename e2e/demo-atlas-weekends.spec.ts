@@ -202,9 +202,11 @@ test('demo: build, try and refine Atlas Weekends in Zana Preview', async ({ app 
   ))).toBe(true);
   await tapInPreview(page, exploreLisbon, itinerary);
   await expect(frame.locator('.itinerary li')).toHaveCount(3);
-  await itinerary.evaluate((heading) => heading.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
-  await pause(3_400);
-  mark('end');
-  await page.screenshot({ path: testInfo.outputPath('atlas-weekends-final.png') });
-  if (recording) writeFileSync(join(recording, 'atlas-timeline.json'), JSON.stringify(marks, null, 2));
+  if (recording) {
+    await itinerary.evaluate((heading) => heading.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    await pause(3_400);
+    mark('end');
+    await page.screenshot({ path: testInfo.outputPath('atlas-weekends-final.png') });
+    writeFileSync(join(recording, 'atlas-timeline.json'), JSON.stringify(marks, null, 2));
+  }
 });
