@@ -346,7 +346,7 @@ describe('squadProposalMcpDeps', () => {
     it.each([
       ['detached', { worktree: true }, 'Worktree isolation needs a checked-out branch, but this repository is on a detached HEAD. Turn it off for this launch, or check out a branch.'],
       ['detached', { push: true }, 'Push needs a checked-out branch, but this repository is on a detached HEAD. Turn it off for this launch, or check out a branch.'],
-      ['nonGit', { worktree: true, push: true }, 'Worktree isolation, push needs a checked-out branch, but this folder is not a git repository. Turn it off for this launch, or run git init and make a first commit (a project whose repository is in a subfolder needs that folder added as the project).'],
+      ['nonGit', { worktree: true, push: true }, 'Worktree isolation and push need a checked-out branch, but this folder is not a git repository. Turn them off for this launch, or run git init and make a first commit (a project whose repository is in a subfolder needs that folder added as the project).'],
       ['quick', { worktree: true }, 'Worktree isolation needs a checked-out branch, but this is a quick-agent project. Turn it off for this launch, or use a regular project.']
     ] as const)('%s checkout with %j', async (kind, options, message) => {
       const dir = makeCheckout(kind);
@@ -357,8 +357,20 @@ describe('squadProposalMcpDeps', () => {
       } finally { rmSync(dir, { recursive: true, force: true }); }
     });
     it('names checks when a detached checkout is asked to run them', () => {
-      expect(host.notEligibleMessage('named checks', false, true, true)).toContain('Named checks needs a checked-out branch');
-      expect(host.notEligibleMessage('push', false, false, true)).toContain('no checked-out branch');
+      expect(host.notEligibleMessage(['named checks'], false, true, true)).toContain('Named checks needs a checked-out branch');
+      expect(host.notEligibleMessage(['push'], false, false, true)).toContain('no checked-out branch');
+      expect(host.notEligibleMessage(['worktree isolation', 'push', 'named checks'], false, true, true))
+        .toBe('Worktree isolation, push and named checks need a checked-out branch, but this repository is on a detached HEAD. Turn them off for this launch, or check out a branch.');
+    });
+    it('keeps the bare TARGET_UNAVAILABLE error on the launch-time validation path', async () => {
+      const dir = makeCheckout('emptyCommit');
+      try {
+        const request = { teamId: 'team1', projectId: 'p1', goal: 'go', worktree: true } as never;
+        const preview = await host.resolveSquadComposerPreview({ ...input, worktree: true }, caller);
+        execFileSync('git', ['-C', dir, 'checkout', '--detach']);
+        await expect(host.squadLaunchDeps.validateLaunchPreview('p1', request, preview)).rejects.toThrow(/^TARGET_UNAVAILABLE$/);
+        await expect(host.resolveSquadComposerPreview({ ...input, worktree: true }, caller)).rejects.toThrow(/detached HEAD/);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
     });
     it('keeps previewing a detached or empty-commit checkout when nothing needs a branch', async () => {
       for (const kind of ['detached', 'emptyCommit'] as const) {
