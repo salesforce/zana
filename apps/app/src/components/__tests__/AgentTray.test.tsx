@@ -131,6 +131,8 @@ describe('AgentTray', () => {
     );
     expect(markup.match(/is-modern/g)).toHaveLength(1);
     expect(markup).toContain('data-squad-transport="MODERN"');
+    expect(markup).toContain('aria-description="Modern squad member"');
+    expect(markup).toContain(' · Modern squad member"');
     expect(markup.match(/fleet-kind-thread/g)).toHaveLength(2);
   });
 

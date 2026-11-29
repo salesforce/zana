@@ -43,10 +43,14 @@ describe('AgentBoard squad transport', () => {
     expect(chipKind(modern)).toBe('thread');
     expect(modern.classList.contains('is-modern')).toBe(true);
     expect(modern.getAttribute('data-squad-transport')).toBe('MODERN');
+    expect(modern.getAttribute('aria-description')).toBe('Modern squad member');
+    expect(modern.getAttribute('title')).toBe('Modern squad member');
     const cli = cardButton('CLI job');
     expect(chipKind(cli)).toBe('agent');
     expect(cli.classList.contains('is-modern')).toBe(false);
     expect(cli.getAttribute('data-squad-transport')).toBe('CLI');
+    expect(cli.hasAttribute('aria-description')).toBe(false);
+    expect(cli.getAttribute('title') ?? '').not.toContain('Modern squad member');
   });
 
   it('keeps a live squad session a CLI Agent and tags its nested workers CLI Agent too', () => {
@@ -78,6 +82,8 @@ describe('AgentBoard squad transport', () => {
     const button = cardButton('Modern lead');
     expect(chipKind(button)).toBe('thread');
     expect(button.classList.contains('is-modern')).toBe(true);
+    expect(button.getAttribute('aria-description')).toBe('Modern squad member');
+    expect(button.getAttribute('title')).toContain(' · Modern squad member');
   });
 
   it('groups Modern squad members like a CLI squad: live orchestrator hosts, workers nest', () => {
@@ -120,6 +126,8 @@ describe('AgentBoard squad transport', () => {
     }));
     const workers = Array.from(document.querySelectorAll('.agent-squad-worker'));
     expect(workers.map((button) => button.classList.contains('is-modern'))).toEqual([true]);
+    expect(workers.map((button) => button.getAttribute('aria-description'))).toEqual(['Modern squad member']);
+    expect(workers.map((button) => button.getAttribute('title')?.endsWith(' · Modern squad member'))).toEqual([true]);
     expect(screen.queryByText('Lead thread')).toBeNull();
     expect(screen.queryByText('Writer thread')).toBeNull();
     expect(document.querySelectorAll('.agent-card.is-thread')).toHaveLength(1);

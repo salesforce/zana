@@ -8,7 +8,7 @@ import { profileIcon, personaIcon } from '../lib/profileIcon.js';
 import { squadWorkerVisibility, squadWorkerVisibilityText } from '../lib/squad-worker-visibility.js';
 import { isRecentlyFinished, isRetainedWorkerExit } from '../lib/sessionBuckets.js';
 import { sortProjectsForDisplay, usePersonas, useData, useScheduler, useTeams, useUi } from '../store.js';
-import { agentSessionTransport, isModernSquadThread, squadTransportClass, squadTransportKind } from '../lib/squad-transport.js';
+import { MODERN_SQUAD_MEMBER_LABEL, agentSessionTransport, isModernSquadThread, modernSquadDescription, squadTransportClass, squadTransportKind, withModernSquadLabel } from '../lib/squad-transport.js';
 import { useSessionGit } from '../lib/gitInfo.js';
 import { useAgentCardActions, AgentCardMenu, clampMenuAnchor } from './agentCardActions.js';
 import { useThreadCardActions, ThreadCardMenu, openThreadMenu } from './threadCardActions.js';
@@ -742,7 +742,8 @@ function SquadWorkers({
             className={`agent-squad-worker ${exited ? 'exited' : ''}${w.modernThreadId ? ' is-modern' : ''}`}
             onClick={() => onInspect(w)}
             onContextMenu={(e) => onContextMenu(e, w)}
-            title={`${slotLabel} · ${activity} · ${exited ? `ran ${dur}` : dur}`}
+            aria-description={modernSquadDescription(Boolean(w.modernThreadId))}
+            title={withModernSquadLabel(`${slotLabel} · ${activity} · ${exited ? `ran ${dur}` : dur}`, Boolean(w.modernThreadId))}
           >
             <span className={`tab-agent-dot agent-${exited ? 'done' : w.state}`} aria-hidden="true" />
             <span className="agent-squad-worker-label">{slotLabel}</span>
@@ -1065,6 +1066,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
       schedule?.enabled && schedule.status?.nextRunAt
         ? Date.parse(schedule.status.nextRunAt) - now
         : null;
+    const cohortModern = Boolean(cohort) && transport === 'MODERN';
     const cardButton = (
       <button
         key={t.id}
@@ -1089,7 +1091,8 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
           setMenu({ card: c, ...clampMenuAnchor(e) });
         }}
         aria-current={active ? 'true' : undefined}
-        title={execution ? undefined : `${t.title} · ${subtitle}${showProject ? ` · ${c.projectName}` : ''}`}
+        aria-description={modernSquadDescription(cohortModern)}
+        title={execution ? (cohortModern ? MODERN_SQUAD_MEMBER_LABEL : undefined) : withModernSquadLabel(`${t.title} · ${subtitle}${showProject ? ` · ${c.projectName}` : ''}`, cohortModern)}
       >
         {laneKey === 'working' && (
           // Animated activity bar — the visible "alive" signal for a working
@@ -1311,7 +1314,8 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
           openThreadMenu(e, item.thread, setThreadMenu);
         }}
         aria-current={item.id === activeId ? 'true' : undefined}
-        title={`${item.title} · ${runtime}${showProjectChip ? ` · ${item.projectName}` : ''}`}
+        aria-description={modernSquadDescription(isModernSquadThread(item.thread))}
+        title={withModernSquadLabel(`${item.title} · ${runtime}${showProjectChip ? ` · ${item.projectName}` : ''}`, isModernSquadThread(item.thread))}
       >
         {laneKey === 'working' && (
           <span className="agent-card-activity" aria-hidden="true">

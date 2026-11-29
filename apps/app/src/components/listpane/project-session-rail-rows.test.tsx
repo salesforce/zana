@@ -57,10 +57,12 @@ describe('ProjectThreadRailRow', () => {
 
   it('explains the dotted marker in the tooltip and accessible name, not by outline alone', () => {
     const html = render({ ...thread, originPluginId: 'host-modern-squad' });
-    expect(html).toContain('aria-label="Dev server, Modern squad member"');
+    expect(html).toContain('aria-label="Dev server"');
+    expect(html).toContain('aria-description="Modern squad member"');
     expect(html).toContain('title="Dev server · idle · Modern squad member"');
     const plain = render(thread);
     expect(plain).toContain('aria-label="Dev server"');
+    expect(plain).not.toContain('aria-description');
     expect(plain).not.toContain('Modern squad member');
   });
 });

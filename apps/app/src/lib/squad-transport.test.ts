@@ -5,6 +5,7 @@ import {
   agentSessionTransport,
   MODERN_SQUAD_MEMBER_LABEL,
   isModernSquadThread,
+  modernSquadDescription,
   squadTransport,
   squadTransportClass,
   squadTransportKind,
@@ -74,7 +75,8 @@ describe('squad transport helpers', () => {
 describe('withModernSquadLabel', () => {
   it('appends the Modern label only for Modern squad members', () => {
     expect(withModernSquadLabel('Row', true)).toBe(`Row · ${MODERN_SQUAD_MEMBER_LABEL}`);
-    expect(withModernSquadLabel('Row', true, ', ')).toBe(`Row, ${MODERN_SQUAD_MEMBER_LABEL}`);
+    expect(modernSquadDescription(true)).toBe(MODERN_SQUAD_MEMBER_LABEL);
+    expect(modernSquadDescription(false)).toBeUndefined();
     expect(withModernSquadLabel('Row', false)).toBe('Row');
   });
 });

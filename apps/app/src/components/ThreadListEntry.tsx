@@ -6,7 +6,7 @@ import { showOngoingThreadWork, threadStatusLabel, threadStatusTone } from './th
 import { useThreadWorkingPhrase } from './thread/useThreadWorkingPhrase.js';
 import { ProviderIcon } from './thread/pickers/ProviderIcon.js';
 import { FleetKindChip } from './FleetKindChip.js';
-import { isModernSquadThread, withModernSquadLabel } from '../lib/squad-transport.js';
+import { isModernSquadThread, modernSquadDescription, withModernSquadLabel } from '../lib/squad-transport.js';
 import {
   getThreadListIndicatorLabel,
   resolveThreadListIndicator,
@@ -71,6 +71,7 @@ export function ThreadListEntry({
       }}
       onContextMenu={onContextMenu}
       aria-current={active ? 'true' : undefined}
+      aria-description={modernSquadDescription(modernSquad)}
       title={withModernSquadLabel(`${thread.title ?? 'Untitled agent'}${projectName ? ` — ${projectName}` : ''} · ${thread.status}`, modernSquad)}
     >
       <span className="agents-row-icon">

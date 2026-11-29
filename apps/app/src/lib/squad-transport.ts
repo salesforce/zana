@@ -103,8 +103,13 @@ export function squadTransportClass(transport: SquadTransport): string {
 export const MODERN_SQUAD_MEMBER_LABEL = 'Modern squad member';
 
 /** Appends the Modern marker explanation to a row tooltip or accessible name. */
-export function withModernSquadLabel(text: string, modern: boolean, separator = ' · '): string {
-  return modern ? `${text}${separator}${MODERN_SQUAD_MEMBER_LABEL}` : text;
+export function withModernSquadLabel(text: string, modern: boolean): string {
+  return modern ? `${text} · ${MODERN_SQUAD_MEMBER_LABEL}` : text;
+}
+
+/** Accessible description for a Modern row; undefined (attribute omitted) otherwise. */
+export function modernSquadDescription(modern: boolean): string | undefined {
+  return modern ? MODERN_SQUAD_MEMBER_LABEL : undefined;
 }
 
 export function isModernSquadThread(thread: { originPluginId?: string | null }): boolean {

@@ -17,7 +17,7 @@ import {
 } from '../fleet-item.js';
 import type { ThreadListItem } from '../../thread-store.js';
 import { AgentRowDetail } from './AgentRowDetail.js';
-import { isModernSquadThread, withModernSquadLabel } from '../../lib/squad-transport.js';
+import { isModernSquadThread, modernSquadDescription, withModernSquadLabel } from '../../lib/squad-transport.js';
 import { sessionRailTitle } from '../../lib/sessionRailTitle.js';
 
 export function ProjectAgentRailRow({
@@ -144,7 +144,8 @@ export function ProjectThreadRailRow({
           onOpen();
         }}
         onContextMenu={onContextMenu}
-        aria-label={withModernSquadLabel(title, modernSquad, ', ')}
+        aria-label={title}
+        aria-description={modernSquadDescription(modernSquad)}
         aria-current={active ? 'true' : undefined}
         title={withModernSquadLabel(`${title} · ${thread.status}`, modernSquad)}
       >

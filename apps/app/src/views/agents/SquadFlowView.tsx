@@ -27,6 +27,7 @@ import {
 } from '@/lib/squadLaunchGroups';
 import { SquadSwitcher, type SquadSwitcherItem } from '@/components/SquadSwitcher';
 import { teamRunLabel } from '@/lib/executionIdentity';
+import { withModernSquadLabel } from '@/lib/squad-transport';
 import { childRowCounts, edgeRoute, layout, NODE_W, nodeNotice, simplify } from './squadFlowLayout';
 
 /**
@@ -320,7 +321,8 @@ function flowNodeTitle(node: SquadFlowNode, compact: boolean): string {
     : compact ? 'Tap to open agent' : node.job?.executionId
       ? 'Click to inspect job details, double-click to open terminal'
       : 'Click to open terminal';
-  return `${label} (${action})`;
+  const text = `${label} (${action})`;
+  return node.inspectionTarget.type === 'thread' && node.job ? withModernSquadLabel(text, true) : text;
 }
 
 export function SquadGraph({ graph, onInspectExecution, pannable = true }: {
