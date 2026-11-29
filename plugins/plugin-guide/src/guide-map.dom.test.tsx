@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProductMap } from './product-map.js';
 import { FIXTURE_AUTHORED_WIDTH, MAX_FIXTURE_SCALE, SURFACE_NUMBERS, spatialFixtureGeometry } from './annotation.js';
-import { PaletteWireframe, SurfaceMapContext } from './wireframes.js';
+import { AppShellWireframe, PaletteWireframe, SurfaceMapContext, ThreadWireframe } from './wireframes.js';
 import { ProjectShellWireframe, SurfaceMapContext as WebsiteSurfaceMap } from '../../../website/lib/plugin-guide/wireframes.js';
 import { ProductMap as WebsiteProductMap } from '../../../website/lib/plugin-guide/product-map.js';
 import { spatialFixtureGeometry as websiteSpatialFixtureGeometry } from '../../../website/lib/plugin-guide/annotation.js';
@@ -100,6 +100,25 @@ describe('ProductMap click-away', () => {
 });
 
 describe('spatial fixtures', () => {
+  it('shows the checkout examples in the app shell and thread when enabled', () => {
+    const context = {
+      activeId: null,
+      expandedId: null,
+      setActiveId: () => undefined,
+      numberOf: (id: string) => SURFACE_NUMBERS.get(id) ?? null,
+      exampleContent: true
+    };
+    const appShell = mount(createElement(SurfaceMapContext.Provider, { value: context }, createElement(AppShellWireframe)));
+    expect(appShell.querySelector('.plugin-guide-example-tasks')?.textContent).toContain('Checkout launch');
+    (appShell as HTMLElement & { unmount(): void }).unmount();
+
+    const thread = mount(createElement(SurfaceMapContext.Provider, { value: context }, createElement(ThreadWireframe)));
+    expect(thread.querySelector('[data-guide-region="experimental_timelineRenderer"]')?.textContent).toContain('20 tests · 18 passed · 2 flaky');
+    expect(thread.querySelector('[data-guide-region="messageDirective"]')?.textContent).toContain('Checkout retry rate');
+    expect(thread.querySelector('.plugin-guide-side-body')?.textContent).toContain('Verify payment retry');
+    (thread as HTMLElement & { unmount(): void }).unmount();
+  });
+
   it('lays every wireframe out at the authored width and scales it as one picture', () => {
     const host = mount(createElement(ProductMap, { initialSlideId: 'thread' }));
     const fixtures = [...host.querySelectorAll<HTMLElement>('.plugin-guide-spatial-inner')];
