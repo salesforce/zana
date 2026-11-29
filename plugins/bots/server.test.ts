@@ -70,6 +70,23 @@ async function load(extra: Record<string, unknown> = {}) {
 }
 
 describe('bots plugin', () => {
+  it('reads scoped activity and broadcasts updates only for recognized archived bot threads', async () => {
+    const { harness, threads } = await load();
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
+    const { threadId } = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
+    await expect(harness.callRpc('activity')).resolves.toMatchObject({ workingCount: 1 });
+    await expect(harness.callRpc('activity', { projectId: 'default' })).resolves.toMatchObject({ hasBots: false });
+    await expect(harness.callRpc('activity', { projectId: {} })).rejects.toThrow('Invalid project ID');
+    const published = harness.published.length;
+    const main = threads.get(threadId)!;
+    await harness.emitThreadEvent('thread.archived', { thread: { ...main, id: 'unrelated' } });
+    expect(harness.published).toHaveLength(published);
+    main.archivedAt = 1;
+    await harness.emitThreadEvent('thread.archived', { thread: main });
+    expect(harness.published).toHaveLength(published + 1);
+    await expect(harness.callRpc('activity', { projectId: 'proj-a' })).resolves.toMatchObject({ workingCount: 0 });
+  });
+
   it('pins all bot launches to the same registered machine and preserves the pin through disconnects', async () => {
     const machines = [
       { id: 'h', name: 'Primary', connected: true, isDefault: true },

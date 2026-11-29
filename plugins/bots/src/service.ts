@@ -20,11 +20,11 @@ import {
   type RoutineInput
 } from './model.js';
 import { runDirectRoutine } from './direct-routines.js';
+import { ACTIVE_STATUSES, readBotActivity } from './activity.js';
 import { TrustLedger } from './policy.js';
 import { BotStore, findRoutine, type BotJob } from './store.js';
 
 export const BOTS_CHANGED_CHANNEL = 'bots:changed';
-const ACTIVE_STATUSES = new Set(['active', 'starting', 'stopping']);
 /** Routine minutes re-checked after a late or skipped tick (or a restart). */
 export const TICK_CATCH_UP_MINUTES = 10;
 const LAST_TICK_KEY = 'routines:lastTickAt';
@@ -238,6 +238,10 @@ export class BotService {
   async listViews(): Promise<BotView[]> {
     const bots = await this.store.list();
     return Promise.all(bots.map((bot) => this.view(bot)));
+  }
+
+  activity(projectId: string | null) {
+    return readBotActivity(this.store.snapshot(), this.store.jobsSnapshot(), id => this.peek(id), this.now(), projectId);
   }
 
   private async allJobs(botId: string): Promise<BotJobView[]> {

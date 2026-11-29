@@ -214,6 +214,7 @@ export type {
   PluginNavPanelPlacement,
   PluginNavPanelRegistration,
   PluginSidebarSectionProps,
+  PluginActivityPanelProps,
   PluginSettingsSectionRegistration,
   PluginNotificationSoundProviderRegistration,
   PluginHomepageSectionRegistration,

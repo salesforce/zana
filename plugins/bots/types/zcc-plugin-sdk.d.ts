@@ -891,6 +891,11 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     dragHandle?: import('react').HTMLAttributes<HTMLElement>;
     onNavigate?: (event: { preventDefault(): void }) => void;
   }
+  export interface PluginActivityPanelProps {
+    projectId: string | null;
+    onNavigate(): void;
+    onWorkingCountChange(count: number): void;
+  }
 
   export function useRpc(): { call<T = unknown>(method: string, input?: unknown): Promise<T> };
   export function useRealtime(channel: string, handler: (payload: unknown) => void): void;

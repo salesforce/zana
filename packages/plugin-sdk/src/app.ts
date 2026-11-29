@@ -75,6 +75,7 @@ export type {
   PluginNavPanelProps,
   BasicSidebarSectionProps,
   PluginSidebarSectionProps,
+  PluginActivityPanelProps,
   PluginNavPanelRegistration,
   PluginNewThreadPanelActionRegistration,
   PluginPendingInteractionProps,
