@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { useEffect, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -12,7 +14,7 @@ vi.mock('../explorer/ExplorerEditor.js', () => ({ default: ({ value, onChange, o
   useEffect(() => { onMount?.(editor, {}); }, []);
   return <textarea aria-label="Markdown source" value={value} readOnly={options.readOnly} onChange={event => onChange(event.target.value)} />;
 } }));
-vi.mock('../../views/library/library/LibraryMarkdownEditor.js', () => ({ LibraryMarkdownEditor: ({ value, onChange, editable }: any) => <textarea className="tiptap" aria-label="Document content" value={value} readOnly={!editable} onChange={event => onChange(event.target.value)} /> }));
+vi.mock('../../views/library/library/LibraryMarkdownEditor.js', () => ({ LibraryMarkdownEditor: ({ value, onChange, editable }: any) => <textarea className="tiptap library-md-editor-surface" aria-label="Document content" value={value} readOnly={!editable} onChange={event => onChange(event.target.value)} /> }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 function Harness({ original = '# Heading\n\nA **bold** phrase\n\n- [ ] Task\n', readOnly = false, save = vi.fn() }: { original?: string; readOnly?: boolean; save?: () => void }) {
@@ -179,4 +181,24 @@ it('leaves Undo in the Find field to its native text editing', async () => {
   fireEvent.change(find, { target: { value: 'Task' } });
   expect(fireEvent.keyDown(find, { key: 'z', ctrlKey: true })).toBe(true);
   expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+});
+
+it('uncaps Edit mode surface inside .thread-file-preview while keeping standalone Library capped at 840px', async () => {
+  const style = document.createElement('style');
+  style.textContent = readFileSync(resolve(__dirname, 'markdown-document.css'), 'utf8');
+  document.head.appendChild(style);
+  try {
+    const threadView = render(<div className="thread-file-preview"><Harness /></div>);
+    fireEvent.click(threadView.getByRole('button', { name: 'Edit', exact: true }));
+    const threadSurface = await threadView.findByLabelText('Document content');
+    expect(getComputedStyle(threadSurface).maxWidth).toBe('none');
+    threadView.unmount();
+
+    const libraryView = render(<div className="library-md-pane"><Harness /></div>);
+    fireEvent.click(libraryView.getByRole('button', { name: 'Edit', exact: true }));
+    const librarySurface = await libraryView.findByLabelText('Document content');
+    expect(getComputedStyle(librarySurface).maxWidth).toBe('840px');
+  } finally {
+    style.remove();
+  }
 });

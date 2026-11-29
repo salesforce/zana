@@ -403,3 +403,130 @@ it('drops a late close from the previous owner and closes a local view without a
   await act(async () => { pending.resolve(true); await closing; });
   expect(view.result.current.state.tabs).toEqual([]); expect(listTerminals).not.toHaveBeenCalled();
 });
+
+it('scales width proportionally with ResizeObserver, preserves ratio across clamps, and cleans up on unmount', async () => {
+  let containerWidth = 1200;
+  const hostEl = document.createElement('div');
+  let observerCallback: ResizeObserverCallback | null = null;
+  const disconnect = vi.fn();
+  const observe = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(cb: ResizeObserverCallback) { observerCallback = cb; }
+    observe = observe;
+    unobserve = vi.fn();
+    disconnect = disconnect;
+  });
+
+  const view = renderHook(() => useThreadSecondaryPanel('thread-resize', {
+    getContainerWidthPx: () => containerWidth,
+    getContainerElement: () => hostEl
+  }));
+  await act(async () => {});
+  expect(observe).toHaveBeenCalledWith(hostEl);
+
+  act(() => view.result.current.open());
+  expect(view.result.current.state.widthPx).toBe(600);
+
+  const fireResize = (nextWidth: number) => {
+    containerWidth = nextWidth;
+    act(() => observerCallback?.([{ contentRect: { width: nextWidth } } as ResizeObserverEntry], {} as ResizeObserver));
+  };
+
+  fireResize(1600);
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  fireResize(400);
+  expect(view.result.current.state.widthPx).toBe(288);
+
+  fireResize(1600);
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  act(() => view.result.current.setWidth(480, 1200));
+  fireResize(1500);
+  expect(view.result.current.state.widthPx).toBe(600);
+
+  act(() => view.result.current.toggleMaximized());
+  fireResize(2000);
+  expect(view.result.current.state.isMaximized).toBe(true);
+  act(() => view.result.current.toggleMaximized());
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  fireResize(0);
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  useCompactLayout.mockReturnValue(true);
+  view.rerender();
+  fireResize(1000);
+  expect(view.result.current.state.isOpen).toBe(false);
+
+  await act(async () => vi.advanceTimersByTime(500));
+  expect(updateTabs).not.toHaveBeenCalled();
+
+  view.unmount();
+  expect(disconnect).toHaveBeenCalledOnce();
+  vi.unstubAllGlobals();
+});
+
+it('handles initial zero container width, owner changes, and window resize fallback without ResizeObserver', async () => {
+  let containerWidth = 0;
+  const hostEl = document.createElement('div');
+  let observerCallback: ResizeObserverCallback | null = null;
+  const disconnect = vi.fn();
+  const observe = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(cb: ResizeObserverCallback) { observerCallback = cb; }
+    observe = observe;
+    unobserve = vi.fn();
+    disconnect = disconnect;
+  });
+
+  persistSecondaryPanel('thread-legacy', {
+    ...emptySecondaryPanelState(),
+    isOpen: true,
+    widthPx: 600
+  });
+
+  const view = renderHook(
+    ({ owner }) => useThreadSecondaryPanel(owner, {
+      getContainerWidthPx: () => containerWidth,
+      getContainerElement: () => hostEl
+    }),
+    { initialProps: { owner: 'thread-legacy' } }
+  );
+  await act(async () => {});
+  expect(view.result.current.state.widthPx).toBe(600);
+
+  // First valid measurement at 1200px establishes 0.5 baseline without jumping widthPx.
+  containerWidth = 1200;
+  act(() => observerCallback?.([{ contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver));
+  expect(view.result.current.state.widthPx).toBe(600);
+  expect(view.result.current.state.widthRatio).toBe(0.5);
+
+  // Subsequent growth scales proportionally.
+  containerWidth = 1600;
+  act(() => observerCallback?.([{ contentRect: { width: 1600 } } as ResizeObserverEntry], {} as ResizeObserver));
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  // Owner change disconnects previous observer and attaches a fresh one.
+  view.rerender({ owner: 'thread-next' });
+  await act(async () => {});
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(observe).toHaveBeenCalledTimes(2);
+  view.unmount();
+  vi.unstubAllGlobals();
+
+  // Window resize fallback when ResizeObserver is unavailable.
+  vi.stubGlobal('ResizeObserver', undefined);
+  let fallbackWidth = 1000;
+  const fallbackView = renderHook(() => useThreadSecondaryPanel('thread-fallback', {
+    getContainerWidthPx: () => fallbackWidth
+  }));
+  await act(async () => {});
+  act(() => fallbackView.result.current.open());
+  expect(fallbackView.result.current.state.widthPx).toBe(500);
+  fallbackWidth = 1400;
+  act(() => window.dispatchEvent(new Event('resize')));
+  expect(fallbackView.result.current.state.widthPx).toBe(700);
+  fallbackView.unmount();
+  vi.unstubAllGlobals();
+});

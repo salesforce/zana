@@ -38248,7 +38248,7 @@ a.thread-message-source-label:hover {
   display: flex;
   flex-direction: column;
   align-self: stretch;
-  flex: 0 0 var(--thread-secondary-width, 22rem);
+  flex: 0 0 min(var(--thread-secondary-width, 22rem), 70%);
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--border);
@@ -38946,7 +38946,7 @@ body.resizing-col .thread-secondary-resizer:active::after {
 }
 
 .thread-file-preview .inbox-md {
-  max-width: 42rem;
+  max-width: none;
 }
 
 .thread-file-preview-lines {

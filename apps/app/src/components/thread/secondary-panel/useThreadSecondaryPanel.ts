@@ -13,6 +13,7 @@ import {
   hasStoredSecondaryPanel,
   persistSecondaryPanel,
   restoreSecondaryPanel,
+  scaleSecondaryPanelWidth,
   secondaryPanelStatesEqual,
   type ThreadSecondaryPanelState
 } from './threadSecondaryPanelState.js';
@@ -50,6 +51,7 @@ export function useSecondaryPanel(
     syncServer?: boolean;
     modal?: boolean;
     getContainerWidthPx?: () => number;
+    getContainerElement?: () => HTMLElement | null | undefined;
   }
 ) {
   const compact = useCompactLayout();
@@ -58,12 +60,14 @@ export function useSecondaryPanel(
   const layoutRef = useRef({
     compact,
     modal: options?.modal === true,
-    getContainerWidthPx: options?.getContainerWidthPx
+    getContainerWidthPx: options?.getContainerWidthPx,
+    getContainerElement: options?.getContainerElement
   });
   layoutRef.current = {
     compact,
     modal: options?.modal === true,
-    getContainerWidthPx: options?.getContainerWidthPx
+    getContainerWidthPx: options?.getContainerWidthPx,
+    getContainerElement: options?.getContainerElement
   };
   const ownerRef = useRef({ id: ownerId });
   if (ownerRef.current.id !== ownerId) ownerRef.current = { id: ownerId };
@@ -246,6 +250,46 @@ export function useSecondaryPanel(
     });
   }, [applyRemoteTabs, ownerId, syncServer]);
 
+  const lastContainerWidthRef = useRef(0);
+  const syncWidthToContainer = useCallback((observedWidthPx?: number) => {
+    if (layoutRef.current.compact) return;
+    const rawWidth = observedWidthPx !== undefined && observedWidthPx > 0
+      ? observedWidthPx
+      : (layoutRef.current.getContainerWidthPx?.() ?? 0);
+    if (!(rawWidth > 0)) return;
+    const previousWidth = lastContainerWidthRef.current;
+    lastContainerWidthRef.current = rawWidth;
+    setState((current) => scaleSecondaryPanelWidth(current, rawWidth, previousWidth));
+  }, []);
+
+  useEffect(() => {
+    lastContainerWidthRef.current = layoutRef.current.getContainerWidthPx?.() ?? 0;
+  }, [ownerId]);
+
+  useEffect(() => {
+    if (compact || !state.isOpen || state.isMaximized) return;
+    syncWidthToContainer();
+  }, [compact, ownerId, state.isMaximized, state.isOpen, syncWidthToContainer]);
+
+  useEffect(() => {
+    const element = layoutRef.current.getContainerElement?.();
+    const onWindowResize = () => syncWidthToContainer();
+    window.addEventListener('resize', onWindowResize);
+    let observer: ResizeObserver | undefined;
+    if (element && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver((entries) => {
+        const entryWidth = entries[0]?.contentRect?.width;
+        const width = layoutRef.current.getContainerWidthPx?.() || entryWidth || 0;
+        syncWidthToContainer(width);
+      });
+      observer.observe(element);
+    }
+    return () => {
+      window.removeEventListener('resize', onWindowResize);
+      observer?.disconnect();
+    };
+  }, [ownerId, syncWidthToContainer]);
+
   const update = useCallback((recipe: (current: ThreadSecondaryPanelState) => ThreadSecondaryPanelState) => {
     setState((current) => {
       const next = applySecondaryPanelOpenWidth(current, recipe(current), {
@@ -300,7 +344,11 @@ export function useSecondaryPanel(
 
 export function useThreadSecondaryPanel(
   threadId: string | undefined,
-  options?: { modal?: boolean; getContainerWidthPx?: () => number }
+  options?: {
+    modal?: boolean;
+    getContainerWidthPx?: () => number;
+    getContainerElement?: () => HTMLElement | null | undefined;
+  }
 ) {
   return useSecondaryPanel(threadId, { syncServer: true, ...options });
 }

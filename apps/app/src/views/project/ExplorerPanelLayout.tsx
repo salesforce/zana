@@ -16,7 +16,8 @@ function ProjectExplorerPanel({ projectId, children }: { projectId: string; chil
   const compact = useCompactLayout();
   const ownerId = `project-explorer:${projectId}`;
   const panel = useSecondaryPanel(ownerId, {
-    getContainerWidthPx: () => viewRef.current?.clientWidth || 1200
+    getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0,
+    getContainerElement: () => viewRef.current
   });
   const active = activeClosableTab(panel.state);
   const { addTab, activateTab, close } = panel;

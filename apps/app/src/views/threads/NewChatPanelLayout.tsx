@@ -54,7 +54,10 @@ function DraftChatPanel({ scopeId, project, hostId, children, onHandoff }: NewCh
   const basicCompact = useBasicPanelLayout(viewRef, basic);
   const compact = useCompactLayout();
   const pane = useOptionalPaneContext();
-  const panel = useSecondaryPanel(ownerId, { getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0 });
+  const panel = useSecondaryPanel(ownerId, {
+    getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0,
+    getContainerElement: () => viewRef.current
+  });
   const wasBasicPanelOpen = useRef(false);
   useEffect(() => {
     if (basic && wasBasicPanelOpen.current && !panel.state.isOpen) {

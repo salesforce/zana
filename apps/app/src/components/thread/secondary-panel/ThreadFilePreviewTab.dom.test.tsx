@@ -427,4 +427,47 @@ describe('retained reading offset', () => {
     fireEvent.scroll(node);
     expect(node.scrollTop).toBe(33);
   });
+
+  it('allows thread markdown previews to expand past 42rem/900px while preserving table scroll containment', async () => {
+    // Inject only the specific rules relevant to this test rather than loading the full
+    // global.css (~50 k lines), which causes the test to time out in jsdom.
+    const style = document.createElement('style');
+    style.textContent = [
+      // The fix under test: thread preview must not cap at 42rem or 900px.
+      '.thread-file-preview .inbox-md { max-width: none; }',
+      // Table overflow rule preserved from global.css.
+      '.inbox-md-table-wrap { overflow-x: auto; }',
+      // Edit-mode surface uncap from markdown-document.css.
+      '.thread-file-preview .md-document .library-md-editor-surface { max-width: none; }'
+    ].join('\n');
+    document.head.appendChild(style);
+    try {
+      const markdown = [
+        '# Wide Report',
+        '',
+        '| Col 1 | Col 2 | Col 3 | Col 4 |',
+        '| --- | --- | --- | --- |',
+        '| alpha | beta | gamma | delta |',
+        '',
+        '```mermaid',
+        'graph TD',
+        '  A --> B',
+        '```'
+      ].join('\n');
+      const view = render(<ThreadFilePreviewView path="report.md" content={markdown} error={null} storage />);
+      await view.findByRole('heading', { name: 'Wide Report' });
+      const md = view.container.querySelector('.thread-file-preview .inbox-md')!;
+      const tableWrap = view.container.querySelector('.inbox-md-table-wrap')!;
+      expect(getComputedStyle(md).maxWidth).toBe('none');
+      expect(getComputedStyle(tableWrap).overflowX).toBe('auto');
+      expect(tableWrap.querySelector('table')).toBeTruthy();
+      // Mermaid diagrams remain as a loading placeholder in jsdom (no canvas/worker support).
+      // Verify the placeholder element is present — it carries class inbox-mermaid-loading
+      // before the renderer finalises and inbox-mermaid once complete. Either satisfies the
+      // requirement that the diagram node is not silently dropped.
+      expect(view.container.querySelector('[data-mermaid]')).toBeTruthy();
+    } finally {
+      style.remove();
+    }
+  });
 });

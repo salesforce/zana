@@ -431,4 +431,36 @@ describe('ThreadSecondaryPanel chrome', () => {
     expect(html).toContain('Restore conversation');
     expect(html).toContain('is-maximized');
   });
+
+  it('applies --thread-secondary-width from state and forwards drag resize measurements', () => {
+    const onResize = vi.fn();
+    const state = { ...openSecondaryPanel(emptySecondaryPanelState()), widthPx: 800, widthRatio: 0.5 };
+    const view = render(
+      <ThreadSecondaryPanel
+        state={state}
+        onSelectInfo={noop}
+        onSelectDiff={noop}
+        onNewTab={noop}
+        onCloseTab={noop}
+        onActivateTab={noop}
+        onToggleMaximized={noop}
+        onHide={noop}
+        onResize={onResize}
+      >
+        body
+      </ThreadSecondaryPanel>
+    );
+    const aside = view.getByTestId('thread-secondary-panel');
+    expect(aside.style.getPropertyValue('--thread-secondary-width')).toBe('800px');
+
+    Object.defineProperty(aside.parentElement!, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ right: 1600, width: 1600 })
+    });
+    const resizer = view.getByRole('separator', { name: 'Resize right panel' });
+    fireEvent.mouseDown(resizer, { button: 0 });
+    fireEvent.mouseMove(window, { clientX: 960, buttons: 1 });
+    fireEvent.mouseUp(window);
+    expect(onResize).toHaveBeenCalledWith(640, 1600);
+  });
 });

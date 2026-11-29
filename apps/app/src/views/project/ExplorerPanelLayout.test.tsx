@@ -99,9 +99,11 @@ describe('ExplorerPanelLayout', () => {
   });
 
   it('maximizes and restores without remounting the Explorer', () => {
-    render(ui()); open();
-    const files = screen.getByText('Project files');
+    render(ui());
     const host = screen.getByTestId('explorer-panel-layout');
+    Object.defineProperty(host, 'clientWidth', { configurable: true, value: 1200 });
+    open();
+    const files = screen.getByText('Project files');
     expect(host.style.getPropertyValue('--thread-secondary-width')).toBe('600px');
     fireEvent.click(screen.getByTestId('thread-secondary-maximize'));
     expect(host.classList.contains('is-secondary-maximized')).toBe(true);
