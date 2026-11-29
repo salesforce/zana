@@ -148,9 +148,9 @@
 }
 
 /* The app chrome is user-select: none (styles/global.css). The previewed file's
-   name is something people copy, so the header path and the binary/too-large
-   fallback title opt back in. Neither is a click or drag target. */
-.thread-file-preview-path,
+   name is something people copy, so the binary/too-large fallback title opts
+   back in (the header path does the same in global.css). Not a click or drag
+   target. */
 .thread-file-preview-fallback h2 {
   user-select: text;
   -webkit-user-select: text;

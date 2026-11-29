@@ -38811,6 +38811,11 @@ body.resizing-col .thread-secondary-resizer:active::after {
   font-size: 12px;
   line-height: 1.35;
   white-space: nowrap;
+  /* The previewed file's name is something people copy; the app chrome is
+     user-select: none. The header is not a click or drag target. */
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .thread-file-preview-dir {
