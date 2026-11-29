@@ -7,7 +7,9 @@
  * had no scroll container of its own, so `scrollIntoView({ block: 'nearest' })`
  * on a result near the bottom scrolled the whole shell: the title bar row moved
  * up and the fixed sidebar controls were drawn over the list. jsdom has no
- * layout, so this loads the real stylesheets into real Chromium.
+ * layout, so this loads the real stylesheets into real Chromium. The markup is
+ * simplified, but in the app `SettingsPane` renders as a direct child of
+ * `.app-shell` on desktop (`App.tsx`), which is the chain built here.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -40,11 +42,19 @@ test('scrolling to a search result scrolls the results list, never the app shell
       document.getElementById(`r${59}`)!.scrollIntoView({ block: 'nearest' });
       return {
         shellScrollTop: document.getElementById('shell')!.scrollTop,
-        listScrollTop: document.getElementById('results')!.scrollTop
+        listScrollTop: document.getElementById('results')!.scrollTop,
+        listClientHeight: document.getElementById('results')!.clientHeight,
+        listScrollHeight: document.getElementById('results')!.scrollHeight,
+        railBottom: document.querySelector('.sidebar')!.getBoundingClientRect().bottom,
+        viewportHeight: window.innerHeight
       };
     });
     expect(state.shellScrollTop).toBe(0);
     expect(state.listScrollTop).toBeGreaterThan(0);
+    // The chain above the list is bounded: the list is shorter than its content
+    // and the rail ends inside the viewport, so it can scroll internally.
+    expect(state.listClientHeight).toBeLessThan(state.listScrollHeight);
+    expect(state.railBottom).toBeLessThanOrEqual(state.viewportHeight);
   } finally {
     await browser.close();
   }
