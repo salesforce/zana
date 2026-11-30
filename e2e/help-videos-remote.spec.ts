@@ -1,3 +1,4 @@
+import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +41,7 @@ test.use({ e2e: true, isolateBundledCatalog: true, initialConfig: { sponsorPromp
 
 test('discovers a content-only video and plays, seeks, captions and saves it through the built host, including offline reuse', async ({ app, contentRepo }, testInfo) => {
   const page = app.window;
-  await page.getByTestId('titlebar-help-toggle').click();
+  await selectTitlebarControl(page, page.getByTestId('titlebar-help-toggle'));
   const menu = page.getByRole('dialog', { name: 'Help' });
   await menu.getByRole('button', { name: /^Getting started, / }).click();
   const published = menu.getByRole('button', { name: 'Play Published without an app update, 0:34' });
@@ -69,7 +70,7 @@ test('discovers a content-only video and plays, seeks, captions and saves it thr
   contentRepo.offline = true;
   const downloadsBefore = contentRepo.requests.filter(path => path.endsWith('.mp4')).length;
   await page.reload();
-  await page.getByTestId('titlebar-help-toggle').click();
+  await selectTitlebarControl(page, page.getByTestId('titlebar-help-toggle'));
   await menu.getByRole('button', { name: /^Getting started, / }).click();
   await page.getByRole('button', { name: 'Play Published without an app update, 0:34, watched' }).click();
   await expect.poll(() => player.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(.2);
@@ -79,7 +80,7 @@ test('discovers a content-only video and plays, seeks, captions and saves it thr
 test('an invalid repository catalogue leaves the bundled offline videos working', async ({ app, contentRepo }) => {
   contentRepo.invalid = true;
   const page = app.window;
-  await page.getByTestId('titlebar-help-toggle').click();
+  await selectTitlebarControl(page, page.getByTestId('titlebar-help-toggle'));
   await expect.poll(() => contentRepo.requests.includes('/content/videos/catalogue.json')).toBe(true);
   await expect(page.getByRole('button', { name: /Play Published without/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Getting started, 2 videos' }).click();
@@ -93,7 +94,7 @@ test('a browser without the Electron bridge uses the same catalogue and media en
   try {
     await page.goto(app.window.url());
     expect(await page.evaluate(() => 'cc' in window && window.cc != null)).toBe(false);
-    await page.getByTestId('titlebar-help-toggle').click();
+    await selectTitlebarControl(page, page.getByTestId('titlebar-help-toggle'));
     await page.getByRole('button', { name: /^Getting started, / }).click();
     await page.getByRole('button', { name: 'Play Published without an app update, 0:34' }).click();
     const player = page.getByTestId('help-video-player');
@@ -108,7 +109,7 @@ test('keeps a large category scrollable with release notes reachable and only on
   const nativeWindow = await app.electron.browserWindow(page);
   await nativeWindow.evaluate(win => { win.setSize(1000, 720); win.focus(); win.webContents.focus(); });
   const help = page.getByTestId('titlebar-help-toggle');
-  await help.click();
+  await selectTitlebarControl(page, help);
   await expect.poll(() => contentRepo.requests.includes('/content/videos/catalogue.json')).toBe(true);
   const menu = page.getByRole('dialog', { name: 'Help' });
   const squads = menu.getByRole('button', { name: 'Squads, 9 videos' });
@@ -128,8 +129,8 @@ test('keeps a large category scrollable with release notes reachable and only on
   await expect(squads).toHaveAttribute('aria-expanded', 'false');
   await expect(lastClip).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(help).toBeFocused();
-  await help.click();
+  await expect(moreControls(page)).toBeFocused();
+  await selectTitlebarControl(page, help);
   await expect(squads).toHaveAttribute('aria-expanded', 'false');
 });
 

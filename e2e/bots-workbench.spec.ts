@@ -1,3 +1,4 @@
+import { moreControls, openNotifications } from './fixtures/titlebar-controls.js';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -673,7 +674,7 @@ test('the Bot activity tab shows live work and opens the routine result', async 
   await rpc('create', { name: bot, projectId, providerId: 'fake' });
   await rpc('addRoutine', { bot, routine: { name: 'Check supplies', kind: 'reminder', cron: '0 9 * * *', prompt: 'Review the supply list.', enabled: false } });
 
-  await page.locator('.titlebar-bell').click();
+  await openNotifications(page);
   const panel = page.locator('.quick-access-panel');
   const tabs = panel.getByRole('tablist');
   const activityTab = tabs.getByRole('tab', { name: /^Bot activity/ });
@@ -699,8 +700,9 @@ test('the Bot activity tab shows live work and opens the routine result', async 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
-  await expect(page.locator('.titlebar-bell')).toBeFocused();
-  await page.locator('.titlebar-bell').click();
+  const returnTarget = await page.locator('.titlebar-bell').isVisible() ? page.locator('.titlebar-bell') : moreControls(page);
+  await expect(returnTarget).toBeFocused();
+  await openNotifications(page);
   await activityTab.click();
   await result.click();
   await expect(panel).toHaveCount(0);

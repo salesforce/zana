@@ -31,10 +31,10 @@ export function QuickAccessPanel({ kind, hasActivity, workingCount, children }: 
   };
   const close = () => {
     setOpen(false);
-    const trigger = anchor === 'favorites' ? '.titlebar-fav' : '.titlebar-bell';
-    const button = document.querySelector<HTMLButtonElement>(trigger);
-    const visibleTrigger = button && getComputedStyle(button).display !== 'none' ? button : document.querySelector<HTMLButtonElement>('.sidebar-trigger-overlay > button');
-    visibleTrigger?.focus();
+    // An empty bell disappears when the drawer closes.
+    const bell = anchor === 'notifications' && document.querySelector<HTMLButtonElement>('.titlebar-bell.has-unread');
+    const trigger = bell || document.querySelector<HTMLButtonElement>('.titlebar-more');
+    (trigger ?? document.querySelector<HTMLButtonElement>('.sidebar-trigger-overlay > button'))?.focus();
   };
 
   useEffect(() => {
@@ -46,7 +46,7 @@ export function QuickAccessPanel({ kind, hasActivity, workingCount, children }: 
     const dismiss = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element) || element.contains(target)) return;
-      if (target.closest('.titlebar-bell, .titlebar-fav')) return;
+      if (target.closest('.titlebar-bell')) return;
       setOpen(false);
     };
     document.addEventListener('pointerdown', dismiss, true);

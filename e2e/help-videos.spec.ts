@@ -1,3 +1,4 @@
+import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { test, expect } from './fixtures/app.js';
 
 test.use({ e2e: true, launchEnv: { ZCC_E2E_HELP_VIDEOS_ORIGIN: 'http://127.0.0.1:9/' }, initialConfig: { sponsorPromptDismissed: true, walkthroughCompleted: true } });
@@ -8,7 +9,7 @@ test('the title-bar Help menu keeps page hints and plays the bundled video catal
   await nativeWindow.evaluate((win) => { win.focus(); win.webContents.focus(); });
   const help = page.getByTestId('titlebar-help-toggle');
   await expect(help).toHaveClass(/is-active/);
-  await help.click();
+  await selectTitlebarControl(page, help);
   const menu = page.getByRole('dialog', { name: 'Help' });
   await expect(menu.getByRole('switch', { name: /Page hints/ })).toHaveAttribute('aria-checked', 'true');
   const gettingStarted = menu.getByRole('button', { name: 'Getting started, 2 videos' });
@@ -84,10 +85,10 @@ test('the title-bar Help menu keeps page hints and plays the bundled video catal
 
   await page.keyboard.press('Escape');
   await expect(library).toHaveCount(0);
-  await expect(help).toBeFocused();
+  await expect(moreControls(page)).toBeFocused();
 
   await page.reload();
-  await help.click();
+  await selectTitlebarControl(page, help);
   await expect(gettingStarted).toHaveAttribute('aria-expanded', 'false');
   await gettingStarted.click();
   await expect(menu.getByRole('button', { name: 'Play Your first project in 30 seconds, 0:34, watched' })).toBeVisible();

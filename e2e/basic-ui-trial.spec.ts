@@ -1,3 +1,4 @@
+import { moreControls, openNotifications, openTitlebarControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -98,11 +99,11 @@ test('the New Window sidebar button is available only in Advanced view', async (
   const newWindow = page.getByRole('button', { name: 'New Window', exact: true });
 
   await expect(newWindow).toBeVisible();
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(newWindow).toHaveCount(0);
 
-  await advanced(page).click();
+  await selectTitlebarControl(page, advanced(page));
   await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(newWindow).toBeVisible();
   const opened = app.electron.waitForEvent('window');
@@ -112,98 +113,46 @@ test('the New Window sidebar button is available only in Advanced view', async (
   await secondWindow.close();
 });
 
-test('theme icon sits between the bell and view switch in both desktop views', async ({ app }, testInfo) => {
+test('desktop controls expand on demand and reserve room for native caption buttons', async ({ app }, testInfo) => {
   const page = app.window;
   await dismissConsentOverlays(page);
-  const group = page.getByRole('group', { name: 'Interface view' });
   const bell = page.locator('.titlebar-bell');
-  await expect(basic(page)).toHaveAccessibleName('Basic view');
-  await expect(advanced(page)).toHaveAccessibleName('Advanced view');
-
-  for (const theme of ['light', 'dark'] as const) {
-    await page.evaluate(theme => window.cc.config.set({ theme }), theme);
-    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    for (const width of [1440, 640]) {
-      await resize(app, width, 900);
-      for (const mode of ['advanced', 'basic'] as const) {
-        await (mode === 'basic' ? basic(page) : advanced(page)).click();
-        await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', mode);
-        await expect(bell).toBeVisible();
-        await expect(group).toBeInViewport();
-        const paint = await group.evaluate(node => {
-          const active = node.querySelector('[aria-pressed="true"]')!;
-          return {
-            background: getComputedStyle(node).backgroundColor,
-            titlebar: getComputedStyle(node.parentElement!).backgroundColor,
-            selected: getComputedStyle(active).backgroundColor,
-            selectedIcon: getComputedStyle(active).color
-          };
-        });
-        expect(paint.background).not.toBe('rgba(0, 0, 0, 0)');
-        expect(paint.background).not.toBe(paint.titlebar);
-        expect(paint.selected).not.toBe(paint.background);
-        expect(paint.selectedIcon).toBe('rgb(255, 255, 255)');
-        const switchBox = (await group.boundingBox())!;
-        const bellBox = (await bell.boundingBox())!;
-        expect(Math.abs((switchBox.y + switchBox.height / 2) - (bellBox.y + bellBox.height / 2))).toBeLessThan(1);
-        expect(switchBox.width).toBeLessThanOrEqual(64);
-        const appearance = page.getByRole('button', { name: theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode' });
-        await expect(appearance).toBeInViewport();
-        const themeBox = (await appearance.boundingBox())!;
-        expect(themeBox.x - (bellBox.x + bellBox.width)).toBeCloseTo(8, 0);
-        expect(switchBox.x - (themeBox.x + themeBox.width)).toBeCloseTo(6, 0);
-        expect(Math.abs((themeBox.y + themeBox.height / 2) - (bellBox.y + bellBox.height / 2))).toBeLessThan(1);
-        if (mode === 'advanced') {
-          const star = (await page.locator('.titlebar-fav').boundingBox())!;
-          const help = (await page.getByTestId('titlebar-help-toggle').boundingBox())!;
-          expect(star.x + star.width).toBeLessThan(bellBox.x);
-          expect(help.x + help.width).toBeLessThan(star.x);
-        } else {
-          await expect(page.locator('.basic-ui-sidebar-brand')).toHaveCount(0);
-          await expect(page.locator('.conversation-welcome > .zana-brand-icon')).toBeVisible();
-          await expect(basic(page).locator('.zana-brand-icon')).toBeVisible();
-          expect(await basic(page).locator('.zana-brand-icon').evaluate(node => getComputedStyle(node).maskImage)).not.toBe('none');
-        }
-        await captureTrialScreenshot(app, testInfo.outputPath(`icon-switch-${theme}-${mode}-${width}.png`));
-      }
+  const more = moreControls(page);
+  for (const width of [1440, 640]) {
+    await resize(app, width, 900);
+    for (const mode of ['advanced', 'basic'] as const) {
+      await selectTitlebarControl(page, mode === 'basic' ? basic(page) : advanced(page));
+      await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', mode);
+      await expect(bell).toHaveCount(0);
+      await expect(more).toBeFocused();
+      await more.press('Enter');
+      const menu = page.getByRole('group', { name: 'Title bar controls' });
+      await expect(menu.getByRole('button', { name: 'Notifications' })).toBeFocused();
+      await expect(menu.getByRole('group', { name: 'Interface view' })).toBeInViewport();
+      await expect(menu.getByRole('button', { name: /^Switch to .* mode/ })).toBeVisible();
+      await expect(menu.getByRole('button', { name: 'Followed agents' })).toHaveCount(mode === 'advanced' ? 1 : 0);
+      await captureTrialScreenshot(app, testInfo.outputPath(`more-controls-${mode}-${width}.png`));
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
     }
   }
-
-  // The existing bell remains usable from Basic without changing view.
-  await bell.click();
-  await expect(page.locator('.quick-access-panel')).toBeVisible();
+  await openNotifications(page);
+  await expect(bell).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(bell).toBeFocused();
-  await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Switch to light mode' })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(basic(page)).toBeFocused();
-  await advanced(page).focus();
-  await page.keyboard.press('Enter');
-  await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
-  await basic(page).focus();
-  await page.keyboard.press('Space');
-  await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
-
-  // Validate the CSS caption reserve without claiming a native Windows run.
+  await expect(bell).toHaveCount(0);
+  await expect(more).toBeFocused();
   await page.locator('.app-shell').evaluate(node => {
     node.setAttribute('data-windows-caption', 'true');
     (node as HTMLElement).style.setProperty('--windows-caption-reserve', '142px');
   });
-  const reservedSwitch = (await group.boundingBox())!;
-  const reservedBell = (await bell.boundingBox())!;
-  const reservedTheme = (await page.locator('.titlebar-theme').boundingBox())!;
-  expect(reservedTheme.x - (reservedBell.x + reservedBell.width)).toBeCloseTo(8, 0);
-  expect(reservedSwitch.x - (reservedTheme.x + reservedTheme.width)).toBeCloseTo(6, 0);
-  expect(await group.evaluate(node => innerWidth - node.getBoundingClientRect().right)).toBeGreaterThanOrEqual(142);
+  expect(await more.evaluate(node => innerWidth - node.getBoundingClientRect().right)).toBeGreaterThanOrEqual(142);
 });
 
 test('theme shortcut persists across both views and search focus surrounds the rounded field', async ({ app }, testInfo) => {
   const page = app.window;
   await dismissConsentOverlays(page);
   await resize(app, 1440, 900);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   const search = page.getByRole('searchbox', { name: 'Search chats' });
   await search.fill('no matching conversations');
@@ -230,18 +179,18 @@ test('theme shortcut persists across both views and search focus surrounds the r
   await page.keyboard.press('Escape');
   await expect(search).toHaveValue('');
   await expect(search).toBeFocused();
-  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Switch to dark mode' }));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).theme)).toBe('dark');
-  await advanced(page).click();
-  await page.getByRole('button', { name: 'Switch to light mode' }).click();
+  await selectTitlebarControl(page, advanced(page));
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Switch to light mode' }));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).theme)).toBe('light');
   await captureTrialScreenshot(app, testInfo.outputPath('advanced-theme-shortcut-light.png'));
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
-  await basic(page).click();
-  await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
+  await expect((await openTitlebarControls(page)).getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
+  await selectTitlebarControl(page, basic(page));
+  await expect((await openTitlebarControls(page)).getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
 });
 
 test('Files tab alignment centers the icon and label in Basic without changing other tabs', async ({ app }, testInfo) => {
@@ -250,12 +199,12 @@ test('Files tab alignment centers the icon and label in Basic without changing o
   await resize(app, 1440, 900);
   const { ids, path } = await projectAndThreads(app, ['Review the Files tab']);
   await navigate(page, `/threads/${ids[0]}`);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await openResult(page, ids[0]!, join(path, 'result.html'));
   const files = page.getByTestId('thread-info-pin');
   await expect(files).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
-    if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+    if (theme === 'dark') await selectTitlebarControl(page, page.getByRole('button', { name: 'Switch to dark mode' }));
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     const geometry = await files.evaluate(node => {
       const icon = node.querySelector('svg')!.getBoundingClientRect();
@@ -284,7 +233,7 @@ test('Basic sidebar collapses beside the window controls and restores its state 
   const { ids } = await projectAndThreads(app, ['Keep the project history together', 'Another project conversation']);
   await navigate(page, '/');
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page)).toBeVisible();
   const draft = page.getByTestId('thread-command-input');
   await draft.fill('Keep this draft while collapsing');
@@ -302,7 +251,7 @@ test('Basic sidebar collapses beside the window controls and restores its state 
   expect(position.appRegion).toBe('no-drag');
   const expandedWidth = (await page.locator('.home-panel').boundingBox())!.width;
   await captureTrialScreenshot(app, testInfo.outputPath('basic-sidebar-toggle-expanded.png'));
-  await toggle.click();
+  await selectTitlebarControl(page, toggle);
   await expect(toggle).toHaveAccessibleName('Expand sidebar');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(sidebar(page)).toBeHidden();
@@ -317,10 +266,10 @@ test('Basic sidebar collapses beside the window controls and restores its state 
   await expect(sidebar(page).getByRole('link', { name: 'Keep the project history together' })).toBeVisible();
   await expect(sidebar(page).getByRole('link', { name: 'Another project conversation' })).toBeHidden();
   await expect(draft).toHaveText('Keep this draft while collapsing');
-  await toggle.click();
-  await advanced(page).click();
+  await selectTitlebarControl(page, toggle);
+  await selectTitlebarControl(page, advanced(page));
   await expect(page.locator('.app-shell')).toHaveClass(/sidebar-is-collapsed/);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page)).toBeHidden();
   await resize(app, 640, 800);
   await page.evaluate(() => window.cc.config.set({ theme: 'dark' }));
@@ -332,12 +281,12 @@ test('Basic sidebar collapses beside the window controls and restores its state 
   await navigate(page, '/settings');
   await expect(page.getByTestId('basic-ui-unsupported')).toBeVisible();
   expect((await page.getByTestId('basic-ui-unsupported').boundingBox())!.width).toBeGreaterThan(600);
-  await toggle.click();
+  await selectTitlebarControl(page, toggle);
   await expect(sidebar(page)).toBeVisible();
   await expect(toggle).toHaveAccessibleName('Collapse sidebar');
   await navigate(page, `/threads/${ids[0]}`);
   await expect(page.getByTestId('thread-timeline')).toContainText('Response to: A useful result');
-  await toggle.click();
+  await selectTitlebarControl(page, toggle);
   await expect(sidebar(page)).toBeHidden();
   await expect(page.getByTestId('thread-timeline')).toBeInViewport();
   await captureTrialScreenshot(app, testInfo.outputPath('basic-sidebar-toggle-collapsed-conversation.png'));
@@ -351,7 +300,7 @@ test('Basic sidebar resizes, persists and resets with the same width as Advanced
   const shellWidth = () => page.locator('.app-shell').evaluate(node => getComputedStyle(node).getPropertyValue('--col-nav').trim());
   await expect.poll(shellWidth).toBe('320px');
   await projectAndThreads(app, ['A longer conversation title that benefits from a wider sidebar', 'Keep the project history together']);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   const handle = sidebar(page).getByRole('separator');
   const columnWidth = (rail: Locator) => rail.evaluate(node => {
     const { marginLeft, marginRight } = getComputedStyle(node);
@@ -374,10 +323,10 @@ test('Basic sidebar resizes, persists and resets with the same width as Advanced
   await expect(page.locator('body')).not.toHaveClass(/resizing-col/);
   await expect(page.getByTestId('thread-command-input')).toHaveText('Keep this draft while resizing');
   await captureTrialScreenshot(app, testInfo.outputPath('basic-sidebar-resized-390.png'));
-  await advanced(page).click();
+  await selectTitlebarControl(page, advanced(page));
   await expect.poll(shellWidth).toBe('390px');
   await expect.poll(() => columnWidth(page.locator('aside.sidebar'))).toBe(390);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect.poll(width).toBe(390);
   await page.reload();
   await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
@@ -409,7 +358,7 @@ test('Basic lists conversations in one list, labelled by project, with search an
     ]);
     if (!release || !website) throw new Error('Could not set the project colors');
   }, { releaseId: release.projectId, websiteId: website.projectId });
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   const rows = sidebar(page).locator('.basic-ui-chat-row');
   const search = sidebar(page).getByRole('searchbox', { name: 'Search chats' });
   await expect(sidebar(page).getByRole('link', { name: 'New chat', exact: true })).toHaveCSS('height', '30px');
@@ -474,7 +423,7 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await expect(page.getByTestId('thread-command-input')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureTrialScreenshot(app, testInfo.outputPath('basic-conversations-dark-narrow.png'));
-  await advanced(page).click();
+  await selectTitlebarControl(page, advanced(page));
   await expect(sidebar(page)).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/threads/${website.ids[0]}$`));
 });
@@ -488,7 +437,7 @@ test('Basic conversation menu sorts, shows archived history and keeps the choice
     const response = await fetch(`/api/v1/threads/${id}/archive`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     if (!response.ok) throw new Error(await response.text());
   }, project.ids[2]);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   const names = () => sidebar(page).locator('.basic-ui-chat-name').allTextContents();
   await expect.poll(async () => (await names()).sort()).toEqual(['Alpha checklist', 'Zebra roadmap']);
   const options = sidebar(page).getByRole('button', { name: 'Conversation view options' });
@@ -522,7 +471,7 @@ test('Basic conversation row actions pin, rename, archive and restore a chat', a
   await dismissConsentOverlays(page);
   await resize(app, 900, 640);
   const { ids: [first, second] } = await projectAndThreads(app, ['Release checklist', 'Deployment notes']);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
 
   const row = sidebar(page).getByTestId(`basic-chat-row-${first}`);
   const actions = (name: string) => sidebar(page).getByRole('button', { name: `Actions for ${name}`, exact: true });
@@ -587,7 +536,7 @@ test('Basic chooses a conversation layout from the three dots and remembers it a
   await resize(app, 1100, 760);
   const desktop = await projectAndThreads(app, ['Release checklist', 'Build notes'], 'A useful result', 'Desktop');
   const website = await projectAndThreads(app, ['Homepage draft'], 'A useful result', 'Website');
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   const rail = sidebar(page);
   const options = rail.getByRole('button', { name: 'Conversation view options' });
   const menu = rail.getByRole('menu', { name: 'Conversation view options' });
@@ -652,17 +601,17 @@ test('Basic is opt-in, keeps a full searchable conversation list, and restores A
   await page.mouse.up();
   await expect(workspace.locator('.split-pane')).toHaveCount(2);
   await input.click();
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page)).toBeVisible();
   await expect(input).toHaveText('Keep the home draft while changing views');
-  await advanced(page).click();
+  await selectTitlebarControl(page, advanced(page));
   await expect(workspace.locator('.split-pane')).toHaveCount(2);
   await expect(workspace.locator('.split-pane-bar-title')).toHaveText(['Home', 'Inbox']);
   await expect(input).toHaveText('Keep the home draft while changing views');
   await captureTrialScreenshot(app, testInfo.outputPath('advanced-restored-splits.png'));
   await workspace.getByRole('button', { name: 'Close pane', exact: true }).last().click();
 
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page).getByRole('link', { name: /Weekly update to find/ })).toBeVisible();
   await expect(sidebar(page).getByRole('link', { name: /A second conversation/ })).toBeVisible();
   const search = sidebar(page).getByRole('searchbox', { name: 'Search chats' });
@@ -685,7 +634,7 @@ test('Basic is opt-in, keeps a full searchable conversation list, and restores A
   await resize(app, 800, 740);
   await expect(sidebar(page)).toBeVisible();
   await expect(input).toBeInViewport();
-  await expect(advanced(page)).toBeInViewport();
+  await expect(moreControls(page)).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureTrialScreenshot(app, testInfo.outputPath('basic-native-narrow.png'));
 
@@ -701,7 +650,7 @@ test('Basic is opt-in, keeps a full searchable conversation list, and restores A
   await expect(input).toBeInViewport();
   await input.fill('A narrow desktop draft');
   await expect(input).toHaveText('A narrow desktop draft');
-  await expect(advanced(page)).toBeInViewport();
+  await expect(moreControls(page)).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureTrialScreenshot(app, testInfo.outputPath('basic-native-desktop-640.png'));
 
@@ -714,7 +663,7 @@ test('Basic is opt-in, keeps a full searchable conversation list, and restores A
     element.style.setProperty('--windows-caption-reserve', '142px');
   });
   await expect.poll(() => page.locator('.basic-ui-shell-heading').evaluate(node => node.getBoundingClientRect().left)).toBeGreaterThanOrEqual(184);
-  await expect.poll(() => page.getByRole('group', { name: 'Interface view' }).evaluate(node => innerWidth - node.getBoundingClientRect().right)).toBeGreaterThanOrEqual(142);
+  await expect.poll(() => moreControls(page).evaluate(node => innerWidth - node.getBoundingClientRect().right)).toBeGreaterThanOrEqual(142);
   await shell.evaluate(node => {
     const element = node as HTMLElement;
     element.style.removeProperty('--shell-leading-reserve');
@@ -726,7 +675,7 @@ test('Basic is opt-in, keeps a full searchable conversation list, and restores A
   await navigate(page, '/?ui=basic');
   await page.reload();
   await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
-  await advanced(page).click();
+  await selectTitlebarControl(page, advanced(page));
   await page.reload();
   await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
 });
@@ -774,7 +723,7 @@ test('switching preserves a live turn, pending decision, input and image without
   await input.evaluate(node => { node.setAttribute('data-basic-continuity', 'kept'); });
   for (const mode of ['basic', 'advanced', 'basic'] as const) {
     const toggle = mode === 'basic' ? basic(page) : advanced(page);
-    await toggle.click();
+    await selectTitlebarControl(page, toggle);
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await expect(page).toHaveURL(new RegExp(`/threads/${threadId}$`));
     await expect(input).toHaveText('An unsent follow-up with an attached image');
@@ -809,7 +758,7 @@ test('file previews and a real native browser keep their tabs and page state acr
   await resize(app, 1440, 900);
   const { ids: [threadId], path } = await projectAndThreads(app, ['Keep my open result']);
   await navigate(page, `/threads/${threadId}`);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await page.evaluate(async ({ threadId, path }) => {
     const response = await fetch(`/api/v1/threads/${threadId}/open`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
@@ -822,7 +771,7 @@ test('file previews and a real native browser keep their tabs and page state acr
   await expect(frame.getByRole('heading', { name: 'A result worth keeping' })).toBeVisible();
   await frame.locator('#notes').fill('Preserve the review in the preview');
   for (const toggle of [advanced(page), basic(page)]) {
-    await toggle.click();
+    await selectTitlebarControl(page, toggle);
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await expect(panel).toBeVisible();
     await expect(frame.locator('#notes')).toHaveValue('Preserve the review in the preview');
@@ -845,7 +794,7 @@ test('file previews and a real native browser keep their tabs and page state acr
   try {
     // Browser creation stays in Advanced. A contextual browser already open
     // beside this chat remains usable in Basic through the same native host.
-    await advanced(page).click();
+    await selectTitlebarControl(page, advanced(page));
     await openThreadToolLauncher(page);
     await page.getByTestId('thread-new-tab-browser').click();
     const browserAddress = panel.getByTestId('thread-browser-address');
@@ -858,7 +807,7 @@ test('file previews and a real native browser keep their tabs and page state acr
       await view.webContents.executeJavaScript('document.getElementById("notes").value="Keep this native page alive"');
     }, url);
     for (const toggle of [basic(page), advanced(page), basic(page)]) {
-      await toggle.click();
+      await selectTitlebarControl(page, toggle);
       await expect(toggle).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(async () => (await browserState())?.visible).toBe(true);
       expect(await browserState()).toMatchObject({ id: before.id, marker: before.marker, notes: 'Keep this native page alive' });
@@ -870,7 +819,7 @@ test('file previews and a real native browser keep their tabs and page state acr
 
     // A hidden Advanced bottom dock keeps its browser alive without letting
     // native web content float above Basic or its unavailable-feature card.
-    await advanced(page).click();
+    await selectTitlebarControl(page, advanced(page));
     await page.evaluate(() => window.cc.config.set({ dockableThreadToolsEnabled: true }));
     await panel.getByRole('button', { name: 'Basic browser continuity', exact: true }).click();
     await panel.getByRole('button', { name: 'Right panel actions', exact: true }).click();
@@ -878,14 +827,14 @@ test('file previews and a real native browser keep their tabs and page state acr
     const bottom = page.getByTestId('thread-bottom-panel');
     await expect(bottom).toBeVisible();
     await expect.poll(async () => (await browserState())?.visible).toBe(true);
-    await basic(page).click();
+    await selectTitlebarControl(page, basic(page));
     await expect(bottom).toBeHidden();
     await expect.poll(async () => (await browserState())?.visible).toBe(false);
     expect(await browserState()).toMatchObject({ id: before.id, marker: before.marker, notes: 'Keep this native page alive' });
     await navigate(page, '/scheduler');
     await expect(page.getByTestId('basic-ui-unsupported')).toBeVisible();
     await expect.poll(async () => (await browserState())?.visible).toBe(false);
-    await advanced(page).click();
+    await selectTitlebarControl(page, advanced(page));
     await navigate(page, `/threads/${threadId}`);
     await expect(bottom).toBeVisible();
     await expect.poll(async () => (await browserState())?.visible).toBe(true);
@@ -901,16 +850,16 @@ test('entering Basic opens New chat from a workspace page and keeps an open thre
   await dismissConsentOverlays(page);
   const { ids } = await projectAndThreads(app, ['Conversation to keep']);
   await navigate(page, '/scheduler');
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId('thread-command-input')).toBeVisible();
   await expect(page.getByTestId('basic-ui-unsupported')).toHaveCount(0);
 
-  await advanced(page).click();
+  await selectTitlebarControl(page, advanced(page));
   await navigate(page, `/threads/${ids[0]}`);
   const input = page.getByTestId('thread-command-input');
   await input.fill('Keep this unsent reply');
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(page).toHaveURL(new RegExp(`/threads/${ids[0]}$`));
   await expect(input).toHaveText('Keep this unsent reply');
 });
@@ -927,7 +876,7 @@ test('Basic hands unsupported routes and an existing CLI launch draft back to Ad
   page.on('request', request => {
     if (request.method() === 'POST' && /\/api\/v1\/(threads|cli-agents|terminals)$/.test(new URL(request.url()).pathname)) launches.push(request.url());
   });
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(page.getByRole('button', { name: 'Continue in Advanced', exact: true })).toBeVisible();
   await expect(page.getByTestId('thread-command-send')).toHaveCount(0);
   await page.getByRole('button', { name: 'Continue in Advanced', exact: true }).click();
@@ -935,7 +884,7 @@ test('Basic hands unsupported routes and an existing CLI launch draft back to Ad
   await expect(input).toHaveText('Keep the saved CLI launch draft');
   expect(launches).toEqual([]);
 
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await navigate(page, '/scheduler');
   await expect(page.getByTestId('basic-ui-unsupported')).toBeVisible();
   await resize(app, 640, 740);
@@ -961,7 +910,7 @@ test('Basic hands unsupported routes and an existing CLI launch draft back to Ad
   const draftPanel = page.getByTestId('new-chat-panel-layout').getByTestId('thread-secondary-panel');
   const toolSearch = draftPanel.getByRole('searchbox', { name: 'Search tools and files' });
   await toolSearch.fill('result.html');
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(projectInput).toBeVisible();
   await expect(projectInput).toHaveText('Keep this project-specific new chat draft');
@@ -971,7 +920,7 @@ test('Basic hands unsupported routes and an existing CLI launch draft back to Ad
   await expect(draftPanel.getByRole('heading', { name: 'Available in Advanced' })).toBeVisible();
   await expect(toolSearch).toBeHidden();
   await expect(draftPanel.getByTestId('thread-secondary-new-tab')).toHaveCount(0);
-  await advanced(page).click();
+  await selectTitlebarControl(page, advanced(page));
   await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(projectInput).toHaveText('Keep this project-specific new chat draft');
   await expect(projectInput).toHaveAttribute('data-basic-project-draft', 'kept');
@@ -993,7 +942,7 @@ test('Basic reuses the merged composer and keeps drafts and attachments usable a
   const expand = page.getByTestId('thread-command-expand');
   await expect(input).toBeVisible();
   const advancedHeight = (await card.boundingBox())!.height;
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await card.boundingBox())!.height).toBe(advancedHeight);
   await expect(page.getByTestId('composer-settings-pill')).toBeVisible();
@@ -1014,10 +963,10 @@ test('Basic reuses the merged composer and keeps drafts and attachments usable a
   const image = page.getByLabel('Attached images');
   expect((await image.boundingBox())!.y + (await image.boundingBox())!.height).toBeLessThanOrEqual((await input.boundingBox())!.y);
   await captureTrialScreenshot(app, testInfo.outputPath('basic-light-composer-attachment.png'));
-  await advanced(page).click();
+  await selectTitlebarControl(page, advanced(page));
   await expect(input).toHaveAttribute('data-light-composer-owner', 'retained');
   await expect(image).toBeVisible();
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(input).toHaveAttribute('data-light-composer-owner', 'retained');
   await expect(image).toBeVisible();
   // Use the editor's deletion transaction; an empty fill can bypass it on Linux.
@@ -1071,7 +1020,7 @@ test('Basic composer keeps a simple project context and restores Advanced contro
   page.on('request', request => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/threads') creates.push(request.url());
   });
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page).locator('.zana-brand-icon')).toHaveCount(0);
   const newChatBox = (await sidebar(page).getByRole('link', { name: 'New chat' }).boundingBox())!;
   const sidebarBox = (await sidebar(page).boundingBox())!;
@@ -1083,7 +1032,7 @@ test('Basic composer keeps a simple project context and restores Advanced contro
   await pickComposerSetting(page, page, 'reasoning', 'Low');
   await expect(thinking).toContainText('Low');
   for (const toggle of [basic(page), advanced(page), basic(page)]) {
-    await toggle.click();
+    await selectTitlebarControl(page, toggle);
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await expect(input).toHaveText('A simple Basic chat with the right project');
     await expect(input).toHaveAttribute('data-composer-owner', 'retained');
@@ -1125,7 +1074,7 @@ test('a narrow Basic preview has a clear return to chat and never overlaps the c
   await resize(app, 1440, 900);
   const { ids: [threadId], path } = await projectAndThreads(app, ['A result on a smaller screen']);
   await navigate(page, `/threads/${threadId}`);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   const input = page.getByTestId('thread-command-input');
   await input.fill('Keep the follow-up while I read the result');
   await openResult(page, threadId, join(path, 'result.html'));
@@ -1176,7 +1125,7 @@ test('interactive HTML state survives hiding, conversation navigation and tab sw
   await resize(app, 1440, 900);
   const { ids: [threadId, otherThreadId], path } = await projectAndThreads(app, ['Keep the interactive page', 'A different conversation']);
   await navigate(page, `/threads/${threadId}`);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   await openResult(page, threadId, join(path, 'result.html'));
   const panel = page.getByTestId('thread-secondary-panel');
   const frame = panel.frameLocator('[data-testid="thread-file-preview-html"]');
@@ -1193,7 +1142,7 @@ test('interactive HTML state survives hiding, conversation navigation and tab sw
     await expect(frame.locator('body')).toHaveAttribute('data-preview-session', marker!);
   };
   for (const toggle of [basic(page), advanced(page), basic(page)]) {
-    await toggle.click();
+    await selectTitlebarControl(page, toggle);
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await panel.getByRole('button', { name: 'Hide right panel', exact: true }).click();
     await page.getByRole('button', { name: 'Show right panel', exact: true }).click();
@@ -1246,7 +1195,7 @@ test('Basic marks a conversation Unread when it replies while you are elsewhere,
   await dismissConsentOverlays(page);
   await resize(app, 1440, 900);
   const { ids } = await projectAndThreads(app, ['Draft the launch email', 'Review the roadmap']);
-  await basic(page).click();
+  await selectTitlebarControl(page, basic(page));
   const [first, second] = ids.map(id => sidebar(page).getByTestId(`basic-chat-row-${id}`));
   const firstUnread = sidebar(page).getByTestId(`basic-chat-unread-${ids[0]}`);
   await first.click();

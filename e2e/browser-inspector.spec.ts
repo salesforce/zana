@@ -1,3 +1,4 @@
+import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { openThreadToolLauncher } from './fixtures/thread-tool-panel.js';
 import { createServer } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -142,7 +143,7 @@ for (const surface of ['thread', 'cli'] as const) {
         await expect(window.getByTestId('thread-detail')).toBeVisible();
         await expect(window.getByTestId('thread-browser-address')).toHaveValue(url);
         await expectPage(true);
-        await window.locator('.titlebar-fav').click();
+        await selectTitlebarControl(window, window.getByRole('button', { name: /^Followed agents/ }));
         await window.locator('.favorites-row').filter({ hasText: title }).click();
         await expect(modal).toBeVisible();
         await expectPage(true);
