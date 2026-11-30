@@ -154,7 +154,7 @@ export function trustedSeatParent(parent: string): string | undefined {
 }
 
 /** Throw unless a remote Squad seat has nothing to deliver: seat files are host-local and createRemote carries no contract (F10). */
-export function assertRemoteSeatContract(input: Pick<SeatSpawnInput, 'capability' | 'persona' | 'refusedForSquads' | 'unmappableSeatDeny' | 'harnessLabel' | 'unrestrictedProfile'>): void {
+export function assertRemoteSeatContract(input: Pick<SeatSpawnInput, 'capability' | 'persona' | 'refusedForSquads' | 'unmappableSeatDeny' | 'harnessLabel' | 'unrestrictedProfile' | 'unrestrictedProfileName'>): void {
   if (input.refusedForSquads) throw new Error(REFUSED_MESSAGE);
   assertSeatProfile(input);
   if (!input.persona) return;
@@ -218,6 +218,8 @@ export interface SeatSpawnInput {
   readonly needsRoot?: boolean;
   /** The seat's profile has the unrestricted posture. Checked only for a harness that `requiresUnrestrictedProfile`. */
   readonly unrestrictedProfile?: boolean;
+  /** The unrestricted sibling of the seat's profile, named in the refusal so the user knows what to pick. */
+  readonly unrestrictedProfileName?: string;
   /** Owning session id, written into the seat root so restart sweeps can spare reattached tmux sessions. */
   readonly sessionId?: string;
 }
@@ -270,9 +272,9 @@ export function prepareSeatSpawn(input: SeatSpawnInput): SeatSpawnPlan | undefin
 }
 
 /** A harness that cannot run unattended on a restricted profile refuses a seat on one (restart and restore re-check this). */
-function assertSeatProfile(input: Pick<SeatSpawnInput, 'capability' | 'unrestrictedProfile' | 'harnessLabel'>): void {
+function assertSeatProfile(input: Pick<SeatSpawnInput, 'capability' | 'unrestrictedProfile' | 'unrestrictedProfileName' | 'harnessLabel'>): void {
   if (input.capability?.requiresUnrestrictedProfile && input.unrestrictedProfile === false) {
-    throw new Error(`Squad seat contract can't be delivered: ${input.harnessLabel ?? 'this harness'} prompts for every tool call on this profile, so it cannot run unattended as a Squad seat. Use its unrestricted profile for this persona.`);
+    throw new Error(`Squad seat contract can't be delivered: ${input.harnessLabel ?? 'this harness'} prompts for every tool call on this profile, so it cannot run unattended as a Squad seat. Use ${input.unrestrictedProfileName ?? 'its unrestricted profile'} for this persona.`);
   }
 }
 

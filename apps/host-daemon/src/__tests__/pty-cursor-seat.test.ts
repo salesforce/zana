@@ -124,8 +124,9 @@ describe('Cursor Squad seat launch', () => {
   });
 
   it('refuses a seat on a restricted profile', () => {
-    expect(() => create(persona({ baseProfile: 'cursor' }), {}, 'cursor')).toThrow(/prompts for every tool call/);
-    expect(() => create(persona({ baseProfile: 'cursor-resume' }), {}, 'cursor-resume')).toThrow(/prompts for every tool call/);
+    // The refusal names the profile to use instead, so a restore or restart tells the user what to change.
+    expect(() => create(persona({ baseProfile: 'cursor' }), {}, 'cursor')).toThrow(/prompts for every tool call.*Use cursor-yolo for this persona/);
+    expect(() => create(persona({ baseProfile: 'cursor-resume' }), {}, 'cursor-resume')).toThrow(/Use cursor-yolo for this persona/);
     expect(spawns).toHaveLength(0);
   });
 
@@ -143,5 +144,30 @@ describe('Cursor Squad seat launch', () => {
     mgr.create({ projectId: 'proj1', profile: 'cursor-yolo', cwd: '/tmp/work', cols: 80, rows: 24, config: config(), persona: persona(), nativeToolPolicyRequired: false } as never);
     expect(spawns[0]!.args).not.toContain('--plugin-dir');
     expect(spawns[0]!.args).not.toContain('--trust');
+  });
+
+  describe('when the provider cannot deliver the seat', () => {
+    const provider = providerFor('cursor-yolo') as { seatPlugin?: unknown; nativeToolGateViaDirectory?: boolean };
+    const original = { seatPlugin: provider.seatPlugin, viaDirectory: provider.nativeToolGateViaDirectory };
+    afterEach(() => {
+      provider.seatPlugin = original.seatPlugin;
+      Object.defineProperty(provider, 'nativeToolGateViaDirectory', { value: original.viaDirectory, configurable: true, writable: true });
+    });
+
+    it('refuses a seat whose persona has denies when the provider has no way to install a gate', () => {
+      provider.seatPlugin = undefined;
+      Object.defineProperty(provider, 'nativeToolGateViaDirectory', { value: false, configurable: true, writable: true });
+      let error: unknown;
+      try { create(persona({ deniedTools: ['Bash(git push:*)'] })); } catch (caught) { error = caught; }
+      expect(error).toMatchObject({ code: 'native-tool-policy-unreachable' });
+      expect(String((error as Error).message)).toContain('persona denies need a native tool gate');
+      expect(spawns).toHaveLength(0);
+    });
+
+    it('refuses a seat, and leaves no seat root behind, when the plugin bundle cannot be prepared', () => {
+      provider.seatPlugin = () => null;
+      expect(() => create(persona())).toThrow(/seat plugin could not be prepared/);
+      expect(spawns).toHaveLength(0);
+    });
   });
 });

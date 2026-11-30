@@ -48,7 +48,7 @@ import { installRemoteSeatPlugin, type RemoteSeatInstaller } from './remote-seat
 import { assertRemoteSeatContract, prepareSeatSpawn, shimFirstPath, writeSeatPluginDir, type SeatSpawnPlan } from './squad-seat-spawn.js';
 import { providerFor, registrationFor, renderRemoteCommand } from './harness/registry.js';
 import type { SkillSettings } from './harness/registration.js';
-import { effectiveUnattendedProfile, profilePostureOf, unattendedExecutionRouting, withoutExecutionIntent } from './harness/unattended-launch.js';
+import { effectiveUnattendedProfile, profilePostureOf, unattendedExecutionRouting, unrestrictedSiblingOf, withoutExecutionIntent } from './harness/unattended-launch.js';
 import type { AgentLiveness, HarnessAuthInjection, LaunchProvider, ProviderHookUrls, SeatPluginInput } from './harness/launch-provider.js';
 import { probeAgentLiveness as probeAgentLivenessImpl } from './harness/agent-liveness.js';
 import type { HarnessAuthCredential, HarnessAuthKey } from './harness-auth.js';
@@ -1411,7 +1411,8 @@ export class PtyManager extends EventEmitter {
           refusedForSquads: remoteProvider.refusedForSquads,
           unmappableSeatDeny: remoteProvider.unmappableSeatDeny?.bind(remoteProvider),
           harnessLabel: remoteProvider.title(opts.profile),
-          unrestrictedProfile: profilePostureOf(opts.profile) === 'unrestricted'
+          unrestrictedProfile: profilePostureOf(opts.profile) === 'unrestricted',
+          unrestrictedProfileName: unrestrictedSiblingOf(opts.profile)
         });
       }
       return this.createRemote({ ...opts, remote: opts.remote });
@@ -1772,6 +1773,7 @@ export class PtyManager extends EventEmitter {
           unmappableSeatDeny: provider.unmappableSeatDeny?.bind(provider),
           harnessLabel: provider.title(effectiveProfile),
           unrestrictedProfile: profilePostureOf(effectiveProfile) === 'unrestricted',
+          unrestrictedProfileName: unrestrictedSiblingOf(effectiveProfile),
           needsRoot: provider.seatPlugin !== undefined,
           sessionId
         })

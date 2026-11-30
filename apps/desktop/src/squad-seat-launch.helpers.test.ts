@@ -157,4 +157,17 @@ describe('squadSeatRefusal for Cursor seats (#804)', () => {
       expect(refused?.message).toContain('"Edit(src/**)"');
     }
   });
+
+  it('refuses a server-scoped MCP deny by quoting the entry, and lists it next to a refused profile in one message', () => {
+    const refused = squadSeatRefusal(cursor('cursor-yolo', {}, { deniedTools: ['mcp__github', 'Write'] }).input as never);
+    expect(refused?.message).toContain('"mcp__github"');
+    expect(refused?.message).not.toContain('"Write"');
+    const mixed = squadSeatRefusal(base({
+      personas: [persona('a', { baseProfile: 'cursor' as never }), persona('b', { baseProfile: 'cursor-yolo' as never, deniedTools: ['mcp__github'] })],
+      profileFor: (id: string) => (id === 'a' ? 'cursor' : 'cursor-yolo'),
+      expectedSlots: [{ slotId: 's-a', personaId: 'a', role: 'worker' }, { slotId: 's-b', personaId: 'b', role: 'worker' }]
+    } as never).input as never);
+    expect(mixed?.message).toContain('use cursor-yolo instead');
+    expect(mixed?.message).toContain('"mcp__github"');
+  });
 });
