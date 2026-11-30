@@ -12,7 +12,7 @@ import { personaIcon } from '@/lib/profileIcon';
 import { squadSearchId } from '@/lib/settings-search/providers/catalogues';
 import { SquadEditor } from '@/components/SquadEditor';
 import { SquadTransportChip } from '@/components/SquadTransportChip';
-import { resolveSquadTransportView, squadTransportClass, useSquadTransportConfig } from '@/lib/squad-transport';
+import { MODERN_SQUAD_MEMBER_LABEL, modernSquadDescription, resolveSquadTransportView, squadTransportClass, useSquadTransportConfig } from '@/lib/squad-transport';
 import { sortCatalogueByName } from '@/lib/catalogue-sort';
 
 /**
@@ -480,6 +480,8 @@ function TeamRow({
     <li
       className={`skills-row skills-row--clickable team-row ${squadTransportClass(transport)}`.trimEnd()}
       onContextMenu={onContextMenu}
+      title={transport === 'MODERN' ? MODERN_SQUAD_MEMBER_LABEL : undefined}
+      aria-description={modernSquadDescription(transport === 'MODERN')}
       data-settings-target={squadSearchId(team.id)}
       data-squad-transport={transport}
     >
@@ -617,7 +619,12 @@ function TeamRow({
                 const personaChip = label && label !== personaName ? personaName : null;
 
                 return (
-                  <li key={`${slot.personaId}-${idx}`} className={`teams-agent-item ${squadTransportClass(transport)}`.trimEnd()}>
+                  <li
+                    key={`${slot.personaId}-${idx}`}
+                    className={`teams-agent-item ${squadTransportClass(transport)}`.trimEnd()}
+                    title={transport === 'MODERN' ? MODERN_SQUAD_MEMBER_LABEL : undefined}
+                    aria-description={modernSquadDescription(transport === 'MODERN')}
+                  >
                     <span className="teams-agent-icon" aria-hidden="true">
                       {persona ? personaIcon(persona) : <Users size={14} />}
                     </span>

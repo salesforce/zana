@@ -142,6 +142,9 @@ it('groups Modern squad members into one team run and shows the member thread, n
   expect(rowTitles(groups.find((group) => group !== squad)!)).toEqual(['Thread solo']);
   const member = screen.getByRole('button', { name: /Thread t-work/ });
   expect(member.querySelector('.fleet-kind-chip')?.getAttribute('data-kind')).toBe('thread');
+  expect(member.getAttribute('aria-description')).toBe('Modern squad member');
+  expect(member.getAttribute('title')).toContain(' · Modern squad member');
+  expect(screen.getByRole('button', { name: /Thread solo/ }).hasAttribute('aria-description')).toBe(false);
   fireEvent.click(member);
   expect(screen.getByTestId('agent-monitor-thread')).toBeTruthy();
   expect(useUi.getState().agentMonitor).toBeNull();
