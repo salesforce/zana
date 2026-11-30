@@ -1,3 +1,4 @@
+import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as base, expect } from './fixtures/app.js';
@@ -36,7 +37,7 @@ test('quick access panels share one surface, preserve navigation, and work with 
     await card.getByRole('button', { name: 'Follow this agent', exact: true }).click();
     const initialUrl = win.url();
     const bell = win.locator('.titlebar-bell');
-    const star = win.locator('.titlebar-fav');
+    const star = win.getByRole('button', { name: /^Followed agents/ });
     await bell.click();
     const panel = win.locator('.quick-access-panel');
     await expect(panel).toHaveCount(1);
@@ -57,7 +58,7 @@ test('quick access panels share one surface, preserve navigation, and work with 
       await win.screenshot({ path: testInfo.outputPath(`notifications-${theme}.png`), animations: 'disabled' });
     }
 
-    await star.click();
+    await selectTitlebarControl(win, star);
     await expect(panel).toHaveCount(1);
     await expect(panel).toHaveAttribute('aria-label', 'Favorites');
     await expect(bell).toHaveAttribute('aria-expanded', 'false');
@@ -70,17 +71,17 @@ test('quick access panels share one surface, preserve navigation, and work with 
     await expect(panel).toHaveCount(0);
     await expect(bell).toBeFocused();
 
-    await star.click();
+    await selectTitlebarControl(win, star);
     await win.reload();
     await expect(panel).toHaveCount(1);
     await expect(panel).toHaveAttribute('aria-label', 'Favorites');
-    await expect(star).toHaveAttribute('aria-expanded', 'true');
+    await expect(moreControls(win)).toHaveAttribute('aria-expanded', 'false');
     await panel.getByRole('button', { name: 'Remove Review the design system from favorites' }).focus();
     await win.keyboard.press('Enter');
     await expect(panel.getByText('Keep important work close')).toBeVisible();
     expect(win.url()).toBe(initialUrl);
     await panel.getByRole('button', { name: 'Close favorites' }).click();
-    await expect(star).toBeFocused();
+    await expect(moreControls(win)).toBeFocused();
 
     await bell.click();
     await win.getByTestId('nav-home').click();

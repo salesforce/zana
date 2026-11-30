@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 
-/** The title-bar Basic/Advanced view switch (`BasicUiModeSwitch`). */
-const ANCHOR = '.basic-ui-mode-switch';
+/** The persistent entry point for switching views. */
+const ANCHOR = '.titlebar-more';
 const WIDTH = 300;
 const GAP = 12;
 
-/** Popover anchored under the title-bar Basic/Advanced view switch. Non-modal; follows layout changes. */
+/** Popover anchored under More controls. Non-modal; follows layout changes. */
 export function AdvancedCoachmark({ onGotIt, onSwitch }: { onGotIt: () => void; onSwitch: () => void }) {
   const [pos, setPos] = useState<{ left: number; top: number; arrow: number } | null>(null);
   useLayoutEffect(() => {
@@ -32,7 +32,7 @@ export function AdvancedCoachmark({ onGotIt, onSwitch }: { onGotIt: () => void; 
   if (!pos) return null;
   return <div className="onb-coach" role="region" aria-label="Basic and Advanced" style={{ left: pos.left, top: pos.top, width: WIDTH, ['--ax' as string]: `${pos.arrow}px` }}>
     <strong>Basic ⇄ Advanced</strong>
-    <p>Switch at any time. Your threads and projects stay the same. Advanced adds the full command center.</p>
+    <p>Open More controls to switch views at any time. Your threads and projects stay the same. Advanced adds the full command center.</p>
     <div className="onb-cmp">
       <div><b>Basic</b>Threads · Projects · one composer</div>
       <div><b>Advanced</b>+ CLI Agents · Squads · Scheduler · Plugins · Inbox</div>

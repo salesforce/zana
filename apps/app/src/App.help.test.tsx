@@ -150,6 +150,7 @@ it('switches to Basic and collapses its sidebar without changing the Advanced ra
   const shell = () => view.container.querySelector('.app-shell')!;
   try {
     expect(shell().classList.contains('sidebar-is-rail')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Basic view' }));
     expect(shell().getAttribute('data-ui-mode')).toBe('basic');
     expect(shell().classList.contains('sidebar-is-rail')).toBe(false);
@@ -161,6 +162,7 @@ it('switches to Basic and collapses its sidebar without changing the Advanced ra
     expect(shell().classList.contains('sidebar-is-collapsed')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(sidebar.hidden).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Advanced view' }));
     expect(shell().getAttribute('data-ui-mode')).toBe('advanced');
     expect(shell().classList.contains('sidebar-is-rail')).toBe(true);
@@ -176,6 +178,7 @@ it('opens New chat when switching to Basic from Settings', () => {
   function RouteProbe() { return <output data-testid="basic-handoff-route">{useLocation().pathname}</output>; }
   const view = render(<MemoryRouter initialEntries={['/settings']}><App /><RouteProbe /></MemoryRouter>);
   try {
+    fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Basic view' }));
     expect(screen.queryByTestId('basic-ui-unsupported')).toBeNull();
     expect(view.container.querySelector('.shell-main')!.hasAttribute('inert')).toBe(false);
@@ -424,6 +427,7 @@ it('shares Help between the titlebar and navigation and clears exploration on qu
   expect(screen.getByTestId('active-hint').textContent).toBe('sidebar');
   fireEvent.click(screen.getByText('Change page query'));
   expect(screen.getByTestId('active-hint').textContent).toBe('');
+  fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
   fireEvent.click(toggle);
   fireEvent.click(screen.getByRole('switch', { name: /Page hints/ }));
   expect(toggle.className).not.toContain('is-active');
@@ -456,7 +460,7 @@ it.each([0, 2, 105])('shares the mobile Help state and closes navigation for %s 
   const notifications = vi.fn(); store.useUi.setState({ toggleNotificationsDrawer: notifications });
   render(<MemoryRouter><App /></MemoryRouter>);
   fireEvent.click(screen.getByTestId('mobile-help-toggle'));
-  expect(screen.getByTestId('titlebar-help-toggle').className).not.toContain('is-active');
+  expect(screen.queryByTestId('titlebar-help-toggle')).toBeNull();
   const drawerButton = screen.getAllByRole('button', { name: unread ? `Notifications — ${unread} unread` : 'Notifications' }).find(button => button.textContent?.includes('Notifications'))!;
   fireEvent.click(drawerButton);
   expect(fixtures.drawer).toHaveBeenCalledWith(false);

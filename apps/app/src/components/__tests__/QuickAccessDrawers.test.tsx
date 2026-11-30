@@ -30,8 +30,8 @@ function thread(id: string, props: Partial<ThreadListItem> = {}): ThreadListItem
 }
 function setup() {
   return render(<MemoryRouter>
-    <button className="titlebar-bell" onClick={() => useUi.getState().toggleNotificationsDrawer()}>Bell</button>
-    <button className="titlebar-fav" onClick={() => useUi.getState().toggleFavoritesDrawer()}>Star</button>
+    <button className="titlebar-bell has-unread" onClick={() => useUi.getState().toggleNotificationsDrawer()}>Bell</button>
+    <button className="titlebar-more" onClick={() => useUi.getState().toggleFavoritesDrawer()}>Star</button>
     <button>Workspace</button>
     <QuickAccessDrawers />
   </MemoryRouter>);

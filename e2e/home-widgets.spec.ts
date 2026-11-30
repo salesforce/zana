@@ -1,3 +1,4 @@
+import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { test, expect, dismissConsentOverlays } from './fixtures/app.js';
 
 test.use({
@@ -9,7 +10,7 @@ test('Basic Home widgets are opt-in and keep their layout when hidden', async ({
   const { window: page } = app;
   await dismissConsentOverlays(page);
   const basic = page.getByTestId('basic-ui-mode-basic');
-  await basic.click();
+  await selectTitlebarControl(page, basic);
   await expect(page.getByRole('heading', { name: 'What shall we work on today?' })).toBeVisible();
   const board = page.getByRole('region', { name: 'My widgets' });
   const show = page.getByRole('button', { name: 'Show widgets' });
@@ -52,6 +53,6 @@ test('Basic Home widgets are opt-in and keep their layout when hidden', async ({
   await expect(card).toHaveCSS('grid-row-start', '2');
   await expect(card).toHaveCSS('grid-row-end', 'span 4');
   await expect(card.getByRole('checkbox', { name: 'Review' })).toBeChecked();
-  await page.getByTestId('basic-ui-mode-advanced').click();
+  await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-advanced'));
   await expect(board).toBeHidden();
 });

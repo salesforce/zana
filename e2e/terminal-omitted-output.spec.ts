@@ -1,3 +1,4 @@
+import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
 // A hidden or busy terminal drops queued output past a per-session cap and the write queue
 // prepends an "omitted output" marker. These cases pin, at the real Electron boundary, that the
 // marker pending at refocus is dropped, an already-rendered marker survives until Cmd+K, and Cmd+K
@@ -126,7 +127,7 @@ setInterval(() => {}, 1000);
   await page.getByTestId('project-nav-terminals').click();
   await tab('Scrollback Shell').click();
   await expect.poll(() => buffer(shell2Id)).toContain('TABLINE-2-END');
-  await page.getByRole('button', { name: 'Followed agents' }).click();
+  await selectTitlebarControl(page, page.getByRole('button', { name: /^Followed agents/ }));
   await page.getByText('Modal Agent').last().click();
   await expect(modal).toBeVisible();
   await expect(modal.getByTestId('agent-session-view')).toBeVisible();

@@ -1,3 +1,4 @@
+import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { test, expect } from './fixtures/app.js';
 
 test.use({ initialConfig: { sponsorPromptDismissed: true, walkthroughCompleted: true } });
@@ -5,7 +6,7 @@ test.use({ initialConfig: { sponsorPromptDismissed: true, walkthroughCompleted: 
 test('Help opens bundled release notes and navigates older releases', async ({ app }, testInfo) => {
   const page = app.window;
   const help = page.getByTestId('titlebar-help-toggle');
-  await help.click();
+  await selectTitlebarControl(page, help);
   const menu = page.getByRole('dialog', { name: 'Help' });
   await expect(menu.getByRole('region', { name: 'Release notes' })).toBeVisible();
   const latest = menu.getByRole('button', { name: /Zana .+ Latest/ });
@@ -24,11 +25,11 @@ test('Help opens bundled release notes and navigates older releases', async ({ a
   await expect(browser.getByRole('article').getByRole('heading').first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('help-release-notes-browser.png') });
   await browser.getByRole('button', { name: 'Done' }).click();
-  await expect(help).toBeFocused();
-  await help.click();
+  await expect(moreControls(page)).toBeFocused();
+  await selectTitlebarControl(page, help);
   await menu.getByRole('button', { name: /All releases/ }).click();
   await expect(browser.getByRole('article')).toHaveAttribute('aria-label', `Release ${latestVersion}`);
   await page.keyboard.press('Escape');
   await expect(browser).toHaveCount(0);
-  await expect(help).toBeFocused();
+  await expect(moreControls(page)).toBeFocused();
 });

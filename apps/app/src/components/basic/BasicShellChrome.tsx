@@ -46,11 +46,11 @@ function useInterfaceView() {
   return { view, changeView };
 }
 
-export function BasicUiModeSwitch() {
+export function BasicUiModeSwitch({ onSelect }: { onSelect?: () => void }) {
   const { view, changeView } = useInterfaceView();
   return <div className="basic-ui-mode-switch" role="group" aria-label="Interface view">
-    <button type="button" data-testid="basic-ui-mode-basic" aria-label="Basic view" title="Basic view" aria-pressed={view === 'basic'} onClick={() => changeView('basic')}><ZanaIcon size={19} /></button>
-    <button type="button" data-testid="basic-ui-mode-advanced" aria-label="Advanced view" title="Advanced view" aria-pressed={view === 'advanced'} onClick={() => changeView('advanced')}><PanelsTopLeft size={15} aria-hidden="true" /></button>
+    <button type="button" data-testid="basic-ui-mode-basic" aria-label="Basic view" title="Basic view" aria-pressed={view === 'basic'} onClick={() => { changeView('basic'); onSelect?.(); }}>Basic</button>
+    <button type="button" data-testid="basic-ui-mode-advanced" aria-label="Advanced view" title="Advanced view" aria-pressed={view === 'advanced'} onClick={() => { changeView('advanced'); onSelect?.(); }}>Advanced</button>
   </div>;
 }
 

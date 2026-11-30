@@ -1,3 +1,4 @@
+import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator } from '@playwright/test';
@@ -44,7 +45,7 @@ for (const glass of [false, true]) {
     const { window: page } = app;
     if (glass) {
       await page.evaluate(() => window.cc.config.set({ glassModeEnabled: true }));
-      await page.getByTestId('basic-ui-mode-basic').click();
+      await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
     }
     const shell = page.locator('.app-shell');
     const sidebar = shell.locator(':scope > .sidebar');

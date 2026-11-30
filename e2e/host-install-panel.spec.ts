@@ -1,3 +1,4 @@
+import { openNotifications } from './fixtures/titlebar-controls.js';
 import type { Route } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
 
@@ -33,7 +34,7 @@ test('remote daemon installation uses the notification panel styling with bounde
   await expect(panel.getByTestId('host-install-copy-command')).toBeVisible();
 
   // Compare actual computed chrome so a legacy full-height drawer cannot pass.
-  await win.locator('.titlebar-bell').click();
+  await openNotifications(win);
   const notifications = win.locator('.quick-access-panel.notifications-drawer');
   await expect(notifications).toBeVisible();
   const chrome = (selector: string) => win.locator(selector).evaluate(element => {

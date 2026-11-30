@@ -257,17 +257,14 @@ describe('Basic conversation navigation', () => {
 });
 
 describe('Basic shell controls', () => {
-  it('provides named icon buttons with tooltips and the current view selected', () => {
+  it('provides labeled buttons with tooltips and the current view selected', () => {
     render(<MemoryRouter><BasicUiModeSwitch /></MemoryRouter>);
     const basic = screen.getByRole('button', { name: 'Basic view' });
     const advanced = screen.getByRole('button', { name: 'Advanced view' });
     for (const button of [basic, advanced]) {
-      expect(button.textContent).toBe('');
+      expect(button.textContent).toBe(button === basic ? 'Basic' : 'Advanced');
       expect(button.title).toBe(button.getAttribute('aria-label'));
-      expect(button.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
     }
-    expect((basic.querySelector('.zana-brand-icon') as HTMLElement).style.mask).toContain(zanaGlyph);
-    expect(basic.querySelector('svg')).toBeNull();
     expect(advanced.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(basic);
     expect(basic.getAttribute('aria-pressed')).toBe('true');
