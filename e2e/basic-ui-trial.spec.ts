@@ -131,6 +131,11 @@ test('desktop controls expand on demand and reserve room for native caption butt
       await expect(menu.getByRole('group', { name: 'Interface view' })).toBeInViewport();
       await expect(menu.getByRole('button', { name: /^Switch to .* mode/ })).toBeVisible();
       await expect(menu.getByRole('button', { name: 'Followed agents' })).toHaveCount(mode === 'advanced' ? 1 : 0);
+      const selected = menu.getByRole('button', { pressed: true });
+      await more.hover();
+      const selectionColor = await selected.evaluate(node => getComputedStyle(node).backgroundColor);
+      await selected.hover();
+      await expect(selected).toHaveCSS('background-color', selectionColor);
       await captureTrialScreenshot(app, testInfo.outputPath(`more-controls-${mode}-${width}.png`));
       await page.keyboard.press('Escape');
       await expect(more).toBeFocused();
