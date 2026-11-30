@@ -333,8 +333,8 @@ html,body{background:#05070c!important}
 #stage{position:fixed;left:50%;top:50%;width:1600px;height:900px;overflow:clip;background:var(--bg);
   transform:translate(-50%,-50%) scale(var(--k,1));transform-origin:center}
 
-.comparison { padding-inline: 56px; }
-.comparison h2 { margin: 8px 0 25px; }
+.comparison { padding: 28px 56px 54px; }
+.comparison h2 { margin: 8px 0 18px; }
 .comparison-frame { width: 100%; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--surface, #101623); }
 .comparison table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: 19px; line-height: 1.24; }
 .comparison col.capability { width: 19%; }
@@ -347,15 +347,16 @@ html,body{background:#05070c!important}
 .comparison td { color: var(--mute); }
 .comparison tr > :last-child { background: color-mix(in srgb, var(--b) 8%, transparent); color: var(--ink); }
 .comparison thead th:last-child { color: var(--b); }
-.comparison tbody tr:last-child > * { border-bottom: 0; }
+.comparison tbody:last-child tr:last-child > * { border-bottom: 0; }
 .comparison .product { display: inline-flex; align-items: center; gap: 9px; }
 .comparison .product img, .comparison .product svg { width: 23px; height: 23px; display: block; }
 .comparison a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
 .comparison a:hover, .comparison a:focus-visible { color: var(--b); }
-.comparison .vsnote { margin: 19px 0 0; }
+.comparison .vsnote { margin: 12px 0 0; }
 .comparison thead small { display: block; margin-top: 2px; font-size: 14px; font-weight: 450; color: var(--mute); }
 .comparison thead th { padding-block: 12px; }
-.comparison tbody td { padding-block: 12px; }
+.comparison tbody th, .comparison tbody td { padding-block: 7px; }
+.comparison th[scope=rowgroup] { padding-block: 7px; background: var(--tint, #172132); color: var(--b); font-size: 17px; }
 .comparison .rating { display: flex; align-items: center; gap: 7px; font-size: 18px; line-height: 1.15; }
 .comparison .rating > span { width: 16px; text-align: center; }
 .comparison .rating.yes { color: var(--good); }
@@ -774,7 +775,7 @@ body.moving .hud, .hud:focus-within { opacity: 1; }
 </section>
 
 <!-- ============ 14 · COMPARE ============ -->
-<section id="tool-comparison" class="slide center comparison" aria-labelledby="comparison-title" data-notes="Scope: native workspace features on 30 November 2026. A harness is the runtime that runs an agent, such as Codex or Claude Code. The multi-harness row measures native coverage across Codex, Claude Code and OpenCode. AI Expert Suite v1.3.37900 hosts two of those three. Selecting a model or invoking a second CLI in a shell is a different workflow. Supported means the named workflow is available in the product. Partial means a scoped subset or a separate experience is available. Not supported means the native client does not provide the named workflow. AI Expert Suite v1.3.37900 includes Claude Code and OpenCode. Its Unleashed experience supplies workflows and scheduling as an add-on. Codex offers its own parallel subagents, shared skills and MCP, project threads and scheduled automations. Claude Code offers Claude subagents, experimental agent teams, skills, hooks, MCP and scheduled tasks. AI Expert Suite also provides Salesforce Experts, evals and internal integrations. Zana provides those integrations through plugins. The plugin row compares two extension points: adding persistent pages or panels to the workspace and supplying tools to agents. AI Expert Suite has experience pages and MCP tools. Zana plugins can register project tabs, side panels and agent tools. Codex plugins bundle skills and MCP tools. Claude Code plugins can bundle skills, subagents, hooks and MCP tools. Product references: https://developers.openai.com/codex/plugins/ and https://code.claude.com/docs/en/plugins.">
+<section id="tool-comparison" class="slide center comparison" aria-labelledby="comparison-title" data-notes="Scope: native workspace features on 30 November 2026. A harness is the runtime that runs an agent, such as Codex or Claude Code. The multi-harness row measures native coverage across Codex, Claude Code and OpenCode. AI Expert Suite v1.3.37900 hosts two of those three. Selecting a model or invoking a second CLI in a shell is a different workflow. Supported means the named workflow is available in the product. Partial means a scoped subset or a separate experience is available. Not supported means the native client does not provide the named workflow. AI Expert Suite v1.3.37900 includes Claude Code and OpenCode. Its Unleashed experience supplies workflows and scheduling as an add-on. Codex offers its own parallel subagents, shared skills and MCP, project threads and scheduled automations. Claude Code offers Claude subagents, experimental agent teams, skills, hooks, MCP and scheduled tasks. AI Expert Suite also provides Salesforce Experts, evals and internal integrations. Zana provides those integrations through plugins. The plugin row compares two extension points: adding persistent pages or panels to the workspace and supplying tools to agents. AI Expert Suite has experience pages and MCP tools. Zana plugins can register project tabs, side panels and agent tools. Codex plugins bundle skills and MCP tools. Claude Code plugins can bundle skills, subagents, hooks and MCP tools. The Self-Build row covers creating and installing a panel inside the app, then editing its source as a Project with a choice of agent harness. AI Expert Suite can host packaged experience pages. Codex plugins extend agent workflows. Claude Code mods can add panes to Claude sessions. Of the four, Zana documents the full panel-authoring workflow. Product references: https://developers.openai.com/codex/plugins/ and https://code.claude.com/docs/en/plugins.">
   <div>
     <div class="k"><i></i>Comparison<i></i></div>
     <h2 id="comparison-title">Customize one workspace for <span class="g">multiple harnesses.</span></h2>
@@ -798,6 +799,16 @@ body.moving .hud, .hud:focus-within { opacity: 1; }
           <tr><th scope="row">Split one goal across agent vendors</th><td><strong class="rating part"><span aria-hidden="true">◐</span>Partial</strong><span class="reason">Unleashed workflow add-on</span></td><td><strong class="rating part"><span aria-hidden="true">◐</span>Partial</strong><span class="reason">Parallel Codex subagents</span></td><td><strong class="rating part"><span aria-hidden="true">◐</span>Partial</strong><span class="reason">Claude agent teams (experimental)</span></td><td><strong class="rating yes"><span aria-hidden="true">✓</span>Supported</strong><span class="reason">Assign each Squad role its own agent</span></td></tr>
           <tr><th scope="row">Schedule recurring agent work</th><td><strong class="rating part"><span aria-hidden="true">◐</span>Partial</strong><span class="reason">Via the Unleashed add-on</span></td><td><strong class="rating yes"><span aria-hidden="true">✓</span>Supported</strong><span class="reason">Automations and a review queue</span></td><td><strong class="rating yes"><span aria-hidden="true">✓</span>Supported</strong><span class="reason">Cloud or desktop scheduled tasks</span></td><td><strong class="rating yes"><span aria-hidden="true">✓</span>Supported</strong><span class="reason">Schedule agents or Squads</span></td></tr>
           <tr><th scope="row">Share one tool setup across agent CLIs</th><td><strong class="rating yes"><span aria-hidden="true">✓</span>Supported</strong><span class="reason">Shared skills and MCP tools</span></td><td><strong class="rating part"><span aria-hidden="true">◐</span>Partial</strong><span class="reason">Portable skills, Codex tool config</span></td><td><strong class="rating part"><span aria-hidden="true">◐</span>Partial</strong><span class="reason">Portable skills, Claude tool config</span></td><td><strong class="rating yes"><span aria-hidden="true">✓</span>Supported</strong><span class="reason">One plugin supplies tools to multiple agents</span></td></tr>
+        </tbody>
+        <tbody aria-labelledby="self-build-heading">
+          <tr><th id="self-build-heading" scope="rowgroup" colspan="5">Customisable &amp; Self-Build</th></tr>
+          <tr>
+            <th scope="row">Build a panel in the app and edit it across harnesses</th>
+            <td><strong class="rating part"><span aria-hidden="true">◐</span>Partial</strong><span class="reason">Loads packaged experience pages</span></td>
+            <td><strong class="rating no"><span aria-hidden="true">–</span>Not supported</strong><span class="reason">Plugins extend Codex workflows</span></td>
+            <td><strong class="rating no"><span aria-hidden="true">–</span>Not supported</strong><span class="reason">Mods add panes to Claude sessions</span></td>
+            <td><strong class="rating yes"><span aria-hidden="true">✓</span>Supported</strong><span class="reason">Create and install a panel, then edit its Project with Codex or Claude</span></td>
+          </tr>
         </tbody>
       </table>
     </div>

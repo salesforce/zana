@@ -103,16 +103,22 @@ describe('Media & Press', () => {
       'Capability', 'AI Expert Suite', 'OpenAI Codex', 'Claude Code', 'Zana'
     ]);
     const capabilities = [...comparison.querySelectorAll('th[scope="row"]')].map(cell => cell.textContent);
-    expect(capabilities).toHaveLength(6);
+    expect(capabilities).toHaveLength(7);
     expect(capabilities.slice(0, 2)).toEqual([
       'Run multiple agent harnesses', 'Add workspace panels and agent tools with plugins'
     ]);
     expect(capabilities).not.toContain('Run an open-source client');
-    expect(comparison.querySelectorAll('.rating')).toHaveLength(24);
-    expect(comparison.querySelectorAll('.reason')).toHaveLength(24);
-    for (const row of comparison.querySelectorAll('tbody tr')) {
-      expect(row.querySelectorAll('th[scope="row"]')).toHaveLength(1);
+    const selfBuild = comparison.querySelector('tbody[aria-labelledby="self-build-heading"]')!;
+    expect(selfBuild.querySelector('#self-build-heading[scope="rowgroup"]')?.textContent).toBe('Customisable & Self-Build');
+    expect(selfBuild.querySelector('th[scope="row"]')?.textContent).toBe('Build a panel in the app and edit it across harnesses');
+    expect([...selfBuild.querySelectorAll('.rating')].map(cell => cell.textContent)).toEqual([
+      '◐Partial', '–Not supported', '–Not supported', '✓Supported'
+    ]);
+    for (const header of comparison.querySelectorAll('th[scope="row"]')) {
+      const row = header.closest('tr')!;
       expect(row.querySelectorAll('td')).toHaveLength(4);
+      expect(row.querySelectorAll('.rating')).toHaveLength(4);
+      expect(row.querySelectorAll('.reason')).toHaveLength(4);
     }
     for (const img of doc.querySelectorAll('img')) expect(img.getAttribute('src')).toMatch(/^data:image\//);
     expect(doc.querySelector('button[aria-label="Next slide"]')).toBeTruthy();
