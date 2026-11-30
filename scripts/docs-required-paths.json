@@ -1,0 +1,38 @@
+{
+  "$comment": "Single source of truth for the docs-required PR check (scripts/check-docs-required.mjs). Globs: ** crosses directories, * stays within one, {a,b} alternates. AGENTS.md rule 8 points here: this list is a floor, not the definition of user-facing.",
+  "label": "no-docs-needed",
+  "reasonPrefix": "No docs needed:",
+  "reasonMinChars": 10,
+  "exemptAuthors": ["dependabot[bot]", "github-actions[bot]", "renovate[bot]"],
+  "userFacing": [
+    "apps/app/src/**",
+    "apps/server/src/http/**",
+    "apps/mobile/app/**",
+    "plugins/*/**",
+    "packages/{control-sdk,plugin-sdk,extension-sdk,harness-sdk,cli,contracts,server-contract,ui}/**"
+  ],
+  "exempt": [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/__tests__/**",
+    "**/__fixtures__/**",
+    "**/fixtures/**",
+    "**/*.stories.*",
+    "**/*.d.ts",
+    "**/*.md",
+    "**/node_modules/**",
+    "plugins/*/scripts/**"
+  ],
+  "docsPass": [
+    "docs/**",
+    "website/**",
+    "content/videos/**"
+  ],
+  "docsPassExclude": [
+    "docs/releases/**",
+    "docs/plans/**",
+    "docs/research/**",
+    "docs/third-party/**",
+    "docs/**/*-20??-??-??*"
+  ]
+}
