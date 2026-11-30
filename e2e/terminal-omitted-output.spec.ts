@@ -10,7 +10,7 @@ import { test, expect } from './fixtures/app.js';
 
 const MARKER = 'Some output was omitted while this terminal was hidden or busy.';
 
-test.use({ e2e: true, initialConfig: { tmuxScope: 'off' }, launchEnv: process.platform === 'linux' ? { ZCC_E2E_VISIBLE: '1' } : {} });
+test.use({ e2e: true, initialConfig: { tmuxScope: 'off', threadTabsEnabled: false, classicSessionViewEnabled: false }, launchEnv: process.platform === 'linux' ? { ZCC_E2E_VISIBLE: '1' } : {} });
 
 /** Text of the whole xterm buffer (scrollback included) for one session, read off the live Terminal via its React owner. */
 async function readBuffer(page: Page, sessionId: string): Promise<string | null> {
@@ -67,6 +67,8 @@ setInterval(() => {}, 1000);
     };
   }, { path: projectDir, bin });
 
+  // Load the externally seeded shells through the renderer’s normal session list.
+  await page.reload();
   const heading = page.getByTestId('sidebar-projects-heading');
   if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
   await page.getByRole('button', { name: `Open ${basename(projectDir)}`, exact: true }).click();
@@ -75,6 +77,7 @@ setInterval(() => {}, 1000);
   const buffer = async (id: string) => (await readBuffer(page, id)) ?? '';
   const write = (id: string, data: string) => page.evaluate(([sid, text]) => window.cc.terminals.write(sid!, text!), [id, data]);
   const backlog = (id: string) => page.evaluate((sid) => window.cc.terminals.backlog(sid), id);
+  await tab('Flood Shell').click();
   await expect.poll(() => readBuffer(page, shellId)).not.toBeNull();
 
   // Case 1: output flooded into a hidden session past the queue cap; the omitted-output marker pending at refocus is not shown.
@@ -94,7 +97,8 @@ setInterval(() => {}, 1000);
   expect(refocused).not.toContain(MARKER);
 
   // Case 2: a marker rendered while the session is visible stays until Cmd+K clears the terminal.
-  await write(shellId, "seq -f 'FLOODB-%07g' 1 150000; echo FLOODB-$((1+1))-END\r");
+  // Exceed the 256 KiB queue while keeping the whole burst within xterm's scrollback.
+  await write(shellId, "seq -f 'FLOODB-%07g-abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ' 1 30000; echo FLOODB-$((1+1))-END\r");
   await expect.poll(() => buffer(shellId), { timeout: 90_000 }).toContain(MARKER);
   await expect.poll(() => buffer(shellId), { timeout: 90_000 }).toContain('FLOODB-2-END');
   await tab('Scrollback Shell').click();
