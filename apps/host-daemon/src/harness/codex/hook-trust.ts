@@ -18,7 +18,8 @@
  */
 
 import { createHash } from 'node:crypto';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { spawnProbe } from '../probe-spawn.js';
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -155,12 +156,13 @@ async function runProbe(binary: string, specs: readonly CodexHookEventSpec[], ti
     // large and piped child stdout is not trusted to arrive complete.
     outFd = openSync(outPath, 'w', 0o600);
     const args = ['app-server', ...renderHookOverrides(specs), ...codexHookStateArgs(specs)];
-    child = spawn(binary, args, {
+    child = spawnProbe(binary, args, {
       stdio: ['pipe', outFd, 'ignore'],
       windowsHide: true,
       cwd,
       env: { ...process.env, CODEX_HOME: home }
     });
+    if (!child) return { mode: 'bypass', reason: 'spawn failed: launcher cannot be started directly', transient: true };
     const proc = child;
     let spawnError: string | undefined;
     let exited = false;
