@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# MAN-2: mixed Squad, a Cursor engineer plus a Claude reviewer (#804).
+# Usage: scripts/manual/squad-cursor-claude.sh [--yes-spend]
+usage() { sed -n '2,3p' "$0"; }
+# shellcheck source=_lib.sh
+. "$(dirname "$0")/_lib.sh"
+parse_flags "$@"
+need git; need node; need cursor-agent; need claude
+
+new_scratch
+write_persona engineer cursor-yolo "You are ENGINEER-TAG. Create hello.txt containing hello, then report it via the inbox." '[]'
+write_persona reviewer claude "You are REVIEWER-TAG. Read the engineer's result, confirm hello.txt exists and says hello, then finish." '[]'
+write_team cursor-claude engineer reviewer
+register_project
+cat <<EOT
+
+Pass: the engineer completes, the reviewer sees the engineer's output and finishes.
+Fail: either seat stuck, or the reviewer cannot see the engineer's output.
+EOT
+require_spend "launches a real cursor-agent and a real claude seat (model spend)"
+launch_team cursor-claude "Create hello.txt with the text hello; the reviewer verifies it."
