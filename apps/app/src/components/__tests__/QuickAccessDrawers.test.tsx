@@ -107,6 +107,18 @@ describe('quick access panel interactions', () => {
     expect(screen.queryByRole('complementary')).toBeNull();
   });
 
+  it.each(['desktop', 'mobile'] as const)('returns focus to the %s launcher when the unread bell is absent', surface => {
+    const launcher = render(<MemoryRouter>
+      {surface === 'desktop' ? <button className="titlebar-more">More controls</button>
+        : <div className="sidebar-trigger-overlay"><button>Open navigation</button></div>}
+      <QuickAccessDrawers />
+    </MemoryRouter>).getByRole('button');
+    act(() => useUi.getState().setNotificationsDrawerOpen(true));
+    fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'Escape' });
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(document.activeElement).toBe(launcher);
+  });
+
   it('supports roving tab keys, Escape and focus restoration', () => {
     setup();
     fireEvent.click(screen.getByText('Bell'));

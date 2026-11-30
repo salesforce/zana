@@ -390,7 +390,7 @@ test('Basic lists conversations in one list, labelled by project, with search an
   expect(titleBox!.y + titleBox!.height).toBeLessThanOrEqual(projectBox!.y);
   expect(projectBox!.y + projectBox!.height).toBeLessThanOrEqual(rowBox!.y + rowBox!.height);
   await search.fill('');
-  const roster = sidebar(page).getByRole('navigation', { name: 'Recent conversations' });
+  const roster = sidebar(page).locator('.basic-ui-conversations');
   await resize(app, 1440, 500);
   await expect(roster).toHaveCSS('scrollbar-width', 'none');
   const initialScroll = await roster.evaluate(node => node.scrollTop);
@@ -516,7 +516,7 @@ test('Basic conversation row actions pin, rename, archive and restore a chat', a
   page.once('dialog', dialog => dialog.accept());
   await item('Archive').click();
   await expect(row).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Advanced view' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', 'basic');
   await expect(page).not.toHaveURL(new RegExp(`/threads/${first}$`));
 
   const selectStatus = async (name: string) => {

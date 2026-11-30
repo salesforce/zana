@@ -37,14 +37,15 @@ test('the title-bar Help menu keeps page hints and plays the bundled video catal
   const library = page.getByTestId('help-video-library');
   const video = library.getByTestId('help-video-player');
   await expect(video).toHaveAttribute('aria-label', 'Your first project in 30 seconds');
+  // Let the player select its bundled fallback after the offline catalogue request.
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(.2);
   for (const [selector, type] of [['source', 'video/mp4'], ['track', 'text/vtt']] as const) {
     const url = await video.locator(selector).getAttribute('src');
     expect(new URL(url!, page.url()).origin).toBe(origin);
     const response = await page.request.get(new URL(url!, page.url()).href);
-    expect(response.ok()).toBe(true);
+    expect(response.status(), new URL(response.url()).pathname).toBe(200);
     expect(response.headers()['content-type']).toContain(type);
   }
-  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBeGreaterThan(.2);
   expect(await video.evaluate((node: HTMLVideoElement) => node.duration)).toBeCloseTo(33.5, 0);
   expect(await video.evaluate((node: HTMLVideoElement) => node.error)).toBeNull();
 

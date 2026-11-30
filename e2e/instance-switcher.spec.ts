@@ -9,7 +9,12 @@ type App = Awaited<ReturnType<typeof launchApp>>;
 // Both documents are driven with real renderer input; the remote page never
 // receives a preload or an action bridge.
 async function chromeText(app: App) {
-  return (await sharedChromePage(app)).locator('body').innerText();
+  // A command can replace the toolbar document twice (loading, then ready).
+  // Sample the current DOM once per poll, including during the handoff.
+  return (await sharedChromePage(app)).evaluate(() => document.body?.innerText ?? '').catch(error => {
+    if (/execution context was destroyed/i.test(String(error))) return '';
+    throw error;
+  });
 }
 async function chromeClick(app: App, label: string) {
   // Main consumes these custom-scheme actions; there is no document navigation to await.
@@ -31,14 +36,20 @@ async function chromeToggle(app: App) {
   }
 }
 async function capture(app: App, file: string) {
-  // BrowserWindow.capturePage captures the primary document. Save the native
-  // toolbar separately as well; it must not be represented as part of that page.
-  await (await sharedChromePage(app)).screenshot({ path: file.replace('.png', '-controls.png') });
-  const image = await app.electron.evaluate(async ({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows().find(row => row.webContents.getURL().startsWith('https://studio-fixture.'))!;
-    return (await win.capturePage()).toPNG().toString('base64');
-  });
-  writeFileSync(file, Buffer.from(image, 'base64'));
+  // Capture both surfaces through Electron's compositor. A CDP screenshot
+  // of a child WebContentsView can stall the next renderer action under Xvfb.
+  const chromeUrl = (await sharedChromePage(app)).url();
+  const captures = await app.electron.evaluate(async ({ BrowserWindow, webContents }, url) => {
+    const chrome = webContents.getAllWebContents().find(contents => contents.getURL() === url);
+    const win = BrowserWindow.getAllWindows().find(row => row.webContents.getURL().startsWith('https://studio-fixture.'));
+    if (!chrome || !win) throw new Error('Shared window and toolbar must both be open');
+    const options = { stayHidden: true, stayAwake: true };
+    const toolbar = await chrome.capturePage(undefined, options);
+    const content = await win.webContents.capturePage(undefined, options);
+    return { toolbar: toolbar.toPNG().toString('base64'), content: content.toPNG().toString('base64') };
+  }, chromeUrl);
+  writeFileSync(file.replace('.png', '-controls.png'), Buffer.from(captures.toolbar, 'base64'));
+  writeFileSync(file, Buffer.from(captures.content, 'base64'));
 }
 
 test('switching from Settings, offline return and Dock return keep local work intact', async ({ home }, testInfo) => {
