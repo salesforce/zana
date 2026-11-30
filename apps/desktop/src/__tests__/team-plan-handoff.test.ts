@@ -1198,20 +1198,27 @@ describe('stall notice against the real inbox store', () => {
     try {
       const { createInboxStore } = await import('@zana-ai/zcc-server/services/inbox/inbox-store');
       const store = createInboxStore({ filePath: join(dir, 'inbox.jsonl') });
-      const notice = createStallNotice((input) => store.append(input), () => {});
+      // Track every append so teardown and the read below wait for real
+      // completion instead of fixed sleeps (late writes raced rmdir: ENOTEMPTY).
+      const appends: Array<Promise<unknown>> = [];
+      const notice = createStallNotice((input) => {
+        const p = store.append(input);
+        appends.push(Promise.resolve(p).catch(() => undefined));
+        return p;
+      }, () => {});
       const ctx: CoordinatorHandoffContext = { sessionId: 's', projectId: 'p-1', projectRoot: '/r', executionId: 'exec-1', slotId: 'o' };
       notice(ctx, 'first');
-      await new Promise((r) => setTimeout(r, 50));
+      await Promise.all(appends);
       notice(ctx, 'second');
-      await new Promise((r) => setTimeout(r, 50));
+      await Promise.all(appends);
       notice({ ...ctx, executionId: 'exec-2' }, 'other');
-      await new Promise((r) => setTimeout(r, 50));
+      await Promise.all(appends);
       const entries = (await readFile(join(dir, 'inbox.jsonl'), 'utf-8')).split(String.fromCharCode(10)).map((l) => l.trim()).filter(Boolean).map((l) => JSON.parse(l));
       expect(entries).toHaveLength(2);
       expect(entries.find((e) => e.dedupeKey === 'execution-plan-stalled:exec-1').comments).toContain('second');
       expect(entries[0].comments).not.toContain('keeps checking');
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });
