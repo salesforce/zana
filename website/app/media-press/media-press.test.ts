@@ -112,7 +112,7 @@ describe('Media & Press', () => {
     expect(selfBuild.querySelector('#self-build-heading[scope="rowgroup"]')?.textContent).toBe('Customisable & Self-Build');
     expect(selfBuild.querySelector('th[scope="row"]')?.textContent).toBe('Build a panel in the app and edit it across harnesses');
     expect([...selfBuild.querySelectorAll('.rating')].map(cell => cell.textContent)).toEqual([
-      '◐Partial', '–Not supported', '–Not supported', '✓Supported'
+      '–Not supported', '–Not supported', '–Not supported', '✓Supported'
     ]);
     for (const header of comparison.querySelectorAll('th[scope="row"]')) {
       const row = header.closest('tr')!;
