@@ -64,9 +64,19 @@ export function matchesAny(path, globs) {
   return globs.some((g) => globToRegExp(g).test(path));
 }
 
-/** Remove HTML comments so the template's placeholder text never counts as a reason. */
-function stripComments(body) {
-  return String(body ?? '').replace(/<!--[\s\S]*?-->/g, '');
+/**
+ * Remove HTML comments so the template's placeholder text never counts as a reason.
+ * Repeats until stable so nested openers such as `<!<!-- x -->--` cannot leave a comment
+ * behind, then drops an unterminated `<!--` through the end (GitHub hides that text too).
+ */
+export function stripComments(body) {
+  let text = String(body ?? '');
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/<!--[\s\S]*?-->/g, '');
+  } while (text !== previous);
+  return text.replace(/<!--[\s\S]*$/, '');
 }
 
 /**
@@ -109,7 +119,7 @@ export function evaluate({ files, labels = [], body = '', author = '', config })
   const reasons = [];
   if (!hasLabel && !reasonOk) {
     reasons.push(
-      `Change docs under docs/**, website/** or content/videos/** (docs/releases, docs/plans, docs/research and dated notes do not count), ` +
+      `Change docs under ${config.docsPass.join(', ')} (these do not count: ${config.docsPassExclude.join(', ')}), ` +
         `or add the "${config.label}" label AND a line "${config.reasonPrefix} <reason>" to the PR description.`
     );
   } else if (hasLabel) {
@@ -137,9 +147,17 @@ function loadConfig(path = CONFIG_PATH) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-function changedFiles(base, head, cwd) {
-  const out = execFileSync('git', ['diff', '--name-only', `${base}...${head}`], { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return out.split('\n').map((l) => l.trim()).filter(Boolean);
+/**
+ * `-z` keeps git from quoting non-ASCII, tab or newline filenames, and NUL-splitting
+ * (without trimming) preserves names exactly as git reports them.
+ */
+export function changedFiles(base, head, cwd) {
+  const out = execFileSync('git', ['diff', '--name-only', '-z', `${base}...${head}`], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024
+  });
+  return out.split('\0').filter(Boolean);
 }
 
 /** Read the PR facts the check needs from a `pull_request` event payload. */
@@ -163,24 +181,34 @@ export function runDocsRequiredGuard({
   log = console.log,
   error = console.error,
   getFiles = changedFiles,
-  config = loadConfig()
+  config
 } = {}) {
   const mode = env.DOCS_CHECK_MODE === 'required' ? 'required' : 'advisory';
-  const pr = readPullRequest(env.GITHUB_EVENT_PATH);
-  if (!pr || !pr.base || !pr.head) {
-    log('✓ Docs check: skipped (not a pull_request event).');
-    return 0;
-  }
-  const files = getFiles(pr.base, pr.head, root);
-  const result = evaluate({ files, labels: pr.labels, body: pr.body, author: pr.author, config });
-  const report = formatReport(result, mode);
-
-  if (result.status === 'fail') {
-    const annotation = mode === 'required' ? 'error' : 'warning';
-    error(`::${annotation} title=Docs check::${result.reasons.join(' ').replace(/\n/g, ' ')}`);
-    error(report);
-  } else {
-    log(report);
+  let report;
+  let failed = false;
+  try {
+    const pr = readPullRequest(env.GITHUB_EVENT_PATH);
+    if (!pr || !pr.base || !pr.head) {
+      log('✓ Docs check: skipped (not a pull_request event).');
+      return 0;
+    }
+    const files = getFiles(pr.base, pr.head, root);
+    const result = evaluate({ files, labels: pr.labels, body: pr.body, author: pr.author, config: config ?? loadConfig() });
+    report = formatReport(result, mode);
+    failed = result.status === 'fail';
+    if (failed) {
+      error(`::${mode === 'required' ? 'error' : 'warning'} title=Docs check::${result.reasons.join(' ').replace(/\n/g, ' ')}`);
+      error(report);
+    } else {
+      log(report);
+    }
+  } catch (err) {
+    // An infrastructure fault (unreachable SHA, bad event file, malformed config) is not a
+    // verdict on the PR. Advisory mode must never fail the job; required mode fails closed.
+    const message = `Docs check could not run: ${err instanceof Error ? err.message : String(err)}`.replace(/\r?\n/g, ' ');
+    report = `✗ ${message}`;
+    failed = true;
+    error(`::${mode === 'required' ? 'error' : 'warning'} title=Docs check::${message}`);
   }
   if (env.GITHUB_STEP_SUMMARY) {
     try {
@@ -189,7 +217,7 @@ export function runDocsRequiredGuard({
       // A summary write failure must not change the verdict.
     }
   }
-  return result.status === 'fail' && mode === 'required' ? 1 : 0;
+  return failed && mode === 'required' ? 1 : 0;
 }
 
 /** Entry point seam stays unit-testable while preserving direct CLI behavior. */

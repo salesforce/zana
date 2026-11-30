@@ -11,8 +11,10 @@ import {
   globToRegExp,
   matchesAny,
   readPullRequest,
+  changedFiles,
   runDocsRequiredCli,
-  runDocsRequiredGuard
+  runDocsRequiredGuard,
+  stripComments
 } from './check-docs-required.mjs';
 
 const config = JSON.parse(readFileSync(CONFIG_PATH, 'utf8'));
@@ -64,6 +66,29 @@ describe('matchesAny', () => {
   });
 });
 
+describe('stripComments', () => {
+  it('removes comments, including multi-line ones', () => {
+    expect(stripComments('a<!-- x -->b')).toBe('ab');
+    expect(stripComments('a<!--\nx\n-->b')).toBe('ab');
+    expect(stripComments(undefined)).toBe('');
+  });
+
+  it('cannot be tricked by nested openers into leaving a comment behind', () => {
+    expect(stripComments('<!<!-- x -->--')).toBe('');
+    for (const tricky of ['<!--<!-- x -->-->', '<!<!<!-- x -->-->--', '<<!-- a -->!-- b -->--', '<!<!-- a -->-- b -->']) {
+      expect(stripComments(tricky)).not.toContain('<!--');
+    }
+  });
+
+  it('drops an unterminated opener through the end, as GitHub hides it', () => {
+    expect(stripComments('keep <!-- never closed\nNo docs needed: hidden reason')).toBe('keep ');
+  });
+
+  it('leaves text without comments untouched', () => {
+    expect(stripComments('plain <b>text</b> --> <!- not a comment')).toBe('plain <b>text</b> --> <!- not a comment');
+  });
+});
+
 describe('findReason', () => {
   it('finds the line, case-insensitively, with optional bullet', () => {
     expect(findReason(GOOD_REASON, config.reasonPrefix)).toBe('internal refactor, no behavior change.');
@@ -75,6 +100,10 @@ describe('findReason', () => {
     expect(findReason('nothing here', config.reasonPrefix)).toBeNull();
     expect(findReason(undefined, config.reasonPrefix)).toBeNull();
     expect(findReason('No docs needed:', config.reasonPrefix)).toBe('');
+  });
+
+  it('does not read a reason hidden by a nested-opener comment', () => {
+    expect(findReason('<!<!-- x -->--\nNo docs needed: a real reason here\n-->', config.reasonPrefix)).toBeNull();
   });
 
   it('ignores template placeholder comments', () => {
@@ -187,6 +216,15 @@ describe('evaluate: failure messages', () => {
     expect(r.status).toBe('fail');
     expect(r.reasons[0]).toMatch(/Change docs under docs\/\*\*/);
     expect(r.reasons[0]).toMatch(/No docs needed: <reason>/);
+  });
+
+  it('builds the guidance from the config, not hardcoded paths', () => {
+    const r = evaluate({ files: [ui], config });
+    for (const g of [...config.docsPass, ...config.docsPassExclude]) expect(r.reasons[0]).toContain(g);
+    const custom = { ...config, docsPass: ['guides/**'], docsPassExclude: ['guides/old/**'] };
+    const c = evaluate({ files: [ui], config: custom });
+    expect(c.reasons[0]).toMatch(/guides\/\*\*.*guides\/old\/\*\*/);
+    expect(c.reasons[0]).not.toMatch(/website/);
   });
 
   it('fails the label without a reason line', () => {
@@ -307,6 +345,78 @@ describe('runDocsRequiredGuard', () => {
     expect(run(env, ['apps/app/src/a.tsx']).code).toBe(0);
   });
 
+  describe('infrastructure faults', () => {
+    const boom = () => {
+      throw new Error('fatal: bad revision\nsecond line');
+    };
+
+    it('advisory mode warns and exits 0 when the diff cannot be read', () => {
+      const error = vi.fn();
+      const code = runDocsRequiredGuard({ env: { GITHUB_EVENT_PATH: pr() }, log: vi.fn(), error, getFiles: boom, config });
+      expect(code).toBe(0);
+      expect(error.mock.calls[0][0]).toBe('::warning title=Docs check::Docs check could not run: fatal: bad revision second line');
+    });
+
+    it('required mode fails closed on the same fault', () => {
+      const error = vi.fn();
+      const code = runDocsRequiredGuard({
+        env: { GITHUB_EVENT_PATH: pr(), DOCS_CHECK_MODE: 'required' },
+        log: vi.fn(),
+        error,
+        getFiles: boom,
+        config
+      });
+      expect(code).toBe(1);
+      expect(error.mock.calls[0][0]).toMatch(/^::error title=Docs check::Docs check could not run/);
+    });
+
+    it('survives a malformed event file', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'docs-check-bad-'));
+      dirs.push(dir);
+      const path = join(dir, 'event.json');
+      writeFileSync(path, '{not json');
+      const error = vi.fn();
+      expect(runDocsRequiredGuard({ env: { GITHUB_EVENT_PATH: path }, log: vi.fn(), error, getFiles: boom, config })).toBe(0);
+      expect(error.mock.calls[0][0]).toMatch(/could not run/);
+    });
+
+    it('survives a non-Error throw and a malformed config file', () => {
+      const error = vi.fn();
+      const code = runDocsRequiredGuard({
+        env: { GITHUB_EVENT_PATH: pr() },
+        log: vi.fn(),
+        error,
+        getFiles: () => {
+          throw 'plain string';
+        },
+        config
+      });
+      expect(code).toBe(0);
+      expect(error.mock.calls[0][0]).toMatch(/could not run: plain string/);
+    });
+
+    it('loads the shipped config when none is injected', () => {
+      const log = vi.fn();
+      const code = runDocsRequiredGuard({ env: { GITHUB_EVENT_PATH: pr() }, log, error: vi.fn(), getFiles: () => ['scripts/x.mjs'] });
+      expect(code).toBe(0);
+      expect(log.mock.calls[0][0]).toMatch(/skipped \(no user-facing files changed\)/);
+    });
+
+    it('records the fault in the step summary', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'docs-check-sum2-'));
+      dirs.push(dir);
+      const summary = join(dir, 'summary.md');
+      runDocsRequiredGuard({
+        env: { GITHUB_EVENT_PATH: pr(), GITHUB_STEP_SUMMARY: summary },
+        log: vi.fn(),
+        error: vi.fn(),
+        getFiles: boom,
+        config
+      });
+      expect(readFileSync(summary, 'utf8')).toMatch(/could not run/);
+    });
+  });
+
   it('writes a step summary, and survives a summary write failure', () => {
     const dir = mkdtempSync(join(tmpdir(), 'docs-check-sum-'));
     dirs.push(dir);
@@ -333,6 +443,7 @@ describe('runDocsRequiredGuard with real git', () => {
     const base = git('rev-parse', 'HEAD');
     mkdirSync(join(repo, 'apps/app/src'), { recursive: true });
     writeFileSync(join(repo, 'apps/app/src/a.tsx'), 'x');
+    writeFileSync(join(repo, 'apps/app/src/é café.tsx'), 'x');
     git('add', '.');
     git('commit', '-q', '-m', 'ui');
     const head = git('rev-parse', 'HEAD');
@@ -347,6 +458,10 @@ describe('runDocsRequiredGuard with real git', () => {
     });
     expect(code).toBe(1);
     expect(error.mock.calls[1][0]).toMatch(/apps\/app\/src\/a\.tsx/);
+    expect(changedFiles(base, head, repo).sort()).toEqual(['apps/app/src/a.tsx', 'apps/app/src/é café.tsx']);
+    // Non-ASCII names must be reported verbatim (not git's quoted form) so they still match the globs.
+    expect(error.mock.calls[1][0]).toContain('apps/app/src/é café.tsx');
+    expect(changedFiles(base, base, repo)).toEqual([]);
   });
 });
 
