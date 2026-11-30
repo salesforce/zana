@@ -1,14 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildRemoteSeatInstall,
   buildSeatTar,
   describeRemoteSeatFailure,
   installRemoteSeatPlugin,
+  makeRemoteSeatInstaller,
+  REMOTE_SEAT_OUTPUT_MAX_BYTES,
   REMOTE_SEAT_PAYLOAD_MAX_BYTES,
+  runRemoteSeatInstall,
   type RemoteSeatInstallInput
 } from '../remote-seat-delivery.js';
 
@@ -210,5 +213,78 @@ describe.skipIf(process.platform === 'win32')('remote install script run by a re
     const res = spawnSync('sh', ['-c', cmd.args.at(-1)!.replace(/^sh -c /, 'sh -c ')], { input: cmd.input, encoding: 'utf8', env: { HOME: '/nonexistent-zcc-home', PATH: '/usr/bin:/bin' } });
     expect(res.stdout).toContain('ZCC_SEAT_ERR=home');
     expect(res.status).toBe(20);
+  });
+});
+
+describe('runRemoteSeatInstall at the process boundary (fake ssh on PATH)', () => {
+  const dirs: string[] = [];
+  const setup = (script: string) => {
+    const root = mkdtempSync(join(tmpdir(), 'seat-ssh-test-'));
+    dirs.push(root);
+    const bin = join(root, 'bin');
+    const scratch = join(root, 'tmp');
+    mkdirSync(bin);
+    mkdirSync(scratch);
+    writeFileSync(join(bin, 'ssh'), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(bin, 'ssh'), 0o755);
+    const env = { PATH: `${bin}:/usr/bin:/bin`, TMPDIR: scratch } as NodeJS.ProcessEnv;
+    return { root, bin, scratch, env };
+  };
+  const command = { args: ['-T', 'host'], input: Buffer.from('ARCHIVE-BYTES') };
+  const withTmp = <T>(scratch: string, fn: () => T): T => {
+    const before = process.env.TMPDIR;
+    process.env.TMPDIR = scratch;
+    try { return fn(); } finally { if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before; }
+  };
+  afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+  it('reads the final marker line even when ssh prints far more than 8192 bytes, and passes stdin through', () => {
+    const { scratch, env, root } = setup(`cat > "${'${0%/*}'}/../stdin.txt"\nawk 'BEGIN { for (i = 0; i < 6000; i++) print "banner line " i " padding padding padding" }'\necho ZCC_SEAT_DIR=/home/u/.zcc-seats/x/zcc-seat`);
+    const result = withTmp(scratch, () => runRemoteSeatInstall(command, env));
+    expect(result.status).toBe(0);
+    expect(result.stdout.length).toBeGreaterThan(8192);
+    expect(result.stdout.length).toBeLessThanOrEqual(REMOTE_SEAT_OUTPUT_MAX_BYTES);
+    expect(result.stdout.trimEnd().endsWith('ZCC_SEAT_DIR=/home/u/.zcc-seats/x/zcc-seat')).toBe(true);
+    expect(readFileSync(join(root, 'stdin.txt'), 'utf8')).toBe('ARCHIVE-BYTES');
+  });
+
+  it('captures stderr and a non-zero status', () => {
+    const { scratch, env } = setup('cat >/dev/null; echo "Permission denied (publickey)." >&2; exit 255');
+    const result = withTmp(scratch, () => runRemoteSeatInstall(command, env));
+    expect(result.status).toBe(255);
+    expect(result.stderr).toContain('Permission denied');
+  });
+
+  it('captures into 0600 files in a private directory and removes it on success and on failure', () => {
+    const { scratch, env, root } = setup(`d=$(ls -d "$TMPDIR"/zcc-seat-ssh-*)\nls -ln "$d" > "${'${0%/*}'}/../listing.txt"\nls -ldn "$d" >> "${'${0%/*}'}/../listing.txt"\ncat >/dev/null`);
+    withTmp(scratch, () => runRemoteSeatInstall(command, env));
+    const listing = readFileSync(join(root, 'listing.txt'), 'utf8');
+    expect(listing.match(/-rw-------/g)).toHaveLength(2);
+    expect(listing).toMatch(/drwx------/);
+    expect(existsSync(scratch) && statSync(scratch).isDirectory()).toBe(true);
+    expect(readdirSync(scratch)).toEqual([]);
+    const failing = setup('exit 3');
+    withTmp(failing.scratch, () => runRemoteSeatInstall(command, failing.env));
+    expect(readdirSync(failing.scratch)).toEqual([]);
+  });
+
+  it('reports a timeout and still cleans up', () => {
+    const { scratch, env } = setup('exec sleep 5');
+    const result = withTmp(scratch, () => makeRemoteSeatInstaller(300)(command, env));
+    expect(result.timedOut).toBe(true);
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  it('reports a missing ssh as an error rather than throwing, and cleans up', () => {
+    const { scratch } = setup('exit 0');
+    const result = withTmp(scratch, () => runRemoteSeatInstall(command, { PATH: join(scratch, 'nowhere') } as NodeJS.ProcessEnv));
+    expect(result.error).toMatch(/ENOENT/);
+    expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  it('reports a failure to prepare the capture files as an error', () => {
+    const result = withTmp('/definitely/not/a/dir', () => runRemoteSeatInstall(command, process.env));
+    expect(result.status).toBeNull();
+    expect(result.error).toBeTruthy();
   });
 });

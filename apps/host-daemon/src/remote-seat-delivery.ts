@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { posix } from 'node:path';
+import { closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, posix } from 'node:path';
 import { shellQuote } from './harness/shell-quote.js';
 
 /**
@@ -162,24 +164,67 @@ export function buildRemoteSeatInstall(input: RemoteSeatInstallInput): RemoteSea
   };
 }
 
-/** Default installer: one bounded synchronous ssh call. The seat cannot start without it, so the spawn waits. */
-export const runRemoteSeatInstall: RemoteSeatInstaller = (command, env) => {
-  const result = spawnSync('ssh', command.args, {
-    input: command.input,
-    env,
-    encoding: 'utf8',
-    timeout: REMOTE_SEAT_INSTALL_TIMEOUT_MS,
-    maxBuffer: 256 * 1024,
-    windowsHide: true
-  });
-  return {
-    status: result.status,
-    stdout: result.stdout ?? '',
-    stderr: result.stderr ?? '',
-    ...(result.error ? { error: result.error.message } : {}),
-    ...((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ? { timedOut: true } : {})
+/** Cap on what is read back from ssh's stdout or stderr: the fixed script prints a marker line, nothing near this. */
+export const REMOTE_SEAT_OUTPUT_MAX_BYTES = 64 * 1024;
+
+/** The last `max` bytes of a file (the markers and the final `ZCC_SEAT_DIR` line come last), as utf8. */
+function readTail(fd: number, max: number): string {
+  const size = fstatSync(fd).size;
+  const length = Math.min(size, max);
+  const buffer = Buffer.alloc(length);
+  let read = 0;
+  while (read < length) {
+    const n = readSync(fd, buffer, read, length - read, size - length + read);
+    if (n === 0) break;
+    read += n;
+  }
+  return buffer.subarray(0, read).toString('utf8');
+}
+
+/**
+ * Default installer: one bounded synchronous ssh call. The seat cannot start without it, so the spawn waits.
+ *
+ * Production-boundary notes (AGENTS.md, child-process integrations): stdout and stderr go to uniquely named
+ * 0600 files in a private 0700 directory, not pipes, so a runtime that truncates piped child output (Electron
+ * main once cut it at 8192 bytes) cannot drop the `ZCC_SEAT_DIR`/`ZCC_SEAT_ERR` line this reads back. Only the
+ * last {@link REMOTE_SEAT_OUTPUT_MAX_BYTES} of each stream are read; the call is bounded by
+ * {@link REMOTE_SEAT_INSTALL_TIMEOUT_MS} (and ssh's own ConnectTimeout=10); the directory is removed on every
+ * path. The block itself stays synchronous because `PtyManager.create()` is synchronous; it is one call per
+ * seat launch and the stdin archive is capped at {@link REMOTE_SEAT_PAYLOAD_MAX_BYTES}.
+ */
+export function makeRemoteSeatInstaller(timeoutMs: number): RemoteSeatInstaller {
+  return (command, env) => {
+  let dir: string | undefined;
+  let outFd: number | undefined;
+  let errFd: number | undefined;
+  try {
+    dir = mkdtempSync(join(tmpdir(), 'zcc-seat-ssh-'));
+    outFd = openSync(join(dir, 'stdout'), 'wx+', 0o600);
+    errFd = openSync(join(dir, 'stderr'), 'wx+', 0o600);
+    const result = spawnSync('ssh', command.args, {
+      input: command.input,
+      env,
+      stdio: ['pipe', outFd, errFd],
+      timeout: timeoutMs,
+      windowsHide: true
+    });
+    return {
+      status: result.status,
+      stdout: readTail(outFd, REMOTE_SEAT_OUTPUT_MAX_BYTES),
+      stderr: readTail(errFd, REMOTE_SEAT_OUTPUT_MAX_BYTES),
+      ...(result.error ? { error: result.error.message } : {}),
+      ...((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ? { timedOut: true } : {})
+    };
+  } catch (error) {
+    return { status: null, stdout: '', stderr: '', error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    for (const fd of [outFd, errFd]) if (fd !== undefined) { try { closeSync(fd); } catch { /* already closed */ } }
+    if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort; the dir is empty of secrets */ } }
+  }
   };
-};
+}
+
+export const runRemoteSeatInstall: RemoteSeatInstaller = makeRemoteSeatInstaller(REMOTE_SEAT_INSTALL_TIMEOUT_MS);
 
 const SAFE_REMOTE_DIR = /^\/[A-Za-z0-9._/-]+$/;
 
