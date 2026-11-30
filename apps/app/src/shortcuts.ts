@@ -311,3 +311,5 @@ export function installShortcuts(): () => void {
   window.addEventListener('keydown', handler, true);
   return () => window.removeEventListener('keydown', handler, true);
 }
+
+// docs-check live test: comment-only change, never merged.
