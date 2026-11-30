@@ -2,12 +2,12 @@ import { moreControls, selectTitlebarControl } from './fixtures/titlebar-control
 import { test, expect } from './fixtures/app.js';
 
 test.use({ e2e: true, tutorialDiscovery: true, launchEnv: { ZCC_E2E_HELP_VIDEOS_ORIGIN: 'http://127.0.0.1:9/' },
-  initialConfig: { sponsorPromptDismissed: true, walkthroughCompleted: true, setupDismissed: true, lastSeenVersion: '2.6.0' } });
+  initialConfig: { sponsorPromptDismissed: true, walkthroughCompleted: true, setupDismissed: true } });
 
 test.describe('after upgrade setup', () => {
   test.use({ initialConfig: { onboarding: { version: 2, audience: 'general',
-    steps: { harness: 'done', workplace: 'skipped', bundle: 'skipped', advanced: 'todo' } }, sponsorPromptDismissed: true,
-    walkthroughCompleted: true, setupDismissed: true, lastSeenVersion: '2.6.0' } });
+    steps: { harness: 'todo', workplace: 'skipped', bundle: 'skipped', advanced: 'done' } }, sponsorPromptDismissed: true,
+    walkthroughCompleted: true, setupDismissed: true } });
 
   test('waits for onboarding, plays tutorials with hints off, and retires the invitation', async ({ app }, testInfo) => {
     const page = app.window;
@@ -16,7 +16,7 @@ test.describe('after upgrade setup', () => {
     await expect(setup).toBeVisible();
     await expect(hint).toHaveCount(0);
     await page.evaluate(() => { localStorage.setItem('zcc.contextualHelp.enabled', '0'); window.dispatchEvent(new Event('zcc-prefs')); });
-    await page.getByRole('region', { name: 'Basic and Advanced' }).getByRole('button', { name: 'Switch to Advanced' }).click();
+    await setup.getByRole('button', { name: 'Skip for now', exact: true }).click();
     await expect(setup).toBeHidden({ timeout: 15_000 });
     await expect(hint).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('tutorial-discovery.png') });
