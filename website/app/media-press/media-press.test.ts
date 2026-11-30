@@ -98,7 +98,22 @@ describe('Media & Press', () => {
       'https://zana-ide.com/download/', 'https://zana-ide.com/docs/getting-started/'
     ]);
     expect(doc.querySelector('h1')?.textContent).toBe('Oneworkspacefor everyAI agent.');
-    expect([...doc.querySelectorAll('section.slide h2')].some(el => el.textContent?.includes('AI Expert Suite'))).toBe(true);
+    const comparison = slides[13].querySelector('table')!;
+    expect([...comparison.querySelectorAll('thead th')].map(cell => cell.firstElementChild?.textContent?.trim() || cell.textContent?.trim())).toEqual([
+      'Capability', 'AI Expert Suite', 'OpenAI Codex', 'Claude Code', 'Zana'
+    ]);
+    const capabilities = [...comparison.querySelectorAll('th[scope="row"]')].map(cell => cell.textContent);
+    expect(capabilities).toHaveLength(6);
+    expect(capabilities.slice(0, 2)).toEqual([
+      'Run multiple agent harnesses', 'Add workspace panels and agent tools with plugins'
+    ]);
+    expect(capabilities).not.toContain('Run an open-source client');
+    expect(comparison.querySelectorAll('.rating')).toHaveLength(24);
+    expect(comparison.querySelectorAll('.reason')).toHaveLength(24);
+    for (const row of comparison.querySelectorAll('tbody tr')) {
+      expect(row.querySelectorAll('th[scope="row"]')).toHaveLength(1);
+      expect(row.querySelectorAll('td')).toHaveLength(4);
+    }
     for (const img of doc.querySelectorAll('img')) expect(img.getAttribute('src')).toMatch(/^data:image\//);
     expect(doc.querySelector('button[aria-label="Next slide"]')).toBeTruthy();
     expect(doc.querySelector('button[aria-label="Previous slide"]')).toBeTruthy();
