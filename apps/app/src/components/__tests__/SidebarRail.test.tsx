@@ -106,13 +106,14 @@ describe('SidebarRail', () => {
     expect(rail('rail')).not.toContain('sidebar-nav--with-collection');
   });
 
-  it('shows New Window in the Advanced desktop sidebar', () => {
+  it('places New Window immediately after Settings in the Advanced desktop sidebar', () => {
     vi.stubGlobal('cc', {});
     render(<MemoryRouter>
       <SidebarRail className="sidebar" navAriaLabel="Nav" storageKey="advanced-test" pinnedIds={[]} items={items} />
     </MemoryRouter>);
 
-    expect(screen.getByRole('button', { name: 'New Window' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Settings' }).nextElementSibling)
+      .toBe(screen.getByRole('button', { name: 'New Window' }));
   });
 
   it('uses touch navigation inside a mobile drawer without desktop drag or resize controls', () => {
@@ -168,7 +169,7 @@ describe('SidebarRail', () => {
     expect(markup).toContain('href="/settings"');
     expect(markup).toContain('class="sidebar-resizer"');
     expect(markup).toContain('aria-orientation="vertical"');
-    expect(markup).toContain('>Settings<');
+    expect(markup).not.toContain('>Settings<');
   });
 
   it('uses an explicit Settings route when a scoped rail provides one', () => {

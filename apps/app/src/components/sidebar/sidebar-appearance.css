@@ -219,20 +219,12 @@
   padding-block: 5px;
 }
 
-.sidebar .sidebar-utility-button--settings {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  width: auto;
-  padding: 0 8px;
-  font-size: 12px;
+.sidebar:not(.sidebar--rail, .collapsed) .sidebar-utility-button--report-bug {
+  margin-inline-start: auto;
 }
 
-/* More follows Settings; its auto margin keeps the remaining utilities right-aligned. */
 .sidebar .sidebar-utility-button--more {
   position: relative;
-  margin-right: auto;
 }
 
 .sidebar .sidebar-utility-button--more[aria-expanded='true'] {

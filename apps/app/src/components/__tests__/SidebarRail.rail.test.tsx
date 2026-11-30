@@ -66,6 +66,6 @@ describe('SidebarRail rail variant', () => {
     expect(markup).toContain('full-projects');
     expect(markup).toContain('sessions-tree');
     expect(markup).toContain('class="sidebar-resizer"');
-    expect(markup).toContain('<span>Settings</span>');
+    expect(markup).not.toContain('<span>Settings</span>');
   });
 });
