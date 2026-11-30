@@ -548,3 +548,26 @@ it('falls back to window resize when ResizeObserver is unavailable', async () =>
   view.unmount();
   vi.unstubAllGlobals();
 });
+
+it('applies the default open ratio once a zero-width container receives its first measurement', async () => {
+  const harness = createResizeObserverHarness(0);
+  const hostEl = document.createElement('div');
+  const view = renderHook(() => useThreadSecondaryPanel('thread-open-zero', {
+    getContainerWidthPx: harness.getWidth,
+    getContainerElement: () => hostEl
+  }));
+  await act(async () => {});
+
+  act(() => view.result.current.open());
+  expect(view.result.current.state.isOpen).toBe(true);
+  expect(view.result.current.state.widthPx).toBe(352);
+
+  harness.fireResize(1200);
+  expect(view.result.current.state.widthPx).toBe(600);
+  expect(view.result.current.state.widthRatio).toBe(0.5);
+
+  harness.fireResize(1600);
+  expect(view.result.current.state.widthPx).toBe(800);
+  view.unmount();
+  vi.unstubAllGlobals();
+});

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const layout = vi.hoisted(() => ({ compact: false }));
 vi.mock('../../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => layout.compact }));
@@ -122,5 +122,28 @@ describe('ExplorerPanelLayout', () => {
     persistSecondaryPanel(owner, { ...emptySecondaryPanelState(), isOpen: true });
     render(ui());
     expect(screen.getByRole('button', { name: 'Ask an agent' })).toBeTruthy();
+  });
+
+  it('scales to the open ratio once a zero-width container reports its laid-out width', () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { observerCallback = cb; }
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    });
+    try {
+      render(ui());
+      const host = screen.getByTestId('explorer-panel-layout');
+      Object.defineProperty(host, 'clientWidth', { configurable: true, value: 0 });
+      open();
+      expect(host.style.getPropertyValue('--thread-secondary-width')).toBe('352px');
+
+      Object.defineProperty(host, 'clientWidth', { configurable: true, value: 1200 });
+      act(() => observerCallback?.([{ contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver));
+      expect(host.style.getPropertyValue('--thread-secondary-width')).toBe('600px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
