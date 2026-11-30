@@ -36,7 +36,7 @@ describe('squadSeatRefusal', () => {
   });
 
   it('returns the finished refusal and revokes the request authorizations', () => {
-    const { input, revoke } = base({ profileFor: () => 'cursor' });
+    const { input, revoke } = base({ profileFor: () => 'grok' });
     const refused = squadSeatRefusal(input as never);
     expect(refused).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
     expect(refused?.message).toMatch(/A can't run on .*execution tools/);
@@ -90,8 +90,8 @@ describe('squadSeatRefusal decision B and D7 (F1, Q3, Q4)', () => {
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it.each(['cursor', 'grok'])('refuses a %s seat even when the launch is not durable (D7)', (profile) => {
-    const { input } = base({ profileFor: () => profile, coordinationMode: 'interactive-team' });
+  it('refuses a grok seat even when the launch is not durable (D7)', () => {
+    const { input } = base({ profileFor: () => 'grok', coordinationMode: 'interactive-team' });
     expect(squadSeatRefusal(input as never)?.message).toMatch(/can't run on/);
   });
 
@@ -129,5 +129,30 @@ describe('squadSeatRefusal with gate-enforced denies (#804)', () => {
   it('does not turn denies into advisory instructions on a gate harness', () => {
     // Denies alone give a gate harness nothing to carry, so a harness-level instruction gap cannot refuse it.
     expect(squadSeatRefusal(denied('opencode', ['Bash']).input as never)).toBeUndefined();
+  });
+});
+
+describe('squadSeatRefusal for Cursor seats (#804)', () => {
+  const cursor = (profile: string, over: Record<string, unknown> = {}, persona_: Partial<Persona> = {}) =>
+    base({ personas: [persona('a', { baseProfile: profile as never, appendSystemPrompt: 'Review only.', deniedTools: ['Bash(git push:*)', 'Write'], ...persona_ })], profileFor: () => profile, ...over });
+
+  it.each([['local', {}], ['remote', { project: { remote: { host: 'h' } } }]])('lets a %s cursor-yolo seat with text and denies launch', (_name, over) => {
+    const { input, revoke } = cursor('cursor-yolo', over);
+    expect(squadSeatRefusal(input as never)).toBeUndefined();
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it.each(['cursor', 'cursor-resume'])('refuses a %s seat: only the unrestricted profile can run unattended', (profile) => {
+    const { input, revoke } = cursor(profile);
+    const refused = squadSeatRefusal(input as never);
+    expect(refused?.message).toContain('prompts for every tool call');
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a deny the Cursor gate cannot express, locally and remotely', () => {
+    for (const over of [{}, { project: { remote: { host: 'h' } } }]) {
+      const refused = squadSeatRefusal(cursor('cursor-yolo', over, { deniedTools: ['Edit(src/**)'] }).input as never);
+      expect(refused?.message).toContain('"Edit(src/**)"');
+    }
   });
 });

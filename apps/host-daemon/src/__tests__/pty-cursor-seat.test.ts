@@ -38,28 +38,17 @@ const config = (): AppConfig => ({ version: 1, theme: 'dark', shell: '/bin/zsh',
 const PERSONA_TEXT = 'PERSONA-ROLE-CONTRACT: "review" only,\nnever $(merge) `ever`.';
 const persona = (over: Partial<Persona> = {}): Persona => ({ id: 'p1', name: 'Reviewer', baseProfile: 'cursor-yolo', appendSystemPrompt: PERSONA_TEXT, ...over }) as Persona;
 
-/** Cursor still carries `refusedForSquads` until the refusal is lifted; these tests exercise the delivery itself. */
-function liftRefusal(): () => void {
-  const provider = providerFor('cursor-yolo' as never) as unknown as { refusedForSquads?: boolean };
-  const original = Object.getOwnPropertyDescriptor(provider, 'refusedForSquads');
-  Object.defineProperty(provider, 'refusedForSquads', { value: false, configurable: true, writable: true });
-  return () => { if (original) Object.defineProperty(provider, 'refusedForSquads', original); else delete provider.refusedForSquads; };
-}
-
 const flagValue = (args: string[], flag: string) => args[args.indexOf(flag) + 1]!;
 
 describe('Cursor Squad seat launch', () => {
   let mgr: PtyManager;
-  let restore: () => void;
   beforeEach(() => {
     spawns.length = 0;
-    restore = liftRefusal();
     mgr = new PtyManager();
     mgr.setMcpBaseUrl(MCP_BASE);
   });
   afterEach(() => {
     spawns.forEach((call) => call.fireExit());
-    restore();
   });
 
   const create = (p: Persona | undefined, extra: Record<string, unknown> = {}, profile = 'cursor-yolo') =>

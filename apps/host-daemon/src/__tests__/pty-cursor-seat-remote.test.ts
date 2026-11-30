@@ -35,15 +35,7 @@ const PERSONA_TEXT = 'REMOTE-PERSONA "text" $(x)';
 const persona = (over: Partial<Persona> = {}): Persona => ({ id: 'p1', name: 'Reviewer', baseProfile: 'cursor-yolo', appendSystemPrompt: PERSONA_TEXT, ...over }) as Persona;
 const REMOTE_DIR = '/home/dev/.zcc-seats/sid/zcc-seat';
 
-function liftRefusal(): () => void {
-  const provider = providerFor('cursor-yolo' as never) as unknown as { refusedForSquads?: boolean };
-  const original = Object.getOwnPropertyDescriptor(provider, 'refusedForSquads');
-  Object.defineProperty(provider, 'refusedForSquads', { value: false, configurable: true, writable: true });
-  return () => { if (original) Object.defineProperty(provider, 'refusedForSquads', original); else delete provider.refusedForSquads; };
-}
-
 describe('Cursor Squad seat on a remote Project', () => {
-  let restore: () => void;
   let installs: Array<{ args: string[]; input: Buffer }>;
   let installer: RemoteSeatInstaller;
   let mgr: PtyManager;
@@ -55,10 +47,9 @@ describe('Cursor Squad seat on a remote Project', () => {
     spawns.length = 0;
     installs = [];
     installer = (cmd) => { installs.push(cmd); return { status: 0, stdout: `ZCC_SEAT_DIR=${REMOTE_DIR}\n`, stderr: '' }; };
-    restore = liftRefusal();
     make();
   });
-  afterEach(() => { spawns.forEach((call) => call.fireExit()); restore(); });
+  afterEach(() => { spawns.forEach((call) => call.fireExit()); });
 
   const create = (p: Persona | undefined = persona(), extra: Record<string, unknown> = {}, profile = 'cursor-yolo') =>
     mgr.create({ projectId: 'proj1', profile, cwd: '/tmp/x', cols: 80, rows: 24, config: config(), persona: p, squadSeat: true, remote: { host: 'devbox', user: 'dev', remotePath: '/work/p1' }, ...extra } as never);

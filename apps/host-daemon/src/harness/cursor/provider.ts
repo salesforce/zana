@@ -145,12 +145,11 @@ function cursorBinary(config: AppConfig): string {
 
 export class CursorProvider extends BaseLaunchProvider {
   readonly id = 'cursor-agent';
-  /** Squad seat contract (#675, D1). No per-session MCP flag or env, so no execution tools; seats are refused in every Squad launch (D7), durable or not. */
-  readonly refusedForSquads = true;
   /**
-   * The seat capability Cursor will have once `refusedForSquads` is lifted (#804): persona text through the
-   * plugin's sessionStart hook, denies through the gate, zcc-inbox through the plugin's MCP server. Seats
-   * need the unrestricted profile (without `--force` every tool call prompts).
+   * Squad seat contract (#804). Persona text goes through the per-session plugin's sessionStart hook, denies
+   * through its preToolUse gate, zcc-inbox through its MCP server, on a local or a remote (ssh) Project.
+   * Seats need the unrestricted profile: without `--force` every tool call prompts, so `cursor` and
+   * `cursor-resume` are refused as seats with a message naming the profile to use instead.
    */
   readonly squadSeat = {
     instructions: true,
@@ -160,14 +159,12 @@ export class CursorProvider extends BaseLaunchProvider {
     requiresUnrestrictedProfile: true,
     remoteGate: true
   };
-  /** Delivery is being built in #804 (per-session plugin: MCP, persona hook, gate). Removed with `refusedForSquads` when that lands. */
-  readonly seatRefusalReason = 'Squad seat delivery is in progress (#804)';
   /** Same as Claude: CLI Agent / Modern send thread-catalog ids (`default`, `grok-4.6`). */
   readonly acceptsUnlistedModelTargets = true;
   // The native tool veto is a plugin directory named on argv (`--plugin-dir`); local launches only.
   readonly nativeToolGateViaDirectory = true;
 
-  // Vocabulary for the seat deny gate (#804). Cursor keeps `refusedForSquads` until its seat delivery lands.
+  // Vocabulary for the seat deny gate (#804): maps Cursor's preToolUse tool names to the canonical deny vocabulary.
   canonicalToolName(toolName: string, input: Record<string, unknown>, _context?: SeatToolContext): SeatToolCall | undefined {
     return cursorSeatToolCall(toolName, input);
   }
