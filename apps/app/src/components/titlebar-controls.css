@@ -27,7 +27,7 @@
   gap: 9px; width: 100%; height: auto; min-height: 32px; padding: 6px 9px; border: 0; border-radius: 5px;
   color: var(--text-primary); background: none; font: inherit; font-size: 12px; cursor: pointer;
 }
-.titlebar-more-panel button:hover { background: var(--bg-hover); }
+.titlebar-more-panel :is(.titlebar-control-row, .titlebar-help, .titlebar-theme):hover { background: var(--bg-hover); }
 .titlebar-more-panel svg { color: var(--text-muted); flex-shrink: 0; }
 .titlebar-control-count { margin-left: auto; color: var(--accent-blue); font-size: 11px; }
 .titlebar-control-divider { margin: 4px; border-top: 1px solid var(--border); }
