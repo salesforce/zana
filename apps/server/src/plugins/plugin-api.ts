@@ -1,4 +1,5 @@
 import { pagedConversationPromptHistory } from '../services/threads/conversation-prompt-history.js';
+import { serializeSshPreparation } from './ssh-connection-providers.js';
 import { redactPromptText } from './admission-prompt.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
@@ -740,8 +741,7 @@ export function createPluginApi(
       register(provider) {
         assertLive();
         if (sshConnection.provider) throw new Error('SSH connection provider already registered');
-        if (!provider || typeof provider.owns !== 'function' || typeof provider.prepare !== 'function') throw new Error('Invalid SSH connection provider');
-        sshConnection.provider = provider;
+        sshConnection.provider = serializeSshPreparation(provider);
       }
     },
     pluginId,

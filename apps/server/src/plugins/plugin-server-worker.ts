@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { applyPluginSqliteMigrations } from './plugin-database-migrations.js';
+import { serializeSshPreparation } from './ssh-connection-providers.js';
 import { backupCopyHandle, createPluginDatabaseBackup } from './plugin-database-backup.js';
 import { createPluginWorkerBridge, PEER_WORKER_EXECUTION_TIMEOUT_MS } from './plugin-worker-bridge.js';
 import type { ZccPluginApi, PluginDatabase } from '@zana-ai/zcc-plugin-sdk';
@@ -42,6 +43,10 @@ export async function runPluginWorker(port = parentPort) {
     } finally { commitState = undefined; }
   } });
   const api = bridge.decode(workerData.api) as ZccPluginApi;
+  if (api.sshConnections) {
+    const register = api.sshConnections.register;
+    api.sshConnections.register = provider => register(serializeSshPreparation(provider));
+  }
   const callService = bridge.decode(workerData.callService) as (id: string, method: string, args: unknown[]) => { asynchronous: boolean; value: any };
   const serviceMember = bridge.decode(workerData.serviceMember) as (id: string, method: string) => { method: boolean; present: boolean; value: unknown };
   const require = createRequire(import.meta.url);

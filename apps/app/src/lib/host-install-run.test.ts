@@ -59,6 +59,33 @@ describe('host install run', () => {
     expect(ui.finishHostInstallDrawer).toHaveBeenLastCalledWith({ ok: false, message: 'bootstrap failed' });
   });
 
+  it('uses the conflict ID only for Retry and keeps a late stream out of the new drawer', async () => {
+    const { runHostInstallWithDrawer, retryLastHostInstall } = await load();
+    let oldEvent!: (event: HostBootstrapEvent) => void;
+    const old = Promise.withResolvers<HostBootstrapEvent[]>();
+    const pending = runHostInstallWithDrawer({ kind: 'fix', target: 'box', run: onEvent => {
+      oldEvent = onEvent;
+      return old.promise;
+    } });
+    const replacement = Promise.withResolvers<HostBootstrapEvent[]>();
+    const run = vi.fn().mockResolvedValueOnce([{ ok: false, retryPreparationId: 'blocking-id' }])
+      .mockReturnValueOnce(replacement.promise).mockResolvedValueOnce([]);
+    await runHostInstallWithDrawer({ kind: 'fix', target: 'box', run });
+    expect(run).toHaveBeenLastCalledWith(expect.any(Function), undefined);
+    const retry = retryLastHostInstall();
+    expect(run).toHaveBeenLastCalledWith(expect.any(Function), 'blocking-id');
+    expect(await retryLastHostInstall()).toBeNull();
+    ui.applyHostInstallEvent.mockClear();
+    ui.finishHostInstallDrawer.mockClear();
+    oldEvent({ type: 'log', text: 'old stream' });
+    old.resolve([]); await pending;
+    expect(ui.applyHostInstallEvent).not.toHaveBeenCalled();
+    expect(ui.finishHostInstallDrawer).not.toHaveBeenCalled();
+    replacement.resolve([]); await retry;
+    await retryLastHostInstall();
+    expect(run).toHaveBeenLastCalledWith(expect.any(Function), undefined);
+  });
+
   it('finishes the drawer and rethrows when run throws', async () => {
     const { runHostInstallWithDrawer } = await load();
     await expect(runHostInstallWithDrawer({ kind: 'install', target: 'a', run: async () => { throw new Error('boom'); } } as never)).rejects.toThrow('boom');

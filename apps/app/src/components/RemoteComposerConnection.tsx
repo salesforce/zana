@@ -30,7 +30,9 @@ export function RemoteComposerConnection({ project, hosts, onConnected, onError 
         target: project.remote!.host,
         repairTarget: hostId ? { hostId } : { projectId: project.id },
         startLogs: [hostId ? 'Reconnecting…' : 'Installing…'],
-        run: (onEvent) => hostId ? product.hosts.repair(hostId, onEvent) : product.hosts.bootstrap(project.id, onEvent),
+        run: (onEvent, retryPreparationId) => hostId
+          ? product.hosts.repair(hostId, onEvent, retryPreparationId)
+          : product.hosts.bootstrap(project.id, onEvent, retryPreparationId),
         // Replayed by the drawer's Retry too.
         onSettled: async (events) => {
           const outcome = bootstrapOutcome(events);

@@ -122,7 +122,7 @@ export function MachinesSettingsView({
           target: host.name,
           repairTarget: { hostId: id },
           startLogs: [mode === 'reinstall' ? 'Reinstalling the host daemon…' : 'Reconnecting…'],
-          run: (onEvent) => product.hosts.repair(id, onEvent),
+          run: (onEvent, retryPreparationId) => product.hosts.repair(id, onEvent, retryPreparationId),
           // Replayed by the drawer's Retry, which bypasses this function's result handling.
           onSettled: (events) => {
             const outcome = bootstrapOutcome(events);
