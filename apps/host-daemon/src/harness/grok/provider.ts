@@ -95,6 +95,11 @@ export class GrokProvider extends BaseLaunchProvider {
   readonly adapter = GROK_ADAPTER;
   /** Squad seat contract (#675, D1). MCP through the config overlay is unproven, so no execution tools; seats are refused in every Squad launch (D7), durable or not. */
   readonly refusedForSquads = true;
+  /**
+   * Not built: MCP through the config overlay is unproven, and no persona-text or deny
+   * channel was verified on a real binary. Needs a live proof first; tracked in #993.
+   */
+  readonly seatRefusalReason = 'MCP through the config overlay is unproven, and no persona text or deny channel is verified (#993)';
   readonly acceptsUnlistedModelTargets = true;
 
   modelContribution(targetId: string, _level?: ModelLevel) {

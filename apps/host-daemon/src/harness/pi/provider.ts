@@ -109,6 +109,8 @@ function piDefaultArgs(config: AppConfig): string[] {
 
 export class PiProvider extends BaseLaunchProvider {
   readonly id = 'pi';
+  /** Not built: Pi is MCP-less by design (tools come from extensions), so execution tools, persona text and denies are unproven. Tracked in #994. */
+  readonly seatRefusalReason = 'MCP-less by design; tools come from extensions (#994)';
   readonly adapter = PI_ADAPTER;
 
   modelContribution(targetId: string, level?: ModelLevel) {

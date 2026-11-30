@@ -40,6 +40,8 @@ const SHELL_ADAPTER: TrustedHarnessAdapter = {
 
 export class ShellProvider extends BaseLaunchProvider {
   readonly id = 'shell';
+  /** A plain shell is not an agent; it has no tools to claim work and no persona to receive. */
+  readonly seatRefusalReason = 'Not an agent harness';
   readonly adapter = SHELL_ADAPTER;
 
   modelContribution(targetId: string, level?: ModelLevel) {

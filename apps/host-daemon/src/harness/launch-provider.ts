@@ -280,6 +280,8 @@ export interface LaunchProvider {
   readonly squadSeat?: SquadSeatCapability;
   /** The harness can never be a Squad seat, durable or not (D7); the Squad preflight refuses it in every launch. */
   readonly refusedForSquads?: boolean;
+  /** Why this harness declares no Squad seat capability. Every provider declares either a `squadSeat` capability or this reason (guarded by `seat-decision.guard.test.ts`). */
+  readonly seatRefusalReason?: string;
 
   /** Build safe provider-declared metadata from trusted launch resolution. */
   launchMetadata(input: {
