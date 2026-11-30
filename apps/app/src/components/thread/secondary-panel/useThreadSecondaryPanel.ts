@@ -251,6 +251,13 @@ export function useSecondaryPanel(
   }, [applyRemoteTabs, ownerId, syncServer]);
 
   const lastContainerWidthRef = useRef(0);
+  const [containerElement, setContainerElement] = useState<HTMLElement | null>(null);
+  // Track the mounted container element identity across delayed mounts and layout switches.
+  useEffect(() => {
+    const next = layoutRef.current.getContainerElement?.() ?? null;
+    setContainerElement((current) => (current === next ? current : next));
+  });
+
   const syncWidthToContainer = useCallback((observedWidthPx?: number) => {
     if (layoutRef.current.compact) return;
     const rawWidth = observedWidthPx !== undefined && observedWidthPx > 0
@@ -269,26 +276,24 @@ export function useSecondaryPanel(
   useEffect(() => {
     if (compact || !state.isOpen || state.isMaximized) return;
     syncWidthToContainer();
-  }, [compact, ownerId, state.isMaximized, state.isOpen, syncWidthToContainer]);
+  }, [compact, containerElement, ownerId, state.isMaximized, state.isOpen, syncWidthToContainer]);
 
   useEffect(() => {
-    const element = layoutRef.current.getContainerElement?.();
     const onWindowResize = () => syncWidthToContainer();
     window.addEventListener('resize', onWindowResize);
-    let observer: ResizeObserver | undefined;
-    if (element && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver((entries) => {
-        const entryWidth = entries[0]?.contentRect?.width;
-        const width = layoutRef.current.getContainerWidthPx?.() || entryWidth || 0;
-        syncWidthToContainer(width);
-      });
-      observer.observe(element);
-    }
-    return () => {
-      window.removeEventListener('resize', onWindowResize);
-      observer?.disconnect();
-    };
-  }, [ownerId, syncWidthToContainer]);
+    return () => window.removeEventListener('resize', onWindowResize);
+  }, [syncWidthToContainer]);
+
+  useEffect(() => {
+    if (!containerElement || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entryWidth = entries[0]?.contentRect?.width;
+      const width = layoutRef.current.getContainerWidthPx?.() || entryWidth || 0;
+      syncWidthToContainer(width);
+    });
+    observer.observe(containerElement);
+    return () => observer.disconnect();
+  }, [containerElement, ownerId, syncWidthToContainer]);
 
   const update = useCallback((recipe: (current: ThreadSecondaryPanelState) => ThreadSecondaryPanelState) => {
     setState((current) => {

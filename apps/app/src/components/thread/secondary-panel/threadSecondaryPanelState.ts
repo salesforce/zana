@@ -7,6 +7,7 @@ export const SECONDARY_PANEL_STORAGE_PREFIX = 'zcc.secondaryPanel.';
 export const LEGACY_THREAD_STORAGE_PREFIX = 'zcc.thread.secondaryPanel.';
 export const SECONDARY_PANEL_DEFAULT_WIDTH_PX = 352;
 export const SECONDARY_PANEL_MIN_WIDTH_PX = 288;
+export const SECONDARY_PANEL_MIN_WIDTH_RATIO = 0.05;
 export const SECONDARY_PANEL_MAX_WIDTH_RATIO = 0.7;
 export const SECONDARY_PANEL_OPEN_WIDTH_RATIO = 0.5;
 export const SECONDARY_PANEL_MODAL_OPEN_WIDTH_RATIO = 0.33;
@@ -205,7 +206,7 @@ export function parseSecondaryPanelState(raw: unknown): ThreadSecondaryPanelStat
 }
 
 function clampRatio(ratio: number): number {
-  return Math.min(SECONDARY_PANEL_MAX_WIDTH_RATIO, Math.max(0.05, ratio));
+  return Math.min(SECONDARY_PANEL_MAX_WIDTH_RATIO, Math.max(SECONDARY_PANEL_MIN_WIDTH_RATIO, ratio));
 }
 
 export function clampWidth(widthPx: number, containerWidthPx = 1200): number {
