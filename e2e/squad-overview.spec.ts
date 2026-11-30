@@ -75,7 +75,8 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     const squads = page.getByRole('region', { name: 'Squads', exact: true });
     await expect(squads.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-pressed', 'true');
     const project = squads.getByRole('combobox', { name: 'Project', exact: true });
-    await project.selectOption(projectId);
+    await expect(project).toHaveValue('');
+    await expect(project.getByRole('option', { name: 'All projects', exact: true })).toBeAttached();
     const attention = squads.getByRole('button', { name: /Needs you Which label/ });
     const runCard = squads.getByRole('region', { name: runTitle, exact: true });
     const release = squads.getByRole('region', { name: 'Review release notes', exact: true });
@@ -84,7 +85,13 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await expect(squads.getByRole('heading', { name: runTitle })).toBeVisible();
     await expect(squads.getByRole('button', { name: '2 All', exact: true })).toBeVisible();
     await expect(squads.getByText('Draft release checklist', { exact: true })).toBeHidden();
+    const workers = runCard.getByRole('list', { name: 'Workers', exact: true });
+    await expect(runCard.locator('.squad-roster-row[data-role="coordinator"]')).toBeVisible();
+    await expect(workers).toHaveAttribute('data-connected', 'true');
+    await expect(workers.getByRole('button', { name: /Atlas Researcher Worker 1/ })).toBeVisible();
+    await expect(workers.getByRole('button', { name: /Atlas Researcher Worker 2/ })).toBeVisible();
     if (!recording) await page.screenshot({ path: testInfo.outputPath('squad-overview.png') });
+    await project.selectOption(projectId);
 
     const demo = recording ? await createDemoVideo(page, []) : undefined;
     if (demo) {
@@ -132,7 +139,8 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await expect(squads.getByText('Review announcement template', { exact: true })).toBeHidden();
     await expect(attention).toBeHidden();
     await caption('Switch projects from the same view.', 2700);
-    await project.selectOption(projectId);
+    await project.selectOption({ label: 'All projects' });
+    await expect(project).toHaveValue('');
     await expect(attention).toBeVisible();
 
     await click(page, squads.getByRole('button', { name: 'Map', exact: true }));

@@ -240,10 +240,18 @@
   padding: 8px 12px;
 }
 
+.squad-roster {
+  --squad-roster-row-inset: 12px;
+  --squad-worker-accent: color-mix(in srgb, var(--success) 65%, var(--squad-working));
+  padding: 0 12px 8px;
+}
+
 .squad-roster-row {
   width: 100%;
-  min-height: 47px;
-  border: 0;
+  min-height: 45px;
+  padding-inline: var(--squad-roster-row-inset);
+  border: 1px solid transparent;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-primary);
   font: inherit;
@@ -251,21 +259,68 @@
   cursor: pointer;
 }
 
-.squad-roster-row:first-child {
-  border-radius: 8px 8px 0 0;
+.squad-roster-row[data-role='coordinator'] {
+  --squad-roster-accent: var(--squad-working);
+  border-color: color-mix(in srgb, var(--squad-working) 28%, var(--border));
 }
 
-.squad-roster-row:last-child {
-  border-radius: 0 0 8px 8px;
+.squad-roster-row[data-role='coordinator']:not(:hover):not([aria-pressed='true']) {
+  background: color-mix(in srgb, var(--squad-working) 9%, var(--bg-panel));
 }
 
-.squad-roster-row:first-child:last-child {
-  border-radius: 8px;
+.squad-roster-row[data-role='worker'] {
+  --squad-roster-accent: var(--squad-worker-accent);
 }
 
-.squad-run-header + .squad-roster-row,
-.squad-roster-row + .squad-roster-row {
-  border-top: 1px solid var(--border);
+.squad-roster-row .squad-roster-icon {
+  color: var(--squad-roster-accent);
+  background: color-mix(in srgb, var(--squad-roster-accent) 12%, var(--bg-panel));
+}
+
+.squad-roster-role {
+  color: var(--squad-roster-accent);
+  font-weight: 600;
+}
+
+.squad-roster-workers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.squad-roster-workers[data-connected='true'] {
+  --squad-branch: 17px;
+  --squad-guide: color-mix(in srgb, var(--squad-working) 35%, var(--border));
+  margin-inline-start: calc(var(--squad-roster-row-inset) + 15px);
+  padding-inline-start: var(--squad-branch);
+}
+
+.squad-roster-workers > li {
+  position: relative;
+  padding-block-start: 2px;
+}
+
+.squad-roster-workers[data-connected='true'] > li::before,
+.squad-roster-workers[data-connected='true'] > li::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--squad-branch));
+  pointer-events: none;
+}
+
+.squad-roster-workers[data-connected='true'] > li::before {
+  inset-block: 0;
+  border-inline-start: 1px solid var(--squad-guide);
+}
+
+.squad-roster-workers[data-connected='true'] > li:last-child::before {
+  inset-block-end: 50%;
+}
+
+.squad-roster-workers[data-connected='true'] > li::after {
+  inset-block-start: 50%;
+  inline-size: calc(var(--squad-branch) - 2px);
+  border-block-start: 1px solid var(--squad-guide);
 }
 
 .squad-roster-row:focus-visible {
@@ -519,13 +574,17 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .squad-roster {
+    --squad-roster-row-inset: 8px;
+  }
+
   .squad-roster-row,
   .squad-run-header {
     gap: 6px;
-    padding-inline: 8px;
   }
 
   .squad-run-header {
+    padding-inline: 8px;
     grid-template-columns: 29px minmax(0, 1fr) auto;
   }
 

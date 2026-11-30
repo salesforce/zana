@@ -562,7 +562,7 @@ describe('SquadFlowView modern thread integration', () => {
     expect(container.querySelectorAll('.squad-roster-row[data-status="working"]')).toHaveLength(1);
   });
 
-  it('shows an empty state for a project with only standalone threads', () => {
+  it('shows the global empty state across projects with only standalone threads', () => {
     stores.data.projects = [{ id: 'p1', name: 'Visible project' }];
     stores.threads = [
       modernThread({ id: 'archived', title: 'Archived modern', archivedAt: 123 }),
@@ -572,7 +572,7 @@ describe('SquadFlowView modern thread integration', () => {
 
     render(<SquadFlowView />);
 
-    expect(screen.getByText('No Squad runs in this project')).toBeTruthy();
+    expect(screen.getByText('No Squad runs', { exact: true })).toBeTruthy();
     expect(screen.queryByText('Visible modern')).toBeNull();
     expect(screen.queryByText('Archived modern')).toBeNull();
     expect(screen.queryByText('Unknown project modern')).toBeNull();
@@ -738,6 +738,105 @@ describe('Squads Overview and Map', () => {
     expect(screen.getByRole('button', { name: 'Map' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('defaults to All projects and routes runs and members to their own project', async () => {
+    stores.data.projects = [{ id: 'p1', name: 'Atlas website' }, { id: 'p2', name: 'Release templates' }];
+    stores.data.terminals = {
+      p1: [squadTerminal('shared', 'Atlas coordinator', 'atlas', 'orchestrator')],
+      p2: [squadTerminal('shared', 'Release coordinator', 'release', 'orchestrator')]
+    };
+    const dismiss = vi.fn().mockResolvedValue({ ok: true, value: { dismissedSessionIds: [] } });
+    mockRuns([
+      exampleRun({ executionId: 'atlas', jobTitle: 'Refresh navigation', currentBlocker: exampleBlocker() }),
+      exampleRun({ projectId: 'p2', executionId: 'release', jobTitle: 'Publish notes', state: 'COMPLETED' })
+    ], dismiss);
+    const inspect = vi.fn();
+    const { container } = render(<SquadFlowView onInspectExecution={inspect} />);
+    const projectPicker = screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement;
+    expect(projectPicker.selectedOptions[0]?.textContent).toBe('All projects');
+    await screen.findByRole('button', { name: '1 Completed' });
+    expect(screen.getByRole('button', { name: '2 All' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '1 Needs you' })).toBeTruthy();
+    const release = within(screen.getByRole('region', { name: 'Publish notes' }));
+    expect(release.getByText(/Release templates/)).toBeTruthy();
+
+    fireEvent.click(release.getByRole('button', { name: 'Open Squad details for Publish notes' }));
+    expect(inspect).toHaveBeenLastCalledWith('p2', 'release');
+    fireEvent.click(release.getByRole('button', { name: /Release coordinator/ }));
+    const detail = within(screen.getByRole('complementary', { name: 'Agent details' }));
+    fireEvent.click(detail.getByRole('button', { name: 'Open terminal' }));
+    expect(mobile.inspectAgent).toHaveBeenCalledWith('shared', 'p2', expect.any(Function));
+
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'release templates' } });
+    expect(screen.getByRole('button', { name: '1 All' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Refresh navigation' })).toBeNull();
+    fireEvent.change(search, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Needs you Which release branch/ }));
+    expect(inspect).toHaveBeenLastCalledWith('p1', 'atlas');
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
+    expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(2);
+    expect(screen.getByText(/Release templates · Publish notes/)).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Run' }), { target: { value: 'p2:release' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close run and agents for Publish notes' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(dismiss).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: 'p1' } });
+    expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '1 All' })).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: '' } });
+    expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(2);
+  });
+
+  it('connects same-name workers to their coordinator and keeps worker labels when filtered', () => {
+    stores.data.projects = [{ id: 'p1', name: 'Atlas website' }];
+    stores.data.terminals = { p1: [
+      squadTerminal('worker-1', 'Atlas Researcher', 'atlas', 'worker'),
+      squadTerminal('coordinator', 'Atlas coordinator', 'atlas', 'orchestrator'),
+      squadTerminal('worker-2', 'Atlas Researcher', 'atlas', 'worker')
+    ] };
+    render(<SquadFlowView projectId="p1" />);
+    const workers = screen.getByRole('list', { name: 'Workers' });
+    expect(workers.getAttribute('data-connected')).toBe('true');
+    const coordinator = screen.getByRole('button', { name: /Atlas coordinator Coordinator/ });
+    expect(coordinator.getAttribute('data-role')).toBe('coordinator');
+    expect(coordinator.nextElementSibling).toBe(workers);
+    const firstWorker = within(workers).getByRole('button', { name: /Atlas Researcher Worker 1/ });
+    const secondWorker = within(workers).getByRole('button', { name: /Atlas Researcher Worker 2/ });
+    expect(firstWorker.getAttribute('data-role')).toBe('worker');
+
+    fireEvent.click(secondWorker);
+    const details = screen.getByRole('complementary', { name: 'Agent details' });
+    expect(within(details).getByText('Worker 2', { exact: true })).toBeTruthy();
+    fireEvent.keyDown(details, { key: 'Escape' });
+    expect(document.activeElement).toBe(secondWorker);
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'atlas researcher' } });
+    expect(screen.queryByRole('button', { name: /Atlas coordinator Coordinator/ })).toBeNull();
+    expect(screen.getByRole('list', { name: 'Workers' }).getAttribute('data-connected')).toBe('false');
+    expect(screen.getByRole('button', { name: /Atlas Researcher Worker 2/ })).toBeTruthy();
+  });
+
+  it('merges runs within their own project on Map', () => {
+    stores.data.projects = [{ id: 'p1', name: 'Atlas website' }, { id: 'p2', name: 'Release templates' }];
+    stores.data.terminals = {
+      p1: [
+        squadTerminal('shared', 'Atlas coordinator', 'atlas', 'orchestrator'),
+        squadTerminal('writer', 'Atlas writer', 'atlas-copy', 'orchestrator')
+      ],
+      p2: [squadTerminal('shared', 'Release coordinator', 'release', 'orchestrator')]
+    };
+    stores.mesh.messages = [{ projectId: 'p1', fromSessionId: 'shared', toSessionId: 'writer', ts: 10, deliveredAt: 11 }];
+    const { container } = render(<SquadFlowView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
+    const graphs = container.querySelectorAll('.squad-flow-squad');
+    expect(graphs).toHaveLength(2);
+    expect(within(graphs[0] as HTMLElement).getByText(/Atlas website · Squad/)).toBeTruthy();
+    expect(graphs[0]?.querySelectorAll('.squad-flow-edge')).toHaveLength(1);
+    expect(within(graphs[1] as HTMLElement).getByText(/Release templates ·/)).toBeTruthy();
+    expect(graphs[1]?.querySelectorAll('.squad-flow-edge')).toHaveLength(0);
+  });
+
   it('pins human questions once, shows coordinator decisions inside details, and opens the right run', async () => {
     stores.data.projects = [{ id: 'p1', name: 'Release project' }];
     const coordinatorRun = exampleRun({
@@ -862,9 +961,9 @@ describe('Squads Overview and Map', () => {
     const map = within(screen.getByRole('region', { name: 'Squad map' }));
     const picker = map.getByRole('combobox', { name: 'Run' });
     expect(map.queryByRole('button', { name: 'Close run and agents for Publish notes' })).toBeNull();
-    fireEvent.change(picker, { target: { value: 'draft' } });
+    fireEvent.change(picker, { target: { value: 'p1:draft' } });
     expect(map.queryByRole('button', { name: /Close run and agents for/ })).toBeNull();
-    fireEvent.change(picker, { target: { value: 'finished' } });
+    fireEvent.change(picker, { target: { value: 'p1:finished' } });
     fireEvent.click(map.getByRole('button', { name: 'Close run and agents for Publish notes' }));
     expect(screen.getByRole('dialog', { name: 'Close run and agents?' }).textContent).toContain('Publish notes');
   });
@@ -891,7 +990,7 @@ describe('Squads Overview and Map', () => {
     expect(screen.queryByText('Standalone planner')).toBeNull();
     expect(screen.getByText('Agent message')).toBeTruthy();
     const picker = screen.getByRole('combobox', { name: 'Run' });
-    fireEvent.change(picker, { target: { value: 'release-notes' } });
+    fireEvent.change(picker, { target: { value: 'p1:release-notes' } });
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(1);
     expect(container.querySelectorAll('.squad-flow-edge')).toHaveLength(1);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'writer' } });

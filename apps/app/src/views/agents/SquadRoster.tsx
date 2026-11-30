@@ -10,17 +10,28 @@ function memberAge(node: SquadFlowNode, now: number): string | undefined {
   return since && !node.exited ? `${formatAge(Math.max(0, now - since))} ago` : undefined;
 }
 
+function rosterMemberRole(node: SquadFlowNode, allNodes: readonly SquadFlowNode[]): string {
+  const role = memberRole(node);
+  if (role !== 'Worker') return role;
+  const namesakes = allNodes.filter((member) => member.label === node.label && memberRole(member) === 'Worker');
+  const index = namesakes.findIndex((member) => member.sessionId === node.sessionId);
+  return namesakes.length > 1 && index >= 0 ? `Worker ${index + 1}` : role;
+}
+
 interface RosterProps {
   nodes: SquadFlowNode[];
+  allNodes: readonly SquadFlowNode[];
   now: number;
   selectedId?: string;
   onSelect: (node: SquadFlowNode, trigger: HTMLButtonElement) => void;
   questionPinned?: boolean;
 }
 
-export function SquadRoster({ nodes, now, selectedId, onSelect, questionPinned }: RosterProps) {
-  const ordered = [...nodes].sort((a, b) => Number(b.isOrchestrator) - Number(a.isOrchestrator));
-  return ordered.map((node) => {
+export function SquadRoster({ nodes, allNodes, now, selectedId, onSelect, questionPinned }: RosterProps) {
+  if (!nodes.length) return null;
+  const coordinators = nodes.filter((node) => node.isOrchestrator);
+  const workers = nodes.filter((node) => !node.isOrchestrator);
+  const renderMember = (node: SquadFlowNode) => {
     const Icon = node.isOrchestrator ? GitPullRequest : node.inspectionTarget.type === 'thread' ? MessageSquare : Hash;
     const age = memberAge(node, now);
     const memberStatus = squadMemberStatus(node, now);
@@ -30,6 +41,7 @@ export function SquadRoster({ nodes, now, selectedId, onSelect, questionPinned }
       <button
         aria-pressed={selectedId === node.sessionId}
         className="squad-roster-row"
+        data-role={node.isOrchestrator ? 'coordinator' : 'worker'}
         data-status={status}
         key={node.sessionId}
         type="button"
@@ -38,17 +50,28 @@ export function SquadRoster({ nodes, now, selectedId, onSelect, questionPinned }
         <span className="squad-roster-icon"><Icon size={15} aria-hidden="true" /></span>
         <span className="squad-roster-body">
           <strong>{node.label}</strong>
-          <small>{memberRole(node)}{age ? ` · ${age}` : ''}</small>
+          <small><span className="squad-roster-role">{rosterMemberRole(node, allNodes)}</span>{age ? ` · ${age}` : ''}</small>
         </span>
         <span className="squad-status" data-status={status}>{squadStatuses[status]}</span>
         <ChevronRight className="squad-roster-chevron" size={14} aria-hidden="true" />
       </button>
     );
-  });
+  };
+  return (
+    <div className="squad-roster">
+      {coordinators.map(renderMember)}
+      {workers.length > 0 && (
+        <ul className="squad-roster-workers" aria-label="Workers" data-connected={coordinators.length === 1}>
+          {workers.map((node) => <li key={node.sessionId}>{renderMember(node)}</li>)}
+        </ul>
+      )}
+    </div>
+  );
 }
 
-export function SquadMemberDetails({ node, now, onClose, onOpen, onInspectExecution }: {
+export function SquadMemberDetails({ node, allNodes, now, onClose, onOpen, onInspectExecution }: {
   node: SquadFlowNode;
+  allNodes: readonly SquadFlowNode[];
   now: number;
   onClose: () => void;
   onOpen: (node: SquadFlowNode) => void;
@@ -64,7 +87,7 @@ export function SquadMemberDetails({ node, now, onClose, onOpen, onInspectExecut
   return (
     <aside className="squad-member-details squad-surface" aria-label="Agent details">
       <div className="squad-detail-title">
-        <div><small>{memberRole(node)}</small><h2 tabIndex={-1} ref={heading}>{node.label}</h2></div>
+        <div><small>{rosterMemberRole(node, allNodes)}</small><h2 tabIndex={-1} ref={heading}>{node.label}</h2></div>
         <button type="button" className="icon-btn" aria-label="Close agent details" onClick={onClose}><X size={16} /></button>
       </div>
       <div className="squad-detail-state">

@@ -38,21 +38,9 @@ import { CloseSquadRunDialog } from '@/components/CloseSquadRunDialog';
 
 export { nodeActivity, STREAMING_FRESH_MS } from './squadFlowPresentation';
 
-/**
- * Sticky squad-selection reducer for the Flow view's switcher. Given the
- * previously-selected projectId and the current graph list (in display order),
- * returns the projectId that should be selected now:
- *   - keep `prev` if it still exists  → new squads never steal focus
- *   - else fall back to the first graph → exit fallback
- *   - else undefined → no squads
- * Pure (in-memory selection, no persistence) so it's unit-testable.
- */
-export function reconcileSquadSelection(
-  prev: string | undefined,
-  graphs: { projectId: string }[]
-): string | undefined {
-  if (prev && graphs.some((g) => g.projectId === prev)) return prev;
-  return graphs[0]?.projectId;
+/** Keep a valid Project selection; the empty value represents All projects. */
+export function reconcileSquadSelection(previous: string, projects: readonly { id: string }[]): string {
+  return projects.some((project) => project.id === previous) ? previous : '';
 }
 
 /**
@@ -298,8 +286,9 @@ function flowNodeTitle(node: SquadFlowNode, compact: boolean): string {
   return node.inspectionTarget.type === 'thread' && node.job ? withModernSquadLabel(text, true) : text;
 }
 
-export function SquadGraph({ graph, onInspectExecution, pannable = true, questionsPinned = false }: {
+export function SquadGraph({ graph, projectName, onInspectExecution, pannable = true, questionsPinned = false }: {
   graph: FlowGraph;
+  projectName?: string;
   onInspectExecution?: (projectId: string, executionId: string) => void;
   pannable?: boolean;
   questionsPinned?: boolean;
@@ -463,7 +452,7 @@ export function SquadGraph({ graph, onInspectExecution, pannable = true, questio
         <span className="squad-flow-icon" aria-hidden="true">
           {graph.isSolo ? SOLO_GROUP_ICON : graph.squad?.icon ?? '🤖'}
         </span>
-        <span className="squad-flow-name">{squadHeaderLabel(graph)}</span>
+        <span className="squad-flow-name">{projectName && `${projectName} · `}{squadHeaderLabel(graph)}</span>
         <span className="squad-flow-rollup">
           {rollup.working > 0 && <em className="squad-flow-stat agent-working">{rollup.working} working</em>}
           {rollup.blocked > 0 && <em className="squad-flow-stat agent-blocked">{rollup.blocked} blocked</em>}
@@ -712,113 +701,75 @@ export function SquadFlowView({ projectId, onInspectExecution, onDismissExecutio
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [projectId, projects]);
 
-  // One graph per project that has Squad members (or just the scoped project). Raw
-  // slices only; derive behind a memo so a status tick doesn't rebuild the world
-  // (render-storm guard).
-  const graphs = useMemo<FlowGraph[]>(() => {
+  const [selectedId, setSelectedId] = useState('');
+  const selected = projectId ?? reconcileSquadSelection(selectedId, projects);
+  if (!projectId && selected !== selectedId) setSelectedId(selected);
+
+  // Each run belongs to one project even when the view spans every Project.
+  const { runs, mergedGraphs, builtAt } = useMemo(() => {
     const builtAt = Date.now();
-    const byProjectId = new Map(projects.map((p) => [p.id, p]));
-    const out: FlowGraph[] = [];
-    const projectIds = new Set([...Object.keys(terminals), ...threadParticipantsByProject.keys()]);
-    for (const pid of projectIds) {
-      if (projectId && pid !== projectId) continue;
-      if (!byProjectId.has(pid)) continue;
+    const runs: SquadRun[] = [];
+    const mergedGraphs = new Map<string, FlowGraph>();
+    for (const project of projects) {
+      const pid = project.id;
+      if (selected && selected !== pid) continue;
       const sessions = agentViewTerminals(terminals[pid], includeScheduled);
       const projectAgents = agents.filter((agent) => agent.projectId === pid);
       const participants = threadParticipantsByProject.get(pid);
-      if (!squadLaunchGroups(projectAgents, sessions, participants).some((group) => !group.isSolo)) continue;
-      const graph = buildSquadFlow({
+      const projectExecutions = executions.filter((execution) => execution.projectId === pid);
+      const executionsById = new Map(projectExecutions.map((execution) => [execution.executionId, execution]));
+      const groups = squadLaunchGroups(projectAgents, sessions, participants).filter((group) => !group.isSolo);
+      const input = {
         projectId: pid,
         sessions,
         agents: projectAgents,
         threadParticipants: participants,
-        messages: messages.filter((m) => m.projectId === pid),
+        messages: messages.filter((message) => message.projectId === pid),
         statusById,
         sinceById,
         subagentsById,
         subagentChildrenById,
-        executions: executions.filter((execution) => execution.projectId === pid),
+        executions: projectExecutions,
         builtAt
-      });
-      if (graph) out.push(graph);
+      };
+      for (const group of groups) {
+        const graph = buildSquadFlow({ ...input, launchFilter: group.launchId });
+        if (!graph) continue;
+        const execution = executionsById.get(graph.executionId ?? group.launchId);
+        runs.push({
+          id: `${pid}:${group.launchId}`,
+          projectId: pid,
+          projectName: project.name,
+          graph,
+          execution,
+          title: execution?.jobTitle || graph.executionJobTitle || squadChipLabel(graph, runs.length + 1),
+          teamName: execution?.teamName ?? graph.teamName,
+          startedAt: execution?.createdAt ?? group.launchedAt
+        });
+        if (execution) executionsById.delete(execution.executionId);
+      }
+      for (const execution of executionsById.values()) {
+        runs.push({
+          id: `${pid}:${execution.executionId}`,
+          projectId: pid,
+          projectName: project.name,
+          execution,
+          title: execution.jobTitle,
+          teamName: execution.teamName,
+          startedAt: execution.createdAt
+        });
+      }
+      if (view === 'map' && flowAllOrganization !== 'team-runs' && groups.length > 1) {
+        const graph = buildSquadFlow(input);
+        if (graph) mergedGraphs.set(pid, graph);
+      }
     }
-    return out;
+    runs.sort((a, b) => b.startedAt - a.startedAt);
+    return { runs, mergedGraphs, builtAt };
   }, [
-    terminals,
-    projects,
-    agents,
-    messages,
-    statusById,
-    sinceById,
-    subagentsById,
-    subagentChildrenById,
-    executions,
-    projectId,
-    includeScheduled,
-    threadParticipantsByProject
+    selected, projects, view, flowAllOrganization, terminals, agents, messages, statusById,
+    sinceById, subagentsById, subagentChildrenById, executions, includeScheduled, threadParticipantsByProject
   ]);
-
-  const [selectedId, setSelectedId] = useState<string>();
-  const selected = projectId ?? (projects.some((project) => project.id === selectedId)
-    ? selectedId
-    : reconcileSquadSelection(undefined, graphs) ?? projects[0]?.id);
-  if (selected !== selectedId) setSelectedId(selected);
-
-  // Build a graph per launch so each Squad has its own coordinator and edges.
-  const squadDerived = useMemo(() => {
-    const builtAt = Date.now();
-    const pid = selected;
-    if (!pid) return { groups: [] as ReturnType<typeof squadLaunchGroups>, byLaunch: new Map<string, FlowGraph>() };
-    const list = terminals[pid];
-    const sessions = agentViewTerminals(list, includeScheduled);
-    const projAgents = agents.filter((a) => a.projectId === pid);
-    const threadParticipants = threadParticipantsByProject.get(pid) ?? [];
-    const projMessages = messages.filter((m) => m.projectId === pid);
-    const groups = squadLaunchGroups(projAgents, sessions, threadParticipants).filter((group) => !group.isSolo);
-    const byLaunch = new Map<string, FlowGraph>();
-    for (const grp of groups) {
-      const g = buildSquadFlow({
-        projectId: pid,
-        sessions,
-        agents: projAgents,
-        threadParticipants,
-        messages: projMessages,
-        statusById,
-        sinceById,
-        subagentsById,
-        subagentChildrenById,
-        executions: executions.filter((execution) => execution.projectId === pid),
-        launchFilter: grp.launchId,
-        builtAt
-      });
-      if (g) byLaunch.set(grp.launchId, g);
-    }
-    return { groups, byLaunch };
-  }, [selected, terminals, agents, messages, statusById, sinceById, subagentsById, subagentChildrenById, executions, includeScheduled, threadParticipantsByProject]);
-
-  const mergedGraph = graphs.find((graph) => graph.projectId === selected);
-  const selectedProject = projects.find((project) => project.id === selected);
-  const projectExecutions = executions.filter((execution) => execution.projectId === selected);
-  const executionsById = new Map(projectExecutions.map((execution) => [execution.executionId, execution]));
-  const runs: SquadRun[] = [];
-  for (const group of squadDerived.groups) {
-    const graph = squadDerived.byLaunch.get(group.launchId);
-    if (!graph) continue;
-    const execution = executionsById.get(graph.executionId ?? group.launchId);
-    runs.push({
-      id: group.launchId,
-      graph,
-      execution,
-      title: execution?.jobTitle || graph.executionJobTitle || squadChipLabel(graph, runs.length + 1),
-      teamName: execution?.teamName ?? graph.teamName,
-      startedAt: execution?.createdAt ?? group.launchedAt
-    });
-    if (execution) executionsById.delete(execution.executionId);
-  }
-  for (const execution of executionsById.values()) {
-    runs.push({ id: execution.executionId, execution, title: execution.jobTitle, teamName: execution.teamName, startedAt: execution.createdAt });
-  }
-  runs.sort((a, b) => b.startedAt - a.startedAt);
 
   return (
     <SquadSurface
@@ -826,21 +777,20 @@ export function SquadFlowView({ projectId, onInspectExecution, onDismissExecutio
       compact={compact}
       view={view}
       setView={setView}
-      projectName={selectedProject?.name}
+      allProjects={!selected}
       projectPicker={projectId ? undefined : { selected, projects, onSelect: setSelectedId }}
-      mergedGraph={mergedGraph}
+      mergedGraphs={mergedGraphs}
       runs={runs}
-      splitMap={flowAllOrganization === 'team-runs'}
-      onInspectExecution={selected && onInspectExecution ? (executionId) => onInspectExecution(selected, executionId) : undefined}
+      now={builtAt}
+      onInspectExecution={onInspectExecution}
       onDismissExecution={(executionId) => {
         executionRevision.current++;
         setExecutions((current) => current.filter((execution) => execution.executionId !== executionId));
         onDismissExecution?.(executionId);
       }}
-      onOpenMember={(node) => {
-        if (!selected) return;
-        if (node.inspectionTarget.type === 'thread') inspectThread(node.inspectionTarget.id, selected, navigate);
-        else inspectAgentSession(node.inspectionTarget.id, selected, navigate);
+      onOpenMember={(runProjectId, node) => {
+        if (node.inspectionTarget.type === 'thread') inspectThread(node.inspectionTarget.id, runProjectId, navigate);
+        else inspectAgentSession(node.inspectionTarget.id, runProjectId, navigate);
       }}
     />
   );
@@ -848,6 +798,8 @@ export function SquadFlowView({ projectId, onInspectExecution, onDismissExecutio
 
 interface SquadRun {
   id: string;
+  projectId: string;
+  projectName: string;
   title: string;
   teamName?: string;
   startedAt: number;
@@ -859,38 +811,36 @@ interface SquadSurfaceProps {
   compact: boolean;
   view: 'overview' | 'map';
   setView: (view: 'overview' | 'map') => void;
-  projectName?: string;
+  allProjects: boolean;
   projectPicker?: {
-    selected?: string;
+    selected: string;
     projects: readonly { id: string; name: string }[];
     onSelect: (id: string) => void;
   };
-  mergedGraph?: FlowGraph;
+  mergedGraphs: ReadonlyMap<string, FlowGraph>;
   runs: SquadRun[];
-  splitMap: boolean;
-  onInspectExecution?: (executionId: string) => void;
+  now: number;
+  onInspectExecution?: (projectId: string, executionId: string) => void;
   onDismissExecution: (executionId: string) => void;
-  onOpenMember: (node: SquadFlowNode) => void;
+  onOpenMember: (projectId: string, node: SquadFlowNode) => void;
 }
 
-function SquadSurface({ compact, view, setView, projectName, projectPicker, mergedGraph, runs, splitMap, onInspectExecution, onDismissExecution, onOpenMember }: SquadSurfaceProps) {
+function SquadSurface({ compact, view, setView, allProjects, projectPicker, mergedGraphs, runs, now, onInspectExecution, onDismissExecution, onOpenMember }: SquadSurfaceProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<SquadStatusFilter>('all');
   const [selectedRun, setSelectedRun] = useState(ALL_SQUADS);
-  const [selectedMember, setSelectedMember] = useState<string>();
+  const [selectedMember, setSelectedMember] = useState<{ runId: string; sessionId: string }>();
   const [runToClose, setRunToClose] = useState<{ execution: ExecutionBoardProjection; trigger: HTMLButtonElement }>();
   const trigger = useRef<HTMLButtonElement>(null);
   const activeFilter = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const now = mergedGraph?.builtAt ?? Date.now();
   const query = search.trim().toLowerCase();
-  const memberQuery = matchesSquadSearch(query, projectName) ? '' : query;
   const mapOnly = view === 'map';
   const matchingRuns = runs.flatMap((run) => {
     const question = squadQuestion(run.execution);
     const state = run.execution?.state;
-    const runMatches = matchesSquadSearch(memberQuery, run.title, run.teamName, question, run.execution?.executionId, state && runStates[state]);
-    const nodes = (run.graph?.nodes ?? []).filter((node) => runMatches || matchesSquadMemberSearch(node, now, memberQuery));
+    const runMatches = matchesSquadSearch(query, run.title, run.teamName, run.projectName, question, run.execution?.executionId, state && runStates[state]);
+    const nodes = (run.graph?.nodes ?? []).filter((node) => runMatches || matchesSquadMemberSearch(node, now, query));
     if (!runMatches && nodes.length === 0) return [];
     const status = squadRunStatus(run.execution, question, nodes, now);
     return [{ ...run, nodes, question, status }];
@@ -899,7 +849,8 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
   // Overview filters top-level rows. Keep a matching run's roster together.
   const visibleRuns = matchingRuns.filter((run) => filter === 'all' || run.status === filter);
   visibleRuns.sort((a, b) => Number(!!b.question) - Number(!!a.question));
-  const detail = visibleRuns.flatMap((run) => run.nodes).find((node) => node.sessionId === selectedMember);
+  const detailRun = visibleRuns.find((run) => run.id === selectedMember?.runId);
+  const detail = detailRun?.nodes.find((node) => node.sessionId === selectedMember?.sessionId);
   const statusOptions = Object.keys(squadStatuses) as SquadStatusFilter[];
   const mapRuns = mapOnly ? visibleRuns
     .map((run) => ({ ...run, nodes: run.nodes.filter((node) => filter === 'all' || squadMemberStatus(node, now) === filter) }))
@@ -907,11 +858,18 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
   const chosenRun = mapRuns.find((run) => run.id === selectedRun);
   const graphs = (chosenRun ? [chosenRun] : mapRuns).flatMap((run) => run.graph ? [sliceSquadGraph(run.graph, run.nodes)] : []);
 
-  let mapGraphs = graphs;
-  if (mergedGraph && !chosenRun && !splitMap && graphs.length > 1) {
-    const mapIds = new Set(graphs.flatMap((graph) => graph.nodes.map((node) => node.sessionId)));
-    mapGraphs = [sliceSquadGraph(mergedGraph, mergedGraph.nodes.filter((node) => mapIds.has(node.sessionId)))];
+  const byProject = new Map<string, FlowGraph[]>();
+  for (const graph of graphs) {
+    const projectGraphs = byProject.get(graph.projectId);
+    if (projectGraphs) projectGraphs.push(graph);
+    else byProject.set(graph.projectId, [graph]);
   }
+  const mapGraphs = [...byProject].flatMap(([pid, projectGraphs]) => {
+    const merged = mergedGraphs.get(pid);
+    if (!merged || projectGraphs.length === 1) return projectGraphs;
+    const nodeIds = new Set(projectGraphs.flatMap((graph) => graph.nodes.map((node) => node.sessionId)));
+    return [sliceSquadGraph(merged, merged.nodes.filter((node) => nodeIds.has(node.sessionId)))];
+  });
 
   const clearMember = () => setSelectedMember(undefined);
   const closeRunButton = (execution?: ExecutionBoardProjection) => execution && isClosedSquadRun(execution) && (
@@ -924,10 +882,6 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
     clearMember();
     trigger.current?.focus();
   };
-  const chooseMember = (node: SquadFlowNode, button: HTMLButtonElement) => {
-    trigger.current = button;
-    setSelectedMember(node.sessionId);
-  };
   const changeFilter = (next: SquadStatusFilter) => {
     setFilter(next);
     if (next === 'done') setView('overview');
@@ -935,9 +889,9 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
   };
   const questionButton = (run: SquadRun & { question?: string }, includeRunTitle: boolean) => run.question && (
     <button type="button" className="squad-attention" key={run.id} disabled={!onInspectExecution || !run.execution} onClick={() => {
-      if (run.execution) onInspectExecution?.(run.execution.executionId);
+      if (run.execution) onInspectExecution?.(run.projectId, run.execution.executionId);
     }}>
-      <strong>Needs you</strong><span>{run.question}{includeRunTitle && <small>{run.title}</small>}</span>
+      <strong>Needs you</strong><span>{run.question}{includeRunTitle && <small>{allProjects && `${run.projectName} · `}{run.title}</small>}</span>
       <ChevronRight size={16} aria-hidden="true" />
     </button>
   );
@@ -955,7 +909,8 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
         <h1>Squads</h1>
         {projectPicker && projectPicker.projects.length > 0 && (
           <label className="squad-select">Project
-            <select value={projectPicker.selected ?? ''} onChange={(event) => projectPicker.onSelect(event.target.value)}>
+            <select value={projectPicker.selected} onChange={(event) => projectPicker.onSelect(event.target.value)}>
+              <option value="">All projects</option>
               {projectPicker.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </label>
@@ -1007,7 +962,7 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
                     <span className="squad-roster-icon"><Workflow size={15} aria-hidden="true" /></span>
                     <div className="squad-roster-body">
                       <h3>{run.title}</h3>
-                      <small>{[run.teamName && run.teamName !== run.title ? run.teamName : undefined,
+                      <small>{[allProjects && run.projectName, run.teamName && run.teamName !== run.title ? run.teamName : undefined,
                         run.execution && `Run ${shortRunId(run.execution.executionId)}`,
                         run.graph && `${run.graph.nodes.length} ${run.graph.nodes.length === 1 ? 'agent' : 'agents'}`].filter(Boolean).join(' · ')}</small>
                     </div>
@@ -1017,7 +972,7 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
                     {run.execution && (
                       <div className="squad-run-actions">
                         {onInspectExecution && (
-                          <button className="btn squad-run-open" type="button" aria-label={`Open Squad details for ${run.title}`} onClick={() => onInspectExecution(run.execution!.executionId)}>
+                          <button className="btn squad-run-open" type="button" aria-label={`Open Squad details for ${run.title}`} onClick={() => onInspectExecution(run.projectId, run.execution!.executionId)}>
                             Details <ChevronRight size={14} aria-hidden="true" />
                           </button>
                         )}
@@ -1026,27 +981,35 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
                     )}
                   </div>
                   {questionButton(run, false)}
-                  <SquadRoster nodes={run.nodes} now={now} selectedId={selectedMember} onSelect={chooseMember} questionPinned={!!run.question} />
+                  <SquadRoster nodes={run.nodes} allNodes={run.graph?.nodes ?? run.nodes} now={now}
+                    selectedId={detailRun === run ? selectedMember?.sessionId : undefined}
+                    onSelect={(node, button) => {
+                      trigger.current = button;
+                      setSelectedMember({ runId: run.id, sessionId: node.sessionId });
+                    }}
+                    questionPinned={!!run.question} />
                 </section>
               ))}
             </section>
           )}
           {mapOnly && hasMatches && (
             <SquadMap compact={compact} graphs={mapGraphs} runs={mapRuns} selectedRun={chosenRun?.id ?? ALL_SQUADS}
-              onSelect={setSelectedRun} onInspectExecution={onInspectExecution}
+              onSelect={setSelectedRun} onInspectExecution={onInspectExecution} showProject={allProjects}
               runActions={closeRunButton((chosenRun ?? (mapRuns.length === 1 ? mapRuns[0] : undefined))?.execution)} />
           )}
           {!hasMatches && (
             <div className="squad-surface squad-empty" role="status">
               <strong>{hasContent
                 ? filter === 'done' && !query ? 'No completed Squad runs' : 'No matching Squad runs'
-                : 'No Squad runs in this project'}</strong>
+                : allProjects ? 'No Squad runs' : 'No Squad runs in this project'}</strong>
               {hasContent && <button type="button" className="btn" onClick={() => { setSearch(''); changeFilter('all'); }}>Clear filters</button>}
             </div>
           )}
         </div>
-        {detail && (
-          <SquadMemberDetails node={detail} now={now} onClose={closeMember} onOpen={onOpenMember} onInspectExecution={onInspectExecution} />
+        {detail && detailRun && (
+          <SquadMemberDetails node={detail} allNodes={detailRun.graph?.nodes ?? detailRun.nodes} now={now} onClose={closeMember}
+            onOpen={(node) => onOpenMember(detailRun.projectId, node)}
+            onInspectExecution={onInspectExecution ? (id) => onInspectExecution(detailRun.projectId, id) : undefined} />
         )}
       </div>
       {runToClose && (
@@ -1068,14 +1031,15 @@ function SquadSurface({ compact, view, setView, projectName, projectPicker, merg
   );
 }
 
-function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecution, runActions }: {
+function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecution, runActions, showProject }: {
   compact: boolean;
   graphs: FlowGraph[];
   runs: SquadRun[];
   selectedRun: string;
   onSelect: (id: string) => void;
-  onInspectExecution?: (executionId: string) => void;
+  onInspectExecution?: (projectId: string, executionId: string) => void;
   runActions?: ReactNode;
+  showProject: boolean;
 }) {
   const { isPanning, canvasPanProps } = useCanvasPan();
   if (!graphs.length) return <p className="squad-surface squad-empty">No Squad members to map in this selection.</p>;
@@ -1083,6 +1047,7 @@ function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecu
   const hasMessages = edges.some((edge) => edge.kind !== 'work-dependency');
   const hasDependencies = edges.some((edge) => edge.kind === 'work-dependency');
   const stacked = graphs.length > 1;
+  const projectNames = showProject ? new Map(runs.map((run) => [run.projectId, run.projectName])) : undefined;
   return (
     <section aria-label="Squad map">
       <div className="squad-map-heading">
@@ -1096,7 +1061,7 @@ function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecu
           {runs.length > 1 && <label className="squad-select">Run
             <select value={selectedRun} onChange={(event) => onSelect(event.target.value)}>
               <option value={ALL_SQUADS}>All Squad runs</option>
-              {runs.map((run) => <option key={run.id} value={run.id}>{run.title}{run.execution ? ` · ${shortRunId(run.execution.executionId)}` : ''}</option>)}
+              {runs.map((run) => <option key={run.id} value={run.id}>{showProject && `${run.projectName} · `}{run.title}{run.execution ? ` · ${shortRunId(run.execution.executionId)}` : ''}</option>)}
             </select>
           </label>}
           {runActions}
@@ -1109,13 +1074,13 @@ function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecu
           {...(!compact ? canvasPanProps : {})}
         >
           {graphs.map((graph) => (
-            <SquadGraph key={graph.executionId ?? graph.nodes[0]?.sessionId} graph={graph} pannable={false} questionsPinned
-              onInspectExecution={onInspectExecution ? (_, executionId) => onInspectExecution(executionId) : undefined} />
+            <SquadGraph key={`${graph.projectId}:${graph.executionId ?? graph.nodes[0]?.sessionId}`} graph={graph}
+              projectName={projectNames?.get(graph.projectId)} pannable={false} questionsPinned onInspectExecution={onInspectExecution} />
           ))}
         </div>
       ) : (
-        <SquadGraph key={selectedRun} graph={graphs[0]} questionsPinned
-          onInspectExecution={onInspectExecution ? (_, executionId) => onInspectExecution(executionId) : undefined} />
+        <SquadGraph key={selectedRun} graph={graphs[0]} projectName={projectNames?.get(graphs[0].projectId)}
+          questionsPinned onInspectExecution={onInspectExecution} />
       )}
     </section>
   );

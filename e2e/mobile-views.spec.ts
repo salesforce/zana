@@ -618,7 +618,7 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
           const overviewBox = await overview.boundingBox();
           expect(overviewBox!.width).toBeGreaterThanOrEqual(width - 48);
           expect(overviewBox!.x + overviewBox!.width).toBeLessThanOrEqual(width);
-          const emptySquads = overview.getByText('No Squad runs in this project', { exact: true });
+          const emptySquads = overview.getByText('No Squad runs', { exact: true });
           await expect(emptySquads).toBeVisible();
           await overview.getByRole('button', { name: 'Map', exact: true }).tap();
           await expect(emptySquads).toBeVisible();

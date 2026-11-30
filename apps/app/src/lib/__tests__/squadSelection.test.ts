@@ -1,28 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import { reconcileSquadSelection } from '@/views/agents/SquadFlowView';
 
-const g = (...ids: string[]) => ids.map((projectId) => ({ projectId }));
+const projects = (...ids: string[]) => ids.map((id) => ({ id }));
 
 describe('reconcileSquadSelection', () => {
-  it('keeps the previous selection when it still exists (sticky)', () => {
-    expect(reconcileSquadSelection('b', g('a', 'b', 'c'))).toBe('b');
+  it('uses All projects until the user chooses a project', () => {
+    expect(reconcileSquadSelection('', projects('first', 'second'))).toBe('');
   });
 
-  it('does not let a newly-added squad steal focus', () => {
-    // prev 'a' still present after 'd' appears → stays on 'a'
-    expect(reconcileSquadSelection('a', g('a', 'b', 'd'))).toBe('a');
+  it('keeps a selected project even if it currently has no runs', () => {
+    expect(reconcileSquadSelection('b', projects('a', 'b', 'c'))).toBe('b');
   });
 
-  it('falls back to the first graph when the selection exited', () => {
-    expect(reconcileSquadSelection('gone', g('x', 'y'))).toBe('x');
-  });
-
-  it('selects the first graph when nothing was selected yet', () => {
-    expect(reconcileSquadSelection(undefined, g('first', 'second'))).toBe('first');
-  });
-
-  it('returns undefined when there are no graphs', () => {
-    expect(reconcileSquadSelection('a', [])).toBeUndefined();
-    expect(reconcileSquadSelection(undefined, [])).toBeUndefined();
+  it('returns to All projects if the selected project was removed', () => {
+    expect(reconcileSquadSelection('gone', projects('x', 'y'))).toBe('');
+    expect(reconcileSquadSelection('a', [])).toBe('');
   });
 });
