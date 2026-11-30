@@ -23,7 +23,6 @@ import { HelpToggle } from './components/help/HelpToggle.js';
 import { HelpMenu } from './components/help/HelpMenu.js';
 import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
-import { InstanceMenu } from './components/InstanceMenu.js';
 import { Sidebar } from './components/Sidebar.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUiModeSwitch, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
 import { isBasicUiRouteSupported, useBasicUi } from './lib/basic-ui.js';
@@ -831,7 +830,6 @@ function AppShell() {
             compact={mobileNavigation.isCompact}
           />
         )}
-        <InstanceMenu />
         <HelpMenu discoveryEnabled={projectsLoaded && !onboardingActive && !mobileNavigation.isCompact && !isScopedWindow()} />
         <button
           type="button"

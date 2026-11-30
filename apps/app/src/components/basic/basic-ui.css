@@ -3,12 +3,11 @@
 .basic-ui-mode-switch button:hover { color: var(--text-primary); background: var(--bg-hover); }
 .basic-ui-mode-switch button[aria-pressed='true'] { color: #fff; background: var(--accent-blue); }
 .basic-ui-mode-switch button:focus-visible, .basic-ui a:focus-visible, .basic-ui button:focus-visible, .basic-ui input:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 3px; }
-/* Keep the desktop action order: instance, help, favorites, notifications, appearance, view. */
+/* Keep the desktop action order: help, favorites, notifications, appearance, view. */
 .app-shell[data-mobile='false'] .titlebar > .titlebar-bell { right: calc(110px + var(--windows-caption-reserve, 0px)); }
 .app-shell:not(.basic-ui)[data-mobile='false'] .titlebar-fav { right: calc(142px + var(--windows-caption-reserve, 0px)); }
 .app-shell:not(.basic-ui)[data-mobile='false'] .help-menu { right: calc(174px + var(--windows-caption-reserve, 0px)); }
-.app-shell:not(.basic-ui)[data-mobile='false'] .instance-menu { right: calc(210px + var(--windows-caption-reserve, 0px)); }
-.app-shell:not(.basic-ui)[data-mobile='false'] .titlebar-threads { right: calc(352px + var(--windows-caption-reserve, 0px)); }
+.app-shell:not(.basic-ui)[data-mobile='false'] .titlebar-threads { right: calc(210px + var(--windows-caption-reserve, 0px)); }
 .basic-ui-shell-heading { display: flex; align-items: center; gap: 10px; color: var(--text-primary); font-size: 13px; }
 .basic-ui .titlebar { justify-content: flex-start; padding-left: max(20px, var(--shell-leading-reserve, 20px)); }
 .app-shell.basic-ui[data-mobile='false'],
