@@ -156,13 +156,14 @@ async function runProbe(binary: string, specs: readonly CodexHookEventSpec[], ti
     // large and piped child stdout is not trusted to arrive complete.
     outFd = openSync(outPath, 'w', 0o600);
     const args = ['app-server', ...renderHookOverrides(specs), ...codexHookStateArgs(specs)];
-    child = spawnProbe(binary, args, {
+    const spawned = spawnProbe(binary, args, {
       stdio: ['pipe', outFd, 'ignore'],
       windowsHide: true,
       cwd,
       env: { ...process.env, CODEX_HOME: home }
     });
-    if (!child) return { mode: 'bypass', reason: 'spawn failed: launcher cannot be started directly', transient: true };
+    if (!spawned.child) return { mode: 'bypass', reason: `spawn failed: ${spawned.failure}`, transient: true };
+    child = spawned.child;
     const proc = child;
     let spawnError: string | undefined;
     let exited = false;

@@ -1,5 +1,4 @@
 import { ModelDiscoveryCache } from './model-discovery-cache.js';
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { spawnProbe } from './probe-spawn.js';
 import type { HarnessModelTarget } from '@zana-ai/zcc-domain/harness-adapter';
 import { CURSOR_EVIDENCE_VERSION } from './cursor/provider.js';
@@ -50,7 +49,7 @@ export function cursorModelsFromListOutput(stdout: string): readonly HarnessMode
 export async function discoverCursorModels(binary: string, cacheKey = binary): Promise<readonly HarnessModelTarget[]> {
   return cache.discover(cacheKey, async () => {
     const models = await new Promise<readonly HarnessModelTarget[]>((resolve) => {
-      const child = spawnProbe(binary, ['--list-models'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }) as ChildProcessWithoutNullStreams | undefined;
+      const { child } = spawnProbe(binary, ['--list-models'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
       if (!child) {
         resolve([]);
         return;

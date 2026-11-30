@@ -77,37 +77,81 @@ describe('probeLaunch', () => {
     );
   });
 
-  it('refuses a batch path or argument cmd.exe would reinterpret', () => {
-    expect(probeLaunch(String.raw`C:\a&b\x.cmd`, ['--list-models'], 'win32', env)).toBeUndefined();
-    expect(probeLaunch(cursorCmd, ['--x&calc'], 'win32', env)).toBeUndefined();
+  // Exactly what probeLaunch rejects. Path: " % & ^ | < > ! CR LF.
+  // Argument: anything outside [A-Za-z0-9_.-].
+  it.each(['"', '%', '&', '^', '|', '<', '>', '!', '\r', '\n'])('refuses a batch path containing %j', (ch) => {
+    expect(probeLaunch(`C:\\a${ch}b\\x.cmd`, ['--list-models'], 'win32', env)).toBeUndefined();
+  });
+
+  it.each(['&', '"', '%', '^', '|', '<', '>', '!', ' ', ';', '(', ')', ',', '=', '`', "'", '\r', '\n'])(
+    'refuses a batch argument containing %j',
+    (ch) => {
+      expect(probeLaunch(cursorCmd, [`--x${ch}y`], 'win32', env)).toBeUndefined();
+    }
+  );
+
+  it('refuses an empty batch argument', () => {
+    expect(probeLaunch(cursorCmd, [''], 'win32', env)).toBeUndefined();
+  });
+
+  it.each(['(', ')', "'", ';', ',', '=', '+', '@', '#', '$'])('accepts %j inside a quoted batch path', (ch) => {
+    const batch = `C:\\a${ch}b\\x.cmd`;
+    expect(probeLaunch(batch, ['--list-models'], 'win32', env)?.args).toEqual([
+      '/d',
+      '/s',
+      '/c',
+      `""${batch}" --list-models"`
+    ]);
   });
 });
 
 describe('spawnProbe', () => {
   const originalPlatform = process.platform;
-  afterEach(() => Object.defineProperty(process, 'platform', { value: originalPlatform }));
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: originalPlatform });
+    warn.mockRestore();
+  });
 
-  it('returns undefined instead of throwing when spawn throws EINVAL', () => {
+  it('reports the real error code and logs the resolved command when spawn throws', () => {
     spawnMock.mockImplementation(() => {
       throw Object.assign(new Error('spawn EINVAL'), { code: 'EINVAL' });
     });
-    expect(spawnProbe('/x/codex', ['app-server'], {})).toBeUndefined();
+    const result = spawnProbe('/x/codex', ['app-server'], {});
+    expect(result.child).toBeUndefined();
+    expect(result.failure).toBe('EINVAL: spawn EINVAL');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('/x/codex'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('EINVAL'));
   });
 
-  it('returns undefined when no safe launch exists', () => {
+  it('reports "unknown" for a thrown value without a code', () => {
+    spawnMock.mockImplementation(() => {
+      throw 'boom';
+    });
+    expect(spawnProbe('/x/codex', [], {}).failure).toBe('unknown: boom');
+  });
+
+  it('reports a failure and logs when no safe launch exists', () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
-    expect(spawnProbe(String.raw`C:\a&b\x.cmd`, ['--list-models'], {})).toBeUndefined();
+    const result = spawnProbe(String.raw`C:\a&b\x.cmd`, ['--list-models'], {});
+    expect(result.child).toBeUndefined();
+    expect(result.failure).toMatch(/no safe direct launch/);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no safe direct launch'));
     expect(spawnMock).not.toHaveBeenCalled();
   });
 
   it('spawns the unwrapped launch and merges shim env', () => {
     spawnMock.mockReturnValue({ pid: 1 });
-    expect(spawnProbe('/x/codex', ['app-server'], {})).toEqual({ pid: 1 });
+    expect(spawnProbe('/x/codex', ['app-server'], {}).child).toEqual({ pid: 1 });
     expect(spawnMock).toHaveBeenCalledWith('/x/codex', ['app-server'], {
       windowsHide: true,
       env: undefined,
       windowsVerbatimArguments: undefined
     });
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 
@@ -129,6 +173,6 @@ describe('probes survive a launcher that Node refuses to spawn (EINVAL)', () => 
   it('the codex hook-trust probe falls back to bypass', async () => {
     const result = await probeCodexHookTrust('codex-einval', 'k-hook-einval');
     expect(result.mode).toBe('bypass');
-    expect(result.reason).toMatch(/spawn failed/);
+    expect(result.reason).toBe('spawn failed: EINVAL: spawn EINVAL');
   });
 });
