@@ -146,6 +146,8 @@ describe('squadSeatRefusal for Cursor seats (#804)', () => {
     const { input, revoke } = cursor(profile);
     const refused = squadSeatRefusal(input as never);
     expect(refused?.message).toContain('prompts for every tool call');
+    expect(refused?.message).toContain(`(profile ${profile})`);
+    expect(refused?.message).toContain('use cursor-yolo instead');
     expect(revoke).toHaveBeenCalledTimes(1);
   });
 

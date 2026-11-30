@@ -1,6 +1,6 @@
 import type { CreateTerminalRequest, LaunchProfileId, Persona, Project, TerminalSession } from '@zana-ai/zcc-domain/product';
 import { providerFor } from '@zana-ai/zcc-host-daemon/harness/registry';
-import { profilePostureOf } from '@zana-ai/zcc-host-daemon/harness/unattended-launch';
+import { profilePostureOf, unrestrictedSiblingOf } from '@zana-ai/zcc-host-daemon/harness/unattended-launch';
 import { deliversRemotely, parseDeniedEntries, planSeatContract } from '@zana-ai/zcc-host-daemon/squad-seat-contract';
 import { decideSeatDeny, parseSeatDenyEntries, seatDenyRefusal } from '@zana-ai/zcc-host-daemon/squad-seat-deny';
 import { checkSquadSeats, type SquadSeatCheckSeat } from '@zana-ai/zcc-server/services/launch/squad-seat-preflight';
@@ -49,11 +49,12 @@ export function squadSeatRefusal(input: SquadSeatPreflightInput): SquadSeatRefus
       slotId: slot.slotId,
       label: input.personaName(slot.personaId),
       harnessLabel: provider.title(profile),
+      profile,
       capability,
       refusedForSquads: provider.refusedForSquads === true,
       // A harness that prompts for every tool call on a restricted profile cannot run unattended as a seat (OD4).
       ...(capability?.requiresUnrestrictedProfile && profilePostureOf(profile) !== 'unrestricted'
-        ? { profileRefusal: `${provider.title(profile)} prompts for every tool call on this profile, so it cannot run unattended; use its unrestricted profile` }
+        ? { profileRefusal: `${provider.title(profile)} prompts for every tool call on this profile, so it cannot run unattended; use ${unrestrictedSiblingOf(profile) ?? 'its unrestricted profile'} instead` }
         : {}),
       // Advisory lines count as instructions, so a harness that cannot carry text refuses rather than drops them.
       hasInstructions: persona !== undefined

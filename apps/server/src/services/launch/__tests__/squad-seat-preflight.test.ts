@@ -159,3 +159,21 @@ describe('checkSquadSeats with a gate harness (#804)', () => {
   });
 });
 
+
+describe('checkSquadSeats refusal wording (#804, R18)', () => {
+  it('names the profile and what to change, and lists every refused seat in one message', () => {
+    const result = run([
+      seat({ slotId: 'a', label: 'Dev', harnessLabel: 'Cursor', profile: 'cursor', profileRefusal: 'it prompts for every tool call; use cursor-yolo instead' }),
+      seat({ slotId: 'b', label: 'QA', harnessLabel: 'Cursor', profile: 'cursor-resume', profileRefusal: 'it prompts for every tool call; use cursor-yolo instead' }),
+      seat({ slotId: 'c', label: 'Ok', capability: { instructions: true, commandDeny: 'none', executionTools: true, foldPersonaIntoGuidance: false } })
+    ]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("Seat Dev can't run on Cursor (profile cursor)");
+    expect(result.message).toContain("Seat QA can't run on Cursor (profile cursor-resume)");
+    expect(result.message).not.toContain('Seat Ok');
+    expect(result.message).toContain('use cursor-yolo instead');
+    expect(result.message).toContain('Change the profile named above or choose another harness for these personas');
+    expect(result.refusedSlotIds).toEqual(['a', 'b']);
+  });
+});

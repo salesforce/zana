@@ -21,6 +21,8 @@ export interface SquadSeatCheckSeat {
   readonly hasShimmableDenies: boolean;
   /** The harness can never be a Squad seat (Cursor, Grok): refused whatever the coordination mode (D7). */
   readonly refusedForSquads?: boolean;
+  /** The launch profile the seat runs on, named in the refusal so the user knows which setting to change. */
+  readonly profile?: string;
   /** Why this seat's profile cannot run unattended on its harness (it prompts per tool call); absent when it can. */
   readonly profileRefusal?: string;
   /** The harness delivers no guidance on a remote project (Codex today). */
@@ -88,13 +90,13 @@ export function checkSquadSeats(input: SquadSeatCheckInput): SquadSeatCheckResul
   for (const seat of input.seats) {
     const missing = missingCapabilities(seat, input);
     if (missing.length > 0) {
-      refused.push({ slotId: seat.slotId, text: `Seat ${seat.label} can't run on ${seat.harnessLabel}: ${missing.join('; ')}.` });
+      refused.push({ slotId: seat.slotId, text: `Seat ${seat.label} can't run on ${seat.harnessLabel}${seat.profile ? ` (profile ${seat.profile})` : ''}: ${missing.join('; ')}.` });
     }
   }
   if (refused.length === 0) return { ok: true };
   return {
     ok: false,
-    message: `${refused.map((item) => item.text).join(' ')} Choose another harness for ${refused.length === 1 ? 'this persona' : 'these personas'}.`,
+    message: `${refused.map((item) => item.text).join(' ')} Change the profile named above or choose another harness for ${refused.length === 1 ? 'this persona' : 'these personas'}, then launch again.`,
     refusedSlotIds: refused.map((item) => item.slotId)
   };
 }
