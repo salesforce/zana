@@ -164,6 +164,7 @@ test(`launching a ${coordinationMode} Team with ${profile} through the real UI c
     const inferredTitle = 'coordinate smoke check and report back';
     await expect(window.locator('.agent-card-title').getByText(inferredTitle, { exact: true }))
       .toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole('button', { name: `Run actions for ${inferredTitle}`, exact: true })).toBeVisible();
 
     await expect.poll(async () => window.evaluate(async ({ projectId }) => {
       const page = await window.cc.executionBoard.listProject(projectId);

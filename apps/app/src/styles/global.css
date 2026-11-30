@@ -15451,13 +15451,14 @@ body.resizing-col .explorer-resizer:active::after {
   position: relative;
 }
 
-.agent-run-card > .agent-card .agent-card-head {
+/* Keep run actions clear of the title in the narrowest Kanban lanes. */
+.agent-run-card > .agent-card .agent-card-meta {
   padding-inline-end: 23px;
 }
 
 .agent-run-actions {
   position: absolute;
-  top: 5px;
+  bottom: 5px;
   inset-inline-end: 5px;
   width: 26px;
   height: 26px;
@@ -15468,12 +15469,12 @@ body.resizing-col .explorer-resizer:active::after {
   color: var(--text-primary);
 }
 
-.app-shell[data-mobile='true'] .agent-run-card > .agent-card .agent-card-head {
+.app-shell[data-mobile='true'] .agent-run-card > .agent-card .agent-card-meta {
   padding-inline-end: 36px;
 }
 
 .app-shell[data-mobile='true'] .agent-run-actions {
-  top: 1px;
+  bottom: 1px;
   inset-inline-end: 1px;
   width: 40px;
   height: 40px;
