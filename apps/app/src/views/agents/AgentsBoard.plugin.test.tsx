@@ -11,14 +11,21 @@ vi.mock('@/components/AgentViewToggle', () => ({
 vi.mock('@/hooks/useEnsureThreads', () => ({ useEnsureThreads: () => {} }));
 vi.mock('@/lib/inspect-session', () => ({ inspectAgentSession: fixtures.inspect, inspectThread: fixtures.inspectThread }));
 vi.mock('@/components/ExecutionJobDetails', () => ({ ExecutionJobDetails: ({ projectId, executionId }: any) => <output data-testid="execution">{projectId}:{executionId}</output> }));
-vi.mock('@/views/agents/SquadFlowView', () => ({ SquadFlowView: () => null }));
+vi.mock('@/views/agents/SquadFlowView', () => ({
+  SquadFlowView: ({ onDismissExecution }: { onDismissExecution: (id: string) => void }) =>
+    <button type="button" onClick={() => onDismissExecution('j1')}>Close reviewed Squad</button>
+}));
 vi.mock('@/components/AgentMonitor', () => ({ AgentMonitor: () => null }));
 vi.mock('@/components/AgentBoard', async importOriginal => ({
   ...await importOriginal<typeof import('@/components/AgentBoard')>(),
-  AgentBoardLanes: ({ executions, mobileSearch, cards }: { executions: any[]; mobileSearch?: ReactNode; cards: any[] }) => <div data-testid="board-lanes">
+  AgentBoardLanes: ({ executions, mobileSearch, cards, hasMoreExecutions, onLoadMoreExecutions }: {
+    executions: any[]; mobileSearch?: ReactNode; cards: any[];
+    hasMoreExecutions?: boolean; onLoadMoreExecutions?: () => void;
+  }) => <div data-testid="board-lanes">
     {mobileSearch}
     {cards.map((card) => <span key={card.id}>{card.title}</span>)}
     {executions.map((row) => <span key={row.executionId}>{row.jobTitle}</span>)}
+    {hasMoreExecutions && <button type="button" onClick={onLoadMoreExecutions}>Load older runs</button>}
   </div>
 }));
 vi.mock('@/components/MobilePageHeader', () => ({ MobilePageHeader: () => null }));
@@ -55,8 +62,16 @@ it('projects the scoped fleet, preserves runtime provenance and routes inspect c
   expect(fixtures.inspect).toHaveBeenCalledWith('a1', 'p1', expect.any(Function));
   fireEvent.click(screen.getByRole('button', { name: 'Stale item' }));
   expect(screen.queryByTestId('execution')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-  expect(screen.getByTestId('execution').textContent).toBe('p1:j1');
+  const run = screen.getByRole('button', { name: 'Review' });
+  run.focus();
+  fireEvent.click(run);
+  const details = screen.getByTestId('execution');
+  expect(details.textContent).toBe('p1:j1');
+  const board = details.closest('[data-execution-open]');
+  expect(document.activeElement).toBe(board);
+  fireEvent.keyDown(board!, { key: 'Escape' });
+  expect(screen.queryByTestId('execution')).toBeNull();
+  expect(document.activeElement).toBe(run);
 });
 it('routes a Modern squad worker to its thread and the Modern host to Job details', async () => {
   fixtures.executions = [{
@@ -195,4 +210,48 @@ it('hides threads owned by a plugin with a board toggle until the toggle is on',
   expect(await screen.findByRole('button', { name: 'Owned thread' })).toBeTruthy();
   clearPluginSlots('owner');
   localStorage.clear();
+});
+
+it('keeps a run closed from Squads when an older page and refresh are still in flight', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const reviewed = { projectId: 'p1', executionId: 'j1', jobTitle: 'Review', state: 'COMPLETED', createdAt: 30 };
+    const existing = { ...reviewed, executionId: 'j2', jobTitle: 'Other run', createdAt: 20 };
+    const older = { ...reviewed, executionId: 'older', jobTitle: 'Earlier run', createdAt: 10 };
+    const page = (executions: typeof reviewed[]) => ({ executions, hasMore: true });
+    let finishPage!: (result: ReturnType<typeof page>) => void;
+    let finishRefresh!: (result: ReturnType<typeof page>) => void;
+    const listProject = vi.fn()
+      .mockResolvedValueOnce(page([reviewed, existing]))
+      .mockResolvedValueOnce(page([older]))
+      .mockImplementationOnce(() => new Promise(resolve => { finishPage = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve; }))
+      .mockResolvedValue(page([existing]));
+    window.cc = { executionBoard: { listProject } } as unknown as typeof window.cc;
+    fixtures.view = 'board';
+    const board = <MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>;
+    const { rerender } = render(board);
+    await screen.findByText('Review');
+    fireEvent.click(screen.getByRole('button', { name: 'Load older runs' }));
+    await screen.findByText('Earlier run');
+    fireEvent.click(screen.getByRole('button', { name: 'Load older runs' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(listProject).toHaveBeenCalledTimes(4);
+
+    fixtures.view = 'flow';
+    rerender(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Close reviewed Squad' }));
+    await act(async () => {
+      finishPage(page([reviewed]));
+      finishRefresh(page([reviewed, existing]));
+    });
+
+    fixtures.view = 'board';
+    rerender(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+    expect(screen.queryByText('Review')).toBeNull();
+    expect(screen.getByText('Other run')).toBeTruthy();
+    expect(screen.getByText('Earlier run')).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });

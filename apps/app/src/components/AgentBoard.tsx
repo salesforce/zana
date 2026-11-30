@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Kanban, KanbanColumn } from '@zana-ai/zcc-ui/kanban';
-import { Bot, AlertCircle, Zap, Moon, CheckCircle2, HelpCircle, CheckCheck, PauseCircle, Network, Crown, Users, Clock, Calendar, GitBranch, ShieldCheck, ShieldAlert, Boxes, Unplug } from 'lucide-react';
+import { Bot, AlertCircle, Zap, Moon, CheckCircle2, HelpCircle, CheckCheck, PauseCircle, Network, Crown, Users, Clock, Calendar, GitBranch, ShieldCheck, ShieldAlert, Boxes, Unplug, Ellipsis } from 'lucide-react';
 import type { AgentState, ExecutionBoardProjection, IdleResolution, IdleTriageResult, OverseerActivity, Persona, ScheduledTask, TerminalSession } from '@zana-ai/zcc-domain/product';
 import { scheduleSummary } from '@zana-ai/zcc-domain/schedule-spec';
 import { profileIcon, personaIcon } from '../lib/profileIcon.js';
@@ -14,6 +14,7 @@ import { useAgentCardActions, AgentCardMenu, clampMenuAnchor } from './agentCard
 import { useThreadCardActions, ThreadCardMenu, openThreadMenu } from './threadCardActions.js';
 import { FavoriteStar } from './FavoriteStar.js';
 import { PromptModal } from './PromptModal.js';
+import { CloseSquadRunDialog } from './CloseSquadRunDialog.js';
 import { FleetKindChip } from './FleetKindChip.js';
 import { ThreadIdentityIcon } from './thread/ThreadIdentityIcon.js';
 import { ThreadParentLink } from './thread/ThreadParentLink.js';
@@ -832,7 +833,15 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
   // both layouts drive the same pty and expose the same menu.
   const { menu, setMenu, actions, rename, closeRename, submitRename } = useAgentCardActions();
   const { menu: threadMenu, setMenu: setThreadMenu } = useThreadCardActions();
-  const [executionMenu, setExecutionMenu] = useState<{ card: AgentCard; execution: ExecutionBoardProjection; x: number; y: number } | null>(null);
+  const [executionMenu, setExecutionMenu] = useState<{
+    card: AgentCard;
+    execution: ExecutionBoardProjection;
+    trigger: HTMLElement;
+    x: number;
+    y: number;
+  } | null>(null);
+  const executionMenuRef = useRef<HTMLDivElement>(null);
+  const [runToClose, setRunToClose] = useState<typeof executionMenu>(null);
   const [laneMenu, setLaneMenu] = useState<{ x: number; y: number; agents: AgentCard[] } | null>(null);
   const { done: pendingDone, busy: moving } = useAgentBoardMoves();
   const dragging = useRef<string | null>(null);
@@ -840,14 +849,25 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
 
   useEffect(() => {
     if (!executionMenu) return;
+    executionMenuRef.current?.querySelector('button')?.focus({ preventScroll: true });
     const close = () => setExecutionMenu(null);
-    window.addEventListener('mousedown', close);
+    const outside = (event: globalThis.MouseEvent) => {
+      const target = event.target as Node;
+      if (!executionMenuRef.current?.contains(target) && !executionMenu.trigger.contains(target)) close();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      close();
+      executionMenu.trigger.focus({ preventScroll: true });
+    };
+    window.addEventListener('mousedown', outside);
     window.addEventListener('blur', close);
-    window.addEventListener('keydown', close);
+    window.addEventListener('keydown', escape);
     return () => {
-      window.removeEventListener('mousedown', close);
+      window.removeEventListener('mousedown', outside);
       window.removeEventListener('blur', close);
-      window.removeEventListener('keydown', close);
+      window.removeEventListener('keydown', escape);
     };
   }, [executionMenu]);
 
@@ -1086,7 +1106,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
           // execution. Never expose terminal actions (Open/Delete/Restart) on a
           // Job card: they bypass Job lifecycle controls and obscure its identity.
           if (execution && isOrchestrator) {
-            setExecutionMenu({ card: c, execution, ...clampMenuAnchor(e) });
+            setExecutionMenu({ card: c, execution, trigger: e.currentTarget, ...clampMenuAnchor(e) });
             return;
           }
           setMenu({ card: c, ...clampMenuAnchor(e) });
@@ -1244,11 +1264,36 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
       </button>
     );
 
-    // Lifecycle controls belong in Squad details or the card context menu. The
-    // Kanban card is a compact status surface, never a button stack.
+    const hostCard = execution && isOrchestrator ? (
+      <div key={t.id} className="agent-run-card">
+        {cardButton}
+        <button
+          type="button"
+          className="icon-btn agent-run-actions"
+          aria-label={`Run actions for ${execution.jobTitle}`}
+          title="Run actions"
+          aria-expanded={executionMenu?.execution.executionId === execution.executionId}
+          onClick={(event) => {
+            setMenu(null);
+            setThreadMenu(null);
+            setLaneMenu(null);
+            const trigger = event.currentTarget;
+            const rect = trigger.getBoundingClientRect();
+            setExecutionMenu(executionMenu?.trigger === trigger ? null : {
+              card: c,
+              execution,
+              trigger,
+              ...clampMenuAnchor({ clientX: rect.left, clientY: rect.bottom + 4 })
+            });
+          }}
+        >
+          <Ellipsis size={16} aria-hidden="true" />
+        </button>
+      </div>
+    ) : cardButton;
     const failedWorkers = isOrchestrator ? execution?.failedWorkers ?? [] : [];
     if (nestedWorkers.length === 0 && failedWorkers.length === 0) {
-      if (!isRetainedWorkerExit(t, dismissedWorkerExits)) return cardButton;
+      if (!isRetainedWorkerExit(t, dismissedWorkerExits)) return hostCard;
       // A failed Squad worker stays until acknowledged; the dismiss control is a sibling, never nested in the card button.
       return (
         <div key={t.id} className="agent-card-retained">
@@ -1267,7 +1312,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
     }
     return (
       <div key={t.id} className="agent-squad">
-        {cardButton}
+        {hostCard}
         {nestedWorkers.length > 0 && <SquadWorkers workers={nestedWorkers} now={now} onInspect={(card) => onInspect(agentFleetItem(card))} onContextMenu={(e, card) => {
           setLaneMenu(null);
           if (card.modernThread) {
@@ -1507,9 +1552,16 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
       )}
       {executionMenu && (
         <div
+          ref={executionMenuRef}
           className="tab-context-menu"
+          role="group"
+          aria-label="Squad run actions"
           style={{ top: executionMenu.y, left: executionMenu.x }}
-          onMouseDown={(event) => event.stopPropagation()}
+          onBlur={(event) => {
+            if (event.relatedTarget && event.relatedTarget !== executionMenu.trigger && !event.currentTarget.contains(event.relatedTarget)) {
+              setExecutionMenu(null);
+            }
+          }}
         >
           <button onClick={() => { onInspect(agentFleetItem(executionMenu.card)); setExecutionMenu(null); }}>Inspect details</button>
           {executionMenu.execution.retainedWorktree?.disposition !== 'left' && executionMenu.execution.retainedWorktree && executionMenu.execution.stateVersion !== undefined && <>
@@ -1544,28 +1596,29 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
               <div className="tab-context-sep" />
               <button
                 className="tab-context-danger"
-                onClick={async () => {
-                  const { execution } = executionMenu;
+                onClick={() => {
+                  setRunToClose(executionMenu);
                   setExecutionMenu(null);
-                  try {
-                    const result = await window.cc.executionBoard.dismiss(execution.projectId, execution.executionId);
-                    if (!result.ok) {
-                       useUi.getState().pushToast(`Squad run dismissal failed: ${result.message ?? result.code}`, 'error');
-                      return;
-                    }
-                    useData.getState().dismissTerminals(result.value.dismissedSessionIds);
-                    onDismissExecution?.(execution.executionId);
-                  } catch (err) {
-                    console.error(`[AgentBoard] ${execution.executionId} dismiss failed`, err);
-                     useUi.getState().pushToast(`Squad run dismissal failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-                  }
                 }}
               >
-                Dismiss
+                Close run and agents…
               </button>
             </>
           )}
         </div>
+      )}
+      {runToClose && (
+        <CloseSquadRunDialog
+          execution={runToClose.execution}
+          onCancel={() => {
+            runToClose.trigger.focus({ preventScroll: true });
+            setRunToClose(null);
+          }}
+          onClosed={() => {
+            onDismissExecution?.(runToClose.execution.executionId);
+            setRunToClose(null);
+          }}
+        />
       )}
       {laneMenu &&
         (typeof document === 'undefined'
