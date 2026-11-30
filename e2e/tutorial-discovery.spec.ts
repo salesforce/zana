@@ -1,3 +1,4 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { test, expect } from './fixtures/app.js';
 
@@ -19,7 +20,7 @@ test.describe('after upgrade setup', () => {
     await setup.getByRole('button', { name: 'Skip for now', exact: true }).click();
     await expect(setup).toBeHidden({ timeout: 15_000 });
     await expect(hint).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath('tutorial-discovery.png') });
+    await captureElectronScreenshot(app.electron, page, testInfo.outputPath('tutorial-discovery.png'));
     const help = page.getByTestId('titlebar-help-toggle');
     await expect(help).not.toHaveClass(/is-active/);
     await hint.getByRole('button', { name: 'Watch tutorials' }).click();

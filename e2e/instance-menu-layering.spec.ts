@@ -1,3 +1,4 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { test, expect } from './fixtures/app.js';
 import { visitComputerMenu } from './fixtures/shared-instance.js';
 
@@ -28,7 +29,7 @@ test('modal and palette backdrops dim and block the computer switcher', async ({
     await expect.poll(() => backdrop.evaluate((node, point) => (
       document.elementFromPoint(point.x, point.y) === node
     ), point)).toBe(true);
-    await window.screenshot({ path: testInfo.outputPath(`${kind}-dims-computer-switcher.png`) });
+    await captureElectronScreenshot(app.electron, window, testInfo.outputPath(`${kind}-dims-computer-switcher.png`));
     await window.mouse.click(point.x, point.y);
     await expect(backdrop).toHaveCount(0);
     await expect(menu).not.toHaveAttribute('open');

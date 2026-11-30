@@ -1,3 +1,4 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,7 +56,7 @@ test('quick access panels share one surface, preserve navigation, and work with 
       const bounds = await panel.boundingBox();
       expect(bounds!.width).toBeCloseTo(392, 1);
       expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-      await win.screenshot({ path: testInfo.outputPath(`notifications-${theme}.png`), animations: 'disabled' });
+      await captureElectronScreenshot(app.electron, win, testInfo.outputPath(`notifications-${theme}.png`));
     }
 
     await selectTitlebarControl(win, star);
@@ -64,7 +65,7 @@ test('quick access panels share one surface, preserve navigation, and work with 
     await expect(bell).toHaveAttribute('aria-expanded', 'false');
     await expect(panel.getByRole('tab', { name: 'Favorites' })).toBeFocused();
     await expect(panel.locator('.favorites-row')).toContainText('Review the design system');
-    await win.screenshot({ path: testInfo.outputPath('favorites-dark.png'), animations: 'disabled' });
+    await captureElectronScreenshot(app.electron, win, testInfo.outputPath('favorites-dark.png'));
     await panel.getByRole('tab', { name: 'Favorites' }).press('ArrowLeft');
     await expect(panel.getByRole('tab', { name: 'Notifications' })).toBeFocused();
     await win.keyboard.press('Escape');
@@ -96,7 +97,7 @@ test('quick access panels share one surface, preserve navigation, and work with 
       return bounds.x >= 0 && bounds.right <= window.innerWidth && bounds.width < 392;
     })).toBe(true);
     expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await win.screenshot({ path: testInfo.outputPath('notifications-narrow.png'), animations: 'disabled' });
+    await captureElectronScreenshot(app.electron, win, testInfo.outputPath('notifications-narrow.png'));
     await win.setViewportSize({ width: 1280, height: 900 });
     await panel.locator('.notifications-drawer-view-all').click();
     await expect(panel).toHaveCount(0);
