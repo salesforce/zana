@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/app.js';
+import { visitComputerMenu } from './fixtures/shared-instance.js';
 
 test.use({
   isolateBundledCatalog: true,
@@ -7,8 +8,8 @@ test.use({
 
 test('modal and palette backdrops dim and block the computer switcher', async ({ app }, testInfo) => {
   const { window } = app;
-  const menu = window.locator('.titlebar .instance-menu');
-  const summary = menu.locator('summary');
+  const summary = await visitComputerMenu(window);
+  const menu = window.locator('.remote-access-heading .instance-menu');
   await expect(summary).toBeVisible();
 
   for (const kind of ['modal', 'palette'] as const) {
@@ -20,7 +21,7 @@ test('modal and palette backdrops dim and block the computer switcher', async ({
     }
     const backdrop = window.locator(`.${kind}-backdrop`);
     await expect(backdrop).toBeVisible();
-    // Hit-testing checks the actual painted layer over the titlebar, including
+    // Hit-testing checks the actual painted layer over the settings menu, including
     // stacking contexts, rather than comparing the declared z-index values.
     const bounds = (await summary.boundingBox())!;
     const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };

@@ -3,7 +3,7 @@ import { test, expect, launchApp } from './fixtures/app.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sharedChromePage, sharedInstancePage } from './fixtures/shared-instance.js';
+import { sharedChromePage, sharedInstancePage, visitComputerMenu } from './fixtures/shared-instance.js';
 
 type App = Awaited<ReturnType<typeof launchApp>>;
 // Both documents are driven with real renderer input; the remote page never
@@ -41,17 +41,15 @@ async function capture(app: App, file: string) {
   writeFileSync(file, Buffer.from(image, 'base64'));
 }
 
-test('header switching, remote isolation, offline return and Dock return keep local work intact', async ({ home }, testInfo) => {
+test('switching from Settings, offline return and Dock return keep local work intact', async ({ home }, testInfo) => {
   test.setTimeout(180_000);
   const app = await launchApp(home);
   const rows = ['Studio Mac', 'Travel Mac'].map((name, index) => ({ id: randomUUID(), instanceId: randomUUID(), name, browserUrl: `https://${index ? 'travel' : 'studio'}-fixture.zana-ide.com`, live: true }));
   try {
     const original = await app.window.evaluate(() => window.cc.projects.list());
-    const summary = app.window.locator('.titlebar .instance-menu > summary');
-    await expect(summary).toHaveAttribute('aria-label', 'Zana switcher: This computer');
-    await expect(app.window.locator('.sidebar .instance-menu')).toHaveCount(0);
-    const control = await summary.boundingBox(), help = await app.window.getByTestId('titlebar-help-toggle').boundingBox();
-    expect(control!.x + control!.width).toBeLessThanOrEqual(help!.x);
+    await expect(app.window.locator('.titlebar .instance-menu')).toHaveCount(0);
+    const summary = await visitComputerMenu(app.window);
+    await expect(summary).toBeVisible();
     await app.electron.evaluate(({ session }, rows) => {
       const state = { unavailable: false }; (globalThis as any).__switcherFixture = state;
       session.fromPartition('persist:zcc-shared-account').protocol.handle('https', async request => {
@@ -70,7 +68,7 @@ test('header switching, remote isolation, offline return and Dock return keep lo
       });
     }, rows);
     await summary.click();
-    await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('local-header-switcher.png'));
+    await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('settings-computer-menu.png'));
     await app.window.getByRole('button', { name: 'Open another computer…', exact: true }).click();
     await app.window.getByRole('region', { name: 'Zana instances' }).getByRole('listitem').filter({ hasText: 'Studio Mac' }).getByRole('button', { name: 'Open computer' }).click();
     const studio = await sharedInstancePage(app, rows[0]!.browserUrl); await expect(studio.getByRole('heading', { name: 'Studio Mac' })).toBeVisible();
@@ -112,14 +110,15 @@ test('header switching, remote isolation, offline return and Dock return keep lo
   } finally { await app.electron.close(); }
 });
 
-test('Quit Zana in the local header exits the desktop app', async ({ home }) => {
+test('Quit Zana in Remote access settings exits the desktop app', async ({ home }) => {
   test.setTimeout(180_000);
   const app = await launchApp(home);
   try {
     // Keep the existing live-work confirmation: approve its native OS dialog
     // if the activity probe cannot finish while other suites load the machine.
     await app.electron.evaluate(({ dialog }) => { dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox; });
-    await app.window.locator('.titlebar .instance-menu > summary').click();
+    const summary = await visitComputerMenu(app.window);
+    await summary.click();
     const closed = app.electron.waitForEvent('close');
     await app.window.getByRole('button', { name: 'Quit Zana', exact: true }).click();
     await closed;

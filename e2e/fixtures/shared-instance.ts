@@ -1,4 +1,11 @@
 import { expect, type launchApp } from './app.js';
+import type { Page } from '@playwright/test';
+
+export async function visitComputerMenu(window: Page) {
+  await window.getByRole('link', { name: 'Settings', exact: true }).click();
+  await window.getByTestId('settings-nav-remote-access').click();
+  return window.getByLabel('Zana switcher: This computer', { exact: true });
+}
 
 /** Electron reports both the native chrome view and its owning window as pages. */
 export async function sharedInstancePage(app: Awaited<ReturnType<typeof launchApp>>, origin: string) {
