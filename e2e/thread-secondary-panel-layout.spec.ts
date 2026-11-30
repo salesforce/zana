@@ -1,3 +1,4 @@
+import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { openThreadToolLauncher } from './fixtures/thread-tool-panel.js';
 import { test, expect } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
@@ -14,7 +15,7 @@ test.describe('document panel resizing', () => {
     test(`document preview follows the divider at ${width}px in ${mode}`, async ({ app }, testInfo) => {
       const page = app.window;
       await page.setViewportSize({ width, height: 800 });
-      if (mode === 'Basic') await page.getByRole('button', { name: 'Basic view', exact: true }).click();
+      if (mode === 'Basic') await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
       const root = join(app.home, 'resize-project');
       mkdirSync(root, { recursive: true });
       writeFileSync(join(root, 'notes.md'), '# Resizable document\n\nA document opened in the thread panel.');
