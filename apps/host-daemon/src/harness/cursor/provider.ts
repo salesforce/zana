@@ -35,6 +35,8 @@ import type {
   RemoteCommandInput,
   RemoteCommandResult,
   ResolvedLaunch,
+  SeatPluginBundle,
+  SeatPluginInput,
   SeatToolCall,
   SeatToolContext
 } from '../launch-provider.js';
@@ -44,6 +46,7 @@ import type { HarnessAuthCredential, HarnessAuthKey } from '../../harness-auth.j
 import { BaseLaunchProvider } from '../base-provider.js';
 import type { HarnessModelTarget, ModelLevel } from "@zana-ai/zcc-domain/harness-adapter";
 import { cursorNativeToolGateArgs, cursorNativeToolGateFiles } from './native-tool-gate.js';
+import { cursorSeatPlugin } from './seat-plugin.js';
 import { facetSupport, type TrustedHarnessAdapter } from '../adapter-contract.js';
 import { overlayDiscoveredModels } from '../discovered-model-evidence.js';
 
@@ -143,6 +146,18 @@ export class CursorProvider extends BaseLaunchProvider {
   readonly id = 'cursor-agent';
   /** Squad seat contract (#675, D1). No per-session MCP flag or env, so no execution tools; seats are refused in every Squad launch (D7), durable or not. */
   readonly refusedForSquads = true;
+  /**
+   * The seat capability Cursor will have once `refusedForSquads` is lifted (#804): persona text through the
+   * plugin's sessionStart hook, denies through the gate, zcc-inbox through the plugin's MCP server. Seats
+   * need the unrestricted profile (without `--force` every tool call prompts).
+   */
+  readonly squadSeat = {
+    instructions: true,
+    commandDeny: 'gate' as const,
+    executionTools: true,
+    foldPersonaIntoGuidance: false,
+    requiresUnrestrictedProfile: true
+  };
   /** Delivery is being built in #804 (per-session plugin: MCP, persona hook, gate). Removed with `refusedForSquads` when that lands. */
   readonly seatRefusalReason = 'Squad seat delivery is in progress (#804)';
   /** Same as Claude: CLI Agent / Modern send thread-catalog ids (`default`, `grok-4.6`). */
@@ -189,9 +204,9 @@ export class CursorProvider extends BaseLaunchProvider {
   }
 
   modelContribution(targetId: string, level?: ModelLevel) {
-    // ACP already refuses to forward Auto sentinels (`auto` / `default`) because
-    // cursor-agent rejects them. Same for CLI `--model`: omit and keep the
-    // agent's own pin rather than crash the TUI.
+    // Omit `--model` for the Auto sentinels (`auto` / `default`) so the agent keeps its own pin. The CLI
+    // does accept `--model auto` (spike, #804), so omitting is a choice, not a workaround: `auto` routing
+    // is what the agent does when no model is named. ACP still refuses to forward the sentinels.
     if (targetId === 'auto' || targetId === 'default') return {};
     return { args: ['--model', targetId] };
   }
@@ -261,6 +276,11 @@ export class CursorProvider extends BaseLaunchProvider {
   // mode is Claude Code's classifier-backed --permission-mode, not a cursor
   // concept. All of these are v1 follow-ups if cursor-agent grows a config-path
   // flag. See findings/multi-provider/A5-*.
+
+  /** Seat plugin (#804): MCP server, persona hook and gate in one per-session directory. */
+  seatPlugin(input: SeatPluginInput): SeatPluginBundle | null {
+    return cursorSeatPlugin(input);
+  }
 
   nativeToolGateDirectory(_profile: LaunchProfileId, nativeToolUrl: string, dir: string) {
     return { files: cursorNativeToolGateFiles(nativeToolUrl), args: cursorNativeToolGateArgs(dir) };

@@ -21,6 +21,8 @@ export interface SquadSeatCheckSeat {
   readonly hasShimmableDenies: boolean;
   /** The harness can never be a Squad seat (Cursor, Grok): refused whatever the coordination mode (D7). */
   readonly refusedForSquads?: boolean;
+  /** Why this seat's profile cannot run unattended on its harness (it prompts per tool call); absent when it can. */
+  readonly profileRefusal?: string;
   /** The harness delivers no guidance on a remote project (Codex today). */
   readonly remoteGuidanceUnavailable?: boolean;
   /** The persona has denies the native-tool gate must enforce (a `gate` harness). */
@@ -59,6 +61,7 @@ function missingCapabilities(seat: SquadSeatCheckSeat, input: SquadSeatCheckInpu
     || (input.coordinationMode !== undefined && DURABLE_MODES.has(input.coordinationMode) && !capability.executionTools)) {
     missing.push('it cannot reach the execution tools');
   }
+  if (seat.profileRefusal) missing.push(seat.profileRefusal);
   if (seat.hasInstructions) {
     if (!capability.instructions) missing.push('it cannot carry the persona instructions');
     else if (input.remoteProject && seat.remoteGuidanceUnavailable) {

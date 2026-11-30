@@ -257,6 +257,31 @@ export interface SquadSeatCapability {
    * so a remote seat whose persona has denies is refused. Read it through `deliversRemotely`.
    */
   readonly remoteGate?: boolean;
+  /**
+   * The harness can only run a seat unattended on its unrestricted profile (it prompts for every tool
+   * call otherwise), so a seat on any other profile of this harness is refused.
+   */
+  readonly requiresUnrestrictedProfile?: boolean;
+}
+
+/** What a harness that delivers a seat through a per-session plugin directory needs to build it. */
+export interface SeatPluginInput {
+  readonly profile: LaunchProfileId;
+  /** Where the gate hook posts each pending tool call; absent when no gate is wanted for this seat. */
+  readonly nativeToolUrl?: string;
+  /** The zcc-inbox MCP URL, credential included (the credential is the last path segment). */
+  readonly mcpUrl?: string;
+  /** Persona text the harness prints into the model's context on start. */
+  readonly personaText?: string;
+}
+
+/** A seat plugin directory: written under the seat root, named on argv, removed with the root. */
+export interface SeatPluginBundle {
+  /** Fixed directory basename; the model-visible tool names derive from it. */
+  readonly dirName: string;
+  readonly files: ReadonlyArray<{ path: string; contents: string }>;
+  /** Argv that loads the directory (and trusts the workspace); `dir` is the directory's absolute path. */
+  readonly args: (dir: string) => string[];
 }
 
 /**
@@ -597,6 +622,12 @@ export interface LaunchProvider {
    * deny gate (`commandDeny: 'gate'`) know the veto is wired whenever the hook URL is.
    */
   readonly nativeToolGateViaLifecycleHooks?: boolean;
+
+  /**
+   * A harness that carries a Squad seat's MCP server, persona text and gate in one per-session plugin
+   * directory builds it here (#804). Returns null when it has nothing to deliver for the input.
+   */
+  seatPlugin?(input: SeatPluginInput): SeatPluginBundle | null;
 
   /**
    * Files of a per-session gate directory whose pre-tool hook asks

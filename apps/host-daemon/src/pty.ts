@@ -43,11 +43,11 @@ import {
   withBlankedSessionCallbacks,
   writeSessionEnvFile
 } from './tmux-session-env.js';
-import { assertRemoteSeatContract, prepareSeatSpawn, shimFirstPath, type SeatSpawnPlan } from './squad-seat-spawn.js';
+import { assertRemoteSeatContract, prepareSeatSpawn, shimFirstPath, writeSeatPluginDir, type SeatSpawnPlan } from './squad-seat-spawn.js';
 import { providerFor, registrationFor, renderRemoteCommand } from './harness/registry.js';
 import type { SkillSettings } from './harness/registration.js';
 import { effectiveUnattendedProfile, profilePostureOf, unattendedExecutionRouting, withoutExecutionIntent } from './harness/unattended-launch.js';
-import type { AgentLiveness, HarnessAuthInjection, ProviderHookUrls } from './harness/launch-provider.js';
+import type { AgentLiveness, HarnessAuthInjection, LaunchProvider, ProviderHookUrls, SeatPluginInput } from './harness/launch-provider.js';
 import { probeAgentLiveness as probeAgentLivenessImpl } from './harness/agent-liveness.js';
 import type { HarnessAuthCredential, HarnessAuthKey } from './harness-auth.js';
 import { resolveExecutionState, resolveModelTarget, resolveRoleTarget, type AuthorizedModelTarget } from './harness/target-resolution.js';
@@ -1062,6 +1062,25 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
+   * Write a Squad seat's plugin directory inside its seat root (#804) and return its path and argv. The seat
+   * root's release removes it. Throws (spawn refused) when the seat cannot carry what it needs: a seat
+   * without the zcc-inbox MCP URL would run without its execution tools.
+   */
+  private installSeatPlugin(
+    seat: SeatSpawnPlan,
+    provider: LaunchProvider,
+    input: SeatPluginInput
+  ): { dir: string; args: string[] } | null {
+    if (!input.mcpUrl) {
+      throw new Error("Squad seat contract can't be delivered: the MCP server is not available yet. Retry once it is up.");
+    }
+    const bundle = provider.seatPlugin?.(input);
+    if (!bundle || !seat.root) throw new Error("Squad seat contract can't be delivered: the seat plugin could not be prepared for this harness.");
+    const dir = writeSeatPluginDir(seat.root, bundle.dirName, bundle.files);
+    return { dir, args: bundle.args(dir) };
+  }
+
+  /**
    * Create a session's native tool gate directory (`0700`) with its files
    * (`0600`) and return its path (null on failure; a partial directory is removed).
    * Removed on session exit ({@link finalizeExit}).
@@ -1387,7 +1406,8 @@ export class PtyManager extends EventEmitter {
           persona: opts.persona,
           refusedForSquads: remoteProvider.refusedForSquads,
           unmappableSeatDeny: remoteProvider.unmappableSeatDeny?.bind(remoteProvider),
-          harnessLabel: remoteProvider.title(opts.profile)
+          harnessLabel: remoteProvider.title(opts.profile),
+          unrestrictedProfile: profilePostureOf(opts.profile) === 'unrestricted'
         });
       }
       return this.createRemote({ ...opts, remote: opts.remote });
@@ -1747,6 +1767,8 @@ export class PtyManager extends EventEmitter {
           refusedForSquads: provider.refusedForSquads,
           unmappableSeatDeny: provider.unmappableSeatDeny?.bind(provider),
           harnessLabel: provider.title(effectiveProfile),
+          unrestrictedProfile: profilePostureOf(effectiveProfile) === 'unrestricted',
+          needsRoot: provider.seatPlugin !== undefined,
           sessionId
         })
       : undefined;
@@ -1898,10 +1920,22 @@ export class PtyManager extends EventEmitter {
     // per-session one. It is only added when a policy is required, so a launch
     // without a tool-policy plugin stays byte-identical. When it cannot be put
     // in place the spawn is refused rather than started without its veto.
-    const nativeToolGateDir = provider.nativeToolGateViaDirectory && providerHookUrls.nativeTool && nativeToolGateRequired
-      ? this.writeSessionNativeToolGateDir(sessionId, (dir) =>
-          provider.nativeToolGateDirectory(effectiveProfile, providerHookUrls.nativeTool!, dir))
+    // A Squad seat on a plugin-directory harness carries MCP, persona text and gate in one plugin inside the
+    // seat root (#804); it replaces the plain gate directory for that seat.
+    const seatPluginInstall = seat && provider.seatPlugin
+      ? this.installSeatPlugin(seat, provider, {
+          profile: effectiveProfile,
+          ...(nativeToolGateRequired && providerHookUrls.nativeTool ? { nativeToolUrl: providerHookUrls.nativeTool } : {}),
+          ...(mcpServerUrl ? { mcpUrl: mcpServerUrl } : {}),
+          ...(seat.instructionsText.length > 0 ? { personaText: seat.instructionsText } : {})
+        })
       : null;
+    const nativeToolGateDir = seatPluginInstall
+      ? (nativeToolGateRequired && providerHookUrls.nativeTool ? seatPluginInstall : null)
+      : provider.nativeToolGateViaDirectory && providerHookUrls.nativeTool && nativeToolGateRequired
+        ? this.writeSessionNativeToolGateDir(sessionId, (dir) =>
+            provider.nativeToolGateDirectory(effectiveProfile, providerHookUrls.nativeTool!, dir))
+        : null;
     if (provider.nativeToolGateViaDirectory && nativeToolGateRequired && !nativeToolGateDir) {
       this.releaseSessionLaunchFiles(sessionId);
       throw new SpawnRefusedError(
@@ -2245,7 +2279,7 @@ export class PtyManager extends EventEmitter {
           ...mcpApprovalArgs,
            ...(providerIntegration.guidanceArgs ?? []),
            ...(providerIntegration.hookArgs ?? []),
-          ...(nativeToolGateDir?.args ?? []),
+          ...(seatPluginInstall?.args ?? nativeToolGateDir?.args ?? []),
            ...(providerIntegration.authArgs ?? []),
           ...psArgs,
           ...personaArgs,

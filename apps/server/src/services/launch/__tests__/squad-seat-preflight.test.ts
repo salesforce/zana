@@ -24,6 +24,12 @@ describe('checkSquadSeats', () => {
     expect(run([seat({ slotId: 'a', capability: CODEX_UNPROVEN, harnessLabel: 'Codex' }), seat({ slotId: 'b', capability: OPENCODE })])).toEqual({ ok: true });
   });
 
+  it('refuses a seat whose profile cannot run unattended and names it', () => {
+    const r = run([seat({ slotId: 'a', label: 'Reviewer', capability: CLAUDE, profileRefusal: 'prompts for every tool call on this profile' })]);
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain('prompts for every tool call');
+  });
+
   it('accepts a team with no seats', () => {
     expect(run([])).toEqual({ ok: true });
   });

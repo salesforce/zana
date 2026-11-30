@@ -1,6 +1,6 @@
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { removeTreeWithoutFollowingLinks } from '@zana-ai/zcc-agent-process-utils';
 import type { Persona } from '@zana-ai/zcc-domain/product';
 import type { LaunchProvider, SquadSeatCapability } from './harness/launch-provider.js';
@@ -50,7 +50,7 @@ async function sweepOnce(parent: string, now: number): Promise<void> {
       const ownerSession = seatOwnerSessionId(path);
       if (ownerSession && liveTmuxSessionIds.has(ownerSession)) return false;
       try {
-        if (now - statSync(path).mtimeMs > SEAT_ROOT_MAX_AGE_MS) removeTreeWithoutFollowingLinks(path);
+        if (now - statSync(path).mtimeMs > SEAT_ROOT_MAX_AGE_MS) removeSeatRoot(path);
       } catch (error) {
         console.warn(`[squad-seat] stale seat dir not removed: ${path}`, error);
       }
@@ -90,6 +90,26 @@ async function sweepOnce(parent: string, now: number): Promise<void> {
     // A missing parent is normal (nothing spawned yet); anything else (EACCES, ENOTDIR) is worth a line.
     if (!isNotFound(error)) console.warn(`[squad-seat] seat sweep failed for ${parent}`, error);
   }
+}
+
+/**
+ * Make every directory under `root` writable again so it can be removed. A seat plugin directory is `0500`
+ * after writing, and unlinking a file needs write permission on its directory. Links are never followed.
+ */
+function unlockTree(root: string): void {
+  let info;
+  try { info = lstatSync(root); } catch { return; }
+  if (!info.isDirectory() || info.isSymbolicLink()) return;
+  try { chmodSync(root, 0o700); } catch { /* removal reports the failure */ }
+  let names: string[];
+  try { names = readdirSync(root); } catch { return; }
+  for (const name of names) unlockTree(join(root, name));
+}
+
+/** Remove a seat root, including a read-only plugin directory inside it. */
+export function removeSeatRoot(root: string): void {
+  unlockTree(root);
+  removeTreeWithoutFollowingLinks(root);
 }
 
 function seatOwnerSessionId(root: string): string | undefined {
@@ -134,8 +154,9 @@ export function trustedSeatParent(parent: string): string | undefined {
 }
 
 /** Throw unless a remote Squad seat has nothing to deliver: seat files are host-local and createRemote carries no contract (F10). */
-export function assertRemoteSeatContract(input: Pick<SeatSpawnInput, 'capability' | 'persona' | 'refusedForSquads' | 'unmappableSeatDeny' | 'harnessLabel'>): void {
+export function assertRemoteSeatContract(input: Pick<SeatSpawnInput, 'capability' | 'persona' | 'refusedForSquads' | 'unmappableSeatDeny' | 'harnessLabel' | 'unrestrictedProfile'>): void {
   if (input.refusedForSquads) throw new Error(REFUSED_MESSAGE);
+  assertSeatProfile(input);
   if (!input.persona) return;
   if (deliversRemotely(input.capability)) {
     // A gate that works on a remote project still refuses a deny it cannot express (restart or restore after a persona edit).
@@ -171,6 +192,8 @@ export interface SeatSpawnPlan {
   readonly shimDir?: string;
   /** The persona has denies the native-tool gate must enforce; the spawn throws unless the gate is installed. */
   readonly requiresGate?: boolean;
+  /** The per-session seat root, present when the harness asked for one (`needsRoot`). A plugin directory lives inside it. */
+  readonly root?: string;
   /** Remove everything this plan created. Safe to call twice. */
   release(): void;
 }
@@ -188,6 +211,13 @@ export interface SeatSpawnInput {
   readonly unmappableSeatDeny?: LaunchProvider['unmappableSeatDeny'];
   /** Harness name for refusal messages. */
   readonly harnessLabel?: string;
+  /**
+   * The harness delivers the seat through a plugin directory, so the seat always gets a root, even when the
+   * persona carries no text or denies (the plugin still carries the zcc-inbox MCP server).
+   */
+  readonly needsRoot?: boolean;
+  /** The seat's profile has the unrestricted posture. Checked only for a harness that `requiresUnrestrictedProfile`. */
+  readonly unrestrictedProfile?: boolean;
   /** Owning session id, written into the seat root so restart sweeps can spare reattached tmux sessions. */
   readonly sessionId?: string;
 }
@@ -203,7 +233,16 @@ export interface SeatSpawnInput {
 export function prepareSeatSpawn(input: SeatSpawnInput): SeatSpawnPlan | undefined {
   const { capability, persona } = input;
   if (input.refusedForSquads) throw new Error(REFUSED_MESSAGE);
-  if (!persona || capability?.commandDeny === 'native') return undefined;
+  assertSeatProfile(input);
+  const bare = (requiresGate: boolean): SeatSpawnPlan | undefined => {
+    if (input.needsRoot) {
+      const root = materialiseRoot(input.baseDir, input.sessionId);
+      return { instructionsText: '', foldIntoGuidance: false, ...(requiresGate ? { requiresGate } : {}), root: root.root, release: root.release };
+    }
+    return requiresGate ? { instructionsText: '', foldIntoGuidance: false, requiresGate, release() {} } : undefined;
+  };
+  if (!persona) return bare(false);
+  if (capability?.commandDeny === 'native') return input.needsRoot ? bare(false) : undefined;
   // A gate harness enforces every deny through main's native-tool gate (no advisory lines). An entry the
   // gate cannot express refuses the seat, so a restart or restore after a persona edit never runs unenforced.
   const gate = capability?.commandDeny === 'gate';
@@ -218,26 +257,27 @@ export function prepareSeatSpawn(input: SeatSpawnInput): SeatSpawnPlan | undefin
   if (wantsText && capability?.instructions !== true) {
     throw new Error("Squad seat contract can't be delivered: this harness cannot carry the persona instructions. Choose another harness for this persona.");
   }
-  if (!wantsText && plan.shimFiles.length === 0) {
-    return requiresGate ? { instructionsText: '', foldIntoGuidance: false, requiresGate, release() {} } : undefined;
-  }
+  if (!wantsText && plan.shimFiles.length === 0) return bare(requiresGate);
   const foldIntoGuidance = wantsText && capability?.foldPersonaIntoGuidance === true;
   const needsFile = wantsText && !foldIntoGuidance;
-  if (!needsFile && plan.shimFiles.length === 0) {
+  // A plugin harness reads the text from its plugin file, so it needs no separate instructions file.
+  const writeInstructionsFile = needsFile && !input.needsRoot;
+  if (!writeInstructionsFile && plan.shimFiles.length === 0 && !input.needsRoot) {
     return { instructionsText: plan.instructionsText, foldIntoGuidance, ...(requiresGate ? { requiresGate } : {}), release() {} };
   }
-  const materialised = materialiseSeat(plan, foldIntoGuidance, needsFile, input.baseDir, input.sessionId);
+  const materialised = materialiseSeat(plan, foldIntoGuidance, writeInstructionsFile, input.baseDir, input.sessionId, input.needsRoot === true);
   return requiresGate ? { ...materialised, requiresGate } : materialised;
 }
 
-/** Create the seat's root and write its shims and instructions file; removes the root again if any write fails. */
-function materialiseSeat(
-  plan: ReturnType<typeof planSeatContract>,
-  foldIntoGuidance: boolean,
-  needsFile: boolean,
-  baseDir: string | undefined,
-  sessionId: string | undefined
-): SeatSpawnPlan {
+/** A harness that cannot run unattended on a restricted profile refuses a seat on one (restart and restore re-check this). */
+function assertSeatProfile(input: Pick<SeatSpawnInput, 'capability' | 'unrestrictedProfile' | 'harnessLabel'>): void {
+  if (input.capability?.requiresUnrestrictedProfile && input.unrestrictedProfile === false) {
+    throw new Error(`Squad seat contract can't be delivered: ${input.harnessLabel ?? 'this harness'} prompts for every tool call on this profile, so it cannot run unattended as a Squad seat. Use its unrestricted profile for this persona.`);
+  }
+}
+
+/** The per-session root under the Zana-owned parent, with the release that removes it again. */
+function materialiseRoot(baseDir: string | undefined, sessionId: string | undefined): { root: string; release: () => void } {
   const defaultParent = baseDir === undefined ? trustedSeatParent(join(tmpdir(), SEAT_ROOTS_DIRNAME)) : undefined;
   if (defaultParent) void sweepStaleSeatRoots(defaultParent);
   const root = mkdtempSync(join(baseDir ?? defaultParent ?? tmpdir(), 'zcc-seat-'));
@@ -246,12 +286,33 @@ function materialiseSeat(
     liveSeatRoots.delete(root);
     try {
       // Link-safe: a temp dir is cheap to leave behind, deleting through a link is not.
-      removeTreeWithoutFollowingLinks(root);
+      removeSeatRoot(root);
     } catch (error) {
       // A leftover dir holds persona text; it is swept by age, but say so.
       console.warn(`[squad-seat] seat files not removed: ${root}`, error);
     }
   };
+  if (sessionId) {
+    try {
+      writeFileSync(join(root, SEAT_OWNER_SESSION_FILE), sessionId, { mode: 0o600 });
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+  return { root, release };
+}
+
+/** Create the seat's root and write its shims and instructions file; removes the root again if any write fails. */
+function materialiseSeat(
+  plan: ReturnType<typeof planSeatContract>,
+  foldIntoGuidance: boolean,
+  needsFile: boolean,
+  baseDir: string | undefined,
+  sessionId: string | undefined,
+  exposeRoot: boolean
+): SeatSpawnPlan {
+  const { root, release } = materialiseRoot(baseDir, sessionId);
   try {
     const shimDir = plan.shimFiles.length > 0 ? writeShims(root, plan.shimFiles) : undefined;
     let instructionsFile: string | undefined;
@@ -259,20 +320,53 @@ function materialiseSeat(
       instructionsFile = join(root, 'instructions.md');
       writeFileSync(instructionsFile, plan.instructionsText, { mode: 0o600 });
     }
-    if (sessionId) {
-      writeFileSync(join(root, SEAT_OWNER_SESSION_FILE), sessionId, { mode: 0o600 });
-    }
     return {
       instructionsText: plan.instructionsText,
       foldIntoGuidance,
       ...(instructionsFile ? { instructionsFile } : {}),
       ...(shimDir ? { shimDir } : {}),
+      ...(exposeRoot ? { root } : {}),
       release
     };
   } catch (error) {
     release();
     throw error;
   }
+}
+
+export interface SeatPluginDirFile {
+  readonly path: string;
+  readonly contents: string;
+}
+
+/**
+ * Write a plugin directory named `dirName` inside a seat root, then lock it: files `0400`, directories
+ * `0500` (R16). The seat runs as this same OS user, so `0600` would let it edit its own gate; read-only
+ * modes plus the gate's deny on writes under the seat root keep the plugin intact. Every path is checked
+ * to stay inside the directory (Rule 2) and nothing is written through an existing link. Returns the
+ * directory's absolute path. The seat root's release removes it.
+ */
+export function writeSeatPluginDir(root: string, dirName: string, files: readonly SeatPluginDirFile[]): string {
+  if (dirName.length === 0 || dirName.includes('/') || dirName.includes('\\') || dirName === '.' || dirName === '..') {
+    throw new Error(`seat plugin directory name is not a plain basename: ${dirName}`);
+  }
+  const dir = join(root, dirName);
+  mkdirSync(dir, { mode: 0o700 });
+  const prefix = resolve(dir) + sep;
+  const dirs = new Set<string>([dir]);
+  for (const file of files) {
+    const target = resolve(dir, file.path);
+    if (!target.startsWith(prefix)) throw new Error(`seat plugin file escapes its directory: ${file.path}`);
+    for (let parent = dirname(target); parent.startsWith(prefix); parent = dirname(parent)) {
+      if (!dirs.has(parent)) mkdirSync(parent, { recursive: true, mode: 0o700 });
+      dirs.add(parent);
+    }
+    writeFileSync(target, file.contents, { mode: 0o600, flag: 'wx' });
+    chmodSync(target, 0o400);
+  }
+  // Deepest first, so a parent is still traversable while its children are locked.
+  for (const locked of [...dirs].sort((a, b) => b.length - a.length)) chmodSync(locked, 0o500);
+  return dir;
 }
 
 function writeShims(root: string, shimFiles: ReturnType<typeof planSeatContract>['shimFiles']): string {
