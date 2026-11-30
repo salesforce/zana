@@ -123,7 +123,7 @@ export const SETTING_PRECEDENCE = [
     mergeRule: 'last',
     note: 'The last permission-mode argument on the command line wins. Autonomous launches add acceptEdits near the end, and yolo profiles ignore the mode.',
     evidence: [
-      { file: 'apps/host-daemon/src/pty.ts', line: 2124, contains: "['--permission-mode', 'acceptEdits']" }
+      { file: 'apps/host-daemon/src/pty.ts', line: 2196, contains: "['--permission-mode', 'acceptEdits']" }
     ]
   },
   {
@@ -141,7 +141,7 @@ export const SETTING_PRECEDENCE = [
     note: 'The last thinking argument on the command line wins: Global, then Project, then Persona, then the tab.',
     evidence: [
       { file: 'apps/host-daemon/src/harness/pi/provider.ts', line: 106, contains: "args.push('--thinking', config.piThinking)" },
-      { file: 'apps/host-daemon/src/harness/pi/provider.ts', line: 126, contains: "args.push('--thinking', settings.piThinking)" }
+      { file: 'apps/host-daemon/src/harness/pi/provider.ts', line: 128, contains: "args.push('--thinking', settings.piThinking)" }
     ]
   },
   {
