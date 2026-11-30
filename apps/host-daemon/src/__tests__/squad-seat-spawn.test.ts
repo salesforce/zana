@@ -338,7 +338,7 @@ describe('Squad seat contract in PtyManager', () => {
     });
 
     it('fails closed when a harness that can never be a Squad seat reaches the spawn (Q3)', () => {
-      expect(() => create(mgr, 'cursor', personaFor('cursor', { appendSystemPrompt: PERSONA_TEXT }))).toThrow(/cannot run as a Squad seat/);
+      expect(() => create(mgr, 'grok', personaFor('grok', { appendSystemPrompt: PERSONA_TEXT }))).toThrow(/cannot run as a Squad seat/);
     });
 
     it('fails closed when the persona has text the harness cannot carry, as after an edit before a restore (A1)', () => {
@@ -356,7 +356,7 @@ describe('Squad seat contract in PtyManager', () => {
     });
 
     it('fails a remote seat on a harness that can never be a Squad seat', () => {
-      expect(() => create(mgr, 'cursor', personaFor('cursor'), { remote })).toThrow(/cannot run as a Squad seat/);
+      expect(() => create(mgr, 'grok', personaFor('grok'), { remote })).toThrow(/cannot run as a Squad seat/);
     });
 
     it('does not run the check for a remote launch without the seat marker (existing behaviour)', () => {
