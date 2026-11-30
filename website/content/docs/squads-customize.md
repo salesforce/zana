@@ -350,6 +350,20 @@ The editor has no Default Squad field. Use the row menu on the Squads page:
 
 ---
 
+### Squad seats and harnesses
+
+A Squad seat on the CLI transport gets its Persona text, denies and zcc tools from Zana. Which harness can do that differs:
+
+| Harness | Persona denies | Remote Project |
+|---|---|---|
+| Claude | Enforced by the harness | Supported |
+| Codex | Enforced by Zana's tool gate | Refused when the Persona has denies |
+| Cursor | Enforced by Zana's tool gate | Supported; the seat must use the `cursor-yolo` profile |
+| OpenCode | Enforced by Zana's tool gate | Refused when the Persona has denies |
+| Grok, AFCode, Mastracode, Pi | Not available as Squad seats | Not available |
+
+Zana checks every seat before it starts any of them and lists all refused seats in one message. An entry the gate cannot express, such as `Edit(src/**)`, also refuses the seat and names the entry. A deny is a guardrail for an agent that follows its rules, not a sandbox. Repo-level Cursor hooks in your Project run alongside the seat's hooks. Modern threads are unchanged. Seats run only in a registered Project.
+
 ## Writing a plan
 
 With **Plan provided in goal**, you give the Squad the steps. The format, every field, how workers are chosen, a cheat sheet for the built-in Squads, and the messages Zana shows when it rejects a plan are on [Squad plans](/docs/squads-plans/).
