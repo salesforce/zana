@@ -85,8 +85,11 @@ test('sidebar project search, keyboard actions, and Settings stay usable in both
     await win.evaluate((value) => window.cc.config.set({ theme: value }), theme);
     await expect(win.locator('html')).toHaveAttribute('data-theme', theme);
     const settings = rail.getByRole('link', { name: 'Settings', exact: true });
-    await expect(settings).toHaveText('Settings');
+    await expect(settings).toHaveText('');
+    await expect(settings.locator('svg')).toBeVisible();
     await expect(settings).toBeInViewport();
+    await expect(settings.locator('+ button')).toHaveAccessibleName('New Window');
+    await expect(rail.getByLabel('Sidebar utilities').locator(':scope > :last-child')).toHaveAccessibleName('More');
     expect(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await captureElectronScreenshot(app.electron, win, testInfo.outputPath(`sidebar-${theme}.png`));
   }

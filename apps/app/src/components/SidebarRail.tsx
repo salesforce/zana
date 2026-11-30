@@ -305,7 +305,6 @@ export function SidebarRail({
         onCollapseBehaviorChange={(b) => useUi.getState().setSidebarCollapseBehavior(b)} />}
       {storageKey !== PROJECT_NAV_ORDER_KEY && <SidebarFooterSlot />}
       <div className="sidebar-utility-bar" aria-label="Sidebar utilities">
-        <NewWindowButton projectId={newWindowProjectId} />
         <Link
           to={settingsRoutePath ?? routeMemory.settingsRoutePath}
           className={`sidebar-utility-button sidebar-utility-button--settings ${nav === 'settings' ? 'active' : ''}`}
@@ -315,28 +314,11 @@ export function SidebarRail({
           onClick={() => dismissMobileNav?.()}
         >
           <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
-          {!collapsed && <span>Settings</span>}
         </Link>
-        <button
-          ref={moreButton}
-          type="button"
-          className={`sidebar-utility-button sidebar-utility-button--more${hiddenRows.some((row) => row.active) ? ' has-active' : ''}`}
-          aria-label="More"
-          title="More"
-          aria-haspopup="menu"
-          aria-expanded={popup !== null}
-          onClick={() => {
-            if (popup) { closePopup(); return; }
-            // The utility bar sits at the bottom of the rail, so the menu opens upward.
-            const rect = moreButton.current!.getBoundingClientRect();
-            setPopup({ kind: 'more', x: rect.left, y: rect.top - 4, placement: 'above' });
-          }}
-        >
-          <Ellipsis size={18} aria-hidden="true" />
-        </button>
+        <NewWindowButton projectId={newWindowProjectId} />
         <button
           type="button"
-          className="sidebar-utility-button"
+          className="sidebar-utility-button sidebar-utility-button--report-bug"
           aria-label="Report a bug"
           title="Report a bug"
           onClick={() => openBugReport()}
@@ -371,6 +353,23 @@ export function SidebarRail({
             </button>
           );
         })}
+        <button
+          ref={moreButton}
+          type="button"
+          className={`sidebar-utility-button sidebar-utility-button--more${hiddenRows.some((row) => row.active) ? ' has-active' : ''}`}
+          aria-label="More"
+          title="More"
+          aria-haspopup="menu"
+          aria-expanded={popup !== null}
+          onClick={() => {
+            if (popup) { closePopup(); return; }
+            // The utility bar sits at the bottom of the rail, so the menu opens upward.
+            const rect = moreButton.current!.getBoundingClientRect();
+            setPopup({ kind: 'more', x: rect.left, y: rect.top - 4, placement: 'above' });
+          }}
+        >
+          <Ellipsis size={18} aria-hidden="true" />
+        </button>
       </div>
       {!dismissMobileNav && !rail && <SidebarResizer />}
     </aside>

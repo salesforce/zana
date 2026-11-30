@@ -83,7 +83,7 @@ describe('sidebar visibility and customization', () => {
     expect(disconnect).toHaveBeenCalled();
   });
 
-  it('places More beside Settings and opens its menu upward from the utility bar', () => {
+  it('places More last and opens its menu upward from the utility bar', () => {
     vi.stubGlobal('innerHeight', 600);
     vi.stubGlobal('innerWidth', 800);
     const getRect = HTMLElement.prototype.getBoundingClientRect;
@@ -98,8 +98,7 @@ describe('sidebar visibility and customization', () => {
       items={items.map((item) => item.id === 'feed' ? { ...item, active: true } as SidebarRailItem : item)} /></MemoryRouter>);
     const button = screen.getByRole('button', { name: 'More', exact: true });
     const bar = screen.getByLabelText('Sidebar utilities');
-    expect(bar.contains(button)).toBe(true);
-    expect(screen.getByRole('link', { name: 'Settings' }).nextElementSibling).toBe(button);
+    expect(bar.lastElementChild).toBe(button);
     expect(button.classList.contains('has-active')).toBe(true);
     expect(button.getAttribute('aria-expanded')).toBe('false');
     more();
