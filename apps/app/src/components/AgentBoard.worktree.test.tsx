@@ -132,10 +132,31 @@ describe('AgentBoard retained worktree context actions', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('keeps the run menu open for interaction and closes it from the trigger or outside', () => {
+    const { trigger } = finishedRun(vi.fn());
+    fireEvent.click(trigger);
+    const inspect = screen.getByRole('button', { name: 'Inspect details' });
+    fireEvent.keyDown(inspect, { key: 'Tab' });
+    fireEvent.mouseDown(inspect);
+    fireEvent.mouseDown(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(trigger);
+    fireEvent.blur(screen.getByRole('button', { name: 'Inspect details' }), { relatedTarget: document.body });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(trigger);
+    fireEvent.mouseDown(document.body);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('preserves right-click access and keeps a failed close available for retry', async () => {
     const dismiss = vi.fn()
       .mockRejectedValueOnce(new Error('IPC unavailable'))
       .mockResolvedValueOnce({ ok: false, code: 'NOT_ALLOWED' })
+      .mockRejectedValueOnce('Connection interrupted')
       .mockResolvedValueOnce({ ok: true, value: { dismissedSessionIds: [] } });
     const { onDismissExecution } = finishedRun(dismiss);
     fireEvent.contextMenu(screen.getByText('Ship it').closest('button')!);
@@ -143,11 +164,15 @@ describe('AgentBoard retained worktree context actions', () => {
     const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close run and agents' });
     fireEvent.click(close);
     expect(screen.getByRole('button', { name: 'Closing…' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('IPC unavailable'));
     expect(onDismissExecution).not.toHaveBeenCalled();
     fireEvent.click(close);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('NOT_ALLOWED'));
     expect(onDismissExecution).not.toHaveBeenCalled();
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Connection interrupted'));
     fireEvent.click(close);
     await waitFor(() => expect(onDismissExecution).toHaveBeenCalledWith('exec-1'));
     expect(screen.queryByRole('dialog')).toBeNull();
