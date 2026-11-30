@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutionBoardProjection } from '@zana-ai/zcc-domain/product';
@@ -10,7 +10,7 @@ vi.mock('../lib/product-client.js', () => ({ product: { terminals: {}, threads: 
 vi.mock('../lib/gitInfo.js', () => ({ useSessionGit: () => null }));
 
 import { AgentBoardLanes, formatDuration } from './AgentBoard.js';
-import { useUi } from '../store.js';
+import { useData, useUi } from '../store.js';
 
 const worktreeAction = vi.fn();
 
@@ -86,15 +86,71 @@ describe('AgentBoard retained worktree context actions', () => {
     await waitFor(() => expect(pushToast).toHaveBeenCalledWith('Squad worktree action failed: STALE', 'error'));
   });
 
-  it('shows Dismiss for a finished run whose host is synthesized from the terminal execution', async () => {
-    const dismiss = vi.fn().mockResolvedValue({ ok: true, value: { dismissedSessionIds: [] } });
+  it('keeps the destructive close action off the menu for an active run', () => {
+    openMenu();
+    expect(screen.getByRole('button', { name: 'Stop Squad run' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Close run and agents…' })).toBeNull();
+  });
+
+  function finishedRun(dismiss: ReturnType<typeof vi.fn>) {
     (window as unknown as { cc: unknown }).cc = { executionBoard: { worktreeAction, dismiss } };
-    const finished = { ...execution, state: 'COMPLETED', retainedWorktree: undefined } as unknown as ExecutionBoardProjection;
-    render(<MemoryRouter><AgentBoardLanes cards={[]} executions={[finished]} onInspect={vi.fn()} onDismissExecution={vi.fn()} /></MemoryRouter>);
+    const finished = { ...execution, state: 'COMPLETED' as const, retainedWorktree: undefined };
+    const onDismissExecution = vi.fn();
+    render(<MemoryRouter><AgentBoardLanes cards={[]} executions={[finished]} onInspect={vi.fn()} onDismissExecution={onDismissExecution} /></MemoryRouter>);
+    return { onDismissExecution, trigger: screen.getByRole('button', { name: 'Run actions for Ship it' }) };
+  }
+
+  it('offers a keyboard-accessible run menu and closes the agents only after confirmation', async () => {
+    const dismiss = vi.fn().mockResolvedValue({ ok: true, value: { dismissedSessionIds: ['worker-1'] } });
+    const dismissTerminals = vi.spyOn(useData.getState(), 'dismissTerminals').mockImplementation(() => undefined);
+    const { onDismissExecution, trigger } = finishedRun(dismiss);
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Inspect details' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(screen.queryByRole('button', { name: 'Leave worktree' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close run and agents…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Close run and agents?' });
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(document.activeElement).toBe(cancel);
+    expect(dialog.textContent).toContain('removes the run from Agents and Squads');
+    fireEvent.click(cancel);
+    expect(document.activeElement).toBe(trigger);
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(onDismissExecution).not.toHaveBeenCalled();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Close run and agents…' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close run and agents' }));
+    await waitFor(() => expect(onDismissExecution).toHaveBeenCalledWith('exec-1'));
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith('p', 'exec-1');
+    expect(dismissTerminals).toHaveBeenCalledWith(['worker-1']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('preserves right-click access and keeps a failed close available for retry', async () => {
+    const dismiss = vi.fn()
+      .mockRejectedValueOnce(new Error('IPC unavailable'))
+      .mockResolvedValueOnce({ ok: false, code: 'NOT_ALLOWED' })
+      .mockResolvedValueOnce({ ok: true, value: { dismissedSessionIds: [] } });
+    const { onDismissExecution } = finishedRun(dismiss);
     fireEvent.contextMenu(screen.getByText('Ship it').closest('button')!);
-    expect(screen.queryByText('Leave worktree')).toBeNull();
-    fireEvent.click(screen.getByText('Dismiss'));
-    await waitFor(() => expect(dismiss).toHaveBeenCalledWith('p', 'exec-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close run and agents…' }));
+    const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close run and agents' });
+    fireEvent.click(close);
+    expect(screen.getByRole('button', { name: 'Closing…' }).hasAttribute('disabled')).toBe(true);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('IPC unavailable'));
+    expect(onDismissExecution).not.toHaveBeenCalled();
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('NOT_ALLOWED'));
+    expect(onDismissExecution).not.toHaveBeenCalled();
+    fireEvent.click(close);
+    await waitFor(() => expect(onDismissExecution).toHaveBeenCalledWith('exec-1'));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 

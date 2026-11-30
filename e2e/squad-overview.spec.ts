@@ -57,7 +57,7 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
       prompt: 'E2E start Job Team for Squad overview',
       orchestratorExtra: { name: 'Atlas Coordinator' },
       workerExtra: { name: 'Atlas Researcher' },
-      teamExtra: { name: 'Atlas Research' }
+      teamExtra: { name: 'Atlas Research', retainOrchestrator: true }
     });
     const dialog = page.getByRole('dialog', { name: /E2E start Job Team/ });
     if (await dialog.isVisible()) await dialog.getByRole('button', { name: 'Close', exact: true }).click();
@@ -69,8 +69,11 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await createSolo(page, second.value.id, 'Review announcement template');
 
     await page.getByTestId('nav-agents').click();
-    await page.getByRole('button', { name: 'Squads view' }).click();
+    const squadsView = page.getByRole('button', { name: 'Squads view', exact: true });
+    await expect(squadsView).toHaveText('Squads');
+    await squadsView.click();
     const squads = page.getByRole('region', { name: 'Squads', exact: true });
+    await expect(squads.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-pressed', 'true');
     const project = squads.getByRole('combobox', { name: 'Project', exact: true });
     await project.selectOption(projectId);
     const attention = squads.getByRole('button', { name: /Needs you Which label/ });
@@ -221,33 +224,56 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await expect(squads.getByRole('button', { name: '1 Completed', exact: true })).toBeVisible({ timeout: 20_000 });
     await click(page, squads.getByRole('button', { name: '1 Completed', exact: true }));
     await expect(runCard.getByText('Completed', { exact: true })).toBeVisible();
-    await caption('Completed keeps finished runs easy to find, even after the workers exit.', 3500);
-    const dismiss = runCard.getByRole('button', { name: `Dismiss ${runTitle}`, exact: true });
-    await click(page, dismiss);
-    const undo = squads.getByRole('button', { name: 'Undo', exact: true });
-    await expect(undo).toBeFocused();
-    await expect(runCard).toBeHidden();
-    await expect(squads.getByRole('button', { name: '0 Completed', exact: true })).toBeVisible();
-    await caption('Dismiss hides the finished run and updates the count. The execution record stays available.', 3500);
-    await click(page, undo);
-    await expect(runCard).toBeVisible();
-    await expect(undo).toBeHidden();
-    await expect(squads.getByRole('button', { name: '1 Completed', exact: true })).toBeFocused();
-    await caption('Undo restores the run to Completed immediately.', 3500);
-    await click(page, dismiss);
-    await project.selectOption(second.value.id);
-    await project.selectOption(projectId);
-    await expect(runCard).toBeHidden();
-    await expect(release.getByRole('button', { name: /Needs you Which heading/ })).toBeVisible();
-    await expect.poll(() => page.evaluate(async ({ projectId, runTitle }) => {
+    const completedRun = await page.evaluate(async ({ projectId, runTitle }) => {
       const { executions } = await window.cc.executionBoard.listProject(projectId);
-      return executions.find((run) => run.jobTitle === runTitle)?.state;
-    }, { projectId, runTitle })).toBe('COMPLETED');
-    await click(page, squads.getByText('Dismissed runs (1)', { exact: true }));
-    await caption('Dismissal is remembered for this project. You can restore the run from Dismissed runs later.');
-    await click(page, squads.getByRole('button', { name: `Restore ${runTitle}`, exact: true }));
-    await expect(runCard).toBeVisible();
-    await caption('The restored run is back in Overview.', 2500);
+      return executions.find((run) => run.jobTitle === runTitle);
+    }, { projectId, runTitle });
+    expect(completedRun?.state).toBe('COMPLETED');
+    const coordinatorId = completedRun?.orchestratorSessionId;
+    expect(coordinatorId).toBeTruthy();
+    const coordinatorIsLive = () => page.evaluate(async ({ projectId, coordinatorId }) => (
+      (await window.cc.terminals.list(projectId)).some((session) => session.id === coordinatorId && session.status !== 'exited')
+    ), { projectId, coordinatorId });
+    await expect.poll(coordinatorIsLive).toBe(true);
+    const closeRun = runCard.getByRole('button', { name: `Close run and agents for ${runTitle}`, exact: true });
+    await caption('The finished run is still available, along with its retained orchestrator.');
+    if (!recording) await page.screenshot({ path: testInfo.outputPath('squad-completed-run.png') });
+    await click(page, squads.getByRole('button', { name: 'Map', exact: true }));
+    const runPicker = map.getByRole('combobox', { name: 'Run', exact: true });
+    const mapOption = runPicker.getByRole('option', { name: new RegExp(runTitle) });
+    await runPicker.selectOption(await mapOption.getAttribute('value') ?? '');
+    await expect(map.getByRole('button', { name: `Close run and agents for ${runTitle}`, exact: true })).toBeVisible();
+    if (!recording) await page.screenshot({ path: testInfo.outputPath('squad-map-close-run.png') });
+    await caption('Map offers the same close action for the selected finished run.', 3400);
+    await click(page, squads.getByRole('button', { name: 'Overview', exact: true }));
+    await click(page, closeRun);
+    const confirm = page.getByRole('dialog', { name: 'Close run and agents?', exact: true });
+    const cancel = confirm.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(cancel).toBeFocused();
+    await expect(confirm).toContainText('removes the run from Agents and Squads');
+    if (!recording) await page.screenshot({ path: testInfo.outputPath('squad-close-run.png') });
+    await caption('Close run and agents is available directly in Squads. Cancel keeps the run and its agent sessions.');
+    await click(page, cancel);
+    await expect(closeRun).toBeFocused();
+    await expect.poll(coordinatorIsLive).toBe(true);
+
+    const boardView = page.getByRole('button', { name: 'Board view', exact: true });
+    const runActions = page.getByRole('button', { name: `Run actions for ${runTitle}`, exact: true });
+    await click(page, boardView);
+    await click(page, runActions);
+    await expect(page.getByRole('button', { name: 'Close run and agents…', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await click(page, squadsView);
+    await click(page, closeRun);
+    await click(page, confirm.getByRole('button', { name: 'Close run and agents', exact: true }));
+    await expect(confirm).toBeHidden({ timeout: 20_000 });
+    await expect(runCard).toBeHidden();
+    await expect.poll(coordinatorIsLive).toBe(false);
+    await expect(release).toBeVisible();
+    await caption('The run and its retained orchestrator are closed from Squads. The other run remains available.');
+    await click(page, boardView);
+    await expect(runActions).toBeHidden();
+    await caption('Kanban now shows the same run state.', 2800);
     await demo?.finish();
     if (demo) await demo.flash();
   } catch (error) {

@@ -50,6 +50,9 @@ it('offers Canvas without inheriting desktop Flow and preserves each screen choi
   const next = render(<AgentViewToggle />);
   layout.compact = false;
   next.rerender(<AgentViewToggle />);
+  const squads = screen.getByRole('button', { name: 'Squads view' });
+  expect(squads.textContent).toBe('Squads');
+  expect(squads.querySelector('svg')?.classList.contains('lucide-users')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'List view' }));
   expect(useUi.getState().agentsBoardView).toBe('list');
   layout.compact = true;

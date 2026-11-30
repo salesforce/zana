@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { hasDesktopBridge } from '@/lib/app-surface';
 import { ArrowRight, ChevronRight, GitPullRequest, Hash, LayoutList, Search, Workflow } from 'lucide-react';
@@ -33,7 +33,7 @@ import {
   nodeActivity, runStates, sliceSquadGraph, squadMemberStatus, squadQuestion, squadRunStatus, squadStatusCounts,
   squadStatuses, type SquadStatusFilter
 } from './squadFlowPresentation';
-import { readDismissedSquadRuns, saveSquadRunDismissal, subscribeToSquadRunDismissals } from './squadRunDismissals';
+import { CloseSquadRunDialog } from '@/components/CloseSquadRunDialog';
 
 export { nodeActivity, STREAMING_FRESH_MS } from './squadFlowPresentation';
 
@@ -650,9 +650,10 @@ interface SquadFlowViewProps {
   /** Scope to one project. The global board offers a project picker. */
   projectId?: string;
   onInspectExecution?: (projectId: string, executionId: string) => void;
+  onDismissExecution?: (executionId: string) => void;
 }
 
-export function SquadFlowView({ projectId, onInspectExecution }: SquadFlowViewProps = {}) {
+export function SquadFlowView({ projectId, onInspectExecution, onDismissExecution }: SquadFlowViewProps = {}) {
   const compact = useCompactLayout();
   const navigate = useNavigate();
   const terminals = useData((s) => s.terminals);
@@ -668,6 +669,7 @@ export function SquadFlowView({ projectId, onInspectExecution }: SquadFlowViewPr
   const includeScheduled = useData((s) => s.includeScheduledAgentsInAgentView);
   const flowAllOrganization = useData((s) => s.flowAllOrganization);
   const [executions, setExecutions] = useState<ExecutionBoardProjection[]>([]);
+  const executionRevision = useRef(0);
   const [view, setView] = useState<'overview' | 'map'>('overview');
 
   const threadParticipantsByProject = useMemo(
@@ -679,6 +681,7 @@ export function SquadFlowView({ projectId, onInspectExecution }: SquadFlowViewPr
     let cancelled = false;
     if (!hasDesktopBridge()) return;
     const refresh = () => {
+      const revision = executionRevision.current;
       const targets = projectId ? [projectId] : projects.map((project) => project.id);
       // allSettled: one project's rejection must not blank out every other
       // project's fresh data for this tick, nor its own previously-fetched
@@ -687,7 +690,7 @@ export function SquadFlowView({ projectId, onInspectExecution }: SquadFlowViewPr
       // project last had in state.
       void Promise.allSettled(targets.map((id) => window.cc.executionBoard.listProject(id))).then(
         (results) => {
-          if (cancelled) return;
+          if (cancelled || revision !== executionRevision.current) return;
           setExecutions((prev) =>
             results.flatMap((result, i) => {
               const pid = targets[i];
@@ -821,13 +824,17 @@ export function SquadFlowView({ projectId, onInspectExecution }: SquadFlowViewPr
       compact={compact}
       view={view}
       setView={setView}
-      projectId={selected}
       projectName={selectedProject?.name}
       projectPicker={projectId ? undefined : { selected, projects, onSelect: setSelectedId }}
       mergedGraph={mergedGraph}
       runs={runs}
       splitMap={flowAllOrganization === 'team-runs'}
       onInspectExecution={selected && onInspectExecution ? (executionId) => onInspectExecution(selected, executionId) : undefined}
+      onDismissExecution={(executionId) => {
+        executionRevision.current++;
+        setExecutions((current) => current.filter((execution) => execution.executionId !== executionId));
+        onDismissExecution?.(executionId);
+      }}
       onOpenMember={(node) => {
         if (!selected) return;
         if (node.inspectionTarget.type === 'thread') inspectThread(node.inspectionTarget.id, selected, navigate);
@@ -850,7 +857,6 @@ interface SquadSurfaceProps {
   compact: boolean;
   view: 'overview' | 'map';
   setView: (view: 'overview' | 'map') => void;
-  projectId?: string;
   projectName?: string;
   projectPicker?: {
     selected?: string;
@@ -861,31 +867,24 @@ interface SquadSurfaceProps {
   runs: SquadRun[];
   splitMap: boolean;
   onInspectExecution?: (executionId: string) => void;
+  onDismissExecution: (executionId: string) => void;
   onOpenMember: (node: SquadFlowNode) => void;
 }
 
-function SquadSurface({ compact, view, setView, projectId, projectName, projectPicker, mergedGraph, runs, splitMap, onInspectExecution, onOpenMember }: SquadSurfaceProps) {
+function SquadSurface({ compact, view, setView, projectName, projectPicker, mergedGraph, runs, splitMap, onInspectExecution, onDismissExecution, onOpenMember }: SquadSurfaceProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<SquadStatusFilter>('all');
   const [selectedRun, setSelectedRun] = useState(ALL_SQUADS);
   const [selectedMember, setSelectedMember] = useState<string>();
-  const [dismissedRuns, setDismissedRuns] = useState(() => readDismissedSquadRuns(projectId));
-  const [lastDismissed, setLastDismissed] = useState<{ executionId: string; title: string }>();
+  const [runToClose, setRunToClose] = useState<{ execution: ExecutionBoardProjection; trigger: HTMLButtonElement }>();
   const trigger = useRef<HTMLButtonElement>(null);
-  const undoButton = useRef<HTMLButtonElement>(null);
   const activeFilter = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  useEffect(() => subscribeToSquadRunDismissals(() => setDismissedRuns(readDismissedSquadRuns(projectId))), [projectId]);
-  useLayoutEffect(() => {
-    if (lastDismissed) undoButton.current?.focus();
-  }, [lastDismissed]);
   const now = mergedGraph?.builtAt ?? Date.now();
   const query = search.trim().toLowerCase();
   const memberQuery = matchesSquadSearch(query, projectName) ? '' : query;
   const mapOnly = view === 'map';
-  const isDismissed = ({ execution }: SquadRun) => execution && isClosedSquadRun(execution) && dismissedRuns.has(execution.executionId);
-  const hiddenRuns = runs.filter(isDismissed);
-  const matchingRuns = runs.filter((run) => !isDismissed(run)).flatMap((run) => {
+  const matchingRuns = runs.flatMap((run) => {
     const question = squadQuestion(run.execution);
     const state = run.execution?.state;
     const runMatches = matchesSquadSearch(memberQuery, run.title, run.teamName, question, run.execution?.executionId, state && runStates[state]);
@@ -913,27 +912,12 @@ function SquadSurface({ compact, view, setView, projectId, projectName, projectP
   }
 
   const clearMember = () => setSelectedMember(undefined);
-  const updateDismissal = (executionId: string, dismissed: boolean) => {
-    if (!projectId) return;
-    saveSquadRunDismissal(projectId, executionId, dismissed);
-    setDismissedRuns((current) => {
-      const next = new Set(current);
-      if (dismissed) next.add(executionId);
-      else next.delete(executionId);
-      return next;
-    });
-  };
-  const dismissRun = (run: SquadRun) => {
-    if (!run.execution || !isClosedSquadRun(run.execution)) return;
-    updateDismissal(run.execution.executionId, true);
-    setLastDismissed({ executionId: run.execution.executionId, title: run.title });
-    clearMember();
-  };
-  const restoreRun = (executionId: string) => {
-    updateDismissal(executionId, false);
-    setLastDismissed((current) => current?.executionId === executionId ? undefined : current);
-    (activeFilter.current ?? searchInput.current)?.focus();
-  };
+  const closeRunButton = (execution?: ExecutionBoardProjection) => execution && isClosedSquadRun(execution) && (
+    <button type="button" className="btn ghost" aria-label={`Close run and agents for ${execution.jobTitle}`}
+      onClick={(event) => setRunToClose({ execution, trigger: event.currentTarget })}>
+      Close run and agents…
+    </button>
+  );
   const closeMember = () => {
     clearMember();
     trigger.current?.focus();
@@ -1009,12 +993,6 @@ function SquadSurface({ compact, view, setView, projectId, projectName, projectP
           )}
         </div>
       )}
-      {lastDismissed && (
-        <div className="squad-surface squad-dismissal">
-          <span role="status">{lastDismissed.title} dismissed</span>
-          <button type="button" className="btn" ref={undoButton} onClick={() => restoreRun(lastDismissed.executionId)}>Undo</button>
-        </div>
-      )}
       <div className={detail ? 'squad-content squad-content--inspecting' : 'squad-content'}>
         <div className="squad-content-main">
           {mapOnly && visibleRuns.map((run) => questionButton(run, true))}
@@ -1041,9 +1019,7 @@ function SquadSurface({ compact, view, setView, projectId, projectName, projectP
                             Details <ChevronRight size={14} aria-hidden="true" />
                           </button>
                         )}
-                        {projectId && isClosedSquadRun(run.execution) && (
-                          <button className="btn" type="button" aria-label={`Dismiss ${run.title}`} title="Dismiss from Squads on this device" onClick={() => dismissRun(run)}>Dismiss</button>
-                        )}
+                        {closeRunButton(run.execution)}
                       </div>
                     )}
                   </div>
@@ -1055,7 +1031,8 @@ function SquadSurface({ compact, view, setView, projectId, projectName, projectP
           )}
           {mapOnly && hasMatches && (
             <SquadMap compact={compact} graphs={mapGraphs} runs={mapRuns} selectedRun={chosenRun?.id ?? ALL_SQUADS}
-              onSelect={setSelectedRun} onInspectExecution={onInspectExecution} />
+              onSelect={setSelectedRun} onInspectExecution={onInspectExecution}
+              runActions={closeRunButton((chosenRun ?? (mapRuns.length === 1 ? mapRuns[0] : undefined))?.execution)} />
           )}
           {!hasMatches && (
             <div className="squad-surface squad-empty" role="status">
@@ -1065,35 +1042,38 @@ function SquadSurface({ compact, view, setView, projectId, projectName, projectP
               {hasContent && <button type="button" className="btn" onClick={() => { setSearch(''); changeFilter('all'); }}>Clear filters</button>}
             </div>
           )}
-          {!mapOnly && hiddenRuns.length > 0 && (
-            <details className="squad-surface squad-dismissed-runs">
-              <summary>Dismissed runs ({hiddenRuns.length})</summary>
-              <ul>
-                {hiddenRuns.map((run) => (
-                  <li key={run.id} className="squad-dismissal">
-                    <span>{run.title} <small>· {shortRunId(run.execution!.executionId)}</small></span>
-                    <button type="button" className="btn" aria-label={`Restore ${run.title}`} onClick={() => restoreRun(run.execution!.executionId)}>Restore</button>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
         </div>
         {detail && (
           <SquadMemberDetails node={detail} now={now} onClose={closeMember} onOpen={onOpenMember} onInspectExecution={onInspectExecution} />
         )}
       </div>
+      {runToClose && (
+        <CloseSquadRunDialog
+          execution={runToClose.execution}
+          onCancel={() => {
+            runToClose.trigger.focus({ preventScroll: true });
+            setRunToClose(undefined);
+          }}
+          onClosed={() => {
+            onDismissExecution(runToClose.execution.executionId);
+            setRunToClose(undefined);
+            clearMember();
+            (activeFilter.current ?? searchInput.current)?.focus({ preventScroll: true });
+          }}
+        />
+      )}
     </section>
   );
 }
 
-function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecution }: {
+function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecution, runActions }: {
   compact: boolean;
   graphs: FlowGraph[];
   runs: SquadRun[];
   selectedRun: string;
   onSelect: (id: string) => void;
   onInspectExecution?: (executionId: string) => void;
+  runActions?: ReactNode;
 }) {
   const { isPanning, canvasPanProps } = useCanvasPan();
   if (!graphs.length) return <p className="squad-surface squad-empty">No Squad members to map in this selection.</p>;
@@ -1110,12 +1090,15 @@ function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecu
           {!edges.length && <span>No handoffs in this selection yet</span>}
           {compact && <span>Swipe to explore</span>}
         </div>
-        {runs.length > 1 && <label className="squad-select">Run
-          <select value={selectedRun} onChange={(event) => onSelect(event.target.value)}>
-            <option value={ALL_SQUADS}>All Squad runs</option>
-            {runs.map((run) => <option key={run.id} value={run.id}>{run.title}{run.execution ? ` · ${shortRunId(run.execution.executionId)}` : ''}</option>)}
-          </select>
-        </label>}
+        <div className="squad-run-actions">
+          {runs.length > 1 && <label className="squad-select">Run
+            <select value={selectedRun} onChange={(event) => onSelect(event.target.value)}>
+              <option value={ALL_SQUADS}>All Squad runs</option>
+              {runs.map((run) => <option key={run.id} value={run.id}>{run.title}{run.execution ? ` · ${shortRunId(run.execution.executionId)}` : ''}</option>)}
+            </select>
+          </label>}
+          {runActions}
+        </div>
       </div>
       {stacked ? (
         <div

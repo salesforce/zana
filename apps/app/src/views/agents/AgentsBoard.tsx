@@ -144,6 +144,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   // scoped to one project (with `before`-paginated Load more); in global scope
   // they're the flattened union across every project.
   const [executions, setExecutions] = useState<ExecutionBoardProjection[]>([]);
+  const executionRevision = useRef(0);
   const personas = usePersonas((s) => s.personas);
   const [hasMoreExecutions, setHasMoreExecutions] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -179,15 +180,23 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     return () => window.removeEventListener('zana:open-squad-details', onOpenExecution);
   }, [openExecution]);
 
+  const handleRunClosed = (executionId: string) => {
+    executionRevision.current++;
+    setExecutions((current) => current.filter((execution) => execution.executionId !== executionId));
+    setSelectedExecution((current) => (current?.executionId === executionId ? null : current));
+  };
+
   const loadMoreExecutions = async () => {
     // Can be invoked while the board is in GLOBAL scope (no scoped project) —
     // pagination is project-scoped only, so no-op rather than risk a crash on
     // a non-null assertion against an absent project.
     if (!scopedProject || loadingMore || !hasMoreExecutions || executions.length === 0) return;
     setLoadingMore(true);
+    const revision = executionRevision.current;
     try {
       const oldest = executions[executions.length - 1].createdAt;
       const next = await window.cc.executionBoard.listProject(scopedProject.id, oldest);
+      if (revision !== executionRevision.current) return;
       setExecutions((prev) => {
         const existing = new Set(prev.map((e) => e.executionId));
         const added = next.executions.filter((e) => !existing.has(e.executionId));
@@ -212,17 +221,18 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     const refresh = async () => {
       if (inFlight) return;
       inFlight = true;
+      const revision = executionRevision.current;
       try {
         if (scopedProject) {
           const next = await window.cc.executionBoard.listProject(scopedProject.id);
-          if (cancelled) return;
+          if (cancelled || revision !== executionRevision.current) return;
           setExecutions((prev) => mergeExecutionsPage(prev, next.executions));
           setHasMoreExecutions(next.hasMore);
         } else {
           const lists = await Promise.all(
             projects.map((project) => window.cc.executionBoard.listProject(project.id))
           );
-          if (!cancelled) setExecutions(lists.flatMap((list) => list.executions));
+          if (!cancelled && revision === executionRevision.current) setExecutions(lists.flatMap((list) => list.executions));
         }
       } catch (error) {
         console.error('[AgentsBoard] executionBoard.listProject refresh failed', error);
@@ -511,6 +521,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
         <SquadFlowView
           projectId={scopedProject?.id}
           onInspectExecution={openExecution}
+          onDismissExecution={handleRunClosed}
         />
       ) : boardView === 'list' ? (
         <AgentMonitor
@@ -563,10 +574,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
           executions={executions}
           hasMoreExecutions={hasMoreExecutions}
           onLoadMoreExecutions={loadMoreExecutions}
-          onDismissExecution={(executionId) => {
-            setExecutions((current) => current.filter((execution) => execution.executionId !== executionId));
-            setSelectedExecution((current) => (current?.executionId === executionId ? null : current));
-          }}
+          onDismissExecution={handleRunClosed}
           onCloseLaneAgents={(cards) => {
             setCloseIdleForce(true);
             setCloseIdleTarget(cards);

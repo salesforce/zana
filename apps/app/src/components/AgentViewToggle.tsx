@@ -3,7 +3,7 @@ import { listAgentsBoardThreadToggles, listAgentsViews, subscribePluginSlots } f
 import { useAgentsBoardThreadToggles } from '../plugins/agents-board-thread-toggles.js';
 import { agentsViewKey, resolveAgentsView } from '../plugins/agents-view-model.js';
 import { resolveIcon } from '../lib/resolveIcon.js';
-import { Calendar, LayoutGrid, List, Workflow } from 'lucide-react';
+import { Calendar, LayoutGrid, List, Users } from 'lucide-react';
 import { useData, useUi, useRunningSchedulerCount } from '../store.js';
 import type { AgentsBoardView } from '../store.js';
 import { useCompactLayout } from '../hooks/useCompactLayout.js';
@@ -14,7 +14,7 @@ import { useCompactLayout } from '../hooks/useCompactLayout.js';
 const OPTIONS: Array<{ view: AgentsBoardView; icon: typeof LayoutGrid; label: string }> = [
   { view: 'board', icon: LayoutGrid, label: 'Board' },
   { view: 'list', icon: List, label: 'List' },
-  { view: 'flow', icon: Workflow, label: 'Squads' }
+  { view: 'flow', icon: Users, label: 'Squads' }
 ];
 
 /** Squads is opt-in on phones; switching mobile views leaves desktop alone. */
@@ -44,14 +44,14 @@ export function AgentViewToggle() {
         <button
           key={v}
           type="button"
-          className={`agents-view-toggle-btn ${view === v ? 'active' : ''}`}
+          className={`agents-view-toggle-btn ${view === v ? 'active' : ''}${v === 'flow' ? ' agents-view-toggle-squads' : ''}`}
           onClick={() => setView(v)}
           aria-pressed={view === v}
           title={`${label} view`}
           aria-label={`${label} view`}
         >
           <Icon size={14} />
-          {compact && <span className="agents-view-toggle-label">{label}</span>}
+          {(compact || v === 'flow') && <span className="agents-view-toggle-label">{label}</span>}
         </button>
       ))}
     </div>

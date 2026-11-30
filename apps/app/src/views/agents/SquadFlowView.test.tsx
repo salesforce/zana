@@ -14,7 +14,8 @@ const stores = vi.hoisted(() => ({
     terminals: {} as Record<string, unknown[]>,
     projects: [] as Array<{ id: string; name: string; color?: string }>,
     includeScheduledAgentsInAgentView: true,
-    flowAllOrganization: 'merged'
+    flowAllOrganization: 'merged',
+    dismissTerminals: vi.fn()
   },
   mesh: { agents: [] as unknown[], messages: [] as unknown[] },
   status: { byId: {} as Record<string, string>, since: {} as Record<string, number> },
@@ -23,7 +24,9 @@ const stores = vi.hoisted(() => ({
   threads: [] as unknown[]
 }));
 vi.mock('@/store', () => ({
-  useData: (selector: (state: typeof stores.data) => unknown) => selector(stores.data),
+  useData: Object.assign((selector: (state: typeof stores.data) => unknown) => selector(stores.data), {
+    getState: () => stores.data
+  }),
   useAgentMesh: (selector: (state: typeof stores.mesh) => unknown) => selector(stores.mesh),
   useAgentStatus: (selector: (state: typeof stores.status) => unknown) => selector(stores.status),
   useSubagents: (selector: (state: typeof stores.subagents) => unknown) => selector(stores.subagents),
@@ -46,6 +49,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   stores.data.flowAllOrganization = 'merged';
+  stores.data.dismissTerminals.mockReset();
   mobile.compact = false;
   mobile.inspectAgent.mockClear();
   mobile.inspectThread.mockClear();
@@ -670,8 +674,8 @@ describe('SquadFlowView modern thread integration', () => {
 });
 
 
-function mockRuns(executions: ExecutionBoardProjection[]) {
-  vi.stubGlobal('cc', { executionBoard: { listProject: async (id: string) => ({
+function mockRuns(executions: ExecutionBoardProjection[], dismiss?: ReturnType<typeof vi.fn>) {
+  vi.stubGlobal('cc', { executionBoard: { dismiss, listProject: async (id: string) => ({
     executions: executions.filter((execution) => execution.projectId === id)
   }) } });
 }
@@ -808,40 +812,57 @@ describe('Squads Overview and Map', () => {
     expect(inspect).toHaveBeenLastCalledWith('p1', 'docs');
   });
 
-  it('dismisses a finished run and restores it immediately or after returning to its project', async () => {
-    stores.data.projects = [{ id: 'p1', name: 'Release project' }, { id: 'p2', name: 'Other project' }];
+  it('closes a finished run directly from Overview after confirmation', async () => {
+    stores.data.projects = [{ id: 'p1', name: 'Release project' }];
+    const dismiss = vi.fn().mockResolvedValue({ ok: true, value: { dismissedSessionIds: ['worker'] } });
+    const onDismissExecution = vi.fn();
     mockRuns([
       exampleRun({ executionId: 'finished', jobTitle: 'Publish notes', state: 'COMPLETED' }),
       exampleRun({ executionId: 'active', jobTitle: 'Write draft', state: 'RUNNING' })
-    ]);
-    const { unmount } = render(<SquadFlowView projectId="p1" />);
+    ], dismiss);
+    render(<SquadFlowView projectId="p1" onDismissExecution={onDismissExecution} />);
     const completed = await screen.findByRole('button', { name: '1 Completed' });
-    expect(screen.queryByRole('button', { name: 'Dismiss Write draft' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close run and agents for Write draft' })).toBeNull();
     fireEvent.click(completed);
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Publish notes' }));
+    const close = screen.getByRole('button', { name: 'Close run and agents for Publish notes' });
+    fireEvent.click(close);
+    const cancel = within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(document.activeElement).toBe(close);
+    expect(dismiss).not.toHaveBeenCalled();
+
+    fireEvent.click(close);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close run and agents' }));
+    expect(await screen.findByText('No completed Squad runs')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Publish notes' })).toBeNull();
-    expect(screen.getByText('No completed Squad runs')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '0 Completed' }).getAttribute('aria-pressed')).toBe('true');
-    const undo = screen.getByRole('button', { name: 'Undo' });
-    expect(document.activeElement).toBe(undo);
-    fireEvent.click(undo);
-    expect(screen.getByRole('heading', { name: 'Publish notes' })).toBeTruthy();
     expect(document.activeElement).toBe(completed);
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Publish notes' }));
-    unmount();
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith('p1', 'finished');
+    expect(stores.data.dismissTerminals).toHaveBeenCalledWith(['worker']);
+    expect(onDismissExecution).toHaveBeenCalledExactlyOnceWith('finished');
+  });
 
-    mockRuns([exampleRun({ projectId: 'p2', executionId: 'finished', jobTitle: 'Other notes', state: 'COMPLETED' })]);
-    const otherProject = render(<SquadFlowView projectId="p2" />);
-    expect(await screen.findByRole('heading', { name: 'Other notes' })).toBeTruthy();
-    otherProject.unmount();
-
-    mockRuns([exampleRun({ executionId: 'finished', jobTitle: 'Publish notes', state: 'COMPLETED' })]);
+  it('offers the same close action in Map when a finished run is selected', async () => {
+    stores.data.projects = [{ id: 'p1', name: 'Release project' }];
+    stores.data.terminals = { p1: [
+      squadTerminal('retained', 'Retained coordinator', 'finished', 'orchestrator'),
+      squadTerminal('active', 'Working coordinator', 'draft', 'orchestrator')
+    ] };
+    mockRuns([
+      exampleRun({ executionId: 'finished', jobTitle: 'Publish notes', state: 'COMPLETED' }),
+      exampleRun({ executionId: 'draft', jobTitle: 'Write draft', state: 'RUNNING' })
+    ]);
     render(<SquadFlowView projectId="p1" />);
-    const dismissed = await screen.findByText('Dismissed runs (1)', { selector: 'summary' });
-    expect(screen.queryByRole('heading', { name: 'Publish notes' })).toBeNull();
-    fireEvent.click(dismissed);
-    fireEvent.click(screen.getByRole('button', { name: 'Restore Publish notes' }));
-    expect(screen.getByRole('heading', { name: 'Publish notes' })).toBeTruthy();
+    await screen.findByRole('button', { name: 'Close run and agents for Publish notes' });
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
+    const map = within(screen.getByRole('region', { name: 'Squad map' }));
+    const picker = map.getByRole('combobox', { name: 'Run' });
+    expect(map.queryByRole('button', { name: 'Close run and agents for Publish notes' })).toBeNull();
+    fireEvent.change(picker, { target: { value: 'draft' } });
+    expect(map.queryByRole('button', { name: /Close run and agents for/ })).toBeNull();
+    fireEvent.change(picker, { target: { value: 'finished' } });
+    fireEvent.click(map.getByRole('button', { name: 'Close run and agents for Publish notes' }));
+    expect(screen.getByRole('dialog', { name: 'Close run and agents?' }).textContent).toContain('Publish notes');
   });
 
   it('switches the map between runs and removes edges when filtering away an endpoint', () => {
