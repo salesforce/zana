@@ -134,7 +134,7 @@ export {
   type ApplyConversationThreadLifecycleEventOutcome,
   type ApplyConversationThreadLifecycleEventArgs
 } from './data/conversation-threads.js';
-export { relocateConversationThread } from './data/conversation-threads.js';
+export { getConversationLaunchParent, relocateConversationThread, type ConversationLaunchParent } from './data/conversation-threads.js';
 export {
   appendThreadEvent,
   listThreadEvents,

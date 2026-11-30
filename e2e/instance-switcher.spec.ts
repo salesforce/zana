@@ -3,13 +3,18 @@ import { test, expect, launchApp } from './fixtures/app.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sharedChromePage, sharedInstancePage } from './fixtures/shared-instance.js';
+import { sharedChromePage, sharedInstancePage, visitComputerMenu } from './fixtures/shared-instance.js';
 
 type App = Awaited<ReturnType<typeof launchApp>>;
 // Both documents are driven with real renderer input; the remote page never
 // receives a preload or an action bridge.
 async function chromeText(app: App) {
-  return (await sharedChromePage(app)).locator('body').innerText();
+  // A command can replace the toolbar document twice (loading, then ready).
+  // Sample the current DOM once per poll, including during the handoff.
+  return (await sharedChromePage(app)).evaluate(() => document.body?.innerText ?? '').catch(error => {
+    if (/execution context was destroyed/i.test(String(error))) return '';
+    throw error;
+  });
 }
 async function chromeClick(app: App, label: string) {
   // Main consumes these custom-scheme actions; there is no document navigation to await.
@@ -31,27 +36,31 @@ async function chromeToggle(app: App) {
   }
 }
 async function capture(app: App, file: string) {
-  // BrowserWindow.capturePage captures the primary document. Save the native
-  // toolbar separately as well; it must not be represented as part of that page.
-  await (await sharedChromePage(app)).screenshot({ path: file.replace('.png', '-controls.png') });
-  const image = await app.electron.evaluate(async ({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows().find(row => row.webContents.getURL().startsWith('https://studio-fixture.'))!;
-    return (await win.capturePage()).toPNG().toString('base64');
-  });
-  writeFileSync(file, Buffer.from(image, 'base64'));
+  // Capture both surfaces through Electron's compositor. A CDP screenshot
+  // of a child WebContentsView can stall the next renderer action under Xvfb.
+  const chromeUrl = (await sharedChromePage(app)).url();
+  const captures = await app.electron.evaluate(async ({ BrowserWindow, webContents }, url) => {
+    const chrome = webContents.getAllWebContents().find(contents => contents.getURL() === url);
+    const win = BrowserWindow.getAllWindows().find(row => row.webContents.getURL().startsWith('https://studio-fixture.'));
+    if (!chrome || !win) throw new Error('Shared window and toolbar must both be open');
+    const options = { stayHidden: true, stayAwake: true };
+    const toolbar = await chrome.capturePage(undefined, options);
+    const content = await win.webContents.capturePage(undefined, options);
+    return { toolbar: toolbar.toPNG().toString('base64'), content: content.toPNG().toString('base64') };
+  }, chromeUrl);
+  writeFileSync(file.replace('.png', '-controls.png'), Buffer.from(captures.toolbar, 'base64'));
+  writeFileSync(file, Buffer.from(captures.content, 'base64'));
 }
 
-test('header switching, remote isolation, offline return and Dock return keep local work intact', async ({ home }, testInfo) => {
+test('switching from Settings, offline return and Dock return keep local work intact', async ({ home }, testInfo) => {
   test.setTimeout(180_000);
   const app = await launchApp(home);
   const rows = ['Studio Mac', 'Travel Mac'].map((name, index) => ({ id: randomUUID(), instanceId: randomUUID(), name, browserUrl: `https://${index ? 'travel' : 'studio'}-fixture.zana-ide.com`, live: true }));
   try {
     const original = await app.window.evaluate(() => window.cc.projects.list());
-    const summary = app.window.locator('.titlebar .instance-menu > summary');
-    await expect(summary).toHaveAttribute('aria-label', 'Zana switcher: This computer');
-    await expect(app.window.locator('.sidebar .instance-menu')).toHaveCount(0);
-    const control = await summary.boundingBox(), help = await app.window.getByTestId('titlebar-help-toggle').boundingBox();
-    expect(control!.x + control!.width).toBeLessThanOrEqual(help!.x);
+    await expect(app.window.locator('.titlebar .instance-menu')).toHaveCount(0);
+    const summary = await visitComputerMenu(app.window);
+    await expect(summary).toBeVisible();
     await app.electron.evaluate(({ session }, rows) => {
       const state = { unavailable: false }; (globalThis as any).__switcherFixture = state;
       session.fromPartition('persist:zcc-shared-account').protocol.handle('https', async request => {
@@ -70,7 +79,7 @@ test('header switching, remote isolation, offline return and Dock return keep lo
       });
     }, rows);
     await summary.click();
-    await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('local-header-switcher.png'));
+    await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('settings-computer-menu.png'));
     await app.window.getByRole('button', { name: 'Open another computer…', exact: true }).click();
     await app.window.getByRole('region', { name: 'Zana instances' }).getByRole('listitem').filter({ hasText: 'Studio Mac' }).getByRole('button', { name: 'Open computer' }).click();
     const studio = await sharedInstancePage(app, rows[0]!.browserUrl); await expect(studio.getByRole('heading', { name: 'Studio Mac' })).toBeVisible();
@@ -112,14 +121,15 @@ test('header switching, remote isolation, offline return and Dock return keep lo
   } finally { await app.electron.close(); }
 });
 
-test('Quit Zana in the local header exits the desktop app', async ({ home }) => {
+test('Quit Zana in Remote access settings exits the desktop app', async ({ home }) => {
   test.setTimeout(180_000);
   const app = await launchApp(home);
   try {
     // Keep the existing live-work confirmation: approve its native OS dialog
     // if the activity probe cannot finish while other suites load the machine.
     await app.electron.evaluate(({ dialog }) => { dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox; });
-    await app.window.locator('.titlebar .instance-menu > summary').click();
+    const summary = await visitComputerMenu(app.window);
+    await summary.click();
     const closed = app.electron.waitForEvent('close');
     await app.window.getByRole('button', { name: 'Quit Zana', exact: true }).click();
     await closed;

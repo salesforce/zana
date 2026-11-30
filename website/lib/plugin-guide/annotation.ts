@@ -108,7 +108,7 @@ export interface SurfaceReference {
   onOpen: () => void;
 }
 
-const COPY_TOKEN = /(`[^`]+`)|(\[[^\]]+\]\([a-z0-9_-]+\))|(\{experimental\})/g;
+const COPY_TOKEN = /(`[^`]+`)|(\[[^\]]+\]\([A-Za-z0-9_-]+\))|(\{experimental\})/g;
 
 export function renderSurfaceCopy(
   text: string,
@@ -125,7 +125,7 @@ export function renderSurfaceCopy(
     if (part === '{experimental}') {
       return createElement(Fragment, { key: index }, ' ', createElement(ExperimentalBadge));
     }
-    const reference = /^\[([^\]]+)\]\(([a-z0-9_-]+)\)$/.exec(part);
+    const reference = /^\[([^\]]+)\]\(([A-Za-z0-9_-]+)\)$/.exec(part);
     if (!reference) {
       return createElement(Fragment, { key: index }, part);
     }

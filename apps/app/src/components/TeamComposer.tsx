@@ -29,6 +29,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { posixQuote } from '../lib/quote.js';
 import { attachmentName } from '../lib/attachments.js';
 import { persistComposerImages } from '../lib/prompt-attachments.js';
+import { launchBranchLabel } from '../lib/launch-location-label.js';
 import { ComposerProjectPicker } from './ComposerProjectPicker.js';
 import { composerProjectOptions, preferredComposerProjectId, resolveComposerProjectId, type ComposerProjectSelectionProps } from './composer-project-default.js';
 import { PluginComposerChrome } from '../plugins/PluginComposerChrome.js';
@@ -782,11 +783,11 @@ export function TeamComposer({
               </span>
               <textarea id="team-summary" rows={3} maxLength={SQUAD_SUMMARY_MAX_CHARS} value={summary} placeholder="Add context for this squad" onChange={(event) => setSummary(event.target.value)} />
             </label>
-            <div className="squad-launch-effective" aria-label="Effective launch settings">
+            <div className="squad-launch-effective team-launch-settings-status" aria-label="Effective launch settings">
               <h4>Effective settings</h4>
               {previewLocation && <p>Location: {previewLocation.kind === 'new-worktree'
                 ? `New worktree from ${previewLocation.baseBranch} · Path assigned at launch`
-                : `${launchPreview?.branch ?? 'HEAD'} · ${launchPreview?.path ?? projectPath}`}</p>}
+                : `${launchBranchLabel(launchPreview?.branch)} · ${launchPreview?.path ?? projectPath}`}</p>}
               <div aria-label="Reviewed launch settings">
                 {resolved ? <SquadResolvedLaunchDetails resolved={resolved} projectId={projectId || undefined} />
                   : <p>{launchPreviewError ?? 'Resolving launch location and settings…'}</p>}

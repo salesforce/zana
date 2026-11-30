@@ -18,7 +18,7 @@ export class SharedInstanceChrome {
   private documentUrl = '';
   private pendingConnectionUpdate = false;
   private closed = false;
-  private renderGeneration = 0;
+  private renderQueued = false;
   private rendering = false;
   constructor(private readonly window: BrowserWindow, selected: SharedInstance | undefined, unavailable: boolean, private readonly actions: ChromeActions) {
     this.state = { selected, unavailable, connecting: !unavailable, expanded: false, picking: false, busy: false, needsSignIn: false, instances: [], message: '' };
@@ -88,18 +88,25 @@ export class SharedInstanceChrome {
   private render(): void {
     if (this.closed) return;
     this.layout();
+    // Electron can leave a child view blank if a second data URL interrupts the
+    // pending navigation. Render the latest state as soon as that load settles.
+    if (this.rendering) { this.renderQueued = true; return; }
     this.pendingConnectionUpdate = false;
     this.documentUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(sharedChromeHtml(this.state));
-    const generation = ++this.renderGeneration;
     this.rendering = true;
-    void this.view.webContents.loadURL(this.documentUrl).then(() => {
-      if (this.closed || generation !== this.renderGeneration) return;
+    const settled = (loaded: boolean) => {
       this.rendering = false;
+      if (this.closed) return;
+      if (this.renderQueued) {
+        this.renderQueued = false;
+        this.render();
+        return;
+      }
+      if (!loaded) return;
       if (this.pendingConnectionUpdate) { this.pendingConnectionUpdate = false; this.updateConnectionText(); }
       if (this.state.expanded) this.view.webContents.focus();
-    }).catch(() => {
-      if (generation === this.renderGeneration) this.rendering = false;
-    });
+    };
+    void this.view.webContents.loadURL(this.documentUrl).then(() => settled(true), () => settled(false));
   }
   private async command(value: string): Promise<void> {
     const url = new URL(value);

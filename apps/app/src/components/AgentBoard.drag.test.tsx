@@ -78,6 +78,22 @@ it('shows the owning plugin’s icon on its Kanban card even when another thread
   }
 });
 
+it('places the launch-parent link beside its child card action', () => {
+  setup([
+    threadFleetItem(thread),
+    threadFleetItem({
+      ...thread,
+      id: 'child',
+      title: 'Launch result',
+      launchParent: { id: thread.id, projectId: thread.projectId, title: thread.title }
+    })
+  ]);
+  const link = screen.getByRole('link', { name: 'Parent: Thread probe', exact: true });
+  expect(link.getAttribute('href')).toBe('/threads/thread');
+  expect(link.previousElementSibling).toBe(card('Launch result'));
+  expect(card('Thread probe').parentElement).not.toBe(link.parentElement);
+});
+
 describe('agent board drag/drop', () => {
   it('keeps project groups in project order across closes, status updates, and board remounts', () => {
     useData.setState({ projects: [

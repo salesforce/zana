@@ -1,12 +1,14 @@
-import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
-import { ChevronDown, Pin, Plus } from 'lucide-react';
+import { placePopoverMenu, PopoverPicklist, useExclusivePopover } from '@zana-ai/zcc-ui/popover-picklist';
+import { Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal, Pin, Plus, RefreshCw } from 'lucide-react';
 import { VaultPanel } from './src/vault/VaultPanel.js';
 import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory } from './src/BotMemory.js';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, botMemoryTag, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
+import type { BotActivity, BotActivityRow } from './src/activity.js';
 import type { BotJobView, BotView } from './src/service.js';
+import type { PluginSdkProjectMachine } from '@zana-ai/zcc-plugin-sdk/server';
 
 const CHANNEL = 'bots:changed';
 type BotState = 'new' | 'working' | 'asleep' | 'missing' | 'unknown';
@@ -265,28 +267,169 @@ function useBotList() {
   return { bots, loaded, error, refresh };
 }
 
+const activityCss = `
+.bt-activity-panel .bt-av{flex:none}
+.bt-activity-working{flex:none;margin-top:2px;font-size:11px;line-height:1.4;color:var(--success,var(--text-primary))}
+.bt-activity-message{margin:0;padding:8px;font-size:12px;color:var(--text-muted)}
+`;
+
+const activityStatus: Record<BotActivityRow['state'], string> = {
+  working: 'Working',
+  finished: 'Finished',
+  posted: 'Posted to chat',
+  failed: 'Failed'
+};
+
+export function BotActivityPanel({ projectId, onNavigate, onWorkingCountChange }: PluginActivityPanelProps) {
+  const rpc = useRpc();
+  const navigate = useZccNavigate();
+  const refresh = useRef<() => void>(undefined);
+  const [activity, setActivity] = useState<BotActivity>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    let fetching = false;
+    let queued = false;
+    async function load() {
+      if (fetching) {
+        queued = true;
+        return;
+      }
+      fetching = true;
+      try {
+        const result = await rpc.call('activity', { projectId }) as BotActivity;
+        if (!disposed) {
+          setActivity(result);
+          setFailed(false);
+        }
+      } catch {
+        if (!disposed) setFailed(true);
+      } finally {
+        fetching = false;
+        if (queued && !disposed) {
+          queued = false;
+          void load();
+        }
+      }
+    }
+    refresh.current = () => void load();
+    refresh.current();
+    return () => { disposed = true; refresh.current = undefined; };
+  }, [rpc, projectId]);
+  useRealtime(CHANNEL, () => refresh.current?.());
+
+  const workingCount = failed ? 0 : activity?.workingCount ?? 0;
+  useEffect(() => onWorkingCountChange(workingCount), [workingCount, onWorkingCountChange]);
+
+  const open = (row?: BotActivityRow) => {
+    if (row?.threadId) navigate.toThread(row.threadId);
+    else navigate.toPluginPanel('bots', row ? { subPath: row.bot.id } : undefined);
+    onNavigate();
+  };
+
+  const groups = [
+    { title: 'Working now', rows: activity?.working ?? [] },
+    { title: 'Recent activity', rows: activity?.recent ?? [] }
+  ].filter(group => group.rows.length > 0);
+  return <div className="quick-access-list bt-activity-panel">
+    <style>{activityCss}</style>
+    {failed ? (
+      <p role="status" className="bt-activity-message">Bot activity is unavailable.</p>
+    ) : !activity ? (
+      <p role="status" className="bt-activity-message">Loading bot activity…</p>
+    ) : (
+      <>
+        {groups.length === 0 && (
+          <p className="bt-activity-message">{activity.hasBots ? 'No recent bot activity.' : 'No bots in this scope.'}</p>
+        )}
+        {groups.map(group => (
+          <section className="quick-access-section" key={group.title} aria-label={group.title}>
+            <h3 className="quick-access-section-heading">{group.title}</h3>
+            {group.rows.map(row => (
+              <button type="button" className="quick-access-row" key={row.id} onClick={() => open(row)}>
+                <BotAvatar bot={row.bot} size={22} />
+                <span className="quick-access-row-text">
+                  <span className="quick-access-row-title">{row.state === 'working' ? row.bot.name : row.title}</span>
+                  {row.state === 'working' ? <span className="quick-access-row-preview">{row.title}</span> : (
+                    <span className="quick-access-row-meta">
+                      <span className="quick-access-row-project">{row.bot.name} · {activityStatus[row.state]}</span>
+                      <time dateTime={new Date(row.at).toISOString()} title={new Date(row.at).toLocaleString()}>
+                        {new Date(row.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                      </time>
+                    </span>
+                  )}
+                </span>
+                {row.state === 'working' && <span className="bt-activity-working">Working</span>}
+              </button>
+            ))}
+          </section>
+        ))}
+      </>
+    )}
+    <button type="button" className="quick-access-row" onClick={() => open()}>
+      <span className="quick-access-row-preview">View all bots →</span>
+    </button>
+  </div>;
+}
+
 const BASIC_BOT_LIMIT = 5;
 
 const basicListCss = `
 .bt-basic { margin-bottom: 18px; font-size: 13px; line-height: 1.5; color: var(--text-primary); }
 .bt-basic .bt-list-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: inherit; }
 .bt-basic .bt-list-head button { color: inherit; font-family: inherit; }
+.bt-basic-toggle { display: flex; align-items: center; gap: 5px; padding: 3px 0; border: 0; background: transparent; cursor: pointer; }
+.bt-basic-toggle:disabled { cursor: default; }
+.bt-basic-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .bt-basic-list { display: grid; gap: 2px; }
-.bt-basic-item { position: relative; display: flex; align-items: center; border-radius: 8px; }
-.bt-basic-item:is(:hover, :focus-within) { background: var(--bg-hover); }
-.bt-basic-item:has([aria-current="page"]) { background: var(--bg-elevated); }
-.bt-basic-pin { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 6px;
+.bt-basic-item { display: flex; align-items: center; border-radius: 8px; }
+.bt-basic-item:is(:hover, :has(:focus-visible, [aria-expanded="true"])) { background: var(--sidebar-hover); }
+.bt-basic-item:has([aria-current="page"]) { background: var(--sidebar-active); }
+.bt-basic-row[aria-current="page"] .bt-name { font-weight: 650; }
+.bt-basic-pinned { flex: none; color: var(--text-muted); transform: rotate(35deg); }
+.bt-basic-actions { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 5px;
   padding: 0; margin-right: 4px; background: transparent; border: 0; color: var(--text-muted); cursor: pointer; }
-.bt-basic-pin:hover, .bt-basic-pin:focus-visible { color: var(--text-primary); background: var(--bg-hover); }
-.bt-basic-pin svg { transform: rotate(35deg); }
-.bt-basic-pin[aria-pressed="true"] svg { fill: currentColor; }
+.bt-basic-actions:is(:hover, [aria-expanded="true"]) { color: var(--text-primary); background: var(--sidebar-hover); }
+.bt-basic .bt-basic-actions:focus-visible, .bt-basic .bt-basic-row:focus-visible { outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) {
-  .bt-basic-item:not(:hover):not(:focus-within) .bt-basic-pin[aria-pressed="false"] { position: absolute; right: 0; opacity: 0; }
+  .bt-basic-actions { opacity: 0; pointer-events: none; }
+  .bt-basic-item:is(:hover, :has(:focus-visible)) .bt-basic-actions,
+  .bt-basic-actions[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
 }
+@media (pointer: coarse) { .bt-basic-actions { width: 44px; height: 44px; } }
+.bt-basic .bt-basic-menu { inset: auto; min-width: 0; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; }
+.bt-basic-menu button { border: 0; background: transparent; cursor: pointer; }
+.bt-basic-menu button:disabled { opacity: .5; cursor: default; }
 .bt-basic-more { display: block; padding: 8px 10px 8px 48px; border: 0; background: transparent;
   color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .bt-basic-more:hover, .bt-basic-more:focus-visible { color: var(--text-primary); }
 .bt-basic .bt-basic-row { flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; }
+[data-mobile='false'] .bt-basic { margin-bottom: 5px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+[data-mobile='false'] .bt-basic .bt-list-head { min-height: 24px; padding: 0 6px; }
+[data-mobile='false'] .bt-basic .bt-list-head h2 { font-size: 11px; color: var(--text-muted); }
+[data-mobile='false'] .bt-basic .bt-list-head .bt-btn { min-height: 24px; width: 24px; padding: 0; color: var(--text-muted); }
+[data-mobile='false'] .bt-basic .bt-list-head .bt-btn span { display: none; }
+[data-mobile='false'] .bt-basic-list { gap: 0; }
+[data-mobile='false'] .bt-basic .bt-basic-row { min-height: 36px; padding: 3px 6px; gap: 6px; font-size: 12px; line-height: 15px; }
+[data-mobile='false'] .bt-basic-row .bt-av svg { width: 24px; height: 24px; }
+[data-mobile='false'] .bt-basic-row small { display: block; font-size: 10px; line-height: 14px; }
+[data-mobile='false'] .bt-basic-row small:has(.bt-dot[data-state="asleep"]) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+[data-mobile='false'] .bt-basic-more { min-height: 24px; padding: 2px 8px 2px 36px; font-size: 11px; }
+[data-mobile='true'] .bt-basic { margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+[data-mobile='true'] .bt-basic .bt-list-head { padding: 0 0 0 6px; }
+[data-mobile='true'] .bt-basic .bt-list-head h2 { flex: 1; font-size: 14px; }
+[data-mobile='true'] .bt-basic-toggle { width: 100%; }
+[data-mobile='true'] .bt-basic-toggle svg { width: 14px; height: 14px; }
+[data-mobile='true'] .bt-basic :is(.bt-basic-toggle, .bt-basic-row, .bt-list-head .bt-btn, .bt-basic-more) { min-height: 44px; }
+[data-mobile='true'] .bt-basic .bt-basic-row { padding: 4px 8px; gap: 8px; }
+[data-mobile='true'] .bt-basic-row .bt-av svg { width: 24px; height: 24px; }
+[data-mobile='true'] .bt-basic-row .bt-av + span { display: flex; align-items: baseline; gap: 8px; }
+[data-mobile='true'] .bt-basic-row small { flex: none; }
+[data-mobile='true'] .bt-basic-actions { width: 44px; height: 44px; opacity: 1; pointer-events: auto; }
+[data-mobile='true'] .bt-basic-more { padding: 0 8px; color: var(--accent-blue); }
 .bt-basic-dialog { box-sizing: border-box; width: min(500px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
   padding: 0; margin: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); }
 .bt-basic-dialog::backdrop { background: rgb(0 0 0 / 45%); }
@@ -295,35 +438,51 @@ const basicListCss = `
 .bt-basic .bt-note, .bt-basic [role="alert"] { color: var(--text-muted); font-size: 11px; }
 `;
 
-function BasicBotRow({ bot, activeThreadId, opening, onOpen }: {
-  bot: BotView; activeThreadId: string | null; opening: boolean; onOpen(): void;
+function BasicBotRow({ bot, activeThreadId, opening, onOpen, onUpdate }: {
+  bot: BotView; activeThreadId: string | null; opening: boolean; onOpen(): void; onUpdate(): Promise<void>;
 }) {
   const current = Boolean(activeThreadId && bot.mainThreadId === activeThreadId);
   const statusId = useId();
   const pinned = bot.pinnedAt != null;
   const { busy, feedback, run } = useAction(bot.id);
+  const { open, setOpen, close, menuId, trigger, menu } = useBotSidebarMenu();
+  const label = `Actions for ${bot.name}`;
+
+  async function togglePinned() {
+    close();
+    if (await run('update', { patch: { pinned: !pinned } })) await onUpdate();
+  }
+
   return <>
-    <div className="bt-basic-item">
+    <div className="bt-basic-item" onContextMenu={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(true);
+    }}>
       <button type="button" className="bt-item bt-basic-row" title={bot.name} aria-label={bot.name} aria-describedby={statusId}
         aria-current={current ? 'page' : undefined}
         aria-busy={opening} disabled={opening} onClick={onOpen}>
         <BotListIdentity bot={bot} live={current} statusId={statusId} />
+        {pinned && <Pin className="bt-basic-pinned" size={12} aria-hidden="true" />}
       </button>
-      <button type="button" className="bt-basic-pin" aria-label={`${pinned ? 'Unpin' : 'Pin'} ${bot.name}`}
-        title={pinned ? 'Unpin bot' : 'Pin bot'} aria-pressed={pinned} disabled={busy}
-        onClick={() => void run('update', { patch: { pinned: !pinned } })}>
-        <Pin size={15} aria-hidden="true" />
+      <button ref={trigger} type="button" className="bt-basic-actions" aria-label={label} title={label}
+        aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen(value => !value)}>
+        <MoreHorizontal size={16} aria-hidden="true" />
       </button>
+      {open && <div id={menuId} ref={menu} className="sidebar-projects-organize-menu bt-basic-menu"
+        role="dialog" aria-label={label} onKeyDown={event => {
+          if (event.key === 'Escape') { event.stopPropagation(); close(); }
+        }}>
+        <button type="button" disabled={opening} onClick={() => { close(); onOpen(); }}>Open chat</button>
+        <button type="button" disabled={busy} onClick={() => void togglePinned()}>{pinned ? 'Unpin bot' : 'Pin bot'}</button>
+      </div>}
     </div>
     {feedback}
   </>;
 }
 
-export function BasicBots({ searchQuery, activeThreadId, projectIds, openThread, registerThreads }: BasicSidebarSectionProps) {
-  const { bots, loaded, error, refresh } = useBotList();
-  const [creating, setCreating] = useState(false);
-  const [showAll, setShowAll] = useState(false);
-  const listId = useId();
+function useOpenBotThread(activeThreadId: string | null, openThread: (threadId: string) => void) {
   const rpc = useRpc();
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState('');
@@ -346,6 +505,17 @@ export function BasicBots({ searchQuery, activeThreadId, projectIds, openThread,
       if (current === attempt.current) setOpening(null);
     }
   }
+  return { openBot, opening, openError };
+}
+
+export function BasicBots({ searchQuery, compact = false, activeThreadId, projectIds, openThread, registerThreads }: BasicSidebarSectionProps) {
+  const { bots, loaded, error, refresh } = useBotList();
+  const [creating, setCreating] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [collapseOverride, setCollapsed] = useState<boolean>();
+  const collapsed = collapseOverride ?? compact;
+  const listId = useId();
+  const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
   const eligible = useMemo(() => bots.filter(bot => projectIds.includes(bot.projectId)), [bots, projectIds]);
   useEffect(() => {
     const ids = eligible.flatMap(bot => bot.mainThreadId ? [bot.mainThreadId] : []);
@@ -356,36 +526,276 @@ export function BasicBots({ searchQuery, activeThreadId, projectIds, openThread,
     .sort((a, b) => (b.pinnedAt ?? -1) - (a.pinnedAt ?? -1));
   // Search the whole roster, including the bots behind Show more.
   const visible = showAll || query ? matches : matches.slice(0, BASIC_BOT_LIMIT);
+  const expanded = Boolean(query) || !collapsed;
   if (!matches.length && !error && (!loaded || query || !projectIds.length)) return null;
   return <section className="bt-basic" aria-label="Bots">
     <style>{CSS + basicListCss}</style>
     <div className="bt-list-head">
-      <h2>Bots</h2>
-      <button type="button" className="bt-btn is-ghost is-sm" aria-haspopup="dialog" onClick={() => setCreating(true)}>＋ New bot</button>
+      <h2><button type="button" className="bt-basic-toggle" aria-expanded={expanded} aria-controls={`${listId}-section`}
+        disabled={Boolean(query)} onClick={() => setCollapsed(!collapsed)}><ChevronDown size={12} aria-hidden="true" />Bots</button></h2>
+      <button type="button" className="bt-btn is-ghost is-sm" aria-label="New bot" title="New bot" aria-haspopup="dialog"
+        onClick={() => setCreating(true)}><Plus size={14} aria-hidden="true" /><span>New bot</span></button>
     </div>
     {creating && <CreateBotDialog projectId={projectIds.length === 1 ? projectIds[0] : undefined}
       onCancel={() => setCreating(false)} onCreated={id => {
         setCreating(false);
         setShowAll(true);
+        setCollapsed(false);
         void openBot(id);
         void refresh();
       }} />}
     {error && <p role="alert">Couldn’t load bots. <button type="button" onClick={() => void refresh()}>Retry</button></p>}
     {openError && <p role="alert" className="bt-alert">{openError}</p>}
-    <div id={listId} className="bt-basic-list">
-      {visible.map(bot => <BasicBotRow key={bot.id} bot={bot} activeThreadId={activeThreadId} opening={opening === bot.id}
-        onOpen={() => void openBot(bot.id)} />)}
+    <div id={`${listId}-section`} hidden={!expanded}>
+      <div id={listId} className="bt-basic-list">
+        {expanded && visible.map(bot => <BasicBotRow key={bot.id} bot={bot} activeThreadId={activeThreadId} opening={opening === bot.id}
+          onOpen={() => void openBot(bot.id)} onUpdate={refresh} />)}
+      </div>
+      {!query && matches.length > BASIC_BOT_LIMIT && <button type="button" className="bt-basic-more"
+        aria-expanded={showAll} aria-controls={listId} onClick={() => setShowAll(!showAll)}>
+        {showAll ? (compact ? 'Show fewer bots' : 'Show less') : (compact ? 'Show more bots' : 'Show more')}
+      </button>}
     </div>
-    {!query && matches.length > BASIC_BOT_LIMIT && <button type="button" className="bt-basic-more"
-      aria-expanded={showAll} aria-controls={listId} onClick={() => setShowAll(!showAll)}>
-      {showAll ? 'Show less' : 'Show more'}
-    </button>}
   </section>;
 }
 
-export function BotsPanel() {
+const railListCss = `
+.bt-rail { padding-bottom: 4px; }
+.bt-rail .list-header-actions .icon-btn { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 7px; }
+.bt-rail .list-header-actions .icon-btn:is(:hover, .on) { background: var(--sidebar-hover); color: var(--text-primary); }
+.bt-rail .bt-rail-organize { inset: auto; overflow-y: auto; overscroll-behavior: contain; }
+.bt-rail .project-terminal-more[aria-expanded='true'] { opacity: 1; }
+.bt-rail-organize-link a { display: flex; align-items: center; min-height: 29px; padding: 5px 7px;
+  border-radius: 6px; color: var(--text-muted); font-size: 12px; text-decoration: none; }
+.bt-rail-organize-link a:hover { background: var(--sidebar-hover); color: var(--text-primary); }
+.bt-rail .bt-rail-count { color: var(--text-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.bt-rail .project-terminals { margin: 0 5px 0 11px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, var(--border) 75%, transparent); }
+.bt-rail .project-terminals[hidden] { display: none; }
+.bt-rail-list { display: grid; gap: 2px; max-height: min(45vh, 440px); overflow: auto; scrollbar-width: thin; }
+.bt-rail .bt-rail-more { min-height: 26px; padding: 3px 8px; border-radius: 4px; text-align: left; cursor: pointer; touch-action: manipulation; }
+.bt-rail .bt-rail-more:hover { background: var(--bg-elevated); }
+.bt-rail-more .bt-rail-count { margin-left: auto; }
+.bt-rail-note { padding: 4px 8px; margin: 0; color: var(--text-muted); font-size: 11px; }
+`;
+
+const botSorts = [
+  ['pinned', 'Pinned first'], ['updated', 'Recently updated'], ['name', 'Alphabetical']
+] as const;
+type BotRailSort = typeof botSorts[number][0];
+
+
+function useBotSidebarMenu() {
+  const [open, setOpen] = useExclusivePopover();
+  const menuId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => { setOpen(false); trigger.current?.focus(); }, [setOpen]);
+  useLayoutEffect(() => {
+    const element = menu.current;
+    const button = trigger.current;
+    if (!open || !element || !button) return;
+    const position = () => {
+      const { left, width, maxHeight, top, bottom } = placePopoverMenu(button.getBoundingClientRect(),
+        { width: window.innerWidth, height: window.innerHeight }, 180);
+      Object.assign(element.style, { left: left + 'px', width: width + 'px', maxHeight: maxHeight + 'px',
+        top: top === undefined ? 'auto' : top + 'px', bottom: bottom === undefined ? 'auto' : bottom + 'px' });
+    };
+    position();
+    (element.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ??
+      element.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus();
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !element.contains(event.target) && !button.contains(event.target)) setOpen(false);
+    };
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    document.addEventListener('pointerdown', outside);
+    return () => {
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+      document.removeEventListener('pointerdown', outside);
+    };
+  }, [open, setOpen]);
+
+  return { open, setOpen, close, menuId, trigger, menu };
+}
+
+function BotRailOrganize({ pinnedOnly, sort, onShow, onSort, panelLink }: {
+  pinnedOnly: boolean; sort: BotRailSort;
+  onShow(value: boolean): void; onSort(value: BotRailSort): void; panelLink: ReactNode;
+}) {
+  const { open, setOpen, close, menuId, trigger, menu } = useBotSidebarMenu();
+
+  return <>
+    <button ref={trigger} type="button" className={`icon-btn${pinnedOnly || sort !== 'pinned' ? ' on' : ''}`}
+      aria-label="Organize bots" title="Organize bots" aria-haspopup="dialog" aria-expanded={open}
+      aria-controls={open ? menuId : undefined} onClick={() => setOpen(current => !current)}>
+      <ListFilter size={14} aria-hidden="true" />
+    </button>
+    {open && <div id={menuId} ref={menu} className="sidebar-projects-organize-menu bt-rail-organize"
+      role="dialog" aria-label="Organize bots" onKeyDown={event => {
+        if (event.key === 'Escape') { event.stopPropagation(); close(); }
+      }}>
+      <span className="sidebar-projects-menu-label">Show</span>
+      {([false, true] as const).map(pinned => <button key={String(pinned)} type="button" aria-pressed={pinnedOnly === pinned}
+        onClick={() => { onShow(pinned); close(); }}>
+        {pinned ? 'Pinned only' : 'All bots'}{pinnedOnly === pinned && <Check size={14} aria-hidden="true" />}
+      </button>)}
+      <span className="sidebar-projects-menu-label">Sort by</span>
+      {botSorts.map(([value, label]) => <button key={value} type="button" aria-pressed={sort === value}
+        onClick={() => { onSort(value); close(); }}>
+        {label}{sort === value && <Check size={14} aria-hidden="true" />}
+      </button>)}
+      {panelLink && <div className="bt-rail-organize-link" onClick={() => setOpen(false)}>{panelLink}</div>}
+    </div>}
+  </>;
+}
+
+function AdvancedBotRow({ bot, current, opening, onOpen, onUpdate }: {
+  bot: BotView; current: boolean; opening: boolean; onOpen(): void; onUpdate(): Promise<void>;
+}) {
+  const navigate = useZccNavigate();
+  const { open, setOpen, close, menuId, trigger, menu } = useBotSidebarMenu();
+  const { busy, feedback, run } = useAction(bot.id);
+  const state = botState(bot);
+  const pinned = bot.pinnedAt != null;
+  const label = `Actions for ${bot.name}`;
+
+  async function togglePinned() {
+    close();
+    if (await run('update', { patch: { pinned: !pinned } })) await onUpdate();
+  }
+
+  return <div>
+    <div className="project-thread-row-wrap" onContextMenu={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(true);
+    }}>
+      <button type="button" className={`project-terminal-row is-thread${current ? ' active' : ''}`}
+        aria-current={current ? 'true' : undefined} title={bot.name} disabled={opening} onClick={onOpen}>
+        <span className="tab-profile-icon" aria-hidden="true"><BotAvatar bot={bot} size={14} live={current} /></span>
+        <span className="project-terminal-text">
+          <span className="project-terminal-name">{bot.name}</span>
+          <span className="project-terminal-detail">{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
+        </span>
+      </button>
+      <button ref={trigger} type="button" className="project-terminal-more" aria-label={label} title={label}
+        aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen(value => !value)}>
+        <MoreHorizontal size={13} aria-hidden="true" />
+      </button>
+      {open && <div id={menuId} ref={menu} className="sidebar-projects-organize-menu bt-rail-organize"
+        role="dialog" aria-label={label} onKeyDown={event => {
+          if (event.key === 'Escape') { event.stopPropagation(); close(); }
+        }}>
+        <button type="button" disabled={opening} onClick={() => { close(); onOpen(); }}>Open chat</button>
+        <button type="button" onClick={() => { close(); navigate.toPluginPanel('bots', { subPath: bot.id }); }}>Open bot profile</button>
+        <button type="button" disabled={busy} onClick={() => void togglePinned()}>{pinned ? 'Unpin bot' : 'Pin bot'}</button>
+      </div>}
+    </div>
+    {feedback}
+  </div>;
+}
+
+export function AdvancedBots({ activeThreadId, openThread, panelLink, dragHandle, onNavigate }: PluginSidebarSectionProps) {
   const { bots, loaded, error, refresh } = useBotList();
-  const [selected, setSelected] = useState<string | null>(null);
+  const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
+  const [expanded, setExpanded] = useState(true);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [sort, setSort] = useState<BotRailSort>('pinned');
+  const [refreshing, setRefreshing] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [limit, setLimit] = useState(BASIC_BOT_LIMIT);
+  const branchId = useId();
+  const listId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<number | 'more' | null>(null);
+  const matches = bots.filter(bot => !pinnedOnly || bot.pinnedAt != null).sort((a, b) => {
+    if (sort === 'name') return a.name.localeCompare(b.name);
+    if (sort === 'updated') return b.updatedAt - a.updatedAt;
+    return (b.pinnedAt ?? -1) - (a.pinnedAt ?? -1);
+  });
+  const visible = matches.slice(0, limit);
+  const remaining = matches.length - visible.length;
+
+  async function reload() {
+    setRefreshing(true);
+    try { await refresh(); }
+    finally { setRefreshing(false); }
+  }
+
+  useEffect(() => {
+    const target = pendingFocus.current;
+    pendingFocus.current = null;
+    if (target === 'more') moreRef.current?.focus();
+    else if (target !== null) listRef.current?.querySelectorAll<HTMLButtonElement>('.project-terminal-row')[target]?.focus();
+  }, [limit]);
+
+  return <section className="bt-rail" aria-label="Bots">
+    <style>{CSS + basicListCss + railListCss}</style>
+    <header className="sidebar-projects-header">
+      <button {...dragHandle} type="button" className="sidebar-projects-heading" aria-controls={branchId}
+        aria-expanded={expanded} onClick={event => {
+          onNavigate?.(event);
+          if (!event.defaultPrevented) setExpanded(value => !value);
+        }}>
+        Bots<ChevronRight className={`sidebar-projects-chevron${expanded ? ' open' : ''}`} size={14} aria-hidden="true" />
+      </button>
+      <div className="list-header-actions">
+        <BotRailOrganize pinnedOnly={pinnedOnly} sort={sort} panelLink={panelLink}
+          onShow={value => { setPinnedOnly(value); setLimit(BASIC_BOT_LIMIT); setExpanded(true); }}
+          onSort={value => { setSort(value); setLimit(BASIC_BOT_LIMIT); setExpanded(true); }} />
+        <button type="button" className="icon-btn" aria-label="Reload bot list" title="Refresh bots"
+          disabled={refreshing} onClick={() => void reload()}>
+          <RefreshCw size={14} className={refreshing ? 'spin' : undefined} aria-hidden="true" />
+        </button>
+        <button type="button" className="icon-btn" aria-label="New bot" title="New bot" aria-haspopup="dialog"
+          onClick={() => setCreating(true)}>
+          <Plus size={14} aria-hidden="true" />
+        </button>
+      </div>
+    </header>
+    {creating && <CreateBotDialog onCancel={() => setCreating(false)} onCreated={() => {
+      setCreating(false);
+      setExpanded(true);
+      setPinnedOnly(false);
+      void refresh();
+    }} />}
+    <div id={branchId} className="project-terminals" hidden={!expanded}>
+      {error && <p className="bt-rail-note" role="alert">Couldn’t load bots. <button type="button" onClick={() => void refresh()}>Retry</button></p>}
+      {openError && <p className="bt-rail-note" role="alert">{openError}</p>}
+      {!error && !matches.length && <p className="bt-rail-note">{!loaded ? 'Loading bots…' : pinnedOnly ? 'No pinned bots.' : 'No bots yet.'}</p>}
+      <div id={listId} className="bt-rail-list" ref={listRef}>
+        {expanded && visible.map(bot => <AdvancedBotRow key={bot.id} bot={bot}
+          current={!!activeThreadId && activeThreadId === bot.mainThreadId} opening={opening === bot.id}
+          onOpen={() => void openBot(bot.id)} onUpdate={refresh} />)}
+      </div>
+      {remaining > 0 && <button ref={moreRef} type="button" className="sidebar-projects-heading bt-rail-more"
+        aria-controls={listId} onClick={() => {
+          pendingFocus.current = visible.length;
+          setLimit(limit + BASIC_BOT_LIMIT);
+        }}>
+        Show more<ChevronDown size={14} aria-hidden="true" /><span className="bt-rail-count">{remaining} left</span>
+      </button>}
+      {visible.length > BASIC_BOT_LIMIT && <button type="button" className="sidebar-projects-heading bt-rail-more"
+        aria-controls={listId} onClick={() => {
+          pendingFocus.current = 'more';
+          setLimit(BASIC_BOT_LIMIT);
+        }}>
+        Show fewer<ChevronDown size={14} aria-hidden="true" style={{ transform: 'rotate(180deg)' }} />
+      </button>}
+    </div>
+  </section>;
+}
+
+export function BotsPanel({ subPath = '' }: { subPath?: string } = {}) {
+  return <BotsPanelView key={subPath} initialBotId={subPath || null} />;
+}
+
+function BotsPanelView({ initialBotId }: { initialBotId: string | null }) {
+  const { bots, loaded, error, refresh } = useBotList();
+  const [selected, setSelected] = useState(initialBotId);
   const [creating, setCreating] = useState(false);
   const bot = bots.find((row) => row.id === selected) ?? bots[0] ?? null;
   const showCreate = creating || (loaded && bots.length === 0);
@@ -628,7 +1038,11 @@ function BotPage({ bot, onDeleted, profile = false, active = true }: {
   const [tab, setTab] = useState<Tab>('details');
   const openChat = useOpenChat();
   const wake = useAction(bot.id);
-  const catalog = useCatalog(bot.providerId ?? '');
+  const catalog = useCatalog('');
+  const machines = useMachines(bot.projectId, active);
+  const machine = machines?.find(row => bot.hostId ? row.id === bot.hostId : row.isDefault);
+  const machineLabel = machine ? machine.name + (machine.connected ? '' : ' · Offline')
+    : bot.hostId && machines ? 'Machine unavailable' : null;
   const jobs = useJobs(bot.id, active);
   const state = botState(bot);
   const hasThread = Boolean(bot.mainThreadId) && (state === 'working' || state === 'asleep');
@@ -644,7 +1058,7 @@ function BotPage({ bot, onDeleted, profile = false, active = true }: {
             <span className="bt-chip"><span className="bt-dot" data-state={state} />{STATE_LABEL[state]}
               {bot.activeJobs ? ` · ${bot.activeJobs} background job${bot.activeJobs === 1 ? '' : 's'}` : ''}</span>
           </div>
-          <span className="bt-meta">{projectName} · <span className="bt-chip is-warn" title="Bots run without asking for approval">Full access</span></span>
+          <span className="bt-meta">{projectName}{machineLabel && ` · ${machineLabel}`} · <span className="bt-chip is-warn" title="Bots run without asking for approval">Full access</span></span>
         </div>
         {!profile && <div className="bt-actions">
           {hasThread && (
@@ -935,19 +1349,42 @@ interface Catalog {
 }
 
 /** Host projects, providers and the provider's models; reloaded when the provider changes. */
-function useCatalog(providerId: string) {
+function useCatalog(providerId: string, projectId?: string, hostId?: string) {
   const rpc = useRpc();
   const [data, setData] = useState<Catalog | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
     setData((current) => (current ? { ...current, models: [], modelError: null } : current));
-    rpc.call('catalog', { providerId })
+    rpc.call('catalog', { providerId, projectId, hostId })
       .then((next) => { if (live) { setData(next as Catalog); setError(''); } })
       .catch((err: unknown) => { if (live) { setData(null); setError(message(err)); } });
     return () => { live = false; };
-  }, [rpc, providerId]);
+  }, [rpc, providerId, projectId, hostId]);
   return { data, error };
+}
+
+function useMachines(projectId: string, active: boolean) {
+  const rpc = useRpc();
+  const [snapshot, setSnapshot] = useState<{ projectId: string; rows: PluginSdkProjectMachine[] }>();
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const rows = await rpc.call('machines', { projectId }) as PluginSdkProjectMachine[];
+        if (live) setSnapshot({ projectId, rows });
+      } catch {
+        if (live) setSnapshot(undefined);
+      } finally {
+        if (live) timer = setTimeout(refresh, 5000);
+      }
+    };
+    void refresh();
+    return () => { live = false; clearTimeout(timer); };
+  }, [rpc, projectId, active]);
+  return snapshot?.projectId === projectId ? snapshot.rows : undefined;
 }
 
 /** Keep the current value selectable even when the host no longer lists it. */
@@ -955,10 +1392,10 @@ function withCurrent(options: Array<{ id: string; name: string }>, current: stri
   return current && !options.some((row) => row.id === current) ? [...options, { id: current, name: `${current} (unavailable)` }] : options;
 }
 
-type SettingsForm = { color: string; name: string; personality: string; projectId: string; providerId: string; model: string };
+type SettingsForm = { color: string; name: string; personality: string; projectId: string; hostId: string; providerId: string; model: string };
 
 function settingsOf(bot: BotView): SettingsForm {
-  return { color: bot.color ?? defaultBotColor(bot.id), name: bot.name, personality: bot.personality, projectId: bot.projectId, providerId: bot.providerId ?? '', model: bot.model ?? '' };
+  return { color: bot.color ?? defaultBotColor(bot.id), name: bot.name, personality: bot.personality, projectId: bot.projectId, hostId: bot.hostId ?? '', providerId: bot.providerId ?? '', model: bot.model ?? '' };
 }
 
 function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void; visible: boolean }) {
@@ -967,7 +1404,8 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
   const saved = settingsOf(bot);
   const [form, setForm] = useState<SettingsForm>(saved);
   const [dirty, setDirty] = useState<ReadonlySet<keyof SettingsForm>>(new Set());
-  const catalog = useCatalog(form.providerId);
+  const catalog = useCatalog(form.providerId, form.projectId, form.hostId);
+  const machines = useMachines(form.projectId, visible);
   const [editingModel, setEditingModel] = useState(false);
 
   // A change saved elsewhere (CLI, another agent, a realtime refresh) re-seeds every field the user has not touched.
@@ -1007,7 +1445,7 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
     if (action.busy || changed.length === 0 || !form.name.trim()) return;
     const patch = Object.fromEntries(changed.map((key) => [key, form[key]]));
     const runtime = changed.some((key) => key === 'providerId' || key === 'model' || key === 'projectId');
-    const done = runtime
+    const done = changed.includes('hostId') ? 'Machine settings saved.' : runtime
       ? 'Saved. Runtime settings apply when a new main thread is created.'
       : changed.includes('personality') ? 'Saved. Applies from the next turn.' : 'Changes saved.';
     if (await action.run('update', { patch }, done)) setDirty(new Set());
@@ -1017,6 +1455,9 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
   const providers = withCurrent(data?.providers ?? [], form.providerId);
   const models = withCurrent((data?.models ?? []).map((id) => ({ id, name: id })), form.model);
   const projects = withCurrent(data?.projects ?? [], form.projectId);
+  const defaultMachine = machines?.find(row => row.isDefault);
+  const machineOptions = withCurrent((machines ?? []).filter(row => !row.isDefault || row.id === form.hostId)
+    .map(row => ({ id: row.id, name: row.name + (row.connected ? '' : ' · Offline') })), form.hostId);
   return (
     <>
       <form id={formId} className="settings-field" onSubmit={(event) => void save(event)} aria-label="Bot settings">
@@ -1071,13 +1512,24 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
                 className="bt-picker"
                 value={form.projectId}
                 options={projects.map(project => ({ value: project.id, label: project.name }))}
-                onChange={projectId => update({ projectId })}
+                onChange={projectId => update({ projectId, hostId: '' })}
                 searchable
                 searchPlaceholder="Search projects"
                 emptyHint="No matching projects"
               />
             </div>
             <div className="bt-form-row"><span className="bt-grow">Access</span><span className="bt-chip is-warn">Full · runs without asking</span></div>
+            {(machineOptions.length > 0 || defaultMachine) && <div className="bt-form-row">
+              <span className="bt-grow">Machine<span className="bt-sub">For chat, background jobs and AI routines</span></span>
+              {machineOptions.length > 0 ? <PopoverPicklist ariaLabel="Machine" className="bt-picker" value={form.hostId}
+                options={[{ value: '', label: defaultMachine ? `Project default · ${defaultMachine.name}${defaultMachine.connected ? '' : ' · Offline'}` : 'Project default' },
+                  ...machineOptions.map(row => ({ value: row.id, label: row.name }))]}
+                onChange={hostId => update({ hostId })} searchPlaceholder="Search machines" />
+                : <span>{defaultMachine!.name}{defaultMachine!.connected ? '' : ' · Offline'}</span>}
+            </div>}
+            {bot.mainThreadId && changed.includes('hostId') && <p className="bt-empty-line">
+              Changing machines starts a new bot chat. The previous chat stays in history.
+            </p>}
           </Section>
         </fieldset>
       </form>
@@ -1185,5 +1637,5 @@ export default definePluginApp((app) => {
     experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile
   });
   app.slots.experimental_agentsBoardThreadToggle({ id: 'threads', title: 'Bots', icon: 'Bot' });
-  app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarSection: BasicBots });
+  app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarSection: BasicBots, experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel });
 });

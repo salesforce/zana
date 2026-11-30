@@ -26,7 +26,7 @@ it('binds one SSH connection provider to its plugin generation and aborts it on 
   try {
     expect(() => handle.api.sshConnections.register({} as never)).toThrow('Invalid');
     handle.api.sshConnections.register(provider);
-    expect(handle.sshConnection.provider).toBe(provider);
+    await expect(handle.sshConnection.provider!.prepare({ host: 'managed' }, handle.sshConnection.lifetime)).resolves.toEqual({ status: 'ready' });
     expect(() => handle.api.sshConnections.register(provider)).toThrow('already registered');
     await handle.dispose(); expect(handle.sshConnection.lifetime.aborted).toBe(true);
     expect(() => handle.api.sshConnections.register(provider)).toThrow('stale');

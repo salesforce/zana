@@ -180,13 +180,13 @@ body[data-onboarding-spotlight='interface-mode'] .onb-comp { --onb-top: calc(var
 @media (prefers-reduced-motion: reduce) { .onboarding-check-icon.run, .onboarding-pulse { animation: none; } }
 
 /* Step 4 spotlight: glow ring on the title-bar view switch (owned by the basic shell). */
-body[data-onboarding-spotlight='interface-mode'] .basic-ui-mode-switch {
+body[data-onboarding-spotlight='interface-mode'] .titlebar-more {
   --onb-glow: color-mix(in srgb, var(--accent-blue) 45%, transparent);
   box-shadow: 0 0 0 3px var(--onb-glow), 0 0 24px var(--onb-glow);
   animation: onb-switch-ring 1.6s ease-in-out infinite;
 }
 @keyframes onb-switch-ring { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent-blue) 20%, transparent), 0 0 30px var(--onb-glow); } }
-@media (prefers-reduced-motion: reduce) { body[data-onboarding-spotlight='interface-mode'] .basic-ui-mode-switch { animation: none; } }
+@media (prefers-reduced-motion: reduce) { body[data-onboarding-spotlight='interface-mode'] .titlebar-more { animation: none; } }
 
 /* Harness step: pick a card (radio), then one obvious primary "Continue with …" action. */
 .onb-hc.pick { padding: 0; cursor: pointer; }

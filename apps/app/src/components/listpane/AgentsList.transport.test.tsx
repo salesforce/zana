@@ -84,9 +84,13 @@ describe('AgentsListPane squad transport', () => {
     expect(modern.querySelector('.fleet-kind-chip')?.getAttribute('data-kind')).toBe('thread');
     expect(modern.classList.contains('is-modern')).toBe(true);
     expect(modern.getAttribute('data-squad-transport')).toBe('MODERN');
+    expect(modern.getAttribute('aria-description')).toBe('Modern squad member');
+    expect(modern.getAttribute('title')).toContain(' · Modern squad member');
     const cli = screen.getByText('CLI job').closest('button')!;
     expect(cli.querySelector('.fleet-kind-chip')?.getAttribute('data-kind')).toBe('agent');
     expect(cli.classList.contains('is-modern')).toBe(false);
+    expect(cli.hasAttribute('aria-description')).toBe(false);
+    expect(cli.getAttribute('title')).not.toContain('Modern squad member');
   });
 
   it('keeps live squad sessions (even of a Modern-tagged team) and their nested workers CLI Agent', async () => {
@@ -179,6 +183,8 @@ describe('AgentsListPane squad transport', () => {
     expect(worker.className).toContain('agents-worker-row');
     expect(worker.querySelector('.fleet-kind-chip')?.getAttribute('data-kind')).toBe('thread');
     expect(worker.classList.contains('is-modern')).toBe(true);
+    expect(worker.getAttribute('aria-description')).toBe('Modern squad member');
+    expect(worker.getAttribute('title')).toContain(' · Modern squad member');
     const hostRow = screen.getByText('Modern job').closest('[data-squad-transport]')!;
     expect(hostRow.getAttribute('data-squad-transport')).toBe('MODERN');
     expect(hostRow.classList.contains('is-modern')).toBe(true);

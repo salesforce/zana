@@ -38,6 +38,7 @@ import {
   queryRequest,
   textResponse,
   type ApiSchemaFromRouteDescriptors,
+  type RouteRequestDescriptor,
 } from "@zana-ai/zcc-hono-typed-routes";
 import type {
   EmptyInput,
@@ -144,6 +145,7 @@ import type {
   HostProviderCliStatusResponse,
   HostRetryUpdateResponse,
   HostBootstrapRequest,
+  HostRepairRequest,
   HostBootstrapEvent,
   HostSshIdentityRequest,
   ProjectAttachmentContentQuery,
@@ -307,6 +309,7 @@ import {
   hostDirectoryQuerySchema,
   hostCloneDefaultPathQuerySchema,
   hostBootstrapRequestSchema,
+  hostRepairRequestSchema,
   hostSshIdentityRequestSchema,
   hostFileListRequestSchema,
   hostFileReadRequestSchema,
@@ -387,6 +390,10 @@ type PathProjectSourceId = { param: { id: string; sourceId: string } };
 type PathThreadInteractionId = {
   param: { id: string; interactionId: string };
 };
+
+// Existing repair clients post only the machine ID. A preparation conflict adds an optional body.
+const hostRepairRequest: RouteRequestDescriptor<PathId & { json?: HostRepairRequest }, HostRepairRequest> =
+  jsonRequest<PathId, HostRepairRequest>(hostRepairRequestSchema);
 
 export const publicApiRoutes = {
   projects: {
@@ -889,7 +896,7 @@ export const publicApiRoutes = {
     repair: defineRoute({
       path: "/hosts/:id/repair",
       method: "post",
-      request: noRequest<PathId>(),
+      request: hostRepairRequest,
       response: textResponse<HostBootstrapEvent>(),
     }),
     updateSshIdentity: defineRoute({

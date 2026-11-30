@@ -472,6 +472,7 @@ function AddMachineDialogContent({
   const [failedSshTarget, setFailedSshTarget] = useState<{ host: string; user?: string } | null>(null);
   const [connectedName, setConnectedName] = useState<string | null>(null);
   const connectSeq = useRef(0);
+  const retryPreparation = useRef<string | undefined>(undefined);
   const copiedTimer = useRef<number | null>(null);
   const baseline = useRef<Set<string> | null>(null);
   if (baseline.current === null && hosts.length > 0) {
@@ -637,8 +638,9 @@ function AddMachineDialogContent({
     }
   };
 
-  const bootstrapOverSsh = async (host: string) => {
+  const bootstrapOverSsh = async (host: string, retryPreparationId?: string) => {
     const seq = ++connectSeq.current;
+    retryPreparation.current = undefined;
     const user = configHosts.find((entry) => entry.alias === host)?.user?.trim();
     setFailedSshTarget(user ? { host, user } : { host });
     setConnectBusy(true);
@@ -659,12 +661,13 @@ function AddMachineDialogContent({
       // Re-pairing targets the existing machine: record the chosen SSH identity on it and repair
       // that host, instead of installing a second machine for the same box.
       const events = repairHost
-        ? (await product.hosts.updateSshIdentity(repairHost.id, target), await product.hosts.repair(repairHost.id, onEvent))
-        : await product.hosts.bootstrapBySsh(target, onEvent);
+        ? (await product.hosts.updateSshIdentity(repairHost.id, target), await product.hosts.repair(repairHost.id, onEvent, retryPreparationId))
+        : await product.hosts.bootstrapBySsh(target, onEvent, retryPreparationId);
       if (seq !== connectSeq.current) return;
       const done = events.find((event): event is Extract<HostBootstrapEvent, { type: 'done' }> => event.type === 'done');
       if (!done) {
         const failure = events.find((event): event is Extract<HostBootstrapEvent, { type: 'error' }> => event.type === 'error');
+        retryPreparation.current = failure?.retryPreparationId;
         setConnectError(failure?.message ?? 'The machine did not finish connecting.');
         return;
       }
@@ -679,10 +682,10 @@ function AddMachineDialogContent({
     }
   };
 
-  const run = async () => {
+  const run = async (isRetry = false) => {
     const host = sanitizeSshHost(sshHost);
     if (pairingMethod !== 'ssh' || !host || connectBusy) return;
-    await bootstrapOverSsh(host);
+    await bootstrapOverSsh(host, isRetry && host === failedSshTarget?.host ? retryPreparation.current : undefined);
   };
 
   return (
@@ -716,7 +719,7 @@ function AddMachineDialogContent({
       hostsRefreshing={hostsRefreshing}
       hostsWarning={hostsWarning}
       onConnect={() => void run()}
-      onRetryConnect={() => void run()}
+      onRetryConnect={() => void run(true)}
       onRefreshHosts={hasDesktopBridge() ? refreshHosts : undefined}
       onSshHostChange={setSshHost}
       onPairingMethodChange={(method) => {

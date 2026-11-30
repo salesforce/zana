@@ -64,8 +64,16 @@ describe('Fairy page journeys', () => {
     for (const id of ['inbox-heading', 'library-heading', 'architecture-heading', 'workflow-heading'])
       expect(dom.getElementById(id)).toBeNull();
     expect(dom.querySelectorAll('a[href="#demo"]')).toHaveLength(1);
-    expect(dom.querySelector('video')?.getAttribute('poster')).toBe('/media/zana-tour-poster.jpg');
-    expect(dom.querySelector('[aria-label="Why use Zana"]')?.children).toHaveLength(3);
+    expect(dom.querySelector('video[aria-label="A 90-second tour of Zana"]')?.getAttribute('poster'))
+      .toBe('/media/zana-tour-poster.jpg');
+    const animation = dom.querySelector('[aria-label="Example project workflow"]');
+    expect(animation?.querySelector('img[aria-hidden="false"]')?.getAttribute('src'))
+      .toContain('workflow-atlas-ask.webp');
+    expect(Array.from(animation?.querySelectorAll('button') ?? [], button => button.textContent)).toEqual(['Pause']);
+    const squad = dom.querySelector('#squad-flow');
+    expect(animation?.nextElementSibling).toBe(squad);
+    expect(squad?.textContent).toContain('See a Squad at work.');
+    expect(squad?.nextElementSibling?.textContent).toBe('Watch the full tour');
     expect(markup).toContain('San Francisco');
     expect(markup).toContain('Sample data');
     expect(markup).not.toContain('ZccPluginApi');

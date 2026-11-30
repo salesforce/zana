@@ -560,8 +560,9 @@ interface UiState {
   // old nav-to-Inbox behavior). Persisted in localStorage like the favorites
   // drawer. Opening either panel closes the other.
   notificationsDrawerOpen: boolean;
+  notificationsDrawerTab: 'notifications' | 'activity';
   toggleNotificationsDrawer: () => void;
-  setNotificationsDrawerOpen: (open: boolean) => void;
+  setNotificationsDrawerOpen: (open: boolean, tab?: 'notifications' | 'activity') => void;
   /** Right-edge install log drawer — live NDJSON from host-daemon Install/Fix. */
   hostInstallDrawer: HostInstallDrawerState;
   openHostInstallDrawer: (input: { kind: HostInstallKind; target: string }) => void;
@@ -930,6 +931,7 @@ function mirroredConfigFlags(config: AppConfig) {
     classicSessionViewEnabled: config.classicSessionViewEnabled ?? false,
     threadTabsEnabled: config.threadTabsEnabled ?? true,
     dockableThreadToolsEnabled: config.dockableThreadToolsEnabled ?? true,
+    glassModeEnabled: config.glassModeEnabled === true,
     catchUpSummaryDelaySeconds: config.catchUpSummaryDelaySeconds ?? 20,
     feedNoiseClassifierEnabled: config.feedNoiseClassifierEnabled ?? false,
     terminalClipboardWriteEnabled: config.terminalClipboardWriteEnabled ?? true,
@@ -1251,11 +1253,12 @@ export const useUi = create<UiState>((set, get) => ({
     set({ favoritesDrawerOpen: open, ...(open ? { notificationsDrawerOpen: false } : {}) });
   },
   notificationsDrawerOpen: readLocalStorageItem('zcc.notificationsDrawerOpen') === '1',
+  notificationsDrawerTab: 'notifications',
   toggleNotificationsDrawer: () => get().setNotificationsDrawerOpen(!get().notificationsDrawerOpen),
-  setNotificationsDrawerOpen: (open) => {
+  setNotificationsDrawerOpen: (open, tab = 'notifications') => {
     writeLocalStorageItem('zcc.notificationsDrawerOpen', open ? '1' : '0');
     writeLocalStorageItem('zcc.favoritesDrawerOpen', !open && get().favoritesDrawerOpen ? '1' : '0');
-    set({ notificationsDrawerOpen: open, ...(open ? { favoritesDrawerOpen: false } : {}) });
+    set({ notificationsDrawerOpen: open, notificationsDrawerTab: tab, ...(open ? { favoritesDrawerOpen: false } : {}) });
   },
   hostInstallDrawer: EMPTY_HOST_INSTALL_DRAWER,
   openHostInstallDrawer: (input) => set((s) => ({
@@ -1908,6 +1911,7 @@ interface DataState {
   classicSessionViewEnabled: boolean;
   threadTabsEnabled: boolean;
   dockableThreadToolsEnabled: boolean;
+  glassModeEnabled: boolean;
   /** Mirror of AppConfig.catchUpSummaryDelaySeconds — idle/blocked dwell before
    *  the add-on fires. Hydrated on init. Default 20. Used by the card to compute
    *  the shimmer threshold. */
@@ -2438,6 +2442,7 @@ export const useData = create<DataState>((set, get) => ({
   classicSessionViewEnabled: false,
   threadTabsEnabled: true,
   dockableThreadToolsEnabled: true,
+  glassModeEnabled: false,
   catchUpSummaryDelaySeconds: 20,
   feedNoiseClassifierEnabled: false,
   terminalClipboardWriteEnabled: true,

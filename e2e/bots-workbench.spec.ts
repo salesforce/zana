@@ -1,3 +1,4 @@
+import { moreControls, openNotifications, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -20,24 +21,124 @@ async function route(page: Page, path: string) {
   }, path);
 }
 
-async function openBotsSwitch(page: Page) {
-  await route(page, '/settings/experimental');
-  return page.getByRole('switch', { name: 'Bots', exact: true });
+function organizeBots(page: Page) {
+  return page.getByRole('button', { name: 'Organize bots' });
+}
+
+async function openBotsPanel(page: Page) {
+  await organizeBots(page).click();
+  await page.getByRole('link', { name: 'Open Bots panel' }).click();
 }
 
 test.beforeEach(async ({ app }) => {
+  await expect(organizeBots(app.window)).toBeVisible({ timeout: 45_000 });
+});
+
+test('Bots is available on a fresh install and cannot be disabled or uninstalled', async ({ app }) => {
   const page = app.window;
-  const nav = page.locator('.nav-item').filter({ hasText: /^Bots$/ }).first();
-  const toggle = await openBotsSwitch(page);
-  await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 45_000 });
-  await page.getByRole('link', { name: 'Back to app' }).click();
-  await expect(nav).toHaveCount(0);
-  await openBotsSwitch(page);
-  await toggle.click();
-  await expect(toggle).toBeEnabled();
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await page.getByRole('link', { name: 'Back to app' }).click();
-  await expect(nav).toBeVisible();
+  await route(page, '/settings/experimental');
+  await expect(page.getByRole('heading', { name: 'Experimental features' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Bots', exact: true })).toHaveCount(0);
+
+  await route(page, '/extensions/plugins');
+  const row = page.getByTestId('plugin-row-bots');
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('switch')).toHaveCount(0);
+  await row.getByRole('button', { name: 'Bots plugin details' }).click();
+  const details = page.getByRole('region', { name: 'Installed plugin' });
+  await expect(details).toBeVisible();
+  await expect(details.getByRole('switch', { name: 'Disable Bots' })).toHaveCount(0);
+  await expect(details.getByRole('button', { name: 'More plugin actions' })).toHaveCount(0);
+  await details.getByRole('tab', { name: 'Installation' }).click();
+  await expect(details.getByRole('button', { name: /^(Disable|Uninstall)$/ })).toHaveCount(0);
+
+  const disabled = await page.evaluate(() => window.cc.pluginApps.setEnabled('bots', false));
+  expect(disabled).toMatchObject({ ok: false, message: expect.stringMatching(/bots.*always on/i) });
+  const removed = await page.evaluate(() => window.cc.pluginApps.remove('bots'));
+  expect(removed).toMatchObject({ ok: false, message: expect.stringMatching(/bots.*always on/i) });
+  await route(page, '/');
+  await openBotsPanel(page);
+  await expect(page.getByRole('form', { name: 'Create a bot' })).toBeVisible();
+});
+
+test('Advanced sidebar discloses five bots at a time alongside Machines', async ({ app }) => {
+  const page = app.window;
+  const section = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  const create = (name: string) => page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
+    data: { method: 'create', args: { name, personality: 'A local preview bot.' } }
+  });
+  for (let index = 1; index <= 12; index++) expect((await create(`Sidebar Bot ${index}`)).ok()).toBe(true);
+  const rows = section.locator('.project-terminal-row');
+  const machines = page.getByTestId('sidebar-projects-heading');
+  await expect(machines).toBeVisible();
+  await expect(rows).toHaveCount(5);
+  const botsHeading = section.getByRole('button', { name: 'Bots', exact: true });
+  const botsActions = section.locator('header .list-header-actions');
+  const machineActions = machines.locator('xpath=..').locator('.list-header-actions');
+  const away = page.getByRole('link', { name: 'New Chat', exact: true });
+  await away.focus();
+  await away.hover();
+  await expect(botsActions).toHaveCSS('opacity', '0');
+  await expect(machineActions).toHaveCSS('opacity', '0');
+  await botsHeading.hover();
+  await expect(botsActions).toHaveCSS('opacity', '1');
+  await machines.hover();
+  await expect(machineActions).toHaveCSS('opacity', '1');
+  await expect(botsActions).toHaveCSS('opacity', '0');
+  await away.hover();
+  await botsHeading.focus();
+  await page.keyboard.press('Tab');
+  await expect(organizeBots(page)).toBeFocused();
+  await expect(botsActions).toHaveCSS('opacity', '1');
+  await machines.focus();
+  await page.keyboard.press('Tab');
+  const organizeProjects = page.getByRole('button', { name: 'Organize projects' });
+  await expect(organizeProjects).toBeFocused();
+  await expect(machineActions).toHaveCSS('opacity', '1');
+  await organizeProjects.click();
+  await away.hover();
+  await expect(machineActions).toHaveCSS('opacity', '1');
+  await organizeProjects.click();
+  await away.focus();
+  await away.hover();
+  await expect(machineActions).toHaveCSS('opacity', '0');
+  await section.getByRole('button', { name: 'Show more 7 left' }).click();
+  await expect(rows).toHaveCount(10);
+  await expect(rows.nth(5)).toBeFocused();
+  await section.getByRole('button', { name: 'Show more 2 left' }).click();
+  await expect(rows).toHaveCount(12);
+  await section.getByRole('button', { name: 'Show fewer' }).click();
+  await expect(rows).toHaveCount(5);
+  await section.getByRole('button', { name: 'Bots', exact: true }).click();
+  await expect(rows.first()).toBeHidden();
+  await expect(machines).toBeVisible();
+  await section.getByRole('button', { name: 'Bots', exact: true }).click();
+  await rows.first().click();
+  await expect(page).toHaveURL(/\/threads\//);
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+
+  const menu = page.getByRole('dialog', { name: 'Organize bots' });
+  await organizeBots(page).click();
+  await menu.getByRole('button', { name: 'Pinned only' }).click();
+  await expect(section.getByText('No pinned bots.')).toBeVisible();
+  await organizeBots(page).click();
+  await menu.getByRole('button', { name: 'All bots' }).click();
+  await organizeBots(page).click();
+  await menu.getByRole('button', { name: 'Alphabetical' }).click();
+  await expect(rows.nth(1)).toContainText('Sidebar Bot 10');
+  const refresh = section.getByRole('button', { name: 'Reload bot list' });
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(rows).toHaveCount(5);
+  await section.getByRole('button', { name: 'New bot' }).click();
+  const createDialog = page.getByRole('dialog', { name: 'New bot' });
+  await createDialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Fresh bot');
+  await createDialog.getByRole('button', { name: 'Create bot', exact: true }).click();
+  await expect(createDialog).toBeHidden();
+  await expect(rows.first()).toContainText('Fresh bot');
+  await expect(rows.first()).toContainText('Not started');
+  await openBotsPanel(page);
+  await expect(page.locator('.bt-root')).toBeVisible();
 });
 
 test('bot tabs share a centered content column at wide and narrow pane sizes', async ({ app, home }, testInfo) => {
@@ -65,7 +166,7 @@ test('bot tabs share a centered content column at wide and narrow pane sizes', a
     win.setContentSize(1800, 800);
   });
   await nativeWindow.dispose();
-  await page.locator('.nav-item').filter({ hasText: /^Bots$/ }).first().click();
+  await openBotsPanel(page);
   const panel = page.locator('.bt-root');
   const pane = panel.locator('.bt-main');
   const tabs = panel.getByRole('tablist');
@@ -138,6 +239,41 @@ test('bot tabs share a centered content column at wide and narrow pane sizes', a
   }
 });
 
+test('Advanced bot row actions appear on hover and keyboard focus', async ({ app }) => {
+  const page = app.window;
+  const rpc = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
+  for (const name of ['First Bot', 'Menu Bot']) {
+    const response = await page.request.post(rpc, { data: { method: 'create', args: { name } } });
+    expect(response.ok()).toBe(true);
+  }
+  const section = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  const row = section.locator('.project-terminal-row').filter({ hasText: 'Menu Bot' });
+  const actions = section.getByRole('button', { name: 'Actions for Menu Bot' });
+  const away = page.getByRole('link', { name: 'New Chat', exact: true });
+  await away.hover();
+  await expect(actions).toHaveCSS('opacity', '0');
+  await row.hover();
+  await expect(actions).toHaveCSS('opacity', '1');
+  await away.hover();
+  await row.focus();
+  await page.keyboard.press('Tab');
+  await expect(actions).toBeFocused();
+  await expect(actions).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Enter');
+  const menu = section.getByRole('dialog', { name: 'Actions for Menu Bot' });
+  await expect(menu.getByRole('button', { name: 'Open chat' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(actions).toBeFocused();
+  await row.click({ button: 'right' });
+  await menu.getByRole('button', { name: 'Pin bot' }).click();
+  await expect(section.locator('.project-terminal-row').first()).toContainText('Menu Bot');
+  await actions.click();
+  await expect(menu.getByRole('button', { name: 'Unpin bot' })).toBeVisible();
+  await menu.getByRole('button', { name: 'Open bot profile' }).click();
+  await expect(page.locator('.bt-root').getByRole('heading', { name: 'Menu Bot' })).toBeVisible();
+});
+
 test('Bots shows routines, tagged memory, and host settings controls in the installed panel', async ({ app, home }, testInfo) => {
   test.setTimeout(180_000);
   const cli = resolve(process.env.ZCC_E2E_APP_ROOT ?? '.', 'packages/cli/dist/bin/zcc');
@@ -153,7 +289,7 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
     const response = await fetch('/api/v1/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({path}) });
     return (await response.json()).project.id as string;
   }, projectPath);
-  await expect(app.window.locator('.nav-item').filter({ hasText: /^Bots$/ }).first()).toBeVisible();
+  await expect(organizeBots(app.window)).toBeVisible();
   await run(['bots','create','Release Scout','--color','#f97316','--personality','Watch release branches and flag risky merges.','--project',projectId]);
   await run(['bots','routine','add','release-scout','--name','Digest','--cron','0 9 * * 1-5','--prompt','Report changes']);
   // Bundled plugins finish starting independently during a cold launch.
@@ -163,7 +299,7 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
     return plugins.find((plugin: { id: string }) => plugin.id === 'memory')?.status;
   }, { timeout: 30_000 }).toBe('running');
   await run(['memory','add','--scope','global','--name','release-digest','--summary','Release digest preferences','--details','Include branch names.','--tag','bot:release-scout','--reason','Remember the release format']);
-  await app.window.locator('.nav-item').filter({hasText:/^Bots$/}).first().click();
+  await openBotsPanel(app.window);
   const panel = app.window.locator('.bt-root');
   await expect(panel.getByRole('tab', {name:'Overview'})).toBeVisible();
   await expect(panel.getByText('Next run')).toBeVisible();
@@ -262,21 +398,9 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   await panel.getByRole('button', {name:'Save',exact:true}).click();
   await expect(panel.getByRole('heading',{name:'Scout II'})).toBeVisible();
 
-  const toggle = await openBotsSwitch(app.window);
-  await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  await toggle.click();
-  const nav = app.window.locator('.nav-item').filter({ hasText: /^Bots$/ }).first();
-  await expect(toggle).toBeEnabled();
+  await route(app.window, '/');
   await app.window.reload();
-  await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await app.window.getByRole('link', { name: 'Back to app' }).click();
-  await expect(nav).toHaveCount(0);
-  await openBotsSwitch(app.window);
-  await toggle.click();
-  await expect(toggle).toBeEnabled();
-  await app.window.getByRole('link', { name: 'Back to app' }).click();
-  await expect(nav).toBeVisible();
-  await nav.click();
+  await openBotsPanel(app.window);
   await expect(panel.getByRole('heading', { name: 'Scout II' })).toBeVisible();
   await expect.poll(readPersonality).toBe('**Triage releases**');
   await expect(panel.getByText('Digest', { exact: true }).first()).toBeVisible();
@@ -299,14 +423,28 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   });
   expect(create.ok()).toBe(true);
   await expect(page.locator('.home-panel > .aurora-grid')).toBeVisible();
-  await page.getByRole('button', { name: 'Basic view', exact: true }).click();
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
   const sidebar = page.getByTestId('basic-ui-sidebar');
   const row = sidebar.getByRole('button', { name: 'Demo Coach', exact: true });
-  await expect(row.locator('.bt-av svg')).toBeVisible();
+  const avatar = row.locator('.bt-av svg');
+  await expect(avatar).toBeVisible();
+  await expect(row).toHaveCSS('min-height', '36px');
+  expect(Math.round((await row.boundingBox())!.height)).toBeLessThanOrEqual(37);
+  expect(Math.round((await avatar.boundingBox())!.width)).toBe(24);
   const shape = await row.locator('.bt-av').getAttribute('data-shape');
   const avatarColor = (body: Element) => getComputedStyle(body).fill;
   const color = await row.locator('.bt-body > g').first().evaluate(avatarColor);
   await expect(row).toHaveAccessibleDescription('Not started');
+  const botsToggle = sidebar.getByRole('button', { name: 'Bots', exact: true });
+  await botsToggle.click();
+  await expect(row).toBeHidden();
+  const search = sidebar.getByRole('searchbox');
+  await search.fill('coach');
+  await expect(row).toBeVisible();
+  await search.press('Escape');
+  await expect(row).toBeHidden();
+  await botsToggle.click();
+  await expect(row).toBeVisible();
   await expect(page.locator('.home-panel > .aurora-grid')).toHaveCount(0);
   await expect(sidebar.getByRole('button', { name: 'Show more', exact: true })).toHaveCount(0);
   for (const name of ['Scout', 'Guide', 'Editor', 'Planner']) {
@@ -331,17 +469,35 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const more = sidebar.getByRole('button', { name: 'Show more', exact: true });
   await expect(more).toBeVisible();
   await expect(sidebar.locator('.bt-basic-row')).toHaveCount(5);
+  const bots = sidebar.getByRole('region', { name: 'Bots', exact: true });
+  const [botsBox, headingBox] = await Promise.all([
+    bots.boundingBox(),
+    sidebar.getByRole('heading', { name: 'Conversations' }).boundingBox()
+  ]);
+  expect(headingBox!.y - botsBox!.y).toBeLessThan(250);
   await more.click();
   const overflow = sidebar.getByRole('button', { name: 'Reviewer', exact: true });
+  const actions = sidebar.getByRole('button', { name: 'Actions for Reviewer', exact: true });
+  const botMenu = sidebar.getByRole('dialog', { name: 'Actions for Reviewer', exact: true });
+  await search.hover();
+  await expect(actions).toHaveCSS('opacity', '0');
   await overflow.hover();
-  await sidebar.getByRole('button', { name: 'Pin Reviewer', exact: true }).click();
+  await expect(actions).toHaveCSS('opacity', '1');
+  await actions.click();
+  await expect(botMenu.getByRole('button', { name: 'Open chat' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(botMenu).toHaveCount(0);
+  await expect(actions).toBeFocused();
+  await page.keyboard.press('Enter');
+  await botMenu.getByRole('button', { name: 'Pin bot', exact: true }).click();
   await expect(sidebar.locator('.bt-basic-row').first()).toHaveText(/Reviewer/);
   await page.reload();
   await expect(more).toBeVisible();
   await expect(sidebar.locator('.bt-basic-row').first()).toHaveText(/Reviewer/);
-  await sidebar.getByRole('button', { name: 'Unpin Reviewer', exact: true }).click();
+  await expect(overflow.locator('.bt-basic-pinned')).toBeVisible();
+  await overflow.click({ button: 'right' });
+  await botMenu.getByRole('button', { name: 'Unpin bot', exact: true }).click();
   await expect(overflow).toHaveCount(0);
-  const search = sidebar.getByRole('searchbox');
   await search.fill('reviewer');
   await expect(overflow).toBeVisible();
   await search.fill('missing');
@@ -350,6 +506,11 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await row.click();
   await expect(page).toHaveURL(/\/threads\/[^/?#]+/);
   await expect(row).toHaveAttribute('aria-current', 'page');
+  await expect(row.locator('.bt-name')).toHaveCSS('font-weight', '650');
+  await search.hover();
+  const selectedRow = row.locator('xpath=..');
+  await expect(selectedRow).toHaveCSS('box-shadow', 'none');
+  await expect(selectedRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.locator('.thread-detail-main > .aurora-grid')).toHaveCount(0);
   const chat = page.url();
   const api = new URL('/api/v1' + new URL(chat).pathname, chat).href;
@@ -435,7 +596,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await page.getByTestId('thread-secondary-hide').click();
   await expect(composer).toHaveText('My draft');
   await expect(page).toHaveURL(chat);
-  await page.getByRole('button', { name: 'Advanced view', exact: true }).click();
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Advanced view', exact: true }));
   await expect(page.locator('.bt-basic')).toHaveCount(0);
   const rail = page.locator('.sidebar--global');
   const activeThread = rail.locator('[data-testid="project-thread-row"][aria-current="true"]');
@@ -451,7 +612,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await renamed.click();
   await expect(profile.getByRole('heading', { name: 'Interview Coach' })).toBeVisible();
   await expect(page).toHaveURL(chat);
-  await expect(page.locator('.nav-item').filter({ hasText: /^Bots$/ }).first()).toBeVisible();
+  await expect(organizeBots(page)).toBeVisible();
 
   await page.getByTestId('nav-agents').click();
   const cards = page.locator('.agent-card.is-thread');
@@ -496,4 +657,55 @@ test('a ten-minute direct routine posts in the main chat without starting a prov
   expect(thread).toMatchObject({ status: 'idle', providerThreadId: null });
   const { events } = await (await page.request.get(api + '/events')).json();
   expect(events.filter((event: { type: string }) => event.type === 'client/turn/requested')).toHaveLength(0);
+});
+
+test('the Bot activity tab shows live work and opens the routine result', async ({ app, home }) => {
+  const page = app.window;
+  const rpc = async (method: string, args: Record<string, unknown>) => {
+    const response = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, { data: { method, args } });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).value;
+  };
+  const path = join(home, 'bot-activity-project');
+  mkdirSync(path);
+  const response = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  const projectId = (await response.json()).project.id;
+  const bot = 'Project Scout';
+  await rpc('create', { name: bot, projectId, providerId: 'fake' });
+  await rpc('addRoutine', { bot, routine: { name: 'Check supplies', kind: 'reminder', cron: '0 9 * * *', prompt: 'Review the supply list.', enabled: false } });
+
+  await openNotifications(page);
+  const panel = page.locator('.quick-access-panel');
+  const tabs = panel.getByRole('tablist');
+  const activityTab = tabs.getByRole('tab', { name: /^Bot activity/ });
+  await expect(tabs.getByRole('tab')).toHaveCount(3);
+  await expect(panel).toContainText('0 unread');
+  await tabs.getByRole('tab', { name: 'Notifications' }).press('End');
+  await expect(activityTab).toBeFocused();
+  const activity = panel.getByRole('tabpanel');
+  await expect(activity.getByText('No recent bot activity.')).toBeVisible();
+  const { threadId } = await rpc('runRoutine', { bot, routineId: 'check-supplies' });
+  const result = activity.getByRole('button', { name: /Check supplies.*Posted to chat/ });
+  await expect(result).toBeVisible();
+
+  await tabs.getByRole('tab', { name: 'Notifications' }).click();
+  await expect(result).toBeHidden();
+  await rpc('send', { bot, message: 'delay:6000 Check the project' });
+  await expect(activityTab).toHaveAccessibleName('Bot activity, 1 working');
+  await activityTab.click();
+  await expect(activity.getByRole('button', { name: /Project Scout Chat Working/ })).toBeVisible();
+  await expect(activityTab).toHaveAccessibleName('Bot activity', { timeout: 12_000 });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect.poll(() => tabs.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  const returnTarget = await page.locator('.titlebar-bell').isVisible() ? page.locator('.titlebar-bell') : moreControls(page);
+  await expect(returnTarget).toBeFocused();
+  await openNotifications(page);
+  await activityTab.click();
+  await result.click();
+  await expect(panel).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
+  await expect(page.getByTestId('thread-timeline').getByText('Review the supply list.', { exact: true })).toBeVisible();
 });

@@ -5,7 +5,7 @@ import { useData, useInbox, useInboxRead, useUi, useInboxScopeProjectId } from '
 import { classifyEntry, FEED_CATEGORIES, type FeedCategoryId } from '@zana-ai/zcc-domain/feed-categories';
 import { inboxPrimaryTitle, inboxSecondaryLine } from '../lib/inboxPresentation.js';
 import { focusInboxEntry } from '../lib/inboxNavigation.js';
-import { QuickAccessPanel } from './QuickAccessPanel.js';
+import { QuickAccessPanelContent } from './QuickAccessPanel.js';
 import { ZanaFairy } from './fairy/ZanaFairy.js';
 
 /**
@@ -57,7 +57,6 @@ function sectionFor(entry: InboxEntry): FeedCategoryId | 'other' {
 }
 
 export function NotificationsDrawer() {
-  const open = useUi((s) => s.notificationsDrawerOpen);
   const setOpen = useUi((s) => s.setNotificationsDrawerOpen);
   const entries = useInbox((s) => s.entries);
   const readIds = useInboxRead((s) => s.readIds);
@@ -89,8 +88,6 @@ export function NotificationsDrawer() {
     };
   }, [entries, readIds, scopeProjectId]);
 
-  if (!open) return null;
-
   const total = sections.worthy.length;
 
   const goToInbox = () => {
@@ -109,9 +106,9 @@ export function NotificationsDrawer() {
   const scopeName = scopeProjectId ? projects.find((p) => p.id === scopeProjectId)?.name ?? 'This project' : 'All projects';
 
   return (
-    <QuickAccessPanel kind="notifications" summary={`${sections.total} unread · ${scopeName}`}
+    <QuickAccessPanelContent summary={`${sections.total} unread · ${scopeName}`}
       footer={sections.total > total ? `View all in Inbox · showing ${total} of ${sections.total}` : 'View all in Inbox'}
-      onViewAll={goToInbox}>
+      onViewAll={goToInbox} footerButtonClass="notifications-drawer-view-all">
       {total === 0 ? (
         <div className="quick-access-empty">
           <span className="quick-access-empty-icon quick-access-empty-icon--fairy"><ZanaFairy mood="still" /></span>
@@ -155,6 +152,6 @@ export function NotificationsDrawer() {
           })}
         </div>
       )}
-    </QuickAccessPanel>
+    </QuickAccessPanelContent>
   );
 }

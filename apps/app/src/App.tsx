@@ -10,18 +10,20 @@ import {
 import { ConversationHistoryDialog } from './components/history/ConversationHistoryDialog.js';
 import '@/lib/monaco-loader';
 import './styles/shell-inset.css';
+import './styles/macos-floating-chrome.css';
+import './styles/macos-floating-agents.css';
+import './styles/macos-floating-panes.css';
+import { useModalTitleBarDim } from './hooks/useModalTitleBarDim.js';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Bell, PlayCircle, Star } from 'lucide-react';
-import { TitlebarThemeToggle } from './components/TitlebarThemeToggle.js';
+import { Bell, PlayCircle } from 'lucide-react';
+import { TitlebarControls } from './components/TitlebarControls.js';
 import { HelpProvider } from './components/help/HelpProvider.js';
 import { HelpToggle } from './components/help/HelpToggle.js';
-import { HelpMenu } from './components/help/HelpMenu.js';
 import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
-import { InstanceMenu } from './components/InstanceMenu.js';
 import { Sidebar } from './components/Sidebar.js';
-import { BasicConversationSidebar, BasicShellHeading, BasicUiModeSwitch, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
+import { BasicConversationSidebar, BasicShellHeading, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
 import { isBasicUiRouteSupported, useBasicUi } from './lib/basic-ui.js';
 import { MobileAgentNavigation } from './components/MobileAgentNavigation.js';
 import {
@@ -53,8 +55,7 @@ import { ShortcutsHelp } from './components/ShortcutsHelp.js';
 import { AgentModalHost } from './components/AgentModalHost.js';
 import { ThreadModal } from './components/ThreadModal.js';
 import { SessionMoveDialog } from './components/SessionMoveDialog.js';
-import { FavoriteAgentsDrawer } from './components/FavoriteAgentsDrawer.js';
-import { NotificationsDrawer } from './components/NotificationsDrawer.js';
+import { QuickAccessDrawers } from './components/QuickAccessDrawers.js';
 import { HostInstallDrawer } from './components/HostInstallDrawer.js';
 import { Walkthrough } from './components/Walkthrough.js';
 import { OnboardingHost } from './components/onboarding/Onboarding.js';
@@ -259,8 +260,10 @@ function AppShell() {
   const hasPluginTabs = useApplicationTabs(s => s.open.some(tab => tab.kind === 'plugin' && (!getScopedProjectId() || tab.projectId === getScopedProjectId())));
   const onboardingActive = useOnboarding(s => !s.loaded || s.open);
   const threadTabsEnabled = useData((s) => s.threadTabsEnabled);
+  const glassModeEnabled = useData((s) => s.glassModeEnabled);
   useRouteSync();
   useEffect(installAgentBoardMoves, []);
+  useModalTitleBarDim();
   const init = useData((s) => s.init);
   const route = useRouteState();
   const location = useLocation();
@@ -291,7 +294,6 @@ function AppShell() {
     if (nav === 'suggestions' && !suggestionsEnabled) useUi.getState().setNav('home');
   }, [nav, suggestionsEnabled]);
   const unreadInbox = useUnreadInboxCount();
-  const favoritesOpen = useUi((s) => s.favoritesDrawerOpen);
   const notificationsOpen = useUi((s) => s.notificationsDrawerOpen);
   // Count only LIVE followed agents — the same intersection the drawer renders —
   // so the badge can't say "3" while the drawer shows "0" after a relaunch
@@ -805,6 +807,8 @@ function AppShell() {
       data-ui-mode={basicUi ? 'basic' : 'advanced'}
       data-mobile={mobileNavigation.isCompact}
       data-platform={shellChrome.platform}
+      data-surface={shellChrome.surface}
+      data-glass-mode={glassModeEnabled && shellChrome.surface === 'desktop' && shellChrome.platform === 'macos'}
       data-fullscreen={shellChrome.isFullScreen}
       data-traffic-lights={shellChrome.reserveMacosTrafficLights}
       data-windows-caption={shellChrome.reserveWindowsCaptionButtons}
@@ -824,43 +828,9 @@ function AppShell() {
             compact={mobileNavigation.isCompact}
           />
         )}
-        <InstanceMenu />
-        <HelpMenu discoveryEnabled={projectsLoaded && !onboardingActive && !mobileNavigation.isCompact && !isScopedWindow()} />
-        <button
-          type="button"
-          className={`titlebar-fav ${favoriteCount > 0 ? 'has-favs' : ''} ${favoritesOpen ? 'active' : ''}`}
-          onClick={() => useUi.getState().toggleFavoritesDrawer()}
-          aria-pressed={favoritesOpen}
-          aria-expanded={favoritesOpen}
-          aria-controls={favoritesOpen ? 'favorites-panel' : undefined}
-          aria-label={favoriteCount > 0 ? `Followed agents — ${favoriteCount}` : 'Followed agents'}
-          title={favoriteCount > 0 ? `Followed agents — ${favoriteCount}` : 'Followed agents'}
-        >
-          <Star size={15} fill={favoritesOpen ? 'currentColor' : 'none'} />
-          {favoriteCount > 0 && (
-            <span className="titlebar-fav-badge" aria-hidden="true">
-              {favoriteCount > 99 ? '99+' : favoriteCount}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          className={`titlebar-bell ${unreadInbox > 0 ? 'has-unread' : ''} ${notificationsOpen ? 'active' : ''}`}
-          onClick={() => useUi.getState().toggleNotificationsDrawer()}
-          aria-pressed={notificationsOpen}
-          aria-expanded={notificationsOpen}
-          aria-controls={notificationsOpen ? 'notifications-panel' : undefined}
-          aria-label={unreadInbox > 0 ? `Notifications — ${unreadInbox} unread` : 'Notifications'}
-          title={unreadInbox > 0 ? `Notifications — ${unreadInbox} unread` : 'Notifications'}
-        >
-          <Bell size={15} fill={notificationsOpen ? 'currentColor' : 'none'} />
-          {unreadInbox > 0 && (
-            <span className="titlebar-bell-badge" aria-hidden="true">
-              {unreadInbox > 99 ? '99+' : unreadInbox}
-            </span>
-          )}
-        </button>
-        {!mobileNavigation.isCompact && <><TitlebarThemeToggle /><BasicUiModeSwitch /></>}
+        {!mobileNavigation.isCompact && <TitlebarControls basic={basicUi} unread={unreadInbox}
+          favorites={favoriteCount} notificationsOpen={notificationsOpen}
+          discoveryEnabled={projectsLoaded && !onboardingActive && !isScopedWindow()} />}
         <div id={MOBILE_THREAD_CONTROLS_ID} className="mobile-thread-controls-slot" />
         <div id={MOBILE_THREAD_ACTIONS_ID} className="mobile-thread-actions-slot" />
       </div>
@@ -969,8 +939,7 @@ function AppShell() {
       <AgentModalHost />
       <ThreadModalHost />
       <SessionMoveDialog />
-      <FavoriteAgentsDrawer />
-      <NotificationsDrawer />
+      <QuickAccessDrawers />
       <HostInstallDrawer />
       <OnboardingHost />
       {!onboardingActive && <WalkthroughHost />}

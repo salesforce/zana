@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
-const OVERLAY_SELECTOR = '[role="dialog"][aria-modal="true"], .consent-overlay, .modal-backdrop, .titlebar-threads-menu[open], .titlebar-thread-context-menu, .instance-menu[open], .thread-tool-drag-shield, .thread-tool-menu, .thread-context-popover, .help-menu-popover';
+const OVERLAY_SELECTOR = '[role="dialog"][aria-modal="true"], .consent-overlay, .modal-backdrop, .titlebar-threads-menu[open], .titlebar-thread-context-menu, .instance-menu[open], .titlebar-more-panel:not([hidden]), .thread-tool-drag-shield, .thread-tool-menu, .thread-context-popover, .help-menu-popover';
 
 function isDisplayed(element: Element): boolean {
   const view = element.ownerDocument.defaultView;

@@ -9,6 +9,19 @@ import { collectPluginAppRegistrations } from './internal/plugin-app-collector.j
 import { shimLegacyExtensionManifest } from './legacy-shim.js';
 
 describe('definePluginApp', () => {
+  it('collects and validates a Notifications section in both app hosts', () => {
+    const Section = () => null;
+    const definition = (component: typeof Section) => definePluginApp(app => app.slots.navPanel({
+      id: 'activity', path: 'activity', title: 'Activity', icon: 'Bell', component: Section,
+      experimental_activityPanel: component
+    }));
+    expect(collectPluginApp('example', 1, definition(Section)).navPanels[0]?.experimental_activityPanel).toBe(Section);
+    expect(collectPluginAppRegistrations(definition(Section)).navPanels[0]?.experimental_activityPanel).toBe(Section);
+    const invalid = definition('section' as unknown as typeof Section);
+    expect(() => collectPluginApp('example', 1, invalid)).toThrow(/experimental_activityPanel/);
+    expect(() => collectPluginAppRegistrations(invalid)).toThrow(/experimental_activityPanel/);
+  });
+
   it('preserves per-tab footer ownership without changing the default', () => {
     const slots = collectPluginApp('example', 1, definePluginApp(app => {
       app.slots.projectTab({ id: 'workbench', label: 'Workbench', statusbar: 'hidden', component: () => null });
@@ -597,14 +610,14 @@ describe.each([
 describe.each([
   ['host', (definition: ReturnType<typeof definePluginApp>) => collectPluginApp('test', 1, definition)],
   ['test harness', collectPluginAppRegistrations]
-] as const)('%s Basic sidebar registration', (_name, collect) => {
+] as const)('%s sidebar registration', (_name, collect) => {
   const registration = { id: 'sample', path: 'sample', title: 'Sample', icon: 'List', component: () => null };
-  it('retains the optional component and rejects a malformed contribution', () => {
+  it.each(['experimental_basicSidebarSection', 'experimental_sidebarSection'] as const)('validates %s', (key) => {
     const section = () => null;
     const appWith = (value: unknown) => definePluginApp(app => app.slots.navPanel({
-      ...registration, experimental_basicSidebarSection: value as typeof section
+      ...registration, [key]: value as typeof section
     }));
-    expect(collect(appWith(section)).navPanels[0]?.experimental_basicSidebarSection).toBe(section);
-    expect(() => collect(appWith(42))).toThrow(/experimental_basicSidebarSection/);
+    expect(collect(appWith(section)).navPanels[0]?.[key]).toBe(section);
+    expect(() => collect(appWith(42))).toThrow(key);
   });
 });

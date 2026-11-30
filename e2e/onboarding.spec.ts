@@ -1,3 +1,4 @@
+import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
 /** Non-blocking onboarding companion through real Electron: skip, access, bundle install, tour, restart and resume. */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -28,7 +29,7 @@ async function skipHarness(win: Page) {
 }
 async function resume(win: Page, button = 'Resume setup') {
   // Settings lives in the Advanced sidebar.
-  await win.getByTestId('basic-ui-mode-advanced').click();
+  await selectTitlebarControl(win, win.getByTestId('basic-ui-mode-advanced'));
   await win.getByRole('link', { name: 'Settings', exact: true }).click();
   await win.getByTestId('settings-nav-global').click();
   await win.getByRole('button', { name: button, exact: true }).click();

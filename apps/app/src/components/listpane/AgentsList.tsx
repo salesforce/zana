@@ -16,7 +16,7 @@ import { ExecutionJobDetails } from '@/components/ExecutionJobDetails';
 import { ThreadListEntry } from '@/components/ThreadListEntry';
 import { ProviderIcon } from '@/components/thread/pickers/ProviderIcon';
 import { FleetKindChip } from '@/components/FleetKindChip';
-import { agentSessionTransport, squadTransportClass, squadTransportKind } from '@/lib/squad-transport';
+import { agentSessionTransport, modernSquadDescription, squadTransportClass, squadTransportKind, withModernSquadLabel } from '@/lib/squad-transport';
 import { isVisibleThread, threadFleetItem } from '@/components/fleet-item';
 import { threadStatusToAgentState } from '@/components/thread/thread-timeline-model';
 import { useAgentCardActions, AgentCardMenu, clampMenuAnchor } from '@/components/agentCardActions';
@@ -792,7 +792,8 @@ function AgentWorkerRow({
       }}
       onContextMenu={(e) => onContextMenu(e, row)}
       aria-current={active ? 'true' : undefined}
-      title={`${t.title} — ${row.projectName} · ${STATE_LABEL[row.state]}`}
+      aria-description={modernSquadDescription(Boolean(row.modernThreadId))}
+      title={withModernSquadLabel(`${t.title} — ${row.projectName} · ${STATE_LABEL[row.state]}`, Boolean(row.modernThreadId))}
     >
       <span className={`tab-agent-dot agent-${exited ? 'done' : row.state}`} aria-hidden="true" />
       <span className="agents-worker-title">{label}</span>
@@ -876,7 +877,8 @@ function AgentSideListRow({
       }}
       onContextMenu={(e) => onContextMenu(e, row)}
       aria-current={active ? 'true' : undefined}
-      title={`${t.title} — ${row.projectName} · ${STATE_LABEL[row.state]}`}
+      aria-description={modernSquadDescription(Boolean(t.cohort) && transport === 'MODERN')}
+      title={withModernSquadLabel(`${t.title} — ${row.projectName} · ${STATE_LABEL[row.state]}`, Boolean(t.cohort) && transport === 'MODERN')}
     >
       <span className="agents-row-icon">
         {row.modernThread ? <ProviderIcon providerId={row.modernThread.providerId} size={13} /> : profileIcon(t.profile, 13)}

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { SshConnectionPreparation, type SshConnectionSource } from './ssh-connection-providers.js';
+import { serializeSshPreparation, SshConnectionPreparation, type SshConnectionSource } from './ssh-connection-providers.js';
 
 const remote = { host: 'managed', user: 'dev' };
 function fixture() {
@@ -13,6 +13,23 @@ function fixture() {
   return { lifetime, owns, prepare, source, sources, onProvider, request, runner, run };
 }
 afterEach(() => vi.useRealTimers());
+it('waits for the provider to finish cleanup and releases cancelled waiters', async () => {
+  const f = fixture();
+  const provider = serializeSshPreparation(f.source.provider);
+  const cleanup = Promise.withResolvers<{ status: 'ready' }>();
+  f.prepare.mockReturnValueOnce(cleanup.promise);
+  const first = provider.prepare(remote, f.request.signal);
+  f.request.abort();
+  const waiter = new AbortController();
+  const cancelled = provider.prepare(remote, waiter.signal);
+  const next = provider.prepare(remote, f.lifetime.signal);
+  waiter.abort();
+  await expect(cancelled).rejects.toThrow();
+  expect(f.prepare).toHaveBeenCalledOnce();
+  cleanup.resolve({ status: 'ready' });
+  await first; await next;
+  expect(f.prepare).toHaveBeenCalledTimes(2);
+});
 it('selects an owner on the server and passes the validated identity without allowing mutation', async () => {
   const f = fixture(); f.owns.mockImplementationOnce(async identity => { identity.host = 'other'; return false; });
   await f.run(); expect(remote.host).toBe('managed'); expect(f.prepare).not.toHaveBeenCalled(); expect(f.onProvider).not.toHaveBeenCalled();
@@ -48,6 +65,44 @@ it('serializes one provider across different workspaces without starting another
   const first = f.run(); await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledOnce());
   await expect(f.runner.prepare({ host: 'another' }, f.request.signal, f.onProvider)).rejects.toThrow('already being prepared');
   expect(f.prepare).toHaveBeenCalledOnce(); finish(); await first; await f.run();
+});
+it('replaces exactly the conflicting preparation and ignores its late success', async () => {
+  const f = fixture();
+  const old = Promise.withResolvers<{ status: 'ready' }>();
+  const replacement = Promise.withResolvers<{ status: 'ready' }>();
+  f.prepare.mockImplementationOnce(() => old.promise).mockImplementationOnce(() => replacement.promise);
+  const stopped = expect(f.run()).rejects.toThrow('stopped by Retry');
+  await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledOnce());
+  const conflict = await f.run().catch(error => error);
+  expect(conflict.retryPreparationId).toEqual(expect.any(String));
+  const retry = () => f.runner.prepare(remote, f.request.signal, f.onProvider, conflict.retryPreparationId);
+  const next = retry();
+  await expect(retry()).rejects.toThrow('changed or finished');
+  await stopped;
+  old.resolve({ status: 'ready' });
+  await expect(f.run()).rejects.toMatchObject({ retryPreparationId: expect.not.stringMatching(conflict.retryPreparationId) });
+  expect(f.prepare).toHaveBeenCalledTimes(2);
+  replacement.resolve({ status: 'ready' });
+  await next;
+  await expect(retry()).rejects.toThrow('changed or finished');
+  await f.run();
+});
+it('keeps other SSH hosts, users and jump hosts isolated even with the current attempt ID', async () => {
+  const f = fixture();
+  const active = Promise.withResolvers<{ status: 'ready' }>();
+  f.prepare.mockImplementationOnce(() => active.promise);
+  const pending = f.run();
+  await vi.waitFor(() => expect(f.prepare).toHaveBeenCalledOnce());
+  const { retryPreparationId } = await f.run().catch(error => error);
+  for (const identity of [{ ...remote, host: 'other' }, { ...remote, user: 'other' }, { ...remote, proxyJump: 'bastion' }]) {
+    const start = (id?: string) => f.runner.prepare(identity, f.request.signal, f.onProvider, id);
+    await expect(start()).rejects.toMatchObject({ message: expect.stringContaining('another machine'), retryPreparationId: undefined });
+    await expect(start(retryPreparationId)).rejects.toThrow('changed or finished');
+  }
+  f.owns.mockResolvedValueOnce(false);
+  await expect(f.runner.prepare(remote, f.request.signal, f.onProvider, retryPreparationId)).rejects.toThrow('changed or finished');
+  expect(f.prepare).toHaveBeenCalledOnce();
+  active.resolve({ status: 'ready' }); await pending;
 });
 it.each(['request', 'lifetime'] as const)('cancels an active callback on %s abort even when it ignores cancellation', async reason => {
   const f = fixture(); f.prepare.mockImplementationOnce(() => new Promise(() => {}));

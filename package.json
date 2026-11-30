@@ -64,6 +64,7 @@
     "squad-cheat-sheet": "tsx scripts/generate-squad-cheat-sheet.ts",
     "test:squad-cheat-sheet": "vitest run scripts/squad-cheat-sheet.guard.test.ts",
     "check:release-notes": "node scripts/check-release-notes.mjs",
+    "check:docs-required": "node scripts/check-docs-required.mjs",
     "clean:dist": "node scripts/clean-dist.mjs",
     "dist": "pnpm --filter @zana-ai/zcc-desktop package",
     "dist:mac": "pnpm --filter @zana-ai/zcc-desktop package:mac",

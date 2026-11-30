@@ -13,8 +13,10 @@ vi.mock('../../lib/inboxNavigation.js', () => ({ focusInboxEntry: calls.focusInb
 
 import { useUi, useData, useInbox, useInboxRead, useFavoriteAgents, favoriteKey } from '../../store.js';
 import { useThreads } from '../../thread-store.js';
-import { FavoriteAgentsDrawer, sectionOfThread } from '../FavoriteAgentsDrawer.js';
-import { NotificationsDrawer } from '../NotificationsDrawer.js';
+import { sectionOfThread } from '../FavoriteAgentsDrawer.js';
+import { QuickAccessDrawers } from '../QuickAccessDrawers.js';
+import { definePluginApp } from '@zana-ai/zcc-plugin-sdk';
+import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots.js';
 
 function entry(id: string, props: Partial<InboxEntry> = {}): InboxEntry {
   return { id, projectId: 'p1', ts: Date.UTC(2026, 8, 17), subject: id, docs: [], ...props } as InboxEntry;
@@ -28,10 +30,10 @@ function thread(id: string, props: Partial<ThreadListItem> = {}): ThreadListItem
 }
 function setup() {
   return render(<MemoryRouter>
-    <button className="titlebar-bell" onClick={() => useUi.getState().toggleNotificationsDrawer()}>Bell</button>
-    <button className="titlebar-fav" onClick={() => useUi.getState().toggleFavoritesDrawer()}>Star</button>
+    <button className="titlebar-bell has-unread" onClick={() => useUi.getState().toggleNotificationsDrawer()}>Bell</button>
+    <button className="titlebar-more" onClick={() => useUi.getState().toggleFavoritesDrawer()}>Star</button>
     <button>Workspace</button>
-    <FavoriteAgentsDrawer /><NotificationsDrawer />
+    <QuickAccessDrawers />
   </MemoryRouter>);
 }
 beforeEach(() => {
@@ -48,6 +50,42 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('quick access panel interactions', () => {
+  it('opens the third tab with project-scoped activity and a live badge', () => {
+    const id = 'activity-example';
+    interpretPluginApp(id, definePluginApp(app => app.slots.navPanel({
+      id: 'example', title: 'Example', icon: 'Bell', component: () => null,
+      experimental_activityPanel: ({ projectId, onNavigate, onWorkingCountChange }) => (
+        <button onClick={onNavigate} ref={node => { if (node) onWorkingCountChange(projectId ? 1 : 2); }}>
+          Activity for {projectId ?? 'all projects'}
+        </button>
+      )
+    })));
+    try {
+      setup();
+      fireEvent.click(screen.getByText('Bell'));
+      expect(screen.queryByRole('button', { name: 'Activity for all projects' })).toBeNull();
+      expect(screen.getByText('0 unread · All projects')).toBeTruthy();
+      expect(screen.getAllByRole('tab').map(tab => tab.id)).toEqual([
+        'quick-access-notifications', 'quick-access-favorites', 'quick-access-activity'
+      ]);
+      fireEvent.keyDown(screen.getByRole('tab', { name: 'Notifications' }), { key: 'End' });
+      expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Bot activity, 2 working', selected: true }));
+      expect(screen.getByRole('button', { name: 'Activity for all projects' })).toBeTruthy();
+      act(() => useUi.setState({ focusedProjectId: 'p1' }));
+      expect(screen.getByRole('tab', { name: 'Bot activity, 1 working', selected: true })).toBeTruthy();
+      fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'Escape' });
+      expect(document.activeElement).toBe(screen.getByText('Bell'));
+      fireEvent.click(screen.getByText('Bell'));
+      fireEvent.click(screen.getByRole('tab', { name: /Bot activity/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Activity for p1' }));
+      expect(screen.queryByRole('complementary')).toBeNull();
+      fireEvent.click(screen.getByText('Star'));
+      expect(screen.queryByRole('button', { name: /Activity for/ })).toBeNull();
+    } finally {
+      act(() => clearPluginSlots(id));
+    }
+  });
+
   it('switches a single panel from both launch buttons and persists mutually exclusive state', () => {
     setup();
     expect(screen.queryByRole('complementary')).toBeNull();
@@ -67,6 +105,18 @@ describe('quick access panel interactions', () => {
     fireEvent.click(screen.getByText('Star'));
     fireEvent.click(screen.getByText('Star'));
     expect(screen.queryByRole('complementary')).toBeNull();
+  });
+
+  it.each(['desktop', 'mobile'] as const)('returns focus to the %s launcher when the unread bell is absent', surface => {
+    const launcher = render(<MemoryRouter>
+      {surface === 'desktop' ? <button className="titlebar-more">More controls</button>
+        : <div className="sidebar-trigger-overlay"><button>Open navigation</button></div>}
+      <QuickAccessDrawers />
+    </MemoryRouter>).getByRole('button');
+    act(() => useUi.getState().setNotificationsDrawerOpen(true));
+    fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'Escape' });
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(document.activeElement).toBe(launcher);
   });
 
   it('supports roving tab keys, Escape and focus restoration', () => {

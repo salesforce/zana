@@ -65,15 +65,20 @@ test('balanced thread header keeps context accessible and actions reachable at n
         const bounds = element.getBoundingClientRect();
         const heading = element.querySelector('h1')!.getBoundingClientRect();
         const metadata = element.querySelector('.thread-detail-meta')!.getBoundingClientRect();
-        return element.scrollWidth <= element.clientWidth + 1 && heading.width > 40 && metadata.top >= heading.bottom
-          && [...element.querySelectorAll('button')].every(button => {
+        return {
+          headerFits: element.scrollWidth <= element.clientWidth + 1,
+          titleFits: heading.width > 40,
+          metadataBelowTitle: metadata.top >= heading.bottom,
+          misplacedButtons: [...element.querySelectorAll('button')].flatMap(button => {
             const rect = button.getBoundingClientRect();
-            return rect.left >= bounds.left && rect.right <= bounds.right + 1
+            const fits = rect.left >= bounds.left && rect.right <= bounds.right + 1
               && (button.closest('.thread-detail-meta')
                 ? rect.top >= metadata.top && rect.bottom <= metadata.bottom + 1
                 : Math.abs(rect.top + rect.height / 2 - (heading.top + heading.height / 2)) < 2);
-          });
-      })).toBe(true);
+            return fits ? [] : [button.getAttribute('aria-label') || button.title || button.className];
+          })
+        };
+      })).toEqual({ headerFits: true, titleFits: true, metadataBelowTitle: true, misplacedButtons: [] });
       await context.click();
       await expect(dialog).toBeVisible();
       expect(await dialog.evaluate(element => {

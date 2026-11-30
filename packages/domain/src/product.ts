@@ -2565,6 +2565,8 @@ export interface AppConfig {
   threadTabsEnabled?: boolean;
   /** Drag thread tools between right and bottom panels. Defaults on. */
   dockableThreadToolsEnabled?: boolean;
+  /** Opt in to the Floating glass workspace on macOS desktop. */
+  glassModeEnabled?: boolean;
   /**
    * Idle / blocked dwell (seconds) before the catch-up-summary add-on fires its
    * micro-call. On the working/blocked → idle edge (or entering 'blocked'), the
@@ -6481,6 +6483,8 @@ export interface PluginAppEntry {
   collection?: 'coding-agents';
   /** Offer this plugin’s enable switch in Experimental settings. */
   experimental?: true;
+  /** The host requires this plugin to stay installed and enabled. */
+  alwaysEnabled?: true;
   status: 'running' | 'disabled' | 'degraded' | 'needs-configuration';
   statusDetail?: string | null;
   /** Host-derived recovery choices; local paths and replacement sources remain private. */

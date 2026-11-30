@@ -32,11 +32,31 @@ export function navPanelListsInExtensionsHub(placement?: PluginNavPanelPlacement
 
 export interface BasicSidebarSectionProps {
   searchQuery: string;
+  /** The section is displayed in the compact navigation drawer. */
+  compact?: boolean;
   activeThreadId: string | null;
   projectIds: readonly string[];
   openThread(threadId: string): void;
   /** Omit these threads from ordinary history while the section represents them. */
   registerThreads(threadIds: readonly string[]): () => void;
+}
+
+export interface PluginSidebarSectionProps {
+  activeThreadId: string | null;
+  openThread(threadId: string): void;
+  /** Opens the plugin’s full panel from its expanded sidebar section. */
+  panelLink: ReactNode;
+  dragHandle?: HTMLAttributes<HTMLElement>;
+  onNavigate?: (event: { preventDefault(): void }) => void;
+}
+
+export interface PluginActivityPanelProps {
+  /** The drawer's project scope, or null when showing all projects. */
+  projectId: string | null;
+  /** Close the drawer after navigating to an activity item. */
+  onNavigate(): void;
+  /** Report the current number of working bots in this project scope. */
+  onWorkingCountChange(count: number): void;
 }
 
 export interface PluginNavPanelRegistration extends PluginSlotBase {
@@ -53,6 +73,10 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
   component: ComponentType<PluginNavPanelProps>;
   experimental_sidebarAccessory?: ComponentType;
   experimental_basicSidebarSection?: ComponentType<BasicSidebarSectionProps>;
+  /** Replaces the destination row in the expanded desktop sidebar. */
+  experimental_sidebarSection?: ComponentType<PluginSidebarSectionProps>;
+  /** Contributes recent or live bot activity to the titlebar's Bot activity tab. */
+  experimental_activityPanel?: ComponentType<PluginActivityPanelProps>;
   headerContent?: ComponentType<PluginNavPanelProps>;
 }
 
@@ -1586,6 +1610,12 @@ export function collectPluginApp(
         ) {
           throw new Error(`${kind}: "experimental_basicSidebarSection" must be a React component function when set`);
         }
+        if (registration.experimental_sidebarSection !== undefined && typeof registration.experimental_sidebarSection !== 'function') {
+          throw new Error(`${kind}: "experimental_sidebarSection" must be a React component function when set`);
+        }
+        if (registration.experimental_activityPanel !== undefined && typeof registration.experimental_activityPanel !== 'function') {
+          throw new Error(`${kind}: "experimental_activityPanel" must be a React component function when set`);
+        }
         if (
           registration.placement !== undefined &&
           !PLUGIN_NAV_PANEL_PLACEMENTS.includes(registration.placement)
@@ -1601,6 +1631,8 @@ export function collectPluginApp(
             ...(registration.placement ? { placement: registration.placement } : {}),
             component: requireComponent(kind, 'component', registration.component),
             ...(registration.experimental_basicSidebarSection ? { experimental_basicSidebarSection: registration.experimental_basicSidebarSection } : {}),
+            ...(registration.experimental_sidebarSection ? { experimental_sidebarSection: registration.experimental_sidebarSection } : {}),
+            ...(registration.experimental_activityPanel ? { experimental_activityPanel: registration.experimental_activityPanel } : {}),
             ...(registration.experimental_sidebarAccessory
               ? { experimental_sidebarAccessory: registration.experimental_sidebarAccessory }
               : {}),

@@ -85,9 +85,22 @@ test('sidebar project search, keyboard actions, and Settings stay usable in both
     await win.evaluate((value) => window.cc.config.set({ theme: value }), theme);
     await expect(win.locator('html')).toHaveAttribute('data-theme', theme);
     const settings = rail.getByRole('link', { name: 'Settings', exact: true });
-    await expect(settings).toHaveText('Settings');
+    await expect(settings).toHaveText('');
+    await expect(settings.locator('svg')).toBeVisible();
     await expect(settings).toBeInViewport();
-    expect(await rail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(settings.locator('+ button')).toHaveAccessibleName('New Window');
+    await expect(rail.getByLabel('Sidebar utilities').locator(':scope > :last-child')).toHaveAccessibleName('More');
+    // The resize handle intentionally extends into the gutter. Measure sidebar content on its own.
+    const contentFits = await rail.locator(':scope > .sidebar-resizer').evaluate((handle: HTMLElement) => {
+      const sidebar = handle.parentElement!;
+      handle.hidden = true;
+      try {
+        return sidebar.scrollWidth <= sidebar.clientWidth;
+      } finally {
+        handle.hidden = false;
+      }
+    });
+    expect(contentFits).toBe(true);
     await captureElectronScreenshot(app.electron, win, testInfo.outputPath(`sidebar-${theme}.png`));
   }
   await rail.getByRole('link', { name: 'Settings', exact: true }).click();

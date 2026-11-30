@@ -21,6 +21,13 @@ function ref(args: Record<string, unknown>, field = 'bot'): string {
 
 export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: BotService): void {
   zcc.rpc.method('list', () => service.listViews());
+  zcc.rpc.method('activity', raw => {
+    const { projectId } = record(raw);
+    if (projectId != null && (typeof projectId !== 'string' || !projectId.trim())) {
+      throw new BotValidationError('Invalid project ID');
+    }
+    return service.activity(projectId ?? null);
+  });
   zcc.rpc.method('threadBot', async raw => {
     const args = record(raw);
     const role = service.roleOf(ref(args, 'threadId'));
@@ -69,16 +76,19 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     return service.runRoutine(ref(args), ref(args, 'routineId'));
   });
   zcc.rpc.method('catalog', async (raw) => {
-    const providerId = typeof record(raw).providerId === 'string' ? (record(raw).providerId as string).trim() : '';
+    const args = record(raw);
+    const providerId = typeof args.providerId === 'string' ? args.providerId.trim() : '';
     const [projects, providers] = await Promise.all([
       zcc.sdk.projects.list().catch(() => []),
       zcc.sdk.providers.list().catch(() => [])
     ]);
     let models: string[] = [];
     let modelError: string | null = null;
-    if (providerId) {
+    const machines = projects.find(row => row.id === args.projectId)?.executionMachines;
+    const machine = args.hostId ? machines?.find(row => row.id === args.hostId) : machines?.find(row => row.isDefault);
+    if (providerId && (!args.hostId || machine)) {
       try {
-        const catalog = await zcc.sdk.providers.models({ providerId });
+        const catalog = await zcc.sdk.providers.models({ providerId, ...(machine ? { hostId: machine.id } : {}) });
         models = catalog.models.map((row) => row.model || row.id);
         modelError = catalog.modelLoadError?.code ?? null;
       } catch (error) {
@@ -91,6 +101,10 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
       models,
       modelError
     };
+  });
+  zcc.rpc.method('machines', async (raw) => {
+    const { projectId } = record(raw);
+    return (await zcc.sdk.projects.list()).find(row => row.id === projectId)?.executionMachines ?? [];
   });
   zcc.rpc.method('nextRuns', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
@@ -148,6 +162,9 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
       }
     });
   }
+  zcc.events.on('thread.archived', event => {
+    if (isBotThread(event.threadId)) service.changed();
+  });
   zcc.events.on('thread.deleted', async (event) => {
     if (!isBotThread(event.threadId)) return;
     service.changed();

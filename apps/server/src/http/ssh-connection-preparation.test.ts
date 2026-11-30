@@ -9,7 +9,7 @@ function fixture() {
   const response = Object.assign(new EventEmitter(), { destroyed: false });
   const prepare = vi.fn(async (_remote, _signal, notify) => { notify('Provider'); });
   const ctx = { plugins: { prepareSshConnection: prepare } } as unknown as ProductHttpContext;
-  const emit = vi.fn(); const run = () => prepareSshConnection(ctx, response as ServerResponse, { host: 'managed' }, emit);
+  const emit = vi.fn(); const run = (retryPreparationId?: string) => prepareSshConnection(ctx, response as ServerResponse, { host: 'managed' }, emit, retryPreparationId);
   return { response, prepare, ctx, emit, run };
 }
 it('shows preparation before SSH and cleans the disconnect listener', async () => {
@@ -26,6 +26,17 @@ it.each([new SshPreparationError('Sign in required'), Error('SECRET')])('stops i
   const f = fixture(); f.prepare.mockRejectedValueOnce(error); expect(await f.run()).toBe(false);
   expect(f.emit.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'error', code: 'connection_preparation_failed' });
   expect(JSON.stringify(f.emit.mock.calls)).not.toContain('SECRET'); expect(f.response.listenerCount('close')).toBe(0);
+});
+it('returns the blocking attempt ID and forwards it to the provider on retry', async () => {
+  const f = fixture();
+  f.prepare.mockRejectedValueOnce(new SshPreparationError('Already preparing this connection', 'attempt-id'));
+  expect(await f.run()).toBe(false);
+  expect(f.emit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', retryPreparationId: 'attempt-id' }));
+  expect(await f.run('attempt-id')).toBe(true);
+  expect(f.prepare).toHaveBeenLastCalledWith({ host: 'managed' }, expect.any(AbortSignal), expect.any(Function), 'attempt-id');
+  delete f.ctx.plugins;
+  expect(await f.run('attempt-id')).toBe(false);
+  expect(f.emit).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', message: expect.stringContaining('no longer available') }));
 });
 it.each(['before', 'during'])('cancels preparation on response close %s completion', async when => {
   const f = fixture();

@@ -154,7 +154,7 @@ import { pluginGitFailure, runPluginGitCommand } from './plugin-git-command.js';
 import { createPluginUpdateStore } from './plugin-update-store.js';
 import { installedSourceIntent, pluginUpdateFingerprint, pluginEngineProblems, resolvePluginUpdate, type PluginSourceIntent, type PluginUpdateCheck, type PluginUpdateResolver, type PluginUpdateCandidate } from './plugin-update-resolver.js';
 import { PLUGIN_UPDATE_CHECK_INTERVAL_MS, startPluginUpdateSweep } from './plugin-updates.js';
-import { assertBundledPluginInstall, bundledPluginById, bundledPluginSourceNotice, reconcileBundledPluginMetadata } from './bundled-plugin-policy.js';
+import { assertBundledPluginInstall, bundledPluginById, bundledPluginSourceNotice, isAlwaysEnabledBuiltin, reconcileBundledPluginMetadata } from './bundled-plugin-policy.js';
 import { buildPluginApp, buildPluginServer, buildPluginHost, getPluginBuildToolchain, createPluginDevLoop } from '@zana-ai/zcc-plugin-build';
 import { createPluginServicesRegistry } from '@zana-ai/zcc-plugin-sdk/server';
 import { createSerializedTransactionQueue } from '../durable-store.js';
@@ -162,6 +162,8 @@ import { createPluginPackService, type PluginPackService } from './plugin-packs.
 import type { PluginRecoveryState } from '@zana-ai/zcc-domain/product';
 import { copyRecoveryRollbackRuntime, copyBundledPluginRuntime } from './plugin-recovery-runtime.js';
 import { finalizeToolSettled } from './tool-settled.js';
+import { createPluginStartupTimer } from './plugin-startup-timing.js';
+import { loadPluginsConcurrently } from './plugin-load-scheduler.js';
 
 export interface CatalogSearchHit {
   marketplace: string;
@@ -234,7 +236,7 @@ export interface PluginService {
     input: unknown;
     ctx: PluginAgentToolContext;
   }): Promise<ToolCallResponse>;
-  prepareSshConnection(remote: import('@zana-ai/zcc-plugin-sdk/server').PluginSshIdentity, signal: AbortSignal, onProvider: (name: string) => void): Promise<void>;
+  prepareSshConnection(remote: import('@zana-ai/zcc-plugin-sdk/server').PluginSshIdentity, signal: AbortSignal, onProvider: (name: string) => void, retryPreparationId?: string): Promise<void>;
   callRpc(pluginId: string, method: string, args: unknown): Promise<unknown>;
   getSettings(pluginId: string): {
     descriptors: Record<string, import('@zana-ai/zcc-plugin-sdk/server').PluginSettingDescriptor>;
@@ -363,6 +365,7 @@ export function toPluginAppSnapshot(row: PluginUiSnapshot) {
     description: row.description,
     icon: row.icon,
     enabled: row.enabled,
+    ...(isAlwaysEnabledBuiltin(row.id, row.sourceKind) ? { alwaysEnabled: true as const } : {}),
     ...(bundledPluginById(row.id)?.experimental ? { experimental: true as const } : {}),
     provenance: row.provenance,
     sourceKind: row.sourceKind,
@@ -1003,6 +1006,20 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     if (stopped) throw new Error('plugin service is stopped');
   }
 
+  async function withDeactivation<T>(id: string, action: (row: InstalledPluginRow | undefined) => Promise<T>): Promise<T> {
+    const getOptionalPlugin = () => {
+      const row = store.get(id);
+      if (isAlwaysEnabledBuiltin(id, row?.sourceKind ?? 'builtin')) throw new Error(`Plugin "${id}" is always on.`);
+      return row;
+    };
+    // Refuse before interrupting activation, and recheck the source once queued installs finish.
+    getOptionalPlugin();
+    bumpLifecycleEpoch(id);
+    cancelRecovery(id);
+    await ensureActivationRecovery();
+    return withLifecycle(id, () => action(getOptionalPlugin()));
+  }
+
   async function reloadPlugin(id: string, resetRecovery = true): Promise<InstalledPluginRow> {
     await waitForStartup();
     // Automatic recovery keeps its attempt budget; an explicit reload starts a fresh one.
@@ -1628,6 +1645,8 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
 
   async function loadOne(row: InstalledPluginRow, isActive: () => boolean = () => !stopped): Promise<void> {
     if (!isActive()) return;
+    // Upgrades and recovered registrations can still carry the former opt-out.
+    if (!row.enabled && isAlwaysEnabledBuiltin(row.id, row.sourceKind)) row = { ...row, enabled: true };
     const recoveryDetail = activationRecoveryDetail(row);
     if (recoveryDetail) {
       await disposeOne(row.id);
@@ -2348,7 +2367,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       name: manifest.name,
       description: manifest.description,
       icon: manifest.branding.icon ?? 'Puzzle',
-      enabled: enable,
+      enabled: enable || isAlwaysEnabledBuiltin(manifest.id, materialized.sourceKind),
       status: 'disabled',
       statusDetail: null,
       provenance: materialized.provenance,
@@ -2716,7 +2735,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     for (const def of [...BUILTIN_PLUGINS, ...OFFICIAL_PLUGINS]) {
       const row = store.get(def.pluginId);
       if (!row) continue;
-      if (uninstalled.has(def.pluginId)) continue;
+      if (!def.alwaysEnabled && uninstalled.has(def.pluginId)) continue;
       if (isLocalSidecar(opts.dataDir, def.pluginId)) continue;
       let bundledDir: string | null = null;
       try {
@@ -2999,48 +3018,43 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       });
     },
     async disable(id) {
-      bumpLifecycleEpoch(id);
-      cancelRecovery(id);
-      await ensureActivationRecovery();
-      return withLifecycle(id, async () => {
-      const row = store.get(id);
-      if (!row) throw new Error(`plugin not installed: ${id}`);
-      await disposeOne(id);
-      const next = withToolPolicy({ ...row, enabled: false, status: 'disabled' as const, updatedAt: now() });
-      await store.upsert(next);
-      live.delete(id);
-      refreshToolPolicyInventory();
-      await applyMissingRequiredPluginStatus();
-      await emitCapabilities();
-      await emitAppsChanged();
-      await syncCliSkill();
-      return next;
+      return withDeactivation(id, async row => {
+        if (!row) throw new Error(`plugin not installed: ${id}`);
+        await disposeOne(id);
+        const next = withToolPolicy({ ...row, enabled: false, status: 'disabled' as const, updatedAt: now() });
+        await store.upsert(next);
+        live.delete(id);
+        refreshToolPolicyInventory();
+        await applyMissingRequiredPluginStatus();
+        await emitCapabilities();
+        await emitAppsChanged();
+        await syncCliSkill();
+        return next;
       });
     },
     async remove(id) {
-      bumpLifecycleEpoch(id);
-      cancelRecovery(id);
-      await ensureActivationRecovery();
-      return withLifecycle(id, async () => {
-      await disposeOne(id);
-      const row = await store.remove(id);
-      if (started) startBuiltinSourceWatchers();
-      live.delete(id);
-      refreshToolPolicyInventory();
-      await uninstalled.add(id);
-      if (row) {
-        if (isManagedGeneration(opts.dataDir, row.rootDir)) {
-          await removeUnreferencedGeneration(row.rootDir);
-        } else if (row.rootDir.startsWith(join(opts.dataDir, 'plugins') + sep)) {
-          rmSync(row.rootDir, { recursive: true, force: true });
+      await withDeactivation(id, async () => {
+        await disposeOne(id);
+        const row = await store.remove(id);
+        if (started) startBuiltinSourceWatchers();
+        live.delete(id);
+        refreshToolPolicyInventory();
+        await uninstalled.add(id);
+        if (row) {
+          if (isManagedGeneration(opts.dataDir, row.rootDir)) {
+            await removeUnreferencedGeneration(row.rootDir);
+          } else if (row.rootDir.startsWith(join(opts.dataDir, 'plugins') + sep)) {
+            rmSync(row.rootDir, { recursive: true, force: true });
+          }
         }
-      }
-      removeLeftoverSidecar(opts.dataDir, id);
-      await applyMissingRequiredPluginStatus();
-      await emitCapabilities();
-      await emitAppsChanged();
-      await syncCliSkill();
+        removeLeftoverSidecar(opts.dataDir, id);
+        await applyMissingRequiredPluginStatus();
+        await emitCapabilities();
+        await emitAppsChanged();
+        await syncCliSkill();
       });
+      const definition = bundledPluginById(id);
+      if (definition?.alwaysEnabled && !store.get(id)) await service.install(`builtin:${definition.name}`);
     },
     reload: id => reloadPlugin(id),
     async repair(id, path) {
@@ -3134,7 +3148,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       const installed: InstalledPluginRow[] = [];
       for (const def of BUILTIN_PLUGINS) {
         if (!def.autoInstall) continue;
-        if (uninstalled.has(def.pluginId)) continue;
+        if (!def.alwaysEnabled && uninstalled.has(def.pluginId)) continue;
         if (store.get(def.pluginId)) continue;
         try {
           installed.push(await installParsed({ kind: 'builtin', name: def.name }, def.defaultEnabled));
@@ -3153,13 +3167,16 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       const generation = ++lifecycleGeneration;
       const isActive = () => !stopped && lifecycleGeneration === generation;
       starting = (async () => {
-      await ensureActivationRecovery();
+      const timer = createPluginStartupTimer();
+      let outcome: 'finished' | 'failed' | 'cancelled' = 'cancelled';
+      try {
+      await timer.step('ensureActivationRecovery', () => ensureActivationRecovery());
       if (!isActive()) return;
-      await retireRetiredFirstPartyPlugins();
+      await timer.step('retireRetiredFirstPartyPlugins', () => retireRetiredFirstPartyPlugins());
       if (!isActive()) return;
-      await this.reconcileBuiltins();
+      await timer.step('reconcileBuiltins', () => this.reconcileBuiltins());
       if (!isActive()) return;
-      await seedDefaultMarketplaces();
+      await timer.step('seedDefaultMarketplaces', () => seedDefaultMarketplaces());
       if (!isActive()) return;
       const pending = store.list().filter((row) => !live.has(row.id));
       const { ordered, cycles } = sortPluginsByRequires(
@@ -3172,21 +3189,34 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         live.set(cycle.plugin.id, { row: degraded, handle: null, rpc: new Map() });
         await store.upsert(degraded);
       }
-      for (const node of ordered) {
-        if (!isActive()) return;
-        if (!live.has(node.id)) {
+      // Plugins load concurrently (capped), each after the plugins it requires.
+      await loadPluginsConcurrently(ordered, {
+        shouldContinue: isActive,
+        onError: (error, node) => logPluginFailure(node.id, 'startup load failed after an earlier startup failure', error),
+        load: async (node) => {
+          if (live.has(node.id)) return;
           const epoch = lifecycleEpoch(node.id);
-          await loadOne(node.row, () => isActive() && lifecycleEpoch(node.id) === epoch);
+          await timer.step(`load ${node.id}`, () => loadOne(node.row, () => isActive() && lifecycleEpoch(node.id) === epoch));
         }
+      });
+      if (!isActive()) return;
+      // Plugins finish loading in a varying order; keep the registry order the
+      // dependency-ordered start used so contributions stay deterministic.
+      const startupIds = new Set(ordered.map((node) => node.id));
+      const arranged = [...live].filter(([id]) => !startupIds.has(id));
+      for (const node of ordered) {
+        const entry = live.get(node.id);
+        if (entry) arranged.push([node.id, entry]);
       }
+      live.clear();
+      for (const [id, entry] of arranged) live.set(id, entry);
+      await timer.step('applyMissingRequiredPluginStatus', () => applyMissingRequiredPluginStatus());
       if (!isActive()) return;
-      await applyMissingRequiredPluginStatus();
+      await timer.step('emitCapabilities', () => emitCapabilities());
       if (!isActive()) return;
-      await emitCapabilities();
+      await timer.step('emitAppsChanged', () => emitAppsChanged());
       if (!isActive()) return;
-      await emitAppsChanged();
-      if (!isActive()) return;
-      await syncCliSkill();
+      await timer.step('syncCliSkill', () => syncCliSkill());
       if (!isActive()) return;
       updateSweep?.stop();
       updateSweep = startPluginUpdateSweep({
@@ -3196,7 +3226,14 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       appliedDevelopmentMode = developmentEnabled();
       started = true;
       startupFailed = false;
+      outcome = 'finished';
       void checkInstalledUpdates(true).catch(() => undefined);
+      } catch (error) {
+        outcome = 'failed';
+        throw error;
+      } finally {
+        timer.finish(outcome);
+      }
       })();
       const attempt = starting;
       void attempt.catch(() => { if (starting === attempt) { starting = null; startupFailed = true; } });
@@ -3251,7 +3288,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (!handle) throw new Error(`plugin not running: ${id}`);
       return runPluginCli(handle, argv, context);
     },
-    prepareSshConnection: (remote, signal, onProvider) => sshPreparation.prepare(remote, signal, onProvider),
+    prepareSshConnection: (remote, signal, onProvider, retryPreparationId) => sshPreparation.prepare(remote, signal, onProvider, retryPreparationId),
     async dispatchHttp(pluginId, request) {
       const routes = live.get(pluginId)?.handle?.httpRoutes ?? [];
       const route = routes.find((row) => row.method === request.method && row.path === request.path);

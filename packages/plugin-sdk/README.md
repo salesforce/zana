@@ -17,7 +17,9 @@ For explicit bootstrap or machine repair, the selected provider's
 `{ status: 'ready' }` or `{ status: 'blocked', message: 'Public recovery advice' }`.
 Only this explicit public message is displayed; thrown exception text is hidden.
 Preparation has a six-minute deadline, is serialized per plugin, and is cancelled
-when the request closes or the plugin generation ends. Honor the signal and stop
+when the request closes, the plugin generation ends, or the user retries a conflict
+for that same SSH identity. The replacement waits for the cancelled callback to
+finish cleaning up before it starts. Honor the signal and stop
 child processes on cancellation. Do not enroll a machine or call bootstrap/repair
 recursively from this callback. Background host recovery never calls preparation;
 already-connected bootstrap requests reuse their connection without sign-in.

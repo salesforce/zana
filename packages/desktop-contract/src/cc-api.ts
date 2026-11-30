@@ -191,7 +191,7 @@ export type HostBootstrapEvent =
   | { type: 'log'; text: string }
   | { type: 'stage'; stage: HostBootstrapStage; status: 'running' | 'passed' | 'failed'; reason?: string; limitMs?: number }
   | { type: 'done'; hostId: string }
-  | { type: 'error'; code: string; message: string; pairingCommand?: string };
+  | { type: 'error'; code: string; message: string; pairingCommand?: string; retryPreparationId?: string };
 
 export interface ProjectFileScope { projectId: string; hostId: string; environmentId?: string }
 
@@ -446,13 +446,14 @@ export interface CcApi {
     ): Promise<Host>;
     retryUpdate(id: string): Promise<{ ok: true }>;
     remove(id: string): Promise<{ ok: true }>;
-    bootstrap(projectId: string, onEvent?: (event: HostBootstrapEvent) => void): Promise<HostBootstrapEvent[]>;
+    bootstrap(projectId: string, onEvent?: (event: HostBootstrapEvent) => void, retryPreparationId?: string): Promise<HostBootstrapEvent[]>;
     /** Host-only install for an SSH identity, through the persistent tunnel when no public origin is usable. */
     bootstrapBySsh(
       ssh: { host: string; user?: string },
-      onEvent?: (event: HostBootstrapEvent) => void
+      onEvent?: (event: HostBootstrapEvent) => void,
+      retryPreparationId?: string
     ): Promise<HostBootstrapEvent[]>;
-    repair(id: string, onEvent?: (event: HostBootstrapEvent) => void): Promise<HostBootstrapEvent[]>;
+    repair(id: string, onEvent?: (event: HostBootstrapEvent) => void, retryPreparationId?: string): Promise<HostBootstrapEvent[]>;
     updateSshIdentity(
       id: string,
       patch: { host: string; user?: string; proxyJump?: string }
@@ -1352,6 +1353,8 @@ export interface CcApi {
     }>;
   };
   app: {
+    /** Tell main a modal backdrop is showing (and how dark it is, 0-1), so the Windows caption buttons dim under it. */
+    setModalOpen?(open: boolean, alpha?: number): Promise<void>;
     previewAgentSound?(kind: import('@zana-ai/zcc-domain/product').AgentSoundKind): Promise<void>;
     getAgentSoundFiles?(): Promise<import('@zana-ai/zcc-domain/product').AgentSoundFilesSelection>;
     chooseAgentSoundFile?(kind: import('@zana-ai/zcc-domain/product').AgentSoundKind): Promise<{ name: string } | null>;

@@ -207,6 +207,13 @@ a warning.
 Use it for standing instructions that apply to every run of this Squad, such as
 how to report results. Put the goal itself in the composer, not here.
 
+For example, to get a report file on every run of a Research Squad:
+"Have one Investigator write the final report to `docs/research/<topic>.md`
+in the Project." The Orchestrator delegates work, so name a worker as the
+writer. Without an instruction like this, no Squad writes its result to a file.
+The result is in **Assembled result**. See
+[Getting the result as a file](/docs/squads-catalogue/#getting-the-result-as-a-file).
+
 ### Default project
 
 - Choices: **None — choose at launch**, or any of your Projects.

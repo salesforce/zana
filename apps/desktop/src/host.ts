@@ -214,7 +214,7 @@ import { runHarnessRoutingMigration } from '@zana-ai/zcc-server/services/harness
 import { reconcileOpenCodeStartupRouting, selectOpenCodeProbeCwd } from '@zana-ai/zcc-server/services/harness-routing/opencode-startup-reconciler';
 import { MigrationRepairRequiredError } from '@zana-ai/zcc-server/services/harness-routing/journal';
 import { runStartupGate, type StartupState } from './startup-gate.js';
-import { DEFAULT_RENDERER_ZOOM_FACTOR, zoomMenuItems } from './window/window-zoom.js';
+import { DEFAULT_RENDERER_ZOOM_FACTOR, bindWheelZoom, zoomMenuItems } from './window/window-zoom.js';
 import { resolveLaunchSelection } from '@zana-ai/zcc-host-daemon/harness/launch-selection';
 import { resolveEffectiveHarnessDefault } from '@zana-ai/zcc-host-daemon/harness/effective-default';
 import { applyUnattendedScheduledLaunch, profilePostureOf } from '@zana-ai/zcc-host-daemon/harness/unattended-launch';
@@ -333,6 +333,7 @@ import { createThreadViewHost } from './window/thread-view-host.js';
 import { findUnscopedWindow, isUnscopedRegistration, leaveProjectWindow } from './window/main-window-registry.js';
 import { createWindowsTitleBarOverlays } from './window/titlebar-overlay.js';
 import { resolveThemeSetting, windowThemeOptions } from './window/window-theme.js';
+import { bindWorkspaceVibrancy, supportsMacosWorkspaceVibrancy } from './window/macos-workspace-vibrancy.js';
 import { registerPluginViewIpc, registerThreadViewIpc } from './ipc/windows.js';
 import { showApprovalSheet } from './window/approval-sheet.js';
 import { startPeerUsePrompts } from './ipc/peer-use-prompts.js';
@@ -373,7 +374,7 @@ import { canAuthorAndRegisterPlan, planAuthoringTransportOf, resolveLaunchApprov
 import { buildPlanFindings, hardFindingCounts, planBindings } from '@zana-ai/zcc-server/services/launch/plan-findings';
 import { createSquadProposalStore } from './squad-proposals/store.js';
 import { createStagingStore, SQUAD_STAGING_DIR_NAME, SQUAD_STAGING_PARENT_DIR_NAME } from './squad-proposals/staging.js';
-import { createSquadProposalService, SQUAD_LAUNCH_PROPOSAL_ACTION, SquadPreviewAdmissionError, type SquadProposalServiceDeps } from './squad-proposals/service.js';
+import { createSquadProposalService, SQUAD_LAUNCH_PROPOSAL_ACTION, SquadPreviewAdmissionError, SquadPreviewFixableError, type SquadProposalServiceDeps } from './squad-proposals/service.js';
 import { createSquadProposalNotifier } from './squad-proposals/notifier.js';
 import { goalMentionPaths } from './squad-proposals/sources.js';
 import { parseSshConfig } from '@zana-ai/zcc-server/services/projects/ssh-config';
@@ -986,7 +987,17 @@ function setActiveProjectSkillsWatcher(
  * A thread view window (`threadView`) shows one thread and its side panel. A
  * thread may have no project, so it is never the unscoped main window either.
  */
-const windows = new Map<number, { win: BrowserWindow; projectId?: string; view?: PluginViewTarget; threadView?: ThreadViewTarget; secondary: boolean }>();
+const windows = new Map<number, {
+  win: BrowserWindow;
+  projectId?: string;
+  view?: PluginViewTarget;
+  threadView?: ThreadViewTarget;
+  secondary: boolean;
+  refreshGlass?: () => void;
+}>();
+function refreshWorkspaceVibrancy(): void {
+  for (const entry of windows.values()) entry.refreshGlass?.();
+}
 // Windows caption buttons (minimize / maximize / close) follow the effective
 // theme: new windows take `current()`, open ones are re-coloured on a Theme
 // setting change (ipc/config.ts) and on OS appearance changes (`bind()`).
@@ -3846,7 +3857,7 @@ export async function resolveSquadLaunchOptions(projectId: string, request: Pick
   const preview = pendingSquadPreview(request.launchRequestId);
   if (preview) {
     const project = store.listProjects().find(project => project.id === projectId)!;
-    if ((await resolveSquadLocationPreview(project, preview.launchOptions, resolved)).fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed before claim');
+    if ((await resolveSquadLaunchLocation(project, preview.launchOptions, resolved)).fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed before claim');
   }
   return resolved;
 }
@@ -3935,6 +3946,30 @@ async function claimSquadComposerPreview(
   return entry.preview;
 }
 
+/** Plain-text reason a project checkout cannot take worktree, push or check settings, with the fix. `needs` lists the refused settings. */
+export function notEligibleMessage(needs: string[], quickAgent: boolean, detached: boolean, isRepo: boolean): string {
+  const cause = quickAgent ? 'this is a quick-agent project'
+    : !isRepo ? 'this folder is not a git repository'
+      : detached ? 'this repository is on a detached HEAD'
+        : 'this repository has no checked-out branch';
+  const fix = quickAgent ? 'use a regular project' : !isRepo ? 'run git init and make a first commit (a project whose repository is in a subfolder needs that folder added as the project)' : 'check out a branch';
+  const many = needs.length > 1;
+  const list = many ? `${needs.slice(0, -1).join(', ')} and ${needs[needs.length - 1]}` : needs[0]!;
+  return `${list[0]!.toUpperCase()}${list.slice(1)} ${many ? 'need' : 'needs'} a checked-out branch, but ${cause}. Turn ${many ? 'them' : 'it'} off for this launch, or ${fix}.`;
+}
+
+/**
+ * Launch-time callers (claim, prepare, validate) keep the bare TARGET_UNAVAILABLE code the server maps to a
+ * launch error code; only the composer preview shows the long fix text.
+ */
+async function resolveSquadLaunchLocation(...args: Parameters<typeof resolveSquadLocationPreview>): Promise<SquadLaunchPreview> {
+  try { return await resolveSquadLocationPreview(...args); }
+  catch (error) {
+    if (error instanceof SquadPreviewFixableError) throw new Error('TARGET_UNAVAILABLE');
+    throw error;
+  }
+}
+
 async function resolveSquadLocationPreview(project: Project, launchOptions: LaunchOptions, resolvedLaunch: Awaited<ReturnType<typeof resolveSquadLaunchOptions>>): Promise<SquadLaunchPreview> {
   let location: SquadLaunchLocation;
   let path: string | undefined;
@@ -3962,16 +3997,26 @@ async function resolveSquadLocationPreview(project: Project, launchOptions: Laun
   } else {
     const root = await realpath(project.path);
     const status = await getGitStatus(root);
-    const eligible = !project.quickAgent && await isGitRepo(root) && !!status?.branch && !status.detached;
-    if (!eligible && (launchOptions.worktree === true || resolvedLaunch.worktree.source === 'plan' && resolvedLaunch.worktree.value || resolvedLaunch.push.value || resolvedLaunch.checks.value.length)) throw new Error('TARGET_UNAVAILABLE');
+    const isRepo = await isGitRepo(root);
+    const eligible = !project.quickAgent && isRepo && !!status?.branch && !status.detached;
+    if (!eligible) {
+      const needs = [
+        launchOptions.worktree === true || resolvedLaunch.worktree.source === 'plan' && resolvedLaunch.worktree.value ? 'worktree isolation' : '',
+        resolvedLaunch.push.value ? 'push' : '',
+        resolvedLaunch.checks.value.length ? 'named checks' : ''
+      ].filter(Boolean);
+      if (needs.length) throw new SquadPreviewFixableError(notEligibleMessage(needs, project.quickAgent === true, status?.detached === true, isRepo));
+    }
     location = resolvedLaunch.worktree.value && eligible
       ? { kind: 'new-worktree', projectId: project.id, baseBranch: status!.branch!, isolationSource: resolvedLaunch.worktree.source }
       : { kind: 'project-root', projectId: project.id };
     if (location.kind === 'project-root') { path = root; branch = status?.detached ? undefined : status?.branch ?? undefined; }
   }
   const checkout = path ?? await realpath(project.path);
-  head = (await listWorktrees(checkout)).find(entry => entry.path === checkout)?.head ?? undefined;
-  if (location.kind === 'new-worktree' && !head) throw new Error('TARGET_UNAVAILABLE');
+  // A repository with no commit reports an all-zero HEAD; it is not a commit to branch from.
+  const reportedHead = (await listWorktrees(checkout)).find(entry => entry.path === checkout)?.head;
+  head = reportedHead && !/^0+$/.test(reportedHead) ? reportedHead : undefined;
+  if (location.kind === 'new-worktree' && !head) throw new SquadPreviewFixableError('Worktree isolation needs a commit to branch from, and this repository has none yet. Make an initial commit or turn worktree isolation off.');
   const projection = { launchOptions, resolvedLaunch, location, ...(path ? { path, ...(branch ? { branch } : {}) } : {}), ...(head ? { head } : {}) };
   return squadLaunchPreviewSchema.parse({ ...projection, fingerprint: createHash('sha256').update(JSON.stringify(projection)).digest('hex') });
 }
@@ -7889,7 +7934,7 @@ const squadExecutionService = new SquadExecutionService({
     const preview = pendingSquadPreview(record.teamLaunchRequestId);
     const project = store.listProjects().find(project => project.id === record.projectId);
     if (preview && !project) throw new Error('TARGET_UNAVAILABLE');
-    if (preview && project && (await resolveSquadLocationPreview(project, preview.launchOptions, record.resolvedLaunch)).fingerprint !== preview.fingerprint) throw new Error('Launch target changed before preparation');
+    if (preview && project && (await resolveSquadLaunchLocation(project, preview.launchOptions, record.resolvedLaunch)).fingerprint !== preview.fingerprint) throw new Error('Launch target changed before preparation');
     const reviewedBase = record.squadWorktree
       ? undefined
       : record.reviewedSquadWorktreeBase ?? (preview?.location.kind === 'new-worktree'
@@ -8383,7 +8428,7 @@ const proposalLaunchDeps: ProposalLaunchDeps<NonNullable<ExecutionRecord['propos
   logError: (context, error) => logMainError(context, error)
 };
 
-const squadLaunchDeps: SquadLaunchDeps = {
+export const squadLaunchDeps: SquadLaunchDeps = {
   snapshotSources: createSquadSourceSnapshotter(executionSources),
   removeSnapshot: (contentRef) => executionSources.removeSnapshot(contentRef),
   realpath: (path) => realpath(path),
@@ -8409,7 +8454,7 @@ const squadLaunchDeps: SquadLaunchDeps = {
     const project = store.listProjects().find(project => project.id === projectId);
     if (!project) throw new Error('TARGET_UNAVAILABLE');
     const resolved = await resolveSquadLaunchOptions(projectId, request);
-    const current = await resolveSquadLocationPreview(project, preview.launchOptions, resolved);
+    const current = await resolveSquadLaunchLocation(project, preview.launchOptions, resolved);
     if (current.fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed. Prepare the launch again.');
     if (request.launchRequestId) retainPendingSquadPreview(request.launchRequestId, preview);
   },
@@ -8645,7 +8690,15 @@ function createWindow(projectId?: string, repairOnly = false, options: {
     }
   });
 
-  windows.set(win.id, { win, projectId, view, threadView, secondary });
+  const refreshGlass = supportsMacosWorkspaceVibrancy(process.platform, !!view || !!threadView)
+    ? bindWorkspaceVibrancy(win, {
+        repairing: () => repairOnly && startupState.mode === 'repair-required',
+        enabled: () => store.getConfig().glassModeEnabled === true,
+        opaqueBackground: () => windowThemeOptions(resolveTheme, logMainError).backgroundColor
+      })
+    : undefined;
+  windows.set(win.id, { win, projectId, view, threadView, secondary, refreshGlass });
+  bindWheelZoom(win.webContents);
   if (view) {
     bindPluginViewCloseLifecycle(win, pluginViewCloseGuard, () => windowShutdownStarted);
     pluginViews.broadcast();
@@ -8701,6 +8754,7 @@ function createWindow(projectId?: string, repairOnly = false, options: {
     rendererReadiness.remove(win.id);
     pluginViewCloseGuard.forget(win.id);
     windows.delete(win.id);
+    titleBarOverlays.forgetWindow(win.id);
     boundsControllers.delete(win.id);
     if (view) pluginViews.broadcast();
     if (threadView) threadViews.broadcast();
@@ -9404,6 +9458,8 @@ function registerIpc() {
   });
   registerAgentSoundIpc({ handle: safeHandleFromWindow, files: agentSoundFiles,
     volume: () => store.getConfig().agentSoundVolume, showOpenDialog: (win, options) => dialog.showOpenDialog(win, options) });
+  /* v8 ignore next -- registered at built-Electron boot; titleBarOverlays.setModalOpen is unit-tested and the IPC round trip is covered by e2e/windows-titlebar-overlay-theme.spec.ts */
+  safeHandleFromWindow<[unknown, unknown?], void>(IPC.app.setModalOpen, (win, open: unknown, alpha?: unknown) => titleBarOverlays.setModalOpen(win.id, open === true, alpha), () => undefined);
   safeHandleFromWindow(IPC.uiSend, sendQueuedMessageNow, err => { throw err; });
   // Plugin buttons with no thread (release actions) get a sheet main draws and signs.
   /* v8 ignore next -- registered at built-Electron boot; createPluginApprovalHandler is unit-tested */
@@ -9530,6 +9586,7 @@ function registerIpc() {
     get quickPrompts() { return quickPrompts; },
     get readLiveSessionStats() { return readLiveSessionStats; },
     get refreshTitleBarOverlays() { return titleBarOverlays.refresh; },
+    refreshWorkspaceVibrancy,
     get registerExtensionProject() { return registerExtensionProject; },
     get reportTeamTask() { return reportTeamTask; },
     get resolveTheme() { return resolveTheme; },

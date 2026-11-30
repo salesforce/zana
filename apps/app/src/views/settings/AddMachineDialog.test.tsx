@@ -312,7 +312,7 @@ describe('AddMachineDialog Connect', () => {
     expect(screen.getByTestId('add-machine-other-ways').tagName).toBe('DETAILS');
     fireEvent.click(screen.getByTestId('add-machine-connect'));
     expect(await screen.findByText('Pony box connected')).toBeTruthy();
-    expect(api.hosts.bootstrapBySsh).toHaveBeenCalledWith({ host: 'limited-pony', user: 'geoff' }, expect.any(Function));
+    expect(api.hosts.bootstrapBySsh).toHaveBeenCalledWith({ host: 'limited-pony', user: 'geoff' }, expect.any(Function), undefined);
     expect(screen.getByTestId('host-install-stage-ssh').getAttribute('data-status')).toBe('passed');
     expect(screen.getByTestId('host-install-stage-connected').getAttribute('data-status')).toBe('passed');
     expect(screen.getByTestId('add-machine-connect-log').textContent).toContain('hello from remote');
@@ -360,6 +360,18 @@ describe('AddMachineDialog Connect', () => {
     expect(api.hosts.bootstrapBySsh).toHaveBeenCalledTimes(3);
   });
 
+  it('retries the preparation identified by the server after an SSH conflict', async () => {
+    api.hosts.bootstrapBySsh
+      .mockResolvedValueOnce([{ type: 'error', code: 'connection_preparation_failed', message: 'Preparation busy', retryPreparationId: 'attempt-id' }])
+      .mockResolvedValueOnce([{ type: 'done', hostId: 'host-9' }]);
+    open();
+    await chooseSsh();
+    fireEvent.click(screen.getByTestId('add-machine-connect'));
+    fireEvent.click(await screen.findByTestId('add-machine-connect-retry'));
+    expect(await screen.findByText('Pony box connected')).toBeTruthy();
+    expect(api.hosts.bootstrapBySsh).toHaveBeenLastCalledWith(expect.objectContaining({ host: 'limited-pony' }), expect.any(Function), 'attempt-id');
+  });
+
   it('goes straight to bootstrap when no join code could be minted', async () => {
     api.hosts.createJoinCode.mockRejectedValue(new Error('offline'));
     api.hosts.bootstrapBySsh.mockResolvedValue([{ type: 'done', hostId: 'host-9' }]);
@@ -368,7 +380,7 @@ describe('AddMachineDialog Connect', () => {
     await chooseSsh();
     fireEvent.click(screen.getByTestId('add-machine-connect'));
     expect(await screen.findByText('Pony box connected')).toBeTruthy();
-    expect(api.hosts.bootstrapBySsh).toHaveBeenCalledWith({ host: 'limited-pony' }, expect.any(Function));
+    expect(api.hosts.bootstrapBySsh).toHaveBeenCalledWith({ host: 'limited-pony' }, expect.any(Function), undefined);
   });
 
   it('shows no Connect or refresh without the desktop bridge', async () => {
@@ -581,7 +593,7 @@ describe('AddMachineDialog re-pair', () => {
     fireEvent.click(screen.getByTestId('add-machine-connect'));
     expect(await screen.findByText('Old box connected')).toBeTruthy();
     expect(api.hosts.updateSshIdentity).toHaveBeenCalledWith('host-7', { host: 'limited-pony', user: 'geoff' });
-    expect(api.hosts.repair).toHaveBeenCalledWith('host-7', expect.any(Function));
+    expect(api.hosts.repair).toHaveBeenCalledWith('host-7', expect.any(Function), undefined);
     expect(api.hosts.bootstrapBySsh).not.toHaveBeenCalled();
   });
 

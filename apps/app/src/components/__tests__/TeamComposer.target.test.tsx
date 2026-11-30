@@ -202,6 +202,7 @@ describe('TeamComposer Squad target picker', () => {
     openSettings();
     await waitFor(() => expect(reviewedSettings().textContent).toContain('Blocked (Default)'));
     const effective = screen.getByLabelText('Effective launch settings');
+    expect(effective.classList.contains('team-launch-settings-status')).toBe(true);
     expect(effective.textContent).toContain('main · /repos/one');
     expect(within(effective).getByTestId('precedence-launch.options').textContent).toMatch(/This launch.*Plan.*Squad.*Built-in default/);
     expect(screen.getByLabelText('On complete')).toBeTruthy();

@@ -1,0 +1,44 @@
+name: Docs check
+
+# A PR that changes user-facing paths must also change documentation, or carry the
+# `no-docs-needed` label plus a "No docs needed: <reason>" line in the PR body.
+# Path lists live in scripts/docs-required-paths.json (see scripts/check-docs-required.mjs).
+#
+# Separate from ci.yml on purpose: this needs the `edited`, `labeled` and `unlabeled`
+# PR events (so fixing the label or description re-runs it), and adding those to ci.yml
+# would re-run the whole test suite on every label change.
+#
+# Mode: advisory unless the repo variable DOCS_CHECK_MODE is `required`. Advisory only
+# annotates; it never fails the job. Flip the variable (no commit) once the false-positive
+# rate is known, then add "Docs check" to branch protection. Do NOT rename the job:
+# a required check is matched by name.
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  docs-check:
+    name: Docs check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Require docs for user-facing changes
+        run: node scripts/check-docs-required.mjs
+        env:
+          DOCS_CHECK_MODE: ${{ vars.DOCS_CHECK_MODE || 'advisory' }}

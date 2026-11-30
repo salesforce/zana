@@ -593,6 +593,10 @@ describe('SquadFlowView modern thread integration', () => {
     expect(modern('Modern member')).toBe(true);
     expect(modern('Solo thread')).toBe(false);
     expect(modern('CLI member')).toBe(false);
+    const title = (label: string) => screen.getByText(label).closest('.squad-flow-node')!.getAttribute('title') ?? '';
+    expect(title('Modern member')).toContain(' · Modern squad member');
+    expect(title('Solo thread')).not.toContain('Modern squad member');
+    expect(title('CLI member')).not.toContain('Modern squad member');
     // Orchestrator gold and live-state colors are declared after the dotted rule so they still win.
     expect(css.indexOf('.squad-flow-node--modern {')).toBeGreaterThan(-1);
     expect(css.indexOf('.squad-flow-node--modern {')).toBeLessThan(css.indexOf('.squad-flow-node--orch {'));

@@ -329,15 +329,21 @@ export const hostSshIdentityRequestSchema = z
   .strict();
 export type HostSshIdentityRequest = z.infer<typeof hostSshIdentityRequestSchema>;
 
+/** A retry can supersede only the preparation named by a previous conflict. */
+export const hostRepairRequestSchema = z.object({ retryPreparationId: z.string().uuid().optional() }).strict();
+export type HostRepairRequest = z.infer<typeof hostRepairRequestSchema>;
+
 /** Install for a remote project, or for a machine by SSH identity alone. */
 export const hostBootstrapRequestSchema = z.union([
   z
     .object({
+      ...hostRepairRequestSchema.shape,
       projectId: z.string().min(1),
     })
     .strict(),
   z
     .object({
+      ...hostRepairRequestSchema.shape,
       ssh: hostSshIdentityRequestSchema.pick({ host: true, user: true }).strict(),
     })
     .strict(),
@@ -357,6 +363,7 @@ export const hostBootstrapErrorEventSchema = z.object({
   code: z.string().min(1),
   message: z.string().min(1),
   pairingCommand: z.string().min(1).optional(),
+  retryPreparationId: z.string().uuid().optional(),
 });
 export const hostBootstrapStageSchema = z.enum([
   "prepare",
