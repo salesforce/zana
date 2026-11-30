@@ -8,8 +8,8 @@ import { planSeatContract } from '../squad-seat-contract.js';
 describe('provider squadSeat declarations (D1)', () => {
   it.each([
     ['claude', { instructions: true, commandDeny: 'native', executionTools: true, foldPersonaIntoGuidance: false }],
-    ['codex', { instructions: true, commandDeny: 'none', executionTools: true, foldPersonaIntoGuidance: true }],
-    ['opencode', { instructions: true, commandDeny: 'none', executionTools: true, foldPersonaIntoGuidance: false }],
+    ['codex', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: true }],
+    ['opencode', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false }],
     ['cursor', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }],
     ['grok', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }],
     ['shell', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }]

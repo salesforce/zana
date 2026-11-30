@@ -450,6 +450,8 @@ Where it applies:
 
 Each persona's `allowedTools`/`deniedTools` control which tools it may call, and its optional `mcpServers` allowlist controls which MCP servers it can see (see below). Additionally, Claude Code skills (from `~/.claude/commands/` and plugins) are available to all agents in the session. Key skills to enable per role:
 
+**Denies on Codex and OpenCode Squad seats.** A seat's `deniedTools` are enforced by Zana's native-tool gate, which relays each tool call to the app before it runs. Supported entries are `Bash`, `Bash(<command>:*)`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` and `mcp__<server>[__<tool>]`. The shell matcher sees through `FOO=1 git push`, `git -C . push`, `a && git push`, `a; git push`, newlines, `/usr/bin/git push` and `sh -c 'git push'`. A tool name the gate does not recognise is denied, and the denial names the tool. An entry the gate cannot express (a path-scoped file deny such as `Edit(src/**)`, a wildcard inside a command) makes the launch refuse the seat and names the entry and the harness; choose another harness or edit the persona. A Squad on a remote Project cannot run a Codex or OpenCode seat that has denies. This is a guardrail for an agent that follows its rules, not a sandbox: a command built through a variable, a script file or an encoded payload can route around a shell deny.
+
 - **Orchestrator**: coordination skills (`zana:team`, agent messaging), planning skills
 - **Architect**: code search, doc search, chat search for context
 - **Engineer**: full Read/Write/Edit/Bash, code search, test runners

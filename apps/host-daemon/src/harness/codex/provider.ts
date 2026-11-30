@@ -230,7 +230,7 @@ export class CodexProvider extends BaseLaunchProvider {
   /** Squad seat contract (#675, D1). Persona text folds into the single developer_instructions value. The denylist is enforced by main's native-tool gate (#804; a PATH shim lost to the login shell path_helper). No `remoteGate`: a remote Codex seat stays refused. */
   readonly squadSeat: SquadSeatCapability = {
     instructions: true,
-    commandDeny: 'none',
+    commandDeny: 'gate',
     executionTools: true,
     foldPersonaIntoGuidance: true
   };

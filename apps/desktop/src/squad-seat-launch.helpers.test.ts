@@ -103,3 +103,31 @@ describe('squadSeatRefusal decision B and D7 (F1, Q3, Q4)', () => {
     expect(squadSeatRefusal(input as never)?.message).toMatch(/instructions/);
   });
 });
+
+describe('squadSeatRefusal with gate-enforced denies (#804)', () => {
+  const denied = (profile: string, deniedTools: string[], over: Record<string, unknown> = {}) =>
+    base({ personas: [persona('a', { baseProfile: profile as never, deniedTools })], profileFor: () => profile, ...over });
+
+  it.each(['codex', 'opencode'])('lets a local %s seat with expressible denies launch', (profile) => {
+    expect(squadSeatRefusal(denied(profile, ['Bash(git push:*)', 'Write', 'mcp__srv__tool']).input as never)).toBeUndefined();
+  });
+
+  it.each([['codex', 'codex'], ['opencode', 'opencode']])('refuses a remote %s seat with denies (no remoteGate)', (profile, label) => {
+    const { input, revoke } = denied(profile, ['Bash(git push:*)'], { project: { remote: { host: 'h' } } });
+    const refused = squadSeatRefusal(input as never);
+    expect(refused?.message).toContain(label);
+    expect(refused?.message).toContain('cannot be enforced on a remote project');
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a deny the gate cannot express, naming the entry', () => {
+    const refused = squadSeatRefusal(denied('codex', ['Edit(src/**)']).input as never);
+    expect(refused?.message).toContain('"Edit(src/**)"');
+    expect(refused?.message).toContain('codex cannot enforce that');
+  });
+
+  it('does not turn denies into advisory instructions on a gate harness', () => {
+    // Denies alone give a gate harness nothing to carry, so a harness-level instruction gap cannot refuse it.
+    expect(squadSeatRefusal(denied('opencode', ['Bash']).input as never)).toBeUndefined();
+  });
+});

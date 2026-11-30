@@ -1672,11 +1672,19 @@ describe('launchTeam Squad seat preflight and marker (#675)', () => {
     expect(h.creates.every((create) => create.squadSeat === true)).toBe(true);
   });
 
-  it('launches a pre-#675 Codex persona holding Bash(gh:*) that launched before (existing users unaffected, F1)', async () => {
-    h.personas = [persona('orch'), persona('w1', { baseProfile: 'codex', appendSystemPrompt: 'Review only.', deniedTools: ['Bash(gh:*)', 'Edit(/etc/*)'] }), persona('w2')];
+  it('launches a Codex persona holding Bash(gh:*), which the gate now enforces (F1, #804)', async () => {
+    h.personas = [persona('orch'), persona('w1', { baseProfile: 'codex', appendSystemPrompt: 'Review only.', deniedTools: ['Bash(gh:*)'] }), persona('w2')];
     const result = await launchTeam('team1', 'p1', seatReq('job-team') as never);
     expect(result.ok).toBe(true);
     expect(h.creates).toHaveLength(4);
+  });
+
+  it('refuses a Codex persona whose deny the gate cannot express, naming the entry (OD9, #804)', async () => {
+    h.personas = [persona('orch'), persona('w1', { baseProfile: 'codex', deniedTools: ['Edit(/etc/*)'] }), persona('w2')];
+    const result = await launchTeam('team1', 'p1', seatReq('job-team') as never);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).toContain('Edit(/etc/*)');
+    expect(h.creates).toHaveLength(0);
   });
 
   it('refuses a Codex seat with persona instructions on a remote project (REQ-6)', async () => {

@@ -536,7 +536,7 @@ export class OpenCodeProvider extends BaseLaunchProvider {
   /** Squad seat contract (#675, D1). Persona text rides an instructions file. The denylist is enforced by main's native-tool gate (#804; the PATH shim lost to the login shell, u-spike: shim-wins: no). No `remoteGate`: a remote OpenCode seat stays refused. */
   readonly squadSeat: SquadSeatCapability = {
     instructions: true,
-    commandDeny: 'none',
+    commandDeny: 'gate',
     executionTools: true,
     foldPersonaIntoGuidance: false
   };
