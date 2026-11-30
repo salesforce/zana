@@ -28,7 +28,7 @@ A Persona is a JSON file that declares how a Claude session should be configured
   "name": "My Persona",
   "icon": "Sparkles",           // Lucide icon name
   "description": "What this agent does",
-  "baseProfile": "claude",      // "shell" | "claude" | "claude-resume" | "claude-yolo"
+  "baseProfile": "claude",      // any profile in packages/domain VALID_PROFILES, e.g. "claude", "cursor-yolo", "codex"
   "model": "opus",             // "opus" | "sonnet" | "haiku" | "default"
   "permissionMode": "plan",    // "default" | "acceptEdits" | "plan" | "bypassPermissions"
   "appendSystemPrompt": "Custom system instructions.",

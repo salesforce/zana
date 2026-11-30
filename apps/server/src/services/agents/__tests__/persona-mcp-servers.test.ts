@@ -8,6 +8,7 @@ vi.mock('electron', () => ({
   shell: { openPath: vi.fn() }
 }));
 
+import { VALID_PROFILES } from '@zana-ai/zcc-domain/launch-provider';
 import { PERSONA_MCP_NAME_MAX, PERSONA_MCP_SERVERS_MAX } from '@zana-ai/zcc-domain/product';
 import { sanitizeLegacyMcpServers, sanitizePersona, projectPersonaFields } from '../persona-store.js';
 
@@ -74,6 +75,19 @@ describe('persona README schema help', () => {
       const text = readFileSync(join(dir, 'README.md'), 'utf8');
       expect(text).toContain('`mcpServers`');
       expect(text).toContain('`zcc-inbox` is always kept');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists every valid baseProfile', async () => {
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { ensureReadme } = await import('../persona-store.js');
+    const dir = mkdtempSync(join(tmpdir(), 'persona-readme-'));
+    try {
+      ensureReadme(dir);
+      const text = readFileSync(join(dir, 'README.md'), 'utf8');
+      for (const profile of VALID_PROFILES) expect(text).toContain(`\`${profile}\``);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
