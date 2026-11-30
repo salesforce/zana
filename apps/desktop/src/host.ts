@@ -374,7 +374,7 @@ import { canAuthorAndRegisterPlan, planAuthoringTransportOf, resolveLaunchApprov
 import { buildPlanFindings, hardFindingCounts, planBindings } from '@zana-ai/zcc-server/services/launch/plan-findings';
 import { createSquadProposalStore } from './squad-proposals/store.js';
 import { createStagingStore, SQUAD_STAGING_DIR_NAME, SQUAD_STAGING_PARENT_DIR_NAME } from './squad-proposals/staging.js';
-import { createSquadProposalService, SQUAD_LAUNCH_PROPOSAL_ACTION, SquadPreviewAdmissionError, type SquadProposalServiceDeps } from './squad-proposals/service.js';
+import { createSquadProposalService, SQUAD_LAUNCH_PROPOSAL_ACTION, SquadPreviewAdmissionError, SquadPreviewFixableError, type SquadProposalServiceDeps } from './squad-proposals/service.js';
 import { createSquadProposalNotifier } from './squad-proposals/notifier.js';
 import { goalMentionPaths } from './squad-proposals/sources.js';
 import { parseSshConfig } from '@zana-ai/zcc-server/services/projects/ssh-config';
@@ -3857,7 +3857,7 @@ export async function resolveSquadLaunchOptions(projectId: string, request: Pick
   const preview = pendingSquadPreview(request.launchRequestId);
   if (preview) {
     const project = store.listProjects().find(project => project.id === projectId)!;
-    if ((await resolveSquadLocationPreview(project, preview.launchOptions, resolved)).fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed before claim');
+    if ((await resolveSquadLaunchLocation(project, preview.launchOptions, resolved)).fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed before claim');
   }
   return resolved;
 }
@@ -3946,6 +3946,30 @@ async function claimSquadComposerPreview(
   return entry.preview;
 }
 
+/** Plain-text reason a project checkout cannot take worktree, push or check settings, with the fix. `needs` lists the refused settings. */
+export function notEligibleMessage(needs: string[], quickAgent: boolean, detached: boolean, isRepo: boolean): string {
+  const cause = quickAgent ? 'this is a quick-agent project'
+    : !isRepo ? 'this folder is not a git repository'
+      : detached ? 'this repository is on a detached HEAD'
+        : 'this repository has no checked-out branch';
+  const fix = quickAgent ? 'use a regular project' : !isRepo ? 'run git init and make a first commit (a project whose repository is in a subfolder needs that folder added as the project)' : 'check out a branch';
+  const many = needs.length > 1;
+  const list = many ? `${needs.slice(0, -1).join(', ')} and ${needs[needs.length - 1]}` : needs[0]!;
+  return `${list[0]!.toUpperCase()}${list.slice(1)} ${many ? 'need' : 'needs'} a checked-out branch, but ${cause}. Turn ${many ? 'them' : 'it'} off for this launch, or ${fix}.`;
+}
+
+/**
+ * Launch-time callers (claim, prepare, validate) keep the bare TARGET_UNAVAILABLE code the server maps to a
+ * launch error code; only the composer preview shows the long fix text.
+ */
+async function resolveSquadLaunchLocation(...args: Parameters<typeof resolveSquadLocationPreview>): Promise<SquadLaunchPreview> {
+  try { return await resolveSquadLocationPreview(...args); }
+  catch (error) {
+    if (error instanceof SquadPreviewFixableError) throw new Error('TARGET_UNAVAILABLE');
+    throw error;
+  }
+}
+
 async function resolveSquadLocationPreview(project: Project, launchOptions: LaunchOptions, resolvedLaunch: Awaited<ReturnType<typeof resolveSquadLaunchOptions>>): Promise<SquadLaunchPreview> {
   let location: SquadLaunchLocation;
   let path: string | undefined;
@@ -3973,16 +3997,26 @@ async function resolveSquadLocationPreview(project: Project, launchOptions: Laun
   } else {
     const root = await realpath(project.path);
     const status = await getGitStatus(root);
-    const eligible = !project.quickAgent && await isGitRepo(root) && !!status?.branch && !status.detached;
-    if (!eligible && (launchOptions.worktree === true || resolvedLaunch.worktree.source === 'plan' && resolvedLaunch.worktree.value || resolvedLaunch.push.value || resolvedLaunch.checks.value.length)) throw new Error('TARGET_UNAVAILABLE');
+    const isRepo = await isGitRepo(root);
+    const eligible = !project.quickAgent && isRepo && !!status?.branch && !status.detached;
+    if (!eligible) {
+      const needs = [
+        launchOptions.worktree === true || resolvedLaunch.worktree.source === 'plan' && resolvedLaunch.worktree.value ? 'worktree isolation' : '',
+        resolvedLaunch.push.value ? 'push' : '',
+        resolvedLaunch.checks.value.length ? 'named checks' : ''
+      ].filter(Boolean);
+      if (needs.length) throw new SquadPreviewFixableError(notEligibleMessage(needs, project.quickAgent === true, status?.detached === true, isRepo));
+    }
     location = resolvedLaunch.worktree.value && eligible
       ? { kind: 'new-worktree', projectId: project.id, baseBranch: status!.branch!, isolationSource: resolvedLaunch.worktree.source }
       : { kind: 'project-root', projectId: project.id };
     if (location.kind === 'project-root') { path = root; branch = status?.detached ? undefined : status?.branch ?? undefined; }
   }
   const checkout = path ?? await realpath(project.path);
-  head = (await listWorktrees(checkout)).find(entry => entry.path === checkout)?.head ?? undefined;
-  if (location.kind === 'new-worktree' && !head) throw new Error('TARGET_UNAVAILABLE');
+  // A repository with no commit reports an all-zero HEAD; it is not a commit to branch from.
+  const reportedHead = (await listWorktrees(checkout)).find(entry => entry.path === checkout)?.head;
+  head = reportedHead && !/^0+$/.test(reportedHead) ? reportedHead : undefined;
+  if (location.kind === 'new-worktree' && !head) throw new SquadPreviewFixableError('Worktree isolation needs a commit to branch from, and this repository has none yet. Make an initial commit or turn worktree isolation off.');
   const projection = { launchOptions, resolvedLaunch, location, ...(path ? { path, ...(branch ? { branch } : {}) } : {}), ...(head ? { head } : {}) };
   return squadLaunchPreviewSchema.parse({ ...projection, fingerprint: createHash('sha256').update(JSON.stringify(projection)).digest('hex') });
 }
@@ -7900,7 +7934,7 @@ const squadExecutionService = new SquadExecutionService({
     const preview = pendingSquadPreview(record.teamLaunchRequestId);
     const project = store.listProjects().find(project => project.id === record.projectId);
     if (preview && !project) throw new Error('TARGET_UNAVAILABLE');
-    if (preview && project && (await resolveSquadLocationPreview(project, preview.launchOptions, record.resolvedLaunch)).fingerprint !== preview.fingerprint) throw new Error('Launch target changed before preparation');
+    if (preview && project && (await resolveSquadLaunchLocation(project, preview.launchOptions, record.resolvedLaunch)).fingerprint !== preview.fingerprint) throw new Error('Launch target changed before preparation');
     const reviewedBase = record.squadWorktree
       ? undefined
       : record.reviewedSquadWorktreeBase ?? (preview?.location.kind === 'new-worktree'
@@ -8394,7 +8428,7 @@ const proposalLaunchDeps: ProposalLaunchDeps<NonNullable<ExecutionRecord['propos
   logError: (context, error) => logMainError(context, error)
 };
 
-const squadLaunchDeps: SquadLaunchDeps = {
+export const squadLaunchDeps: SquadLaunchDeps = {
   snapshotSources: createSquadSourceSnapshotter(executionSources),
   removeSnapshot: (contentRef) => executionSources.removeSnapshot(contentRef),
   realpath: (path) => realpath(path),
@@ -8420,7 +8454,7 @@ const squadLaunchDeps: SquadLaunchDeps = {
     const project = store.listProjects().find(project => project.id === projectId);
     if (!project) throw new Error('TARGET_UNAVAILABLE');
     const resolved = await resolveSquadLaunchOptions(projectId, request);
-    const current = await resolveSquadLocationPreview(project, preview.launchOptions, resolved);
+    const current = await resolveSquadLaunchLocation(project, preview.launchOptions, resolved);
     if (current.fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed. Prepare the launch again.');
     if (request.launchRequestId) retainPendingSquadPreview(request.launchRequestId, preview);
   },
