@@ -26,6 +26,12 @@ const ALLOW_LIST: readonly { file: string; count: number; reason: string }[] = [
     reason: "directory holds only extracted native files this process wrote",
   },
   {
+    file: "apps/host-daemon/src/remote-seat-delivery.ts",
+    count: 1,
+    reason:
+      "private mkdtemp directory (0700) holding only the two 0600 ssh capture files this install wrote; removed in finally on every path",
+  },
+  {
     file: "apps/host-daemon/src/pty.ts",
     count: 3,
     reason:
