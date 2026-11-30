@@ -66,7 +66,7 @@ it('shows working and recent rows, links to threads or the bot profile, and reco
   expect(screen.getByText('Loading bot activity…')).toBeTruthy();
   expect(await screen.findByRole('region', { name: 'Working now' })).toBeTruthy();
   expect(screen.getByRole('region', { name: 'Recent activity' })).toBeTruthy();
-  expect(onWorkingCountChange).toHaveBeenLastCalledWith(7);
+  await waitFor(() => expect(onWorkingCountChange).toHaveBeenLastCalledWith(7));
   expect(activity).toHaveBeenCalledWith({ projectId: 'p1' });
   fireEvent.click(screen.getByRole('button', { name: /Scout Review documents Working/ }));
   expect(state.navigate.toThread).toHaveBeenCalledWith('job');
@@ -77,7 +77,7 @@ it('shows working and recent rows, links to threads or the bot profile, and reco
   expect(onNavigate).toHaveBeenCalledTimes(3);
   state.realtime.at(-1)?.();
   expect(await screen.findByText('Bot activity is unavailable.')).toBeTruthy();
-  expect(onWorkingCountChange).toHaveBeenLastCalledWith(0);
+  await waitFor(() => expect(onWorkingCountChange).toHaveBeenLastCalledWith(0));
   state.realtime.at(-1)?.();
   expect(await screen.findByText('No recent bot activity.')).toBeTruthy();
 });

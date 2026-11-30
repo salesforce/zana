@@ -1,3 +1,4 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -65,7 +66,7 @@ test('discovers a content-only video and plays, seeks, captions and saves it thr
   expect(saved.headers()['content-type']).toContain('video/mp4'); expect((await saved.body()).length).toBe(baselineClip.src.bytes);
   await player.evaluate((node: HTMLVideoElement) => { node.currentTime = 28.5; });
   await expect(page.getByRole('button', { name: /Published without an app update/ })).toContainText('Watched');
-  await page.screenshot({ path: testInfo.outputPath('repo-video-playing.png') });
+  await captureElectronScreenshot(app.electron, page, testInfo.outputPath('repo-video-playing.png'));
 
   contentRepo.offline = true;
   const downloadsBefore = contentRepo.requests.filter(path => path.endsWith('.mp4')).length;
@@ -115,7 +116,7 @@ test('keeps a large category scrollable with release notes reachable and only on
   const squads = menu.getByRole('button', { name: 'Squads, 9 videos' });
   await expect(squads).toHaveAttribute('aria-expanded', 'false');
   await expect(menu.getByRole('button', { name: /^Play / })).toHaveCount(0);
-  await page.screenshot({ path: testInfo.outputPath('help-categories-collapsed.png') });
+  await captureElectronScreenshot(app.electron, page, testInfo.outputPath('help-categories-collapsed.png'));
   await squads.click();
   await expect(menu.getByRole('button', { name: /^Play / })).toHaveCount(9);
   await expect(menu.getByRole('button', { name: 'Replay walkthrough' })).toBeInViewport();
@@ -124,7 +125,7 @@ test('keeps a large category scrollable with release notes reachable and only on
   const lastClip = menu.getByRole('button', { name: 'Play Build your own Persona and Squad, 0:34' });
   await lastClip.scrollIntoViewIfNeeded();
   await expect(lastClip).toBeInViewport();
-  await page.screenshot({ path: testInfo.outputPath('help-squads-expanded.png') });
+  await captureElectronScreenshot(app.electron, page, testInfo.outputPath('help-squads-expanded.png'));
   await menu.getByRole('button', { name: /^Getting started, / }).click();
   await expect(squads).toHaveAttribute('aria-expanded', 'false');
   await expect(lastClip).toHaveCount(0);

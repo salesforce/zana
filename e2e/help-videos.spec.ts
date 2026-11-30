@@ -1,3 +1,4 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { test, expect } from './fixtures/app.js';
 
@@ -16,7 +17,7 @@ test('the title-bar Help menu keeps page hints and plays the bundled video catal
   const highlights = menu.getByRole('button', { name: 'What’s new · 2.3.0, 1 video' });
   await expect(gettingStarted).toHaveAttribute('aria-expanded', 'false');
   await expect(menu.getByRole('button', { name: /^Play / })).toHaveCount(0);
-  await page.screenshot({ path: testInfo.outputPath('help-menu.png') });
+  await captureElectronScreenshot(app.electron, page, testInfo.outputPath('help-menu.png'));
   await gettingStarted.focus();
   await page.keyboard.press('ArrowDown');
   await expect(menu.locator('.help-menu-category-toggle').nth(1)).toBeFocused();
@@ -52,7 +53,7 @@ test('the title-bar Help menu keeps page hints and plays the bundled video catal
   // Near the end the clip counts as watched, and that survives a reload.
   await video.evaluate((node: HTMLVideoElement) => { node.currentTime = 32; });
   await expect(library.getByRole('button', { name: /Your first project/ })).toContainText('Watched');
-  await page.screenshot({ path: testInfo.outputPath('help-video-library.png') });
+  await captureElectronScreenshot(app.electron, page, testInfo.outputPath('help-video-library.png'));
 
   await library.getByRole('button', { name: /How to use a Squad/ }).click();
   await expect(video).toHaveAttribute('aria-label', 'How to use a Squad');
@@ -66,6 +67,9 @@ test('the title-bar Help menu keeps page hints and plays the bundled video catal
   await expect(video).toHaveAttribute('aria-label', 'Use Zana everywhere');
   expect(await video.evaluate((node: HTMLVideoElement) => node.muted)).toBe(false);
 
+  // Wait for the final clip, including an offline fallback, before entering
+  // fullscreen. The fallback replaces the video element.
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.readyState)).toBeGreaterThan(0);
   // HTML video fullscreen has its own events; it need not enter native window
   // fullscreen. Observe the exact renderer window, including on macOS.
   await nativeWindow.evaluate((win) => {
@@ -75,7 +79,7 @@ test('the title-bar Help menu keeps page hints and plays the bundled video catal
   await library.getByRole('button', { name: 'Full screen' }).click();
   await expect.poll(() => nativeWindow.evaluate((win) => Reflect.get(win, 'helpEnteredFullscreen'))).toBe(true);
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.getAttribute('data-testid') ?? null)).toBe('help-video-player');
-  await page.evaluate(() => document.exitFullscreen());
+  await page.evaluate(() => { void document.exitFullscreen(); });
   await expect.poll(() => nativeWindow.evaluate((win) => Reflect.get(win, 'helpLeftFullscreen'))).toBe(true);
   await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
   await expect(library).toBeVisible();

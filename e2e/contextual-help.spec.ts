@@ -1,3 +1,4 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { createServer } from 'node:net';
 import { chromium, webkit } from '@playwright/test';
@@ -27,7 +28,7 @@ test('global Help is saved, is reachable through More controls, and keeps New Ch
   await expect(invitation).toBeVisible();
   await expect(guide.locator('[data-tip-id]')).toHaveCount(0);
   await expect(moreControls(window)).toBeVisible();
-  await window.screenshot({ path: testInfo.outputPath('help-invitation.png') });
+  await captureElectronScreenshot(app.electron, window, testInfo.outputPath('help-invitation.png'));
 
   await guide.getByRole('button', { name: 'Modern', exact: true }).click();
   const editor = guide.getByTestId('thread-command-input');
@@ -38,7 +39,7 @@ test('global Help is saved, is reachable through More controls, and keeps New Ch
   await expect(guide.getByRole('region')).toContainText('best UX');
   await expect(guide.getByRole('region')).toContainText('accessible via mobile');
   await expect.poll(() => guide.getByRole('region').evaluate((node) => getComputedStyle(node).opacity)).toBe('1');
-  await window.screenshot({ path: testInfo.outputPath('help-exploring.png') });
+  await captureElectronScreenshot(app.electron, window, testInfo.outputPath('help-exploring.png'));
   await selectTitlebarControl(window, help);
   const hints = window.getByRole('switch', { name: /Page hints/ });
   await expect(hints).toBeFocused();
@@ -51,7 +52,7 @@ test('global Help is saved, is reachable through More controls, and keeps New Ch
   await expect(editor).toHaveText('Keep this unsent draft');
   await expect(editor).toHaveAttribute('data-draft-instance', 'original');
   await expect(moreControls(window)).toBeFocused();
-  await window.screenshot({ path: testInfo.outputPath('help-off.png') });
+  await captureElectronScreenshot(app.electron, window, testInfo.outputPath('help-off.png'));
 
   await window.getByTestId('nav-inbox').click();
   await window.getByTestId('nav-home').click();

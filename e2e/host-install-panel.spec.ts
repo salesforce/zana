@@ -1,3 +1,4 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { openNotifications } from './fixtures/titlebar-controls.js';
 import type { Route } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
@@ -50,7 +51,7 @@ test('remote daemon installation uses the notification panel styling with bounde
     await expect(win.locator('html')).toHaveAttribute('data-theme', theme);
     expect(await panel.evaluate(element => element.getBoundingClientRect().height < 700)).toBe(true);
     expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await win.screenshot({ path: testInfo.outputPath(`host-install-${theme}.png`), animations: 'disabled' });
+    await captureElectronScreenshot(app.electron, win, testInfo.outputPath(`host-install-${theme}.png`));
   }
   await win.setViewportSize({ width: 360, height: 480 });
   await expect.poll(() => panel.evaluate(element => {
@@ -58,7 +59,7 @@ test('remote daemon installation uses the notification panel styling with bounde
     return bounds.x >= 0 && bounds.right <= window.innerWidth && bounds.bottom <= window.innerHeight;
   })).toBe(true);
   await expect(panel.getByRole('button', { name: 'Copy install command' })).toBeInViewport();
-  await win.screenshot({ path: testInfo.outputPath('host-install-narrow.png'), animations: 'disabled' });
+  await captureElectronScreenshot(app.electron, win, testInfo.outputPath('host-install-narrow.png'));
   await panel.getByRole('button', { name: 'Close install log' }).press('Escape');
   await expect(panel).toHaveCount(0);
 
@@ -89,13 +90,14 @@ test('Fix with agent opens a normal local conversation with redacted connection 
   const win = app.window;
   const remote = { id: 'repair-fixture', name: 'educational-roadrunner', type: 'persistent', status: 'disconnected',
     maxPermissionMode: 'full', isPrimary: false, canRepairViaSsh: true, lastSeenAt: null, lastRejectedProtocolVersion: null, createdAt: 1, updatedAt: 1 };
-  let primaryId = '';
-  await win.route('**/api/v1/hosts', async route => {
-    const response = await route.fetch();
-    const hosts = await response.json();
-    primaryId = hosts.find((host: { isPrimary: boolean }) => host.isPrimary)?.id ?? '';
-    await route.fulfill({ json: [...hosts, remote] });
+  const hosts = await win.evaluate(async () => {
+    const response = await fetch('/api/v1/hosts');
+    if (!response.ok) throw new Error('Could not load the local host list');
+    return await response.json() as Array<{ id: string; isPrimary: boolean }>;
   });
+  const primaryId = hosts.find(host => host.isPrimary)?.id;
+  expect(primaryId).toBeTruthy();
+  await win.route('**/api/v1/hosts', route => route.fulfill({ json: [...hosts, remote] }));
   await win.route('**/api/v1/relay/renew-join', route => route.fulfill({ json: {} }));
   await win.route('**/api/v1/hosts/repair-fixture/repair', route => route.fulfill({ contentType: 'application/x-ndjson', body: [
     { type: 'log', text: 'SSH connected\n--join-code zcde_private-code\nhostKey=private-key-value' },
@@ -123,6 +125,6 @@ test('Fix with agent opens a normal local conversation with redacted connection 
   expect(body.value.hostId).toBe(primaryId);
   expect(body.value.projectId).toBe(input.projectId);
   await expect(panel).toHaveCount(0);
-  await expect(win.getByTestId('thread-modal')).toBeVisible();
-  await expect(win.getByTestId('thread-modal')).toContainText('Repair educational-roadrunner');
+  await expect(win).toHaveURL(new RegExp('/threads/' + body.value.id + '$'));
+  await expect(win.getByRole('tab', { name: /Repair educational-roadrunner/, selected: true })).toBeVisible();
 });

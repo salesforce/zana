@@ -9,6 +9,9 @@
   z-index: 90;
   -webkit-app-region: no-drag;
 }
+/* The install log floats above the launcher. Keep the controls accessible
+   while it is open and yield to modal dialogs and the command palette. */
+body:has(.host-install-drawer):not(:has([aria-modal='true'], .palette-backdrop)) .titlebar-controls { z-index: 111; }
 .app-shell .titlebar-controls > .titlebar-bell { position: relative; inset: auto; transform: none; width: 28px; height: 28px; }
 .titlebar-more {
   display: grid; place-items: center; width: 32px; height: 28px; padding: 0;
