@@ -22,6 +22,17 @@ A Squad is not always the right tool. Use a single agent for small, serial, or e
 
 A finished run does not prove your goal was met. A person reviews the result.
 
+### Getting the result as a file
+
+No built-in Squad writes its result to a file in your Project by default. The result stays in **Assembled result** in Squad details. This applies to the Research, Design, Debug and Review Squads, whose output is a document. The Delivery Squad changes files as its work, and its text result is still in **Assembled result**.
+
+To get a file, ask for it:
+
+- **In the goal.** Name the path and say who writes it, for example: "Have one Investigator write the final report to `docs/research/caching.md`." The Orchestrator coordinates and does not write the deliverable itself, so name a worker.
+- **In the Squad's Opening prompt**, for a standing rule on every run. See [Opening prompt](/docs/squads-customize/#opening-prompt).
+
+Do not combine this with "Do not edit project files". The sample goals below say that on purpose so a first run changes nothing. Remove that sentence when you want a file. A worker whose Persona or permission mode cannot write files cannot create it. See [Personas and custom Squads](/docs/squads-customize/).
+
 ---
 
 ## Before you pick
@@ -106,7 +117,7 @@ This sample is plain text, not a plan. Use it with **Infer plan from goal**.
 
 For a complete ready-to-paste plan, see [Start using Squads](/docs/squads-start/).
 
-**Where output appears.** Open the run in Squad details. The report is in **Assembled result**. Usage is under **Usage**.
+**Where output appears.** Open the run in Squad details. The report is in **Assembled result**. Usage is under **Usage**. The Squad does not write a report file unless you ask for one: see [Getting the result as a file](#getting-the-result-as-a-file).
 
 **Limits and safety.** There is no reviewer in this Squad, so a person must check the report and its sources. Workers can do what the task text allows. Tell them not to edit files.
 
@@ -138,7 +149,7 @@ Design how this Project should add per-user rate limiting to its public API. The
 
 This sample is plain text, not a plan. Use it with **Infer plan from goal**.
 
-**Where output appears.** Squad details, under **Assembled result**.
+**Where output appears.** Squad details, under **Assembled result**. No file is written unless you ask: see [Getting the result as a file](#getting-the-result-as-a-file).
 
 **Limits and safety.** The Challenger is a second worker, it does not prove the design is sound. A person decides whether to accept it.
 
@@ -168,7 +179,7 @@ Our nightly export job fails about one run in five with a timeout. Collect the r
 
 This sample is plain text, not a plan. Use it with **Infer plan from goal**.
 
-**Where output appears.** Squad details, under **Assembled result**.
+**Where output appears.** Squad details, under **Assembled result**. No file is written unless you ask: see [Getting the result as a file](#getting-the-result-as-a-file).
 
 **Limits and safety.** With routing on, each piece of work must match a worker's role and tier. If no worker can take a piece, that piece fails with `NO_QUALIFIED_ROUTE`. The code appears in the text from **Copy details** in Squad details. Split the goal so each piece clearly fits either evidence gathering or root-cause analysis. The root cause is a finding to check, not a confirmed fix.
 
@@ -198,7 +209,7 @@ Add a "last updated" timestamp to the Project settings page. Part 1: add the fie
 
 This sample is plain text, not a plan. Use it with **Infer plan from goal**.
 
-**Where output appears.** Squad details, under **Assembled result**. Engineers change files in your Project, so check the changes in your Project too.
+**Where output appears.** Squad details, under **Assembled result**. No file is written unless you ask: see [Getting the result as a file](#getting-the-result-as-a-file). Engineers change files in your Project, so check the changes in your Project too.
 
 **Limits and safety.** This Squad changes files. Review the changes before you keep them. With routing on, a piece of work that no worker can take fails with `NO_QUALIFIED_ROUTE`. The code appears in the text from **Copy details** in Squad details. Keep the two parts clearly separate and small.
 
@@ -228,7 +239,7 @@ Review the changes on the current branch against main. Report only actionable fi
 
 This sample is plain text, not a plan. Use it with **Infer plan from goal**.
 
-**Where output appears.** Squad details, under **Assembled result**.
+**Where output appears.** Squad details, under **Assembled result**. No file is written unless you ask: see [Getting the result as a file](#getting-the-result-as-a-file).
 
 **Limits and safety.** Role and scope come from the task text, so say whether the engineer may change files. A review pass can miss problems. A person decides what to act on.
 

@@ -60,7 +60,9 @@ Below that:
 ### Where to read the result
 
 Read the result in **Assembled result**. Open a step to see the text that
-worker returned. You do not need to look for a file in your Project.
+worker returned. A Squad does not write a file in your Project unless you ask
+for one. See
+[Getting the result as a file](/docs/squads-catalogue/#getting-the-result-as-a-file).
 
 A completed run is not proof that the goal was met. A person should review the
 result.
