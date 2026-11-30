@@ -73,6 +73,9 @@ test('the title-bar Help menu keeps page hints and plays the bundled video catal
   // HTML video fullscreen has its own events; it need not enter native window
   // fullscreen. Observe the exact renderer window, including on macOS.
   await nativeWindow.evaluate((win) => {
+    // A hidden macOS fixture cannot receive focus from a native Spaces transition.
+    // Keep HTML fullscreen on the renderer in this isolated test window.
+    if (process.platform === 'darwin' && !win.isVisible()) win.setFullScreenable(false);
     win.once('enter-html-full-screen', () => Reflect.set(win, 'helpEnteredFullscreen', true));
     win.once('leave-html-full-screen', () => Reflect.set(win, 'helpLeftFullscreen', true));
   });
