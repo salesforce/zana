@@ -180,6 +180,11 @@ export interface RemoteCommandInput {
    */
   remoteMcpUrl?: string;
   /**
+   * Argv that loads an already-installed Squad seat plugin on the remote host (#804). Set by `createRemote`
+   * only for a seat, after the plugin directory was delivered; a builder splices it before the per-tab args.
+   */
+  seatPluginArgs?: string[];
+  /**
    * Whether this launch is a scheduled/headless run — threaded so the remote
    * MCP path can add `schedule_report` to the inbox allowlist and the
    * run-report guidance, mirroring the local `create()` `scheduled` flag. Only
@@ -273,6 +278,16 @@ export interface SeatPluginInput {
   readonly mcpUrl?: string;
   /** Persona text the harness prints into the model's context on start. */
   readonly personaText?: string;
+  /** The plugin is installed on a remote host: its gate refreshes the directory's timestamp so the remote sweep spares a live seat. */
+  readonly remote?: boolean;
+}
+
+/** What a remote host must provide before a seat plugin can run there (checked by the remote install call). */
+export interface SeatRemoteRequirements {
+  /** Executable that must be on the remote PATH. */
+  readonly binary: string;
+  /** Optional POSIX sh snippet that prints `ZCC_SEAT_ERR=auth` and exits non-zero when the harness is logged out there. */
+  readonly authCheck?: string;
 }
 
 /** A seat plugin directory: written under the seat root, named on argv, removed with the root. */
@@ -628,6 +643,9 @@ export interface LaunchProvider {
    * directory builds it here (#804). Returns null when it has nothing to deliver for the input.
    */
   seatPlugin?(input: SeatPluginInput): SeatPluginBundle | null;
+
+  /** What a remote host needs for this harness's seat plugin; required alongside `squadSeat.remoteGate`. */
+  seatRemoteRequirements?(): SeatRemoteRequirements;
 
   /**
    * Files of a per-session gate directory whose pre-tool hook asks

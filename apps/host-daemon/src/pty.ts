@@ -43,6 +43,8 @@ import {
   withBlankedSessionCallbacks,
   writeSessionEnvFile
 } from './tmux-session-env.js';
+import { planSeatContract } from './squad-seat-contract.js';
+import { installRemoteSeatPlugin, type RemoteSeatInstaller } from './remote-seat-delivery.js';
 import { assertRemoteSeatContract, prepareSeatSpawn, shimFirstPath, writeSeatPluginDir, type SeatSpawnPlan } from './squad-seat-spawn.js';
 import { providerFor, registrationFor, renderRemoteCommand } from './harness/registry.js';
 import type { SkillSettings } from './harness/registration.js';
@@ -541,6 +543,8 @@ export interface PtyManagerHostServices {
   sessionCredential?: (sessionId: string) => string;
   /** Packed daemons prepare their own portable addon inside the spawn adapter. */
   prepareNativePty?: () => void;
+  /** Delivers a remote Squad seat plugin over ssh stdin; replaced in tests so no ssh runs. */
+  installRemoteSeatPlugin?: RemoteSeatInstaller;
 }
 
 export class PtyManager extends EventEmitter {
@@ -3124,6 +3128,8 @@ export class PtyManager extends EventEmitter {
      * treated as `true` so an older caller cannot open a fail-open window.
      */
     nativeToolPolicyRequired?: boolean;
+    /** See {@link create}'s `squadSeat`. The seat plugin is delivered to the remote host over ssh stdin (#804). */
+    squadSeat?: true;
   }): TerminalSession {
     const { remote } = opts;
     // The session record is consumed by the renderer for remote file drops. It
@@ -3269,7 +3275,10 @@ export class PtyManager extends EventEmitter {
     // it the zcc-inbox surface. Set below, inside the tunnel block, only when the
     // flag is on. Overseer stays excluded regardless.
     let remoteMcpUrl: string | undefined;
-    if (wantsRemoteHooks || wantsRemoteExecutionMcp) {
+    // A Squad seat on a plugin-directory harness reaches its gate and MCP tools over the same reverse tunnel
+    // (#804), whether or not the harness has lifecycle hooks of its own.
+    const remoteSeatPlugin = opts.squadSeat && remoteProvider.seatPlugin ? remoteProvider : undefined;
+    if (wantsRemoteHooks || wantsRemoteExecutionMcp || remoteSeatPlugin) {
       const localPort = this.localMcpPort();
       if (localPort !== null) {
         // Deterministic per-session remote loopback port so a reconnect reuses
@@ -3278,7 +3287,8 @@ export class PtyManager extends EventEmitter {
         // ephemeral band. A stale forward from a crashed agent that reused the
         // same port is harmless: sshd rejects the duplicate bind and the hook
         // curl just fails closed (exit 0), never blocking the agent.
-        const remotePort = remotePortForSession(sessionId);
+        // A seat keys its port and its remote directory on the tmux id, which a reconnect keeps.
+        const remotePort = remotePortForSession(remoteSeatPlugin ? tmuxId : sessionId);
         remoteForward = { remotePort, reverse: `${remotePort}:127.0.0.1:${localPort}` };
         const base = `http://127.0.0.1:${remotePort}`;
         // Same identity-in-URL contract as the local path: the session id is
@@ -3305,7 +3315,7 @@ export class PtyManager extends EventEmitter {
         // the route and the agent can't forge it. The provider embeds this URL
         // inline in `--mcp-config` (no remote file). Gated behind the config
         // flag; absent ⇒ the historical MCP-cut-off remote agent.
-        if (opts.config.remoteMcpEnabled || wantsRemoteExecutionMcp) {
+        if (opts.config.remoteMcpEnabled || wantsRemoteExecutionMcp || remoteSeatPlugin) {
           remoteMcpUrl = `${base}/mcp/${opts.projectId}/${sessionId}/${(this.hostServices.sessionCredential ?? controlCredentialForSession)(sessionId)}`;
         }
       }
@@ -3353,6 +3363,11 @@ export class PtyManager extends EventEmitter {
       scope: 'remote',
       ...(opts.skillSettings ? { skillSettings: opts.skillSettings } : {})
     });
+    // A seat without its MCP URL (server not up yet) would run without its execution tools: say so before
+    // the generic tool-policy refusal below.
+    if (remoteSeatPlugin && (!remoteMcpUrl || !remoteForward)) {
+      throw new Error("Squad seat contract can't be delivered: the MCP server is not available yet. Retry once it is up.");
+    }
     // Fail-closed on the remote path too (OBL-018): the native-tool veto rides the
     // reverse-tunnelled /hook/nativetool route. If main requires a tool policy but
     // no such route is reachable (no tunnel / no local MCP port), refuse before spawn.
@@ -3361,6 +3376,37 @@ export class PtyManager extends EventEmitter {
         'native-tool-policy-unreachable',
         'tool policy plugin enabled but native-tool hook endpoint is unavailable for the remote spawn'
       );
+    }
+    // Deliver the seat plugin to the remote host before the interactive session starts: one non-interactive ssh
+    // call carries the files on stdin (no credential in any argv) and confirms the reverse bind.
+    let seatPluginArgs: string[] | undefined;
+    if (remoteSeatPlugin) {
+      if (!remoteMcpUrl || !remoteForward) throw new Error('unreachable: seat tunnel was checked above');
+      const requirements = remoteSeatPlugin.seatRemoteRequirements?.();
+      if (!requirements) throw new Error("Squad seat contract can't be delivered: this harness has no remote seat requirements.");
+      const personaText = planSeatContract({ persona: { appendSystemPrompt: opts.persona?.appendSystemPrompt }, enforceShims: false }).instructionsText;
+      const gateWanted = remoteHookUrls?.nativeTool !== undefined;
+      const bundle = remoteSeatPlugin.seatPlugin!({
+        profile: remoteEffectiveProfile,
+        remote: true,
+        mcpUrl: remoteMcpUrl,
+        ...(gateWanted ? { nativeToolUrl: remoteHookUrls!.nativeTool } : {}),
+        ...(personaText.length > 0 ? { personaText } : {})
+      });
+      if (!bundle) throw new Error("Squad seat contract can't be delivered: the seat plugin could not be prepared for this harness.");
+      const installEnv: NodeJS.ProcessEnv = { ...process.env, PATH: augmentPath(process.env.PATH) };
+      const remoteDir = installRemoteSeatPlugin({
+        target,
+        host: remote.host,
+        jumpOpts: remote.proxyJump ? ['-J', remote.proxyJump] : [],
+        reverse: remoteForward.reverse,
+        reversePort: remoteForward.remotePort,
+        id: tmuxId,
+        dirName: bundle.dirName,
+        files: bundle.files,
+        requirements
+      }, installEnv, this.hostServices.installRemoteSeatPlugin);
+      seatPluginArgs = bundle.args(remoteDir);
     }
     const { cmd: builtCmd, claudeSessionId: remoteClaudeSessionId } = renderRemoteCommand(remoteEffectiveProfile, {
       ...opts,
@@ -3372,6 +3418,7 @@ export class PtyManager extends EventEmitter {
       lifecycle: remoteLifecycle,
       remoteHookUrls,
       remoteMcpUrl,
+      ...(seatPluginArgs ? { seatPluginArgs } : {}),
       scheduled: opts.scheduled,
       mintClaudeSessionId: randomUUID
     });
@@ -3444,7 +3491,11 @@ export class PtyManager extends EventEmitter {
     // folded in here so it rides on the SAME argv the reattach recipe captures —
     // a reconnect re-establishes the `-R` forward for free. Guarded so a
     // hooks-off spawn adds nothing.
-    const forwardOpts = remoteForward ? ['-R', remoteForward.reverse] : [];
+    // A seat's tool gate and MCP tools live behind the forward: if ssh cannot bind it, it exits instead of
+    // leaving an agent running with no way to reach back.
+    const forwardOpts = remoteForward
+      ? ['-R', remoteForward.reverse, ...(remoteSeatPlugin ? ['-o', 'ExitOnForwardFailure=yes'] : [])]
+      : [];
     const sshArgs = [...keepaliveOpts, ...jumpOpts, ...forwardOpts, '-t', target, remoteCmd];
     const spawnEnv: Record<string, string> = {
       ...(process.env as Record<string, string>),

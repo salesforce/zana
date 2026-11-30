@@ -17,3 +17,17 @@ Exact verification commands for changes that touch launch, memory, browser, plug
 Live suites (`live:*`) need an attached app on `:8780`/`:8781`, an enrolled host-daemon, and a host shell (`unset ZCC_SESSION_ID`). Preflight skips with `console.warn`, so a verify that finishes in milliseconds is a false green. Keep them off `pnpm live:matrix`.
 
 The scripts set `ZCC_LIVE_CONTROL=1` through `cross-env`, so they run the same from cmd.exe, PowerShell, Git Bash, macOS and Linux. On Windows, clear the session variable for your shell first: `set ZCC_SESSION_ID=` (cmd.exe), `Remove-Item Env:ZCC_SESSION_ID` (PowerShell) or `unset ZCC_SESSION_ID` (Git Bash). Package scripts must stay runnable under cmd.exe. `scripts/package-scripts-portable.guard.test.ts` catches the common POSIX-only patterns (a `VAR=value` prefix, `$VAR` / `$(…)`, single-quoted arguments, `rm -rf` and similar commands) in the root and every `pnpm-workspace.yaml` package. It is a static text check, not a cmd.exe run, so other constructs can still slip through.
+
+## Remote Squad seat on Cursor (manual live run)
+
+There is no scripted live suite for a Cursor Squad seat on a remote (ssh) Project. Unit tests cannot prove the parts below, so run them once by hand against a real remote host before calling the change verified. Use a throwaway Project and persona; do not point it at a real repository.
+
+1. Remote host: `cursor-agent` on the PATH, logged in (`cursor-agent status`), `tar`, a writable `$HOME`, and an sshd that allows `AllowTcpForwarding` for loopback. Local ssh must connect without a password prompt (key or agent): the install call runs with `BatchMode=yes`.
+2. Launch a Squad whose seat uses the `cursor-yolo` profile on that remote Project, with a persona that has instruction text and one denied command, for example `Bash(git push:*)`.
+3. Check, on the remote host:
+   - `~/.zcc-seats/<session id>/zcc-seat/` exists, directories `0500`, files `0400`.
+   - `ps -ef | grep -i cursor` and the local `ps` show no MCP credential (the last path segment of the `mcp.json` URL) in any argv.
+   - The agent can call a `zcc-inbox` tool, and a denied command is refused by the gate.
+4. Failure messages: remove `cursor-agent` from the remote PATH, log it out, make `$HOME` read-only, and block remote forwarding in sshd. Each launch must be refused with a message naming which is missing. The logged-out check relies on `cursor-agent status` printing "not logged in"; confirm that wording on the installed version.
+5. Reconnect: drop the ssh link and confirm the tmux session re-attaches and the gate still answers.
+6. Sweep: a seat directory untouched for 24 hours is removed by the next seat install on that host; a seat that keeps making tool calls refreshes its directory timestamp and is spared.

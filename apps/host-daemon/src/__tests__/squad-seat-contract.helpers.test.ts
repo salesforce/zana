@@ -10,7 +10,7 @@ describe('provider squadSeat declarations (D1)', () => {
     ['claude', { instructions: true, commandDeny: 'native', executionTools: true, foldPersonaIntoGuidance: false }],
     ['codex', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: true }],
     ['opencode', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false }],
-    ['cursor', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false, requiresUnrestrictedProfile: true }],
+    ['cursor', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false, requiresUnrestrictedProfile: true, remoteGate: true }],
     ['grok', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }],
     ['shell', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }]
   ] as const)('%s declares its seat capability', (profile, expected) => {

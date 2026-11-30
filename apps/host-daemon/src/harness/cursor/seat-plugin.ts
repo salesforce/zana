@@ -36,7 +36,7 @@ function hookCommand(script: string): string {
 }
 
 /** The files of one seat plugin. Which hooks and servers appear depends on which inputs are present. */
-export function cursorSeatPluginFiles(input: Pick<SeatPluginInput, 'nativeToolUrl' | 'mcpUrl' | 'personaText'>): CursorGateFile[] {
+export function cursorSeatPluginFiles(input: Pick<SeatPluginInput, 'nativeToolUrl' | 'mcpUrl' | 'personaText' | 'remote'>): CursorGateFile[] {
   const hooks: Record<string, unknown[]> = {};
   const files: CursorGateFile[] = [];
   if (input.personaText) {
@@ -47,7 +47,10 @@ export function cursorSeatPluginFiles(input: Pick<SeatPluginInput, 'nativeToolUr
   }
   if (input.nativeToolUrl) {
     hooks.preToolUse = [{ type: 'command', command: hookCommand(GATE_HOOK_SCRIPT), timeout: CURSOR_HOOK_TIMEOUT_SEC, failClosed: true }];
-    files.push({ path: GATE_HOOK_SCRIPT, contents: `${cursorNativeToolGateCommand(input.nativeToolUrl)}\n` });
+    // On a remote host every tool call refreshes the directory's timestamp, so the 24h remote sweep only
+    // removes an idle or orphaned seat (owner-only utimes works on a 0500 directory).
+    const refresh = input.remote ? 'touch "$(dirname "$0")/.." 2>/dev/null\n' : '';
+    files.push({ path: GATE_HOOK_SCRIPT, contents: `${refresh}${cursorNativeToolGateCommand(input.nativeToolUrl)}\n` });
   }
   if (input.mcpUrl) {
     files.push({

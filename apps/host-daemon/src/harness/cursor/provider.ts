@@ -36,6 +36,7 @@ import type {
   RemoteCommandResult,
   ResolvedLaunch,
   SeatPluginBundle,
+  SeatRemoteRequirements,
   SeatPluginInput,
   SeatToolCall,
   SeatToolContext
@@ -156,7 +157,8 @@ export class CursorProvider extends BaseLaunchProvider {
     commandDeny: 'gate' as const,
     executionTools: true,
     foldPersonaIntoGuidance: false,
-    requiresUnrestrictedProfile: true
+    requiresUnrestrictedProfile: true,
+    remoteGate: true
   };
   /** Delivery is being built in #804 (per-session plugin: MCP, persona hook, gate). Removed with `refusedForSquads` when that lands. */
   readonly seatRefusalReason = 'Squad seat delivery is in progress (#804)';
@@ -282,6 +284,14 @@ export class CursorProvider extends BaseLaunchProvider {
     return cursorSeatPlugin(input);
   }
 
+  /** A remote Cursor seat needs cursor-agent on the PATH and a logged-in account there (`status` reports a logged-out CLI). */
+  seatRemoteRequirements(): SeatRemoteRequirements {
+    return {
+      binary: 'cursor-agent',
+      authCheck: 'if cursor-agent status </dev/null 2>&1 | grep -qi "not logged in"; then echo ZCC_SEAT_ERR=auth; exit 24; fi'
+    };
+  }
+
   nativeToolGateDirectory(_profile: LaunchProfileId, nativeToolUrl: string, dir: string) {
     return { files: cursorNativeToolGateFiles(nativeToolUrl), args: cursorNativeToolGateArgs(dir) };
   }
@@ -289,7 +299,7 @@ export class CursorProvider extends BaseLaunchProvider {
   buildRemoteCommand(input: RemoteCommandInput): RemoteCommandResult {
     // Relies on `cursor-agent` being on the remote PATH (mirrors the claude
     // remote path, which uses the bare `claude` name rather than a local path).
-    return this.simpleRemoteExec(input, 'cursor-agent');
+    return this.simpleRemoteExec(input, 'cursor-agent', input.seatPluginArgs ?? []);
   }
 
   title(profile: LaunchProfileId): string {
