@@ -56,6 +56,7 @@ export function spawnProbe(binary: string, args: readonly string[], options: Spa
   try {
     return spawn(launch.command, launch.args, {
       ...options,
+      windowsHide: true,
       env: launch.env ? { ...(options.env ?? process.env), ...launch.env } : options.env,
       windowsVerbatimArguments: launch.windowsVerbatimArguments
     });

@@ -102,7 +102,7 @@ describe('spawnProbe', () => {
 
   it('spawns the unwrapped launch and merges shim env', () => {
     spawnMock.mockReturnValue({ pid: 1 });
-    expect(spawnProbe('/x/codex', ['app-server'], { windowsHide: true })).toEqual({ pid: 1 });
+    expect(spawnProbe('/x/codex', ['app-server'], {})).toEqual({ pid: 1 });
     expect(spawnMock).toHaveBeenCalledWith('/x/codex', ['app-server'], {
       windowsHide: true,
       env: undefined,
