@@ -169,7 +169,8 @@ export const runRemoteSeatInstall: RemoteSeatInstaller = (command, env) => {
     env,
     encoding: 'utf8',
     timeout: REMOTE_SEAT_INSTALL_TIMEOUT_MS,
-    maxBuffer: 256 * 1024
+    maxBuffer: 256 * 1024,
+    windowsHide: true
   });
   return {
     status: result.status,
