@@ -169,12 +169,33 @@ it('dismisses on window blur during a replacement and ignores stale or closed fr
   });
   await command('zcc-instance://toggle');
   win.emit('blur');
-  expect(html()).toContain('aria-expanded="false"');
+  expect(pending).toHaveLength(1);
+  expect(view().setBounds.mock.lastCall[0].height).toBe(32);
   pending[0]!(); await new Promise(resolve => setImmediate(resolve));
+  expect(html()).toContain('aria-expanded="false"');
   expect(wc.focus).not.toHaveBeenCalled();
   chrome.close();
   pending[1]!(); await new Promise(resolve => setImmediate(resolve));
   expect(wc.focus).not.toHaveBeenCalled();
+});
+
+it('waits for the loading document before displaying results from a fast computer lookup', async () => {
+  await command('zcc-instance://toggle');
+  const wc = view().webContents;
+  const loads: Array<(success: boolean) => void> = [];
+  wc.loadURL = vi.fn((url: string) => {
+    wc.url = url;
+    return new Promise<void>((resolve, reject) => loads.push(ok => ok ? resolve() : reject(new Error('navigation interrupted'))));
+  });
+  await command('zcc-instance://pick');
+  expect(loads).toHaveLength(1);
+  expect(html()).toContain('Checking your account');
+  loads[0]!(false); await new Promise(resolve => setImmediate(resolve));
+  expect(loads).toHaveLength(2);
+  expect(html()).toContain('Refresh computers');
+  expect(html()).toContain('zcc-instance://select/instance-id');
+  loads[1]!(true); await new Promise(resolve => setImmediate(resolve));
+  expect(wc.focus).toHaveBeenCalled();
 });
 
 it('recovers its blur dismissal after a rejected document load', async () => {
