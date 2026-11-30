@@ -1,4 +1,4 @@
-import { moreControls, openNotifications } from './fixtures/titlebar-controls.js';
+import { moreControls, openNotifications, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -423,7 +423,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   });
   expect(create.ok()).toBe(true);
   await expect(page.locator('.home-panel > .aurora-grid')).toBeVisible();
-  await page.getByRole('button', { name: 'Basic view', exact: true }).click();
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
   const sidebar = page.getByTestId('basic-ui-sidebar');
   const row = sidebar.getByRole('button', { name: 'Demo Coach', exact: true });
   const avatar = row.locator('.bt-av svg');
@@ -596,7 +596,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await page.getByTestId('thread-secondary-hide').click();
   await expect(composer).toHaveText('My draft');
   await expect(page).toHaveURL(chat);
-  await page.getByRole('button', { name: 'Advanced view', exact: true }).click();
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Advanced view', exact: true }));
   await expect(page.locator('.bt-basic')).toHaveCount(0);
   const rail = page.locator('.sidebar--global');
   const activeThread = rail.locator('[data-testid="project-thread-row"][aria-current="true"]');
