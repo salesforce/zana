@@ -99,10 +99,12 @@ describe('Media & Press', () => {
     ]);
     expect(doc.querySelector('h1')?.textContent).toBe('Oneworkspacefor everyAI agent.');
     const comparison = slides[13].querySelector('table')!;
-    expect([...comparison.querySelectorAll('thead th')].map(cell => cell.textContent?.trim())).toEqual([
+    expect([...comparison.querySelectorAll('thead th')].map(cell => cell.firstElementChild?.textContent?.trim() || cell.textContent?.trim())).toEqual([
       'Capability', 'AI Expert Suite', 'OpenAI Codex', 'Claude Code', 'Zana'
     ]);
-    expect(comparison.querySelectorAll('tbody tr')).toHaveLength(9);
+    expect(comparison.querySelectorAll('tbody tr')).toHaveLength(6);
+    expect(comparison.querySelectorAll('.rating')).toHaveLength(24);
+    expect(comparison.querySelectorAll('.reason')).toHaveLength(24);
     for (const row of comparison.querySelectorAll('tbody tr')) {
       expect(row.querySelectorAll('th[scope="row"]')).toHaveLength(1);
       expect(row.querySelectorAll('td')).toHaveLength(4);
