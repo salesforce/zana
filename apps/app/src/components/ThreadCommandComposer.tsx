@@ -584,9 +584,9 @@ function ThreadComposerContent({
         target,
         repairTarget: targetHostId ? { hostId: targetHostId } : project ? { projectId: project.id } : undefined,
         startLogs: [kind === 'install' ? 'Installing…' : 'Reconnecting…'],
-        run: async (onEvent) => {
-          if (kind === 'install') return product.hosts.bootstrap(project!.id, onEvent);
-          return product.hosts.repair(targetHostId!, onEvent);
+        run: async (onEvent, retryPreparationId) => {
+          if (kind === 'install') return product.hosts.bootstrap(project!.id, onEvent, retryPreparationId);
+          return product.hosts.repair(targetHostId!, onEvent, retryPreparationId);
         },
         // Replayed by the drawer's Retry too, so a retried success still binds the host.
         onSettled: async (events) => {

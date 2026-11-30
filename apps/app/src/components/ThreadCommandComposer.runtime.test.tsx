@@ -535,7 +535,7 @@ describe('Peer daemon install and repair from the composer', () => {
     render(composer());
     await click();
     expect(h.drawer).toHaveBeenCalledWith(expect.objectContaining({ kind: 'install', target: 'remote machine' }));
-    expect(h.bootstrap).toHaveBeenCalledWith('p1', expect.any(Function));
+    expect(h.bootstrap).toHaveBeenCalledWith('p1', expect.any(Function), undefined);
     expect(h.loadProjects).toHaveBeenCalled();
     expect(screen.queryByTestId('pairing')).toBeNull();
   });
@@ -573,12 +573,24 @@ describe('Peer daemon install and repair from the composer', () => {
       .mockReturnValue({ ok: true, hostId: 'hR' });
     render(composer());
     await click();
-    expect(h.repair).toHaveBeenCalledWith('hR', expect.any(Function));
+    expect(h.repair).toHaveBeenCalledWith('hR', expect.any(Function), undefined);
     expect(screen.getByText('Bind SSH')).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByText('Bind SSH')); });
     expect(h.updateSsh).toHaveBeenCalledWith('hR', { host: 'x' });
     expect(screen.queryByText('Bind SSH')).toBeNull();
     expect(h.loadProjects).toHaveBeenCalled();
+  });
+
+  it.each(['install', 'fix'] as const)('forwards the blocking preparation ID on a drawer retry for %s', async kind => {
+    h.hostAction = kind === 'fix' ? { kind, hostId: 'hR', reason: 'r' } : { kind, reason: 'r' };
+    settle([]);
+    mockedOutcome().mockReturnValue({ ok: true, hostId: 'hR' });
+    render(composer());
+    await click();
+    const onEvent = vi.fn();
+    await h.drawer.mock.calls[0]![0].run(onEvent, 'blocking-attempt');
+    if (kind === 'fix') expect(h.repair).toHaveBeenCalledWith('hR', onEvent, 'blocking-attempt');
+    else expect(h.bootstrap).toHaveBeenCalledWith('p1', onEvent, 'blocking-attempt');
   });
 
   it('uses user@host for a remote project target', async () => {

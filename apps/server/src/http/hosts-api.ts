@@ -5,6 +5,7 @@ import {
   hostDirectoryQuerySchema,
   hostProviderCliInstallRequestSchema,
   hostBootstrapRequestSchema,
+  hostRepairRequestSchema,
   peerIntroductionDecisionRequestSchema,
   removePeerLinkQuerySchema,
   removePeerLinkUseQuerySchema,
@@ -261,7 +262,7 @@ export async function handleHostsApi(
       const remote = 'ssh' in input ? parseSshIdentity(input.ssh) : projectRemote ? parseSshIdentity(projectRemote) : null;
       const existing = remote ? findHostBySsh(ctx.db, remote) : null;
       const connected = existing && !existing.isPrimary && ctx.hostHub.connectedHostIds().includes(existing.id);
-      if (remote && !connected && !(await prepareSshConnection(ctx, response, remote, write))) return true;
+      if (remote && !connected && !(await prepareSshConnection(ctx, response, remote, write, input.retryPreparationId))) return true;
       if ('ssh' in parsed.data) await bootstrapHostBySsh(ctx, parsed.data.ssh, write);
       else await bootstrapHostForProject(ctx, parsed.data.projectId, write);
     } catch (error) {
@@ -306,10 +307,17 @@ export async function handleHostsApi(
       sendJson(response, 404, { error: 'host not found' });
       return true;
     }
+    let retryPreparationId: string | undefined;
+    try {
+      ({ retryPreparationId } = hostRepairRequestSchema.parse(await readJsonBody(request)));
+    } catch {
+      sendJson(response, 400, { error: 'invalid repair request' });
+      return true;
+    }
     const stream = beginNdjson(response);
     try {
       if (host.sshHost && !host.isPrimary && !(await prepareSshConnection(ctx, response,
-        parseSshIdentity({ host: host.sshHost, user: host.sshUser, proxyJump: host.sshProxyJump }), event => stream.write(event)))) return true;
+        parseSshIdentity({ host: host.sshHost, user: host.sshUser, proxyJump: host.sshProxyJump }), event => stream.write(event), retryPreparationId))) return true;
       await repairHost(ctx, host.id, (event) => stream.write(event));
     } catch (error) {
       stream.write({

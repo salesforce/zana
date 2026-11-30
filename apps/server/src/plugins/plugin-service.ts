@@ -236,7 +236,7 @@ export interface PluginService {
     input: unknown;
     ctx: PluginAgentToolContext;
   }): Promise<ToolCallResponse>;
-  prepareSshConnection(remote: import('@zana-ai/zcc-plugin-sdk/server').PluginSshIdentity, signal: AbortSignal, onProvider: (name: string) => void): Promise<void>;
+  prepareSshConnection(remote: import('@zana-ai/zcc-plugin-sdk/server').PluginSshIdentity, signal: AbortSignal, onProvider: (name: string) => void, retryPreparationId?: string): Promise<void>;
   callRpc(pluginId: string, method: string, args: unknown): Promise<unknown>;
   getSettings(pluginId: string): {
     descriptors: Record<string, import('@zana-ai/zcc-plugin-sdk/server').PluginSettingDescriptor>;
@@ -3288,7 +3288,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (!handle) throw new Error(`plugin not running: ${id}`);
       return runPluginCli(handle, argv, context);
     },
-    prepareSshConnection: (remote, signal, onProvider) => sshPreparation.prepare(remote, signal, onProvider),
+    prepareSshConnection: (remote, signal, onProvider, retryPreparationId) => sshPreparation.prepare(remote, signal, onProvider, retryPreparationId),
     async dispatchHttp(pluginId, request) {
       const routes = live.get(pluginId)?.handle?.httpRoutes ?? [];
       const route = routes.find((row) => row.method === request.method && row.path === request.path);

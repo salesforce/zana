@@ -1517,6 +1517,19 @@ describe("server-contract canonical schemas", () => {
 });
 
 describe("server-contract clients", () => {
+  it("supports repair with just a machine ID and with a preparation retry", async () => {
+    const bodies: unknown[] = [];
+    const client = createPublicApiClient("http://localhost:3334", {
+      fetch: async (_url, init) => { bodies.push(init?.body); return new Response(""); },
+    });
+    const repair = client.hosts[":id"].repair;
+    const param = { id: "machine" };
+    const json = { retryPreparationId: "c7f8174c-df89-44b6-90e3-fec1c151b544" };
+    await repair.$post({ param });
+    await repair.$post({ param, json });
+    expect(bodies).toEqual([undefined, JSON.stringify(json)]);
+  });
+
   it("builds canonical public routes", () => {
     const publicClient = createPublicApiClient("http://localhost:3334");
 

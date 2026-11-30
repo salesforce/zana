@@ -10,7 +10,7 @@ export type ComposerHostAction =
 
 export type HostBootstrapOutcome =
   | { ok: true; hostId: string }
-  | { ok: false; code: string; message: string; pairingCommand?: string };
+  | { ok: false; code: string; message: string; pairingCommand?: string; retryPreparationId?: string };
 
 export const PAIRING_DOOR_ERROR =
   'Could not reach the pairing door. Retry, or copy the SSH command.';
@@ -196,7 +196,7 @@ export function composerRemoteHostBadge(input: {
 }
 
 export function bootstrapOutcome(
-  events: Array<{ type: string; hostId?: string; code?: string; message?: string; pairingCommand?: string }>
+  events: Array<{ type: string; hostId?: string; code?: string; message?: string; pairingCommand?: string; retryPreparationId?: string }>
 ): HostBootstrapOutcome {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i]!;
@@ -205,6 +205,7 @@ export function bootstrapOutcome(
         ok: false,
         code: event.code ?? 'unknown',
         message: event.message ?? 'Host install did not complete',
+        ...(event.retryPreparationId ? { retryPreparationId: event.retryPreparationId } : {}),
         ...(event.pairingCommand ? { pairingCommand: event.pairingCommand } : {})
       };
     }

@@ -120,7 +120,7 @@ export type HostBootstrapEvent =
   | { type: 'log'; text: string }
   | { type: 'stage'; stage: HostBootstrapStage; status: 'running' | 'passed' | 'failed'; reason?: string; limitMs?: number }
   | { type: 'done'; hostId: string }
-  | { type: 'error'; code: string; message: string; pairingCommand?: string };
+  | { type: 'error'; code: string; message: string; pairingCommand?: string; retryPreparationId?: string };
 
 export class HostBootstrapError extends Error {
   constructor(
