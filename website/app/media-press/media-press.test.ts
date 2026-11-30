@@ -102,7 +102,12 @@ describe('Media & Press', () => {
     expect([...comparison.querySelectorAll('thead th')].map(cell => cell.firstElementChild?.textContent?.trim() || cell.textContent?.trim())).toEqual([
       'Capability', 'AI Expert Suite', 'OpenAI Codex', 'Claude Code', 'Zana'
     ]);
-    expect(comparison.querySelectorAll('tbody tr')).toHaveLength(6);
+    const capabilities = [...comparison.querySelectorAll('th[scope="row"]')].map(cell => cell.textContent);
+    expect(capabilities).toHaveLength(6);
+    expect(capabilities.slice(0, 2)).toEqual([
+      'Run multiple agent harnesses', 'Add workspace panels and agent tools with plugins'
+    ]);
+    expect(capabilities).not.toContain('Run an open-source client');
     expect(comparison.querySelectorAll('.rating')).toHaveLength(24);
     expect(comparison.querySelectorAll('.reason')).toHaveLength(24);
     for (const row of comparison.querySelectorAll('tbody tr')) {
