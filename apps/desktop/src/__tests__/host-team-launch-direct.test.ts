@@ -1631,7 +1631,8 @@ describe('launchTeam Squad seat preflight and marker (#675)', () => {
     if (result.ok) return;
     expect(result.message).toContain('W1');
     expect(result.message.toLowerCase()).toContain(harness);
-    expect(result.message).toMatch(/execution tools/i);
+    // Cursor can carry a seat but only on cursor-yolo (#804); Grok still cannot reach the execution tools.
+    expect(result.message).toMatch(harness === 'cursor' ? /prompts for every tool call.*cursor-yolo/i : /execution tools/i);
     expect(h.creates).toHaveLength(0);
     expect(lifecycleRecords()).toHaveLength(before);
     expect(lifecycleRecords().some((r) => r.launchRequestId === req.launchRequestId)).toBe(false);
@@ -1641,7 +1642,7 @@ describe('launchTeam Squad seat preflight and marker (#675)', () => {
     h.personas = [persona('orch'), persona('w1', { baseProfile: harness }), persona('w2')];
     const result = await launchTeam('team1', 'p1', seatReq() as never);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toMatch(/execution tools/i);
+    if (!result.ok) expect(result.message).toMatch(harness === 'cursor' ? /prompts for every tool call/i : /execution tools/i);
     expect(h.creates).toHaveLength(0);
   });
 
