@@ -19,6 +19,8 @@ import {
   restoreIfThread,
   restoreSecondaryPanel,
   scaleSecondaryPanelWidth,
+  SECONDARY_PANEL_MAX_WIDTH_RATIO,
+  SECONDARY_PANEL_MIN_WIDTH_RATIO,
   secondaryPanelStatesEqual,
   selectPinnedView,
   setSecondaryPanelWidth,
@@ -640,4 +642,22 @@ it('loads legacy persisted state without widthRatio and initializes ratio on fir
   expect(initialized.widthPx).toBe(600);
   expect(initialized.widthRatio).toBe(0.5);
   expect(scaleSecondaryPanelWidth(initialized, 1600, 1200).widthPx).toBe(800);
+});
+
+it('clamps persisted and manual widthRatio to min and max ratio bounds', () => {
+  const belowMin = parseSecondaryPanelState({
+    version: 1, isOpen: true, isMaximized: false, widthPx: 400, widthRatio: 0.01, activeId: 'info', tabs: []
+  });
+  expect(belowMin.widthRatio).toBe(SECONDARY_PANEL_MIN_WIDTH_RATIO);
+
+  const aboveMax = parseSecondaryPanelState({
+    version: 1, isOpen: true, isMaximized: false, widthPx: 400, widthRatio: 0.95, activeId: 'info', tabs: []
+  });
+  expect(aboveMax.widthRatio).toBe(SECONDARY_PANEL_MAX_WIDTH_RATIO);
+
+  const manualMin = setSecondaryPanelWidth(emptySecondaryPanelState(), 288, 10000);
+  expect(manualMin.widthRatio).toBe(SECONDARY_PANEL_MIN_WIDTH_RATIO);
+
+  const manualMax = setSecondaryPanelWidth(emptySecondaryPanelState(), 900, 1000);
+  expect(manualMax.widthRatio).toBe(SECONDARY_PANEL_MAX_WIDTH_RATIO);
 });
