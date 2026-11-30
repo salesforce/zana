@@ -1,6 +1,7 @@
-import type { CreateTerminalRequest, LaunchProfileId, Persona, Project } from '@zana-ai/zcc-domain/product';
+import type { CreateTerminalRequest, LaunchProfileId, Persona, Project, TerminalSession } from '@zana-ai/zcc-domain/product';
 import { providerFor } from '@zana-ai/zcc-host-daemon/harness/registry';
-import { parseDeniedEntries, planSeatContract } from '@zana-ai/zcc-host-daemon/squad-seat-contract';
+import { deliversRemotely, parseDeniedEntries, planSeatContract } from '@zana-ai/zcc-host-daemon/squad-seat-contract';
+import { decideSeatDeny, parseSeatDenyEntries, seatDenyRefusal } from '@zana-ai/zcc-host-daemon/squad-seat-deny';
 import { checkSquadSeats, type SquadSeatCheckSeat } from '@zana-ai/zcc-server/services/launch/squad-seat-preflight';
 
 /**
@@ -42,6 +43,7 @@ export function squadSeatRefusal(input: SquadSeatPreflightInput): SquadSeatRefus
     const provider = providerFor(profile);
     const persona = input.personas.find((candidate) => candidate.id === slot.personaId);
     const capability = provider.squadSeat;
+    const gate = capability?.commandDeny === 'gate';
     return {
       slotId: slot.slotId,
       label: input.personaName(slot.personaId),
@@ -50,11 +52,21 @@ export function squadSeatRefusal(input: SquadSeatPreflightInput): SquadSeatRefus
       refusedForSquads: provider.refusedForSquads === true,
       // Advisory lines count as instructions, so a harness that cannot carry text refuses rather than drops them.
       hasInstructions: persona !== undefined
-        && planSeatContract({ persona, enforceShims: capability?.commandDeny === 'shim' }).instructionsText.length > 0,
+        // A gate harness enforces denies instead of listing them, so only the persona text counts.
+        && planSeatContract({ persona: gate ? { appendSystemPrompt: persona.appendSystemPrompt } : persona, enforceShims: capability?.commandDeny === 'shim' }).instructionsText.length > 0,
       hasShimmableDenies: parseDeniedEntries(persona?.deniedTools).shimmable.length > 0,
       // Only a harness that carries the persona natively in its argv delivers it to a remote box;
       // a folded guidance value or a host-local instructions file does not travel.
-      remoteGuidanceUnavailable: capability?.commandDeny !== 'native'
+      remoteGuidanceUnavailable: !deliversRemotely(capability),
+      ...(gate && persona !== undefined && parseSeatDenyEntries(persona.deniedTools).length > 0
+        ? {
+            hasGateDenies: true,
+            ...(() => {
+              const denyRefusal = seatDenyRefusal(persona.deniedTools, provider, provider.title(profile));
+              return denyRefusal ? { denyRefusal } : {};
+            })()
+          }
+        : {})
     };
   });
   const checked = checkSquadSeats({
@@ -83,4 +95,41 @@ export function restoreSpawnOptions<T extends object>(
   const marker = squadSeatMarkerFor(request);
   if (!('squadSeat' in marker)) return base as (T & { squadSeat?: true }) | undefined;
   return { ...(base ?? ({} as T)), ...marker };
+}
+
+export interface SeatDenyLookup {
+  /** Main's live PTY record for the session, or null. */
+  readonly getSession: (sessionId: string) => Pick<TerminalSession, 'profile' | 'personaId' | 'cohort'> | null;
+  readonly personas: () => readonly Persona[];
+  readonly providerFor?: typeof providerFor;
+}
+
+/**
+ * Persona denies for a Squad seat, judged in main's native-tool hook (#804). The persona comes from main's
+ * own live session record, never the call body. Returns null for any session that is not a seat on a gate
+ * harness with persona denies, so every other session behaves exactly as before. A seat whose persona has
+ * denies that cannot be resolved is denied (fail closed).
+ */
+export function seatDenyForCall(
+  lookup: SeatDenyLookup,
+  sessionId: string,
+  call: { readonly toolName: string; readonly input: Record<string, unknown> }
+): { reason: string } | null {
+  const session = lookup.getSession(sessionId);
+  if (!session || !('squadSeat' in squadSeatMarkerFor(session))) return null;
+  const resolve = lookup.providerFor ?? providerFor;
+  const persona = session.personaId ? lookup.personas().find((candidate) => candidate.id === session.personaId) : undefined;
+  const provider = resolve((persona?.baseProfile ?? session.profile) as LaunchProfileId);
+  if (provider.squadSeat?.commandDeny !== 'gate') return null;
+  if (!persona) {
+    // A seat with no resolvable persona has no denies to read; only a recorded persona id can have had some.
+    return session.personaId ? { reason: 'the Squad seat persona could not be found, so its denies cannot be checked' } : null;
+  }
+  return decideSeatDeny({
+    provider,
+    deniedTools: persona.deniedTools,
+    toolName: call.toolName,
+    input: call.input,
+    ...(persona.mcpServers ? { context: { mcpServers: persona.mcpServers } } : {})
+  });
 }

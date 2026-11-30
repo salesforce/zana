@@ -170,7 +170,7 @@ import { createSquadSourceSnapshotter, launchSquad, type SquadLaunchDeps, type S
 import { launchDigest } from '@zana-ai/zcc-server/services/launch/digest';
 import { preflightTerminalExecution } from '@zana-ai/zcc-server/services/launch/execution-routing';
 import { launchExecutionScope, usesCliRemoteToolProxy } from './cli-remote-tool-proxy.js';
-import { SQUAD_SEAT_MARKER, squadSeatRefusal } from './squad-seat-launch.js';
+import { SQUAD_SEAT_MARKER, seatDenyForCall, squadSeatRefusal } from './squad-seat-launch.js';
 import { createRestoreCapabilityStore, type RestoreCapability } from '@zana-ai/zcc-server/services/launch/restore-capability-store';
 import { createTeamLifecycleIntegration, createTeamLifecycleStore, type TeamLifecycleRecord, type TeamModernWorkerObservation } from '@zana-ai/zcc-server/services/launch/team-lifecycle-store';
 import { createRemoteReapLedger, remoteReapOrphans, type RemoteReapEntry } from '@zana-ai/zcc-server/services/launch/remote-reap-ledger';
@@ -3504,6 +3504,8 @@ const productRouteNativeToolPolicy = productRouteToolPolicyDecider({
 const nativeToolStarts = createToolStartTracker();
 export const nativeToolPolicyHook = createNativeToolPolicyHook({
   getSession: (id) => ptys.getSession(id),
+  // No new route or contract: main reads the seat's persona from its own live session record (#804).
+  seatDeny: (session, call) => seatDenyForCall({ getSession: (id) => ptys.getSession(id), personas: () => personas.list() }, session.id, call),
   onAllowed: recordAllowedToolStart(nativeToolStarts),
   decider: firstToolPolicyDecider(
     supervisorToolPolicyDecider(() => runtimeSupervisor),

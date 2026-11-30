@@ -23,6 +23,10 @@ export interface SquadSeatCheckSeat {
   readonly refusedForSquads?: boolean;
   /** The harness delivers no guidance on a remote project (Codex today). */
   readonly remoteGuidanceUnavailable?: boolean;
+  /** The persona has denies the native-tool gate must enforce (a `gate` harness). */
+  readonly hasGateDenies?: boolean;
+  /** Why the gate cannot express one of the persona's denies on this harness, naming the entry; absent when it can. */
+  readonly denyRefusal?: string;
 }
 
 export interface SquadSeatCheckInput {
@@ -60,6 +64,11 @@ function missingCapabilities(seat: SquadSeatCheckSeat, input: SquadSeatCheckInpu
     else if (input.remoteProject && seat.remoteGuidanceUnavailable) {
       missing.push('it cannot carry the persona instructions on a remote project');
     }
+  }
+  // A gate enforces denies through main's hook; a seat on a harness whose gate does not reach a remote project cannot run there with denies.
+  if (seat.denyRefusal) missing.push(seat.denyRefusal);
+  if (seat.hasGateDenies && input.remoteProject && seat.remoteGuidanceUnavailable) {
+    missing.push('its persona denies cannot be enforced on a remote project');
   }
   // A 'none' harness lists shimmable denies as advisory lines in the instructions (decision B); only a shim needs POSIX and a local box.
   if (seat.hasShimmableDenies) {

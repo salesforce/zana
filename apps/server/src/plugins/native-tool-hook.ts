@@ -25,6 +25,12 @@ export interface NativeToolPolicyHookDeps {
   decider(): ((request: NativeToolPolicyRequest) => Promise<unknown>) | null;
   /** Bounded diagnostics; never carries the tool input. */
   log?(message: string): void;
+  /**
+   * Persona denies for a Squad seat (#804), judged by main from its own live session record before the
+   * plugin policy runs. Returns a deny reason, or null to continue. Absent for every non-seat deployment,
+   * so a session without it behaves exactly as before. Must fail closed: throw or return a reason to deny.
+   */
+  seatDeny?(session: NativeToolPolicySession, call: NativeToolHookCall): { reason: string } | null;
   /** Records when an allowed call began, so its settled event can report a duration (OBL-011). */
   onAllowed?(invocationId: string): void;
 }
@@ -104,6 +110,17 @@ export function createNativeToolPolicyHook(deps: NativeToolPolicyHookDeps) {
     const call = parseNativeToolHookEvent(session.id, body);
     if (!call) return null;
     if (!nativeToolPolicyInputFits(call.input)) return { decision: 'deny', reason: NATIVE_TOOL_INPUT_TOO_LARGE };
+    if (deps.seatDeny) {
+      let seatDecision: { reason: string } | null;
+      try {
+        seatDecision = deps.seatDeny(session, call);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'unknown error';
+        deps.log?.(`seat deny check failed for session ${session.id.slice(0, 8)}: ${message.slice(0, 200)}`);
+        seatDecision = { reason: 'the Squad seat persona denies could not be checked' };
+      }
+      if (seatDecision) return { decision: 'deny', reason: seatDecision.reason };
+    }
     let reply: unknown;
     try {
       reply = await decide({

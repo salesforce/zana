@@ -34,8 +34,12 @@ import type {
   HarnessAuthInjection,
   RemoteCommandInput,
   RemoteCommandResult,
-  ResolvedLaunch
+  ResolvedLaunch,
+  SeatToolCall,
+  SeatToolContext
 } from '../launch-provider.js';
+import type { SeatDenyEntry } from '../../squad-seat-deny.js';
+import { cursorSeatToolCall, cursorUnmappableSeatDeny } from './seat-tools.js';
 import type { HarnessAuthCredential, HarnessAuthKey } from '../../harness-auth.js';
 import { BaseLaunchProvider } from '../base-provider.js';
 import type { HarnessModelTarget, ModelLevel } from "@zana-ai/zcc-domain/harness-adapter";
@@ -145,6 +149,15 @@ export class CursorProvider extends BaseLaunchProvider {
   readonly acceptsUnlistedModelTargets = true;
   // The native tool veto is a plugin directory named on argv (`--plugin-dir`); local launches only.
   readonly nativeToolGateViaDirectory = true;
+
+  // Vocabulary for the seat deny gate (#804). Cursor keeps `refusedForSquads` until its seat delivery lands.
+  canonicalToolName(toolName: string, input: Record<string, unknown>, _context?: SeatToolContext): SeatToolCall | undefined {
+    return cursorSeatToolCall(toolName, input);
+  }
+
+  unmappableSeatDeny(entry: SeatDenyEntry): string | undefined {
+    return cursorUnmappableSeatDeny(entry);
+  }
   private discoveredModels: readonly HarnessModelTarget[] = [];
 
   get adapter(): TrustedHarnessAdapter {

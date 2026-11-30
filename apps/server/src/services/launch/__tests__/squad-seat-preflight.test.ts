@@ -119,3 +119,37 @@ describe('checkSquadSeats', () => {
     if (!result.ok) expect(result.refusedSlotIds).toEqual(['orchestrator:orch']);
   });
 });
+
+describe('checkSquadSeats with a gate harness (#804)', () => {
+  const GATE: SquadSeatCapability = { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false };
+
+  it('accepts a seat whose denies the gate can express', () => {
+    expect(run([seat({ slotId: 'a', capability: GATE, harnessLabel: 'Codex', hasGateDenies: true, remoteGuidanceUnavailable: true })])).toEqual({ ok: true });
+  });
+
+  it('refuses a deny the gate cannot express, naming the entry and harness', () => {
+    const denyRefusal = 'its persona denies "mcp__a__b" and Cursor cannot enforce that (no server name)';
+    const result = run([seat({ slotId: 'a', label: 'Dev', capability: GATE, harnessLabel: 'Cursor', hasGateDenies: true, denyRefusal })]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("Seat Dev can't run on Cursor");
+    expect(result.message).toContain('"mcp__a__b"');
+  });
+
+  it('refuses a gate with denies on a remote project when the gate does not reach it', () => {
+    const result = run([seat({ slotId: 'a', capability: GATE, harnessLabel: 'Codex', hasGateDenies: true, remoteGuidanceUnavailable: true })], { remoteProject: true });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain('Codex');
+    expect(result.message).toContain('cannot be enforced on a remote project');
+  });
+
+  it('lets a remote-capable gate carry denies to a remote project', () => {
+    expect(run([seat({ slotId: 'a', capability: { ...GATE, remoteGate: true }, hasGateDenies: true, remoteGuidanceUnavailable: false })], { remoteProject: true })).toEqual({ ok: true });
+  });
+
+  it('does not refuse a remote gate seat with no denies and no instructions', () => {
+    expect(run([seat({ slotId: 'a', capability: GATE, remoteGuidanceUnavailable: true })], { remoteProject: true })).toEqual({ ok: true });
+  });
+});
+

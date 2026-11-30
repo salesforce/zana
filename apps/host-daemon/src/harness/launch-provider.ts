@@ -246,12 +246,37 @@ export interface RemoteCommandResult {
 export interface SquadSeatCapability {
   /** The harness can carry the persona's `appendSystemPrompt`. */
   readonly instructions: boolean;
-  /** How the persona's command denylist is enforced: by the harness itself, by a Zana PATH shim, or not at all (`shim` is kept for provider opt-in and tested even when no shipped harness declares it). */
-  readonly commandDeny: 'native' | 'shim' | 'none';
+  /** How the persona's command denylist is enforced: by the harness itself (`native`, argv), by main's native-tool gate (`gate`: the harness relays every PreToolUse to main, which denies a persona-denied call; see `squad-seat-deny.ts`), by a Zana PATH shim, or not at all (`shim` is kept for provider opt-in and tested even when no shipped harness declares it). */
+  readonly commandDeny: 'native' | 'shim' | 'gate' | 'none';
   /** The harness can reach the zcc-inbox execution tools. */
   readonly executionTools: boolean;
   /** Persona text rides inside the composed guidance value (one `developer_instructions`-style override). */
   readonly foldPersonaIntoGuidance: boolean;
+  /**
+   * The `gate` enforcement also works for a seat on a remote (ssh) project. Absent means it does not,
+   * so a remote seat whose persona has denies is refused. Read it through `deliversRemotely`.
+   */
+  readonly remoteGate?: boolean;
+}
+
+/**
+ * One tool call as a harness reports it in PreToolUse, reduced to the kinds a persona deny can name
+ * (`canonicalToolName`). The vocabulary lives in the providers (Rule 6); core only sees these kinds.
+ */
+export type SeatToolCall =
+  /** A shell command. A list of argv words is joined with spaces by the provider. */
+  | { readonly kind: 'shell'; readonly command: string }
+  /** A file create, edit or delete. `paths` is undefined when the harness payload does not carry them. */
+  | { readonly kind: 'write'; readonly paths: readonly string[] | undefined }
+  /** An MCP tool. `server` is set when the harness names it; otherwise `qualifiedName` is the harness's joined form (or neither, and a server-scoped deny cannot be matched). */
+  | { readonly kind: 'mcp'; readonly server?: string; readonly tool?: string; readonly qualifiedName?: string }
+  /** A tool the provider lists as known not to change files, run commands or reach a server. */
+  | { readonly kind: 'safe' };
+
+/** Facts main knows about the seat session that a provider needs to read a tool name. */
+export interface SeatToolContext {
+  /** The persona's MCP server allowlist; absent means every configured server. */
+  readonly mcpServers?: readonly string[];
 }
 
 /**
@@ -282,6 +307,18 @@ export interface LaunchProvider {
   readonly refusedForSquads?: boolean;
   /** Why this harness declares no Squad seat capability. Every provider declares either a `squadSeat` capability or this reason (guarded by `seat-decision.guard.test.ts`). */
   readonly seatRefusalReason?: string;
+
+  /**
+   * Map a PreToolUse `tool_name` and `tool_input` to a canonical {@link SeatToolCall}. Case-sensitive and
+   * exact. Undefined means the name (or its input) is not recognised: a seat with persona denies
+   * denies that call, naming the tool. Only a `gate` seat harness implements it.
+   */
+  canonicalToolName?(toolName: string, input: Record<string, unknown>, context?: SeatToolContext): SeatToolCall | undefined;
+  /**
+   * Why the gate cannot express this persona deny on this harness, or undefined when it can. A seat
+   * whose persona has such an entry is refused (OD9), naming the entry.
+   */
+  unmappableSeatDeny?(entry: import('../squad-seat-deny.js').SeatDenyEntry): string | undefined;
 
   /** Build safe provider-declared metadata from trusted launch resolution. */
   launchMetadata(input: {
@@ -554,6 +591,12 @@ export interface LaunchProvider {
    * a remote launch has no host-local directory to name, so it carries no veto.
    */
   readonly nativeToolGateViaDirectory?: boolean;
+  /**
+   * The harness's own lifecycle hooks (rendered from `lifecycle.nativeTool` by its integration) relay
+   * PreToolUse to the native-tool route, so no separate gate file or directory exists. Lets the seat
+   * deny gate (`commandDeny: 'gate'`) know the veto is wired whenever the hook URL is.
+   */
+  readonly nativeToolGateViaLifecycleHooks?: boolean;
 
   /**
    * Files of a per-session gate directory whose pre-tool hook asks

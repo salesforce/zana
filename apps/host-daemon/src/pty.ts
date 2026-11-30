@@ -1382,7 +1382,13 @@ export class PtyManager extends EventEmitter {
       // instead of respawning silently without it (restore or restart after a persona edit).
       if (opts.squadSeat) {
         const remoteProvider = providerFor(opts.profile);
-        assertRemoteSeatContract({ capability: remoteProvider.squadSeat, persona: opts.persona, refusedForSquads: remoteProvider.refusedForSquads });
+        assertRemoteSeatContract({
+          capability: remoteProvider.squadSeat,
+          persona: opts.persona,
+          refusedForSquads: remoteProvider.refusedForSquads,
+          unmappableSeatDeny: remoteProvider.unmappableSeatDeny?.bind(remoteProvider),
+          harnessLabel: remoteProvider.title(opts.profile)
+        });
       }
       return this.createRemote({ ...opts, remote: opts.remote });
     }
@@ -1734,9 +1740,26 @@ export class PtyManager extends EventEmitter {
     // Squad seat (#675): only a launch that carries the main-owned marker gets the
     // persona's contract. Without it `seat` is undefined and nothing below changes.
     const seat = opts.squadSeat
-      ? prepareSeatSpawn({ capability: provider.squadSeat, persona: spawnPersona, harnessCommand: command, refusedForSquads: provider.refusedForSquads, sessionId })
+      ? prepareSeatSpawn({
+          capability: provider.squadSeat,
+          persona: spawnPersona,
+          harnessCommand: command,
+          refusedForSquads: provider.refusedForSquads,
+          unmappableSeatDeny: provider.unmappableSeatDeny?.bind(provider),
+          harnessLabel: provider.title(effectiveProfile),
+          sessionId
+        })
       : undefined;
     if (seat) this.seatSpawns.set(sessionId, seat);
+    // A seat persona with denies needs the native-tool gate whether or not a tool-policy plugin is
+    // enabled (R17): the denies are enforced there, so a launch that cannot install it is refused.
+    const nativeToolGateRequired = nativeToolPolicyRequired || seat?.requiresGate === true;
+    if (seat?.requiresGate && !providerHookUrls.nativeTool) {
+      throw new SpawnRefusedError(
+        'native-tool-policy-unreachable',
+        'persona denies need the native tool hook endpoint, which is unavailable'
+      );
+    }
     // Both Codex's folded guidance and OpenCode's instructions file ride the MCP integration,
     // so with no MCP URL (server not up yet, or failed to start) the contract would vanish silently.
     // Fail the spawn instead; create() releases the seat files.
@@ -1820,7 +1843,7 @@ export class PtyManager extends EventEmitter {
     const nativeToolGatePath = nativeToolGateSource
       ? this.writeSessionNativeToolGateFile(sessionId, nativeToolGateSource)
       : null;
-    if (provider.nativeToolGateViaConfigFile && !nativeToolGatePath && nativeToolPolicyRequired) {
+    if (provider.nativeToolGateViaConfigFile && !nativeToolGatePath && nativeToolGateRequired) {
       throw new SpawnRefusedError(
         'native-tool-policy-unreachable',
         'tool policy plugin enabled but the native tool gate could not be installed for this launch'
@@ -1834,7 +1857,7 @@ export class PtyManager extends EventEmitter {
       if (!nativeToolGatePath) return contents;
       try { return provider.mergeNativeToolGateConfig(effectiveProfile, contents, nativeToolGatePath); }
       catch (error) {
-        if (!nativeToolPolicyRequired) return contents;
+        if (!nativeToolGateRequired) return contents;
         throw new SpawnRefusedError(
           'native-tool-policy-unreachable',
           `tool policy plugin enabled but the native tool gate could not be merged into the launch config: ${error instanceof Error ? error.message : String(error)}`
@@ -1864,7 +1887,7 @@ export class PtyManager extends EventEmitter {
     }
     // The gate only governs the session if the config naming it landed.
     const nativeToolGateWired = Boolean(nativeToolGatePath && mcpConfigFilePath);
-    if (provider.nativeToolGateViaConfigFile && !nativeToolGateWired && nativeToolPolicyRequired) {
+    if (provider.nativeToolGateViaConfigFile && !nativeToolGateWired && nativeToolGateRequired) {
       this.releaseSessionLaunchFiles(sessionId);
       throw new SpawnRefusedError(
         'native-tool-policy-unreachable',
@@ -1875,15 +1898,24 @@ export class PtyManager extends EventEmitter {
     // per-session one. It is only added when a policy is required, so a launch
     // without a tool-policy plugin stays byte-identical. When it cannot be put
     // in place the spawn is refused rather than started without its veto.
-    const nativeToolGateDir = provider.nativeToolGateViaDirectory && providerHookUrls.nativeTool && nativeToolPolicyRequired
+    const nativeToolGateDir = provider.nativeToolGateViaDirectory && providerHookUrls.nativeTool && nativeToolGateRequired
       ? this.writeSessionNativeToolGateDir(sessionId, (dir) =>
           provider.nativeToolGateDirectory(effectiveProfile, providerHookUrls.nativeTool!, dir))
       : null;
-    if (provider.nativeToolGateViaDirectory && nativeToolPolicyRequired && !nativeToolGateDir) {
+    if (provider.nativeToolGateViaDirectory && nativeToolGateRequired && !nativeToolGateDir) {
       this.releaseSessionLaunchFiles(sessionId);
       throw new SpawnRefusedError(
         'native-tool-policy-unreachable',
         'tool policy plugin enabled but the native tool gate directory could not be installed for this launch'
+      );
+    }
+    // The seat's denies live in the gate: a harness whose hook is rendered by its integration has no file
+    // to check, so the hook URL (verified above) is the wiring; any other must have installed its gate.
+    if (seat?.requiresGate && !provider.nativeToolGateViaLifecycleHooks && !nativeToolGateWired && !nativeToolGateDir) {
+      this.releaseSessionLaunchFiles(sessionId);
+      throw new SpawnRefusedError(
+        'native-tool-policy-unreachable',
+        'persona denies need a native tool gate and this harness could not install one for this launch'
       );
     }
     // Persona flags: inserted AFTER claudeMcpArgs so the persona's

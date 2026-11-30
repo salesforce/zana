@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { removeTreeWithoutFollowingLinks } from '@zana-ai/zcc-agent-process-utils';
 import type { Persona } from '@zana-ai/zcc-domain/product';
-import type { SquadSeatCapability } from './harness/launch-provider.js';
-import { planSeatContract } from './squad-seat-contract.js';
+import type { LaunchProvider, SquadSeatCapability } from './harness/launch-provider.js';
+import { deliversRemotely, planSeatContract } from './squad-seat-contract.js';
+import { parseSeatDenyEntries, seatDenyRefusal } from './squad-seat-deny.js';
 import { listLocalTmuxSessionIds } from './tmux.js';
 
 /**
@@ -133,13 +134,28 @@ export function trustedSeatParent(parent: string): string | undefined {
 }
 
 /** Throw unless a remote Squad seat has nothing to deliver: seat files are host-local and createRemote carries no contract (F10). */
-export function assertRemoteSeatContract(input: Pick<SeatSpawnInput, 'capability' | 'persona' | 'refusedForSquads'>): void {
+export function assertRemoteSeatContract(input: Pick<SeatSpawnInput, 'capability' | 'persona' | 'refusedForSquads' | 'unmappableSeatDeny' | 'harnessLabel'>): void {
   if (input.refusedForSquads) throw new Error(REFUSED_MESSAGE);
-  if (!input.persona || input.capability?.commandDeny === 'native') return;
+  if (!input.persona) return;
+  if (deliversRemotely(input.capability)) {
+    // A gate that works on a remote project still refuses a deny it cannot express (restart or restore after a persona edit).
+    if (input.capability?.commandDeny === 'gate') assertDeniesEnforceable(input);
+    return;
+  }
   const plan = planSeatContract({ persona: input.persona, enforceShims: false });
   if (plan.instructionsText.length > 0) {
     throw new Error("Squad seat contract can't be delivered: it cannot be carried to a remote project on this harness. Choose another harness for this persona.");
   }
+}
+
+/** Throw when the persona has a deny the harness's gate cannot express (OD9, R17, R18). */
+function assertDeniesEnforceable(input: Pick<SeatSpawnInput, 'persona' | 'unmappableSeatDeny' | 'harnessLabel'>): void {
+  const reason = seatDenyRefusal(
+    input.persona?.deniedTools,
+    { unmappableSeatDeny: input.unmappableSeatDeny },
+    input.harnessLabel ?? 'this harness'
+  );
+  if (reason) throw new Error(`Squad seat contract can't be delivered: ${reason}. Choose another harness for this persona.`);
 }
 
 const REFUSED_MESSAGE = "Squad seat contract can't be delivered: this harness cannot run as a Squad seat. Choose another harness for this persona.";
@@ -153,6 +169,8 @@ export interface SeatSpawnPlan {
   readonly instructionsFile?: string;
   /** Per-session directory of shims; goes first on the seat's PATH. */
   readonly shimDir?: string;
+  /** The persona has denies the native-tool gate must enforce; the spawn throws unless the gate is installed. */
+  readonly requiresGate?: boolean;
   /** Remove everything this plan created. Safe to call twice. */
   release(): void;
 }
@@ -166,6 +184,10 @@ export interface SeatSpawnInput {
   readonly harnessCommand: string;
   /** Parent directory for the per-session root. Defaults to a Zana-owned folder in the temp directory. */
   readonly baseDir?: string;
+  /** The harness's own check of whether its gate can express a persona deny (`LaunchProvider.unmappableSeatDeny`). */
+  readonly unmappableSeatDeny?: LaunchProvider['unmappableSeatDeny'];
+  /** Harness name for refusal messages. */
+  readonly harnessLabel?: string;
   /** Owning session id, written into the seat root so restart sweeps can spare reattached tmux sessions. */
   readonly sessionId?: string;
 }
@@ -182,8 +204,13 @@ export function prepareSeatSpawn(input: SeatSpawnInput): SeatSpawnPlan | undefin
   const { capability, persona } = input;
   if (input.refusedForSquads) throw new Error(REFUSED_MESSAGE);
   if (!persona || capability?.commandDeny === 'native') return undefined;
+  // A gate harness enforces every deny through main's native-tool gate (no advisory lines). An entry the
+  // gate cannot express refuses the seat, so a restart or restore after a persona edit never runs unenforced.
+  const gate = capability?.commandDeny === 'gate';
+  if (gate) assertDeniesEnforceable(input);
+  const requiresGate = gate && parseSeatDenyEntries(persona.deniedTools).length > 0;
   const plan = planSeatContract({
-    persona,
+    persona: gate ? { appendSystemPrompt: persona.appendSystemPrompt } : persona,
     reservedCommands: [basename(input.harnessCommand)],
     enforceShims: capability?.commandDeny === 'shim'
   });
@@ -191,13 +218,16 @@ export function prepareSeatSpawn(input: SeatSpawnInput): SeatSpawnPlan | undefin
   if (wantsText && capability?.instructions !== true) {
     throw new Error("Squad seat contract can't be delivered: this harness cannot carry the persona instructions. Choose another harness for this persona.");
   }
-  if (!wantsText && plan.shimFiles.length === 0) return undefined;
+  if (!wantsText && plan.shimFiles.length === 0) {
+    return requiresGate ? { instructionsText: '', foldIntoGuidance: false, requiresGate, release() {} } : undefined;
+  }
   const foldIntoGuidance = wantsText && capability?.foldPersonaIntoGuidance === true;
   const needsFile = wantsText && !foldIntoGuidance;
   if (!needsFile && plan.shimFiles.length === 0) {
-    return { instructionsText: plan.instructionsText, foldIntoGuidance, release() {} };
+    return { instructionsText: plan.instructionsText, foldIntoGuidance, ...(requiresGate ? { requiresGate } : {}), release() {} };
   }
-  return materialiseSeat(plan, foldIntoGuidance, needsFile, input.baseDir, input.sessionId);
+  const materialised = materialiseSeat(plan, foldIntoGuidance, needsFile, input.baseDir, input.sessionId);
+  return requiresGate ? { ...materialised, requiresGate } : materialised;
 }
 
 /** Create the seat's root and write its shims and instructions file; removes the root again if any write fails. */

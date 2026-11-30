@@ -1,4 +1,5 @@
 import type { Persona } from '@zana-ai/zcc-domain/product';
+import type { SquadSeatCapability } from './harness/launch-provider.js';
 
 /**
  * Squad seat contract (#675): what a Squad seat on Codex or OpenCode gets from
@@ -8,6 +9,15 @@ import type { Persona } from '@zana-ai/zcc-domain/product';
  * an absolute path such as `/usr/bin/gh` bypasses it, and a login shell may put
  * system paths ahead of the shim directory (see .zana/design/shim-proof.md).
  */
+
+/**
+ * The harness delivers a seat's persona contract to a remote (ssh) project: natively in its argv, or
+ * through a gate that also works there. The one predicate every consumer reads, so no caller compares
+ * `commandDeny` strings.
+ */
+export function deliversRemotely(capability: Pick<SquadSeatCapability, 'commandDeny' | 'remoteGate'> | undefined): boolean {
+  return capability?.commandDeny === 'native' || (capability?.commandDeny === 'gate' && capability.remoteGate === true);
+}
 
 /** A persona denylist entry a PATH shim can enforce: `Bash(<words>:*)` with a plain command name. */
 export interface ShimmableEntry {
