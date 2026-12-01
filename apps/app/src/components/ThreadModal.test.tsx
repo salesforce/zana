@@ -1,6 +1,8 @@
-import { fileURLToPath } from 'node:url';
+/** @vitest-environment happy-dom */
+import { resolve } from 'node:path';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   threads: [] as Array<{ id: string; title: string | null }>,
@@ -51,24 +53,27 @@ import {
 } from './ThreadModal.js';
 import { readSourceText } from '../__tests__/helpers/source-text.js';
 
-const modalSource = readSourceText(new URL('./ThreadModal.tsx', import.meta.url));
-const board = readSourceText(new URL('../views/agents/AgentsBoard.tsx', import.meta.url));
-const app = readSourceText(new URL('../App.tsx', import.meta.url));
-const agentHost = readSourceText(new URL('./AgentModalHost.tsx', import.meta.url));
-const store = readSourceText(new URL('../store.ts', import.meta.url));
-const css = readSourceText(fileURLToPath(new URL('../styles/global.css', import.meta.url)));
+const source = (path: string) => readSourceText(resolve('apps/app/src', path));
+const modalSource = source('components/ThreadModal.tsx');
+const board = source('views/agents/AgentsBoard.tsx');
+const app = source('App.tsx');
+const agentHost = source('components/AgentModalHost.tsx');
+const store = source('store.ts');
+const css = source('styles/global.css');
+
+afterEach(cleanup);
 
 describe('ThreadModal', () => {
   it('hosts ThreadDetail in the agent-inspector overlay chrome', () => {
     expect(modalSource).toContain('data-testid="thread-modal"');
     expect(modalSource).toContain('data-testid="thread-modal-header"');
-    expect(modalSource).toContain('className={windowState.className}');
+    expect(modalSource).toContain(': windowState.className}');
     expect(modalSource).toContain('<InspectorResizeHandles');
     expect(modalSource).toContain('className="modal-backdrop"');
     expect(modalSource).toContain('className="modal-header agent-modal-header thread-modal-header"');
     expect(modalSource).not.toContain('agent-modal-title');
     expect(modalSource).toContain('className="agent-modal-body"');
-    expect(modalSource).toContain('<ThreadDetail threadId={threadId} modal />');
+    expect(modalSource).toContain('<ThreadDetail threadId={threadId} modal autoFocusComposer={!fromSplit} />');
     expect(modalSource).not.toContain('embedded');
     expect(modalSource).toContain("FavoriteStar session={{ id: threadId, kind: 'thread' }}");
     expect(modalSource).toContain('className="agent-modal-fav"');
@@ -93,18 +98,44 @@ describe('ThreadModal', () => {
 
   it('is opened from the kanban inspect path and hosted beside the agent modal', () => {
     const inspect = board.slice(board.indexOf('const inspect = (item: FleetItem) =>'));
-    expect(inspect).toContain('inspectThread(item.id, item.projectId, navigate)');
+    expect(inspect).toContain('openThread(item.id, item.projectId)');
     expect(inspect).not.toContain('getThreadRoutePath');
     expect(app).toContain('<ThreadModalHost />');
-    expect(app).toContain('<ThreadModal threadId={threadModal.threadId} onClose={close} />');
-    expect(app).toContain('if (fullPageView || !threadModal) return null');
+    expect(app).toContain('threadId={threadModal.threadId}');
+    expect(app).toContain('if (!threadModal || (fullPageView && !threadModal.split)) return null');
     expect(agentHost).toContain('if (fullPageView || !agentModal) return null');
     expect(agentHost).toContain('inspectRouteProjectId(agentModal.projectId)');
     expect(app).toContain('inspectRouteProjectId(null)');
     expect(agentHost).not.toContain('getAgentSessionRoutePath(agentModal.sessionId, agentModal.projectId)');
     expect(app).toContain('<AgentModalHost />');
-    expect(store).toContain('openThreadModal: (threadId) => set({ threadModal: { threadId }, agentModal: null })');
+    expect(store).toContain('split: { ...split, scopeKey: useSplitWorkspace.getState().scopeKey }');
     expect(store).toContain('set({ agentModal: { sessionId, projectId }, threadModal: null })');
+  });
+
+  it('expands the preview when its workspace has no room and restores focus on close', () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const onClose = vi.fn();
+    const openFullView = vi.fn(() => false);
+    try {
+      const preview = render(<ThreadModal threadId="t1" onClose={onClose} onOpenFullView={openFullView} />);
+      const dialog = screen.getByRole('dialog');
+      expect(document.activeElement).toBe(dialog);
+      expect(dialog.className).toBe(inspectorModalClassName(false));
+      expect(preview.getByTestId('inspector-resize-se')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Open full view' }));
+      expect(openFullView).toHaveBeenCalledOnce();
+      expect(dialog.classList.contains('is-fullscreen')).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Restore preview' }));
+      expect(dialog.classList.contains('is-fullscreen')).toBe(false);
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledOnce();
+      preview.unmount();
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      opener.remove();
+    }
   });
 
   it('renders the dialog around the modal thread surface', () => {

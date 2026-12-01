@@ -888,7 +888,7 @@ describe('expandable row and chips', () => {
     expect(column).toContain('<ThreadCommandComposer');
     expect(source).toContain('executionModeRequested={executionModeRequested}');
     expect(source).toContain('inFlightRetry={inFlightRetry}');
-    expect(source).toContain('autoFocus={!embedded && pane?.isFocused !== false && pendingInteractions.length === 0}');
+    expect(source).toContain('autoFocus={autoFocusComposer && !embedded && pane?.isFocused !== false && pendingInteractions.length === 0}');
     expect(column).toContain('thread-composer-dock');
     const dockAt = column.indexOf('thread-composer-dock');
     const bannerAt = column.indexOf('<ThreadWorkspaceBanner');

@@ -480,7 +480,7 @@ interface UiState {
    * `null` ⇒ closed. Mutually exclusive with {@link agentModal} so only one
    * inspector overlay is up at a time.
    */
-  threadModal: { threadId: string } | null;
+  threadModal: { threadId: string; split?: { paneId: string; projectId: string | null; scopeKey: string } } | null;
   /**
    * The agent selected in the Agents "List" view's 3-pane monitor (center-pane
    * live terminal). Like {@link agentModal} it drives TerminalSurface to portal
@@ -675,7 +675,7 @@ interface UiState {
   /** Close the agent-inspector modal. */
   closeAgentModal: () => void;
   /** Open the thread-inspector modal without leaving the current view. */
-  openThreadModal: (threadId: string) => void;
+  openThreadModal: (threadId: string, split?: { paneId: string; projectId: string | null }) => void;
   /** Close the thread-inspector modal. */
   closeThreadModal: () => void;
   /**
@@ -1457,7 +1457,12 @@ export const useUi = create<UiState>((set, get) => ({
   openAgentModal: (sessionId, projectId) =>
     set({ agentModal: { sessionId, projectId }, threadModal: null }),
   closeAgentModal: () => set({ agentModal: null }),
-  openThreadModal: (threadId) => set({ threadModal: { threadId }, agentModal: null }),
+  openThreadModal: (threadId, split) => set({
+    threadModal: split
+      ? { threadId, split: { ...split, scopeKey: useSplitWorkspace.getState().scopeKey } }
+      : { threadId },
+    agentModal: null
+  }),
   closeThreadModal: () => set({ threadModal: null }),
   selectMonitorAgent: (sessionId, projectId) =>
     set((s) => (

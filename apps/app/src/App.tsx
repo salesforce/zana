@@ -115,7 +115,10 @@ import { useShellChromeState } from './hooks/useShellChromeState.js';
 import { useRouteSync } from './hooks/useRouteSync.js';
 import { useRouteState } from './hooks/useRouteState.js';
 import { HashNavigationScroll } from './components/HashNavigationScroll.js';
-import { isSplitWorkspacePath } from './lib/split-layout/splitThreadNavigation.js';
+import { focusedPaneRoute, isSplitWorkspacePath, threadPaneContent } from './lib/split-layout/splitThreadNavigation.js';
+import { listPanes } from './lib/split-layout/ops.js';
+import { placeInSplit } from './lib/split-layout/splitPlacement.js';
+import { useSplitWorkspace } from './lib/split-layout/store.js';
 import { product } from './lib/product-client.js';
 import { waitForProductWsOpen } from './lib/product-ws.js';
 import { useCliAgentTerminalSignal } from './components/thread/secondary-panel/useThreadOpenTerminalSignal.js';
@@ -1025,10 +1028,34 @@ function ThreadModalHost() {
   const navigate = useNavigate();
   const close = () => useUi.getState().closeThreadModal();
   useEffect(() => {
-    if (!fullPageView || !threadModal) return;
+    if (!fullPageView || !threadModal || threadModal.split) return;
     navigate(getThreadRoutePath(threadModal.threadId, inspectRouteProjectId(null)));
     useUi.getState().closeThreadModal();
   }, [fullPageView, threadModal, navigate]);
-  if (fullPageView || !threadModal) return null;
-  return <ThreadModal threadId={threadModal.threadId} onClose={close} />;
+  if (!threadModal || (fullPageView && !threadModal.split)) return null;
+  const openFullView = () => {
+    const { split, threadId } = threadModal;
+    const workspace = useSplitWorkspace.getState();
+    if (!split || !workspace.layout || split.scopeKey !== workspace.scopeKey) return false;
+    const empty = listPanes(workspace.layout.root).find((pane) => pane.content.kind === 'empty');
+    const next = placeInSplit(workspace.layout, threadPaneContent(threadId, split.projectId), {
+      paneId: empty?.paneId ?? split.paneId,
+      side: 'right'
+    });
+    const destination = next && focusedPaneRoute(next);
+    if (!next || !destination) return false;
+    close();
+    workspace.setLayout(next);
+    workspace.setMaximizedPaneId(next.focusedPaneId);
+    navigate(destination);
+    return true;
+  };
+  return (
+    <ThreadModal
+      key={threadModal.threadId}
+      threadId={threadModal.threadId}
+      onClose={close}
+      onOpenFullView={threadModal.split ? openFullView : undefined}
+    />
+  );
 }

@@ -1,10 +1,12 @@
-import { AppWindow, X } from 'lucide-react';
+import { AppWindow, Maximize2, X } from 'lucide-react';
+import { useState } from 'react';
 import { useThreads } from '../thread-store.js';
 import { FavoriteStar } from './FavoriteStar.js';
 import { InspectorResizeHandles } from './InspectorResizeHandles.js';
-import { stopInspectorDialogClick } from './inspector-window.js';
+import { inspectorModalClassName, stopInspectorDialogClick } from './inspector-window.js';
 import { useInspectorWindow } from './useInspectorWindow.js';
 import { ThreadDetail } from '../views/threads/ThreadDetailView.js';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap.js';
 
 export function threadModalLabel(title: string | null | undefined): string {
   return title?.trim() || 'Agent';
@@ -26,12 +28,17 @@ export {
  */
 export function ThreadModal({
   threadId,
-  onClose
+  onClose,
+  onOpenFullView
 }: {
   threadId: string;
   onClose: () => void;
+  onOpenFullView?: () => boolean;
 }) {
-  const windowState = useInspectorWindow();
+  const fromSplit = onOpenFullView !== undefined;
+  const windowState = useInspectorWindow({ focusOnMount: !fromSplit });
+  const [expanded, setExpanded] = useState(false);
+  useDialogFocusTrap(windowState.ref, onClose, fromSplit);
   const thread = useThreads((s) => s.threads.find((item) => item.id === threadId));
   const title = threadModalLabel(thread?.title);
 
@@ -40,27 +47,42 @@ export function ThreadModal({
       <div
         ref={windowState.ref}
         data-testid="thread-modal"
-        className={windowState.className}
-        style={windowState.style}
+        className={expanded ? inspectorModalClassName(true) : windowState.className}
+        style={expanded ? undefined : windowState.style}
         onClick={stopInspectorDialogClick}
         role="dialog"
         aria-label={title}
+        aria-modal={fromSplit || undefined}
         tabIndex={-1}
       >
         <header className="modal-header agent-modal-header thread-modal-header" data-testid="thread-modal-header">
           <FavoriteStar session={{ id: threadId, kind: 'thread' }} size={16} className="agent-modal-fav" />
           <div className="agent-modal-window-controls">
-            <button
-              type="button"
-              className="agent-modal-fullscreen-button"
-              onClick={windowState.toggleFullScreen}
-              aria-label={windowState.fullScreen ? 'Exit full screen' : 'Full screen'}
-              title={windowState.fullScreen ? 'Exit full screen for the agent window' : 'Show the entire agent window in full screen'}
-              data-testid="thread-modal-fullscreen"
-            >
-              <AppWindow size={14} aria-hidden="true" />
-              <span>{windowState.fullScreen ? 'Exit full screen' : 'Full screen'}</span>
-            </button>
+            {onOpenFullView ? (
+              <button
+                type="button"
+                className="agent-modal-fullscreen-button"
+                onClick={() => {
+                  if (expanded) setExpanded(false);
+                  else if (!onOpenFullView()) setExpanded(true);
+                }}
+              >
+                <Maximize2 size={14} aria-hidden="true" />
+                <span>{expanded ? 'Restore preview' : 'Open full view'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="agent-modal-fullscreen-button"
+                onClick={windowState.toggleFullScreen}
+                aria-label={windowState.fullScreen ? 'Exit full screen' : 'Full screen'}
+                title={windowState.fullScreen ? 'Exit full screen for the agent window' : 'Show the entire agent window in full screen'}
+                data-testid="thread-modal-fullscreen"
+              >
+                <AppWindow size={14} aria-hidden="true" />
+                <span>{windowState.fullScreen ? 'Exit full screen' : 'Full screen'}</span>
+              </button>
+            )}
             <span className="agent-modal-window-divider" aria-hidden="true" />
             <button
               type="button"
@@ -75,10 +97,10 @@ export function ThreadModal({
           </div>
         </header>
         <div className="agent-modal-body">
-          <ThreadDetail threadId={threadId} modal />
+          <ThreadDetail threadId={threadId} modal autoFocusComposer={!fromSplit} />
         </div>
         <InspectorResizeHandles
-          hidden={windowState.fullScreen}
+          hidden={expanded || windowState.fullScreen}
           onBegin={windowState.beginResize}
           onMove={windowState.moveResize}
           onEnd={windowState.endResize}

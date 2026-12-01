@@ -1345,6 +1345,11 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
     );
     const showProjectChip = threadCardShowsProject(Boolean(showProject), grouped);
     const unread = isUnreadThread(item.thread);
+    const showThreadMenu = (event: Parameters<typeof openThreadMenu>[0]) => {
+      if (!openThreadMenu(event, item.thread, setThreadMenu)) return;
+      setMenu(null);
+      setLaneMenu(null);
+    };
     const card = (
       <button
         key={item.id}
@@ -1353,12 +1358,12 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
         data-kind="thread"
         data-squad-transport={isModernSquadThread(item.thread) ? 'MODERN' : undefined}
         {...dragProps(item, laneKey)}
-        onClick={() => onInspect(item)}
-        onContextMenu={(e) => {
-          setMenu(null);
-          setLaneMenu(null);
-          openThreadMenu(e, item.thread, setThreadMenu);
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onInspect(item);
         }}
+        onContextMenu={showThreadMenu}
+        onKeyDown={showThreadMenu}
         aria-current={item.id === activeId ? 'true' : undefined}
         aria-description={modernSquadDescription(isModernSquadThread(item.thread))}
         title={withModernSquadLabel(`${item.title} · ${runtime}${showProjectChip ? ` · ${item.projectName}` : ''}`, isModernSquadThread(item.thread))}

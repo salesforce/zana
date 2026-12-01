@@ -20,7 +20,8 @@ import {
 import { useThreads } from '@/thread-store';
 import { useEnsureThreads } from '@/hooks/useEnsureThreads';
 import { threadIdFromPath } from '@/lib/route-paths';
-import { inspectAgentSession, inspectThread } from '@/lib/inspect-session';
+import { inspectAgentSession, inspectRouteProjectId, inspectThread } from '@/lib/inspect-session';
+import { useOptionalPaneContext } from '@/views/thread-detail/PaneContext';
 import { AgentBoardLanes, isReclaimableIdle, type AgentCard } from '@/components/AgentBoard';
 import { modernMemberThreadId, withModernSquadMembers } from '@/lib/modern-squad-members';
 import { AgentViewToggle, PluginThreadToggles, ScheduledColumnToggle, useAgentsBoardView } from '@/components/AgentViewToggle';
@@ -115,6 +116,7 @@ function toCard(
 
 export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   const navigate = useNavigate();
+  const pane = useOptionalPaneContext();
   const isGlobal = scope.kind === 'global';
   const scopedProject = scope.kind === 'project' ? scope.project : undefined;
 
@@ -342,9 +344,17 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   const showToolbar = fleet.length > 0 || executions.length > 0 || !includeScheduled || pluginViews.length > 0;
   const showMobileBoard = compact && boardView === 'board' && !pluginView && (fleet.length > 0 || executions.length > 0);
 
+  const openThread = (threadId: string, projectId: string | null) => {
+    if (boardView === 'board' && pane?.isSplitPane && !pane.isMaximized) {
+      useUi.getState().openThreadModal(threadId, { paneId: pane.paneId, projectId: inspectRouteProjectId(projectId) });
+      return;
+    }
+    inspectThread(threadId, projectId, navigate);
+  };
+
   const inspect = (item: FleetItem) => {
     if (item.kind === 'thread') {
-      inspectThread(item.id, item.projectId, navigate);
+      openThread(item.id, item.projectId);
       return;
     }
     if (item.kind === 'schedule') {
@@ -354,7 +364,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     // A nested Modern squad member opens its thread; its Job host opens details.
     const memberThreadId = modernMemberThreadId(item.card);
     if (memberThreadId) {
-      inspectThread(memberThreadId, item.projectId, navigate);
+      openThread(memberThreadId, item.projectId);
       return;
     }
     const executionId = item.card.session.cohort?.executionId;
