@@ -31,6 +31,7 @@ export interface ThreadListItem {
   /** Creating plugin/host origin; Modern squad members carry the host-reserved squad origin. */
   originPluginId?: string | null;
   hasPendingInteraction?: boolean;
+  hasPendingPeerReview?: boolean;
   lastReadSeq?: number | null;
   maxSeq?: number;
   updatedAt?: number;

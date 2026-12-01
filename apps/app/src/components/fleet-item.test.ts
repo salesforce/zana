@@ -166,6 +166,12 @@ describe('fleet items', () => {
     expect(fleetThreadLane(threadFleetItem(thread({ id: 't1', status: 'error' })))).toBe('idle');
   });
 
+  it.each(['idle', 'active', 'error'])('shows a %s thread with a pending peer review in Needs you', (status) => {
+    const pending = thread({ id: 'review', status, hasPendingPeerReview: true });
+    expect(fleetThreadLane(threadFleetItem(pending))).toBe('blocked');
+    expect(threadRailStatus(pending)).toBe('Needs you');
+  });
+
   it('treats leftover background commands as Working unless the thread is blocked', () => {
     const running = thread({
       id: 't1',

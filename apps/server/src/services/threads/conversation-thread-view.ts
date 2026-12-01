@@ -2,6 +2,7 @@ import {
   getConversationLaunchParent,
   getEnvironment,
   hasPendingInteractionForThread,
+  hasPendingPeerReviewForThread,
   maxConversationEventSequenceByThreadIds,
   nextConversationEventSequence,
   type ConversationThreadRow,
@@ -35,6 +36,7 @@ export interface ConversationThreadView {
   branchName: string | null;
   isWorktree: boolean;
   hasPendingInteraction: boolean;
+  hasPendingPeerReview?: boolean;
   lastReadSeq: number | null;
   maxSeq: number;
   activity: ThreadActivityState;
@@ -59,6 +61,8 @@ export function conversationThreadView(
     branchName: environment?.branchName ?? null,
     isWorktree: environment?.isWorktree ?? false,
     hasPendingInteraction: hasPendingInteractionForThread(ctx.db, thread.id),
+    hasPendingPeerReview: thread.visibility === 'visible' && thread.archivedAt === null
+      && hasPendingPeerReviewForThread(ctx.db, thread.id),
     lastReadSeq,
     maxSeq,
     activity,

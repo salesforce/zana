@@ -95,6 +95,16 @@ describe('ThreadListEntry', () => {
     expect(html).not.toContain('Needs you');
   });
 
+  it('shows Needs you for a stopped thread with a pending peer review', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ThreadListEntry thread={{ ...thread, status: 'idle', hasPendingPeerReview: true }} />
+      </MemoryRouter>
+    );
+    expect(html).toContain('Needs you');
+    expect(html).toContain('agent-blocked');
+  });
+
   it('shows Error instead of Needs you when the thread failed', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>

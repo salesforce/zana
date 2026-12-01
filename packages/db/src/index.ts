@@ -207,6 +207,7 @@ export {
   releaseDeferredThreadMessageEditHold,
   updateDeferredThreadMessagePayload,
   markDeferredThreadMessageFailed,
+  hasPendingPeerReviewForThread,
   pauseDeferredThreadMessagesForThread,
   requeueDeferredThreadMessagesForThread,
   resumeDeferredThreadMessagesForThread,

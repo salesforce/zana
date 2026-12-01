@@ -9,7 +9,7 @@ import { useThreads, type ThreadListItem } from '../thread-store.js';
 import type { AgentCard } from './AgentBoard.js';
 import { QuickAccessPanelContent } from './QuickAccessPanel.js';
 import { isVisibleThread, threadTitle } from './fleet-item.js';
-import { threadStatusToAgentState } from './thread/thread-timeline-model.js';
+import { threadAgentState } from './thread/thread-timeline-model.js';
 import { ZanaFairy } from './fairy/ZanaFairy.js';
 
 /**
@@ -107,7 +107,7 @@ export function FavoriteAgentsDrawer() {
         thread,
         projectName: project?.name ?? 'Unknown',
         projectColor: project?.color,
-        state: threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity)
+        state: threadAgentState(thread)
       });
     }
     const byId: Record<FavSectionId, FollowedEntry[]> = {

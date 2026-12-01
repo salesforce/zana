@@ -58,6 +58,7 @@ export function notifyPeerReview(ctx: ProductHttpContext, item: PeerReview): voi
 
 /** Old bridge queues carry no user consent. Move them out of the normal queue before any drain. */
 export function quarantineLegacyPeerMessages(ctx: ProductHttpContext, threadId: string): void {
+  let migrated = false;
   ctx.db.transaction(() => {
     let available: number | undefined;
     for (const row of listDeferredThreadMessages(ctx.db, threadId)) {
@@ -77,17 +78,22 @@ export function quarantineLegacyPeerMessages(ctx: ProductHttpContext, threadId: 
         displayName: source?.title ?? p.senderThreadId, kind: source ? 'thread' : 'cli-agent' },
       { sessionId: thread.id, projectId: thread.projectId, displayName: thread.title ?? thread.id, kind: 'thread', status: thread.status },
       transport.replace(/^\[zcc message[^\n]*\]\nPeer: [^\n]*\n/u, '').slice(0, 12_000), transport, id);
-      if (!existing) available--;
+      if (!existing) {
+        available--;
+        migrated = true;
+      }
       deleteDeferredThreadMessage(ctx.db, { id: row.id, threadId });
     }
   });
+  if (migrated) publish(ctx, threadId);
 }
 export function listPeerReviews(ctx: ProductHttpContext, threadId: string): PeerReview[] {
   quarantineLegacyPeerMessages(ctx, threadId);
   const generation = ctx.config.getConfig().threadCommunicationGeneration ?? 0;
   // Toggling off/on invalidates approvals even if no drain happened while off.
-  ctx.db.sqlite.prepare(`UPDATE peer_review_messages SET status = 'pending', revision = revision + 1, updated_at = ?
+  const reset = ctx.db.sqlite.prepare(`UPDATE peer_review_messages SET status = 'pending', revision = revision + 1, updated_at = ?
     WHERE owner_thread_id = ? AND status = 'approved' AND (config_generation <> ? OR ? = 0)`).run(Date.now(), threadId, generation, peerCommunicationEnabled(ctx) ? 1 : 0);
+  if (reset.changes) publish(ctx, threadId);
   return (ctx.db.sqlite.prepare("SELECT * FROM peer_review_messages WHERE owner_thread_id = ? AND status IN ('pending','approved') ORDER BY created_at, rowid LIMIT 50").all(threadId) as SqlRow[]).map(decode);
 }
 export function assertPeerDispatch(ctx: ProductHttpContext, threadId: string, senderId: string, reviewId: string | undefined, input?: unknown): PeerReview {
@@ -100,12 +106,16 @@ export function assertPeerDispatch(ctx: ProductHttpContext, threadId: string, se
     || item.recipient.projectId !== item.projectId || (source && source.projectId !== item.projectId)
     || (item.sender.kind === 'thread' && (!source || source.archivedAt !== null || source.visibility !== 'visible'))
     || (input !== undefined && input !== item.transport)) {
-    if (item?.status === 'approved') ctx.db.sqlite.prepare("UPDATE peer_review_messages SET status = 'pending', revision = revision + 1, updated_at = ? WHERE id = ? AND status = 'approved'").run(Date.now(), item.id);
+    if (item?.status === 'approved') {
+      ctx.db.sqlite.prepare("UPDATE peer_review_messages SET status = 'pending', revision = revision + 1, updated_at = ? WHERE id = ? AND status = 'approved'").run(Date.now(), item.id);
+      publish(ctx, item.ownerThreadId);
+    }
     throw failure('This peer message requires review before delivery.');
   }
   if (!peerCommunicationEnabled(ctx) || item.configGeneration !== (ctx.config.getConfig().threadCommunicationGeneration ?? 0)
     || isThreadQueueAutoSendPaused(ctx.db, threadId)) {
     ctx.db.sqlite.prepare("UPDATE peer_review_messages SET status = 'pending', revision = revision + 1 WHERE id = ? AND status = 'approved'").run(item.id);
+    publish(ctx, threadId);
     throw failure('Peer delivery was paused. Review this message again.');
   }
   return item;
@@ -162,6 +172,7 @@ export async function reviewPeerMessage(ctx: ProductHttpContext, threadId: strin
       markPeerDelivered(ctx, { ...item, status: 'approved' });
     } catch (error) {
       ctx.db.sqlite.prepare("UPDATE peer_review_messages SET status = 'pending', revision = revision + 1 WHERE id = ? AND status = 'approved'").run(id);
+      publish(ctx, threadId);
       throw error;
     }
   } else {
