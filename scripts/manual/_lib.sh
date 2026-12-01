@@ -53,7 +53,9 @@ require_spend() {
 }
 
 new_scratch() {
-  SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/zcc-seat-manual-XXXXXX")"
+  # One fixed directory per script, wiped on each run, so a re-run reuses the same Project instead of adding another.
+  SCRATCH="${TMPDIR:-/tmp}/zcc-seat-manual-$(basename "$0" .sh)"
+  rm -rf "$SCRATCH"; mkdir -p "$SCRATCH"
   # The Project name in the sidebar is this directory name, so name it after the script to be findable.
   PROJECT="$SCRATCH/m804-$(basename "$0" .sh)"
   mkdir -p "$PROJECT" "$DEV_DATA/personas" "$DEV_DATA/teams"
@@ -87,7 +89,9 @@ write_team() {
 # Registers the scratch Project with the dev app and sets PROJECT_ID.
 register_project() {
   [ -x "$ZCC" ] || die "build the CLI first: pnpm --filter @zcc/cli build"
-  local out
+  local out existing
+  existing="$("$ZCC" project list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const l=Array.isArray(j)?j:j.projects||[];const f=l.find(p=>require("fs").realpathSync.native(p.path)===require("fs").realpathSync.native(process.argv[1]));console.log(f?f.id:"")})' "$PROJECT" 2>/dev/null || true)"
+  if [ -n "$existing" ]; then PROJECT_ID="$existing"; note "reusing Project $PROJECT_ID"; return 0; fi
   out="$("$ZCC" project create --path "$PROJECT" --json)" || die "could not register the Project; is the dev app running?"
   PROJECT_ID="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log((j.project||j).id)})')"
   note "registered Project $PROJECT_ID"
