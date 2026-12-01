@@ -1,5 +1,6 @@
 /**
- * Three shell fixes, driven through the built app:
+ * Shell fixes, driven through the built app:
+ * - the View menu has a single fullscreen command;
  * - the macOS Window menu is the app's windowsMenu (AppKit lists open windows);
  * - a per-project window has Back, which shows all projects in the same window;
  * - in the prompt composer Shift+Enter adds a bullet and leaves an empty one.
@@ -12,6 +13,21 @@ import { test, expect, dismissConsentOverlays } from './fixtures/app.js';
 test.use({
   launchEnv: { ZCC_FAKE_PROVIDER: '1' },
   initialConfig: { sponsorPromptDismissed: true }
+});
+
+test('View menu provides a single fullscreen command with the platform shortcut', async ({ app }) => {
+  const fullscreenItems = await app.electron.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()!.items.find((item) => item.label === 'View')!;
+    return view.submenu!.items
+      .filter((item) => item.role === 'togglefullscreen' || item.label === 'Toggle Full Screen')
+      .map((item) => ({ label: item.label, role: item.role, accelerator: item.accelerator, visible: item.visible }));
+  });
+  expect(fullscreenItems).toHaveLength(1);
+  const [item] = fullscreenItems;
+  const platformCommand = process.platform === 'darwin'
+    ? { role: null, accelerator: 'Control+Command+F' }
+    : { role: 'togglefullscreen', accelerator: 'F11' };
+  expect(item).toMatchObject({ label: 'Toggle Full Screen', visible: true, ...platformCommand });
 });
 
 test('Window menu carries the windows role so macOS lists open windows', async ({ app }) => {
