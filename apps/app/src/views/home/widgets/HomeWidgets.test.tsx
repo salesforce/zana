@@ -189,6 +189,11 @@ it('configures a personal count directly and previews it with the current data',
   fireEvent.click(button('Start from scratch'));
   expect((button('Pin to Home') as HTMLButtonElement).disabled).toBe(true);
   change('Widget name', 'Reading list');
+  choosePicklistValue(button('Source'), 'inbox');
+  expect(button('Display').textContent).toBe('List');
+  expect(screen.queryByLabelText('Content')).toBeNull();
+  choosePicklistValue(button('Source'), 'personal');
+  expect(button('Display').textContent).toBe('Text');
   choosePicklistValue(button('Display'), 'count');
   change('Content', 'Book one\n\nBook two');
   expect(within(screen.getByRole('region', { name: 'Widget preview' })).getByText('2')).toBeTruthy();

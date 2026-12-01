@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MarketplaceEntry } from '@zana-ai/zcc-domain/product';
 const api = vi.hoisted(() => ({ list: vi.fn(), catalogs: vi.fn(), install: vi.fn(), add: vi.fn(), refresh: vi.fn(), remove: vi.fn(), toast: vi.fn(), off: vi.fn() }));
-vi.mock('@/lib/app-surface', () => ({ hasDesktopBridge: () => true }));
+vi.mock('@/lib/app-surface', () => ({ hasDesktopBridge: vi.fn(() => true) }));
 vi.mock('@/lib/product-client', () => ({ product: {
   extensions: { marketplaceList: api.list, onChanged: () => api.off, install: api.install },
   marketplaces: { list: api.catalogs, add: api.add, refresh: api.refresh, remove: api.remove },
@@ -12,14 +12,57 @@ vi.mock('@/lib/product-client', () => ({ product: {
 } }));
 vi.mock('@/components/plugin/browse-hero/BrowseHeroCarousel', () => ({ BrowseHeroCarousel: () => <p>Create your plugin</p>, BrowseArchetypeCards: () => null }));
 vi.mock('@/components/InstallFromGitDialog', () => ({ InstallFromGitDialog: ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>Close repository install</button> }));
-import { useUi } from '@/store';
+import { useData, useUi } from '@/store';
+import { hasDesktopBridge } from '@/lib/app-surface';
 import { MarketplaceView } from './MarketplaceView.js';
 const entry = (id: string, over: Partial<MarketplaceEntry> = {}): MarketplaceEntry => ({ id, title: id, version: '1.0', compatible: true, installed: false, hasUpdate: false, source: 'bundled', category: 'Workflow management', ...over });
 const data = [entry('Available', { description: 'Useful tool', skillNames: ['test'] }), ...Array.from({ length: 7 }, (_, i) => entry(`Installed ${i}`, { installed: true, source: 'marketplace', category: 'Development' }))];
-function Location() { return <output data-testid="location">{useLocation().pathname}</output>; }
+function Location() { const {pathname, search} = useLocation(); return <output data-testid="location">{pathname}{search}</output>; }
 const setup = () => render(<MemoryRouter><MarketplaceView /><Location /></MemoryRouter>);
 beforeEach(() => { vi.clearAllMocks(); api.list.mockResolvedValue({ ok: true, value: data }); api.catalogs.mockResolvedValue([]); api.install.mockResolvedValue({ ok: true }); useUi.setState({ pushToast: api.toast }); });
 afterEach(cleanup);
+
+it('opens built-in view templates by link on a connected client', async () => {
+  const previous = useData.getState().customViewsEnabled;
+  vi.mocked(hasDesktopBridge).mockReturnValue(false);
+  useData.setState({customViewsEnabled: true});
+  try {
+    render(<MemoryRouter initialEntries={['/plugins/browse?collection=views']}><MarketplaceView /></MemoryRouter>);
+    expect(await screen.findByRole('button', {name: 'Preview Engineering · Release Desk'})).toBeTruthy();
+    expect(screen.queryByRole('button', {name: 'Catalog sources'})).toBeNull();
+    fireEvent.click(screen.getByRole('button', {name: 'Back to Browse'}));
+    expect(await screen.findByTestId('desktop-plugin-install-notice')).toBeTruthy();
+  } finally {
+    cleanup();
+    useData.setState({customViewsEnabled: previous});
+    vi.mocked(hasDesktopBridge).mockReturnValue(true);
+  }
+});
+
+it.each([true, false])('opens a view dependency in the appropriate marketplace tab (installed = %s)', async installed => {
+  const previous = useData.getState().customViewsEnabled;
+  useData.setState({customViewsEnabled: true});
+  try {
+    api.list.mockResolvedValue({ok: true, value: [entry('tools', {installed})]});
+    api.catalogs.mockResolvedValue([catalog('Team', {viewProfiles: {schemaVersion: 1, profiles: [{
+      id: 'team', version: '1.0.0', name: 'Team Review', description: 'Review conversations.', provider: 'tools/desk',
+      home: 'queue', destinations: [{id: 'queue', label: 'Queue', visible: true}], requires: [{pluginId: 'tools', name: 'Tools'}]
+    }]}})]);
+    setup();
+    fireEvent.click(await screen.findByRole('button', {name: 'Views', exact: true}));
+    const sources = await screen.findByRole('button', {name: 'Catalog sources'});
+    fireEvent.click(sources);
+    const dialog = await screen.findByRole('dialog', {name: 'Manage marketplaces'});
+    fireEvent.click(within(dialog).getByRole('button', {name: 'Close', exact: true}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Preview Team Review'}));
+    const details = within(screen.getByRole('dialog', {name: 'Team Review'}));
+    fireEvent.click(details.getByRole('button', {name: installed ? 'Manage plugin' : 'View plugin'}));
+    expect(screen.getByTestId('location').textContent).toMatch(installed ? /tools\?view=installed$/ : /tools$/);
+  } finally {
+    cleanup();
+    useData.setState({customViewsEnabled: previous});
+  }
+});
 it('treats a malformed catalogue list as empty and keeps plugin discovery usable', async () => {
   api.catalogs.mockResolvedValue({ catalogs: [] });
   setup();

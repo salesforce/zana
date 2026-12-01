@@ -206,3 +206,36 @@ it('reviews the original page request and launches one personal plugin without c
   expect(builder.launch).toHaveBeenLastCalledWith(page,'Group it by account','edit','Sales',expect.any(String));
   expect(builder.create).toHaveBeenCalledTimes(1);
 });
+
+it('reloads the personal page list after a service interruption and selects the recovered page', async () => {
+  sessionStorage.clear();
+  const page = { pluginId: 'local-agenda', projectId: 'p1', name: 'Team agenda', revision: 'initial', starterRevision: 'initial' };
+  const builder = { list: vi.fn().mockRejectedValueOnce(new Error('Page list unavailable')).mockResolvedValue([page]),
+    get: vi.fn().mockResolvedValue(page), create: vi.fn(), launch: vi.fn() };
+  setup({ pageBuilder: builder });
+  fireEvent.click(await screen.findByRole('button', { name: 'Reload pages' }));
+  const picker = await screen.findByRole('button', { name: 'Your plugin pages' });
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole('option', { name: 'Team agenda' }));
+  expect(await screen.findByRole('region', { name: 'Team agenda preview' })).toBeTruthy();
+  expect(builder.list).toHaveBeenCalledTimes(2);
+  expect(builder.create).not.toHaveBeenCalled();
+});
+
+it('retries a failed build using the existing page and launch request', async () => {
+  sessionStorage.clear();
+  const page = { pluginId: 'local-launch', projectId: 'p1', name: 'Launch', revision: 'initial', starterRevision: 'initial' };
+  const builder = { list: vi.fn().mockResolvedValue([]), get: vi.fn().mockResolvedValue(page), create: vi.fn().mockResolvedValue(page),
+    launch: vi.fn().mockRejectedValueOnce(new Error('Builder unavailable')).mockResolvedValueOnce({ threadId: 'thread-2' }) };
+  setup({ pageBuilder: builder });
+  request.mockResolvedValue(success(JSON.stringify({ createPage: page.name })));
+  ask('Build a launch checklist');
+  fireEvent.click(await screen.findByRole('button', { name: 'Build page' }));
+  expect(await screen.findByText('Builder unavailable')).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry build' }));
+  const link = await screen.findByRole('link', { name: 'Build thread' });
+  expect(link.getAttribute('href')).toContain('thread-2');
+  expect(builder.create).toHaveBeenCalledTimes(1);
+  expect(builder.launch).toHaveBeenCalledTimes(2);
+  expect(builder.launch.mock.calls[1]).toEqual(builder.launch.mock.calls[0]);
+});

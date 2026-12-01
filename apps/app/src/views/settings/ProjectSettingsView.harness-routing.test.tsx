@@ -3,12 +3,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HarnessAdapterDescriptor } from '@zana-ai/zcc-domain/harness-adapter';
 import type { Project } from '@zana-ai/zcc-domain/product';
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 
 const mocks = vi.hoisted(() => ({
   descriptors: vi.fn(),
   get: vi.fn(),
   set: vi.fn(),
   pushToast: vi.fn(),
+  readNative: vi.fn(() => new Promise<unknown>(() => {})),
+  writeNative: vi.fn(),
   pending: () => new Promise(() => undefined)
 }));
 vi.mock('@/store', () => ({
@@ -22,12 +25,12 @@ vi.mock('../../lib/product-client.js', () => ({
     harness: { descriptors: mocks.descriptors },
     projectSettings: { get: mocks.get, set: mocks.set, onChanged: () => () => undefined },
     claudeSettings: { read: mocks.pending, write: mocks.pending },
-    codexSettings: { read: mocks.pending, write: mocks.pending },
-    openCodeSettings: { read: mocks.pending, write: mocks.pending }
+    codexSettings: { read: mocks.readNative, write: mocks.writeNative },
+    openCodeSettings: { read: mocks.readNative, write: mocks.writeNative }
   }
 }));
 
-import { ProjectHarnessSettings } from './ProjectSettingsView.js';
+import { ProjectCodexSettings, ProjectHarnessSettings, ProjectOpenCodeSettings } from './ProjectSettingsView.js';
 
 const base = {
   agentDefaultEligible: true,
@@ -82,6 +85,34 @@ beforeEach(() => {
   mocks.pushToast.mockReset();
 });
 afterEach(cleanup);
+
+it.each([
+  ['codex', 'Model', 'model', 'fast'],
+  ['codex', 'Approval policy', 'approvalPolicy', 'on-request'],
+  ['codex', 'Sandbox mode', 'sandboxMode', 'workspace-write'],
+  ['opencode', 'Model', 'model', 'fast'],
+  ['opencode', 'Small model', 'smallModel', 'fast'],
+  ['opencode', 'Default agent', 'defaultAgent', 'review']
+] as const)('writes and clears the %s %s override with its latest revision', async (harness, label, field, value) => {
+  const Settings = harness === 'codex' ? ProjectCodexSettings : ProjectOpenCodeSettings;
+  const descriptor = make(harness, { targets: {
+    models: [{ id: 'fast', label: 'Fast' }], roles: [{ id: 'review', label: 'Review' }]
+  } });
+  mocks.readNative.mockResolvedValueOnce({ state: 'missing', hash: null, settings: {} });
+  mocks.writeNative.mockResolvedValueOnce({ state: 'valid', hash: 'h1', settings: { [field]: value } })
+    .mockResolvedValueOnce({ state: 'valid', hash: 'h2', settings: {} });
+  const saved = vi.fn();
+  render(<Settings projectId="local" descriptor={descriptor} onSaved={saved}/>);
+  const picker = await screen.findByRole('button', { name: label, exact: true });
+  expect(picker.textContent).toBe('Unset');
+  choosePicklistValue(picker, value);
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+  expect(mocks.writeNative).toHaveBeenLastCalledWith('local', { [field]: value }, null);
+  choosePicklistValue(picker, '');
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(2));
+  expect(mocks.writeNative).toHaveBeenLastCalledWith('local', { [field]: undefined }, 'h1');
+  expect(picker.textContent).toBe('Unset');
+});
 
 describe('ProjectHarnessSettings routing editor', () => {
   it('renders no launch extras while settings are not loaded', async () => {

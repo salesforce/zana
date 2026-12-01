@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutionBoardSnapshot } from '@zana-ai/zcc-domain/product';
 import { buildJobDetailsText, chosenRouteText, ExecutionJobDetails } from './ExecutionJobDetails.js';
 import { useUi } from '../store';
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 
 const baseSnapshot: ExecutionBoardSnapshot = {
   execution: {
@@ -36,6 +37,23 @@ afterEach(() => {
 });
 
 const blockerQuestion = 'Which label should we use?';
+
+it.each([
+  ['READY', 'Reassign work', 'reassignWork'],
+  ['FAILED', 'Retry work', 'retryWork']
+] as const)('sends the picked worker when managing a %s assignment', async (state, action, method) => {
+  const snapshot = structuredClone(baseSnapshot);
+  const work = snapshot.execution.work!;
+  work.assignments = [{ workUnitId: 'unit-1', title: 'Unit', state, slotId: 'writer' }];
+  work.rosterSlotIds = ['writer', 'reviewer'];
+  vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValue(snapshot);
+  mountJob();
+  fireEvent.click(await screen.findByText('Assignment actions'));
+  const picker = screen.getByRole('button', {name: 'Assignment for Unit'});
+  choosePicklistValue(picker, 'reviewer');
+  fireEvent.click(screen.getByRole('button', {name: action}));
+  await waitFor(() => expect(window.cc.executionBoard[method]).toHaveBeenCalledWith('project-1', 'execution-1', 2, 'unit-1', 'reviewer'));
+});
 type Blocker = NonNullable<ExecutionBoardSnapshot['execution']['currentBlocker']>;
 type Delivery = NonNullable<Blocker['delivery']>;
 const delivery = (state: Delivery['state'], retryEligible = false): Delivery => ({

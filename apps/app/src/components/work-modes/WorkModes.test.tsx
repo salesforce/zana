@@ -10,6 +10,7 @@ import type { ViewAiContext } from '@zana-ai/zcc-domain/view-customization';
 import * as productClient from '../../lib/product-client.js';
 
 const mocks = vi.hoisted(() => ({
+  collapsed: false,
   panels: [] as PluginNavPanelRegistration[], notify: new Set<() => void>(), modules: [], history: vi.fn(),
   connections: vi.fn<() => Promise<{id:string;label:string}[]>>()
 }));
@@ -20,8 +21,9 @@ vi.mock('../../modules/index.js', () => ({ useMergedModules: () => mocks.modules
 vi.mock('../../lib/resolveIcon.js', () => ({ resolveIcon: () => () => <i /> }));
 vi.mock('../history/history-store.js', () => ({ useConversationHistory: {getState: () => ({open:mocks.history})} }));
 vi.mock('../../plugins/PluginSlotBoundary.js', () => ({PluginSlotBoundary: ({children}:{children: React.ReactNode}) => children}));
-vi.mock('../Sidebar.js', () => ({ useSidebarItems: () => ({ collapsed: false, items: [
+vi.mock('../Sidebar.js', () => ({ useSidebarItems: () => ({ collapsed: mocks.collapsed, items: [
   {kind:'section',id:'sidebar-section:projects',node:<section aria-label="Machines">Native project tree</section>},
+  {kind:'row',id:'home',label:'New Chat',to:'/agents',active:false},
   {kind:'row',id:'scheduler',label:'Scheduler',to:'/scheduler',active:false,disabled:true,disabledReason:'Offline'},
   {kind:'row',id:'conversation-history',label:'History',to:'#',active:false,onClick:(e: {preventDefault():void}) => { e.preventDefault(); mocks.history(undefined); }}
 ] }) }));
@@ -54,7 +56,7 @@ const profileMenu=(name:string)=>fireEvent.click(screen.getByLabelText('View: '+
 const button=(name:string)=>screen.getByRole('button',{name,exact:true});
 const click=(name:string)=>fireEvent.click(button(name));
 async function path(href:string) { await waitFor(()=> expect(screen.getByTestId('path').textContent).toBe(href)); }
-beforeEach(()=>{ localStorage.clear();sessionStorage.clear();mocks.panels=[sales];mocks.connections.mockReset().mockResolvedValue([{id:'test-org',label:'Test org'}]); });
+beforeEach(()=>{ localStorage.clear();sessionStorage.clear();mocks.collapsed=false;mocks.panels=[sales];mocks.connections.mockReset().mockResolvedValue([{id:'test-org',label:'Test org'}]); });
 afterEach(cleanup);
 
 it('keeps Basic chat-first and applies only the checked page shortcuts', async () => {
@@ -75,11 +77,17 @@ it('keeps Basic chat-first and applies only the checked page shortcuts', async (
   click('Save view');
   const shortcuts = await screen.findByRole('navigation', { name: 'Engineering navigation' });
   expect(within(shortcuts).queryByRole('link', { name: 'Agents' })).toBeNull();
-  const scheduler = within(shortcuts).getByRole('link', { name: 'Scheduler' });
+  const details = screen.getByText('View shortcuts').closest('details')!;
+  details.open = false;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.queryByRole('navigation', { name: 'Engineering navigation' })).toBeNull();
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  const scheduler = within(screen.getByRole('navigation', { name: 'Engineering navigation' })).getByRole('link', { name: 'Scheduler' });
   expect(scheduler.getAttribute('aria-disabled')).toBe('true');
   fireEvent.click(scheduler);
   expect(screen.getByRole('status').textContent).toBe('/');
-  fireEvent.click(within(shortcuts).getByRole('link', { name: 'Inbox' }));
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Engineering navigation' })).getByRole('link', { name: 'Inbox' }));
   expect(screen.getByRole('status').textContent).toBe('/inbox');
 });
 
@@ -368,6 +376,10 @@ it('recovers a missing borrowed page and keeps Back in the edited view after its
   await path('/plugins/salesforce/unique-sales-path/record');
   act(() => { mocks.panels = []; mocks.notify.forEach(fn => fn()); });
   await path('/extensions/plugins?profileDestination=mode%3Asalesforce%2Fsales%2Ftoday');
+  const setup = screen.getByRole('heading', {name:'Set up Customer engineering'}).closest('section')!;
+  fireEvent.click(within(setup).getByRole('button', {name:'Customize view'}));
+  expect(screen.getByRole('dialog', {name:'Customize view'})).toBeTruthy();
+  click('Cancel');
   act(() => { mocks.panels = [{ ...sales, path: 'unique-sales-path' }]; mocks.notify.forEach(fn => fn()); });
   await path('/plugins/salesforce/unique-sales-path/today');
   click('Inbox notification'); await path('/inbox');
@@ -389,4 +401,20 @@ it('opens an explicitly saved Basic home on entry and leaves later New Chat navi
   render(<MemoryRouter initialEntries={['/?ui=basic']}><Probe/></MemoryRouter>);
   await path('/scheduler');
   click('New conversation');await path('/');
+  act(() => { openProfileLocation('engineering', '/inbox'); });
+  await path('/inbox');
+  act(() => { openProfileLocation('engineering', '/plugins/unavailable/main'); });
+  await path('/scheduler');
+});
+
+it('keeps collapsed global navigation collapsed when switching views, and restores the active view when expanded', async () => {
+  mocks.collapsed = true;
+  const ui = mount();
+  profileMenu('Engineering'); click('Sales');
+  await path('/plugins/salesforce/sales/today');
+  expect(screen.queryByRole('navigation', {name:'Sales navigation'})).toBeNull();
+  mocks.collapsed = false;
+  ui.rerender(<MemoryRouter><Harness enabled ready /></MemoryRouter>);
+  const rail = screen.getByRole('navigation', {name:'Sales navigation'});
+  expect(within(rail).getByRole('link', {name:'Pipeline'}).getAttribute('href')).toBe('/plugins/salesforce/sales/pipeline');
 });

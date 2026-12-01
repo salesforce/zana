@@ -208,3 +208,24 @@ it('places device options in the header and closes only its menu on Escape', () 
   fireEvent.keyDown(trigger, { key: 'Escape' });
   expect(close).toHaveBeenCalledOnce();
 });
+
+it('keeps closed view choices out of the focus loop and lets an open view picker handle Escape', () => {
+  const close = vi.fn();
+  render(<MobileNavDrawer enabled open onClose={close}>
+    <details><summary>Switch view</summary><button>Sales</button></details>
+  </MobileNavDrawer>);
+  const summary = screen.getByText('Switch view');
+  const choice = screen.getByText('Sales');
+  const first = screen.getByRole('button', { name: 'Device options' });
+  fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+  expect(document.activeElement).toBe(summary);
+  summary.closest('details')!.open = true;
+  choice.focus();
+  fireEvent.keyDown(choice, { key: 'Escape' });
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(choice, { key: 'Tab' });
+  expect(document.activeElement).toBe(first);
+  summary.closest('details')!.open = false;
+  fireEvent.keyDown(summary, { key: 'Escape' });
+  expect(close).toHaveBeenCalledOnce();
+});

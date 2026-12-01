@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { mergeViewProfilePreferences, type ViewProfilePreferences } from '@zana-ai/zcc-domain';
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
-import { syncDesktopProfiles } from '../desktop-profile-sync.js';
+import { desktopProfileHost, syncDesktopProfiles } from '../desktop-profile-sync.js';
 import { ENGINEERING, deleteViewProfile, installViewProfile, localProfilePreferences, readDefaultProfile, saveViewProfile } from '../view-profiles.js';
 
 function hostWith(preferences?: ViewProfilePreferences) {
@@ -90,4 +90,28 @@ it('retains the local mirror during an outage and releases the initial read on u
   initialRead();
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(readyAfterClose).not.toHaveBeenCalled();
+});
+
+it('uses the desktop configuration bridge only after it exposes a reader', () => {
+  const host = hostWith();
+  try {
+    vi.stubGlobal('cc', {});
+    expect(desktopProfileHost()).toBeUndefined();
+    vi.stubGlobal('cc', { config: host });
+    expect(desktopProfileHost()).toBe(host);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('reports a failed initial desktop read and keeps the local layout available', async () => {
+  saveViewProfile({ ...ENGINEERING, name: 'Local engineering' });
+  const host = hostWith();
+  host.get.mockRejectedValueOnce(new Error('Desktop unavailable'));
+  const failed = vi.fn(), ready = vi.fn();
+  const stop = syncDesktopProfiles(host, ready, failed);
+  try {
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce());
+    expect(failed).toHaveBeenCalledOnce();
+    expect(localProfilePreferences().entries.engineering?.name).toBe('Local engineering');
+    expect(host.set).not.toHaveBeenCalled();
+  } finally { stop(); }
 });
