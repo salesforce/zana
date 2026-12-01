@@ -185,7 +185,7 @@ describe('harness step', () => {
     render(<OnboardingCompanion profile={null} />);
     const codex = (await screen.findByText('Codex')).closest('li') as HTMLElement;
     expect(codex.textContent).toContain('checking sign-in');
-    expect(api.prefetch).toHaveBeenCalled();
+    await waitFor(() => expect(api.prefetch).toHaveBeenCalled());
     await waitFor(() => expect(codex.textContent).toContain('Installed · sign-in unknown'), { timeout: 9000 });
     expect(codex.textContent).not.toContain('checking');
     expect(screen.queryByRole('button', { name: 'Open settings for Codex' })).toBeNull();
