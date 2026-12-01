@@ -371,11 +371,14 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
     await browser.close();
     await gateway.close();
   }
-  await run(['plugin', 'disable', 'agent-city']);
+  await app.window.bringToFront();
+  const disabled = await run(['plugin', 'disable', 'agent-city', '--json']);
+  expect(JSON.parse(disabled.stdout)).toMatchObject({ id: 'agent-city', enabled: false, status: 'disabled' });
   await expect(city).toHaveCount(0);
   await expect(app.window.getByRole('button', { name: 'World view', exact: true })).toHaveCount(0);
   await expect(app.window.getByRole('button', { name: 'Board view', exact: true }).filter({ visible: true })).toHaveAttribute('aria-pressed', 'true');
-  await run(['plugin', 'enable', 'agent-city']);
+  const enabled = await run(['plugin', 'enable', 'agent-city', '--json']);
+  expect(JSON.parse(enabled.stdout)).toMatchObject({ id: 'agent-city', enabled: true, status: 'running' });
   await expect(city).toBeVisible();
   // The guide's selector marker must open the new API documentation in the built host.
   const guideSource = join(home, 'plugin-guide');

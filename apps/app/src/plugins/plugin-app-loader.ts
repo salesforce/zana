@@ -220,6 +220,17 @@ export async function reconcilePluginApps(
     getPluginRegistrationSets().some((set) => set.pluginId === entry.id && (set.navPanels.length > 0 || set.projectTabs.length > 0))
   ));
   const wantedIds = new Set(wanted.map((entry) => entry.id));
+  // Slots become visible as each bundle registers. Remove disabled slots before
+  // awaiting another import, even if the previous snapshot never finished.
+  for (const id of activePluginIds) {
+    if (!wantedIds.has(id)) {
+      clearPluginSlots(id);
+      evictHost(id);
+      appliedAppUrls.delete(id);
+      loadedOutcomes.delete(id);
+    }
+  }
+  activePluginIds = wantedIds;
   const importer = options.importer ?? importPluginApp;
   const modules: PluginAppModule[] = [];
   const runtimeLoadedIds = new Set<string>();
@@ -254,15 +265,6 @@ export async function reconcilePluginApps(
   }
 
   if (sequence !== reconcileSequence) return;
-  for (const id of activePluginIds) {
-    if (!wantedIds.has(id)) {
-      clearPluginSlots(id);
-      evictHost(id);
-      appliedAppUrls.delete(id);
-      loadedOutcomes.delete(id);
-    }
-  }
-  activePluginIds = wantedIds;
   usePluginAppModules.getState().setSnapshot(modules, runtimeLoadedIds);
 }
 

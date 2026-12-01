@@ -91,6 +91,23 @@ describe('plugin page recovery', () => {
     expect(listHomepageSections()).toHaveLength(1);
   });
 
+  it('removes visible slots from a superseded snapshot while another plugin is still loading', async () => {
+    const slow = { ...entry, id: 'slow', appUrl: '/plugins/slow/assets/app.js' };
+    let finish!: (module: Awaited<ReturnType<typeof valid>>) => void;
+    const pending = new Promise<Awaited<ReturnType<typeof valid>>>(resolve => { finish = resolve; });
+    const importer = (url: string) => url === slow.appUrl ? pending : valid();
+    const installing = reconcilePluginApps([entry, slow], { importer });
+    await vi.waitFor(() => expect(listNavPanels().some(panel => panel.pluginId === entry.id)).toBe(true));
+    const disabling = reconcilePluginApps([{ ...entry, enabled: false, status: 'disabled' }, slow], { importer });
+    try {
+      expect(listNavPanels().some(panel => panel.pluginId === entry.id)).toBe(false);
+    } finally {
+      finish(await valid());
+      await Promise.all([installing, disabling]);
+    }
+    expect([...usePluginAppModules.getState().runtimeLoadedIds]).toEqual([slow.id]);
+  });
+
   it('keeps known pages when the backend degrades, then removes them on disable', async () => {
     await reconcilePluginApps([entry], { importer: valid });
     const importer = vi.fn(valid);
