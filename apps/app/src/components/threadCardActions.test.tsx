@@ -314,8 +314,7 @@ describe('ThreadCardMenu', () => {
     );
     expect(idle).toContain('data-testid="thread-context-menu"');
     expect(idle).toContain('Open');
-    expect(idle).toContain('Open in split');
-    expect(idle).toContain('Open in split below');
+    expect(idle).toContain('Open in split…');
     expect(idle).toContain('Fork');
     expect(idle).toContain('Close with follow-up');
     expect(idle).toContain('Pin');
@@ -364,7 +363,8 @@ describe('thread context-menu wiring', () => {
     expect(agents).toContain('<ThreadCardMenu menu={threadMenu}');
 
     const board = readFileSync(new URL('./AgentBoard.tsx', import.meta.url), 'utf8');
-    expect(board).toContain('openThreadMenu(e, item.thread, setThreadMenu)');
+    expect(board).toContain('openThreadMenu(event, item.thread, setThreadMenu)');
+    expect(board).toContain('onKeyDown={showThreadMenu}');
     expect(board).toContain('<ThreadCardMenu menu={threadMenu}');
 
     const monitor = readFileSync(new URL('./AgentMonitor.tsx', import.meta.url), 'utf8');

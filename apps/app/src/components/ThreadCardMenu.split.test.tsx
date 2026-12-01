@@ -14,6 +14,9 @@ vi.mock('../lib/split-layout/openThreadInSplit.js', async (importOriginal) => ({
 
 import { ThreadCardMenu } from './threadCardActions.js';
 import { useSessionMove } from '../lib/session-move.js';
+import { useSplitWorkspace } from '../lib/split-layout/store.js';
+import { countPanes, listPanes, MAX_PANES, splitPane } from '../lib/split-layout/ops.js';
+import { createSinglePaneLayout, threadPaneContent } from '../lib/split-layout/splitThreadNavigation.js';
 
 const thread: ThreadListItem = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -32,6 +35,7 @@ const thread: ThreadListItem = {
 afterEach(() => {
   cleanup();
   openThreadInSplit.mockReset();
+  useSplitWorkspace.getState().setLayout(null);
 });
 
 describe('ThreadCardMenu split items', () => {
@@ -43,20 +47,85 @@ describe('ThreadCardMenu split items', () => {
     expect(useSessionMove.getState().request).toEqual({ threadId: thread.id });
     useSessionMove.getState().close();
   });
-  it.each([
-    ['Open in split', 'right'],
-    ['Open in split below', 'bottom']
-  ])('%s opens the thread on the %s side and closes the menu', async (label, side) => {
+  it('previews and opens below a pane other than the focused pane', () => {
+    const start = createSinglePaneLayout({ kind: 'agents' });
+    const layout = splitPane(start, start.focusedPaneId, 'right', { kind: 'home' });
+    useSplitWorkspace.getState().setLayout({ ...layout, focusedPaneId: start.focusedPaneId });
     const setMenu = vi.fn();
     render(
       <MemoryRouter initialEntries={['/agents']}>
+        <div data-split-pane-id={layout.focusedPaneId} data-testid="workspace-target" />
         <ThreadCardMenu menu={{ thread, x: 8, y: 12 }} setMenu={setMenu} />
       </MemoryRouter>
     );
-    fireEvent.click(screen.getByRole('button', { name: label, exact: true }));
-    await vi.waitFor(() => expect(setMenu).toHaveBeenCalledWith(null));
-    expect(openThreadInSplit).toHaveBeenCalledWith(
-      expect.objectContaining({ threadId: thread.id, currentPathname: '/agents', side })
-    );
+    vi.spyOn(screen.getByTestId('workspace-target'), 'getClientRects').mockReturnValue({
+      length: 1
+    } as DOMRectList);
+    vi.spyOn(screen.getByTestId('workspace-target'), 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 150, 240, 360));
+    fireEvent.click(screen.getByRole('button', { name: 'Open in split…' }));
+    const below = screen.getByRole('button', { name: 'Below Home' });
+    fireEvent.mouseEnter(below);
+    expect(document.querySelector('.split-placement-highlight')).toBeTruthy();
+    expect(document.querySelector<HTMLElement>('.split-placement-preview')?.style.top).toBe('330px');
+    fireEvent.mouseLeave(below);
+    expect(document.querySelector('.split-placement-preview')).toBeNull();
+    fireEvent.focus(below);
+    fireEvent.blur(below);
+    fireEvent.click(below);
+    expect(setMenu).toHaveBeenCalledWith(null);
+    expect(useSplitWorkspace.getState().layout?.root).toMatchObject({
+      dir: 'row', children: [
+        { content: { kind: 'agents' } },
+        { dir: 'col', children: [{ content: { kind: 'home' } }, { content: threadPaneContent(thread.id, null) }] }
+      ]
+    });
+  });
+
+  it('disables occupied destinations at the pane limit', () => {
+    let layout = createSinglePaneLayout({ kind: 'agents' });
+    while (countPanes(layout.root) < MAX_PANES) {
+      layout = splitPane(layout, layout.focusedPaneId, 'right', { kind: 'home' });
+    }
+    useSplitWorkspace.getState().setLayout(layout);
+    render(<MemoryRouter initialEntries={['/agents']}><ThreadCardMenu menu={{ thread, x: 8, y: 12 }} setMenu={() => {}} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in split…' }));
+    expect((screen.getByRole('button', { name: 'Right of Agents' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Close a pane to make room')).toBeTruthy();
+  });
+
+  it('focuses an existing thread directly', () => {
+    const start = createSinglePaneLayout({ kind: 'agents' });
+    const layout = splitPane(start, start.focusedPaneId, 'right', threadPaneContent(thread.id, null));
+    useSplitWorkspace.getState().setLayout({ ...layout, focusedPaneId: start.focusedPaneId });
+    const setMenu = vi.fn();
+    render(<MemoryRouter initialEntries={['/agents']}><ThreadCardMenu menu={{ thread, x: 8, y: 12 }} setMenu={setMenu} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in split…' }));
+    expect(setMenu).toHaveBeenCalledWith(null);
+    expect(screen.queryByRole('group', { name: 'Workspace layout' })).toBeNull();
+    expect(useSplitWorkspace.getState().layout?.focusedPaneId).toBe(layout.focusedPaneId);
+  });
+
+  it('fills an empty pane and can dismiss the picker without changing the layout', () => {
+    const start = createSinglePaneLayout({ kind: 'agents' });
+    const layout = splitPane(start, start.focusedPaneId, 'right', { kind: 'empty' });
+    useSplitWorkspace.getState().setLayout(layout);
+    const setMenu = vi.fn();
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    try {
+      render(<MemoryRouter initialEntries={['/agents']}><ThreadCardMenu menu={{ thread, x: 8, y: 12, opener }} setMenu={setMenu} /></MemoryRouter>);
+      fireEvent.click(screen.getByRole('button', { name: 'Open in split…' }));
+      const close = screen.getByRole('button', { name: 'Close split picker' });
+      fireEvent.keyDown(close, { key: 'Escape' });
+      expect(document.activeElement).toBe(opener);
+      expect(useSplitWorkspace.getState().layout).toEqual(layout);
+      fireEvent.click(screen.getByRole('button', { name: 'Fill empty pane' }));
+      expect(setMenu).toHaveBeenCalledWith(null);
+      expect(listPanes(useSplitWorkspace.getState().layout!.root).map(({ content }) => content)).toEqual([
+        { kind: 'agents' }, threadPaneContent(thread.id, null)
+      ]);
+    } finally {
+      opener.remove();
+    }
   });
 });

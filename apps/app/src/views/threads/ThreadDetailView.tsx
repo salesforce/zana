@@ -149,6 +149,7 @@ function ThreadDetailBody({
   showSecondaryPanel = !embedded,
   mobileTitleInShell = false,
   modal = false,
+  autoFocusComposer = true,
   leadingContent,
   messageActions,
   includePluginMessageActions = true
@@ -166,6 +167,8 @@ function ThreadDetailBody({
   mobileTitleInShell?: boolean;
   /** Hosted in the thread inspector modal; dialog close/fullscreen live on the modal header. */
   modal?: boolean;
+  /** A preview dialog keeps initial keyboard focus on the dialog itself. */
+  autoFocusComposer?: boolean;
   leadingContent?: ReactNode;
   messageActions?: readonly ThreadChatMessageAction[];
   includePluginMessageActions?: boolean;
@@ -1213,7 +1216,7 @@ function ThreadDetailBody({
                 threadId={threadId}
                 onRunTerminal={startPanelTerminal}
                 project={project ?? undefined}
-                autoFocus={!embedded && pane?.isFocused !== false && pendingInteractions.length === 0}
+                autoFocus={autoFocusComposer && !embedded && pane?.isFocused !== false && pendingInteractions.length === 0}
                 status={status}
                 inFlightRetry={inFlightRetry}
                 sendBlocked={pendingInteractions.length > 0}

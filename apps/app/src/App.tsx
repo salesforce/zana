@@ -53,7 +53,7 @@ import { ResumePicker } from './components/ResumePicker.js';
 import { SearchPanel } from './components/SearchPanel.js';
 import { ShortcutsHelp } from './components/ShortcutsHelp.js';
 import { AgentModalHost } from './components/AgentModalHost.js';
-import { ThreadModal } from './components/ThreadModal.js';
+import { ThreadModalHost } from './components/ThreadModalHost.js';
 import { SessionMoveDialog } from './components/SessionMoveDialog.js';
 import { QuickAccessDrawers } from './components/QuickAccessDrawers.js';
 import { HostInstallDrawer } from './components/HostInstallDrawer.js';
@@ -100,8 +100,6 @@ import {
   type PendingLaunch
 } from './store.js';
 import { useFavoriteCount } from './hooks/useAgentCards.js';
-import { useCompactLayout } from './hooks/useCompactLayout.js';
-import { useIsCompactViewport } from './hooks/useIsCompactViewport.js';
 import { focusInboxEntry } from './lib/inboxNavigation.js';
 import { resolveSidebarShellState } from './lib/sidebar-shell-state.js';
 import { projectDefaultLaunch } from './lib/launchProfile.js';
@@ -158,10 +156,9 @@ import {
   TOOLS_PLUGINS_ROUTE_PATH,
   TOOLS_ROUTE_PATH,
   TOOLS_SKILLS_ROUTE_PATH,
-  getProjectSettingsRoutePath,
-  getThreadRoutePath
+  getProjectSettingsRoutePath
 } from './lib/route-paths.js';
-import { inspectAgentSession, inspectRouteProjectId, threadOpenListener } from './lib/inspect-session.js';
+import { inspectAgentSession, threadOpenListener } from './lib/inspect-session.js';
 import { resolveFocusedProject } from './lib/focusedProject.js';
 
 function stayOnAgentsBoard(
@@ -1014,21 +1011,4 @@ function ShortcutsHelpHost() {
   const close = () => useUi.getState().setShortcutsOpen(false);
   if (!open) return null;
   return <ShortcutsHelp onClose={close} ctrlVPasteEnabled={ctrlVPasteEnabled} />;
-}
-
-function ThreadModalHost() {
-  const classicSessionViewEnabled = useData((s) => s.classicSessionViewEnabled);
-  const threadTabsEnabled = useData((s) => s.threadTabsEnabled);
-  const isCompact = useIsCompactViewport();
-  const fullPageView = useCompactLayout() || classicSessionViewEnabled || (threadTabsEnabled && !isCompact);
-  const threadModal = useUi((s) => s.threadModal);
-  const navigate = useNavigate();
-  const close = () => useUi.getState().closeThreadModal();
-  useEffect(() => {
-    if (!fullPageView || !threadModal) return;
-    navigate(getThreadRoutePath(threadModal.threadId, inspectRouteProjectId(null)));
-    useUi.getState().closeThreadModal();
-  }, [fullPageView, threadModal, navigate]);
-  if (fullPageView || !threadModal) return null;
-  return <ThreadModal threadId={threadModal.threadId} onClose={close} />;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Archive, Puzzle } from 'lucide-react';
@@ -9,7 +9,10 @@ import { errorMessage, useData, useUi } from '../store.js';
 import { getAgentsRoutePath, getProjectRoutePath, getThreadRoutePath, projectIdFromThreadPath, threadIdFromPath } from '../lib/route-paths.js';
 import { openThreadInSplit } from '../lib/split-layout/openThreadInSplit.js';
 import { useSplitWorkspace } from '../lib/split-layout/store.js';
-import { focusedPaneRoute } from '../lib/split-layout/splitThreadNavigation.js';
+import { focusedPaneRoute, threadPaneContent } from '../lib/split-layout/splitThreadNavigation.js';
+import { findPaneByContent } from '../lib/split-layout/ops.js';
+import { placeInSplit, splitPlacementLayout, type SplitPlacement } from '../lib/split-layout/splitPlacement.js';
+import { useBasicUi } from '../lib/basic-ui.js';
 import { isCompactViewport } from '../hooks/useIsCompactViewport.js';
 import { useRouteState } from '../hooks/useRouteState.js';
 import { useThreads, type ThreadListItem } from '../thread-store.js';
@@ -17,6 +20,7 @@ import { SHOW_THREAD_FORK } from './thread/ThreadDetailOverflow.js';
 import { shouldShowThreadStop } from './thread/thread-timeline-model.js';
 import { clampMenuAnchor } from './agentCardActions.js';
 import { PromptModal } from './PromptModal.js';
+import { SplitPlacementPicker } from './SplitPlacementPicker.js';
 import { useSessionMove } from '../lib/session-move.js';
 import { ThreadNotificationLevelControl } from './thread/ThreadNotificationLevel.js';
 import { isUnreadThread } from '../lib/unread-threads.js';
@@ -33,6 +37,7 @@ export interface ThreadMenu {
   x: number;
   y: number;
   renaming?: boolean;
+  opener?: HTMLElement;
 }
 
 export type ThreadMenuAction = 'open' | 'open-split' | 'open-split-down' | 'stop' | 'fork' | 'archive' | 'close-followup' | 'pin' | 'unpin' | 'read' | 'unread';
@@ -170,13 +175,24 @@ export async function archiveThreadWithoutConfirm(
 }
 
 export function openThreadMenu(
-  e: { preventDefault(): void; stopPropagation(): void; clientX: number; clientY: number },
+  e: { preventDefault(): void; stopPropagation(): void; currentTarget?: EventTarget | null } &
+    ({ clientX: number; clientY: number } | { key: string; shiftKey: boolean }),
   thread: ThreadListItem,
   setMenu: (menu: ThreadMenu | null) => void
-): void {
+): boolean {
+  const opener = e.currentTarget instanceof HTMLElement ? e.currentTarget : undefined;
+  let point;
+  if ('key' in e) {
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return false;
+    const rect = opener?.getBoundingClientRect();
+    point = { clientX: rect?.left ?? 0, clientY: rect?.bottom ?? 0 };
+  } else {
+    point = e;
+  }
   e.preventDefault();
   e.stopPropagation();
-  setMenu({ thread, ...clampMenuAnchor(e) });
+  setMenu({ thread, ...clampMenuAnchor(point), opener });
+  return true;
 }
 
 /**
@@ -196,7 +212,15 @@ export function useThreadCardActions(): {
       if (event.target instanceof Element && event.target.closest('[data-testid="thread-context-menu"]')) return;
       setMenu(null);
     };
-    const onKeyDown = () => setMenu(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.key !== 'Escape') {
+        close(event);
+        return;
+      }
+      setMenu(null);
+      if (menu.opener?.isConnected) menu.opener.focus({ preventScroll: true });
+    };
     window.addEventListener('mousedown', close);
     window.addEventListener('blur', close);
     window.addEventListener('keydown', onKeyDown);
@@ -228,9 +252,17 @@ export function ThreadCardMenu({ menu, setMenu }: ThreadCardMenuProps) {
   const location = useLocation();
   const route = useRouteState();
   const { thread } = menu;
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!menu.renaming) menuRef.current?.querySelector('button')?.focus({ preventScroll: true });
+  }, [menu]);
   const canStop = shouldShowThreadStop(thread.id, thread.status);
   const projectId = route.isProjectFocused ? route.focusedProjectId : null;
   const [busy, setBusy] = useState(false);
+  const [placementScope, setPlacementScope] = useState<{ key: string; pathname: string } | null>(null);
+  const splitLayout = useSplitWorkspace((s) => s.layout);
+  const splitScopeKey = useSplitWorkspace((s) => s.scopeKey);
+  const basicUi = useBasicUi();
   const pluginSlots = useSyncExternalStore(subscribePluginSlots, listThreadCardActions, listThreadCardActions);
   const pluginCtx = { threadId: thread.id, projectId: thread.projectId ?? null };
   const pluginActions = availableThreadCardActions(pluginSlots, pluginCtx);
@@ -278,8 +310,61 @@ export function ThreadCardMenu({ menu, setMenu }: ThreadCardMenuProps) {
     }
   };
 
+  const splitContent = threadPaneContent(thread.id, projectId ?? projectIdFromThreadPath(location.pathname) ?? null);
+  const placementLayout = splitPlacementLayout(splitLayout, location.pathname);
+  const dismissPlacement = () => {
+    setMenu(null);
+    if (menu.opener?.isConnected) menu.opener.focus({ preventScroll: true });
+  };
+  const place = (placement: SplitPlacement) => {
+    const workspace = useSplitWorkspace.getState();
+    if (placementScope && (workspace.scopeKey !== placementScope.key || location.pathname !== placementScope.pathname)) {
+      dismissPlacement();
+      return;
+    }
+    const layout = splitPlacementLayout(workspace.layout, location.pathname);
+    if (!layout) return;
+    const existing = findPaneByContent(layout.root, splitContent);
+    const next = placeInSplit(layout, splitContent, placement);
+    const destination = next && focusedPaneRoute(next);
+    if (!next || !destination) return;
+    setMenu(null);
+    if (next !== workspace.layout) workspace.setLayout(next);
+    if (workspace.maximizedPaneId !== null) {
+      workspace.setMaximizedPaneId(existing ? next.focusedPaneId : null);
+    }
+    navigate(destination, existing ? { replace: true } : undefined);
+  };
+  const selectSplit = () => {
+    if (!placementLayout || basicUi || isCompactViewport()) {
+      void run('open-split');
+      return;
+    }
+    const existing = findPaneByContent(placementLayout.root, splitContent);
+    if (existing) {
+      place({ paneId: existing.paneId, side: 'center' });
+      return;
+    }
+    setPlacementScope({ key: splitScopeKey, pathname: location.pathname });
+  };
+
+  if (placementScope && placementLayout && placementScope.key === splitScopeKey && placementScope.pathname === location.pathname) {
+    return createPortal(
+      <SplitPlacementPicker
+        layout={placementLayout}
+        title={threadTitle(thread)}
+        x={menu.x}
+        y={menu.y}
+        onChoose={place}
+        onDismiss={dismissPlacement}
+      />,
+      document.body
+    );
+  }
+
   const node = (
     <div
+      ref={menuRef}
       className="tab-context-menu"
       data-testid="thread-context-menu"
       style={{ top: menu.y, left: menu.x }}
@@ -288,11 +373,8 @@ export function ThreadCardMenu({ menu, setMenu }: ThreadCardMenuProps) {
       <button type="button" disabled={busy} onClick={() => void run('open')}>
         Open
       </button>
-      <button type="button" disabled={busy} onClick={() => void run('open-split')}>
-        Open in split
-      </button>
-      <button type="button" disabled={busy} onClick={() => void run('open-split-down')}>
-        Open in split below
+      <button type="button" disabled={busy} onClick={selectSplit}>
+        Open in split…
       </button>
       {canStop && (
         <button

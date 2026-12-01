@@ -50,6 +50,17 @@ A **CLI Agent** tab is a real harness PTY, so the native Claude Code, Cursor,
 OpenCode, Codex, or Pi workflow remains available inside Zana. **Threads** are
 the default conversation surface from New Chat.
 
+### Open threads in a split
+
+Right-click a thread card and choose **Open in split…**. The mini-map shows
+the current pane layout. Hover or focus an edge to preview the destination,
+then choose it to place the thread. You can also choose an empty pane. With a
+card focused, press Shift+F10 to open its menu.
+
+When the board shares the workspace with another pane, clicking a thread
+card opens the conversation in a centered modal. Press Escape or close the
+modal to return to the same card, filter, and scroll position.
+
 ### Environments
 
 A launch picks an **environment** — the directory the agent actually writes in.

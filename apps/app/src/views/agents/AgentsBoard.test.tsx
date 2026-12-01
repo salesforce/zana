@@ -59,7 +59,7 @@ describe('AgentsBoard', () => {
     expect(board).toContain('threadFleetItem');
     expect(board).toContain('fleetAgentCards(visibleFleet)');
     expect(board).toContain('item.kind === \'thread\'');
-    expect(board).toContain('inspectThread(item.id, item.projectId, navigate)');
+    expect(board).toContain('openThread(item.id, item.projectId)');
     expect(board).not.toContain('getThreadRoutePath');
     expect(board).toContain('threadIdFromPath');
     expect(board).toContain('setCloseIdleTarget(reclaimableAgents)');
