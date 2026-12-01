@@ -4,6 +4,9 @@ import { createHash } from 'node:crypto';
 
 const DEFAULT_PROVIDER: LlmProviderId = 'claude-cli';
 
+/** Execution policy is supplied by the trusted caller, separately from the on-disk prompt. */
+type PromptRun = LlmPromptEntry & { disableTools?: true };
+
 /**
  * Fill `{{var}}` placeholders in a template from a vars map. Unknown
  * placeholders are left as-is (so a missing var is visible, not silently
@@ -46,10 +49,11 @@ export class LlmService {
   }
 
   /** Hash complete provider request identity; never expose prompt text in keys. */
-  requestIdentity(entry: LlmPromptEntry, vars: Record<string, string>): string {
+  requestIdentity(entry: PromptRun, vars: Record<string, string>): string {
     this.refreshProviderIdentity();
     const provider = entry.provider ?? DEFAULT_PROVIDER;
     const payload = JSON.stringify({ generation: this.providerGeneration, provider, model: entry.model,
+      disableTools: entry.disableTools,
       system: entry.systemPrompt, user: fillTemplate(entry.userTemplate, vars),
       maxOutputChars: entry.maxOutputChars, timeoutMs: entry.timeoutMs });
     return createHash('sha256').update(payload).digest('hex');
@@ -76,7 +80,7 @@ export class LlmService {
    * resolves to an `ok:false` result.
    */
   run(
-    entry: LlmPromptEntry,
+    entry: PromptRun,
     vars: Record<string, string>,
     dedupeKey?: string
   ): Promise<LlmRunResult> {
@@ -106,7 +110,8 @@ export class LlmService {
       user,
       model: entry.model,
       maxOutputChars: entry.maxOutputChars,
-      timeoutMs: entry.timeoutMs
+      timeoutMs: entry.timeoutMs,
+      disableTools: entry.disableTools
     });
 
     if (inflightKey) {

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { DesignDocDetail } from '../shared/contract.js';
@@ -10,7 +11,7 @@ async function siteDoc(harness: Harness, projectId: string | null = 'p1', templa
   return harness.store.get(summary.id);
 }
 
-const field = (name: string) => screen.getByRole(name === 'Branch' || name === 'Clone URL' ? 'textbox' : 'combobox', { name }) as HTMLInputElement;
+const field = (name: string) => screen.getByRole(name === 'Branch' || name === 'Clone URL' ? 'textbox' : 'button', { name }) as HTMLInputElement;
 const publishButton = () => within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish' }) as HTMLButtonElement;
 const openDialog = () => fireEvent.click(screen.getAllByRole('button', { name: 'Publish' })[0]!);
 type Spawned = { projectId: string; prompt: string; title: string };
@@ -22,9 +23,9 @@ describe('Publish', () => {
     harness.render(<PublishButton doc={doc} />);
     openDialog();
     expect(screen.getByRole('dialog', { name: 'Publish site' })).toBeTruthy();
-    expect(field('Repository').value).toBe('own');
+    expect(field('Repository').textContent).toBe("This project's repository");
     expect(screen.queryByRole('textbox', { name: 'Clone URL' })).toBeNull();
-    fireEvent.change(field('Folder'), { target: { value: 'docs' } });
+    choosePicklistValue(field('Folder'), 'docs');
     expect(screen.getByText('/docs', { selector: 'code' })).toBeTruthy();
 
     fireEvent.click(publishButton());
@@ -43,7 +44,7 @@ describe('Publish', () => {
     const doc = await siteDoc(harness);
     harness.render(<PublishButton doc={doc} compact />);
     openDialog();
-    fireEvent.change(field('Repository'), { target: { value: 'other' } });
+    choosePicklistValue(field('Repository'), 'other');
     expect(publishButton().disabled).toBe(true);
 
     fireEvent.change(field('Clone URL'), { target: { value: 'file:///tmp/x' } });
@@ -70,7 +71,7 @@ describe('Publish', () => {
 
     // Publishing again starts from the saved target.
     openDialog();
-    expect(field('Repository').value).toBe('other');
+    expect(field('Repository').textContent).toBe('Another repository…');
     expect(field('Clone URL').value).toBe('https://git.soma.salesforce.com/grebmann/design-site');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -81,9 +82,9 @@ describe('Publish', () => {
     const doc = await siteDoc(harness, null);
     harness.render(<PublishButton doc={doc} />);
     openDialog();
-    const runIn = await screen.findByRole('combobox', { name: 'Run the agent in' });
-    await waitFor(() => expect((runIn as HTMLSelectElement).value).toBe('p1'));
-    fireEvent.change(runIn, { target: { value: 'p2' } });
+    const runIn = await screen.findByRole('button', { name: 'Run the agent in' });
+    await waitFor(() => expect(runIn.textContent).toBe('App'));
+    choosePicklistValue(runIn, 'p2');
     fireEvent.click(publishButton());
     await waitFor(() => expect(harness.spawn).toHaveBeenCalledTimes(1));
     expect((harness.spawn.mock.calls[0] as unknown as [Spawned])[0].projectId).toBe('p2');
@@ -94,8 +95,8 @@ describe('Publish', () => {
     const doc = await siteDoc(harness, null);
     harness.render(<PublishButton doc={doc} />);
     openDialog();
-    const runIn = await screen.findByRole('combobox', { name: 'Run the agent in' });
-    await waitFor(() => expect((runIn as HTMLSelectElement).value).toBe('quick'));
+    const runIn = await screen.findByRole('button', { name: 'Run the agent in' });
+    await waitFor(() => expect(runIn.textContent).toBe('Default Project'));
     fireEvent.click(publishButton());
     await waitFor(() => expect(harness.spawn).toHaveBeenCalledTimes(1));
     expect((harness.spawn.mock.calls[0] as unknown as [Spawned & { harness?: string }])[0]).toMatchObject({ projectId: 'quick', harness: 'project-default' });

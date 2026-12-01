@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../../components/ui/PopoverPicklist.js';
 import { useState } from 'react';
 import type { PluginHomepageSectionRegistration } from '@zana-ai/zcc-plugin-sdk/app';
 import { Modal } from '@/components/Modal';
@@ -72,17 +73,23 @@ export function WidgetDialog({ plugins, existing, onClose, onSave, onRemove }: {
           onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
         <div className="home-widget-fields">
           <label className="home-widget-field">Source
-            <select value={draft.source} onChange={event => {
-              const source = event.target.value as Source;
-              setDraft({ ...draft, source, display: source === 'personal' ? 'text' : 'list' });
-            }}>
-              {sourceOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            </select>
+            <PopoverPicklist
+              ariaLabel="Source"
+              value={draft.source}
+              onChange={next => {
+                const source = next as Source;
+                setDraft({ ...draft, source, display: source === 'personal' ? 'text' : 'list' });
+              }}
+              options={sourceOptions.map(([id, label]) => ({ value: id, label }))}
+            />
           </label>
           {!draft.source.startsWith('plugin:') && <label className="home-widget-field">Display
-            <select value={draft.display} onChange={event => setDraft({ ...draft, display: event.target.value as Display })}>
-              {formats.map(format => <option key={format} value={format}>{displays[format]}</option>)}
-            </select>
+            <PopoverPicklist
+              ariaLabel="Display"
+              value={draft.display}
+              onChange={next => setDraft({ ...draft, display: next as Display })}
+              options={formats.map(format => ({ value: format, label: displays[format] }))}
+            />
           </label>}
         </div>
         {draft.source === 'personal' && <label className="home-widget-field">Content

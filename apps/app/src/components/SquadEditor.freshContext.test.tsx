@@ -1,6 +1,7 @@
 /**
  * @vitest-environment happy-dom
  */
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Team } from '@zana-ai/zcc-domain/product';
@@ -98,7 +99,7 @@ describe('REQ-9 the checkbox is hidden where it cannot work', () => {
   it('does not save the flag when the squad is switched to Modern', async () => {
     const team = { ...base, slots: [base.slots[0]!, { personaId: 'p-worker', quantity: 1, freshContextPerUnit: true }] };
     render(<SquadEditor team={team} mode="edit" onClose={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText('Squad launch mode'), { target: { value: 'MODERN' } });
+    choosePicklistValue(screen.getByLabelText('Squad launch mode'), 'MODERN');
     expect((await saveTeam()).slots[1]).not.toHaveProperty('freshContextPerUnit');
   });
 });

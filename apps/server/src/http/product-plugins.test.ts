@@ -19,7 +19,7 @@ import {
 import { createInboxStore } from '../services/inbox/inbox-store.js';
 import { createProjectStore } from '../project-store.js';
 import { startProductServer, type ProductServer } from './product-server.js';
-import { getThreadProvider, registerThreadProvider } from '../services/threads/thread-provider-catalog.js';
+import { getThreadProvider, holdThreadProviderStartup, registerThreadProvider } from '../services/threads/thread-provider-catalog.js';
 import { buildPluginHost } from '@zana-ai/zcc-plugin-build';
 import { HostUnavailableError } from './host-hub.js';
 import { openDatabase, upsertHost } from '@zana-ai/zcc-db';
@@ -117,6 +117,27 @@ describe('attachProductPluginService', () => {
 
     await startAttachedProductPluginService(server.ctx, plugins);
     expect(getThreadProvider('acp-opencode')?.displayName).toBe('OpenCode');
+  });
+
+  it('serves the initial app catalogue after activation and notifies open windows', async () => {
+    const bundled = tempDir();
+    writeAppPlugin(join(bundled, 'notes'));
+    server = await startProductServer({ dataDir: tempDir(), origins: { serverPort: 0, devAppPort: 5173 } });
+    const release = holdThreadProviderStartup();
+    const { ctx, url } = server;
+    const changed = vi.fn();
+    const off = ctx.hub.subscribe('plugin-apps:changed', changed);
+    // A second response on this same loopback server proves it handled requests while the list was pending.
+    let listed = false;
+    const first = fetch(url + 'api/v1/plugin-apps').then(async res => { listed = true; return res.json(); });
+    try {
+      await fetch(url + 'api/v1/health');
+      expect(listed).toBe(false);
+      await attachProductPluginService(ctx, { bundledRoot: bundled });
+      await ctx.plugins!.install(join(bundled, 'notes'));
+    } finally { release(); off(); }
+    expect(changed).toHaveBeenCalledWith(null);
+    expect((await first).apps).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'notes', status: 'running' })]));
   });
 
   it('does not register providers when shutdown cancels activation', async () => {

@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { createServer } from 'node:net';
@@ -73,10 +74,10 @@ test('PR Monitor mobile list, filters and full-screen detail preserve the deskto
       const filters = page.getByRole('dialog', { name: 'Filter pull requests' });
       expect((await filters.boundingBox())!.width).toBe(width);
       expect((await filters.boundingBox())!.height).toBe(844);
-      await filters.getByLabel('Status', { exact: true }).selectOption('failed');
-      await filters.getByLabel('Sort by', { exact: true }).selectOption('favorites');
+      await choosePicklistValue(filters.getByRole('button', { name: 'Status', exact: true }), 'failed');
+      await choosePicklistValue(filters.getByRole('button', { name: 'Sort by', exact: true }), 'favorites');
       await expect(filters.getByLabel('Order')).toBeDisabled();
-      await filters.getByLabel('Sort by', { exact: true }).selectOption('status');
+      await choosePicklistValue(filters.getByRole('button', { name: 'Sort by', exact: true }), 'status');
       await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`${width}-pr-filters.png`) });
       await filters.getByRole('button', { name: 'Show 1 pull request', exact: true }).click();
       await expect(filtersTrigger).toBeFocused();
@@ -126,7 +127,7 @@ test('PR Monitor mobile list, filters and full-screen detail preserve the deskto
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('390-pr-dark.png') });
     await page.getByRole('button', { name: 'Filters', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Filter pull requests' }).getByLabel('Status', { exact: true }).selectOption('failed');
+    await choosePicklistValue(page.getByRole('dialog', { name: 'Filter pull requests' }).getByRole('button', { name: 'Status', exact: true }), 'failed');
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('.prm-board-card')).toHaveCount(4);

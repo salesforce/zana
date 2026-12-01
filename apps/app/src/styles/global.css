@@ -39173,31 +39173,10 @@ body.resizing-col .thread-secondary-resizer:active::after {
   white-space: nowrap;
 }
 
-.thread-file-preview-chrome .thread-file-open-with select {
-  appearance: none;
-  -webkit-appearance: none;
+.thread-file-preview-chrome .thread-file-open-with [aria-haspopup='listbox'] {
   max-width: 11rem;
-  padding: 3px 22px 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--bg-elevated, var(--bg-2));
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='none' stroke='%238a93a6' stroke-width='1.5' d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 7px center;
-  color: var(--text-primary);
-  font: inherit;
+  padding: 3px 8px;
   font-size: 12px;
-  cursor: pointer;
-}
-
-.thread-file-preview-chrome .thread-file-open-with select:hover {
-  border-color: var(--border-strong, var(--border));
-}
-
-.thread-file-preview-chrome .thread-file-open-with select:focus {
-  outline: none;
-  border-color: var(--accent-blue, #4c8dff);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue, #4c8dff) 22%, transparent);
 }
 
 .thread-file-preview-mode {
@@ -39855,6 +39834,15 @@ body.resizing-col .thread-secondary-resizer:active::after {
   gap: 8px;
   padding: 12px;
 }
+
+.record-bot-composer { display:flex; flex-direction:column; gap:14px; padding:20px; height:100%; min-height:0; overflow:auto; }
+.record-bot-composer header { display:flex; align-items:center; gap:8px; }
+.record-bot-composer h3, .record-bot-composer p { margin:0; }
+.record-bot-scope { color:var(--text-muted); overflow-wrap:anywhere; }
+.record-bot-composer form { margin-top:auto; display:grid; gap:10px; }
+.record-bot-composer label { display:grid; gap:7px; font-size:13px; }
+.record-bot-composer textarea { width:100%; box-sizing:border-box; resize:vertical; min-height:82px; padding:10px; border:1px solid var(--border); border-radius:6px; color:var(--text-primary); background:var(--bg-base); font:inherit; }
+.record-bot-composer button { justify-self:end; }
 
 .panel-agent-tab-hint {
   margin: 0;

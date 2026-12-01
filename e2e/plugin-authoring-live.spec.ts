@@ -56,6 +56,11 @@ test('packaged CLI creates, exercises, reloads, and diagnoses a plugin in built 
 if (MAX_CONTEXT_REFERENCE_TEXT !== 100_000) throw new Error('SDK helper was not bundled');
 ${readFileSync(serverPath, 'utf8')}`);
   const panelEntry = manifest.zcc.app;
+  const appPath = join(source, panelEntry);
+  const scaffoldPanel = readFileSync(appPath, 'utf8');
+  writeFileSync(appPath, "import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';\n" +
+    scaffoldPanel.replace('</h2>', `</h2><PopoverPicklist ariaLabel="Todo filter" value="all"
+      options={[{ value: 'all', label: 'All todos' }]} onChange={() => {}} />`));
   delete manifest.zcc.app;
   // Match plugins that declare compiled entries with editable TS siblings.
   manifest.zcc.server = './server.mjs';
@@ -74,6 +79,9 @@ ${readFileSync(serverPath, 'utf8')}`);
     await app.window.locator('.nav-item', { hasText: id }).first().click();
     await expect(app.window.getByRole('heading', { name: id, exact: true })).toBeVisible();
     await expect(app.window.getByText('No todos yet', { exact: true })).toBeVisible();
+    await app.window.getByRole('button', { name: 'Todo filter' }).click();
+    await app.window.getByRole('option', { name: 'All todos' }).click();
+    await expect(app.window.getByRole('button', { name: 'Todo filter' })).toBeFocused();
     await app.window.getByRole('textbox', { name: 'Todo title' }).fill('Saved across reload');
     await app.window.getByRole('button', { name: 'Add', exact: true }).click();
     let todo = app.window.getByRole('checkbox', { name: 'Saved across reload' });
@@ -158,7 +166,6 @@ ${readFileSync(serverPath, 'utf8')}`);
     await expect(failedReply).toContainText('Unknown page');
     await app.window.getByTestId('thread-secondary-hide').click();
 
-    const appPath = join(source, 'app.tsx');
     // The template renders the name as a JSX expression, `{"id"}`; a no-op
     // replace would leave the heading unchanged, so assert the edit applied.
     const original = readFileSync(appPath, 'utf8');

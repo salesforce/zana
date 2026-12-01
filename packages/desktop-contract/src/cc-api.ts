@@ -2207,6 +2207,7 @@ export interface CcApi {
     delete(id: string): Promise<void>;
     /** Run a prompt with template vars and return the result (Test button). */
     test(id: string, vars: Record<string, string>): Promise<LlmRunResult>;
+    customizeView(input: { request: string; view: string }): Promise<LlmRunResult>;
     revealDir(): Promise<{ ok: boolean; path: string; message?: string }>;
     /** Ids of providers usable right now (registered + key/binary present). */
     availableProviders(): Promise<LlmProviderId[]>;

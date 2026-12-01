@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../components/ui/PopoverPicklist.js';
 import { useEffect, useId, useState, type FocusEvent } from 'react';
 import { product } from '../lib/product-client.js';
 import type { PluginSettingsSnapshot } from '@zana-ai/zcc-domain/product';
@@ -162,19 +163,14 @@ function PluginSettingField({
   if (descriptor.type === 'select' && descriptor.options) {
     const value = typeof draft === 'string' ? draft : '';
     return (
-      <select
-        aria-label={descriptor.label}
-        aria-invalid={ariaInvalid}
-        aria-describedby={ariaDescribedBy}
+      <PopoverPicklist
+        ariaLabel={descriptor.label}
+        searchable={descriptor.options.length > 8}
+        triggerProps={{ 'aria-invalid': ariaInvalid, 'aria-describedby': ariaDescribedBy }}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {descriptor.options.map((option) => (
-          <option key={option} value={option}>
-            {option}
-          </option>
-        ))}
-      </select>
+        onChange={next => onChange(next)}
+        options={descriptor.options.map(option => ({ value: option, label: option }))}
+      />
     );
   }
   if (descriptor.type === 'number') {

@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../components/ui/PopoverPicklist.js';
 import { useCallback, useEffect, useState } from 'react';
 import type { PreviewList, PreviewView } from '@zana-ai/zcc-contracts/previews';
 import { apiJson } from '../../lib/fetch-with-app-surface.js';
@@ -56,7 +57,15 @@ export function SharedPreviews({ available = true }: { available?: boolean }) {
     {!data ? <p role="status">Loading previews…</p> : <>
       {!enabled && <p>Remote access must be on and connected to share a preview.</p>}
       <form className="shared-previews-form" onSubmit={event => { event.preventDefault(); void change('POST', { port: Number(port), ...(hostId ? { hostId } : {}) }); }}>
-        <label>Machine<select value={hostId} onChange={event => setHostId(event.target.value)}><option value="">{primary ? `Zana computer (${primary.name})` : 'Zana computer'}</option>{otherHosts.map(host => <option key={host.id} value={host.id}>{host.name}</option>)}</select></label>
+        <label>Machine<PopoverPicklist
+            ariaLabel="Machine"
+            value={hostId}
+            onChange={next => setHostId(next)}
+            options={[
+              { value: '', label: primary ? `Zana computer (${primary.name})` : 'Zana computer' },
+              ...otherHosts.map(host => ({ value: host.id, label: host.name }))
+            ]}
+          /></label>
         <label>Port<input type="number" min={1024} max={65535} step={1} required placeholder="5173" value={port} onChange={event => setPort(event.target.value)} /></label>
         <button className="btn primary" disabled={busy || !enabled}>Share preview</button>
       </form>

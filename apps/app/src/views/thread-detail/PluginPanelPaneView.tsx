@@ -1,3 +1,4 @@
+import { usePanelProfileBinding } from '../../components/work-modes/profile-binding.js';
 import { useMemo, useSyncExternalStore } from 'react';
 import { AppModulePanel } from '../../modules/ModulePanelHost.js';
 import { useMergedModules } from '../../modules/index.js';
@@ -23,6 +24,7 @@ export function PluginPanelPaneView({
     return forPlugin.find((row) => (row.path ?? row.id) === panelPath) ?? forPlugin[0] ?? null;
   }, [panelPath, panels, pluginId]);
 
+  const viewProfile = usePanelProfileBinding(pluginId, panel?.id);
   let body;
   if (panel) {
     const Component = panel.component;
@@ -30,7 +32,7 @@ export function PluginPanelPaneView({
       <div className="module-panel-host split-plugin-pane">
         <div className="module-panel-slot panel-body--full">
           <PluginSlotBoundary pluginId={panel.pluginId} generation={panel.generation}>
-            <Component pluginId={panel.pluginId} subPath={subPath} />
+            <Component pluginId={panel.pluginId} subPath={subPath} viewProfile={viewProfile} />
           </PluginSlotBoundary>
         </div>
       </div>

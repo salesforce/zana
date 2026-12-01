@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import type { GroupStatus, PeerLifecycleReason, RepairResult } from '../shared/peer-group.js';
@@ -421,12 +422,8 @@ export function PeerSettings() {
           {legacy.length ? (
             <label className="dd-field-inline">
               Enrolled peer
-              <select className="dd-input dd-select" aria-label="Enrolled peer" value={peerId} onChange={(event) => setPeerId(event.target.value)}>
-                <option value="">Choose one peer</option>
-                {legacy.map((peer) => (
-                  <option key={peer.id} value={peer.id} disabled={!peer.connected}>{peer.name}{peer.connected ? '' : ' - offline'}</option>
-                ))}
-              </select>
+              <PopoverPicklist ariaLabel="Enrolled peer" className="dd-input dd-select" value={peerId}
+                options={[{ value: '', label: 'Choose one peer' }, ...legacy.map(peer => ({ value: peer.id, label: peer.connected ? peer.name : peer.name + ' - offline', disabled: !peer.connected }))]} onChange={setPeerId} />
             </label>
           ) : null}
           {status.lifecycleChecking ? (

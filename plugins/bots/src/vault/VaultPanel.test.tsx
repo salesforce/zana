@@ -33,6 +33,10 @@ it('creates, filters, replaces and deletes shared items without prompting for a 
   await click('New item'); await click('Card');
   fill('Card number','4242424242424242'); fill('Expiry (MM/YY)','02/30');
   fill('Nickname','Travel'); fill('Security code (optional)','123');
+  await click('Billing contact');
+  expect(screen.getByRole('option', { name: 'None' }).getAttribute('aria-selected')).toBe('true');
+  fill('Search contacts', 'chen');
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search contacts' }), { key: 'Enter' });
   fireEvent.click(screen.getByLabelText('All current and future bots'));
   await click('Save item');
   const card = /Travel •••• 4242/;
@@ -43,9 +47,13 @@ it('creates, filters, replaces and deletes shared items without prompting for a 
   await click('Card · 1');
   expect(screen.queryByRole('button',{name:/Casey Chen/})).toBeNull();
   await click(card);
+  expect(screen.getByRole('button', { name: 'Billing contact' }).textContent).toBe('Casey Chen');
+  await click('Billing contact');
+  fireEvent.click(screen.getByRole('option', { name: 'None' }));
   await click('Replace Security code (optional)');
   await click('Save item');
   await click(card);
+  expect(screen.getByRole('button', { name: 'Billing contact' }).textContent).toBe('None');
   expect(screen.queryByRole('button',{name:/Replace Security code/})).toBeNull();
   expect(screen.getByRole('button',{name:'Replace Card number'})).toBeTruthy();
   await click('Delete item'); await click('Confirm delete');

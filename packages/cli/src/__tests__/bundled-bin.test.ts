@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,10 +26,15 @@ describe('bundled zcc bin', () => {
       npm_config_registry: 'https://registry.npmjs.org/', ZCC_SKIP_PLUGIN_NPM: '1', NODE_PATH: '', ESBUILD_BINARY_PATH: '' };
     await execFileAsync(process.execPath, [bin, 'plugin', 'new', 'portable', '--app'], { cwd: root, env });
     const plugin = join(root, 'zcc-plugin-portable');
+    const manifest = JSON.parse(readFileSync(join(plugin, 'package.json'), 'utf8'));
+    appendFileSync(join(plugin, manifest.zcc.app), "\nexport { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';\n");
     const { stdout } = await execFileAsync(process.execPath, [bin, 'plugin', 'build'], { cwd: plugin, env });
     expect(stdout).toContain('Built');
     const app = readFileSync(join(plugin, 'app.js'), 'utf8');
     expect(app).toContain('__ZCC_HOST_REACT__');
+    expect(app).toContain('__ZCC_HOST_REACT_DOM__');
+    expect(app).toContain('aria-activedescendant');
+    expect(app).not.toContain(repoRoot);
     expect(app).not.toMatch(/from\s*["'](?:react|@zana-ai)/);
     expect(readFileSync(join(plugin, 'server.mjs'), 'utf8')).toContain('todos');
     expect(readFileSync(join(plugin, 'types/zcc-plugin-sdk.d.ts'), 'utf8')).toBe(

@@ -437,3 +437,20 @@ describe('createConfigStore plugin harness routing', () => {
     });
   });
 });
+
+it('stores view layouts under their data directory, applies per-profile deltas atomically, and drops deleted defaults', () => {
+  const homeDir = mkdtempSync(join(tmpdir(),'zcc-profile-settings-'));
+  const configFile = join(homeDir,'config.json');
+  const open = () => createConfigStore({homeDir,configFile}, {
+    normalizeConfig: input=>input, projectConfigCompatibility: input=>input, canonicalConfigForWrite:input=>input, harnessEnabled:()=>true
+  });
+  const layout = { name:'Desk',provider:'engineering', home:'app:agents',destinations:[{id:'app:agents',visible:true}],showContext:true };
+  open().setConfig({ viewProfilePreferences:{entries:{'local-first':layout},defaultId:'local-first'} });
+  open().setConfig({ viewProfilePreferences:{entries:{'local-second':layout}} });
+  const disk = open().getConfig().viewProfilePreferences;
+  expect(disk?.defaultId).toBe('local-first');
+  expect(Object.keys(disk?.entries ?? {})).toEqual(['local-first','local-second']);
+  expect(()=>open().setConfig({viewProfilePreferences:{entries:{evil:{...layout,home:'other'}}}})).toThrow(/Invalid view/);
+  open().setConfig({viewProfilePreferences:{entries:{'local-first':null}}});
+  expect(open().getConfig().viewProfilePreferences).toEqual({entries:{'local-second':layout},defaultId:'engineering'});
+});

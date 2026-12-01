@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import {
   useCallback,
   useEffect,
@@ -939,36 +940,27 @@ function SlackPanel({ pluginId }: { pluginId: string }) {
           {paired && data && configured && (
             <label style={{ display: "block", marginTop: 16 }}>
               Default Project for mentions
-              <select
-                aria-label="Default Project for mentions"
-                style={input}
+              <PopoverPicklist
+                ariaLabel="Default Project for mentions"
+                triggerProps={{ style: input }}
                 value={data.config.mentionDefaultProjectId || ""}
                 disabled={busy}
-                onChange={(event) =>
+                onChange={next =>
                   void act(
                     () =>
                       rpc.call("setMentionDefault", {
-                        projectId: event.target.value,
+                        projectId: next
                       }),
-                    "Mention default saved.",
+                    "Mention default saved."
                   )
                 }
-              >
-                <option value="">
-                  Built-in Default Project, when connected
-                </option>
-                {data.projects
-                  .filter((p) =>
-                    data.config.routes.some(
-                      (r) => r.projectId === p.id && r.model,
-                    ),
-                  )
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-              </select>
+                options={[
+                  { value: "", label: "Built-in Default Project, when connected" },
+                  ...data.projects
+                    .filter(p => data.config.routes.some(r => r.projectId === p.id && r.model))
+                    .map(p => ({ value: p.id, label: p.name }))
+                ]}
+              />
               <span style={{ display: "block", fontSize: 13, marginTop: 6 }}>
                 In a channel without a mapping, @Zana uses this Project’s saved
                 harness and model. Use /zana to choose another profile.
@@ -984,6 +976,7 @@ function SlackPanel({ pluginId }: { pluginId: string }) {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (!projectId || !hostId || !providerId || !model) return;
                 void act(async () => {
                   await rpc.call("addRoute", {
                     channel,
@@ -1036,76 +1029,62 @@ function SlackPanel({ pluginId }: { pluginId: string }) {
                 </button>
                 <label style={field}>
                   Project
-                  <select
-                    style={input}
+                  <PopoverPicklist
+                    ariaLabel="Project"
+                    triggerProps={{ style: input }}
                     value={projectId}
-                    onChange={(e) => setProject(e.target.value)}
-                    required
-                  >
-                    <option value="">Choose Project</option>
-                    {data?.projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={next => setProject(next)}
+                    options={[
+                      { value: "", label: "Choose Project" },
+                      ...(data?.projects.map(p => ({ value: p.id, label: p.name })) ?? [])
+                    ]}
+                  />
                 </label>
                 <label style={field}>
                   Machine
-                  <select
-                    style={input}
+                  <PopoverPicklist
+                    ariaLabel="Machine"
+                    triggerProps={{ style: input }}
                     value={hostId}
-                    onChange={(e) => {
+                    onChange={next => {
                       savedModel.current = "";
-                      setHost(e.target.value);
+                      setHost(next);
                     }}
-                    required
-                  >
-                    <option value="">Choose machine</option>
-                    {data?.hosts.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: "Choose machine" },
+                      ...(data?.hosts.map(p => ({ value: p.id, label: p.name })) ?? [])
+                    ]}
+                  />
                 </label>
                 <label style={field}>
                   Agent provider
-                  <select
-                    style={input}
+                  <PopoverPicklist
+                    ariaLabel="Agent provider"
+                    triggerProps={{ style: input }}
                     value={providerId}
-                    onChange={(e) => {
+                    onChange={next => {
                       savedModel.current = "";
-                      setProvider(e.target.value);
+                      setProvider(next);
                     }}
-                    required
-                  >
-                    <option value="">Choose provider</option>
-                    {data?.providers.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: "Choose provider" },
+                      ...(data?.providers.map(p => ({ value: p.id, label: p.name })) ?? [])
+                    ]}
+                  />
                 </label>
                 <label style={field}>
                   Model
-                  <select
-                    style={input}
+                  <PopoverPicklist
+                    ariaLabel="Model"
+                    triggerProps={{ style: input }}
                     value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    required
+                    onChange={next => setModel(next)}
                     disabled={modelsLoading || !models.length}
-                  >
-                    <option value="">
-                      {modelsLoading ? "Loading models…" : "Choose model"}
-                    </option>
-                    {models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: modelsLoading ? "Loading models…" : "Choose model" },
+                      ...models.map(m => ({ value: m.id, label: m.name }))
+                    ]}
+                  />
                 </label>
               </div>
               {modelError && <p role="alert">{modelError}</p>}
@@ -1173,7 +1152,7 @@ function SlackPanel({ pluginId }: { pluginId: string }) {
               <button
                 style={button}
                 disabled={
-                  busy || !paired || !model || modelsLoading || !sharingChosen
+                  busy || !paired || !projectId || !hostId || !providerId || !model || modelsLoading || !sharingChosen
                 }
               >
                 Save channel mapping

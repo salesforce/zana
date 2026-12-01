@@ -99,6 +99,10 @@
   background: var(--bg-panel);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
 }
+.ext-installed-publisher-filter { width: auto; gap: 5px; }
+.ext-installed-publisher-filter span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-installed-publisher-filter svg { flex: none; }
+.ext-installed-publisher-filter:focus-visible { outline: 2px solid var(--accent); }
 .ext-installed-publisher-filter,
 .ext-installed-sort {
   max-width: 140px;

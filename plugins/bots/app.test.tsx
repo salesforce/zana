@@ -253,6 +253,32 @@ it('shows the create form when there are no bots and creates one with a color', 
   expect(state.rpc.call).toHaveBeenCalledWith('create', { name: 'Ada', color: '#a855f7', personality: 'Be **concise**.' });
 });
 
+it('creates a prefilled starter and saves record actions on an existing custom bot', async () => {
+  let bots: unknown[] = [];
+  route({list: () => bots, create: args => {
+    bots = [{...fresh, id:'triage', name:args.name}];
+    return {id:'triage'};
+  }, update: () => ({})});
+  render(<BotsPanel />);
+  const templates = await screen.findByRole('button', { name: 'Start from template' });
+  fireEvent.click(templates);
+  fireEvent.click(screen.getByRole('option', { name: 'Meeting Prep' }));
+  fireEvent.click(templates);
+  fireEvent.click(screen.getByRole('option', { name: 'Custom bot' }));
+  expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('');
+  fireEvent.keyDown(templates, { key: 'ArrowDown' });
+  const search = screen.getByRole('textbox', { name: 'Search templates' });
+  fireEvent.change(search, { target: { value: 'triage' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('Case Triage');
+  fireEvent.click(screen.getByRole('button',{name:'Create bot'}));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({templateKey:'case-triage', name:'Case Triage'})));
+  fireEvent.click(await screen.findByRole('tab',{name:'Settings'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:'Opportunity'}));
+  fireEvent.click(screen.getByRole('button',{name:'Save', exact:true}));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {bot:'triage', patch:{recordKinds:['salesforce/Opportunity']}}));
+});
+
 it('reports create and list errors', async () => {
   route({ list: () => [], create: () => { throw new Error('name taken'); } });
   render(<BotsPanel />);

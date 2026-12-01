@@ -30,6 +30,7 @@ vi.mock('@/plugins/PluginSlotBoundary', () => ({ PluginSlotBoundary: ({ children
 vi.mock('@/plugins/ProjectStatusbarItems', () => ({ ProjectStatusbarItems: () => null }));
 vi.mock('@/plugins/plugin-slots', () => ({
   listProjectTabs: () => state.tabs,
+  listNavPanels: () => [],
   subscribePluginSlots: () => () => {},
   projectTabView: (tab: PluginProjectTabRegistration) => tab.id
 }));

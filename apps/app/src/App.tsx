@@ -1,5 +1,6 @@
 import { SetupPagesHost } from './components/setup/SetupPagesHost.js';
 import { SETUP_ROUTE_PATH, useSetupPages } from './components/setup/setup-pages.js';
+import { usePersistedTabBucket } from './hooks/usePersistedTabBucket.js';
 import { useApplicationTabs } from './lib/application-tabs.js';
 import {
   recoverModelCatalogsAfterWake,
@@ -14,7 +15,7 @@ import './styles/macos-floating-chrome.css';
 import './styles/macos-floating-agents.css';
 import './styles/macos-floating-panes.css';
 import { useModalTitleBarDim } from './hooks/useModalTitleBarDim.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Bell, PlayCircle } from 'lucide-react';
 import { TitlebarControls } from './components/TitlebarControls.js';
@@ -22,7 +23,10 @@ import { HelpProvider } from './components/help/HelpProvider.js';
 import { HelpToggle } from './components/help/HelpToggle.js';
 import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
+import { isBasicViewPage } from './lib/basic-view-page.js';
 import { Sidebar } from './components/Sidebar.js';
+import { profileBotSection, ProfileSetup, WorkModeSidebar, WorkModeSwitch, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
+import { ProfileBinding } from './components/work-modes/profile-binding.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
 import { isBasicUiRouteSupported, useBasicUi } from './lib/basic-ui.js';
 import { MobileAgentNavigation } from './components/MobileAgentNavigation.js';
@@ -76,7 +80,8 @@ import { ModulePanelHost } from './modules/ModulePanelHost.js';
 import { ModuleBackgroundHost } from './modules/ModuleBackgroundHost.js';
 import { useMergedModules } from './modules/index.js';
 import { initExtensionModules, reconcileExtensionModules } from './modules/loader.js';
-import { initPluginApps, reconcilePluginApps } from './plugins/plugin-app-loader.js';
+import { initPluginApps, usePluginAppModules } from './plugins/plugin-app-loader.js';
+import { watchPluginApps } from './plugins/watch-plugin-apps.js';
 import { installDeepLinkBridge } from './plugins/plugin-deep-links.js';
 import { listNavPanels } from './plugins/plugin-slots.js';
 import {
@@ -185,7 +190,7 @@ function SettingsProjectAliasRedirect() {
   return <SettingsView />;
 }
 
-function AppRoutes({ suggestionsEnabled }: { suggestionsEnabled: boolean }) {
+function AppRoutes({ suggestionsEnabled, profileSetup }: { suggestionsEnabled: boolean; profileSetup?: ReactNode }) {
   const route = useRouteState();
   const location = useLocation();
   const splitWorkspace = isSplitWorkspacePath(location.pathname);
@@ -211,7 +216,7 @@ function AppRoutes({ suggestionsEnabled }: { suggestionsEnabled: boolean }) {
         <Route path={SCHEDULE_ROUTE_PATH} element={null} />
         <Route path={GOALS_ROUTE_PATH} element={<GoalsPanel />} />
         <Route path={TOOLS_ROUTE_PATH} element={<ExtensionsLandingRedirect />} />
-        <Route path={TOOLS_PLUGINS_ROUTE_PATH} element={<ExtensionsView />} />
+        <Route path={TOOLS_PLUGINS_ROUTE_PATH} element={profileSetup ?? <ExtensionsView />} />
         <Route path={TOOLS_PLUGIN_BROWSE_ROUTE_PATH} element={<ExtensionsView />} />
         <Route path={TOOLS_PLUGIN_DETAIL_ROUTE_PATH} element={<PluginDetailRoute />} />
         <Route path={TOOLS_SKILLS_ROUTE_PATH} element={<ExtensionsView />} />
@@ -268,7 +273,6 @@ function AppShell() {
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   const splitWorkspaceShowing = isSplitWorkspacePath(location.pathname);
-  const basicUnsupported = basicUi && !isBasicUiRouteSupported(location.pathname);
   const nav = route.nav;
   const sidebarMode = useUi((s) => s.sidebarMode);
   const mobileNavigation = useMobileNavigation();
@@ -304,6 +308,16 @@ function AppShell() {
   const updateDismissed = useUpdateBanner((s) => s.dismissed);
   const updateBannerVisible = isUpdateBannerVisible(updateKind, updateDismissed);
   const modules = useMergedModules();
+  const pluginAppsReconciled = usePluginAppModules(state => state.reconciled);
+  const scopedProjectId = getScopedProjectId();
+  const customViewsEnabled = useData(state => state.customViewsEnabled);
+  const workModes = useWorkModes(customViewsEnabled && !scopedProjectId, pluginAppsReconciled, basicUi);
+  const basicPageAvailable = isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
+  const basicUnsupported = basicUi && !basicPageAvailable;
+  const { isCompact, setDrawerOpen } = mobileNavigation;
+  useEffect(() => {
+    if (isCompact && workModes.editor) setDrawerOpen(false);
+  }, [isCompact, setDrawerOpen, workModes.editor]);
   // Dangling-nav guard: if `nav` points at an app-module id that is no longer
   // loaded (extension disabled / uninstalled / crash-dropped from the merged
   // registry) while its panel was focused, ModulePanelHost renders null and no
@@ -320,8 +334,11 @@ function AppShell() {
     if (CORE_NAV_IDS.has(nav as never)) return;
     if (modules.some((m) => m.id === nav)) return;
     if (listNavPanels().some((panel) => panel.pluginId === nav)) return;
+    // A plugin deep link can arrive before the initial app bundles register.
+    if (route.pluginPanelPath && (!pluginAppsReconciled || workModes.enabled
+      && (workModes.missingContributor || workModes.profile.provider.split('/')[0] === nav))) return;
     useUi.getState().setNav('home');
-  }, [nav, modules]);
+  }, [nav, modules, route.pluginPanelPath, pluginAppsReconciled, workModes.enabled, workModes.profile.provider, workModes.missingContributor]);
   const shellChrome = useShellChromeState();
   useCliAgentTerminalSignal();
   useEffect(installThreadOpenFileSignals, []);
@@ -331,25 +348,15 @@ function AppShell() {
   // runtime. Their bundles load from the same-origin static host, not the legacy
   // extension filesystem bridge.
   useEffect(() => {
-    let cancelled = false;
+    const off = watchPluginApps(recoverUnavailableModelCatalogs);
     void initPluginApps();
-    const off = product.pluginApps.onChanged((entries) => {
-      if (!cancelled) {
-        recoverUnavailableModelCatalogs();
-        void reconcilePluginApps(entries);
-      }
-    });
-    return () => {
-      cancelled = true;
-      off();
-    };
+    return off;
   }, []);
   // A plugin view window has no shell of its own; main routes its links here.
   useEffect(() => product.windows.onNavigate((path) => void navigateRef.current(path)), []);
   // In a per-project window, the project this window is locked to (else null).
   // Drives scoped rendering of the Agents board (and is the anchor the other
   // panels filter against via getScopedProjectId).
-  const scopedProjectId = getScopedProjectId();
   const scopedProject = scopedProjectId
     ? projects.find((p) => p.id === scopedProjectId) ?? null
     : null;
@@ -782,6 +789,13 @@ function AppShell() {
     !!scopedProject || keepsProjectFocusRail(nav, focusedProjectId);
   const shellLayout = resolveShellLayout(nav, projectRailLocked);
   const titlebarProject = scopedProject ?? (projectRailLocked ? focusedProject : null);
+  const { useProfileRail, enabled: profilesEnabled } = workModes;
+  // Settings, plugin management and project focus have their own working navigation.
+  // A plugin's content page in the Extensions hub can itself be a view destination.
+  const showViewRail = useProfileRail && !scopedProject && !(focusedProject && projectRailLocked)
+    && (shellLayout.rail === 'primary' || !!route.pluginPanelPath || workModes.showSetup);
+  const showTabs = !mobileNavigation.isCompact && (threadTabsEnabled || hasSetupPages || hasPluginTabs);
+  usePersistedTabBucket(scopedProjectId, profilesEnabled ? workModes.profile.id : undefined, !showTabs);
   const desktopTitle = shellTitlebarLabel(titlebarProject?.name, projectRailLocked);
   const mobileTitles: Record<string, string> = { agents: 'Agents', inbox: 'Inbox', scheduler: 'Schedules', settings: 'Settings', suggestions: 'Next steps', followups: 'Follow-ups', goals: 'Goals', projects: titlebarProject?.name ?? 'Projects' };
   const titlebarLabel = mobileNavigation.isCompact
@@ -792,7 +806,7 @@ function AppShell() {
   const { effectiveMode, railVariant, railClass, overlayCollapsed } = resolveSidebarShellState({
     isCompact: mobileNavigation.isCompact,
     sidebarMode: basicUi ? 'expanded' : sidebarMode,
-    shellRail: shellLayout.rail,
+    shellRail: showViewRail ? 'primary' : shellLayout.rail,
     sidebarCollapsed
   });
 
@@ -818,14 +832,23 @@ function AppShell() {
         {mobileNavigation.isCompact && <MobileSettingsBack hidden={mobileNavigation.drawerOpen} />}
         {/* Keep portal targets mounted while independent viewport subscribers update. */}
         <div id={MOBILE_THREAD_TITLE_ID} className="mobile-thread-title-slot" />
-        {(threadTabsEnabled || hasSetupPages || hasPluginTabs) && !mobileNavigation.isCompact ? <ApplicationTabs includeThreads={threadTabsEnabled} project={titlebarProject} /> : (
+        {showTabs ? (
+          <ApplicationTabs
+            includeThreads={threadTabsEnabled}
+            project={titlebarProject}
+            profileHome={profilesEnabled ? workModes.home : undefined}
+            profileId={profilesEnabled ? workModes.profile.id : undefined}
+            leading={profilesEnabled && !basicUi ? <WorkModeSwitch {...workModes} /> : undefined}
+          />
+        ) : (<>
+          {profilesEnabled && !basicUi && !isCompact && <WorkModeSwitch {...workModes} />}
           <ShellTitlebarTitle
             project={titlebarProject}
             label={titlebarLabel}
             compact={mobileNavigation.isCompact}
           />
-        )}
-        {!mobileNavigation.isCompact && <TitlebarControls basic={basicUi} unread={unreadInbox}
+        </>)}
+        {!mobileNavigation.isCompact && <TitlebarControls basic={basicUi} currentPageAvailable={basicPageAvailable} unread={unreadInbox}
           favorites={favoriteCount} notificationsOpen={notificationsOpen}
           discoveryEnabled={projectsLoaded && !onboardingActive && !isScopedWindow()} />}
         <div id={MOBILE_THREAD_CONTROLS_ID} className="mobile-thread-controls-slot" />
@@ -844,7 +867,7 @@ function AppShell() {
         open={!sidebarCollapsed}
         onClose={() => mobileNavigation.setDrawerOpen(false)}
         shortcuts={<>
-          <MobileInterfaceView onChange={() => mobileNavigation.setDrawerOpen(false)} />
+          <MobileInterfaceView currentPageAvailable={basicPageAvailable} onChange={() => mobileNavigation.setDrawerOpen(false)} />
           {!basicUi && <>
             <button type="button" className="mobile-nav-notifications" onClick={() => {
               mobileNavigation.setDrawerOpen(false);
@@ -862,15 +885,18 @@ function AppShell() {
             </button>
           </>}
         </>}
-        headerStart={!basicUi && nav === 'settings' ? <MobileSettingsBack onNavigate={() => mobileNavigation.setDrawerOpen(false)} /> : undefined}
+        headerStart={!basicUi && nav === 'settings' ? <MobileSettingsBack onNavigate={() => mobileNavigation.setDrawerOpen(false)} />
+          : profilesEnabled && isCompact ? <WorkModeMenu {...workModes} onNavigate={() => mobileNavigation.setDrawerOpen(false)} /> : undefined}
       >
-      {basicUi ? <BasicConversationSidebar hidden={sidebarCollapsed} onNavigate={() => mobileNavigation.setDrawerOpen(false)} /> : <>
+      {basicUi ? <BasicConversationSidebar views={profilesEnabled ? workModes : undefined} compact={isCompact} hidden={sidebarCollapsed} onNavigate={() => mobileNavigation.setDrawerOpen(false)} /> : <>
       <MobileAgentNavigation
-        enabled={mobileNavigation.isCompact && shellLayout.rail !== 'settings' && shellLayout.rail !== 'extensions'}
+        enabled={mobileNavigation.isCompact && !showViewRail && shellLayout.rail === 'primary'}
         projectId={scopedProject?.id}
       >
       {sidebarCollapsed ? null : scopedProject ? (
         <ProjectScopedNav project={scopedProject} variant="window" railVariant={railVariant} />
+      ) : showViewRail ? (
+        <WorkModeSidebar shell={workModes} railVariant={railVariant} />
       ) : focusedProject && keepsProjectFocusRail(nav, focusedProjectId) ? (
         <ProjectScopedNav
           project={focusedProject}
@@ -882,11 +908,12 @@ function AppShell() {
       ) : shellLayout.rail === 'extensions' ? (
         <ExtensionsPane />
       ) : (
-        <Sidebar railVariant={railVariant} />
+        <Sidebar railVariant={railVariant} profileBots={profileBotSection(workModes)} />
       )}
       </MobileAgentNavigation>
       </>}
       </MobileNavDrawer>
+      {profilesEnabled && (basicUi || isCompact) && <WorkModeEditor {...workModes} />}
       <MobileShellReporter unread={unreadInbox} />
       {/* One persistent landmark. display:contents on .shell-main so route
           panels still participate in the app-shell grid. Workspace stays
@@ -895,7 +922,9 @@ function AppShell() {
           already does that; it must not sit beside the shell as a host node. */}
       <main className="shell-main" inert={basicUnsupported || (mobileNavigation.isCompact && mobileNavigation.drawerOpen)}>
         <HashNavigationScroll />
-        <AppRoutes suggestionsEnabled={suggestionsEnabled} />
+        <ProfileBinding.Provider value={profilesEnabled ? workModes.binding : undefined}>
+          <AppRoutes suggestionsEnabled={suggestionsEnabled} profileSetup={workModes.showSetup ? <ProfileSetup shell={workModes} /> : undefined} />
+        </ProfileBinding.Provider>
       </main>
       {basicUnsupported && <BasicUnsupportedDestination />}
       {/* The global Agents sidebar can open the shared launcher while no project

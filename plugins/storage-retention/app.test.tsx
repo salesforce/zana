@@ -2,6 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { choosePicklistValue, openPicklist } from "../../scripts/testing/picklist.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@zana-ai/zcc-plugin-sdk/testing/app";
 import type { Policy, State } from "./src/state-types.js";
@@ -99,7 +100,7 @@ const calls = (rpc: Record<string, ReturnType<typeof vi.fn>>, method: string) =>
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const confirmBox = () => screen.getByRole("region", { name: "Confirm cleanup" });
 const choose = (label: string, value: string) =>
-  fireEvent.change(screen.getByRole("combobox", { name: label }), { target: { value } });
+  choosePicklistValue(screen.getByRole("button", { name: label }), value);
 const archiveSelect = "Archive inactive threads";
 const clearSelect = "Clear files of archived threads";
 const onArchiveSwitch = "Clear files when a thread is archived";
@@ -248,7 +249,7 @@ describe("machine overview", () => {
     db.state = { policy: { ...off, archiveAfterDays: 90 }, lastRun: null };
     await act(async () => slot.emitRealtime("policy-changed"));
     await waitFor(() =>
-      expect((screen.getByRole("combobox", { name: archiveSelect }) as HTMLSelectElement).value).toBe("90"),
+      expect(screen.getByRole("button", { name: archiveSelect }).textContent).toBe("After 90 days"),
     );
   });
 
@@ -277,7 +278,7 @@ describe("machine overview", () => {
     await waitFor(() => expect(calls(rpc, "configure")).toHaveLength(1));
     await act(async () => late.resolve({ policy: off, lastRun: null }));
 
-    expect((screen.getByRole("combobox", { name: archiveSelect }) as HTMLSelectElement).value).toBe("30");
+    expect(screen.getByRole("button", { name: archiveSelect }).textContent).toBe("After 30 days");
   });
 
   it("drops a late answer after the panel is closed", async () => {
@@ -370,8 +371,8 @@ describe("automatic retention", () => {
     await screen.findByRole("button", { name: "Build box" });
     const section = screen.getByRole("region", { name: "Automatic retention" });
     expect(within(section).getByText("Off")).toBeTruthy();
-    expect((screen.getByRole("combobox", { name: archiveSelect }) as HTMLSelectElement).value).toBe("never");
-    expect((screen.getByRole("combobox", { name: clearSelect }) as HTMLSelectElement).value).toBe("never");
+    expect(screen.getByRole("button", { name: archiveSelect }).textContent).toBe("Never");
+    expect(screen.getByRole("button", { name: clearSelect }).textContent).toBe("Never");
     expect((screen.getByRole("switch", { name: onArchiveSwitch }) as HTMLInputElement).checked).toBe(false);
     expect(section.textContent).toContain("Pinned threads are never archived or cleared");
   });
@@ -387,7 +388,7 @@ describe("automatic retention", () => {
     await within(review).findByText(/would archive 3 threads and clear the files of 2 archived threads/);
     expect(calls(rpc, "preview")).toEqual([[{ archiveAfterDays: 30, clearAfterDays: null, clearStorageOnArchive: false }]]);
     expect(calls(rpc, "configure")).toHaveLength(0);
-    expect((screen.getByRole("combobox", { name: archiveSelect }) as HTMLSelectElement).value).toBe("30");
+    expect(screen.getByRole("button", { name: archiveSelect }).textContent).toBe("After 30 days");
 
     fireEvent.click(within(review).getByRole("button", { name: "Save retention settings" }));
 
@@ -410,7 +411,7 @@ describe("automatic retention", () => {
     fireEvent.click(within(review).getByRole("button", { name: "Cancel" }));
 
     expect(screen.queryByRole("region", { name: "Review retention change" })).toBeNull();
-    expect((screen.getByRole("combobox", { name: clearSelect }) as HTMLSelectElement).value).toBe("never");
+    expect(screen.getByRole("button", { name: clearSelect }).textContent).toBe("Never");
     expect(calls(rpc, "configure")).toHaveLength(0);
   });
 
@@ -479,7 +480,7 @@ describe("automatic retention", () => {
 
     expect((await screen.findByRole("alert")).textContent).toContain("disk full");
     expect(screen.getByRole("region", { name: "Review retention change" })).toBeTruthy();
-    expect((screen.getByRole("combobox", { name: archiveSelect }) as HTMLSelectElement).value).toBe("30");
+    expect(screen.getByRole("button", { name: archiveSelect }).textContent).toBe("After 30 days");
 
     click("Save retention settings");
     await waitFor(() => expect(screen.queryByRole("region", { name: "Review retention change" })).toBeNull());
@@ -498,7 +499,7 @@ describe("automatic retention", () => {
     choose(archiveSelect, "never");
 
     expect((await screen.findByRole("alert")).textContent).toContain("server stopped");
-    expect((screen.getByRole("combobox", { name: archiveSelect }) as HTMLSelectElement).value).toBe("30");
+    expect(screen.getByRole("button", { name: archiveSelect }).textContent).toBe("After 30 days");
   });
 
   it("will not save a change it could not preview", async () => {
@@ -544,9 +545,11 @@ describe("automatic retention", () => {
     expect(screen.getByText(/4 archived/)).toBeTruthy();
     expect(screen.getByText(/1 cleared/)).toBeTruthy();
     expect(screen.getByText(/2 failed/)).toBeTruthy();
-    const select = screen.getByRole("combobox", { name: archiveSelect }) as HTMLSelectElement;
-    expect(select.value).toBe("45");
-    expect(within(select).getByRole("option", { name: "After 45 days" })).toBeTruthy();
+    const trigger = screen.getByRole("button", { name: archiveSelect });
+    expect(trigger.textContent).toBe("After 45 days");
+    const menu = openPicklist(trigger);
+    expect(within(menu).getByRole("option", { selected: true, name: "After 45 days" })).toBeTruthy();
+    expect(within(menu).getByRole("option", { name: "After 30 days" })).toBeTruthy();
   });
 
   it("says the first check is still to come once a policy is on", async () => {

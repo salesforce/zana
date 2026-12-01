@@ -1,3 +1,4 @@
+import { choosePicklistValue, expectPicklistValue } from './fixtures/picklist.js';
 import { createServer } from 'node:net';
 import { chromium } from '@playwright/test';
 import { startMobileGateway } from '../apps/server/src/mobile/gateway.js';
@@ -9,7 +10,22 @@ import { test, expect } from './fixtures/app.js';
 import { interiorLayout, interiorScreen } from '../plugins/agent-city/interior.js';
 
 const exec = promisify(execFile);
-test.use({ initialConfig: { sponsorPromptDismissed: true }, launchEnv: { ZCC_FAKE_PROVIDER: '1' } });
+const cityProject = 'city-project';
+const neighbors = Array.from({ length: 10 }, (_, i) => `city-neighbor-${i + 1}`);
+
+test.use({
+  launchEnv: { ZCC_FAKE_PROVIDER: '1', ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD: '1' },
+  initialConfig: async ({ home }, use) => {
+    const projects = [cityProject, ...neighbors].map((id, sortIndex) => {
+      const path = join(home, id);
+      mkdirSync(path);
+      return { id, name: id, path, sortIndex, createdAt: Date.now(), lastActiveAt: Date.now() };
+    });
+    mkdirSync(join(home, '.zcc'), { recursive: true });
+    writeFileSync(join(home, '.zcc/projects.json'), JSON.stringify({ version: 1, projects }));
+    await use({ sponsorPromptDismissed: true });
+  }
+});
 
 test('Agent City adds the fourth Agents view, opens real work, reloads and falls back on disable', async ({ app, home }, testInfo) => {
   // Full desktop and three mobile sizes, including two real plugin builds.
@@ -17,7 +33,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   const source = join(home, 'agent-city');
   cpSync(resolve('plugins/agent-city'), source, { recursive: true, filter: (path) => !path.includes('node_modules') });
   const copiedCli = join(home, 'cli');
-  cpSync(resolve('packages/cli/dist'), copiedCli, { recursive: true, dereference: true });
+  cpSync(resolve(process.env.ZCC_E2E_APP_ROOT ?? '.', 'packages/cli/dist'), copiedCli, { recursive: true, dereference: true });
   const env = { ...process.env, HOME: home, ZCC_DATA_DIR: join(home, '.zcc'), ZCC_SERVER_URL: new URL(app.window.url()).origin,
     ZCC_SESSION_ID: undefined, ZCC_SESSION_TOKEN: undefined, ZCC_SKIP_PLUGIN_NPM: '1', NODE_PATH: '', ESBUILD_BINARY_PATH: '' };
   async function run(args: string[]) {
@@ -31,37 +47,21 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
     });
     const result = await response.json(); expect(response.ok).toBe(true); expect(result.outcome).not.toBe('rejected'); return result;
   }
-  const root = join(home, 'city-project'); mkdirSync(root);
-  const seed = await app.window.evaluate(async (path) => {
-    const projectResponse = await fetch('/api/v1/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) });
-    if (!projectResponse.ok) throw new Error(await projectResponse.text());
-    const { project } = await projectResponse.json();
-    const response = await fetch('/api/v1/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId: project.id, providerId: 'fake', title: 'City live agent', input: 'Hello' }) });
+  const root = join(home, cityProject);
+  const seed = await app.window.evaluate(async projectId => {
+    const response = await fetch('/api/v1/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectId, providerId: 'fake', title: 'City live agent', input: 'Hello' }) });
     if (!response.ok) throw new Error(await response.text());
-    const { thread } = await response.json();
-    return { projectId: project.id, threadId: thread.id };
-  }, root);
-  const additionalRoots = Array.from({ length: 10 }, (_, i) => join(home, `city-neighbor-${i + 1}`));
-  for (const path of additionalRoots) mkdirSync(path);
+    return { projectId, threadId: (await response.json()).thread.id as string };
+  }, cityProject);
   const waitForIdle = async (id: string) => {
-    await expect.poll(() => app.window.evaluate(async (id) =>
+    await expect.poll(() => app.window.evaluate(async id =>
       (await (await fetch(`/api/v1/threads/${id}`)).json()).thread.status, id), { timeout: 30_000 }).toBe('idle');
   };
   await waitForIdle(seed.threadId);
-  const projectIds = await app.window.evaluate(async (paths) => {
-    const ids: string[] = [];
-    for (const [i, path] of paths.entries()) {
-      const response = await fetch('/api/v1/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) });
-      if (!response.ok) throw new Error(await response.text());
-      const { project } = await response.json();
-      ids.push(project.id);
-      if (i === 8) {
-        const plan = await window.cc.scheduler.create({ projectId: project.id, scope: { projectId: project.id }, name: 'City scheduled arrival', every: '24h', profile: 'codex', enabled: false });
-        if (!plan.ok) throw new Error(JSON.stringify(plan));
-      }
-    }
-    return ids;
-  }, additionalRoots);
+  const plan = await app.window.evaluate(projectId => window.cc.scheduler.create({
+    projectId, scope: { projectId }, name: 'City scheduled arrival', every: '24h', profile: 'codex', enabled: false
+  }), neighbors[8]!);
+  expect(plan).toMatchObject({ ok: true });
   async function addIdleWorker(projectId: string, title: string) {
     const id = await app.window.evaluate(async (row) => {
       const response = await fetch('/api/v1/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...row, providerId: 'fake', input: 'Hello' }) });
@@ -74,9 +74,9 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
     return id;
   }
   for (let i = 0; i < 8; i++) {
-    await addIdleWorker(projectIds[i], `Neighbor ${i}`);
+    await addIdleWorker(neighbors[i]!, `Neighbor ${i}`);
     if (i < 2) for (let j = 0; j < (i === 0 ? 4 : 2); j++) {
-      await addIdleWorker(projectIds[i], `${i === 0 ? 'Tower' : 'Office'} worker ${j}`);
+      await addIdleWorker(neighbors[i]!, `${i === 0 ? 'Tower' : 'Office'} worker ${j}`);
     }
   }
   const errors: string[] = [];
@@ -168,7 +168,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   const themePicker = city.getByLabel('City theme');
   const classicFrame = await frame();
   for (const [value, tagline] of [['sf', 'one city by the Bay'], ['zh', 'one city on the lake']]) {
-    await themePicker.selectOption(value);
+    await choosePicklistValue(themePicker, value);
     await expect(city).toHaveAttribute('data-city-theme', value);
     await expect(city.getByText(tagline)).toBeVisible();
     await expect(city.locator('.city-label')).toHaveCount(plots.length);
@@ -176,7 +176,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
     await expectBuildingsInsideMap();
     await app.window.screenshot({ path: testInfo.outputPath(`city-theme-${value}.png`) });
   }
-  await themePicker.selectOption('classic');
+  await choosePicklistValue(themePicker, 'classic');
   await expect(city).toHaveAttribute('data-city-theme', 'classic');
   expect(await city.locator('.city-label').evaluateAll((labels) => labels.map((el) => [el.getAttribute('data-project-id'), el.getAttribute('style')]))).toEqual(plots);
   await city.getByRole('button', { name: /city-neighbor-9,/ }).click();
@@ -189,14 +189,15 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   await app.window.screenshot({ path: testInfo.outputPath('city-interior-planned.png') });
   await city.getByRole('button', { name: /Back to city/ }).click();
   await city.getByRole('button', { name: /city-neighbor-1, 5 live/ }).click();
-  await expect(city.getByLabel('Building floor')).toHaveValue('1');
+  await expectPicklistValue(city.getByLabel('Building floor'), '1');
   await expect(city.getByLabel('Agents on this floor').getByRole('button')).toHaveCount(4);
   await expect(map).toHaveAttribute('data-interior-workers', '4');
   await expect(map).toHaveAttribute('data-idle-workers', '4');
   await expect(map).toHaveAttribute('data-desk-workers', '0');
   await expect(city.getByText('4 on this floor · 5 live agents in building')).toBeVisible();
   const seatedNames = await city.locator('.city-workstation strong').allTextContents();
-  const towerId = await city.getByLabel('Find a project building').inputValue();
+  const towerId = neighbors[0]!;
+  await expectPicklistValue(city.getByLabel('Find a project building'), towerId);
   const newWorkerId = await addIdleWorker(towerId, 'Interior arrival');
   await expect(city.getByText('4 on this floor · 6 live agents in building')).toBeVisible();
   expect(await city.locator('.city-workstation strong').allTextContents()).toEqual(seatedNames);
@@ -206,11 +207,11 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
       subject: { kind: 'command', itemId: 'city-request', command: 'true', cwd: root, actions: [], sessionGrant: null } }
   } });
   await city.getByRole('button', { name: 'Find next request · 1', exact: true }).click();
-  await expect(city.getByLabel('Building floor')).toHaveValue('2');
+  await expectPicklistValue(city.getByLabel('Building floor'), '2');
   await expect(city.getByRole('button', { name: 'Worker Interior arrival, Needs you', exact: true })).toHaveAttribute('data-highlighted', 'true');
   await expect(map).toHaveAttribute('data-desk-workers', '1');
   await app.window.screenshot({ path: testInfo.outputPath('city-interior-request.png') });
-  await city.getByLabel('Building floor').selectOption('1');
+  await choosePicklistValue(city.getByLabel('Building floor'), '1');
   await hostRequest('interactive-request/interrupt', { sessionId: newWorkerId, providerId: 'fake', threadIds: [newWorkerId], reason: 'City attention fixture complete' });
   await app.window.evaluate(async (id) => {
     const response = await fetch(`/api/v1/threads/${id}/archive`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
@@ -219,24 +220,24 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   await expect(city.getByText('4 on this floor · 5 live agents in building')).toBeVisible();
   expect(await city.locator('.city-workstation strong').allTextContents()).toEqual(seatedNames);
   await app.window.screenshot({ path: testInfo.outputPath('city-interior-tower.png') });
-  await city.getByLabel('Building floor').selectOption('2');
+  await choosePicklistValue(city.getByLabel('Building floor'), '2');
   await expect(city.getByLabel('Agents on this floor').getByRole('button')).toHaveCount(1);
   const upperWorker = city.getByLabel('Agents on this floor').getByRole('button');
   const upperTitle = await upperWorker.locator('strong').innerText();
   await city.getByRole('button', { name: 'Take elevator to Floor 3' }).click();
-  await expect(city.getByLabel('Building floor')).toHaveValue('3');
+  await expectPicklistValue(city.getByLabel('Building floor'), '3');
   await city.getByRole('button', { name: `Find worker ${upperTitle}`, exact: true }).click();
-  await expect(city.getByLabel('Building floor')).toHaveValue('2');
+  await expectPicklistValue(city.getByLabel('Building floor'), '2');
   await expect(city.getByLabel('Agents on this floor').getByRole('button')).toHaveAttribute('data-highlighted', 'true');
-  await city.getByLabel('Building floor').selectOption('0');
+  await choosePicklistValue(city.getByLabel('Building floor'), '0');
   await expect(city.getByText(/Welcome in/)).toBeVisible();
   await app.window.screenshot({ path: testInfo.outputPath('city-interior-lobby.png') });
-  await city.getByLabel('Building floor').selectOption('6');
+  await choosePicklistValue(city.getByLabel('Building floor'), '6');
   await expect(city.getByText(/breathing room/)).toBeVisible();
   await app.window.screenshot({ path: testInfo.outputPath('city-interior-roof.png') });
   await city.getByRole('button', { name: /Back to city/ }).click();
   await city.getByRole('button', { name: /city-neighbor-2, 3 live/ }).click();
-  await expect(city.getByLabel('Building floor')).toHaveValue('0');
+  await expectPicklistValue(city.getByLabel('Building floor'), '0');
   await expect(city.getByLabel('Agents on this floor').getByRole('button')).toHaveCount(3);
   await app.window.screenshot({ path: testInfo.outputPath('city-interior-office.png') });
   await app.window.keyboard.press('Escape');
@@ -275,7 +276,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   await expect(city.getByRole('button', { name: /city-new-arrival, 1 live/ })).toBeInViewport();
   await expectBuildingsInsideMap();
   await app.window.screenshot({ path: testInfo.outputPath('city-continuous.png') });
-  await city.getByLabel('Find a project building').selectOption(seed.projectId);
+  await choosePicklistValue(city.getByLabel('Find a project building'), seed.projectId);
   await expect(city.locator('.city-member').filter({ hasText: 'City live agent' })).toBeVisible();
   await expect(city.getByRole('button', { name: /Worker City live agent,/ })).toBeVisible();
   await expect(map).toHaveAttribute('data-interior-workers', '1');
@@ -293,12 +294,8 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   const canvasBounds = (await city.locator('canvas').boundingBox())!;
   const [deskX, deskY] = interiorScreen(42, 198, 69, interiorLayout(canvasBounds.width, canvasBounds.height));
   await city.locator('canvas').click({ position: { x: deskX, y: deskY } });
-  const inspector = app.window.getByRole('dialog', { name: 'City live agent', exact: true });
-  await expect(inspector).toBeVisible();
-  await inspector.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(city.getByRole('button', { name: /Back to city/ })).toBeVisible();
-  await app.window.keyboard.press('Escape');
-  await expect(city.getByLabel('Map zoom level')).toHaveText('100%');
+  await expect(app.window).toHaveURL(new RegExp(`/threads/${seed.threadId}`));
+  await expect(app.window.getByRole('heading', { name: 'City live agent', exact: true })).toBeVisible();
   await navigate('/agents');
   await expect(city).toBeVisible();
   // Motion was verified above. Keep cold reload checks still on software GPUs.
@@ -342,13 +339,13 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
     await expect(phone.getByRole('button', { name: 'Reduced motion' })).toBeDisabled();
     for (const width of [320, 390, 820]) {
       await phone.setViewportSize({ width, height: 844 });
-      await phone.getByLabel('Find a project building').selectOption(seed.projectId);
+      await choosePicklistValue(phone.getByLabel('Find a project building'), seed.projectId);
       await expect(phone.getByRole('button', { name: /Worker City live agent,/ })).toBeVisible();
       expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await phone.getByRole('button', { name: /Back to city/ }).scrollIntoViewIfNeeded();
       await phone.screenshot({ path: testInfo.outputPath(`city-interior-mobile-${width}.png`) });
       await phone.getByRole('button', { name: /Worker City live agent,/ }).click();
-      // The mobile host opens its first-class conversation page instead of the desktop overlay.
+      // Selecting a worker opens its conversation.
       await expect(phone).toHaveURL(new RegExp(`/threads/${seed.threadId}`));
       await expect(phone.getByRole('heading', { name: 'City live agent', exact: true })).toBeVisible();
       await phone.getByRole('link', { name: 'Back to agents', exact: true }).click();
@@ -358,15 +355,15 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
       await phone.getByRole('button', { name: /Back to city/ }).click();
       const tower = phone.getByRole('button', { name: /city-neighbor-1, 5 live/ });
       await tower.click();
-      await phone.getByLabel('Building floor').selectOption('2');
+      await choosePicklistValue(phone.getByLabel('Building floor'), '2');
       await expect(phone.getByLabel('Agents on this floor').getByRole('button')).toHaveCount(1);
       const towerWorker = phone.getByLabel('Agents on this floor').getByRole('button'), towerTitle = await towerWorker.locator('strong').innerText();
       await towerWorker.click();
       await expect(phone.getByRole('heading', { name: towerTitle, exact: true })).toBeVisible();
       await phone.getByRole('link', { name: 'Back to agents', exact: true }).click();
-      await expect(phone.getByLabel('Building floor')).toHaveValue('2');
+      await expectPicklistValue(phone.getByLabel('Building floor'), '2');
       await expect(phone.getByLabel('Agents on this floor').getByRole('button')).toHaveAttribute('data-highlighted', 'true');
-      await phone.getByLabel('Building floor').selectOption('6');
+      await choosePicklistValue(phone.getByLabel('Building floor'), '6');
       expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await phone.getByRole('button', { name: /Back to city/ }).click();
     }

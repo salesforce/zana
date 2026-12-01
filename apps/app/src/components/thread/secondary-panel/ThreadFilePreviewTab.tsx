@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../ui/PopoverPicklist.js';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Code2, Copy, Eye, FileText } from 'lucide-react';
 import { product } from '../../../lib/product-client.js';
@@ -270,19 +271,16 @@ export function ThreadFilePreviewChrome({
         {!basic && matches.length > 0 ? (
           <label className="thread-file-open-with">
             <span className="thread-file-open-with-label">Open with</span>
-            <select
-              aria-label="Open with"
-              data-testid="thread-file-open-with"
+            <PopoverPicklist
+              ariaLabel="Open with"
+              triggerTestId="thread-file-open-with"
               value={selectedKey}
-              onChange={(event) => onSelect(event.target.value)}
-            >
-              <option value="host">Host preview</option>
-              {matches.map((row) => (
-                <option key={fileOpenerKey(row)} value={fileOpenerKey(row)}>
-                  {row.title}
-                </option>
-              ))}
-            </select>
+              onChange={next => onSelect(next)}
+              options={[
+                { value: 'host', label: 'Host preview' },
+                ...matches.map(row => ({ value: fileOpenerKey(row), label: row.title }))
+              ]}
+            />
           </label>
         ) : null}
       </div>

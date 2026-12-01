@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,7 +60,9 @@ describe('SchedulerOverview', () => {
     const { props, inventory } = mount([task('Alpha'), task('Beta', { enabled: false })]);
     expect(screen.getByText('1 enabled · 1 off')).toBeTruthy();
     expect(within(inventory()).getByText('off')).toBeTruthy();
-    expect(screen.getByRole('option', { name: 'Off' }).getAttribute('value')).toBe('paused');
+    fireEvent.click(screen.getByRole('button', { name: 'Filter schedules' }));
+    expect(screen.getByRole('option', { name: 'Off' })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
     fireEvent.click(screen.getAllByLabelText('Disable Alpha')[0]!);
     expect(props.onToggle).toHaveBeenCalledOnce();
     expect(screen.getAllByLabelText('Enable Beta').length).toBeGreaterThan(0);
@@ -80,7 +83,7 @@ describe('SchedulerOverview', () => {
     expect(labels).toHaveLength(1);
     expect(labels[0]!.textContent).toMatch(/^skipped .+ · Previous run still active$/);
     expect(labels[0]!.getAttribute('title')).toContain("The previous run's session was still open");
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'skipped' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Filter schedules' }), 'skipped');
     expect(within(inventory()).getAllByRole('checkbox')).toHaveLength(1);
     expect(within(inventory()).getByText('Overlapped')).toBeTruthy();
     expect(within(inventory()).queryByText('Fine')).toBeNull();
@@ -94,7 +97,7 @@ describe('SchedulerOverview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Job 17' } });
     expect(within(inventory()).getAllByRole('checkbox')).toHaveLength(1);
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'paused' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Filter schedules' }), 'paused');
     expect(screen.getByText('No schedules match these filters.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('1–8 of 18 schedules')).toBeTruthy();

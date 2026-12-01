@@ -54,6 +54,7 @@
       "source": "./src/harness.ts",
       "default": "./src/harness.ts"
     },
+    "./view-customization": "./src/view-customization.ts",
     "./llm": {
       "types": "./src/llm.ts",
       "source": "./src/llm.ts",

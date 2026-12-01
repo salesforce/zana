@@ -9,7 +9,8 @@ import type { ThreadListItem } from '../../thread-store.js';
 const calls = vi.hoisted(() => ({ cards: [] as AgentCard[], inspectThread: vi.fn(), inspectAgentSession: vi.fn(), focusInboxEntry: vi.fn() }));
 vi.mock('../../hooks/useAgentCards.js', () => ({ useAllAgentCards: () => calls.cards }));
 vi.mock('../../lib/inspect-session.js', () => ({ inspectThread: calls.inspectThread, inspectAgentSession: calls.inspectAgentSession }));
-vi.mock('../../lib/inboxNavigation.js', () => ({ focusInboxEntry: calls.focusInboxEntry }));
+vi.mock('../../lib/view-profiles.js', () => ({ createAttentionProfileLookup: () => vi.fn() }));
+vi.mock('../../lib/inboxNavigation.js', () => ({ focusInboxEntry: calls.focusInboxEntry, notificationProfile: () => ({ id: 'engineering', name: 'Engineering' }) }));
 
 import { useUi, useData, useInbox, useInboxRead, useFavoriteAgents, favoriteKey } from '../../store.js';
 import { useThreads } from '../../thread-store.js';
@@ -41,7 +42,7 @@ beforeEach(() => {
   calls.cards = [];
   localStorage.clear();
   useUi.setState({ favoritesDrawerOpen: false, notificationsDrawerOpen: false, focusedProjectId: null });
-  useData.setState({ projects: [{ id: 'p1', name: 'Design', color: '#234567' }] as Project[] });
+  useData.setState({ customViewsEnabled: false, projects: [{ id: 'p1', name: 'Design', color: '#234567' }] as Project[] });
   useInbox.setState({ entries: [] });
   useInboxRead.setState({ readIds: {} });
   useFavoriteAgents.setState({ favoriteIds: {} });
@@ -177,6 +178,7 @@ describe('notification content', () => {
 
   it('preserves priority groups, unread filtering and loud updates, with separate preview and project/date', () => {
     const question = entry('Choose a direction', { question: { prompt: 'Which direction?' } as InboxEntry['question'] });
+    useData.setState({ customViewsEnabled: true });
     const report = entry('Review ready', { comments: 'Read the summary.' });
     useInbox.setState({ entries: [report, question, entry('Goal complete', { dedupeKey: 'goal:123' }),
       entry('Read already'), entry('Quiet run', { scheduled: true }),
@@ -191,6 +193,7 @@ describe('notification content', () => {
     expect(screen.getByText('Fallback project')).toBeTruthy();
     expect(screen.getByText('removed')).toBeTruthy();
     const row = screen.getByRole('button', { name: /Review ready/ });
+    expect(within(row).getByText('Engineering')).toBeTruthy();
     expect(row.querySelector('.quick-access-row-preview')?.textContent).toBe('Read the summary.');
     expect(row.querySelector('time')?.getAttribute('datetime')).toBe('2026-09-17T00:00:00.000Z');
     fireEvent.click(row);

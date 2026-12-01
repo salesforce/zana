@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { choosePicklistValue } from '../../scripts/testing/picklist.js';
 import React from 'react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
@@ -11,7 +12,7 @@ it('opens starred prompts, restores structured metadata, stars history, and pagi
  render(<PromptLibrary/>);fireEvent.click(screen.getByRole('button',{name:'Prompt Library'}));await screen.findByText('Remember @file');
  fireEvent.click(screen.getByRole('button',{name:'Use prompt'}));expect(mocks.composer.experimental_replacePrompt).toHaveBeenCalledWith(row.input,undefined);expect(screen.queryByRole('dialog')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'Prompt Library'}));await screen.findByText('Remember @file');fireEvent.click(screen.getByRole('button',{name:'Unstar'}));await waitFor(()=>expect(screen.queryByText('Remember @file')).toBeNull());
- mocks.call.mockResolvedValueOnce({entries:[row],nextCursor:'next'});fireEvent.change(screen.getByLabelText('Prompt scope'),{target:{value:'all'}});await screen.findByText('Remember @file');
+ mocks.call.mockResolvedValueOnce({entries:[row],nextCursor:'next'});choosePicklistValue(screen.getByLabelText('Prompt scope'), 'all');await screen.findByText('Remember @file');
  fireEvent.click(screen.getByRole('button',{name:'Star',exact:true}));await waitFor(()=>expect(mocks.call).toHaveBeenCalledWith('star',row));
  mocks.call.mockResolvedValueOnce({entries:[{...row,id:'more'}],nextCursor:null});fireEvent.click(screen.getByRole('button',{name:'Load more'}));await waitFor(()=>expect(screen.getAllByText('Remember @file')).toHaveLength(2));
  fireEvent.keyDown(screen.getByRole('dialog'),{key:'Escape'});expect(screen.queryByRole('dialog')).toBeNull();
@@ -65,11 +66,11 @@ it('ignores a slow response that a newer search has already replaced',async()=>{
 it('does not carry another scope\'s rows over while a scope change loads or fails',async()=>{
  await open();expect(screen.getByRole('button',{name:'Unstar'})).toBeTruthy();
  const next=deferred();mocks.call.mockImplementationOnce(()=>next.promise);
- fireEvent.change(screen.getByLabelText('Prompt scope'),{target:{value:'all'}});await waitFor(()=>expect(mocks.call).toHaveBeenCalledTimes(2));
+ choosePicklistValue(screen.getByLabelText('Prompt scope'), 'all');await waitFor(()=>expect(mocks.call).toHaveBeenCalledTimes(2));
  expect(screen.queryByText('Remember @file')).toBeNull();expect(screen.queryByRole('button',{name:'Unstar'})).toBeNull();
  next.resolve({entries:[row],nextCursor:null});await screen.findByText('Remember @file');expect(screen.getByRole('button',{name:'Star',exact:true})).toBeTruthy();
  mocks.call.mockRejectedValueOnce(new Error('offline'));
- fireEvent.change(screen.getByLabelText('Prompt scope'),{target:{value:'starred'}});
+ choosePicklistValue(screen.getByLabelText('Prompt scope'), 'starred');
  expect((await screen.findByRole('alert')).textContent).toContain('offline');
  expect(screen.queryByText('Remember @file')).toBeNull();expect(screen.queryByRole('button',{name:'Star',exact:true})).toBeNull();
 });

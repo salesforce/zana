@@ -1,4 +1,5 @@
-import { jobThreadInstructions, mainThreadInstructions, routineThreadInstructions } from './instructions.js';
+import { profileBot, profileBotId } from './profile-templates.js';
+import { recordThreadInstructions, jobThreadInstructions, mainThreadInstructions, routineThreadInstructions } from './instructions.js';
 import type { PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import {
   BotValidationError,
@@ -95,6 +96,10 @@ export class BotService {
   instructionsFor(threadId: string | undefined, metadata: Record<string, unknown> = {}): string | null {
     const bots = this.store.snapshot();
     const tagged = typeof metadata.botId === 'string' ? bots.find((bot) => bot.id === metadata.botId) : undefined;
+    if (metadata.botRole === 'record') {
+      if (!tagged || metadata.botCreatedAt !== tagged.createdAt || metadata.botInstanceId !== tagged.instanceId) return null;
+      return recordThreadInstructions(tagged);
+    }
     if (tagged && metadata.botRole === 'main') return mainThreadInstructions(tagged);
     if (tagged && metadata.botRole === 'job') return jobThreadInstructions(tagged);
     if (tagged && metadata.botRole === 'routine') return routineThreadInstructions(tagged);
@@ -233,6 +238,43 @@ export class BotService {
       mainThreadStatus: main === 'unknown' ? 'unknown' : main ? main.status : null,
       activeJobs: jobs.filter((job) => !job.archived && ACTIVE_STATUSES.has(job.status)).length
     };
+  }
+
+  async profileBotById(ref: string): Promise<Bot> {
+    const bot = (await this.store.list()).find(b => profileBotId(b) === ref);
+    if (!bot) throw new BotValidationError('This pinned bot is unavailable. Choose another bot in Customize view.');
+    return bot;
+  }
+
+  async openProfileMainThread(ref: string): Promise<string> {
+    const target = await this.profileBotById(ref);
+    return this.serialize(target.id, async () => {
+      const bot = await this.profileBotById(ref);
+      return (await this.openMainThreadNow(bot.id)).threadId;
+    });
+  }
+
+  async recordThread(ref: string, page: import('@zana-ai/zcc-domain/thread-runtime').PluginPageContext, send?: { prompt: string; requestId: string }): Promise<string | null> {
+    const target = await this.profileBotById(ref);
+    return this.serialize(target.id, async () => this.openRecordThread(await this.profileBotById(ref), page, send));
+  }
+
+  private async openRecordThread(bot: Bot, page: import('@zana-ai/zcc-domain/thread-runtime').PluginPageContext, send?: { prompt: string; requestId: string }): Promise<string | null> {
+    const resolve = this.zcc.sdk.threads.recordConversation;
+    if (!resolve) throw new BotValidationError('Update Zana to start a record conversation.');
+    // The record provider authorizes the resource on the host. Compatibility controls which bot actions are offered.
+    const item = page?.page?.mention?.itemId;
+    const kind = page?.page?.mention?.providerId === 'crm-record' && typeof item === 'string' ? item.split('~')[0] : undefined;
+    const qualified = kind && page.pluginId + '/' + kind.charAt(0).toUpperCase() + kind.slice(1);
+    if (!qualified || !profileBot(bot).recordKinds.includes(qualified)) throw new BotValidationError('This bot does not support that record type.');
+    const threadId = await resolve({ ...await this.executionTarget(bot), assistantId: profileBotId(bot), page, send,
+      title: bot.name + ' · ' + page.page?.title, ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' as const }),
+      ...(bot.model && { model: bot.model }), pluginMetadata: { botId: bot.id, botCreatedAt: bot.createdAt, ...(bot.instanceId && {botInstanceId:bot.instanceId}), botRole: 'record' } });
+    if (threadId && !send) {
+      const thread = await this.thread(threadId);
+      if (thread?.archivedAt != null) await this.zcc.sdk.threads.unarchive({ threadId });
+    }
+    return threadId;
   }
 
   async listViews(): Promise<BotView[]> {

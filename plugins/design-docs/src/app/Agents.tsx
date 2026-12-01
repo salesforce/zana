@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { contextReferencePrompt, type ContextReference, useZccNavigate, type ZccNavigate } from '@zana-ai/zcc-plugin-sdk/app';
 import { AtSign, Bot, ChevronDown, Sparkles, Unlink } from 'lucide-react';
@@ -302,14 +303,8 @@ export function AskAgentButton({
           {needsProject ? (
             <label className="dd-field-inline">
               Run in
-              <select className="dd-input dd-select" value={chosenProject} onChange={(event) => setProjectId(event.target.value)}>
-                {projectOptions.length ? null : <option value="">No projects</option>}
-                {projectOptions.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
+              <PopoverPicklist ariaLabel="Run in" className="dd-input dd-select" value={chosenProject}
+                options={projectOptions.map(project => ({ value: project.id, label: project.name }))} onChange={setProjectId} placeholder="No projects" disabled={!projectOptions.length} />
             </label>
           ) : null}
           <span className="dd-spacer" />

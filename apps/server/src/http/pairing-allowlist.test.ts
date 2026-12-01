@@ -23,6 +23,10 @@ describe('pairing allowlist', () => {
 
   it('rejects product HTTP and the laptop control channel as forwarded paths', () => {
     expect(isAllowedHttp('GET', '/api/v1/config')).toBe(false);
+    for (const path of ['/api/v1/views/customize', '/api/v1/shared-product']) {
+      expect(isAllowedHttp('POST', path)).toBe(false);
+      expect(isAllowedHttp('POST', path, PEER_LINK_ALLOWLIST)).toBe(false);
+    }
     expect(isAllowedHttp('GET', '/ws')).toBe(false);
     expect(isAllowedWs('/ws')).toBe(false);
     expect(isAllowedHttp('POST', '/install.sh')).toBe(false);

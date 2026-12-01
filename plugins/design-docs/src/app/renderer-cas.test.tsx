@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { DesignDocStore } from '../server/store.js';
@@ -189,13 +190,13 @@ describe('renderer observed CAS', () => {
     fireEvent.click(screen.getByTitle('More actions'));
     fireEvent.click(screen.getByRole('menuitem', { name: /Move to project/ }));
     const dialog = screen.getByRole('dialog', { name: 'Move design doc' });
-    fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'p2' } });
+    choosePicklistValue(within(dialog).getByRole('button', { name: 'Project' }), 'p2');
     await harness.asAgent((store) => store.writeFile(doc.id, { path: 'README.md', content: 'replacement' }, AGENT));
     await screen.findByText('replacement');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Move', exact: true }));
     await waitFor(() => expect(harness.toasts.at(-1)?.message).toContain('head changed'));
     expect(screen.getByRole('dialog', { name: 'Move design doc' })).toBeTruthy();
-    expect(within(dialog).getByRole('combobox')).toHaveProperty('value', 'p2');
+    expect(within(dialog).getByRole('button', { name: 'Project' })).toHaveProperty('textContent', 'Site');
     expect(local.store.summary(doc.id).projectId).toBe('p1');
     expect(harness.rpcCalls.find((call) => call.method === 'update')!.input).toMatchObject({ expectedHead: doc.head });
   });

@@ -7,10 +7,11 @@ import { createMarketplaceStore, marketplaceStorePath } from './marketplace-stor
 import { DEFAULT_COMMUNITY_MARKETPLACE_SOURCE, DEFAULT_INTERNAL_MARKETPLACE_SOURCE } from './default-marketplaces.js';
 import type { MarketplaceIndex } from './marketplace.js';
 
+const checkedSidecars = { packs: null, viewProfiles: null, profileBotSuggestions: null };
 const fetchCatalog = vi.hoisted(() => vi.fn());
 vi.mock('./marketplace-source.js', async importOriginal => ({
   ...await importOriginal<typeof import('./marketplace-source.js')>(),
-  materializeMarketplaceSource: async (...args: unknown[]) => ({ index: await fetchCatalog(...args), packs: null, packsError: null })
+  materializeMarketplaceSource: async (...args: unknown[]) => ({ index: await fetchCatalog(...args), ...checkedSidecars, packsError: null, viewProfilesError: null })
 }));
 
 const PUBLIC: MarketplaceIndex = { schemaVersion: 1, name: 'zana-community', displayName: 'Zana Community', plugins: [] };
@@ -49,7 +50,7 @@ describe('independent default marketplaces', () => {
     expect(value.listMarketplaces().map(row => row.name).sort()).toEqual(['internal', 'zana-community']);
     expect(value.listMarketplaces().every(row => row.official && row.lastError === null)).toBe(true);
     for (const url of ['https://github.com/salesforce/zana-marketplace.git', 'https://git.soma.salesforce.com/chatbots/zana-internal-marketplace.git']) {
-      expect(fetchCatalog).toHaveBeenCalledWith({ kind: 'git', url, ref: 'HEAD' }, expect.any(Function), { timeoutMs: 60_000, nonInteractive: true, includePacks: true });
+      expect(fetchCatalog).toHaveBeenCalledWith({ kind: 'git', url, ref: 'HEAD' }, expect.any(Function), { timeoutMs: 60_000, nonInteractive: true, includePacks: true, includeViewProfiles: true });
     }
     expect(fetchCatalog).toHaveBeenCalledTimes(2);
   });
@@ -70,9 +71,9 @@ describe('independent default marketplaces', () => {
 
   it('preserves the internal cache, custom catalogs and installed plugins while promoting the cached public catalog', async () => {
     const { dataDir, store, file } = setup();
-    const internal = await store.add(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, PRIVATE, { official: true, packs: null });
-    await store.add(DEFAULT_COMMUNITY_MARKETPLACE_SOURCE, PUBLIC, { packs: null });
-    const custom = await store.add('https://example.test/custom.json', PRIVATE, { official: true, packs: null });
+    const internal = await store.add(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, PRIVATE, { official: true, ...checkedSidecars });
+    await store.add(DEFAULT_COMMUNITY_MARKETPLACE_SOURCE, PUBLIC, checkedSidecars);
+    const custom = await store.add('https://example.test/custom.json', PRIVATE, { official: true, ...checkedSidecars });
     const pluginDir = join(dataDir, 'private-tool');
     mkdirSync(pluginDir);
     writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: 'zcc-plugin-private-tool', version: '1.0.0',
@@ -96,6 +97,24 @@ describe('independent default marketplaces', () => {
     await service(dataDir).start();
     expect(readFileSync(file, 'utf8')).toBe(persisted);
     expect(fetchCatalog).not.toHaveBeenCalled();
+  });
+
+  it('checks the new bot companion once for a default that already checked the older sidecars', async () => {
+    vi.stubEnv('ZCC_INTERNAL_MARKETPLACE_SOURCE', 'off');
+    const { dataDir, store } = setup();
+    const cached = { ...PUBLIC, displayName: 'Previously installed catalog' };
+    const previous = await store.add(DEFAULT_COMMUNITY_MARKETPLACE_SOURCE, cached, { official: true, packs: null, viewProfiles: null });
+    const first = service(dataDir);
+    await first.start();
+    await vi.waitFor(() => expect(first.listMarketplaces()[0]).toMatchObject({
+      cachedIndex: cached, addedAt: previous.addedAt, cachedProfileBotSuggestions: null
+    }));
+    expect(fetchCatalog).toHaveBeenCalledOnce();
+    await first.stop();
+    const next = service(dataDir);
+    await next.start();
+    expect(next.listMarketplaces()[0]).toMatchObject({ cachedIndex: cached, cachedProfileBotSuggestions: null });
+    expect(fetchCatalog).toHaveBeenCalledOnce();
   });
 
   it('starts both discoveries in the background and lets the public catalog finish while internal Git is pending', async () => {
@@ -133,7 +152,7 @@ describe('independent default marketplaces', () => {
 
   it('refetches an existing public row without usable cache and preserves the internal cache', async () => {
     const { dataDir, store, file } = setup();
-    const internal = await store.add(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, PRIVATE, { official: true, packs: null });
+    const internal = await store.add(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, PRIVATE, { official: true, ...checkedSidecars });
     const document = JSON.parse(readFileSync(file, 'utf8'));
     document.catalogs.push({ source: DEFAULT_COMMUNITY_MARKETPLACE_SOURCE, official: true });
     writeFileSync(file, JSON.stringify(document));

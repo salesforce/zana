@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useEffect, useRef, useState } from 'react';
 import type { PeerConflictChoices, PeerConflictQuestion, PeerConflictReview, PeerResolutionChoice } from '../shared/contract.js';
 import { errorMessage, useApi } from './api.js';
@@ -130,9 +131,12 @@ export function PeerConflictView({ docId, onClose, onOpenHistory }: { docId: str
       {onOpenHistory ? <button type="button" className="btn" onClick={onOpenHistory}>Open history</button> : null}</section> : null}
     {page.error ? <p role="alert">{page.error}</p> : page.loading && !page.data ? <p role="status">Loading conflicts...</p> :
       page.data?.remoteHeads.length ? <>
-        <label className="dd-field"><span>Peer version</span><select className="dd-input" value={selected} onChange={(event) => { setResolved(false); setRemoteHead(event.target.value); }}>
-          {page.data.remoteHeads.map((head) => <option key={head}>{head}</option>)}
-        </select></label>
+        <label className="dd-field">
+          <span>Peer version</span>
+          <PopoverPicklist ariaLabel="Peer version" className="dd-input dd-select" value={selected}
+            options={page.data.remoteHeads.map(head => ({ value: head, label: head }))}
+            onChange={head => { setResolved(false); setRemoteHead(head); }} />
+        </label>
         <ForkReview key={selected} docId={docId} remoteHead={selected} onResolved={() => { setResolved(true); setRemoteHead(''); page.reload(); }} />
         {page.data.nextCursor ? <button type="button" className="btn" onClick={() => { setRemoteHead(''); setCursor(page.data!.nextCursor!); }}>Next conflicts</button> : null}
         {cursor ? <button type="button" className="btn" onClick={() => { setRemoteHead(''); setCursor(''); }}>First conflicts</button> : null}

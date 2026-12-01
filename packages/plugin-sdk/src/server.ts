@@ -548,9 +548,17 @@ export interface PluginSdkQueuedMessage {
   id: string;
 }
 
+/** A contributor requests its own local assistant, scoped to a registered record provider's reference. */
+export interface PluginSdkRecordThreadArgs extends Pick<PluginSdkThreadSpawnArgs, 'projectId'|'hostId'|'providerId'|'model'|'harness'|'pluginMetadata'|'title'> {
+  assistantId: string;
+  page: import('@zana-ai/zcc-domain/thread-runtime').PluginPageContext;
+  send?: { prompt: string; requestId: string };
+}
+
 export interface PluginSdkThreads {
   /** Check sdk.capabilities.forThread for `thread-interactions` before using on older hosts. */
   readonly interactions: PluginThreadInteractions;
+  recordConversation?(args: PluginSdkRecordThreadArgs): Promise<string | null>;
   spawn(args: PluginSdkThreadSpawnArgs): Promise<{ id: string }>;
   get(args: { threadId: string }): Promise<PluginSdkThreadSummary | null>;
   list(args?: PluginSdkThreadListArgs): Promise<PluginSdkThreadSummary[]>;

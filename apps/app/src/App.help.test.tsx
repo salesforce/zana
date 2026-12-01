@@ -45,7 +45,7 @@ vi.mock('./hooks/useRouteState.js', () => ({ useRouteState: () => ({ nav: fixtur
 vi.mock('./hooks/useShellChromeState.js', () => ({ useShellChromeState: () => fixtures.chrome }));
 vi.mock('./hooks/useCompactLayout.js', () => ({ useCompactLayout: () => fixtures.compact }));
 vi.mock('./hooks/useAgentCards.js', () => ({ useFavoriteCount: () => 0 }));
-vi.mock('./lib/product-ws.js', () => ({ waitForProductWsOpen: async () => {}, subscribeProductReconnect: () => () => {} }));
+vi.mock('./lib/product-ws.js', () => ({ waitForProductWsOpen: async () => {}, subscribeProductWs: () => () => {}, subscribeProductReconnect: () => () => {} }));
 vi.mock('./shortcuts.js', () => ({ installShortcuts: () => () => {} }));
 vi.mock('./stores/agent-board-moves.js', () => ({ installAgentBoardMoves: () => () => {} }));
 vi.mock('./components/thread/secondary-panel/useThreadOpenFileSignal.js', () => ({ installThreadOpenFileSignals: () => () => {} }));
@@ -53,7 +53,11 @@ vi.mock('./components/thread/secondary-panel/useThreadOpenTerminalSignal.js', ()
 vi.mock('./components/ThreadModal.js', () => ({ ThreadModal: () => <div data-testid="thread-modal-shell" /> }));
 vi.mock('./modules/index.js', () => { const modules: never[] = []; return { useMergedModules: () => modules }; });
 vi.mock('./modules/loader.js', () => ({ initExtensionModules: async () => {}, reconcileExtensionModules: async () => {} }));
-vi.mock('./plugins/plugin-app-loader.js', () => ({ initPluginApps: async () => {}, reconcilePluginApps: fixtures.reconcilePlugins }));
+vi.mock('./plugins/plugin-app-loader.js', () => ({
+  initPluginApps: async () => {},
+  reconcilePluginApps: fixtures.reconcilePlugins,
+  usePluginAppModules: (select: (snapshot: { reconciled: boolean }) => unknown) => select({ reconciled: true })
+}));
 vi.mock('./components/MobileShellChrome.js', () => ({
   useMobileNavigation: () => ({ isCompact: fixtures.compact, drawerOpen: true, setDrawerOpen: fixtures.drawer }),
   MobileShellReporter: () => null,

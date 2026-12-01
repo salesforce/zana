@@ -39,6 +39,11 @@ import { readHttpLibrary, subscribeHttpLibrary, mutateHttpLibrary, readHttpLibra
 import { readConversationJson } from './conversation-read.js';
 import { createEnvironmentStatusClient } from './environment-status-client.js';
 
+/** The editor and Settings tester use the same registered, text-only inference. */
+export function requestViewCustomization(request: string, view: string) {
+  return product.llmPrompts.customizeView({ request, view });
+}
+
 export interface PreferredJoinCode {
   enrollmentId?: string;
   joinCode: string;
@@ -148,7 +153,7 @@ function httpProduct(): Pick<
   | 'marketplaces'
   | 'pluginPacks'
   | 'cliSkills'
-> {
+> & { llmPrompts: Pick<CcApi['llmPrompts'], 'customizeView'> } {
   let terminalRosterRead: Promise<{ sessions: TerminalSession[] }> | undefined;
   const terminalRoster = () => {
     if (!terminalRosterRead) {
@@ -160,6 +165,9 @@ function httpProduct(): Pick<
     return terminalRosterRead;
   };
   return {
+    llmPrompts: {
+      customizeView: input => apiJson('/views/customize', { method: 'POST', body: JSON.stringify(input) }),
+    },
     projects: {
       list: async () => {
         const body = await apiJson<{ projects: Project[] }>('/projects');

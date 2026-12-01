@@ -1,11 +1,17 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bot, PanelRight } from 'lucide-react';
 import { useCompactLayout } from '../../hooks/useCompactLayout.js';
 import { getBrowserUrlHost } from '../../lib/browser-url.js';
+import { useThreads } from '../../thread-store.js';
+import { notifyRecordConversations, subscribeRecordNavigation } from '../../lib/record-conversations.js';
+import { rememberProfileAttention } from '../../lib/view-profiles.js';
 import { useBasicUi } from '../../lib/basic-ui.js';
 import { ThreadSecondaryPanel } from '../../components/thread/secondary-panel/ThreadSecondaryPanel.js';
 import { ThreadNewTabPage } from '../../components/thread/secondary-panel/ThreadNewTabPage.js';
 import { BrowserTabDeck } from '../../components/thread/secondary-panel/BrowserTabDeck.js';
+import { RecordBotComposer } from '../../components/thread/secondary-panel/RecordBotComposer.js';
+import { ProfileBinding, usePanelProfileBinding } from '../../components/work-modes/profile-binding.js';
+import { listNavPanels } from '../../plugins/plugin-slots.js';
 import { PanelAgentTab } from '../../components/thread/secondary-panel/PanelAgentTab.js';
 import { PluginTabDeck } from '../../components/thread/secondary-panel/PluginTabDeck.js';
 import { ThreadPluginTab } from '../../components/thread/secondary-panel/ThreadPluginTab.js';
@@ -68,7 +74,7 @@ function PluginPageSidePanelHost({
   separateWindow: boolean;
   children: ReactNode;
 }) {
-  const page = useMemo(() => ({ pluginId, page: panelPath }), [pluginId, panelPath]);
+  const page = useMemo(() => ({ pluginId, page: panelPath, ...(scopeId ? { projectId: scopeId } : {}) }), [pluginId, panelPath, scopeId]);
   const publicationScope = useMemo(() => ({}), [subPath, resourceId]);
   const [resource, setResource] = useState<PluginPanelScope | null>(null);
   const [presentation, setPresentation] = useState({ isOpen: false, isMaximized: false, widthPx: 352 });
@@ -159,6 +165,9 @@ function PluginResourceSidePanel({
   connect: (controller: PanelController) => () => void;
   onPresentation: (state: { isOpen: boolean; isMaximized: boolean; widthPx: number }) => void;
 }) {
+  const registration = listNavPanels().find(row => row.pluginId === pluginId && (row.path ?? row.id) === panelPath);
+  const profileId = useContext(ProfileBinding)?.binding.id;
+  const binding = usePanelProfileBinding(pluginId, registration?.id ?? panelPath);
   const basicUi = useBasicUi();
   const panel = useSecondaryPanel(ownerId, {
     getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0
@@ -193,19 +202,49 @@ function PluginResourceSidePanel({
       if (request.kind === 'tool') openPluginTool({ pluginId, ...request.target });
       else {
         const target = request.target;
-        if ('draft' in target) openAgentDraft({ title: target.title ?? 'Agent', draft: target.draft, references: target.references, selection: target.selection, projectId: target.projectId, view: target.view });
+        if ('draft' in target) {
+          const resource = target.bot ? getPluginPageContext(page, publicationScope) : undefined;
+          const captured = resource?.mention && resource.view === target.view
+            ? { pluginId, panel: panelPath, ...(scopeId ? { projectId: scopeId } : {}), view: target.view, page: resource } : undefined;
+          openAgentDraft({ title: target.title ?? 'Agent', draft: target.draft, references: target.references,
+            selection: target.selection, projectId: target.projectId, view: target.view,
+            bot: target.bot ? { ...target.bot, page: captured } : undefined });
+        }
         else addTab({ kind: 'agent', title: target.title ?? 'Agent', threadId: target.threadId });
         widenAgent();
       }
     }
-  }), [connect, ownerId, openPluginTool, pluginId, openAgentDraft, addTab, widenAgent]);
+  }), [connect, ownerId, openPluginTool, pluginId, openAgentDraft, addTab, widenAgent, page, publicationScope, panelPath, scopeId]);
+
+  useEffect(() => subscribeRecordNavigation({
+    pluginId, panel: panelPath, view: resourceLabel ? subPath : undefined, profileId: binding?.id, projectId: scopeId
+  }, id => {
+    addTab({ kind: 'agent', threadId: id, title: 'Record thread' });
+    widenAgent();
+  }), [pluginId, panelPath, resourceLabel, subPath, binding?.id, scopeId, addTab, widenAgent]);
 
   let panelBody = null;
   if (closable?.kind === 'agent') {
     const tabId = closable.id;
     // The draft names what it is about; otherwise the page's own route does.
     const view = closable.draftView ?? subPath;
-    panelBody = (
+    const published = getPluginPageContext(page, publicationScope);
+    const recordTitle = published && published.view === view ? published.title : undefined;
+    const draftTitle = closable.draftView && closable.title !== 'Agent' ? closable.title : undefined;
+    const bot = closable.draftBot;
+    const pinned = bot && binding?.pinnedBots?.find(row => row.contributorId === bot.contributorId &&
+      row.botId === bot.botId && row.recordKinds?.includes(bot.recordKind) && bot.recordKind.startsWith(pluginId + '/') &&
+      (!scopeId || row.projectId === scopeId));
+    const botProvider = pinned && listNavPanels().find(row => row.pluginId === pinned.contributorId && row.experimental_profileBots)?.experimental_profileBots;
+    panelBody = bot && !closable.threadId ? <RecordBotComposer key={tabId + ':' + (closable.draftRevision ?? 0)} target={bot}
+      name={pinned?.name ?? closable.title} prompt={closable.draft ?? ''} recordThread={botProvider?.recordThread}
+      onThread={threadId => {
+        notifyRecordConversations();
+        if (pinned && profileId) rememberProfileAttention('thread:' + threadId, pinned.projectId, profileId);
+        const existing = panel.state.tabs.find(tab => tab.kind === 'agent' && tab.threadId === threadId);
+        if (existing) { panel.closeTab(tabId); panel.activateTab(existing.id); }
+        else panel.patchTab(tabId, { threadId, draft: undefined, draftView: undefined, draftBot: undefined });
+      }} /> : (
       <PanelAgentTab
         // A replaced draft remounts the composer so it seeds the new text.
         key={`${tabId}:${closable.draftRevision ?? 0}`}
@@ -215,7 +254,7 @@ function PluginResourceSidePanel({
         draftReferences={closable.draftReferences}
         draftProjectId={closable.draftProjectId}
         projectId={scopeId}
-        resourceLabel={resourceLabel}
+        resourceLabel={recordTitle ?? draftTitle ?? resourceLabel}
         pluginPanel={{ pluginId, panel: panelPath, ...(view ? { view } : {}) }}
         capturePageContext={() => {
           const context = getPluginPageContext(page, publicationScope);
@@ -224,7 +263,13 @@ function PluginResourceSidePanel({
           return { pluginId, panel: panelPath, ...(scopeId ? { projectId: scopeId } : {}),
             ...(currentView ? { view: currentView } : {}), ...(context ? { page: context } : {}) };
         }}
-        onCreated={(threadId) => panel.patchTab(tabId, { threadId, draft: undefined, draftReferences: undefined, draftSelection: undefined, draftProjectId: undefined, draftView: undefined })}
+        onCreated={(threadId) => {
+          // The composer upserts the host's thread before this callback. A global plugin page
+          // can create in a project other than the last one selected in the sidebar.
+          const thread = useThreads.getState().threads.find(row => row.id === threadId);
+          if (thread && profileId) rememberProfileAttention(`thread:${threadId}`, thread.projectId, profileId);
+          panel.patchTab(tabId, { threadId, draft: undefined, draftReferences: undefined, draftSelection: undefined, draftProjectId: undefined, draftView: undefined });
+        }}
         onOpenConversation={({ id, title }) => {
           // Reopening a conversation already in a tab focuses it, not a duplicate.
           const open = panel.state.tabs.find((tab) => tab.kind === 'agent' && tab.threadId === id);

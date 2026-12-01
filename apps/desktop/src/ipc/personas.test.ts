@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const settings = vi.hoisted(() => ({ customViewsEnabled: false }));
+vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { getConfig: () => settings } }));
+
 vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn() },
   dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn() },
@@ -12,6 +15,34 @@ vi.mock('@zana-ai/zcc-server/services/agents/squad-bundle', () => ({
 
 describe('registerPersonasIpc plugin contribution bridge', () => {
   beforeEach(() => vi.resetModules());
+
+  it('shares the bounded view assistant across native IPC, the Settings tester and desktop-backed browsers', async () => {
+    const { bindIpcCtx } = await import('./ctx.js');
+    const { registerPersonasIpc } = await import('./personas.js');
+    const { invokeSharedProduct } = await import('./shared-product-registry.js');
+    const { ipcMain } = await import('electron');
+    const { IPC } = await import('@zana-ai/zcc-desktop-contract');
+    const get = vi.fn(() => ({ id: 'builtin:customize-view', provider: 'openai', model: 'gpt-4o' }));
+    const run = vi.fn(async () => ({ ok: true, text: '{}', ms: 1, provider: 'openai' }));
+    const events = { on: vi.fn() };
+    bindIpcCtx({ personas: events, teams: events, quickPrompts: events,
+      promptRegistry: { ...events, get }, llmService: { run }, safeSend: vi.fn() } as any);
+    registerPersonasIpc();
+    const vars = { request: 'Rename', view: JSON.stringify({ name: 'Sales', home: null, destinations: [], bots: [], canEditBots: false, showContext: null }) };
+    const testChannel = vi.mocked(ipcMain.handle).mock.calls.findLast(([name]) => name === IPC.llmPrompts.test)!;
+    settings.customViewsEnabled = false;
+    await expect(testChannel[1]({} as never, 'builtin:customize-view', vars)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('Custom views') });
+    await expect(invokeSharedProduct({ method: 'llmPrompts.customizeView', args: [vars] })).resolves.toMatchObject({ ok: false });
+    expect(run).not.toHaveBeenCalled();
+    settings.customViewsEnabled = true;
+    await expect(testChannel[1]({} as never, 'builtin:customize-view', vars)).resolves.toMatchObject({ ok: true });
+    await expect(invokeSharedProduct({ method: 'llmPrompts.customizeView', args: [vars] })).resolves.toMatchObject({ ok: true });
+    await expect(invokeSharedProduct({ method: 'llmPrompts.customizeView', args: [{ view: '{}', request: ' ' }] }))
+      .resolves.toMatchObject({ ok: false });
+    expect(get).toHaveBeenCalledWith('builtin:customize-view');
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o', disableTools: true }), vars);
+  });
 
   it('forwards a plugin persona/team contribution to the host-stamped registry, rejecting a missing pluginId', async () => {
     const { bindIpcCtx } = await import('./ctx.js');

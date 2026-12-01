@@ -21,6 +21,8 @@ export interface ScaffoldPluginArgs {
   pluginSdkVersion?: string;
   /** When false, skip files that already exist. Default true (never clobber). */
   skipExisting?: boolean;
+  /** Keep a personal view page out of the global sidebar until its owner adds it. */
+  unlisted?: boolean;
 }
 
 export interface ScaffoldPluginResult {
@@ -39,6 +41,7 @@ async function writeIfAbsent(file: string, contents: string, skipExisting: boole
 export async function scaffoldPlugin(args: ScaffoldPluginArgs): Promise<ScaffoldPluginResult> {
   const kind = clampPluginStarterKind(args.kind);
   const opts: PluginScaffoldFiles = {
+    unlisted: args.unlisted,
     id: args.id,
     name: args.name,
     description: args.description || `${args.name} plugin`,

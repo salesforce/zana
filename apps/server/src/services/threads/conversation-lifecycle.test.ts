@@ -102,6 +102,7 @@ vi.mock('@zana-ai/zcc-db', () => {
   clearConversationSessionsOpenForHost: vi.fn(),
   setConversationProviderThreadId: vi.fn(),
   archiveConversationThread: vi.fn(),
+  recordConversationPage: vi.fn(() => undefined),
   unarchiveConversationThread: vi.fn((_db, id) => ({ ...thread, id, archivedAt: null })),
   appendConversationThreadEvent: vi.fn((_db, input) => ({
     id: 'evt-client',

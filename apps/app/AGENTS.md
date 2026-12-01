@@ -1,5 +1,9 @@
 # Renderer (apps/app) Coupling Notes
 
+## Custom views in Basic and Advanced
+
+Both interfaces use the same Custom views experiment and saved selection. Basic starts on chat and only shows pages checked under **Available in Basic** in the editor. Work mode plugins can identify related routes with `destinationForPath` so a selected page can open its records without exposing sibling pages. Project-scoped windows retain their project navigation.
+
 ## Shared CSS classes for disk extensions
 
 **Invariant:** `gus-*` / `zana-*` CSS classes in `apps/app/src/styles/global.css` cascade into disk extensions.
@@ -55,3 +59,5 @@ Every plugin page (nav panel, project tab, legacy module, detached plugin window
 `SidebarRail` owns destination hiding for both global and project rails. Keep the full catalogue in `useSortableSidebarNav` and filter only while rendering; otherwise hiding drops saved positions. `sidebarNavHidden` / `projectSidebarNavHidden` persist independently on AppConfig and hydrate through `applySidebarChrome`, including config changes from other windows. Main normalizes and bounds the id lists in the project config store.
 
 Hidden destinations remain enabled and reachable through More, the last icon button in the utility bar. Its menu opens upward. Customize navigation lists available rows (including hidden ones); collection sections and Settings stay accessible. Restore defaults writes visibility and order together; failed writes roll back. Tests: `components/sidebar/SidebarNavigation.test.tsx`, `e2e/sidebar-visibility.spec.ts`.
+
+Every view can combine contributed pages, provider sidebars, pinned bots and the host’s Machines and Projects tree. Keep their visibility and order in the individual view. Render each contributed section with its own provider binding, and preserve the chosen view when opening its links. The expanded sidebar, compact rail, mobile picker and AI view editor use the same catalogue.

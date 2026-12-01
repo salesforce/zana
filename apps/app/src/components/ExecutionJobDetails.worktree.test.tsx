@@ -1,6 +1,7 @@
 /**
  * @vitest-environment happy-dom
  */
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutionBoardSnapshot } from '@zana-ai/zcc-domain/product';
@@ -114,13 +115,15 @@ describe('retained Squad worktree controls', () => {
     useTeams.setState({ teams: [{ id: 'team-1', orchestratorPersonaId: 'lead', slots: [{ personaId: 'dev' }] }] as never });
     usePersonas.setState({ personas: [{ id: 'lead', name: 'Lead' }, { id: 'dev', name: 'Dev' }, { id: 'outsider', name: 'Outsider' }] as never });
     mount();
-    const picker = await screen.findByLabelText('Follow-up persona') as HTMLSelectElement;
-    expect(picker.value).toBe('');
-    expect(Array.from(picker.options).map((o) => o.value)).toEqual(['', 'lead', 'dev']);
+    const picker = await screen.findByRole('button', { name: 'Follow-up persona' });
+    expect(picker.textContent).toBe('Squad coordinator (default)');
+    fireEvent.click(picker);
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Squad coordinator (default)', 'Lead', 'Dev']);
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
     fireEvent.change(screen.getByLabelText('Follow-up agent instruction'), { target: { value: 'go' } });
     fireEvent.click(screen.getByRole('button', { name: 'Instruct an agent' }));
     await waitFor(() => expect(worktreeAction).toHaveBeenLastCalledWith('project-1', 'execution-1', 7, 'instruct', 'go', undefined));
-    fireEvent.change(picker, { target: { value: 'dev' } });
+    choosePicklistValue(picker, 'dev');
     fireEvent.change(screen.getByLabelText('Follow-up agent instruction'), { target: { value: 'again' } });
     fireEvent.click(screen.getByRole('button', { name: 'Instruct an agent' }));
     await waitFor(() => expect(worktreeAction).toHaveBeenLastCalledWith('project-1', 'execution-1', 7, 'instruct', 'again', 'dev'));

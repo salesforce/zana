@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // The page frame asks for page-runtime.js, which happy-dom does not load.
 // @vitest-environment-options { "settings": { "handleDisabledFileLoadingAsSuccess": true } }
+import { choosePicklistValue, openPicklist } from '../../../../scripts/testing/picklist.js';
 import { act, cleanup as cleanupRender, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -539,19 +540,19 @@ describe('adding from a template', () => {
     expect(screen.getByRole('menuitem', { name: /^Upload files/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add to doc' }));
     openTemplates();
-    const select = await screen.findByRole('combobox');
-    await waitFor(() => expect(select.querySelectorAll('option').length).toBeGreaterThan(1));
+    const select = await screen.findByRole('button', { name: 'Template' });
+    await waitFor(() => expect(openPicklist(select).querySelectorAll('[role="option"]').length).toBeGreaterThan(1));
     expect((within(screen.getByRole('dialog')).getByRole('button', { name: 'Add files' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(select, { target: { value: 'technical' } });
+    choosePicklistValue(select, 'technical');
     const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add files' }));
     await waitFor(() => expect(harness.toasts.some((toast) => toast.message.startsWith('Added'))).toBe(true));
 
     // Adding the same template again numbers the files instead of failing.
     openTemplates();
-    const again = await screen.findByRole('combobox');
-    await waitFor(() => expect(again.querySelectorAll('option').length).toBeGreaterThan(1));
-    fireEvent.change(again, { target: { value: 'technical' } });
+    const again = await screen.findByRole('button', { name: 'Template' });
+    await waitFor(() => expect(openPicklist(again).querySelectorAll('[role="option"]').length).toBeGreaterThan(1));
+    choosePicklistValue(again, 'technical');
     await waitFor(() => expect(within(screen.getByRole('dialog')).getByText(/README\.md is added as README-2\.md/)).toBeTruthy());
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add files' }));
     await waitFor(() => expect(harness.toasts.some((toast) => /renamed README\.md to README-2\.md/.test(toast.message))).toBe(true));
@@ -565,9 +566,9 @@ describe('adding from a template', () => {
     await findPane('README.md');
     fireEvent.click(screen.getByRole('button', { name: 'Add to doc' }));
     fireEvent.click(screen.getByRole('menuitem', { name: /^From template/ }));
-    const select = await screen.findByRole('combobox');
-    await waitFor(() => expect(select.querySelectorAll('option').length).toBeGreaterThan(1));
-    fireEvent.change(select, { target: { value: 'technical' } });
+    const select = await screen.findByRole('button', { name: 'Template' });
+    await waitFor(() => expect(openPicklist(select).querySelectorAll('[role="option"]').length).toBeGreaterThan(1));
+    choosePicklistValue(select, 'technical');
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add files' }));
     await waitFor(() => expect(harness.toasts.some((toast) => /renamed README\.md to README-2\.md/.test(toast.message))).toBe(true));
     expect(harness.store.readFile(doc.id, 'README.md').content).toBe('mine');
@@ -1271,8 +1272,8 @@ describe('agents', () => {
     renderDoc(harness, doc.id);
     await findPane('README.md');
     fireEvent.click(screen.getByRole('button', { name: /Ask agent/ }));
-    const runIn = await screen.findByRole('combobox');
-    await waitFor(() => expect((runIn as HTMLSelectElement).value).toBe('quick'));
+    const runIn = await screen.findByRole('button', { name: 'Run in' });
+    await waitFor(() => expect(runIn.textContent).toBe('Default Project'));
     fireEvent.click(screen.getByRole('menuitem', { name: /^Fill the gaps/ }));
     await waitFor(() => expect(harness.spawn).toHaveBeenCalledTimes(1));
     expect((harness.spawn.mock.calls[0] as unknown as [{ projectId: string }])[0].projectId).toBe('quick');
@@ -1284,10 +1285,10 @@ describe('agents', () => {
     renderDoc(harness, doc.id, { contextProjectId: 'p2' });
     await findPane('README.md');
     fireEvent.click(screen.getByRole('button', { name: /Ask agent/ }));
-    const runIn = await screen.findByRole('combobox');
-    await waitFor(() => expect((runIn as HTMLSelectElement).value).toBe('p2'));
+    const runIn = await screen.findByRole('button', { name: 'Run in' });
+    await waitFor(() => expect(runIn.textContent).toBe('Site'));
     expect(screen.queryByRole('checkbox', { name: /Focus on/ })).not.toBeNull();
-    fireEvent.change(runIn, { target: { value: 'p1' } });
+    choosePicklistValue(runIn, 'p1');
     fireEvent.click(screen.getByRole('menuitem', { name: /^Fill the gaps/ }));
     await waitFor(() => expect(harness.spawn).toHaveBeenCalledTimes(1));
     expect((harness.spawn.mock.calls[0] as unknown as [{ projectId: string }])[0].projectId).toBe('p1');
@@ -1299,7 +1300,9 @@ describe('agents', () => {
     renderDoc(harness, doc.id);
     await findPane('README.md');
     fireEvent.click(screen.getByRole('button', { name: /Ask agent/ }));
-    expect(await screen.findByRole('option', { name: 'No projects' })).toBeTruthy();
+    const projects = await screen.findByRole('button', { name: 'Run in' });
+    expect(projects).toHaveProperty('disabled', true);
+    expect(projects.textContent).toBe('No projects');
     fireEvent.click(screen.getByRole('menuitem', { name: /^Add diagrams/ }));
     expect(harness.toasts).toContainEqual({ message: 'Add a project first: agents run inside a project.', kind: 'error' });
     expect(harness.spawn).not.toHaveBeenCalled();

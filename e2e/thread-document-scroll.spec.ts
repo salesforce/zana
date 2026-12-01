@@ -35,9 +35,8 @@ test('Docs file preview preserves scroll while the thread receives content', asy
   }, documentPath);
   const opener = detail.getByTestId('thread-file-open-with');
   await expect(opener).toBeVisible({ timeout: 30_000 });
-  const docsValue = await opener.locator('option').filter({ hasText: /^Docs$/ }).getAttribute('value');
-  expect(docsValue).toBeTruthy();
-  await opener.selectOption(docsValue!);
+  await opener.click();
+  await opener.page().getByRole('option', { name: 'Docs', exact: true }).click();
   const preview = detail.getByTestId('thread-file-preview');
   await expect(preview).toContainText('Section 99');
   await preview.evaluate((node) => {

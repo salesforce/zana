@@ -13,6 +13,7 @@ export const SHARED_PRODUCT_FAMILIES: Readonly<Record<string, readonly string[]>
   teams: ['list', 'save', 'duplicate', 'delete', 'startJob', 'preview', 'contribute'],
   executionBoard: ['listProject', 'snapshot', 'readArtifact', 'dismiss', 'stop', 'retry', 'retryWork', 'releaseWork', 'reassignWork', 'respond', 'resume', 'retryDelivery', 'clearResumeToken'],
   quickPrompts: ['list', 'save', 'delete'],
+  llmPrompts: ['customizeView'],
   extensions: ['list']
 };
 export const SHARED_PRODUCT_METHODS: ReadonlyMap<string, string> = new Map(Object.entries(SHARED_PRODUCT_FAMILIES).flatMap(([family, methods]) => methods.map(method => [

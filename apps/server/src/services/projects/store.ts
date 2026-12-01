@@ -5,7 +5,7 @@ import { isGlobalSquadTransport, isLaunchMode } from '@zana-ai/zcc-domain/squad-
 import { parseOnboardingProgress } from '@zana-ai/zcc-domain/onboarding';
 import { projectConfigCompatibility } from '@zana-ai/zcc-domain/harness-config-compatibility';
 import { normalizeThreadProviderDefault, threadProviderIdForHarnessFamily } from '@zana-ai/zcc-domain/launch-provider';
-import { isNotificationLevel, isOwnNotificationLevel, isProjectIcon } from '@zana-ai/zcc-domain';
+import { parseViewProfilePreferences, isNotificationLevel, isOwnNotificationLevel, isProjectIcon } from '@zana-ai/zcc-domain';
 import { app } from 'electron';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, renameSync, rmSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
@@ -960,6 +960,11 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   }
   if (typeof input.hideSchedulelessProjects === 'boolean') {
     normalized.hideSchedulelessProjects = input.hideSchedulelessProjects;
+  }
+  if (typeof input.customViewsEnabled === 'boolean') normalized.customViewsEnabled = input.customViewsEnabled;
+  if (input.viewProfilePreferences !== undefined) {
+    const preferences = parseViewProfilePreferences(input.viewProfilePreferences);
+    if (preferences) normalized.viewProfilePreferences = preferences;
   }
   const normalizeNavOrder = (value: unknown): string[] | undefined => {
     if (!Array.isArray(value)) return undefined;

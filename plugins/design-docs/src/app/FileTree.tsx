@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Bot, ChevronDown, ChevronRight, FilePlus2, Folder, FolderOpen, Home, LayoutTemplate, Link2, MoreHorizontal, PanelLeftClose, Pencil, Plus, Star, Trash2, Upload } from 'lucide-react';
 import type { DesignDocDetail, DesignDocFileMeta } from '../shared/contract.js';
@@ -138,12 +139,8 @@ function TemplateDialog({ docId, existing, onClose, onAdded }: { docId: string; 
     >
       <label className="dd-field">
         <span className="dd-field-label">Template</span>
-        <select className="dd-input dd-select" value={key} onChange={(event) => setKey(event.target.value)}>
-          <option value="">Choose a template…</option>
-          {list.map((template) => (
-            <option key={template.key} value={template.key}>{template.label}</option>
-          ))}
-        </select>
+        <PopoverPicklist ariaLabel="Template" className="dd-input dd-select" value={key}
+          options={[{ value: '', label: 'Choose a template…' }, ...list.map(template => ({ value: template.key, label: template.label }))]} onChange={setKey} />
       </label>
       {chosen ? (
         <p className="dd-muted dd-field-help">

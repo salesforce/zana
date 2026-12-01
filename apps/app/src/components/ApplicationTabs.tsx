@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { usePersistedTabBucket } from '../hooks/usePersistedTabBucket.js';
 import type { Project } from '@zana-ai/zcc-domain/product';
 import {
   FolderPlus,
@@ -26,7 +27,6 @@ import {
 import { getScopedProjectId } from '../lib/windowScope.js';
 import {
   applicationTabId,
-  saveApplicationTabs,
   useApplicationTabs,
   type ApplicationTab,
   type ClosedApplicationTab,
@@ -67,15 +67,22 @@ import { agentTabView } from './agentTabView.js';
 /** Content adapters supply identity, live metadata and lifecycle rules to one tab shell. */
 export function ApplicationTabs({
   includeThreads = true,
-  project
+  project,
+  leading,
+  profileHome,
+  profileId
 }: {
   includeThreads?: boolean;
   project?: Project | null;
+  leading?: ReactNode;
+  profileHome?: string;
+  profileId?: string;
 }) {
   const route = useRouteState();
   const location = useLocation();
   const navigate = useNavigate();
   const scope = getScopedProjectId();
+  usePersistedTabBucket(scope, profileId);
   const threads = useThreads((s) => s.threads);
   const projects = useData((s) => s.projects);
   const projectsLoaded = useData((s) => s.configLoaded);
@@ -86,7 +93,6 @@ export function ApplicationTabs({
   const setups = useSetupPages((s) => s.pages);
   const open = useApplicationTabs((s) => s.open);
   const closed = useApplicationTabs((s) => s.closed);
-  const initialized = useApplicationTabs((s) => s.initializedScope);
   // Plugin tab state is read through plain getters; these subscriptions re-render when it changes.
   usePluginAppModules((s) => s.reconciled && s.modules);
   usePinnedItemOverrides((s) => s.byId);
@@ -108,15 +114,8 @@ export function ApplicationTabs({
   }, [terminals, open]);
   const currentPath = useRef(location.pathname);
   currentPath.current = location.pathname;
-  const fallback = scope ? getProjectRoutePath(scope) : getAgentsRoutePath();
+  const fallback = profileHome ?? (scope ? getProjectRoutePath(scope) : getAgentsRoutePath());
 
-  useLayoutEffect(() => {
-    useApplicationTabs.getState().initialize(sessionStorage, scope);
-  }, [scope]);
-  useEffect(() => {
-    if (initialized === scope)
-      saveApplicationTabs(sessionStorage, { open, closed });
-  }, [open, closed, scope, initialized]);
   useEffect(() => {
     if (includeThreads) void useThreads.getState().load();
   }, [includeThreads]);
@@ -465,12 +464,12 @@ export function ApplicationTabs({
   });
   const lastClosed: ClosedApplicationTab | undefined = [...closed]
     .reverse()
-    .find((tab) =>
+    .find((tab) => (
       tab.kind === 'plugin'
         ? validPlugin(tab)
         : includeThreads &&
           (tab.kind === 'agent' ? !!validAgent(tab) : !!validThread(tab))
-    );
+    ));
   const activePluginTab = open.find(
     (tab): tab is PluginApplicationTab =>
       tab.kind === 'plugin' && pluginTabPath(tab) === location.pathname
@@ -524,10 +523,11 @@ export function ApplicationTabs({
           `${busy === 1 ? '1 tab stays' : `${busy} tabs stay`} open while setup is in progress`
         );
   };
+  const projectButton = project ? <TitlebarProjectButton key={project.id} project={project} /> : undefined;
   return (
     <ApplicationTabBar
       tabs={views}
-      leading={project ? <TitlebarProjectButton key={project.id} project={project} /> : undefined}
+      leading={leading ? <>{leading}{projectButton}</> : projectButton}
       onSelect={select}
       onClose={close}
       onHover={hover}

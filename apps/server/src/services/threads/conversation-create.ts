@@ -1,9 +1,11 @@
+import { resolveUnmanagedAttach } from './host-unmanaged-path.js';
 import { authorizedServiceTier } from './provider-service-tier.js';
 import { normalizePortableAttachments } from '../projects/portable-attachments.js';
 import { projectOnHost, ProjectSourceUnavailableError } from '@zana-ai/zcc-domain/project';
 import type { ThreadStartResult } from '@zana-ai/zcc-contracts/host-rpc';
 import {
   appendConversationThreadEvent,
+  markRecordDispatchStarted,
   createConversationThread,
   createEnvironment,
   findProjectEnvironmentByHostPath,
@@ -36,7 +38,6 @@ import { AmbiguousHostError, HostUnavailableError } from '../../http/host-hub.js
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { applyLoggedConversationLifecycleEvent, scheduleConversationSteerFlush } from './conversation-lifecycle-outcome.js';
 import { emitPluginThreadEvent } from '../../plugins/thread-events.js';
-import { unmanagedAttachRefusal } from './workspace-path-claims.js';
 import { managedPathOnHost } from './host-managed-path.js';
 import { resolvePersonalTargetPathOnHost } from './host-personal-path.js';
 import {
@@ -112,6 +113,7 @@ export interface CreateConversationInput {
   parentThreadId?: string;
   visibility?: 'visible' | 'hidden';
   originPluginId?: string | null;
+  recordBinding?: import('@zana-ai/zcc-db').RecordConversationBinding;
   pluginMetadata?: import('@zana-ai/zcc-domain/thread-runtime').JsonObject;
   automatedSkillIds?: string[];
   /** Who produced the opening prompt; absent means a person. */
@@ -255,6 +257,8 @@ async function startConversationOnHost(
     : undefined;
   const release = args.lease.retain();
   try {
+    // After dispatch can reach the host, retries must reopen this thread even if its acknowledgement is lost.
+    if (args.input.recordBinding) markRecordDispatchStarted(ctx.db, args.thread.id);
     startLiveTurnCommand(ctx, {
       hostId: args.hostId,
       command: {
@@ -487,14 +491,13 @@ export async function createConversationFromRequest(
   choice = spawnChoice.choice;
   const dropCwd = spawnChoice.dropCwd;
 
+  const requestedWorkspacePath = workspacePath;
   if (choice.kind === 'unmanaged' || input.checkout) {
-    const refusal = unmanagedAttachRefusal(ctx.db, {
-      dataDir: ctx.dataDir,
-      checksOutBranch: Boolean(input.checkout),
-      hostId,
-      path: workspacePath,
-      projectId: project.id
-    });
+    const { path, refusal } = await resolveUnmanagedAttach(ctx, {
+      hostId, primaryHostId: primary?.id, projectId: project.id, requestedPath: requestedWorkspacePath,
+      checksOutBranch: Boolean(input.checkout)
+    }).catch(error => { throw mapHostError(error); });
+    workspacePath = path;
     if (refusal) {
       throw new ThreadCreateError(409, refusal.reason, refusal.message);
     }
@@ -504,7 +507,7 @@ export async function createConversationFromRequest(
   const providerId = canonicalThreadProviderId(input.providerId);
 
   if (choice.kind === 'unmanaged') {
-    const existingUnmanaged = findProjectEnvironmentByHostPath(ctx.db, project.id, hostId, workspacePath);
+    const existingUnmanaged = findProjectEnvironmentByHostPath(ctx.db, project.id, hostId, workspacePath, requestedWorkspacePath);
     if (existingUnmanaged) {
       choice = { kind: 'reuse', environmentId: existingUnmanaged.id };
     }
@@ -695,7 +698,7 @@ export async function createConversationFromRequest(
     const message = error instanceof Error ? error.message : String(error);
     if (!message.includes('UNIQUE constraint failed: environments.')) throw error;
     const path = choice.kind === 'unmanaged' ? workspacePath : null;
-    const existing = path ? findProjectEnvironmentByHostPath(ctx.db, project.id, hostId, path) : null;
+    const existing = path ? findProjectEnvironmentByHostPath(ctx.db, project.id, hostId, path, requestedWorkspacePath) : null;
     if (!existing) throw error;
     choice = { kind: 'reuse', environmentId: existing.id };
     const thread = ctx.db.transaction(() => {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { profileBotSuggestionsSchema, viewProfileCatalogSchema } from './view-profile-catalog.js';
 import { MARKETPLACE_OVERVIEW_MAX_CHARS } from './plugin-overview.js';
 
 export const marketplaceSourceNpmSchema = z
@@ -83,7 +84,10 @@ export const marketplaceCatalogRowSchema = z
     lastRefreshAt: z.number().nullable(),
     lastAttemptAt: z.number().nullable(),
     lastError: z.string().nullable(),
-    official: z.boolean()
+    official: z.boolean(),
+    viewProfiles: viewProfileCatalogSchema.optional(),
+    viewProfilesError: z.string().max(160).optional(),
+    profileBotSuggestions: profileBotSuggestionsSchema.optional()
   })
   .strict();
 export type MarketplaceCatalogRow = z.infer<typeof marketplaceCatalogRowSchema>;

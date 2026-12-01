@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs';
 import { resolveContainedReal } from '@zana-ai/zcc-path-confine';
 import { parseMarketplaceIndex, type MarketplaceIndex } from './marketplace.js';
 import { defaultFetchJson } from './plugin-process.js';
-import { pluginPackIndexSchema, type PluginPackIndex } from '@zana-ai/zcc-domain';
+import { pluginPackIndexSchema, profileBotSuggestionsSchema, type ProfileBotSuggestions, viewProfileCatalogSchema, type ViewProfileCatalog, type PluginPackIndex } from '@zana-ai/zcc-domain';
 import { pluginGitFailure, runPluginGitCommand } from './plugin-git-command.js';
 
 export const MARKETPLACE_MANIFEST_FILENAME = 'marketplace.json';
@@ -158,6 +158,7 @@ export interface MarketplaceMaterializeOptions {
   timeoutMs?: number;
   /** Explicit catalogue refreshes load the optional, backwards-compatible sidecar. */
   includePacks?: boolean;
+  includeViewProfiles?: boolean;
   /** Seed path only: must not invoke terminal, askpass, or credential-helper UI. */
   nonInteractive?: boolean;
   /** Test seam for controlled Git lifecycle execution. */
@@ -196,39 +197,56 @@ export interface MarketplacePackSidecar {
   packsError: string | null;
 }
 
-async function readMarketplacePacks(directory: string): Promise<MarketplacePackSidecar> {
+export interface MarketplaceProfileSidecar {
+  viewProfiles: ViewProfileCatalog | null;
+  profileBotSuggestions: ProfileBotSuggestions | null;
+  viewProfilesError: string | null;
+}
+
+async function readSidecar(directory: string, filename: string): Promise<unknown> {
+  const file = await resolveContainedReal(realpathSync(directory), filename);
+  if (!file) return undefined;
+  if ((await stat(file)).size > 1_048_576) throw new Error('sidecar too large');
+  return JSON.parse(await readFile(file, 'utf8'));
+}
+
+async function optionalSidecar<T>(
+  filename: string,
+  load: (filename: string) => Promise<unknown>,
+  parse: (raw: unknown) => T
+): Promise<{ data: T | null; error: string | null }> {
   try {
-    const realRoot = realpathSync(directory);
-    const file = await resolveContainedReal(realRoot, MARKETPLACE_PACKS_FILENAME);
-    if (!file) return { packs: null, packsError: null };
-    if ((await stat(file)).size > 1_048_576) throw new Error('sidecar too large');
-    return { packs: pluginPackIndexSchema.parse(JSON.parse(await readFile(file, 'utf8'))), packsError: null };
-  } catch {
-    // Optional packs must never invalidate the ordinary plugin catalogue.
-    return { packs: null, packsError: 'Unable to read a valid packs.json sidecar' };
+    const raw = await load(filename);
+    return { data: raw === undefined ? null : parse(raw), error: null };
+  } catch (error) {
+    const missing = error instanceof Error && /(?:fetch failed:|HTTP)\s*404\b/u.test(error.message);
+    return { data: null, error: missing ? null : `Unable to read a valid ${filename} sidecar` };
   }
 }
 
-async function fetchMarketplacePacks(manifestUrl: string, fetchJson: (url: string) => Promise<unknown>): Promise<MarketplacePackSidecar> {
-  try {
-    const url = new URL(MARKETPLACE_PACKS_FILENAME, manifestUrl).toString();
-    return { packs: pluginPackIndexSchema.parse(await fetchJson(url)), packsError: null };
-  } catch (error) {
-    const missing = error instanceof Error && /(?:fetch failed:|HTTP)\s*404\b/u.test(error.message);
-    return { packs: null, packsError: missing ? null : 'Unable to read a valid packs.json sidecar' };
-  }
+async function materializeSidecars(options: MarketplaceMaterializeOptions, load: (filename: string) => Promise<unknown>) {
+  const [packs, profiles, suggestions] = await Promise.all([
+    options.includePacks && optionalSidecar(MARKETPLACE_PACKS_FILENAME, load, raw => pluginPackIndexSchema.parse(raw)),
+    options.includeViewProfiles && optionalSidecar('view-profiles.json', load, raw => viewProfileCatalogSchema.parse(raw)),
+    options.includeViewProfiles && optionalSidecar('profile-bot-suggestions.json', load, raw => profileBotSuggestionsSchema.parse(raw))
+  ]);
+  return {
+    ...(packs ? { packs: packs.data, packsError: packs.error } : {}),
+    ...(profiles ? { viewProfiles: profiles.data, viewProfilesError: profiles.error } : {}),
+    ...(suggestions ? { profileBotSuggestions: suggestions.data } : {})
+  };
 }
 
 export async function materializeMarketplaceSource(
   source: MarketplaceSource,
   fetchJson: (url: string) => Promise<unknown> = defaultFetchJson,
   options: MarketplaceMaterializeOptions = {}
-): Promise<{ source: MarketplaceSource; index: MarketplaceIndex } & Partial<MarketplacePackSidecar>> {
+): Promise<{ source: MarketplaceSource; index: MarketplaceIndex } & Partial<MarketplacePackSidecar & MarketplaceProfileSidecar>> {
   if (source.kind === 'path') {
     const isDirectory = await stat(source.directory).then((entry) => entry.isDirectory()).catch(() => false);
     if (!isDirectory) throw new Error(`marketplace directory does not exist: ${source.directory}`);
     const index = await readMarketplaceJson(source.directory);
-    return { source, index, ...(options.includePacks ? await readMarketplacePacks(source.directory) : {}) };
+    return { source, index, ...await materializeSidecars(options, filename => readSidecar(source.directory, filename)) };
   }
   const candidates = resolveMarketplaceSource(source);
   let manifestError: unknown;
@@ -236,7 +254,7 @@ export async function materializeMarketplaceSource(
     if (candidate.kind === 'https') {
       try {
         const index = parseMarketplaceIndex(await fetchJson(candidate.manifestUrl));
-        return { source: candidate, index, ...(options.includePacks ? await fetchMarketplacePacks(candidate.manifestUrl, fetchJson) : {}) };
+        return { source: candidate, index, ...await materializeSidecars(options, filename => fetchJson(new URL(filename, candidate.manifestUrl).toString())) };
       } catch (error) {
         if (!isNotManifestError(error)) throw error;
         manifestError = error;
@@ -259,7 +277,7 @@ export async function materializeMarketplaceSource(
           cloneArgs.push(candidate.url, staging);
           await (options.runGit ?? runGit)(cloneArgs, options);
           const index = await readMarketplaceJson(staging);
-          return { source: candidate, index, ...(options.includePacks ? await readMarketplacePacks(staging) : {}) };
+          return { source: candidate, index, ...await materializeSidecars(options, filename => readSidecar(staging, filename)) };
         } finally {
           await rm(staging, { recursive: true, force: true }).catch(() => undefined);
         }

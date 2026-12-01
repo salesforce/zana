@@ -1,3 +1,4 @@
+import type { ViewProfilePreferences } from './view-profile-preferences.js';
 import type { ApiErrorResumeConfig } from './api-error-resume.js';
 import type { AgentsViewId } from './agents-view.js';
 export { isAgentsViewId, type AgentsViewId } from './agents-view.js';
@@ -2186,6 +2187,10 @@ export interface AppConfig {
   projectSidebarNavOrder?: string[];
   /** Hidden global sidebar destinations; hiding does not disable a plugin. */
   sidebarNavHidden?: string[];
+  /** Enable the experimental view switcher, editor and marketplace collection. Defaults to false. */
+  customViewsEnabled?: boolean;
+  /** Local desktop layouts and their default, stored independently of the renderer origin. */
+  viewProfilePreferences?: ViewProfilePreferences;
   /** Hidden project sidebar destinations, independent of the global rail. */
   projectSidebarNavHidden?: string[];
   /** Nav sidebar width in px. Absent ⇒ CSS default (256). Clamped [256, 480]. */

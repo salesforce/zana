@@ -1,0 +1,31 @@
+.ext-market-scroller.profile-templates { display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
+.profile-templates > .ext-market-search { flex: 0 0 auto; min-height: 34px; min-width: 0; }
+.profile-templates > .ext-market-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.profile-templates-toolbar { display: flex; justify-content: space-between; gap: 8px; }
+.profile-templates h3, .profile-template-card h4, .profile-template-card p { margin: 0; }
+.profile-template-cards { display: grid; gap: 10px; }
+.profile-template-card { display: flex; align-items: center; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-panel); }
+.profile-template-card > div { flex: 1; min-width: 0; }
+.profile-template-card h4 { font-size: 14px; }
+.profile-template-card p { margin: 5px 0; }
+.profile-template-card small, .profile-template-card p, .profile-template-details dt { color: var(--text-muted); }
+.profile-template-icon { color: var(--accent); display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 8px; background: var(--bg-hover); flex-shrink: 0; }
+.profile-template-details { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 9px 18px; }
+.profile-template-details dd { margin: 0; overflow-wrap: anywhere; }
+.profile-template-connection { display: grid; gap: 5px; }
+@media (max-width: 560px) {
+  .profile-template-card { flex-wrap: wrap; padding: 12px; gap: 9px; }
+  .profile-template-card > div { min-width: min(100%, 140px); }
+}
+
+.profile-templates-toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.profile-template-export { display: grid; gap: 12px; }
+.profile-template-export label { display: grid; gap: 5px; }
+.profile-template-export textarea { resize: vertical; min-height: 60px; }
+
+.profile-template-bots { min-width: 0; margin: 12px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.profile-template-bots legend { font-weight: 600; }
+.profile-template-bots p { margin: 0 0 6px; }
+.profile-suggested-bot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; align-items: center; padding: 8px 0; }
+.profile-suggested-bot small { display: block; color: var(--text-muted); }
+.profile-suggested-bot .launch-model-picker-trigger { width: auto; max-width: 100%; }

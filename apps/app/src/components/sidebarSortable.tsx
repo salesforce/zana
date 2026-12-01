@@ -100,7 +100,8 @@ export function useSortableSidebarNav(
   storageKey: string,
   availableIds: readonly string[],
   pinnedIds: readonly string[],
-  trailingIds: readonly string[] = []
+  trailingIds: readonly string[] = [],
+  profileOrder?: { order: readonly string[]; onChange(order: string[]): void }
 ) {
   const storedNavOrder = useUi((s) =>
     storageKey === PROJECT_NAV_ORDER_KEY ? s.projectSidebarNavOrder : s.sidebarNavOrder
@@ -111,7 +112,7 @@ export function useSortableSidebarNav(
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  const orderedNavIds = normalizeSidebarNavOrder(storedNavOrder, availableIds, pinnedIds, trailingIds);
+  const orderedNavIds = normalizeSidebarNavOrder(profileOrder?.order ?? storedNavOrder, availableIds, pinnedIds, trailingIds);
   const pinnedSet = new Set(pinnedIds);
   const trailingSet = new Set(trailingIds);
   const pinnedNavIds = orderedNavIds.filter((id) => pinnedSet.has(id));
@@ -145,7 +146,8 @@ export function useSortableSidebarNav(
       pinnedIds,
       trailingIds
     );
-    useUi.getState().setSidebarNavOrder(storageKey, next);
+    if (profileOrder) profileOrder.onChange(next);
+    else useUi.getState().setSidebarNavOrder(storageKey, next);
   };
 
   const onDragStart = ({ activatorEvent }: DragStartEvent) => {

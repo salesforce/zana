@@ -80,6 +80,16 @@ describe('PromptRegistry', () => {
     expect(improve?.userTemplate).toContain('{{prompt}}');
   });
 
+  it('ships the view suggestion prompt with editable layout and request inputs', () => {
+    const entry = registry.get('builtin:customize-view')!;
+    expect(entry).toMatchObject({ source: 'builtin', provider: 'claude-cli', model: 'haiku' });
+    expect(fillTemplate(entry.userTemplate, { view: '{"name":"Sales"}', request: 'Pin Scout' }))
+      .toMatch(/"Sales"[\s\S]+Pin Scout/);
+    for (const field of ['name', 'home', 'show', 'hide', 'order', 'pin', 'unpin', 'showContext']) {
+      expect(entry.systemPrompt).toContain(field);
+    }
+  });
+
   it('saveUser shadows a built-in by id', () => {
     const base = registry.get('builtin:tab-namer')!;
     registry.saveUser({ ...base, label: 'My Namer', model: 'sonnet' });

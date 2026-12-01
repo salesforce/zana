@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../components/ui/PopoverPicklist.js';
 import { useEffect, useState } from 'react';
 import { sortHarnessDisplayRows } from '@/lib/harness-display-order';
 import { machineSearchId } from '@/lib/settings-search/providers/machines';
@@ -253,17 +254,20 @@ export function MachineCard({
         <div className="machine-card-actions">
           <label className="machines-ceiling" data-settings-target="machines.permission-ceiling">
             <span>Permission ceiling</span>
-            <select
+            <PopoverPicklist
+              ariaLabel="Permission ceiling"
               value={host.maxPermissionMode}
               title={`Agents on this machine cannot exceed ${permissionLabel(host.maxPermissionMode)}`}
-              onChange={(event) => {
-                onPermissionChange(event.target.value as Host['maxPermissionMode']);
+              onChange={next => {
+                onPermissionChange(next as Host['maxPermissionMode']);
               }}
-            >
-              <option value="accept-edits">Accept edits</option>
-              <option value="auto">Auto</option>
-              <option value="full">Full</option>
-            </select>
+              searchable={false}
+              options={[
+                { value: 'accept-edits', label: 'Accept edits' },
+                { value: 'auto', label: 'Auto' },
+                { value: 'full', label: 'Full' }
+              ]}
+            />
           </label>
           <button
             type="button"

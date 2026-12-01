@@ -63,8 +63,8 @@ test('cold shell defers Monaco until the installed file editor opens and supplie
   },{ id,file });
   const opener = app.window.getByTestId('thread-file-open-with');
   await expect(opener).toBeVisible();
-  const value = await opener.locator('option').filter({ hasText:/^File Editor$/ }).getAttribute('value');
-  expect(value).toBeTruthy(); await opener.selectOption(value!);
+  await opener.click();
+  await opener.page().getByRole('option', { name: 'File Editor', exact: true }).click();
   await expect(app.window.locator('.monaco-editor')).toContainText('budgetValue');
   expect(await app.window.evaluate(async () => {
     const monaco = (globalThis as any).__ZCC_MONACO__;

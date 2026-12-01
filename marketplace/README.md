@@ -96,3 +96,17 @@ unless `ZCC_OFFICIAL_MARKETPLACE_URL` overrides or disables it (`off` / `0`).
 ```bash
 npm test --prefix marketplace
 ```
+
+## View templates
+
+A marketplace can publish `view-profiles.json` beside its plugin index. Git, HTTPS, and local directory catalogs use the same file. The official catalog includes three working examples in [view-profiles.json](view-profiles.json). Run the marketplace build when publishing an official template to refresh the website copy.
+
+The sidecar has `schemaVersion: 1` and up to 32 `profiles`. Give each template a stable `id`, a numeric `major.minor.patch` version, a name, and a description. Set `provider` to `engineering` or a registered `pluginId/panelId`. List required plugins in `requires`, order the sidebar in `destinations`, select a visible destination for `home`, and set `showContext`. Each destination has an ID, optional display label, and visibility. Choose provider destination IDs or supported shared IDs such as `app:inbox`.
+
+In Plugins → Browse → Views, choose **Export a view** to download a portable sidecar from an existing layout. Pick an ID, a version, and a description before adding the file to your catalog.
+
+Installing a template creates an editable local view. Dependencies use the ordinary Plugins installation flow. Connection choices, records, tabs, and thread content stay local. Publish a higher version under the same ID to offer it as a new copy alongside a user's existing layout.
+
+View templates can suggest up to twelve bots in an optional [profile-bot-suggestions.json](profile-bot-suggestions.json) companion. Each entry names an exact view template ID and version. Each suggestion carries the contributor plugin ID, its stable template key and a display label. The installer looks up those keys in the recipient's bot directory and lets them select which local bots to pin. Bot creation and schedules are managed separately. A missing or invalid companion leaves layout installation available.
+
+Use **Download bot suggestions** in the view export dialog for pinned bots with a portable template key. Publish the companion and layout together with matching versions. Local bot IDs, custom bot names, connections and Project bindings stay on the exporting device.

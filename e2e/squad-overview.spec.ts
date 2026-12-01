@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
@@ -74,9 +75,8 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await squadsView.click();
     const squads = page.getByRole('region', { name: 'Squads', exact: true });
     await expect(squads.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    const project = squads.getByRole('combobox', { name: 'Project', exact: true });
-    await expect(project).toHaveValue('');
-    await expect(project.getByRole('option', { name: 'All projects', exact: true })).toBeAttached();
+    const project = squads.getByRole('button', { name: 'Project', exact: true });
+    await expect(project).toHaveText('All projects');
     const attention = squads.getByRole('button', { name: /Needs you Which label/ });
     const runCard = squads.getByRole('region', { name: runTitle, exact: true });
     const release = squads.getByRole('region', { name: 'Review release notes', exact: true });
@@ -91,7 +91,7 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await expect(workers.getByRole('button', { name: /Atlas Researcher Worker 1/ })).toBeVisible();
     await expect(workers.getByRole('button', { name: /Atlas Researcher Worker 2/ })).toBeVisible();
     if (!recording) await page.screenshot({ path: testInfo.outputPath('squad-overview.png') });
-    await project.selectOption(projectId);
+    await choosePicklistValue(project, projectId);
 
     const demo = recording ? await createDemoVideo(page, []) : undefined;
     if (demo) {
@@ -134,13 +134,13 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await expect(researcher).toBeFocused();
     await search.clear();
 
-    await project.selectOption(second.value.id);
+    await choosePicklistValue(project, second.value.id);
     await expect(squads.getByText('No Squad runs in this project', { exact: true })).toBeVisible();
     await expect(squads.getByText('Review announcement template', { exact: true })).toBeHidden();
     await expect(attention).toBeHidden();
     await caption('Switch projects from the same view.', 2700);
-    await project.selectOption({ label: 'All projects' });
-    await expect(project).toHaveValue('');
+    await choosePicklistValue(project, '');
+    await expect(project).toHaveText('All projects');
     await expect(attention).toBeVisible();
 
     await click(page, squads.getByRole('button', { name: 'Map', exact: true }));
@@ -247,9 +247,9 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await caption('The finished run is still available, along with its retained orchestrator.');
     if (!recording) await page.screenshot({ path: testInfo.outputPath('squad-completed-run.png') });
     await click(page, squads.getByRole('button', { name: 'Map', exact: true }));
-    const runPicker = map.getByRole('combobox', { name: 'Run', exact: true });
-    const mapOption = runPicker.getByRole('option', { name: new RegExp(runTitle) });
-    await runPicker.selectOption(await mapOption.getAttribute('value') ?? '');
+    const runPicker = map.getByRole('button', { name: 'Run', exact: true });
+    await click(page, runPicker);
+    await click(page, page.getByRole('listbox', { name: 'Run', exact: true }).getByRole('option', { name: new RegExp(runTitle) }));
     await expect(map.getByRole('button', { name: `Close run and agents for ${runTitle}`, exact: true })).toBeVisible();
     if (!recording) await page.screenshot({ path: testInfo.outputPath('squad-map-close-run.png') });
     await caption('Map offers the same close action for the selected finished run.', 3400);

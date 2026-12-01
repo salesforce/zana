@@ -35,6 +35,7 @@ import {
   squadStatuses, type SquadStatusFilter
 } from './squadFlowPresentation';
 import { CloseSquadRunDialog } from '@/components/CloseSquadRunDialog';
+import { PopoverPicklist } from '@/components/ui/PopoverPicklist';
 
 export { nodeActivity, STREAMING_FRESH_MS } from './squadFlowPresentation';
 
@@ -909,10 +910,9 @@ function SquadSurface({ compact, view, setView, allProjects, projectPicker, merg
         <h1>Squads</h1>
         {projectPicker && projectPicker.projects.length > 0 && (
           <label className="squad-select">Project
-            <select value={projectPicker.selected} onChange={(event) => projectPicker.onSelect(event.target.value)}>
-              <option value="">All projects</option>
-              {projectPicker.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
+            <PopoverPicklist ariaLabel="Project" value={projectPicker.selected} onChange={projectPicker.onSelect}
+              options={[{ value: '', label: 'All projects' }, ...projectPicker.projects.map(project => ({ value: project.id, label: project.name }))]}
+            />
           </label>
         )}
       </header>
@@ -942,10 +942,10 @@ function SquadSurface({ compact, view, setView, allProjects, projectPicker, merg
           ))}
           {statusOptions.some((status) => !mainSquadFilters.some((primary) => status === primary) && counts[status] > 0) && (
             <label className="squad-select squad-other-statuses">Status
-              <select value={filter} onChange={(event) => changeFilter(event.target.value as SquadStatusFilter)}>
-                {statusOptions.filter((status) => status === 'all' || counts[status] > 0 || status === filter)
-                  .map((status) => <option key={status} value={status}>{squadStatuses[status]} ({counts[status]})</option>)}
-              </select>
+              <PopoverPicklist ariaLabel="Status" value={filter} onChange={changeFilter} searchable={false}
+                options={statusOptions.filter(status => status === 'all' || counts[status] > 0 || status === filter)
+                  .map(status => ({ value: status, label: `${squadStatuses[status]} (${counts[status]})` }))}
+              />
             </label>
           )}
         </div>
@@ -1059,10 +1059,13 @@ function SquadMap({ compact, graphs, runs, selectedRun, onSelect, onInspectExecu
         </div>
         <div className="squad-run-actions">
           {runs.length > 1 && <label className="squad-select">Run
-            <select value={selectedRun} onChange={(event) => onSelect(event.target.value)}>
-              <option value={ALL_SQUADS}>All Squad runs</option>
-              {runs.map((run) => <option key={run.id} value={run.id}>{showProject && `${run.projectName} · `}{run.title}{run.execution ? ` · ${shortRunId(run.execution.executionId)}` : ''}</option>)}
-            </select>
+            <PopoverPicklist ariaLabel="Run" value={selectedRun} onChange={onSelect} options={[
+              { value: ALL_SQUADS, label: 'All Squad runs' },
+              ...runs.map(run => ({
+                value: run.id,
+                label: (showProject ? run.projectName + ' · ' : '') + run.title + (run.execution ? ' · ' + shortRunId(run.execution.executionId) : '')
+              }))
+            ]} />
           </label>}
           {runActions}
         </div>

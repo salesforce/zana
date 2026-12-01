@@ -46,11 +46,14 @@ it('puts available plugins first, caps installed previews, and routes Manage to 
 });
 it('combines availability, marketplace, category and search filters', async () => {
   setup(); await screen.findByText('Useful tool');
-  fireEvent.change(screen.getByLabelText('Filter by availability'), { target: { value: 'installed' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by availability' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Installed', exact: true }));
   expect(screen.queryByText('Useful tool')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Filter by marketplace'), { target: { value: 'official' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by marketplace' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Official', exact: true }));
   expect(screen.getByText('No plugins match these filters.')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Filter by availability'), { target: { value: 'all' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by availability' }));
+  fireEvent.click(screen.getByRole('option', { name: 'All plugins', exact: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Workflow management', exact: true }));
   expect(screen.getByTestId('plugin-card-Available')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Search plugins'), { target: { value: 'absent' } });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -53,6 +53,53 @@ describe('server background Claude configuration', () => {
       sessionId: thread.id, title: 'Test', lastTurn: 'Finished the test task',
     });
     expect(binaries).toEqual([expected, '/test/updated-claude']);
+  });
+
+  it('runs bounded view requests tool-free through the configured product HTTP route', async () => {
+    dataDir = mkdtempSync(join(tmpdir(), 'zcc-llm-view-'));
+    writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ claudeBinary: '/test/view-claude' }));
+    server = await startProductServer({ dataDir, origins: { serverPort: 0 } });
+    const post = (body: string, origin?: string) => fetch(`${server!.url}api/v1/views/customize`, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(origin && { origin }) }, body,
+    });
+    const input = JSON.stringify({ request: 'Rename my view', view: JSON.stringify({ name: 'Sales', home: null, destinations: [], bots: [], canEditBots: false, showContext: null }) });
+    expect((await post(input, 'https://foreign.invalid')).status).toBe(403);
+    expect((await post('{')).status).toBe(400);
+    expect((await post('x'.repeat(256 * 1024 + 1))).status).toBe(413);
+    expect(await (await post(input)).json()).toMatchObject({ ok: false, error: expect.stringContaining('Custom views') });
+    server.ctx.config.setConfig({ customViewsEnabled: true });
+    expect(await (await post('{}')).json()).toMatchObject({ ok: false });
+    expect(runs).toEqual([]);
+    expect(await (await post(input)).json()).toMatchObject({ ok: true });
+    expect(binaries).toEqual(['/test/view-claude']);
+    expect(runs[0]).toMatchObject({ disableTools: true, user: expect.stringContaining('Rename my view') });
+  });
+
+  it.each(['openai', 'gemini'] as const)('honors a %s prompt override without exposing tools or reading desktop secrets', async provider => {
+    dataDir = mkdtempSync(join(tmpdir(), 'zcc-llm-view-provider-'));
+    const promptDir = join(dataDir, 'llm-prompts');
+    mkdirSync(promptDir);
+    writeFileSync(join(promptDir, 'view.json'), JSON.stringify({
+      id: 'builtin:customize-view', label: 'View', systemPrompt: 'Respond with JSON',
+      userTemplate: '{{request}} {{view}}', provider, model: 'haiku',
+    }));
+    server = await startProductServer({ dataDir, origins: { serverPort: 0 } });
+    server.ctx.config.setConfig({ customViewsEnabled: true });
+    vi.stubEnv('OPENAI_API_KEY', 'fixture-key');
+    vi.stubEnv('GEMINI_API_KEY', 'fixture-key');
+    const fetchProvider = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(provider === 'openai'
+      ? { choices: [{ message: { content: '{}' } }] }
+      : { candidates: [{ content: { parts: [{ text: '{}' }] } }] }));
+    try {
+      const result = await server.ctx.customizeView({ request: 'Rename', view: JSON.stringify({
+        name: 'My view', home: null, destinations: [], bots: [], canEditBots: true, showContext: null,
+      }) });
+      expect(result).toMatchObject({ provider, ok: true, text: '{}' });
+      const [url, init] = fetchProvider.mock.calls[0]!;
+      expect(String(url)).toContain(provider === 'openai' ? 'api.openai.com/' : 'generativelanguage.googleapis.com/');
+      expect(JSON.parse(String(init?.body))).not.toHaveProperty('tools');
+      expect(binaries).toEqual([]);
+    } finally { fetchProvider.mockRestore(); vi.unstubAllEnvs(); }
   });
 
   it('runs the wrap-up summary through the session-summary prompt on the configured Claude', async () => {

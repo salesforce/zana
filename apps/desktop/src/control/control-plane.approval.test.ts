@@ -59,6 +59,28 @@ it('extends authenticated approval beyond default 10 seconds, but not beyond req
   socket.destroy();
 });
 
+it('lets authenticated desktop-backed view suggestions run beyond the default deadline', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'zcc-view-control-'));
+  const invoke = vi.fn(() => new Promise(() => {}));
+  handle = await startControlPlane({ socketPath: join(dir, 'control.sock'), tokenPath: join(dir, 'control.token'),
+    verifyProductServerCredential: value => value === 'product-secret', invokeSharedProduct: invoke } as unknown as ControlPlaneDeps);
+  const token = JSON.parse(readFileSync(join(dir, 'control.token'), 'utf8'));
+  const socket = connect(token.socket);
+  try {
+    await new Promise<void>(resolve => socket.once('connect', resolve));
+    vi.useFakeTimers();
+    let response: unknown;
+    socket.on('data', chunk => { response = JSON.parse(String(chunk)); });
+    const payload = { method: 'llmPrompts.customizeView', args: [{}] };
+    socket.write(JSON.stringify({ ...token, callerCredential: 'product-secret', op: 'product.invoke', args: payload }) + '\n');
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect(response).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(response).toMatchObject({ code: 'TIMEOUT', message: 'View suggestion timed out' }));
+  } finally { socket.destroy(); }
+});
+
 it('keeps unrelated authenticated product operations on the default deadline', async () => {
   dir = mkdtempSync(join(tmpdir(), 'zcc-approval-control-'));
   const invoke = vi.fn(() => new Promise(() => {}));

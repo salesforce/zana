@@ -185,6 +185,15 @@ let retrySequence = 0;
 const appliedAppUrls = new Map<string, string>();
 const loadedOutcomes = new Map<string, PluginAppLoadOutcome>();
 
+/** Match an authored preview to the exact bundle that this renderer imported. */
+export function usePublishedPluginLoad(pluginId: string, appUrl?: string) {
+  return usePluginAppModules(state => {
+    if (!appUrl) return 'unknown';
+    if (appliedAppUrls.get(pluginId) !== appUrl) return 'waiting';
+    return state.runtimeLoadedIds.has(pluginId) ? 'ready' : 'failed';
+  });
+}
+
 /**
  * Renderer bundles for plugins that are live enough to own UI. `needs-configuration`
  * is still a running factory — Salesforce (and anything that flags setup) must

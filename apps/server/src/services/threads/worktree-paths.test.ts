@@ -46,3 +46,13 @@ describe('worktree paths', () => {
     expect(() => hostDataDirFromCloneDefaultPath('/checkouts/zcc')).toThrow(/could not derive host data dir/);
   });
 });
+
+it('checks Windows managed roots and environment IDs using native case and separator rules', () => {
+  const dataDir = 'C:/People/Agent/.zcc';
+  const environment = { id: 'environment-1', workspaceProvisionType: 'managed-worktree' };
+  const path = String.raw`c:\people\agent\.zcc\WORKTREES\environment-1\repo`;
+  expect(isZccManagedWorkspacePath({ dataDir, path, environment })).toBe(true);
+  expect(isZccManagedWorkspacePath({ dataDir, path, environment: { ...environment, id: 'environment-12' } })).toBe(false);
+  expect(isZccManagedWorkspacePath({ dataDir, path: path.replace('WORKTREES', 'WORKTREES-extra') })).toBe(false);
+  expect(isZccManagedWorkspacePath({ dataDir, path: path.replace('c:', 'd:') })).toBe(false);
+});

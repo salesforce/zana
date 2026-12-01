@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Radix portal queries are expensive in jsdom under coverage; Electron covers layout.
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { choosePicklistValue, openPicklist } from '../../../../scripts/testing/picklist.js';
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadPluginApp, renderSlot } from "../../compat/testing-app";
 import type { Task } from "../../shared/contract.js";
@@ -745,8 +746,8 @@ describe("PresetDialog environment section", () => {
     expect(slot.getByLabelText("Machine")).toBeDefined();
     await waitFor(() =>
       expect(
-        (slot.getByLabelText("Reasoning level") as HTMLInputElement).value,
-      ).toBe("high"),
+        slot.getByLabelText("Reasoning level").textContent,
+      ).toMatch(/high/i),
     );
     expect(slot.rpcCalls).toContainEqual({ method: 'executionCatalog', input: expect.objectContaining({ hostId: 'mach_1' }) });
     expect(slot.getByLabelText('Permissions')).toBeDefined();
@@ -786,20 +787,13 @@ describe("PresetDialog environment section", () => {
       }),
     );
 
-    await slot.findByRole("option", { name: "Codex" });
-    fireEvent.change(await slot.findByLabelText("Provider"), {
-      target: { value: "codex" },
-    });
-    await slot.findByRole("option", { name: "gpt-5.6-sol" });
-    fireEvent.change(slot.getByLabelText("Model"), {
-      target: { value: "gpt-5.6-sol" },
-    });
-    fireEvent.change(slot.getByLabelText("Reasoning level"), {
-      target: { value: "high" },
-    });
-    fireEvent.change(await slot.findByLabelText("Service tier"), {
-      target: { value: "fast" },
-    });
+    await within(openPicklist(await slot.findByRole("button", { name: "Provider", exact: true }))).findByRole("option", { name: "Codex" });
+    choosePicklistValue(await slot.findByRole("button", { name: "Provider", exact: true }), "codex");
+    await waitFor(() => expect((slot.getByRole("button", { name: "Model", exact: true }) as HTMLButtonElement).disabled).toBe(false));
+    await within(openPicklist(slot.getByRole("button", { name: "Model", exact: true }))).findByRole("option", { name: "gpt-5.6-sol" });
+    choosePicklistValue(slot.getByRole("button", { name: "Model", exact: true }), "gpt-5.6-sol");
+    choosePicklistValue(slot.getByLabelText("Reasoning level"), "high");
+    choosePicklistValue(await slot.findByLabelText("Service tier"), "fast");
     fireEvent.click(slot.getByRole("button", { name: "Save preset" }));
 
     await waitFor(() => expect(updates).toHaveLength(1));

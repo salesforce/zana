@@ -27,6 +27,7 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@zana-ai/zcc-ui": "workspace:*",
     "zod": "^4.6.6"
   },
   "devDependencies": {

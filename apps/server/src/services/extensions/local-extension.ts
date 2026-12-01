@@ -142,6 +142,7 @@ export interface ScaffoldOptions {
   /** One-line description surfaced in the hub. */
   description?: string;
   kind: LocalExtensionKind;
+  unlisted?: boolean;
 }
 
 /**
@@ -160,6 +161,7 @@ export async function scaffoldLocalExtension(
       name: opts.name,
       description: opts.description,
       kind: opts.kind,
+      unlisted: opts.unlisted,
       skipExisting: true
     });
     return { ok: true, value: { manifestPath: join(workingDir, 'package.json') } };

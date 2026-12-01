@@ -221,6 +221,15 @@ it('closes an active tab toward the right, and restores window-local tabs after 
   expect(screen.getByTestId('route').textContent).toBe('/threads/a');
 });
 
+it('returns to the bound profile’s configured home after its last tab closes', () => {
+  const home = '/plugins/team/sales/pipeline~org';
+  render(<MemoryRouter initialEntries={['/threads/a']}>
+    <ApplicationTabs profileId="local-test" profileHome={home} /><Probe />
+  </MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Close tab: Thread a' }));
+  expect(screen.getByTestId('route').textContent).toBe(home);
+});
+
 it('keeps project windows scoped, creates threads there, and returns there after closing', () => {
   h.scope = 'p'; mount('/projects/p/threads/a');
   visit('/threads/b');

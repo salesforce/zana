@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 /**
  * Repositories area (R-REPO-*). The connected-repo list plus every repo
  * management flow:
@@ -474,18 +475,8 @@ function AddRepoForm({
         </label>
         <label className="prm-field">
           <span className="prm-field-label">Organization</span>
-          <select
-            className="prm-input prm-input--select"
-            value={orgKey}
-            onChange={(e) => setOrgKey(e.target.value)}
-          >
-            {orgs.length === 0 && <option value="">No organizations</option>}
-            {orgs.map((o) => (
-              <option key={`${o.host}|${o.login}`} value={`${o.host}|${o.login}`}>
-                {o.login} ({o.shortHost})
-              </option>
-            ))}
-          </select>
+          <PopoverPicklist ariaLabel="Organization" className="prm-input prm-input--select" value={orgKey}
+            options={orgs.map(org => ({ value: `${org.host}|${org.login}`, label: `${org.login} (${org.shortHost})` }))} onChange={setOrgKey} placeholder="No organizations" disabled={!orgs.length} />
         </label>
         {error && <div className="prm-modal-error" role="alert">{error}</div>}
       </div>
@@ -1041,17 +1032,8 @@ function RepoSettingsDialog({
             <label className="prm-field">
               <span className="prm-field-label prm-field-label--strong">Organization</span>
               <span className="prm-field-hint">The GitHub account this repository belongs to.</span>
-              <select
-                className="prm-input prm-input--select"
-                value={orgLogin}
-                onChange={(e) => setOrgLogin(e.target.value)}
-              >
-                {orgsOnHost.map((o) => (
-                  <option key={o.login} value={o.login}>
-                    {o.login} ({o.shortHost})
-                  </option>
-                ))}
-              </select>
+              <PopoverPicklist ariaLabel="Organization" className="prm-input prm-input--select" value={orgLogin}
+                options={orgsOnHost.map(org => ({ value: org.login, label: `${org.login} (${org.shortHost})` }))} onChange={setOrgLogin} />
             </label>
           </>
         ) : tab === 'status' ? (
@@ -1062,17 +1044,8 @@ function RepoSettingsDialog({
               <span className="prm-field-hint">
                 Jenkins/CI time before the build pill is considered stalled (hours).
               </span>
-              <select
-                className="prm-input prm-input--select"
-                value={buildTisPreset}
-                onChange={(e) => setBuildTisPreset(e.target.value as TisPresetId)}
-              >
-                {Object.values(TIS_PRESETS).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label} ({p.warnHours}h / {p.dangerHours}h)
-                  </option>
-                ))}
-              </select>
+              <PopoverPicklist ariaLabel="Build-phase preset" className="prm-input prm-input--select" value={buildTisPreset}
+                options={Object.values(TIS_PRESETS).map(preset => ({ value: preset.id, label: `${preset.label} (${preset.warnHours}h / ${preset.dangerHours}h)` }))} onChange={setBuildTisPreset} searchable={false} />
             </label>
 
             {/* 2. Review-phase preset (days) — review wait before stall; Draft excluded. */}
@@ -1081,17 +1054,8 @@ function RepoSettingsDialog({
               <span className="prm-field-hint">
                 Review wait before the review pill is considered stalled (days). Drafts are excluded.
               </span>
-              <select
-                className="prm-input prm-input--select"
-                value={reviewTisPreset}
-                onChange={(e) => setReviewTisPreset(e.target.value as TisPresetId)}
-              >
-                {Object.values(REVIEW_TIS_PRESETS).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label} ({p.warnDays}d / {p.dangerDays}d)
-                  </option>
-                ))}
-              </select>
+              <PopoverPicklist ariaLabel="Review-phase preset" className="prm-input prm-input--select" value={reviewTisPreset}
+                options={Object.values(REVIEW_TIS_PRESETS).map(preset => ({ value: preset.id, label: `${preset.label} (${preset.warnDays}d / ${preset.dangerDays}d)` }))} onChange={setReviewTisPreset} searchable={false} />
             </label>
 
             {/* 3. SFCI Gated Repo — build/merge runs through the tok-gimlet SFCI job. */}

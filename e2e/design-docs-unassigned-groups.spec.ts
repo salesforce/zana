@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -96,7 +97,7 @@ test('groups unassigned peer docs per foreign project and maps from the shortcut
   await alpha.getByRole('button', { name: /^Map dd-ug-alpha #1 docs to dd-ug-alpha/ }).click();
   const dialog = win.getByRole('dialog', { name: 'Map projects from other computers' });
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel('Your Project for dd-ug-alpha').selectOption(matchId);
+  await choosePicklistValue(dialog.getByRole('button', { name: 'Your Project for dd-ug-alpha', exact: true }), matchId);
   await dialog.getByRole('button', { name: 'Map 1 doc to dd-ug-alpha', exact: true }).click();
   await expect.poll(async () =>
     (await rpc<Array<{ foreignProjectId: string }>>(win, 'listUnassignedProjects')).map((p) => p.foreignProjectId),

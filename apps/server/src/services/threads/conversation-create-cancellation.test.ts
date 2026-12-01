@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  createEnvironment, getConversationThread, getEnvironment, getThreadExecutionState, listConversationThreadEvents,
-  openDatabase, upsertHost, type ZccDatabase
+  createEnvironment, createThread, getConversationThread, getEnvironment, getThreadExecutionState, listConversationThreadEvents,
+  listEnvironmentsByProject, openDatabase, upsertHost, type ZccDatabase
 } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { closeThreadReads } from './thread-reads.js';
@@ -59,7 +59,74 @@ beforeEach(() => {
 });
 afterEach(() => { unregister(); db.close(); closeThreadReads(dir); rmSync(dir, { recursive: true, force: true }); });
 
+it('dispatches one builder run for simultaneous launches with the same caller-assigned id', async () => {
+  const create = () => createConversationFromRequest(ctx, {
+    id: threadId, projectId: 'p', providerId: 'test-provider', input: ['Build a page'], environment: { kind: 'unmanaged' }
+  });
+  const launches = await Promise.allSettled([create(), create()]);
+  expect(launches.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  expect(getConversationThread(db, threadId)?.projectId).toBe('p');
+  expect(commands.filter(command => command === 'thread.start')).toHaveLength(1);
+});
+
 describe('prepared plugin conversations', () => {
+  it('shares the host’s canonical environment across concurrent record-bound threads and later sends', async () => {
+    const physical = join(realpathSync(dir), 'project');
+    mkdirSync(physical);
+    const alias = join(dir, 'registered');
+    symlinkSync(physical, alias, 'junction');
+    ctx.toProjects = () => [{ id: 'p', name: 'Records', path: alias, hostId }];
+    provision = async () => ({ path: physical, isGitRepo: false, isWorktree: false });
+    const create = () => createConversationFromRequest(ctx, {
+      projectId: 'p', providerId: 'test-provider', input: [], deferFirstTurn: true,
+      originPluginId: 'records', visibility: 'hidden'
+    });
+    const [first, second] = await Promise.all([create(), create()]);
+    const third = await create();
+    expect(new Set([first.id, second.id, third.id]).size).toBe(3);
+    expect([second.environmentId, third.environmentId]).toEqual([first.environmentId, first.environmentId]);
+    expect(listEnvironmentsByProject(db, 'p', hostId)).toMatchObject([{ path: physical, status: 'ready' }]);
+  });
+
+  it('adopts an existing unmanaged alias row without changing its ID', async () => {
+    const parent = realpathSync(dir);
+    const alias = join(parent, 'checkout');
+    const physical = join(parent, 'physical');
+    mkdirSync(physical);
+    symlinkSync(physical, alias, 'junction');
+    const existing = createEnvironment(db, { projectId: 'p', hostId, path: alias, status: 'ready' });
+    ctx.toProjects = () => [{ id: 'p', name: 'Records', path: alias, hostId }];
+    provision = async () => ({ path: physical, isGitRepo: false, isWorktree: false });
+    const thread = await createConversationFromRequest(ctx, {
+      projectId: 'p', providerId: 'test-provider', input: [], deferFirstTurn: true
+    });
+    expect(thread.environmentId).toBe(existing.id);
+    expect(listEnvironmentsByProject(db, 'p', hostId)).toMatchObject([{ id: existing.id, path: physical }]);
+  });
+
+  it('checks canonical managed roots and keeps live and foreign claims stored under the registered alias', async () => {
+    const home = join(realpathSync(dir), 'actual-home');
+    const actual = join(home, 'worktrees', 'example');
+    mkdirSync(actual, { recursive: true });
+    const alias = join(dir, 'registered-folder');
+    const dataAlias = join(dir, 'home-alias');
+    symlinkSync(home, dataAlias, 'junction');
+    symlinkSync(actual, alias, 'junction');
+    ctx.dataDir = dataAlias;
+    ctx.toProjects = () => [{ id: 'p', name: 'Records', path: alias, hostId }];
+    const input = { projectId: 'p', providerId: 'test-provider', input: ['work'] };
+    await expect(createConversationFromRequest(ctx, input)).rejects.toMatchObject({ code: 'foreign-managed' });
+    createEnvironment(db, { projectId: 'other', hostId, path: alias, workspaceProvisionType: 'managed-worktree' });
+    const ours = createEnvironment(db, { projectId: 'p', hostId, path: actual, status: 'ready' });
+    await expect(createConversationFromRequest(ctx, input)).rejects.toMatchObject({ code: 'foreign-managed' });
+    const other = listEnvironmentsByProject(db, 'other', hostId)[0]!;
+    db.sqlite.prepare("UPDATE environments SET managed = 0, workspace_provision_type = 'unmanaged' WHERE id = ?").run(other.id);
+    createThread(db, { projectId: 'other', hostId, environmentId: other.id, providerId: 'test-provider', status: 'running' });
+    await expect(createConversationFromRequest(ctx, { ...input, checkout: { kind: 'existing', name: 'feature' } }))
+      .rejects.toMatchObject({ code: 'live-thread' });
+    expect(getEnvironment(db, ours.id)?.status).toBe('ready');
+  });
+
   it.each([undefined, 'planning'])('retains the requested mode for an empty conversation (%s)', async acpMode => {
     const thread = await createConversationFromRequest(ctx, {
       id: threadId, projectId: 'p', providerId: 'test-provider', input: [], deferFirstTurn: true,

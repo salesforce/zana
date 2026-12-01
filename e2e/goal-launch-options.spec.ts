@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { test, expect } from './fixtures/app.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -73,10 +74,10 @@ test('Squad Goal launch options persist through the real editor and clear on Age
     await expect(launchPreview).toContainText('Launch preview');
     await expect(launchSettings().getByRole('button', { name: /Review resolved settings/i })).toHaveCount(0);
     await launchSettings().getByRole('button', { name: 'Customize launch' }).click();
-    await launchSettings().getByLabel('Checkout').selectOption('project-root');
-    await launchSettings().getByLabel('On complete').selectOption('leave');
-    await launchSettings().getByLabel('Push').selectOption('false');
-    await launchSettings().getByLabel('Named checks mode').selectOption('none');
+    await choosePicklistValue(launchSettings().getByRole('button', { name: 'Checkout', exact: true }), 'project-root');
+    await choosePicklistValue(launchSettings().getByRole('button', { name: 'On complete', exact: true }), 'leave');
+    await choosePicklistValue(launchSettings().getByRole('button', { name: 'Push', exact: true }), 'false');
+    await choosePicklistValue(launchSettings().getByRole('button', { name: 'Named checks mode', exact: true }), 'none');
     await expect(launchPreview).toContainText('Worktree isolation');
     await expect(launchPreview).toContainText('Use checkout');
     await expect(launchPreview).toContainText('No checks');

@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 /**
  * System area — "Auto-Sync Scheduling" (R-SYS-*).
  *
@@ -123,20 +124,8 @@ export function SystemArea({
 
       <div className="prm-field">
         <label className="prm-field-label">Sync Interval</label>
-        <select
-          className="prm-input prm-input--select"
-          value={interval}
-          onChange={(e) => {
-            const raw = Number(e.target.value);
-            if (Number.isFinite(raw)) update({ pollIntervalMinutes: raw });
-          }}
-        >
-          {INTERVAL_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+        <PopoverPicklist ariaLabel="Sync Interval" className="prm-input prm-input--select" value={String(interval)}
+          options={INTERVAL_OPTIONS.map(option => ({ value: String(option.value), label: option.label }))} onChange={value => update({ pollIntervalMinutes: Number(value) })} searchable={false} />
         <span className="prm-field-hint">
           How often to check all active repositories for new pull requests.
         </span>

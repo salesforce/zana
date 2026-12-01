@@ -69,6 +69,28 @@ afterEach(async () => {
 });
 
 describe('product HTTP', () => {
+  it('restricts personal page allocation to the enabled view editor', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-view-pages-route-'));
+    server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
+    const url = `${server.url}api/v1/view-pages`;
+    expect((await fetch(url)).status).toBe(404);
+    await server.ctx.config.setConfig({ customViewsEnabled: true });
+    expect(await (await fetch(url)).json()).toEqual({ pages: [] });
+    const agent = await fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-zcc-caller-session-id': 'agent' },
+      body: JSON.stringify({ name: 'Desk' })
+    });
+    expect(agent.status).toBe(403);
+    const buildUrl = url + '/unknown/build';
+    expect((await fetch(buildUrl, {
+      method:'POST',headers:{'content-type':'application/json','x-zcc-caller-credential':'unverified'},body:'{}'
+    })).status).toBe(403);
+    expect((await fetch(buildUrl, {
+      method:'POST',headers:{'content-type':'application/json'},body:'{}'
+    })).status).toBe(400);
+    expect((await fetch(url + '/unregistered')).status).toBe(404);
+  });
+
   it('serves host-owned onboarding metadata through the product API origin guard', async () => {
     const profile = { id: 'employees', organization: 'Example', question: 'Employee?', prerequisite: 'Connect first.', marketplaceSource: 'path:/fixture' };
     vi.stubEnv('ZCC_ONBOARDING_PROFILE', JSON.stringify(profile));

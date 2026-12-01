@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import {mkdirSync,writeFileSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -20,8 +21,8 @@ test('Prompt Library installs, stars scoped history, and restores structured pro
  await route(app,`/threads/${id}`);
  await app.window.getByRole('button',{name:'Prompt Library',exact:true}).click();
  const dialog=app.window.getByRole('dialog',{name:'Prompt Library'});
- await dialog.getByLabel('Prompt scope').selectOption('thread');await expect(dialog).toContainText('Library original prompt');
- await dialog.getByRole('button',{name:'Star',exact:true}).click();await dialog.getByLabel('Prompt scope').selectOption('starred');await expect(dialog).toContainText('Library original prompt');
+ await choosePicklistValue(dialog.getByLabel('Prompt scope'), 'thread');await expect(dialog).toContainText('Library original prompt');
+ await dialog.getByRole('button',{name:'Star',exact:true}).click();await choosePicklistValue(dialog.getByLabel('Prompt scope'), 'starred');await expect(dialog).toContainText('Library original prompt');
  await dialog.getByRole('button',{name:'Use prompt'}).click();await expect(app.window.getByTestId('thread-command-input')).toContainText('Library original prompt');
  await app.window.reload();await app.window.getByRole('button',{name:'Prompt Library',exact:true}).click();await expect(app.window.getByRole('dialog',{name:'Prompt Library'})).toContainText('Library original prompt');
 });

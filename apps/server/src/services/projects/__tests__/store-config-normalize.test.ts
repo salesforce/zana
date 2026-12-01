@@ -622,6 +622,14 @@ describe('normalizeConfig — catch-up summary flags', () => {
     expect(normalizeConfig({ classicSessionViewEnabled: 1 }).classicSessionViewEnabled).toBeUndefined();
   });
 
+  it('keeps Custom views opt-in and preserves an explicit off setting', () => {
+    expect(normalizeConfig({}).customViewsEnabled).toBeUndefined();
+    // @ts-expect-error intentional bad input
+    expect(normalizeConfig({ customViewsEnabled: 'true' }).customViewsEnabled).toBeUndefined();
+    expect(normalizeConfig({ customViewsEnabled: true }).customViewsEnabled).toBe(true);
+    expect(normalizeConfig({ customViewsEnabled: false }).customViewsEnabled).toBe(false);
+  });
+
   it('accepts only boolean threadTabsEnabled values', () => {
     expect(normalizeConfig({ threadTabsEnabled: true }).threadTabsEnabled).toBe(true);
     expect(normalizeConfig({ threadTabsEnabled: false }).threadTabsEnabled).toBe(false);

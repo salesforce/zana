@@ -45,7 +45,7 @@ const privateNamespace = '.host-modern-squad';
 const receiptKey = `delivery_${createHash('sha256').update(JSON.stringify(delivery.idempotencyKey)).digest('hex')}`;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'zcc-squad-runtime-'));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'zcc-squad-runtime-')));
   db = openDatabase(join(dir, 'db.sqlite'));
   hostId = upsertHost(db, { name: 'test', hostKeyHash: 'h'.repeat(64), isPrimary: true }).id;
   unregister = registerThreadProvider('test', {

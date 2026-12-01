@@ -66,7 +66,9 @@ export const DESIGN_DOCS_STYLES = `
 }
 .dd-input:focus { outline: none; border-color: var(--accent-blue); box-shadow: 0 0 0 1px var(--accent-blue); }
 .dd-input::placeholder { color: var(--text-dim); }
-.dd-select { appearance: auto; padding: 5px 6px; }
+.dd-select { gap: 6px; padding: 5px 6px; }
+.dd-select > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-select > svg { flex-shrink: 0; }
 .dd-check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; cursor: pointer; }
 .dd-check code { color: var(--text-primary); }
 .dd-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 0; }

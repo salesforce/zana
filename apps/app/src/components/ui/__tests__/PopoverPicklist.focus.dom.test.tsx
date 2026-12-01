@@ -5,13 +5,11 @@ import { PopoverPicklist } from '../PopoverPicklist.js';
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
-  vi.stubGlobal('CSS', { escape: (value: string) => value });
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 const options = [
@@ -56,6 +54,68 @@ it('refocuses the search input on reopen and returns focus to the trigger on clo
   expect(document.activeElement).toBe(trigger);
   fireEvent.click(trigger);
   expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Search…' }));
+});
+
+it.each(['native', 'aria'])('keeps the menu and keyboard focus inside a %s modal', kind => {
+  const picker = <PopoverPicklist ariaLabel="Project" value="alpha" options={options} onChange={vi.fn()} />;
+  const dismiss = vi.fn();
+  const onKeyDown = (event: { key: string }) => { if (event.key === 'Escape') dismiss(); };
+  render(kind === 'native' ? <dialog open onKeyDown={onKeyDown}>{picker}</dialog> : <div role="dialog" aria-modal="true" onKeyDown={onKeyDown}>{picker}</div>);
+  const dialog = screen.getByRole('dialog');
+  const trigger = screen.getByRole('button', { name: 'Project' });
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  expect(dialog.contains(screen.getByRole('listbox'))).toBe(true);
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  const search = screen.getByRole('textbox', { name: 'Search…' });
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(document.activeElement).toBe(trigger);
+  expect(dismiss).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  fireEvent.click(trigger);
+  // Normal browser Tab handling should proceed from the trigger.
+  expect(fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Tab' })).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+  expect(screen.queryByRole('listbox')).toBeNull();
+});
+
+it('lets Escape close the picker before a containing dialog handles document capture', () => {
+  const dismiss = vi.fn();
+  document.addEventListener('keydown', dismiss, true);
+  try {
+    render(<dialog open><PopoverPicklist ariaLabel="Mode" value="alpha" options={options} onChange={vi.fn()} /></dialog>);
+    const trigger = screen.getByRole('button', { name: 'Mode' });
+    fireEvent.click(trigger);
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(dismiss).not.toHaveBeenCalled();
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  } finally {
+    document.removeEventListener('keydown', dismiss, true);
+  }
+});
+
+it('preserves focus moved by a selection, and ignores choices when the form becomes disabled', () => {
+  const next = document.createElement('button');
+  document.body.append(next);
+  const onChange = vi.fn(() => next.focus());
+  const field = (disabled: boolean) => <fieldset disabled={disabled}>
+    <PopoverPicklist ariaLabel="Project" value="alpha" options={options} onChange={onChange} />
+  </fieldset>;
+  try {
+    const { rerender } = render(field(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+    rerender(field(true));
+    fireEvent.click(screen.getByRole('option', { name: 'beta' }));
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(field(false));
+    fireEvent.click(screen.getByRole('option', { name: 'beta' }));
+    expect(onChange).toHaveBeenCalledWith('beta');
+    expect(document.activeElement).toBe(next);
+  } finally {
+    next.remove();
+  }
 });
 
 it('keeps the menu anchored when the surrounding panel scrolls or the viewport resizes', () => {

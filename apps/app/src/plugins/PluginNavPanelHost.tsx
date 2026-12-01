@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore } from 'react';
+import { usePanelProfileBinding } from '../components/work-modes/profile-binding.js';
 import { listNavPanels, subscribePluginSlots } from './plugin-slots.js';
 import { PluginSlotBoundary } from './PluginSlotBoundary.js';
 import { useRouteState } from '../hooks/useRouteState.js';
@@ -20,6 +21,7 @@ export function PluginNavPanelHost() {
     return forPlugin[0] ?? null;
   }, [panels, route.nav, route.pluginPanelPath]);
 
+  const viewProfile = usePanelProfileBinding(route.nav, panel?.id);
   if (!panel) return null;
   const Component = panel.component;
   return (
@@ -27,7 +29,7 @@ export function PluginNavPanelHost() {
       <PluginPanelHostLayout pluginId={panel.pluginId} panelPath={panel.path ?? panel.id} subPath={route.pluginSubPath}>
         <div className="module-panel-slot panel-body--full">
           <PluginSlotBoundary pluginId={panel.pluginId} generation={panel.generation}>
-            <Component pluginId={panel.pluginId} subPath={route.pluginSubPath} />
+            <Component pluginId={panel.pluginId} subPath={route.pluginSubPath} viewProfile={viewProfile} />
           </PluginSlotBoundary>
         </div>
       </PluginPanelHostLayout>
