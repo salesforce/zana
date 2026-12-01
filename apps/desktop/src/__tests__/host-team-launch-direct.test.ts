@@ -1622,7 +1622,7 @@ describe('launchTeam Squad seat preflight and marker (#675)', () => {
   });
   const durable = { coordinationMode: 'structured' };
 
-  it.each(['cursor', 'grok'])('refuses a durable launch with a %s seat before any PTY or claim (REQ-5, REQ-16)', async (harness) => {
+  it.each(['cursor', 'pi'])('refuses a durable launch with a %s seat before any PTY or claim (REQ-5, REQ-16)', async (harness) => {
     h.personas = [persona('orch'), persona('w1', { baseProfile: harness }), persona('w2')];
     const before = lifecycleRecords().length;
     const req = seatReq(durable.coordinationMode);
@@ -1631,18 +1631,18 @@ describe('launchTeam Squad seat preflight and marker (#675)', () => {
     if (result.ok) return;
     expect(result.message).toContain('W1');
     expect(result.message.toLowerCase()).toContain(harness);
-    // Cursor can carry a seat but only on cursor-yolo (#804); Grok still cannot reach the execution tools.
+    // Cursor can carry a seat but only on cursor-yolo (#804); Pi still cannot reach the execution tools (#994).
     expect(result.message).toMatch(harness === 'cursor' ? /prompts for every tool call.*cursor-yolo/i : /execution tools/i);
     expect(h.creates).toHaveLength(0);
     expect(lifecycleRecords()).toHaveLength(before);
     expect(lifecycleRecords().some((r) => r.launchRequestId === req.launchRequestId)).toBe(false);
   });
 
-  it.each(['cursor', 'grok'])('also refuses a non-durable launch with a %s seat, since D7 refuses these harnesses for Squads (CodeNod OBL-005)', async (harness) => {
+  it.each(['cursor'])('also refuses a non-durable launch with a %s seat, since a restricted profile cannot run unattended (CodeNod OBL-005)', async (harness) => {
     h.personas = [persona('orch'), persona('w1', { baseProfile: harness }), persona('w2')];
     const result = await launchTeam('team1', 'p1', seatReq() as never);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toMatch(harness === 'cursor' ? /prompts for every tool call/i : /execution tools/i);
+    if (!result.ok) expect(result.message).toMatch(/prompts for every tool call/i);
     expect(h.creates).toHaveLength(0);
   });
 

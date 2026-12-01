@@ -36,7 +36,7 @@ describe('squadSeatRefusal', () => {
   });
 
   it('returns the finished refusal and revokes the request authorizations', () => {
-    const { input, revoke } = base({ profileFor: () => 'grok' });
+    const { input, revoke } = base({ profileFor: () => 'pi' });
     const refused = squadSeatRefusal(input as never);
     expect(refused).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
     expect(refused?.message).toMatch(/A can't run on .*execution tools/);
