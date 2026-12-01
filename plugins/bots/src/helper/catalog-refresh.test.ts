@@ -3,6 +3,54 @@ import { expect, it, vi } from 'vitest';
 import { GUIDE_REPOSITORY, guideMarkdown, helpCatalog } from './catalog.js';
 import { HelperCatalog } from './catalog-refresh.js';
 
+function catalogAt(version: string, text: string) {
+  const original = helpCatalog.entries[0]!;
+  return {
+    ...helpCatalog,
+    version,
+    entries: [{ ...original, text, url: original.url.replace(`/v${helpCatalog.version}/`, `/v${version}/`) }]
+  };
+}
+
+it('serves the new bundled catalog after an app update with guide downloads disabled', async () => {
+  const { zcc } = createFakePluginHost();
+  await zcc.storage.kv.set('helper:guides', catalogAt('0.0.0', 'Old cached steps.'));
+  const download = vi.fn<typeof fetch>();
+  const catalog = new HelperCatalog(zcc.storage.kv, download);
+  expect(await catalog.entries()).toEqual(helpCatalog.entries);
+  expect(download).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['99.1.0', '99.0.0', false],
+  ['99.0.0', '99.0.0-rc.1', false],
+  ['99.0.0-rc.1', '99.0.0', true],
+  ['99.0.0-rc.10', '99.0.0-rc.9', false],
+  ['99.0.0-rc.1', '99.0.0-alpha.1', false],
+  ['99.0.0-rc.foo', '99.0.0-rc.1', false],
+  ['99.0.0-rc.1', '99.0.0-rc', false],
+  ['99.0.0-rc', '99.0.0-rc.1', true],
+  ['99.0.0', '99.0.0', true],
+] as const)('compares active %s against incoming %s', async (active, incoming, accepts) => {
+  const { zcc } = createFakePluginHost();
+  const current = catalogAt(active, 'Current guidance.');
+  const replacement = catalogAt(incoming, 'Downloaded guidance.');
+  await zcc.storage.kv.set('helper:guides', current);
+  const changed = vi.fn();
+  const debug = vi.fn();
+  const catalog = new HelperCatalog(zcc.storage.kv, vi.fn(async () => Response.json(replacement)), changed, debug);
+  catalog.setRefreshEnabled(true);
+  expect((await catalog.entries())[0]?.text).toBe('Current guidance.');
+  if (accepts) {
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+    expect((await catalog.entries())[0]?.text).toBe('Downloaded guidance.');
+  } else {
+    await vi.waitFor(() => expect(debug).toHaveBeenCalledWith('Guide catalog is older than the active version.'));
+    expect((await catalog.entries())[0]?.text).toBe('Current guidance.');
+    expect(await zcc.storage.kv.get('helper:guides')).toEqual(current);
+  }
+});
+
 it('serves guides immediately, shares one background refresh, and keeps its main links offline', async () => {
   const { zcc } = createFakePluginHost();
   const text = 'Updated steps. See [another guide](slackbot-app.md#setup).';

@@ -1,5 +1,5 @@
 import type { PluginKvStorage } from '@zana-ai/zcc-plugin-sdk/server';
-import { HELPER_ID } from './helper/shared.js';
+import { HELPER_ID, HELPER_NAME, HELPER_PERSONALITY } from './helper/shared.js';
 import {
   BotValidationError,
   MAX_BOTS,
@@ -131,8 +131,8 @@ export class BotStore {
   }
 
   /** Seed once. If saving the marker fails, the existing bot is detected on retry. */
-  async provisionHelper(input: () => Promise<BotInput | null>): Promise<void> {
-    if (this.helperProvisioned) return;
+  async provisionHelper(defaultProjectId: () => Promise<string | undefined>): Promise<void> {
+    if (this.helperProvisioned || (this.cache?.length ?? 0) >= MAX_BOTS) return;
     await this.serialize(async () => {
       if (this.helperProvisioned || await this.kv.get(HELPER_PROVISIONED_KEY) === true) {
         this.helperProvisioned = true;
@@ -140,10 +140,17 @@ export class BotStore {
       }
       const bots = await this.loadBots();
       if (!bots.some(bot => bot.isHelper)) {
-        if (findBot(bots, HELPER_ID) || bots.length >= MAX_BOTS) return;
-        const draft = await input();
-        if (!draft) return; // A project can become available after the plugin starts.
-        await this.saveBots([{ ...newBot(draft, HELPER_ID, this.now()), isHelper: true }, ...bots]);
+        if (bots.length >= MAX_BOTS) return;
+        const projectId = await defaultProjectId();
+        if (!projectId) return; // The Default Project can become available later.
+        let name = HELPER_NAME;
+        let id = HELPER_ID;
+        for (let number = 1; findBot(bots, id); number++) {
+          name = number === 1 ? `${HELPER_NAME} (built-in)` : `${HELPER_NAME} (built-in ${number})`;
+          id = slugify(name);
+        }
+        const helper = newBot({ name, personality: HELPER_PERSONALITY, projectId }, id, this.now());
+        await this.saveBots([{ ...helper, isHelper: true }, ...bots]);
       }
       await this.kv.set(HELPER_PROVISIONED_KEY, true);
       this.helperProvisioned = true;

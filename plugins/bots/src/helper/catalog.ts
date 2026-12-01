@@ -36,14 +36,25 @@ function words(value: string): Set<string> {
   return new Set(tokens.filter(word => !commonWords.has(word)).map(word => Object.hasOwn(searchAliases, word) ? searchAliases[word] : word));
 }
 
+const searchIndex = new WeakMap<readonly HelperGuide[], Array<{
+  guide: HelperGuide;
+  heading: Set<string>;
+  section: Set<string>;
+  content: Set<string>;
+}>>();
+
 export function browseGuides(entries: readonly HelperGuide[], query: string): HelperGuide[] {
   const terms = [...words(query)];
   if (!terms.length) return [...entries];
-  return entries
-    .map(guide => {
-      const heading = words(guide.title);
-      const section = words(guide.guide);
-      const content = words(guide.text);
+  let index = searchIndex.get(entries);
+  if (!index) {
+    index = entries.map(guide => ({
+      guide, heading: words(guide.title), section: words(guide.guide), content: words(guide.text)
+    }));
+    searchIndex.set(entries, index);
+  }
+  return index
+    .map(({ guide, heading, section, content }) => {
       let score = 0;
       for (const word of terms) {
         score += heading.has(word) ? 8 : section.has(word) ? 4 : content.has(word) ? 1 : 0;

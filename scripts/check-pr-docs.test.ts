@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, it, vi } from 'vitest';
+import { expect, test, it, vi } from 'vitest';
 import { checkDocs, parseNameStatus, runDocsCheck } from './check-pr-docs.mjs';
 
 const ui = 'apps/app/src/views/Bots.tsx';
@@ -73,59 +73,81 @@ it('requires both the exact exception label and a reason on its own line', () =>
   expect(checkDocs(changes, { labels, body: 'Docs exception reason: <!-- Fill in later. -->' }, noManifest)).toHaveProperty('error');
 });
 
-it('parses changed paths containing spaces and validates the exact PR range in Git', () => {
+it('parses changed paths containing spaces', () => {
   expect(parseNameStatus('M\0docs/a guide.md\0D\0' + ui + '\0')).toEqual([
     { status: 'M', path: 'docs/a guide.md' }, { status: 'D', path: ui }
   ]);
-  const dir = mkdtempSync(join(tmpdir(), 'zana-docs-check-'));
-  try {
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
-    const write = (path: string, contents: string) => {
-      const target = join(dir, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, contents);
-    };
-    const commit = (message: string) => {
-      git('add', '.');
-      git('commit', '-m', message);
-      return git('rev-parse', 'HEAD');
-    };
-    git('init', '-q');
-    git('config', 'user.name', 'Docs test');
-    git('config', 'user.email', 'docs@example.test');
-    git('config', 'commit.gpgsign', 'false');
-    git('config', 'core.hooksPath', join(dir, 'empty-hooks'));
-    const manifest = 'plugins/check/package.json';
-    const metadata = { app: './app.tsx', name: 'Check' };
-    write(manifest, JSON.stringify({ zcc: metadata }));
-    write(ui, 'export const label = "Old";\n');
-    const base = commit('base');
-    write(manifest, JSON.stringify({ dependencies: { example: '^1.0.0' }, zcc: metadata }));
-    const dependenciesOnly = commit('update dependency');
-    write(ui, 'export const label = "New";\n');
-    const missingDocs = commit('update UI');
-    write('docs/a guide.md', '# Use the new setting\n');
-    const withDocs = commit('update guide');
-    const event = join(dir, 'event.json');
-    const setHead = (head: string) => {
-      writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }));
-    };
-    const output = { log: vi.fn(), error: vi.fn() };
-    setHead(dependenciesOnly);
-    expect(runDocsCheck(event, dir, output)).toBe(0);
-    expect(output.log).toHaveBeenLastCalledWith('No changes to covered user-facing paths.');
-    setHead(missingDocs);
-    expect(runDocsCheck(event, dir, output)).toBe(1);
-    expect(output.error).toHaveBeenLastCalledWith('Covered files:', JSON.stringify(ui));
-    setHead(withDocs);
-    expect(runDocsCheck(event, dir, output)).toBe(0);
-    expect(output.log).toHaveBeenLastCalledWith(expect.stringContaining('updates documentation'));
+});
 
-    setHead(missingDocs);
-    const script = fileURLToPath(new URL('./check-pr-docs.mjs', import.meta.url));
-    const result = spawnSync(process.execPath, [script], { cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_PATH: event } });
-    expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining(ui) });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+interface DocsRepo {
+  dir: string;
+  event: string;
+  dependenciesOnly: string;
+  missingDocs: string;
+  withDocs: string;
+  selectHead(head: string): void;
+}
+
+const gitTest = test.extend<{ repo: DocsRepo }>({
+  repo: async ({}, use) => {
+    const dir = mkdtempSync(join(tmpdir(), 'zana-docs-check-'));
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+      const write = (path: string, contents: string) => {
+        const target = join(dir, path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, contents);
+      };
+      const commit = (message: string) => {
+        git('add', '.');
+        git('commit', '-m', message);
+        return git('rev-parse', 'HEAD');
+      };
+      git('init', '-q');
+      git('config', 'user.name', 'Docs test');
+      git('config', 'user.email', 'docs@example.test');
+      git('config', 'commit.gpgsign', 'false');
+      git('config', 'core.hooksPath', join(dir, 'empty-hooks'));
+      const manifest = 'plugins/check/package.json';
+      const metadata = { app: './app.tsx', name: 'Check' };
+      write(manifest, JSON.stringify({ zcc: metadata }));
+      write(ui, 'export const label = "Old";\n');
+      const base = commit('base');
+      write(manifest, JSON.stringify({ dependencies: { example: '^1.0.0' }, zcc: metadata }));
+      const dependenciesOnly = commit('update dependency');
+      write(ui, 'export const label = "New";\n');
+      const missingDocs = commit('update UI');
+      write('docs/a guide.md', '# Use the new setting\n');
+      const withDocs = commit('update guide');
+      const event = join(dir, 'event.json');
+      const selectHead = (head: string) => {
+        writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: head } } }));
+      };
+      await use({ dir, event, dependenciesOnly, missingDocs, withDocs, selectHead });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
+});
+
+gitTest('checks docs in the exact PR commit range', ({ repo }) => {
+  const output = { log: vi.fn(), error: vi.fn() };
+  repo.selectHead(repo.dependenciesOnly);
+  expect(runDocsCheck(repo.event, repo.dir, output)).toBe(0);
+  expect(output.log).toHaveBeenLastCalledWith('No changes to covered user-facing paths.');
+  repo.selectHead(repo.missingDocs);
+  expect(runDocsCheck(repo.event, repo.dir, output)).toBe(1);
+  expect(output.error).toHaveBeenLastCalledWith('Covered files:', JSON.stringify(ui));
+  repo.selectHead(repo.withDocs);
+  expect(runDocsCheck(repo.event, repo.dir, output)).toBe(0);
+  expect(output.log).toHaveBeenLastCalledWith(expect.stringContaining('updates documentation'));
+});
+
+gitTest('reports missing documentation through the CLI exit status', ({ repo }) => {
+  repo.selectHead(repo.missingDocs);
+  const script = fileURLToPath(new URL('./check-pr-docs.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script], {
+    cwd: repo.dir, encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_PATH: repo.event }
+  });
+  expect(result).toMatchObject({ status: 1, stderr: expect.stringContaining(ui) });
 });

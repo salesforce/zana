@@ -758,17 +758,15 @@ it('opens Helper and custom bot conversations through the same Chat action', asy
   expect(open.mock.calls).toEqual([[{ bot: HELPER_ID }], [{ bot: 'fresh' }]]);
 });
 
-it('keeps the offline guides and earlier Helper conversations in the standard Library', async () => {
+it('keeps the offline guides in the standard Library', async () => {
   route({
     list: () => [{ ...fresh, id: HELPER_ID, name: 'Zana Helper', isHelper: true }],
-    helperGuides: () => { throw new Error('offline'); },
-    helperHistory: () => [{ question: 'Where are my projects?', answer: 'In the sidebar.', sources: [] }]
+    helperGuides: () => { throw new Error('offline'); }
   });
   render(<BotsPanel />);
   fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search guides' }), { target: { value: 'choose a bot provider' } });
   expect(screen.getByText('Bots · Choose a bot provider')).toBeTruthy();
-  expect(await screen.findByText('Where are my projects?')).toBeTruthy();
 });
 
 it('shows a correction and its main-branch link in an open Library', async () => {
@@ -779,8 +777,7 @@ it('shows a correction and its main-branch link in an open Library', async () =>
     .mockResolvedValue([{ id: 'corrected', guide: 'Slack', title: 'Corrected guide', text: 'Updated steps.', url: correctedUrl }]);
   route({
     list: () => [{ ...fresh, id: HELPER_ID, name: 'Zana Helper', isHelper: true }],
-    helperGuides: guides,
-    helperHistory: () => []
+    helperGuides: guides
   });
   render(<BotsPanel />);
   fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
@@ -788,6 +785,7 @@ it('shows a correction and its main-branch link in an open Library', async () =>
   await act(async () => state.guideRefresh?.());
   fireEvent.click(await screen.findByText('Slack · Corrected guide', { exact: true }));
   expect(screen.getByRole('link', { name: 'Read Corrected guide' }).getAttribute('href')).toBe(correctedUrl);
+  expect(screen.getByText('Zana guides are available offline.')).toBeTruthy();
 
   // A first RPC that returns after the update must not overwrite it.
   await act(async () => initial.resolve([]));

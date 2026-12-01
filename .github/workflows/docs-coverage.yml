@@ -1,7 +1,8 @@
 name: Pull request documentation
 
 # Initially advisory. Make "Docs coverage" required in the main ruleset after
-# reviewing the path scope on real PRs. Keep the status context stable.
+# reviewing the path scope on real PRs. This workflow starts after it lands on
+# main because pull_request_target loads the workflow from the base branch.
 on:
   pull_request_target:
     branches: [main]
