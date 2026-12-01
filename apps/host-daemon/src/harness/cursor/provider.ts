@@ -304,7 +304,7 @@ export class CursorProvider extends BaseLaunchProvider {
   /** `cursor-agent --version` output, or undefined when it cannot run. Overridable in tests. */
   protected cursorVersionOutput(binary = 'cursor-agent'): string | undefined {
     try {
-      return execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
+      return execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
     } catch { return undefined; }
   }
 
