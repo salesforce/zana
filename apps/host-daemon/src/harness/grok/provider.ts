@@ -11,8 +11,14 @@ import type { AppConfig, LaunchProfileId, Persona } from '@zana-ai/zcc-domain/pr
 import type {
   RemoteCommandInput,
   RemoteCommandResult,
-  ResolvedLaunch
+  ResolvedLaunch,
+  SeatPluginBundle,
+  SeatPluginInput,
+  SeatToolCall,
+  SeatToolContext
 } from '../launch-provider.js';
+import { grokSeatPlugin } from './seat-delivery.js';
+import { grokSeatToolCall } from './seat-tools.js';
 import { BaseLaunchProvider } from '../base-provider.js';
 import type { ModelLevel } from '@zana-ai/zcc-domain/harness-adapter';
 import { facetSupport, type TrustedHarnessAdapter } from '../adapter-contract.js';
@@ -93,14 +99,29 @@ function grokBinary(config: AppConfig): string {
 export class GrokProvider extends BaseLaunchProvider {
   readonly id = 'grok';
   readonly adapter = GROK_ADAPTER;
-  /** Squad seat contract (#675, D1). MCP through the config overlay is unproven, so no execution tools; seats are refused in every Squad launch (D7), durable or not. */
-  readonly refusedForSquads = true;
   /**
-   * Not built: MCP through the config overlay is unproven, and no persona-text or deny
-   * channel was verified on a real binary. Needs a live proof first; tracked in #993.
+   * Squad seat contract (#993, #804). Persona text rides `--rules` on every launch (so it survives resume), denies go
+   * through a plugin `PreToolUse` hook relayed to main, and zcc-inbox comes from a per-seat `GROK_HOME` because Grok's
+   * `--plugin-dir` loads hooks only. Local Projects only: the remote install does not deliver Grok seats, so there
+   * is no `remoteGate`. Only `grok-yolo` can run unattended (`--always-approve`).
    */
-  readonly seatRefusalReason = 'MCP through the config overlay is unproven, and no persona text or deny channel is verified (#993)';
+  readonly squadSeat = {
+    instructions: true,
+    commandDeny: 'gate' as const,
+    executionTools: true,
+    foldPersonaIntoGuidance: false,
+    requiresUnrestrictedProfile: true
+  };
   readonly acceptsUnlistedModelTargets = true;
+
+  // Vocabulary for the seat deny gate: Grok's tool names mapped to the canonical deny vocabulary.
+  canonicalToolName(toolName: string, input: Record<string, unknown>, _context?: SeatToolContext): SeatToolCall | undefined {
+    return grokSeatToolCall(toolName, input);
+  }
+
+  seatPlugin(input: SeatPluginInput): SeatPluginBundle | null {
+    return grokSeatPlugin(input);
+  }
 
   modelContribution(targetId: string, _level?: ModelLevel) {
     return { args: ['--model', targetId] };

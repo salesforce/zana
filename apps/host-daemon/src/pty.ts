@@ -1074,7 +1074,7 @@ export class PtyManager extends EventEmitter {
     seat: SeatSpawnPlan,
     provider: LaunchProvider,
     input: SeatPluginInput
-  ): { dir: string; args: string[] } | null {
+  ): { dir: string; args: string[]; env?: Record<string, string> } | null {
     if (!input.mcpUrl) {
       throw new Error("Squad seat contract can't be delivered: the MCP server is not available yet. Retry once it is up.");
     }
@@ -1083,7 +1083,8 @@ export class PtyManager extends EventEmitter {
     const bundle = provider.seatPlugin?.(input);
     if (!bundle || !seat.root) throw new Error("Squad seat contract can't be delivered: the seat plugin could not be prepared for this harness.");
     const dir = writeSeatPluginDir(seat.root, bundle.dirName, bundle.files);
-    return { dir, args: bundle.args(dir) };
+    const prepared = bundle.prepare?.(seat.root);
+    return { dir, args: bundle.args(dir), ...(prepared ? { env: prepared.env } : {}) };
   }
 
   /**
@@ -2324,6 +2325,8 @@ export class PtyManager extends EventEmitter {
     // `posix_spawnp` does not always honor env PATH the way `execFile` does,
     // so we also resolve the harness basename against the augmented PATH.
     env.PATH = augmentPath(env.PATH ?? process.env.PATH);
+    // A seat harness with a private config home (Grok Build) points at it.
+    if (seatPluginInstall?.env) Object.assign(env, seatPluginInstall.env);
     // Squad seat shims (#675) go first, so a denied command resolves to its shim.
     if (seat?.shimDir) env.PATH = shimFirstPath(seat.shimDir, env.PATH);
     // Drop Claude Code's own nested-session markers before they reach a claude

@@ -3,19 +3,52 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CursorProvider, cursorEngineRefusal } from '../provider.js';
+import { CursorProvider, cursorEngineOf, cursorEngineRefusal } from '../provider.js';
 import { describeRemoteSeatFailure } from '../../../remote-seat-delivery.js';
 
-describe('cursorEngineRefusal (#804)', () => {
-  it('accepts the legacy date version', () => {
-    expect(cursorEngineRefusal('2026.12.01-2cce722\n')).toBeUndefined();
+describe('cursor engine detection (#804)', () => {
+  it('tells the legacy CLI, Grok Build and anything else apart', () => {
+    expect(cursorEngineOf('2026.12.01-2cce722\n')).toBe('legacy');
+    expect(cursorEngineOf('grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]\n')).toBe('grok');
+    expect(cursorEngineOf('')).toBe('unknown');
+    expect(cursorEngineOf('weird 9')).toBe('unknown');
   });
-  it('refuses Grok Build, which ignores the seat plugin gate', () => {
-    expect(cursorEngineRefusal('grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]\n')).toContain('not the legacy Cursor CLI');
-  });
-  it('refuses empty or unknown output, naming it', () => {
+  it('refuses only an engine it cannot deliver to, naming it', () => {
+    expect(cursorEngineRefusal('2026.12.01-x')).toBeUndefined();
+    expect(cursorEngineRefusal('grok 2.0.6')).toBeUndefined();
     expect(cursorEngineRefusal('')).toContain('unknown');
     expect(cursorEngineRefusal('weird 9')).toContain('weird 9');
+  });
+});
+
+class StubCursor extends CursorProvider {
+  constructor(private readonly version: string | undefined) { super(); }
+  protected override cursorVersionOutput(): string | undefined { return this.version; }
+}
+const seatInput = { profile: 'cursor-yolo' as never, mcpUrl: 'http://x/m', nativeToolUrl: 'http://x/h', personaText: 'p' };
+
+describe('engine-aware seat plugin', () => {
+  it('builds the legacy plugin on the legacy CLI and the Grok seat home on Grok Build', () => {
+    const legacy = new StubCursor('2026.12.01-x').seatPlugin(seatInput)!;
+    expect(legacy.files.some((f) => f.path === '.cursor-plugin/plugin.json')).toBe(true);
+    expect(legacy.prepare).toBeUndefined();
+    const grok = new StubCursor("grok 2.0.6").seatPlugin(seatInput)!;
+    expect(grok.files.some((f) => f.path === '.claude-plugin/plugin.json')).toBe(true);
+    expect(grok.prepare).toBeTypeOf('function');
+  });
+  it('always builds the legacy plugin for a remote seat, whatever runs locally', () => {
+    const remote = new StubCursor('grok 2.0.6').seatPlugin({ ...seatInput, remote: true })!;
+    expect(remote.files.some((f) => f.path === '.cursor-plugin/plugin.json')).toBe(true);
+  });
+  it('refuses a local seat only for an unknown engine, and not when the CLI cannot run', () => {
+    expect(new StubCursor('weird').seatLocalRefusal()).toContain('weird');
+    expect(new StubCursor('grok 2.0.6').seatLocalRefusal()).toBeUndefined();
+    expect(new StubCursor(undefined).seatLocalRefusal()).toBeUndefined();
+  });
+  it('reads either engine tool vocabulary', () => {
+    const p = new StubCursor(undefined);
+    expect(p.canonicalToolName('Shell', { command: 'ls' })).toEqual({ kind: 'shell', command: 'ls' });
+    expect(p.canonicalToolName('run_terminal_command', { command: 'ls' })).toEqual({ kind: 'shell', command: 'ls' });
   });
 });
 

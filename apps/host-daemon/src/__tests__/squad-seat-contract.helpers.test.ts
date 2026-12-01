@@ -11,7 +11,7 @@ describe('provider squadSeat declarations (D1)', () => {
     ['codex', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: true }],
     ['opencode', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false }],
     ['cursor', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false, requiresUnrestrictedProfile: true, remoteGate: true }],
-    ['grok', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }],
+    ['grok', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false, requiresUnrestrictedProfile: true }],
     ['shell', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }]
   ] as const)('%s declares its seat capability', (profile, expected) => {
     expect(providerFor(profile as never).squadSeat).toEqual(expected);

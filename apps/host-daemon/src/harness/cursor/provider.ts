@@ -50,6 +50,8 @@ import { BaseLaunchProvider } from '../base-provider.js';
 import type { HarnessModelTarget, ModelLevel } from "@zana-ai/zcc-domain/harness-adapter";
 import { cursorNativeToolGateArgs, cursorNativeToolGateFiles } from './native-tool-gate.js';
 import { cursorSeatPlugin } from './seat-plugin.js';
+import { grokSeatPlugin } from '../grok/seat-delivery.js';
+import { grokSeatToolCall } from '../grok/seat-tools.js';
 import { facetSupport, type TrustedHarnessAdapter } from '../adapter-contract.js';
 import { overlayDiscoveredModels } from '../discovered-model-evidence.js';
 
@@ -145,11 +147,18 @@ function cursorBinary(config: AppConfig): string {
   return config.cursorBinary || 'cursor-agent';
 }
 
-/** Legacy cursor-agent prints a date version (`2026.12.01-abc`); Grok Build prints `grok 2.x`. Only the former can enforce seat denies. */
-export function cursorEngineRefusal(versionOutput: string): string | undefined {
+/** Which engine answers to `cursor-agent`: the legacy CLI prints a date version (`2026.12.01-abc`), Grok Build prints `grok 2.x`. */
+export function cursorEngineOf(versionOutput: string): 'legacy' | 'grok' | 'unknown' {
   const first = versionOutput.trim().split('\n')[0] ?? '';
-  if (/^\d{4}\.\d{1,2}\.\d{1,2}/.test(first)) return undefined;
-  return `cursor-agent here is "${first.slice(0, 60) || 'unknown'}", not the legacy Cursor CLI. This engine ignores the seat plugin's tool gate, so a Cursor seat cannot enforce its persona denies on it (#804).`;
+  if (/^\d{4}\.\d{1,2}\.\d{1,2}/.test(first)) return 'legacy';
+  return /^grok\b/i.test(first) ? 'grok' : 'unknown';
+}
+
+/** Refusal for an engine this seat delivery does not know. Grok Build is delivered through its own seat home (#804). */
+export function cursorEngineRefusal(versionOutput: string): string | undefined {
+  if (cursorEngineOf(versionOutput) !== 'unknown') return undefined;
+  const first = versionOutput.trim().split('\n')[0] ?? '';
+  return `cursor-agent here is "${first.slice(0, 60) || 'unknown'}", an engine whose seat delivery is not known; a Cursor seat cannot enforce its persona denies on it (#804).`;
 }
 
 export class CursorProvider extends BaseLaunchProvider {
@@ -175,7 +184,7 @@ export class CursorProvider extends BaseLaunchProvider {
 
   // Vocabulary for the seat deny gate (#804): maps Cursor's preToolUse tool names to the canonical deny vocabulary.
   canonicalToolName(toolName: string, input: Record<string, unknown>, _context?: SeatToolContext): SeatToolCall | undefined {
-    return cursorSeatToolCall(toolName, input);
+    return cursorSeatToolCall(toolName, input) ?? grokSeatToolCall(toolName, input);
   }
 
   unmappableSeatDeny(entry: SeatDenyEntry): string | undefined {
@@ -287,19 +296,27 @@ export class CursorProvider extends BaseLaunchProvider {
 
   /** Seat plugin (#804): MCP server, persona hook and gate in one per-session directory. */
   seatPlugin(input: SeatPluginInput): SeatPluginBundle | null {
+    // A remote seat always gets the legacy plugin: the remote install refuses any other engine.
+    if (!input.remote && this.localEngine() === 'grok') return grokSeatPlugin(input);
     return cursorSeatPlugin(input);
   }
 
-  /**
-   * Refuse a seat when `cursor-agent` is not the legacy engine (#804). Grok Build now answers to that name; it
-   * ignores this plugin's hooks, so the deny gate would never fire and the seat would run unguarded.
-   */
-  seatLocalRefusal(): string | undefined {
-    let out: string;
+  /** `cursor-agent --version` output, or undefined when it cannot run. Overridable in tests. */
+  protected cursorVersionOutput(): string | undefined {
     try {
-      out = execFileSync('cursor-agent', ['--version'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
+      return execFileSync('cursor-agent', ['--version'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
     } catch { return undefined; }
-    return cursorEngineRefusal(out);
+  }
+
+  private localEngine(): 'legacy' | 'grok' | 'unknown' | undefined {
+    const out = this.cursorVersionOutput();
+    return out === undefined ? undefined : cursorEngineOf(out);
+  }
+
+  /** Refuse a local seat when the engine behind `cursor-agent` is unknown (#804). */
+  seatLocalRefusal(): string | undefined {
+    const out = this.cursorVersionOutput();
+    return out === undefined ? undefined : cursorEngineRefusal(out);
   }
 
   /** A remote Cursor seat needs cursor-agent on the PATH and a logged-in account there (`status` reports a logged-out CLI). */

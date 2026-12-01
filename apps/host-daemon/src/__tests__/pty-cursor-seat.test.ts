@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
@@ -30,6 +31,7 @@ vi.mock('../tmux.js', async (importOriginal) => {
 });
 
 import { PtyManager } from '../pty.js';
+import { CursorProvider } from '../harness/cursor/provider.js';
 import { providerFor } from '../harness/registry.js';
 import type { AppConfig, Persona } from '@zana-ai/zcc-domain/product';
 
@@ -42,13 +44,17 @@ const flagValue = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
 
 describe('Cursor Squad seat launch', () => {
   let mgr: PtyManager;
+  let versionProbe: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
     spawns.length = 0;
+    // The engine behind `cursor-agent` is machine state; pin it so these tests do not depend on the install.
+    versionProbe = vi.spyOn(CursorProvider.prototype as unknown as { cursorVersionOutput(): string | undefined }, 'cursorVersionOutput').mockReturnValue('2026.12.01-2cce722\n');
     mgr = new PtyManager();
     mgr.setMcpBaseUrl(MCP_BASE);
   });
   afterEach(() => {
     spawns.forEach((call) => call.fireExit());
+    versionProbe.mockRestore();
   });
 
   const create = (p: Persona | undefined, extra: Record<string, unknown> = {}, profile = 'cursor-yolo') =>
@@ -168,6 +174,60 @@ describe('Cursor Squad seat launch', () => {
       provider.seatPlugin = () => null;
       expect(() => create(persona())).toThrow(/seat plugin could not be prepared/);
       expect(spawns).toHaveLength(0);
+    });
+  });
+
+  describe('on the Grok Build engine', () => {
+    it('gives the seat its own Grok home, persona on --rules, and no Cursor plugin files', () => {
+      versionProbe.mockReturnValue('grok 2.0.6 [unified]\n');
+      const realHome = mkdtempSync(join(tmpdir(), 'grok-real-'));
+      writeFileSync(join(realHome, 'auth.json'), JSON.stringify({ 'cursor::session': { expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString() } }));
+      const prior = process.env.GROK_HOME;
+      process.env.GROK_HOME = realHome;
+      try {
+        create(persona({ deniedTools: ['Bash(git push:*)'] }));
+        const call = spawns[0]!;
+        const dir = flagValue(call.args, '--plugin-dir');
+        expect(flagValue(call.args, '--rules')).toBe(PERSONA_TEXT);
+        expect(call.args).toContain('--trust');
+        expect(existsSync(join(dir, '.claude-plugin/plugin.json'))).toBe(true);
+        expect(existsSync(join(dir, 'mcp.json'))).toBe(false);
+        expect(call.env.GROK_HOME).toBe(join(dir, '..', 'grok-home'));
+        const config = readFileSync(join(call.env.GROK_HOME!, 'config.toml'), 'utf8');
+        expect(config).toMatch(/^\[mcp_servers\.zcc-inbox\]\nurl = "http:\/\/127\.0\.0\.1:39999\/mcp\/proj1\/[^/]+\/[0-9a-f]+"\n$/);
+        const credential = config.trim().split('/').pop()!.replace('"', '');
+        expect(call.args.join(' ')).not.toContain(credential);
+        call.fireExit();
+        expect(existsSync(join(dir, '..'))).toBe(false);
+      } finally {
+        if (prior === undefined) delete process.env.GROK_HOME; else process.env.GROK_HOME = prior;
+        rmSync(realHome, { recursive: true, force: true });
+      }
+    });
+    it('delivers the same seat through the grok-yolo profile and refuses the restricted grok profiles', () => {
+      const realHome = mkdtempSync(join(tmpdir(), 'grok-real-'));
+      writeFileSync(join(realHome, 'auth.json'), JSON.stringify({ 'cursor::session': { expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString() } }));
+      const prior = process.env.GROK_HOME;
+      process.env.GROK_HOME = realHome;
+      try {
+        create(persona({ baseProfile: 'grok-yolo' }), {}, 'grok-yolo');
+        const call = spawns[0]!;
+        expect(flagValue(call.args, '--rules')).toBe(PERSONA_TEXT);
+        expect(call.args).toContain('--plugin-dir');
+        expect(call.env.GROK_HOME).toMatch(/grok-home$/);
+        expect(() => create(persona({ baseProfile: 'grok' }), {}, 'grok')).toThrow(/grok-yolo/);
+        expect(spawns).toHaveLength(1);
+      } finally {
+        if (prior === undefined) delete process.env.GROK_HOME; else process.env.GROK_HOME = prior;
+        rmSync(realHome, { recursive: true, force: true });
+      }
+    });
+    it('refuses the spawn when the shared Grok login is missing', () => {
+      versionProbe.mockReturnValue('grok 2.0.6\n');
+      const prior = process.env.GROK_HOME;
+      process.env.GROK_HOME = join(tmpdir(), 'grok-no-such-home');
+      try { expect(() => create(persona())).toThrow(/not signed in/); }
+      finally { if (prior === undefined) delete process.env.GROK_HOME; else process.env.GROK_HOME = prior; }
     });
   });
 });

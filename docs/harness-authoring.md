@@ -178,7 +178,8 @@ Every provider decides whether it can be a Squad seat (a durable CLI session tha
 | `squadSeat.remoteGate` | The `gate` also works on a remote (ssh) Project. Absent means a remote seat with denies is refused. Requires `seatRemoteRequirements()`. |
 | `canonicalToolName(name, input)` | Required for `gate`. Maps the CLI's tool name and input to a shell, write or MCP call; an unrecognised name is denied. Case-sensitive and exact. |
 | `unmappableSeatDeny(entry)` | Returns why the gate cannot express a persona deny, so the seat is refused naming the entry. |
-| `seatPlugin(input)` | For a CLI that loads a per-session plugin directory carrying the MCP server, persona text and gate hook. |
+| `seatPlugin(input)` | For a CLI that loads a per-session plugin directory carrying the MCP server, persona text and gate hook. The bundle may add `prepare(root)`, which builds other seat-scoped state under the seat root and returns env for the spawn (Grok: a per-seat `GROK_HOME`, because its plugin loader carries hooks only). |
+| `seatLocalRefusal()` | Returns why this machine cannot deliver a local seat (Cursor: `cursor-agent` is neither the legacy CLI nor Grok Build). |
 | `refusedForSquads`, `seatRefusalReason` | The CLI can never be a seat; the reason is shown in the refusal. |
 
 The gate is a guardrail for an agent that follows its rules, not a sandbox. Test the gate through main's real route and, for a plugin directory delivered over ssh, through the built app; see `docs/live-zana-verification.md`.

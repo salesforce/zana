@@ -84,6 +84,13 @@ function declareShimCapability(profile: string): () => void {
   Object.defineProperty(provider, 'squadSeat', { ...original, value: { ...(original.value as object), commandDeny: 'shim' } });
   return () => Object.defineProperty(provider, 'squadSeat', original);
 }
+/** No registered harness sets `refusedForSquads` now; flag one for the duration of `run` to exercise the spawn-time refusal. */
+function withRefusedProvider(profile: string, run: () => void) {
+  const provider = providerFor(profile as never) as { refusedForSquads?: boolean };
+  Object.defineProperty(provider, 'refusedForSquads', { value: true, configurable: true, writable: true });
+  try { run(); } finally { delete provider.refusedForSquads; }
+}
+
 function create(
   mgr: PtyManager,
   profile: string,
@@ -338,7 +345,7 @@ describe('Squad seat contract in PtyManager', () => {
     });
 
     it('fails closed when a harness that can never be a Squad seat reaches the spawn (Q3)', () => {
-      expect(() => create(mgr, 'grok', personaFor('grok', { appendSystemPrompt: PERSONA_TEXT }))).toThrow(/cannot run as a Squad seat/);
+      withRefusedProvider('pi', () => expect(() => create(mgr, 'pi', personaFor('pi', { appendSystemPrompt: PERSONA_TEXT }))).toThrow(/cannot run as a Squad seat/));
     });
 
     it('fails closed when the persona has text the harness cannot carry, as after an edit before a restore (A1)', () => {
@@ -356,7 +363,7 @@ describe('Squad seat contract in PtyManager', () => {
     });
 
     it('fails a remote seat on a harness that can never be a Squad seat', () => {
-      expect(() => create(mgr, 'grok', personaFor('grok'), { remote })).toThrow(/cannot run as a Squad seat/);
+      withRefusedProvider('pi', () => expect(() => create(mgr, 'pi', personaFor('pi'), { remote })).toThrow(/cannot run as a Squad seat/));
     });
 
     it('does not run the check for a remote launch without the seat marker (existing behaviour)', () => {

@@ -297,6 +297,8 @@ export interface SeatPluginBundle {
   readonly files: ReadonlyArray<{ path: string; contents: string }>;
   /** Argv that loads the directory (and trusts the workspace); `dir` is the directory's absolute path. */
   readonly args: (dir: string) => string[];
+  /** Extra per-seat setup that must exist before launch (a private config home); runs once the seat root exists. Returns env for the spawn. Throws a refusal. */
+  readonly prepare?: (root: string) => { env: Record<string, string> };
 }
 
 /**
