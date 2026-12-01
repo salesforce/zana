@@ -1,6 +1,7 @@
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
+import { choosePicklistValue } from './fixtures/picklist.js';
 import type { TimelineRow } from '@zana-ai/zcc-server-contract';
 
 test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, isolateBundledCatalog: true, initialConfig: { sponsorPromptDismissed: true, tmuxScope: 'off' } });
@@ -63,8 +64,7 @@ test('cold shell defers Monaco until the installed file editor opens and supplie
   },{ id,file });
   const opener = app.window.getByTestId('thread-file-open-with');
   await expect(opener).toBeVisible();
-  await opener.click();
-  await opener.page().getByRole('option', { name: 'File Editor', exact: true }).click();
+  await choosePicklistValue(opener, 'monaco-editor/code');
   await expect(app.window.locator('.monaco-editor')).toContainText('budgetValue');
   expect(await app.window.evaluate(async () => {
     const monaco = (globalThis as any).__ZCC_MONACO__;
