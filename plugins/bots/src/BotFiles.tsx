@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileText, RefreshCw } from 'lucide-react';
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useRpc, useZccNavigate } from '@zana-ai/zcc-plugin-sdk/app';
 import type { BotFilePage } from './bot-files.js';
 
@@ -44,13 +45,12 @@ export function BotFiles({ botId }: { botId: string }) {
   const displayed = !busy && page && (!selected || selected === page.threadId);
   return <div>
     <div className="bt-row">
-      {Boolean(page?.sources.length) && <label className="bt-form-row bt-grow">Files from
-        <select value={selected || page?.threadId || ''} disabled={opening} onChange={event => setSelected(event.target.value)}>
-          {page?.sources.map(source => <option key={source.threadId} value={source.threadId}>
-            {source.kind === 'job' ? 'Job · ' : ''}{source.title}
-          </option>)}
-        </select>
-      </label>}
+      {page && page.sources.length > 0 && <div className="bt-form-row bt-grow">
+        <span>Files from</span>
+        <PopoverPicklist ariaLabel="Files from" className="bt-picker" value={selected || page.threadId || ''}
+          options={page.sources.map(source => ({ value: source.threadId, label: source.kind === 'job' ? 'Job · ' + source.title : source.title }))}
+          disabled={opening} onChange={setSelected} />
+      </div>}
       <button type="button" className="bt-btn is-sm" aria-label="Refresh files" disabled={busy || opening}
         onClick={() => setRefresh(value => value + 1)}><RefreshCw size={14} aria-hidden="true" /></button>
     </div>

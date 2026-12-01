@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
 
 interface Note {
@@ -71,9 +72,11 @@ export function BotMemory({ botId }: { botId: string }) {
       <button className="bt-btn" disabled={!page?.hasMore} onClick={() => setOffset(offset + 20)}>Next</button>
     </div>}
     {!editor && threadId && <div className="bt-row">
-      <label className="bt-field">Source conversation<select value={threadId} onChange={e => setSource(e.target.value)}>
-        {chats.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
-      </select></label>
+      <div className="bt-field">
+        <span>Source conversation</span>
+        <PopoverPicklist ariaLabel="Source conversation" className="bt-picker" value={threadId}
+          options={chats.map(chat => ({ value: chat.id, label: chat.title }))} onChange={setSource} />
+      </div>
       <button className="bt-btn" disabled={busy} onClick={() => void run(async () => {
         const { details } = await call('draft', { sourceThreadId: threadId }) as { details: string };
         setPendingForget(null);

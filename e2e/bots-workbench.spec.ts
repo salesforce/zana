@@ -713,7 +713,8 @@ test('Library saves a reviewed reply and opens a file from the selected bot conv
   await openBotsPanel(page);
   await page.getByRole('tab', { name: 'Library' }).click();
   const library = page.getByRole('tabpanel', { name: 'Library' });
-  await library.getByLabel('Source conversation').selectOption(threadId);
+  await library.getByRole('button', { name: 'Source conversation', exact: true }).click();
+  await page.getByRole('option', { name: 'Briefing', exact: true }).click();
   await library.getByRole('button', { name: 'Remember last reply' }).click();
   await expect(library.getByLabel('Details')).toHaveValue(/Remember my meeting preference/);
   await library.getByLabel('Memory name').fill('meeting-preference');
@@ -731,7 +732,8 @@ test('Library saves a reviewed reply and opens a file from the selected bot conv
   await note.getByRole('button', { name: 'Confirm forget' }).click();
   await expect(note).toHaveCount(0);
 
-  await library.getByLabel('Files from').selectOption(threadId);
+  await library.getByRole('button', { name: 'Files from', exact: true }).click();
+  await page.getByRole('option', { name: 'Briefing', exact: true }).click();
   await library.getByRole('button', { name: 'reports/briefing.md' }).click();
   await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
   await expect(page.getByTestId('thread-file-preview')).toContainText('Prepared by the bot for this conversation.');

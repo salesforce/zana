@@ -18,7 +18,8 @@ afterEach(cleanup);
 it('switches from Home to a job and opens the listed path in the producing thread', async () => {
   render(<BotFiles botId="scout" />);
   await screen.findByText('No files saved in this conversation.');
-  fireEvent.change(screen.getByLabelText('Files from'), { target: { value: 'job' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Files from' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Job · Weekly brief' }));
   fireEvent.click(await screen.findByRole('button', { name: 'reports/weekly.md' }));
   await waitFor(() => expect(state.navigate.toThread).toHaveBeenCalledWith('job'));
   expect(state.rpc.call).toHaveBeenCalledWith('openFile', { bot: 'scout', threadId: 'job', path: 'reports/weekly.md' });
@@ -48,7 +49,8 @@ it('shows a new bot’s empty state and lets the user switch away from an unavai
   state.rpc.call.mockResolvedValueOnce({ threadId: 'home', sources, files: [], truncated: false, filesError: 'This conversation has been removed.' });
   fireEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
   await screen.findByText('This conversation has been removed.');
-  fireEvent.change(screen.getByLabelText('Files from'), { target: { value: 'job' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Files from' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Job · Weekly brief' }));
   await screen.findByRole('button', { name: 'reports/weekly.md' });
   expect(screen.queryByRole('alert')).toBeNull();
 });
