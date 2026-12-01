@@ -113,6 +113,12 @@ test('a scheduled topic AI routine retains the permissions of the turn that sche
   const { threadId: child } = await rpc('runRoutine', { bot, routineId: 'agenda-brief' });
   await expect.poll(async () => (await events(child)).filter(event => event.type === 'client/turn/requested')
     .map(event => (event.data ?? event.payload)?.execution?.permissionMode)).toEqual(['accept-edits']);
+
+  await rpc('addRoutine', { bot, topicThreadId: threadId, routine: { name: 'Full snapshot', prompt: 'Prepare the agenda', cron: '0 9 * * *', enabled: false } });
+  await send('Return to my restricted permissions', 'accept-edits', 3);
+  const denied = await toolCaller(page, home)(threadId, 'bot_routines', { action: 'run', routine: 'full-snapshot' });
+  expect(denied.success).toBe(false);
+  expect(denied.text).toContain('higher permissions than the current topic turn');
 });
 
 test('first bot contact sends without approval and replies reach running and idle threads with attribution', async ({ app, home }, testInfo) => {

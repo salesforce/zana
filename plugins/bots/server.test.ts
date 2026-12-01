@@ -148,6 +148,37 @@ describe('bots plugin', () => {
     expect(bot.routines[0]).not.toHaveProperty('topicExecution');
   });
 
+  it('requires enough authority from the current topic turn to manually run a saved AI routine', async () => {
+    let mode = 'full';
+    const { harness, spawns, call } = await load({ listProjects: async () => [local], postThreadMessage: vi.fn(async () => undefined),
+      listThreadEvents: async () => mode ? acceptedExecution(mode) : [] });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
+    const { threadId } = await harness.callRpc('createTopic', { bot: 'scout', requestId: topicRequest }) as { threadId: string };
+    await harness.callRpc('addRoutine', { bot: 'scout', topicThreadId: threadId, routine: {
+      name: 'Brief', runAt: '2099-10-01T09:00:00Z', prompt: 'Read the agenda', enabled: false
+    } });
+    const runInTopic = () => call('bot_routines', { action: 'run', routine: 'brief' }, threadId);
+    await expect(call('bot_routines', { action: 'list' }, threadId)).resolves.toMatchObject([
+      { enabled: false, topicExecution: { permissionMode: 'full' } }
+    ]);
+    mode = 'accept-edits';
+    await expect(runInTopic()).rejects.toThrow('higher permissions');
+    mode = 'auto';
+    await expect(runInTopic()).rejects.toThrow('higher permissions');
+    mode = '';
+    await expect(runInTopic()).rejects.toThrow('Run a message');
+    expect(spawns).toHaveLength(1);
+
+    // Run Now on the human-operated panel still uses the saved execution.
+    mode = 'accept-edits';
+    const run = await harness.callRpc('runRoutine', { bot: 'scout', routineId: 'brief' });
+    expect(spawns.at(-1)).toMatchObject({ permissionMode: 'full' });
+    await expect(runInTopic()).rejects.toThrow('higher permissions');
+    mode = 'full';
+    await expect(runInTopic()).resolves.toEqual(run);
+    expect(spawns).toHaveLength(2);
+  });
+
   it('offers a read-only job check to Home and topics, and enforces the originating conversation at invocation', async () => {
     const { harness, threads, spawns, configure, call } = await load({ listProjects: async () => [local] });
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });

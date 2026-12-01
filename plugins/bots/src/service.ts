@@ -37,6 +37,7 @@ export const BOTS_CHANGED_CHANNEL = 'bots:changed';
 /** Routine minutes re-checked after a late or skipped tick (or a restart). */
 export const TICK_CATCH_UP_MINUTES = 10;
 const LAST_TICK_KEY = 'routines:lastTickAt';
+const TOPIC_PERMISSION_RANK: Record<TopicExecution['permissionMode'], number> = { 'accept-edits': 0, auto: 1, full: 2 };
 
 export type BotsApi = Pick<ZccPluginApi, 'sdk' | 'realtime' | 'log' | 'pluginId'>;
 
@@ -590,10 +591,9 @@ export class BotService {
     }
     // An edit made by a more restricted turn cannot keep a wider permission for its new instructions.
     await scheduledTopicOptions(this.zcc.sdk, origin, existing);
-    if (current.permissionMode === 'accept-edits' || existing.permissionMode === 'full') {
-      return { ...existing, permissionMode: current.permissionMode };
-    }
-    return existing;
+    return TOPIC_PERMISSION_RANK[current.permissionMode] < TOPIC_PERMISSION_RANK[existing.permissionMode]
+      ? { ...existing, permissionMode: current.permissionMode }
+      : existing;
   }
 
   private scheduledFor(routine: BotRoutine, minuteMs: number): boolean {
@@ -631,13 +631,32 @@ export class BotService {
     return result;
   }
 
+  private async authorizeTopicRoutineRun(bot: Bot, routine: BotRoutine, topicThreadId?: string): Promise<void> {
+    if (!topicThreadId) return;
+    if (routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+    if (routine.kind && routine.kind !== 'agent') return;
+    const origin = await this.routineOrigin(bot, topicThreadId);
+    const saved = await scheduledTopicOptions(this.zcc.sdk, origin, routine.topicExecution);
+    const current = await topicJobOptions(this.zcc.sdk, origin);
+    if (TOPIC_PERMISSION_RANK[current.permissionMode] < TOPIC_PERMISSION_RANK[saved.permissionMode]) {
+      throw new BotValidationError('This routine requires higher permissions than the current topic turn.');
+    }
+  }
+
   /** Coalesce overlapping manual and timer requests before doing I/O. */
   private async fire(botId: string, routineId: string, dueAt: number, force = false, at = dueAt, topicThreadId?: string): Promise<{ threadId: string } | null> {
     const key = JSON.stringify([botId, routineId]);
     const current = this.firing.get(key);
     if (current) {
       const result = await current;
-      return !result && force ? this.fire(botId, routineId, dueAt, true, at, topicThreadId) : result;
+      if (!result && force) return this.fire(botId, routineId, dueAt, true, at, topicThreadId);
+      if (result && topicThreadId) {
+        await this.serialize(`routines:${botId}`, async () => {
+          const bot = await this.requireBot(botId);
+          await this.authorizeTopicRoutineRun(bot, findRoutine(bot, routineId), topicThreadId);
+        });
+      }
+      return result;
     }
     const run = this.serialize(`routines:${botId}`, () => this.deliverRoutine(botId, routineId, dueAt, at, force, topicThreadId));
     this.firing.set(key, run);
@@ -649,7 +668,7 @@ export class BotService {
     const bot = await this.store.get(botId);
     const routine = bot?.routines.find(row => row.id === routineId);
     if (!bot || !routine) return null;
-    if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+    await this.authorizeTopicRoutineRun(bot, routine, topicThreadId);
     if (routine.pendingDelivery) return this.postStagedDelivery(botId, routineId, routine.pendingDelivery);
     if (!force && (!routine.enabled || this.alreadyRan(routine, dueAt) || !this.scheduledFor(routine, dueAt))) return null;
 
