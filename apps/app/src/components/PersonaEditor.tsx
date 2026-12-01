@@ -959,11 +959,6 @@ function PersonaForm({
             />
           </div>
 
-        {baseProfile && isCursorProfile(baseProfile) && baseProfile !== 'cursor-yolo' && (
-          <p className="settings-help persona-form-hint" data-testid="persona-cursor-seat-hint">
-            Only {profileLabel('cursor-yolo')} can run as a Squad seat: {profileLabel(baseProfile)} asks for approval on every tool call, so it cannot run unattended. A Squad launch with this persona on a Cursor profile is refused; choose {profileLabel('cursor-yolo')} to use it in a Squad.
-          </p>
-        )}
 
         {!baseProfile ? (
           <div className="persona-portable-routing" data-testid="persona-portable-routing">
@@ -1013,6 +1008,12 @@ function PersonaForm({
           <StencilForm label={`Loading ${profileLabel(baseProfile as LaunchProfileId)} settings`} />
         )}
         </div>
+
+        {baseProfile && isCursorProfile(baseProfile) && baseProfile !== 'cursor-yolo' && (
+          <p className="settings-help persona-form-hint persona-form-hint--warning" role="status" data-testid="persona-cursor-seat-hint">
+            <strong>Cannot run as a Squad seat.</strong> {profileLabel(baseProfile)} asks for approval on every tool call, so it cannot run unattended. A Squad launch with this persona is refused. Choose {profileLabel('cursor-yolo')} to use it in a Squad.
+          </p>
+        )}
 
         {showReasoning && (
           <div className="scheduler-form-field">

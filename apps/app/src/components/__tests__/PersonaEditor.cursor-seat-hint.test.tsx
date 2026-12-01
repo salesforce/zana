@@ -13,7 +13,7 @@ describe('PersonaEditor Cursor Squad seat hint', () => {
     for (const profile of ['cursor', 'cursor-resume'] as const) {
       const html = edit(profile);
       expect(html, profile).toContain('data-testid="persona-cursor-seat-hint"');
-      expect(html, profile).toContain('can run as a Squad seat');
+      expect(html, profile).toContain('Cannot run as a Squad seat');
       expect(html, profile).not.toMatch(/Workspace/);
     }
   });

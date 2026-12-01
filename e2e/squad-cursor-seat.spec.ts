@@ -149,7 +149,7 @@ test('UX-1 persona editor shows the Cursor profile hint only for a profile that 
   await pickProfile(page, /^Cursor$/);
   const hint = page.getByTestId('persona-cursor-seat-hint');
   await expect(hint).toBeVisible();
-  await expect(hint).toContainText('can run as a Squad seat');
+  await expect(hint).toContainText('Cannot run as a Squad seat');
   await expect(hint).toContainText('asks for approval on every tool call');
   await expect(hint).not.toContainText(/UNSUPPORTED|error/i);
   await shot(page, testInfo, 'ux-1-hint-cursor');
@@ -391,11 +391,13 @@ test('UX-11 the hint and the refusal stay readable in light and dark at a narrow
 
 /** The element lies inside the viewport horizontally and its text is not cut off by its own box. */
 async function expectNoClipping(page: Page, locator: ReturnType<Page['locator']>): Promise<void> {
-  const box = await locator.boundingBox();
-  const viewport = page.viewportSize()!;
-  expect(box).not.toBeNull();
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
+  // The window has a minimum width, so the page can be wider than the size requested; judge against the real one.
+  // A modal can still be scaling in when it first reports visible; wait for the box to settle inside the page.
+  await expect.poll(async () => {
+    const box = await locator.boundingBox();
+    const width = await page.evaluate(() => window.innerWidth);
+    return box !== null && box.x >= 0 && box.x + box.width <= width + 1;
+  }, { message: 'element lies inside the page' }).toBe(true);
   const clipped = await locator.evaluate((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
   expect(clipped, 'text is clipped by its own box').toBe(false);
 }
