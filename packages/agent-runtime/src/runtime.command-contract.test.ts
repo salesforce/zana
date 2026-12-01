@@ -314,6 +314,38 @@ describe("createAgentRuntime command contracts", () => {
     expect(captured).toEqual([bridgeLaunch]);
   });
 
+  it("forwards lazy to the model/list command only when true", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const runtime = createAgentRuntimeWithAdapters({
+      workspacePath: tmpDir,
+      onEvent: () => {},
+      onToolCall: async () => ({
+        contentItems: [{ type: "inputText", text: "ok" }],
+        success: true,
+      }),
+      adapterFactory: () => {
+        const base = createFakeAdapter(scriptPath);
+        return {
+          ...base,
+          buildCommandPlan(
+            command: Parameters<typeof base.buildCommandPlan>[0],
+          ) {
+            if (command.type === "model/list") seen.push({ ...command });
+            return base.buildCommandPlan(command);
+          },
+        };
+      },
+    });
+    try {
+      await runtime.listModels({ providerId: "fake", lazy: true });
+      await runtime.listModels({ providerId: "fake" });
+      await runtime.listModels({ providerId: "fake", lazy: false });
+      expect(seen.map((command) => command.lazy)).toEqual([true, undefined, undefined]);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   it("uses a new provider process cache entry when the acp launch spec changes", async () => {
     const seenModelListMarkers: string[] = [];
     const adapterConstructions: string[] = [];

@@ -55,4 +55,20 @@ describe("normalizeAcpLaunchSpec", () => {
     expect(normalized).toEqual(spec);
     expect(normalizeAcpLaunchSpec(normalized)).toEqual(normalized);
   });
+  it("carries discovery cleanup and list commands, drops them when absent, rejects malformed ones", () => {
+    const base = { displayName: "Cursor", command: "cursor-agent", args: ["acp"], env: {} };
+    const cleanup = { command: "cursor-agent", args: ["rm", "--all"] };
+    const list = { command: "cursor-agent", args: ["ls"] };
+    const withBoth = normalizeAcpLaunchSpec(
+      acpLaunchSpecSchema.parse({ ...base, discoverySessionCleanup: cleanup, discoveryListCommand: list }),
+    );
+    expect(withBoth.discoverySessionCleanup).toEqual(cleanup);
+    expect(withBoth.discoveryListCommand).toEqual(list);
+    const without = normalizeAcpLaunchSpec(acpLaunchSpecSchema.parse(base));
+    expect(without).not.toHaveProperty("discoverySessionCleanup");
+    expect(without).not.toHaveProperty("discoveryListCommand");
+    expect(acpLaunchSpecSchema.safeParse({ ...base, discoveryListCommand: { command: "", args: [] } }).success).toBe(false);
+    expect(acpLaunchSpecSchema.safeParse({ ...base, discoverySessionCleanup: { command: "x" } }).success).toBe(false);
+    expect(acpLaunchSpecSchema.safeParse({ ...base, discoverySessionCleanup: { ...cleanup, extra: 1 } }).success).toBe(false);
+  });
 });
