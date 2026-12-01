@@ -556,6 +556,11 @@ export interface PluginSdkRecordThreadArgs extends Pick<PluginSdkThreadSpawnArgs
 }
 
 export interface PluginSdkThreads {
+  /** Files saved in the calling plugin's own conversations. Paths are relative to that thread's storage. */
+  storageFiles?: {
+    list(args: { threadId: string }): Promise<{ files: Array<{ path: string; name: string }>; truncated: boolean }>;
+    open(args: { threadId: string; path: string }): Promise<void>;
+  };
   /** Check sdk.capabilities.forThread for `thread-interactions` before using on older hosts. */
   readonly interactions: PluginThreadInteractions;
   recordConversation?(args: PluginSdkRecordThreadArgs): Promise<string | null>;
@@ -569,6 +574,8 @@ export interface PluginSdkThreads {
   };
   /** Append a display-only message to a thread created by this plugin. Starts no model turn. */
   postMessage?(args: { threadId: string; text: string }): Promise<void>;
+  /** Retry a display-only delivery with the same key and text in this thread. */
+  postMessageOnce?(args: { threadId: string; text: string; requestId: string }): Promise<void>;
   /** True when `send` / `spawn` honor `source` and `agentContext`. Older hosts drop them. */
   readonly messageSources?: true;
   send(args: PluginSdkThreadSendArgs): Promise<{ id: string }>;

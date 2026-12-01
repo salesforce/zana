@@ -200,6 +200,25 @@ list that agents can claim. Browse official and community catalogs from
 
 ---
 
+## Personal bots
+
+Open **Bots** in the sidebar and choose **New bot** to set up a personal assistant.
+**Home** is the bot’s ongoing conversation. Use **New chat** under **Conversations**
+to keep a task in a named topic on this machine. A topic uses its local provider’s
+permission settings. Its background tasks and routine results return to that topic.
+
+In **Routines**, set a one-time reminder or use an explicit time zone for recurring
+work. Fixed reminders run without an AI turn. Start a turn in a topic before
+scheduling AI work there so the routine can preserve the accepted turn’s execution
+settings. A bot can start a saved routine from chat only while the current turn has
+enough permission for that routine.
+
+Open the bot’s **Library** to browse files from its conversations and background
+jobs or review saved memories. You can search, correct, or forget memories owned
+by that bot. The app and the local host need to be running for scheduled checks.
+
+---
+
 ## Scheduler
 
 The **Scheduler** runs recurring tasks — a nightly review, a periodic

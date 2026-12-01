@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const captured: { options?: Record<string, any> } = {};
 const getConversationThread = vi.fn();
 const appendConversationThreadEvent = vi.fn(() => ({ sequence: 7 }));
+const appendPluginMessageOnce = vi.fn();
 const sendConversationTurn = vi.fn(async () => ({ id: 'thread-sent' }));
 const forkConversation = vi.fn(async () => ({ id: 'thread-forked' }));
 const getThreadExecutionState = vi.fn((): { requestedMode?: string } | undefined => undefined);
@@ -31,6 +32,7 @@ vi.mock('@zana-ai/zcc-db', async (original) => ({
   getConversationThread, appendConversationThreadEvent, getThreadExecutionState
 }));
 vi.mock('../services/threads/thread-last-execution.js', () => ({ readLastThreadExecution }));
+vi.mock('./plugin-message-delivery.js', () => ({ appendPluginMessageOnce }));
 vi.mock('../services/interactions/interaction-service.js', () => ({ InteractionService: class {} }));
 vi.mock('../services/interactions/interaction-maintenance.js', () => ({ startInteractionMaintenance: () => () => {} }));
 
@@ -99,6 +101,20 @@ describe('attached plugin service: requestPluginInteraction routing', () => {
 });
 
 describe('attached plugin service: plugin-driven turns are tagged origin system', () => {
+  it('publishes only the first keyed display event, rechecking the plugin owner on each call', async () => {
+    const { ctx, options } = attach();
+    const args = { threadId: 't1', pluginId: 'owner', text: 'A routine result', requestId: 'r1' };
+    getConversationThread.mockReturnValue({ originPluginId: 'owner' });
+    appendPluginMessageOnce.mockReturnValueOnce({ sequence: 2 }).mockReturnValueOnce(null);
+    await options.postThreadMessage(args);
+    getConversationThread.mockReturnValue({ originPluginId: 'owner', archivedAt: 1 });
+    await options.postThreadMessage(args);
+    expect(appendPluginMessageOnce).toHaveBeenLastCalledWith(ctx.db, expect.objectContaining({ text: args.text }), 'r1', true);
+    expect(ctx.hub.emit).toHaveBeenCalledTimes(1);
+    getConversationThread.mockReturnValue({ originPluginId: 'someone-else' });
+    await expect(options.postThreadMessage(args)).rejects.toThrow('owned');
+    expect(appendPluginMessageOnce).toHaveBeenCalledTimes(2);
+  });
   it('posts an owned thread message without invoking a provider, and refuses foreign, archived or missing threads', async () => {
     const { ctx, options } = attach();
     const args = { threadId: 't1', pluginId: 'owner', text: 'A routine result' };

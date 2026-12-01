@@ -153,10 +153,10 @@ export function maxConversationEventSequenceByThreadIds(
 
 export function appendConversationThreadEvent(
   db: ZccDatabase,
-  input: { threadId: string; type: string; payload?: unknown }
+  input: { threadId: string; type: string; payload?: unknown; id?: string }
 ): ConversationThreadEventRow {
   const now = Date.now();
-  const id = createEventId();
+  const id = input.id ?? createEventId();
   const prepared = prepareConversationOutput(input.type, input.payload ?? {}, now);
   return db.transaction(() => {
     const sequence = nextConversationEventSequence(db, input.threadId);

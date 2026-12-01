@@ -1,9 +1,11 @@
 import { profileBot, profileBotId } from './profile-templates.js';
-import { recordThreadInstructions, jobThreadInstructions, mainThreadInstructions, routineThreadInstructions } from './instructions.js';
-import type { PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
+import { recordThreadInstructions, jobThreadInstructions, mainThreadInstructions, routineThreadInstructions, topicThreadInstructions } from './instructions.js';
+import type { PluginSdkThreadSpawnArgs, PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
+import { randomUUID } from 'node:crypto';
 import {
   BotValidationError,
   MAX_ACTIVE_JOBS_PER_BOT,
+  MAX_ROUTINE_RESULT_LENGTH,
   inboundDelivery,
   isNoChange,
   routineRunDelivery,
@@ -18,17 +20,24 @@ import {
   type BotInput,
   type BotPatch,
   type BotRoutine,
+  type DirectRoutineDelivery,
+  type TopicExecution,
   type RoutineInput
 } from './model.js';
 import { runDirectRoutine } from './direct-routines.js';
+import { zonedCronMatches } from './cron.js';
 import { ACTIVE_STATUSES, readBotActivity } from './activity.js';
 import { TrustLedger } from './policy.js';
 import { BotStore, findRoutine, type BotJob } from './store.js';
+import { createTopic, recoverTopics, scheduledTopicOptions, topicJobOptions, topicTitle, type TopicItem } from './topics.js';
+import { submitJob } from './job-submissions.js';
+import { readJobStatus, unrelatedJob } from './job-status.js';
 
 export const BOTS_CHANGED_CHANNEL = 'bots:changed';
 /** Routine minutes re-checked after a late or skipped tick (or a restart). */
 export const TICK_CATCH_UP_MINUTES = 10;
 const LAST_TICK_KEY = 'routines:lastTickAt';
+const TOPIC_PERMISSION_RANK: Record<TopicExecution['permissionMode'], number> = { 'accept-edits': 0, auto: 1, full: 2 };
 
 export type BotsApi = Pick<ZccPluginApi, 'sdk' | 'realtime' | 'log' | 'pluginId'>;
 
@@ -43,6 +52,7 @@ export type Sender = { kind: 'user'; via: string } | { kind: 'agent'; threadId: 
 
 export type ThreadRole =
   | { kind: 'main'; bot: Bot }
+  | { kind: 'topic'; bot: Bot; title: string }
   | { kind: 'job'; bot: Bot }
   | { kind: 'routine'; bot: Bot; routineId: string }
   | { kind: 'thread' };
@@ -100,6 +110,14 @@ export class BotService {
       if (!tagged || metadata.botCreatedAt !== tagged.createdAt || metadata.botInstanceId !== tagged.instanceId) return null;
       return recordThreadInstructions(tagged);
     }
+    if (tagged && (metadata.botRole === 'topic' || metadata.botRole === 'job') && metadata.topicRequestId) {
+      const topic = tagged.topics?.find(row => row.requestId === metadata.topicRequestId);
+      if (!topic || !tagged.instanceId || tagged.instanceId !== metadata.botInstanceId ||
+        (metadata.botRole === 'topic' && topic.threadId && threadId !== topic.threadId)) return null;
+      if (typeof metadata.botName !== 'string' || typeof metadata.personality !== 'string') return null;
+      const snapshot = { ...tagged, name: metadata.botName, personality: metadata.personality };
+      return metadata.botRole === 'topic' ? topicThreadInstructions(snapshot) : jobThreadInstructions(snapshot, true);
+    }
     if (tagged && metadata.botRole === 'main') return mainThreadInstructions(tagged);
     if (tagged && metadata.botRole === 'job') return jobThreadInstructions(tagged);
     if (tagged && metadata.botRole === 'routine') return routineThreadInstructions(tagged);
@@ -120,6 +138,10 @@ export class BotService {
   roleOf(threadId: string): ThreadRole {
     const main = this.botForMainThread(threadId);
     if (main) return { kind: 'main', bot: main };
+    for (const bot of this.store.snapshot()) {
+      const topic = bot.topics?.find(row => row.threadId === threadId);
+      if (topic) return { kind: 'topic', bot, title: topic.title };
+    }
     const job = this.store.jobsSnapshot().find((row) => row.threadId === threadId);
     const owner = job ? this.store.snapshot().find((bot) => bot.id === job.botId) : undefined;
     if (!owner) return { kind: 'thread' };
@@ -129,7 +151,7 @@ export class BotService {
   /** The bot a thread acts as: its main thread or one of its routine runs. */
   botActingAs(threadId: string): Bot | undefined {
     const role = this.roleOf(threadId);
-    return role.kind === 'main' || role.kind === 'routine' ? role.bot : undefined;
+    return role.kind === 'main' || role.kind === 'routine' || role.kind === 'topic' ? role.bot : undefined;
   }
 
   async create(input: BotInput): Promise<Bot> {
@@ -213,7 +235,7 @@ export class BotService {
     const jobs = await this.store.jobs(id);
     await this.store.remove(id);
     if (options.archiveThreads) {
-      for (const threadId of [bot.mainThreadId, ...jobs.map((job) => job.threadId)]) {
+      for (const threadId of [bot.mainThreadId, ...(bot.topics ?? []).map(row => row.threadId), ...jobs.map((job) => job.threadId)]) {
         if (!threadId) continue;
         await this.zcc.sdk.threads.archive({ threadId }).catch((error: unknown) => {
           this.zcc.log.warn(`could not archive ${threadId}: ${errorMessage(error)}`);
@@ -302,11 +324,45 @@ export class BotService {
     return (await this.allJobs(botId)).filter(job => !job.routineId);
   }
 
+  async jobStatus(originId: string, threadId: string, expectedFiles?: unknown) {
+    const role = this.roleOf(originId);
+    if (role.kind !== 'main' && role.kind !== 'topic') throw unrelatedJob();
+    const jobs = await this.store.jobs(role.bot.id);
+    if (!jobs.some(job => job.threadId === threadId && !job.routineId && job.startedAt >= role.bot.createdAt)) throw unrelatedJob();
+    return readJobStatus(this.zcc.sdk.threads, this.zcc.pluginId, originId, threadId, expectedFiles);
+  }
+
   /** Opening and messaging share a queue so they can never create two main threads. */
   async openMainThread(ref: string, delivery?: Delivery): Promise<{ bot: Bot; threadId: string; created: boolean }> {
     const text = delivery && { ...delivery, prompt: validatePrompt(delivery.prompt, 'message') };
     const target = await this.requireBot(ref);
     return this.serialize(target.id, () => this.openMainThreadNow(target.id, text));
+  }
+
+  async createTopic(ref: string, requestId: unknown, title?: unknown): Promise<{ threadId: string }> {
+    const bot = await this.requireBot(ref);
+    return this.serialize(bot.id, async () => {
+      const topic = await createTopic(this.zcc.sdk, this.zcc.pluginId, this.store, await this.requireBot(bot.id), requestId, topicTitle(title), this.now());
+      this.changed(bot.id);
+      return topic;
+    });
+  }
+
+  async topics(ref: string): Promise<TopicItem[]> {
+    const bot = await this.requireBot(ref);
+    const current = bot.topics?.some(topic => !topic.threadId)
+      ? await this.serialize(bot.id, async () => recoverTopics(this.zcc.sdk, this.zcc.pluginId, this.store, await this.requireBot(bot.id)))
+      : bot;
+    return (current.topics ?? []).flatMap(({ threadId, title, createdAt }) => threadId ? [{ threadId, title, createdAt }] : []);
+  }
+
+  async openTopic(ref: string, threadId: string): Promise<{ threadId: string }> {
+    const bot = await this.requireBot(ref);
+    if (!bot.topics?.some(row => row.threadId === threadId)) throw new BotValidationError('Unknown topic for this bot.');
+    const thread = await this.thread(threadId);
+    if (!thread || thread.deletedAt != null) throw new BotValidationError('This topic thread has been deleted.');
+    if (thread.archivedAt != null) await this.zcc.sdk.threads.unarchive({ threadId });
+    return { threadId };
   }
 
   private async openMainThreadNow(botId: string, delivery?: Delivery): Promise<{ bot: Bot; threadId: string; created: boolean }> {
@@ -345,13 +401,13 @@ export class BotService {
     if (from.kind === 'user') return this.openMainThread(bot.id, inboundDelivery(text, { kind: 'user', via: from.via }));
     const role = this.roleOf(from.threadId);
     if (isBackground(role)) throw new BotValidationError('background jobs cannot message bots; put it in your final answer instead');
-    if (role.kind === 'main' && role.bot.id === bot.id) {
+    if ((role.kind === 'main' || role.kind === 'topic') && role.bot.id === bot.id) {
       throw new BotValidationError('a bot cannot message itself; just continue in this thread');
     }
     if (!this.trust.takeDelivery(from.threadId, bot.id)) {
       throw new BotValidationError(`too many messages to ${bot.name} from this thread; try again later`);
     }
-    const source = role.kind === 'main'
+    const source = role.kind === 'main' || role.kind === 'topic'
       ? { kind: 'bot' as const, bot: role.bot, threadId: from.threadId }
       : { kind: 'thread' as const, threadId: from.threadId, title: await this.titleOf(from.threadId) };
     const result = await this.openMainThread(bot.id, inboundDelivery(text, source));
@@ -363,10 +419,16 @@ export class BotService {
    * Which bot a routine call may touch. Humans: any. A bot main thread: only
    * itself. Background jobs: none. Other threads: read freely, change with approval.
    */
-  async routineTarget(from: Sender, ref: string | undefined, mutating: boolean): Promise<Bot> {
+  async routineTarget(from: Sender, ref: string | undefined, mutating: boolean, routineRef?: string): Promise<Bot> {
     if (from.kind === 'user') return this.requireBot(ref ?? '');
     const role = this.roleOf(from.threadId);
     if (isBackground(role)) throw new BotValidationError('background jobs cannot manage routines');
+    if (role.kind === 'topic') {
+      if (ref && (await this.requireBot(ref)).id !== role.bot.id) throw new BotValidationError('This topic can only manage its own routines.');
+      const scoped = { ...role.bot, routines: role.bot.routines.filter(row => row.topicThreadId === from.threadId) };
+      if (routineRef) findRoutine(scoped, routineRef);
+      return scoped;
+    }
     if (role.kind === 'main') {
       if (ref && (await this.store.get(ref))?.id !== role.bot.id) {
         throw new BotValidationError('a bot can only manage its own routines: message that bot with bot_send and let it decide. Do not ask the user');
@@ -384,6 +446,7 @@ export class BotService {
     if (from.kind === 'user') return;
     const role = this.roleOf(from.threadId);
     if (isBackground(role)) throw new BotValidationError('background jobs cannot change bots');
+    if (role.kind === 'topic') throw new BotValidationError('Manage bot settings from its Home chat.');
     if (role.kind === 'main' && role.bot.id === bot.id) return;
     if (role.kind === 'main') throw new BotValidationError(`a bot can only change itself: message ${bot.name} with bot_send and let it decide. Do not ask the user`);
     if (this.trust.hasManageGrant(from.threadId, bot.id)) return;
@@ -423,42 +486,63 @@ export class BotService {
     return { threadId: target };
   }
 
-  /**
-   * Start a hidden background job whose final answer flows back into the bot's
-   * main thread. Serialized per bot so parallel calls cannot overshoot the cap.
-   */
-  async startJob(fromThreadId: string, input: { prompt?: unknown; title?: unknown }): Promise<{ threadId: string }> {
-    const key = this.botForMainThread(fromThreadId)?.id ?? fromThreadId;
+  /** Run a hidden job under its originating chat. All chats of a bot share its concurrency limit. */
+  async startJob(fromThreadId: string, input: { prompt?: unknown; title?: unknown; requestId?: unknown }): Promise<{ threadId: string }> {
+    const role = this.roleOf(fromThreadId);
+    const key = role.kind === 'main' || role.kind === 'topic' ? role.bot.id : fromThreadId;
     return this.serialize(key, () => this.startJobNow(fromThreadId, input));
   }
 
-  private async startJobNow(fromThreadId: string, input: { prompt?: unknown; title?: unknown }): Promise<{ threadId: string }> {
-    const bot = this.botForMainThread(fromThreadId);
-    if (!bot || !bot.mainThreadId) throw new BotValidationError('bot_job_start can only be called from a bot main thread');
+  private async startJobNow(fromThreadId: string, input: { prompt?: unknown; title?: unknown; requestId?: unknown }): Promise<{ threadId: string }> {
+    const role = this.roleOf(fromThreadId);
+    if (role.kind !== 'main' && role.kind !== 'topic') throw new BotValidationError('bot_job_start can only be called from a bot main thread or topic');
+    const bot = role.bot;
     const prompt = validatePrompt(input.prompt);
+    const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 80) : prompt.split('\n')[0]!.slice(0, 80);
+    const delivery = jobDelivery({ ...bot, mainThreadId: fromThreadId }, prompt);
+    const prepare = () => this.prepareJob(fromThreadId, role, title);
+    if (input.requestId !== undefined) {
+      if (typeof input.requestId !== 'string') throw new BotValidationError('A job requestId must be a UUID.');
+      const job = await submitJob({ threads: this.zcc.sdk.threads, store: this.store, pluginId: this.zcc.pluginId, originId: fromThreadId,
+        bot, requestId: input.requestId, title, delivery, prepare, now: this.now() });
+      this.changed(bot.id);
+      return job;
+    }
+    const spawned = await this.zcc.sdk.threads.spawn({ ...await prepare(), ...this.wire(delivery) });
+    await this.store.addJob({ threadId: spawned.id, botId: bot.id, title, startedAt: this.now() });
+    this.changed(bot.id);
+    return { threadId: spawned.id };
+  }
+
+  private async prepareJob(fromThreadId: string, role: Extract<ThreadRole, { kind: 'main' | 'topic' }>, title: string): Promise<PluginSdkThreadSpawnArgs> {
+    const bot = role.bot;
     // A job whose status could not be read counts as running, so a flaky lookup cannot lift the cap.
     const active = (await this.jobs(bot.id)).filter((job) => !job.archived && (ACTIVE_STATUSES.has(job.status) || job.status === 'unknown'));
     if (active.length >= MAX_ACTIVE_JOBS_PER_BOT) {
       throw new BotValidationError(`${bot.name} already has ${active.length} running jobs (max ${MAX_ACTIVE_JOBS_PER_BOT}); wait for one to finish`);
     }
-    if (!this.trust.takeDelivery(bot.mainThreadId, 'jobs')) {
+    if (!this.trust.takeDelivery(bot.id, 'jobs')) {
       throw new BotValidationError(`${bot.name} started too many jobs this hour; do the rest in this thread or wait`);
     }
-    const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 80) : prompt.split('\n')[0]!.slice(0, 80);
-    const spawned = await this.zcc.sdk.threads.spawn({
-      ...await this.executionTarget(bot),
-      ...this.wire(jobDelivery(bot, prompt)),
-      title: `${bot.name} · ${title}`,
-      parentThreadId: bot.mainThreadId,
-      permissionMode: 'full',
-      visibility: 'hidden',
-      ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' as const }),
-      ...(bot.model ? { model: bot.model } : {}),
-      pluginMetadata: { botId: bot.id, botRole: 'job' }
-    });
-    await this.store.addJob({ threadId: spawned.id, botId: bot.id, title, startedAt: this.now() });
-    this.changed(bot.id);
-    return { threadId: spawned.id };
+    let metadata: Record<string, string> = { botId: bot.id, botRole: 'job' };
+    let options;
+    if (role.kind === 'topic') {
+      const origin = await this.thread(fromThreadId);
+      if (!origin || origin.deletedAt != null || origin.archivedAt != null) throw new BotValidationError('The originating topic is unavailable.');
+      options = await topicJobOptions(this.zcc.sdk, origin);
+      const snapshot = await this.zcc.sdk.threads.getPluginMetadata({ threadId: fromThreadId });
+      const topic = bot.topics?.find(row => row.threadId === fromThreadId);
+      if (!topic || !bot.instanceId || snapshot.botInstanceId !== bot.instanceId || snapshot.botId !== bot.id || snapshot.botRole !== 'topic' || snapshot.topicRequestId !== topic.requestId ||
+        typeof snapshot.botName !== 'string' || typeof snapshot.personality !== 'string') throw new BotValidationError('The topic’s bot profile is unavailable.');
+      metadata = { ...metadata, botInstanceId: bot.instanceId, topicRequestId: topic.requestId, botName: snapshot.botName, personality: snapshot.personality };
+    } else {
+      options = {
+        ...await this.executionTarget(bot), permissionMode: 'full' as const,
+        ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' as const }),
+        ...(bot.model ? { model: bot.model } : {})
+      };
+    }
+    return { ...options, title: `${bot.name} · ${title}`, parentThreadId: fromThreadId, visibility: 'hidden', pluginMetadata: metadata };
   }
 
   private async serialize<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -469,57 +553,128 @@ export class BotService {
     finally { if (this.deliveries.get(key) === run) this.deliveries.delete(key); }
   }
 
-  async addRoutine(ref: string, input: RoutineInput) {
+  async addRoutine(ref: string, input: RoutineInput, topicThreadId?: string) {
     const { id } = await this.requireBot(ref);
-    const result = await this.serialize(`routines:${id}`, () => this.store.addRoutine(id, input));
+    const result = await this.serialize(`routines:${id}`, async () => {
+      const execution = topicThreadId && (input.kind ?? 'agent') === 'agent'
+        ? await topicJobOptions(this.zcc.sdk, await this.routineOrigin(await this.requireBot(id), topicThreadId)) : undefined;
+      return this.store.addRoutine(id, input, topicThreadId, execution);
+    });
     this.changed(id);
     return result;
   }
 
-  async updateRoutine(ref: string, routineRef: string, input: RoutineInput) {
+  private async routineThread(bot: Bot, routine: BotRoutine) {
+    return routine.topicThreadId ? this.openTopic(bot.id, routine.topicThreadId) : this.openMainThread(bot.id);
+  }
+
+  private async routineOrigin(bot: Bot, threadId: string) {
+    if (!bot.topics?.some(topic => topic.threadId === threadId)) throw new BotValidationError('Unknown topic for this bot.');
+    const origin = await this.thread(threadId);
+    if (!origin || origin.deletedAt != null || origin.archivedAt != null) throw new BotValidationError('The routine’s conversation is unavailable.');
+    return origin;
+  }
+
+  private async editedTopicExecution(bot: Bot, routine: BotRoutine, input: RoutineInput, callerTopic?: string): Promise<TopicExecution | undefined> {
+    if (!routine.topicThreadId || (input.kind ?? routine.kind ?? 'agent') !== 'agent') return;
+    const existing = routine.topicExecution;
+    const disabling = input.enabled === false && Object.entries(input).every(([key, value]) => key === 'enabled' || value === undefined);
+    if (disabling || (existing && !callerTopic)) return;
+    const origin = await this.routineOrigin(bot, routine.topicThreadId);
+    const current = await topicJobOptions(this.zcc.sdk, origin);
+    if (!existing) {
+      // Pre-snapshot AI schedules have no evidence of a higher original grant.
+      if ((routine.kind ?? 'agent') === 'agent' && current.permissionMode !== 'accept-edits') {
+        throw new BotValidationError('Re-create this older routine in its topic to authorize the selected permissions.');
+      }
+      return current;
+    }
+    // An edit made by a more restricted turn cannot keep a wider permission for its new instructions.
+    await scheduledTopicOptions(this.zcc.sdk, origin, existing);
+    return TOPIC_PERMISSION_RANK[current.permissionMode] < TOPIC_PERMISSION_RANK[existing.permissionMode]
+      ? { ...existing, permissionMode: current.permissionMode }
+      : existing;
+  }
+
+  private scheduledFor(routine: BotRoutine, minuteMs: number): boolean {
+    if (routine.runAt !== undefined) return routine.runAt === minuteMs;
+    const minute = new Date(minuteMs);
+    return routine.timezone ? zonedCronMatches(routine.cron, minute, routine.timezone) : this.cronMatches(routine.cron, minute);
+  }
+
+  async updateRoutine(ref: string, routineRef: string, input: RoutineInput, topicThreadId?: string) {
     const { id } = await this.requireBot(ref);
-    const bot = await this.serialize(`routines:${id}`, () => this.store.updateRoutine(id, routineRef, input));
+    const bot = await this.serialize(`routines:${id}`, async () => {
+      const current = await this.requireBot(id);
+      const routine = findRoutine(current, routineRef);
+      if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+      const execution = await this.editedTopicExecution(current, routine, input, topicThreadId);
+      return this.store.updateRoutine(id, routineRef, input, routine.topicThreadId, execution);
+    });
     this.changed(id);
     return bot;
   }
 
-  async removeRoutine(ref: string, routineRef: string) {
+  async removeRoutine(ref: string, routineRef: string, topicThreadId?: string) {
     const { id } = await this.requireBot(ref);
-    const bot = await this.serialize(`routines:${id}`, () => this.store.removeRoutine(id, routineRef));
+    const bot = await this.serialize(`routines:${id}`, () => this.store.removeRoutine(id, routineRef, topicThreadId));
     this.changed(id);
     return bot;
   }
 
-  async runRoutine(ref: string, routineRef: string): Promise<{ threadId: string }> {
+  async runRoutine(ref: string, routineRef: string, topicThreadId?: string): Promise<{ threadId: string }> {
     const bot = await this.requireBot(ref);
     const routine = findRoutine(bot, routineRef);
-    const result = await this.fire(bot.id, routine.id, this.now(), true);
+    if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+    const result = await this.fire(bot.id, routine.id, this.now(), true, undefined, topicThreadId);
     if (!result) throw new BotValidationError(`routine ${routine.name} was removed`);
     return result;
   }
 
+  private async authorizeTopicRoutineRun(bot: Bot, routine: BotRoutine, topicThreadId?: string): Promise<void> {
+    if (!topicThreadId) return;
+    if (routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+    if (routine.kind && routine.kind !== 'agent') return;
+    const origin = await this.routineOrigin(bot, topicThreadId);
+    const saved = await scheduledTopicOptions(this.zcc.sdk, origin, routine.topicExecution);
+    const current = await topicJobOptions(this.zcc.sdk, origin);
+    if (TOPIC_PERMISSION_RANK[current.permissionMode] < TOPIC_PERMISSION_RANK[saved.permissionMode]) {
+      throw new BotValidationError('This routine requires higher permissions than the current topic turn.');
+    }
+  }
+
   /** Coalesce overlapping manual and timer requests before doing I/O. */
-  private async fire(botId: string, routineId: string, dueAt: number, force = false, at = dueAt): Promise<{ threadId: string } | null> {
+  private async fire(botId: string, routineId: string, dueAt: number, force = false, at = dueAt, topicThreadId?: string): Promise<{ threadId: string } | null> {
     const key = JSON.stringify([botId, routineId]);
     const current = this.firing.get(key);
     if (current) {
       const result = await current;
-      return !result && force ? this.fire(botId, routineId, dueAt, true, at) : result;
+      if (!result && force) return this.fire(botId, routineId, dueAt, true, at, topicThreadId);
+      if (result && topicThreadId) {
+        await this.serialize(`routines:${botId}`, async () => {
+          const bot = await this.requireBot(botId);
+          await this.authorizeTopicRoutineRun(bot, findRoutine(bot, routineId), topicThreadId);
+        });
+      }
+      return result;
     }
-    const run = this.serialize(`routines:${botId}`, () => this.deliverRoutine(botId, routineId, dueAt, at, force));
+    const run = this.serialize(`routines:${botId}`, () => this.deliverRoutine(botId, routineId, dueAt, at, force, topicThreadId));
     this.firing.set(key, run);
     try { return await run; }
     finally { this.firing.delete(key); }
   }
 
-  private async deliverRoutine(botId: string, routineId: string, dueAt: number, at: number, force: boolean) {
+  private async deliverRoutine(botId: string, routineId: string, dueAt: number, at: number, force: boolean, topicThreadId?: string) {
     const bot = await this.store.get(botId);
     const routine = bot?.routines.find(row => row.id === routineId);
-    if (!routine) return null;
-    if (!force && (!routine.enabled || this.alreadyRan(routine, dueAt) || !this.cronMatches(routine.cron, new Date(dueAt)))) return null;
+    if (!bot || !routine) return null;
+    await this.authorizeTopicRoutineRun(bot, routine, topicThreadId);
+    if (routine.pendingDelivery) return this.postStagedDelivery(botId, routineId, routine.pendingDelivery);
+    if (!force && (!routine.enabled || this.alreadyRan(routine, dueAt) || !this.scheduledFor(routine, dueAt))) return null;
 
     let threadId: string;
     let prices: Record<string, number> | undefined;
+    let delivery: DirectRoutineDelivery | undefined;
     const usesModel = !routine.kind || routine.kind === 'agent';
     // Hosts that can post display-only messages run AI routines quietly in a hidden thread.
     const quiet = usesModel && Boolean(this.zcc.sdk.threads.postMessage);
@@ -531,23 +686,42 @@ export class BotService {
       if (quiet) {
         threadId = await this.serialize(botId, async () => this.spawnRoutineRun(await this.requireBot(botId), routine, at));
       } else if (usesModel) {
+        if (routine.topicThreadId) throw new BotValidationError('Update Zana to run an AI routine for this topic.');
         const main = await this.openMainThread(botId, routineDelivery(routine));
         threadId = main.threadId;
       } else {
         const threads = this.zcc.sdk.threads;
         if (!threads.postMessage) throw new Error('Update Zana to run direct routines');
         const result = await runDirectRoutine(routine);
-        const main = await this.openMainThread(botId);
-        await threads.postMessage({ threadId: main.threadId, text: result.text });
-        threadId = main.threadId;
+        const destination = await this.routineThread(bot, routine);
+        threadId = destination.threadId;
         prices = result.prices;
+        if (threads.postMessageOnce) {
+          delivery = { requestId: randomUUID(), threadId, at, text: result.text, prices, asset: routine.asset };
+          await this.store.stageDirectDelivery(botId, routineId, delivery);
+        } else {
+          await threads.postMessage({ threadId, text: result.text });
+        }
       }
     } catch (error) {
       await this.store.markRoutineRun(botId, routineId, at, 'failed', { error: errorMessage(error) });
       this.changed(botId);
       throw error;
     }
+    if (delivery) return this.postStagedDelivery(botId, routineId, delivery);
     await this.store.markRoutineRun(botId, routineId, at, quiet ? 'running' : usesModel ? 'sent' : 'posted', { prices, ...(quiet ? { threadId } : {}) });
+    this.changed(botId);
+    return { threadId };
+  }
+
+  private async postStagedDelivery(botId: string, routineId: string, delivery: DirectRoutineDelivery) {
+    const threads = this.zcc.sdk.threads;
+    if (!threads.postMessageOnce) throw new Error('Update Zana to recover this pending routine delivery');
+    const { requestId, threadId, text } = delivery;
+    // A lost acknowledgement may follow a committed event. Keep the original
+    // key, destination and prices until the host confirms the same message.
+    await threads.postMessageOnce({ requestId, threadId, text });
+    await this.store.finishDirectDelivery(botId, routineId, requestId);
     this.changed(botId);
     return { threadId };
   }
@@ -563,63 +737,90 @@ export class BotService {
       if (thread === 'unknown' || (thread && ACTIVE_STATUSES.has(thread.status))) return run.threadId;
       if (thread && thread.status === 'error') await this.settleRoutineRun(run.threadId, { failed: 'the routine run failed' });
       else await this.settleRoutineRun(run.threadId, {});
+      if (this.store.jobsSnapshot().some(row => row.threadId === run.threadId)) return run.threadId;
     }
     return null;
   }
 
   /** Hidden and unparented, so the host does not wake the main thread with the run's output. */
   private async spawnRoutineRun(bot: Bot, routine: BotRoutine, at: number): Promise<string> {
-    const spawned = await this.zcc.sdk.threads.spawn({
+    const execution = routine.topicThreadId
+      ? await scheduledTopicOptions(this.zcc.sdk, await this.routineOrigin(bot, routine.topicThreadId), routine.topicExecution) : {
       ...await this.executionTarget(bot),
+      permissionMode: 'full' as const,
+      ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' as const }),
+      ...(bot.model ? { model: bot.model } : {})
+    };
+    const spawned = await this.zcc.sdk.threads.spawn({
+      ...execution,
       ...this.wire(routineRunDelivery(routine)),
       title: `${bot.name} · ${routine.name}`,
-      permissionMode: 'full',
       visibility: 'hidden',
-      ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' as const }),
-      ...(bot.model ? { model: bot.model } : {}),
       pluginMetadata: { botId: bot.id, botRole: 'routine', routineId: routine.id }
     });
     await this.store.addJob({ threadId: spawned.id, botId: bot.id, title: routine.name, startedAt: this.now(), routineId: routine.id, runAt: at });
     return spawned.id;
   }
 
-  /**
-   * A routine run finished (idle) or failed. Its answer is posted display-only to
-   * the main chat, or dropped when it is NO_CHANGE. Claiming the run record first
-   * makes duplicate idle events harmless.
-   */
+  /** Deliver once across duplicate idle events and restarts, including a disabled one-time schedule. */
   async settleRoutineRun(threadId: string, outcome: { text?: string | null; failed?: string | null }): Promise<void> {
-    const run = this.store.jobsSnapshot().find(job => job.threadId === threadId && job.routineId);
-    if (!run || !(await this.store.removeJob(threadId))) return;
-    const { botId, routineId } = run as typeof run & { routineId: string };
-    const at = run.runAt ?? run.startedAt;
-    try {
-      if (outcome.failed !== undefined) {
-        await this.store.finishRoutineRun(botId, routineId, threadId, at, 'failed', { error: outcome.failed || 'the routine run failed' });
-        return;
+    await this.serialize(`settle-routine:${threadId}`, async () => {
+      const run = this.store.jobsSnapshot().find(job => job.threadId === threadId);
+      if (!run?.routineId) return;
+      const bot = await this.store.get(run.botId);
+      const routine = bot?.routines.find(row => row.id === run.routineId);
+      const settled = routine?.runs?.some(row => row.threadId === threadId && row.status !== 'running');
+      if (bot && routine && !settled) {
+        const at = run.runAt ?? run.startedAt;
+        try {
+          if (outcome.failed !== undefined && !run.pendingResult) {
+            await this.store.finishRoutineRun(bot.id, routine.id, threadId, at, 'failed', { error: outcome.failed || 'the routine run failed' });
+          } else {
+            await this.finishRoutineAnswer(bot, routine, run, at, outcome.text);
+          }
+        } catch (error) {
+          this.zcc.log.warn(`routine run ${threadId} could not be settled: ${errorMessage(error)}`);
+          if (run.pendingResult || (this.zcc.sdk.threads.postMessageOnce && !(error instanceof BotValidationError))) return;
+          await this.store.finishRoutineRun(bot.id, routine.id, threadId, at, 'failed', { error: errorMessage(error) });
+        }
       }
-      const text = outcome.text ?? (await this.zcc.sdk.threads.output?.({ threadId }).catch(() => null))?.output ?? '';
-      if (isNoChange(text)) {
-        await this.store.finishRoutineRun(botId, routineId, threadId, at, 'quiet');
-        return;
-      }
-      const bot = await this.store.get(botId);
-      const routine = bot?.routines.find(row => row.id === routineId);
-      if (!bot || !routine) return;
-      const main = await this.openMainThread(botId);
-      await this.zcc.sdk.threads.postMessage!({ threadId: main.threadId, text: `**${routine.name}**\n${text.trim()}` });
-      await this.store.finishRoutineRun(botId, routineId, threadId, at, 'posted', { result: text.trim() });
-    } catch (error) {
-      this.zcc.log.warn(`routine run ${threadId} could not be settled: ${errorMessage(error)}`);
-      await this.store.finishRoutineRun(botId, routineId, threadId, at, 'failed', { error: errorMessage(error) }).catch(() => undefined);
-    } finally {
+      await this.store.removeJob(threadId);
       await this.zcc.sdk.threads.archive({ threadId }).catch(() => undefined);
-      this.changed(botId);
+      this.changed(run.botId);
+    });
+  }
+
+  private async finishRoutineAnswer(bot: Bot, routine: BotRoutine, run: BotJob, at: number, answer?: string | null) {
+    const threads = this.zcc.sdk.threads;
+    let delivery = run.pendingResult;
+    if (!delivery) {
+      const result = (answer ?? (await threads.output?.({ threadId: run.threadId }))?.output ?? '').trim();
+      if (isNoChange(result)) {
+        await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'quiet');
+        return;
+      }
+      const destination = await this.routineThread(bot, routine);
+      const message = `**${routine.name}**\n${result}`;
+      delivery = { requestId: randomUUID(), threadId: destination.threadId,
+        text: message.length > 8000 ? message.slice(0, 7999) + '…' : message, result: result.slice(0, MAX_ROUTINE_RESULT_LENGTH) };
+      if (threads.postMessageOnce) await this.store.stageRoutineResult(run.threadId, delivery);
     }
+    const { text, requestId, threadId, result } = delivery;
+    if (threads.postMessageOnce) {
+      await threads.postMessageOnce({ threadId, text, requestId });
+    } else {
+      if (run.pendingResult) throw new Error('Update Zana to recover this routine result.');
+      // Older hosts cannot reconcile a lost acknowledgement. Preserve their at-most-once attempt.
+      await this.store.removeJob(run.threadId);
+      await threads.postMessage!({ threadId, text });
+    }
+    await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'posted', { result });
   }
 
   private alreadyRan(routine: BotRoutine, at: number): boolean {
-    return routine.lastRunAt !== undefined && (routine.lastRunAt >= at || minuteKey(routine.lastRunAt) === minuteKey(at));
+    if (routine.lastRunAt === undefined) return false;
+    if (routine.runAt !== undefined || routine.timezone) return routine.lastRunAt >= at;
+    return routine.lastRunAt >= at || minuteKey(routine.lastRunAt) === minuteKey(at);
   }
 
   /**
@@ -633,21 +834,28 @@ export class BotService {
     const lastMinute = Number.isFinite(stored) && stored > 0 ? Math.floor(stored / 60_000) : nowMinute - 1;
     const minutes: number[] = [];
     for (let minute = Math.max(lastMinute + 1, nowMinute - TICK_CATCH_UP_MINUTES + 1); minute <= nowMinute; minute += 1) minutes.push(minute);
-    await this.kv.set(LAST_TICK_KEY, at);
+    if (!stored) await this.kv.set(LAST_TICK_KEY, lastMinute * 60_000);
     const counts = await Promise.all((await this.store.list()).map(async (bot) => {
       let fired = 0;
+      const inFlight = await this.store.jobs(bot.id);
+      for (const routineId of new Set(inFlight.flatMap(row => row.routineId ? [row.routineId] : []))) {
+        await this.runningRoutineThread(bot.id, routineId);
+      }
       for (const routine of bot.routines) {
-        if (!routine.enabled) continue;
-        const due = minutes.find((minute) => this.cronMatches(routine.cron, new Date(minute * 60_000)) && !this.alreadyRan(routine, minute * 60_000));
-        if (due === undefined) continue;
         try {
-          if (await this.fire(bot.id, routine.id, due * 60_000, false, at)) fired += 1;
+          if (routine.pendingDelivery && await this.fire(bot.id, routine.id, routine.pendingDelivery.at, false, at)) fired += 1;
+          if (!routine.enabled) continue;
+          // A one-time reminder missed during sleep is delivered on the next tick.
+          const due = routine.runAt !== undefined ? (routine.runAt <= at ? routine.runAt : undefined)
+            : minutes.map(minute => minute * 60_000).find(ms => this.scheduledFor(routine, ms) && !this.alreadyRan(routine, ms));
+          if (due !== undefined && await this.fire(bot.id, routine.id, due, false, at)) fired += 1;
         } catch (error) {
           this.zcc.log.warn(`routine ${bot.name}/${routine.name} failed: ${errorMessage(error)}`);
         }
       }
       return fired;
     }));
+    await this.kv.set(LAST_TICK_KEY, at);
     return counts.reduce((sum, count) => sum + count, 0);
   }
 
@@ -658,6 +866,12 @@ export class BotService {
    */
   async forgetThread(threadId: string): Promise<void> {
     if (await this.thread(threadId)) return;
+    const role = this.roleOf(threadId);
+    if (role.kind === 'topic') {
+      await this.store.forgetTopic(role.bot.id, threadId);
+      this.changed(role.bot.id);
+      return;
+    }
     if (await this.store.removeJob(threadId)) this.changed();
     const bot = this.botForMainThread(threadId);
     if (bot) {
