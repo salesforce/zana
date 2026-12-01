@@ -42,7 +42,7 @@ function validateWithAjv(index, { required = false } = {}) {
       return;
     }
   }
-  const ajv = new Ajv({ allErrors: true, strict: false });
+  const ajv = new Ajv({ strict: false });
   addFormats(ajv);
   const schema = readJson(SCHEMA_PATH);
   const validate = ajv.compile(schema);
