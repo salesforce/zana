@@ -1,14 +1,19 @@
 import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
 import { expect, it, vi } from 'vitest';
-import { GUIDE_REPOSITORY, guideMarkdown, helpCatalog } from './catalog.js';
+import { GUIDE_REPOSITORY, guideMarkdown } from './catalog.js';
+import { MAX_CATALOG_BYTES } from './catalog-limits.mjs';
+import { helpCatalog } from './bundled-catalog.js';
 import { HelperCatalog } from './catalog-refresh.js';
+
+const sourceRef = 'a'.repeat(40);
 
 function catalogAt(version: string, text: string) {
   const original = helpCatalog.entries[0]!;
   return {
     ...helpCatalog,
     version,
-    entries: [{ ...original, text, url: original.url.replace(`/v${helpCatalog.version}/`, `/v${version}/`) }]
+    sourceRef,
+    entries: [{ ...original, text, url: original.url.replace(`/v${helpCatalog.version}/`, `/${sourceRef}/`) }]
   };
 }
 
@@ -51,15 +56,15 @@ it.each([
   }
 });
 
-it('serves guides immediately, shares one background refresh, and keeps its main links offline', async () => {
+it('serves guides immediately, shares one background refresh, and keeps its source commit links offline', async () => {
   const { zcc } = createFakePluginHost();
   const text = 'Updated steps. See [another guide](slackbot-app.md#setup).';
   const version = '99.0.0';
   const guide = {
     ...helpCatalog.entries[0], text,
-    url: `${GUIDE_REPOSITORY}v${version}/docs/slack-user-guide.md#corrected-heading`
+    url: `${GUIDE_REPOSITORY}${sourceRef}/docs/slack-user-guide.md#corrected-heading`
   };
-  const revised = { ...helpCatalog, version, entries: [guide] };
+  const revised = { ...helpCatalog, sourceRef, version, entries: [guide] };
   const response = Promise.withResolvers<Response>();
   const changed = Promise.withResolvers<void>();
   const download = vi.fn(() => response.promise);
@@ -67,28 +72,29 @@ it('serves guides immediately, shares one background refresh, and keeps its main
   catalog.setRefreshEnabled(true);
   expect(await Promise.all([catalog.entries(), catalog.entries()])).toEqual([helpCatalog.entries, helpCatalog.entries]);
   expect(download).toHaveBeenCalledTimes(1);
-  expect(download).toHaveBeenCalledWith(expect.stringContaining('/zana/main/'), expect.objectContaining({ redirect: 'error' }));
+  expect(download).toHaveBeenCalledWith(expect.stringContaining('/zana/zana-helper-guides/catalog.json'), expect.objectContaining({ redirect: 'error' }));
 
   response.resolve(Response.json(revised));
   await changed.promise;
-  const mainGuide = { ...guide, url: `${GUIDE_REPOSITORY}main/docs/slack-user-guide.md#corrected-heading` };
-  expect(await catalog.entries()).toEqual([mainGuide]);
-  expect(guideMarkdown(text, mainGuide.url)).toContain(`${GUIDE_REPOSITORY}main/docs/slackbot-app.md#setup`);
+  expect(await catalog.entries()).toEqual([guide]);
+  expect(guideMarkdown(text, guide.url)).toContain(`${GUIDE_REPOSITORY}${sourceRef}/docs/slackbot-app.md#setup`);
   expect(download).toHaveBeenCalledTimes(1);
 
   const offline = new HelperCatalog(zcc.storage.kv, vi.fn().mockRejectedValue(new Error('Offline')));
-  expect(await offline.entries()).toEqual([mainGuide]);
+  expect(await offline.entries()).toEqual([guide]);
 });
 
+const published = catalogAt(helpCatalog.version, 'Published guide.');
 it.each([
-  ['an incompatible schema', () => Response.json({ ...helpCatalog, schemaVersion: helpCatalog.schemaVersion + 1 }), /incompatible schema/],
-  ['a malformed release version', () => Response.json({ ...helpCatalog, version: '../main' }), /invalid entries/],
-  ['an outside source', () => Response.json({ ...helpCatalog, entries: [{ ...helpCatalog.entries[0], url: 'https://example.org/guide' }] }), /invalid entries/],
-  ['a source that escapes its ref', () => Response.json({ ...helpCatalog, entries: [{
-    ...helpCatalog.entries[0], url: `${GUIDE_REPOSITORY}v${helpCatalog.version}/../different-ref/docs/guide.md`
+  ['an incompatible schema', () => Response.json({ ...published, schemaVersion: helpCatalog.schemaVersion + 1 }), /incompatible schema/],
+  ['a malformed release version', () => Response.json({ ...published, version: '../main' }), /invalid entries/],
+  ['an unpinned source', () => Response.json({ ...published, sourceRef: 'main' }), /invalid entries/],
+  ['an outside source', () => Response.json({ ...published, entries: [{ ...published.entries[0], url: 'https://example.org/guide' }] }), /invalid entries/],
+  ['a source that escapes its ref', () => Response.json({ ...published, entries: [{
+    ...published.entries[0], url: `${GUIDE_REPOSITORY}${sourceRef}/../different-ref/docs/guide.md`
   }] }), /invalid entries/],
-  ['duplicate entries', () => Response.json({ ...helpCatalog, entries: [helpCatalog.entries[0], helpCatalog.entries[0]] }), /invalid entries/],
-  ['an oversized response', () => new Response('x'.repeat(200_000)), /size limit/],
+  ['duplicate entries', () => Response.json({ ...published, entries: [published.entries[0], published.entries[0]] }), /invalid entries/],
+  ['an oversized response', () => new Response('x'.repeat(MAX_CATALOG_BYTES + 1)), /size limit/],
   ['an empty response', () => new Response(null, { status: 200 }), /no body/],
   ['a missing catalog', () => new Response(null, { status: 404 }), /HTTP 404/],
   ['invalid JSON', () => new Response('private-looking invalid response'), /invalid JSON/]
@@ -109,7 +115,7 @@ it.each([
 it('serves offline guides with updates off and cancels an in-flight download when switched off', async () => {
   const { zcc } = createFakePluginHost();
   const response = Promise.withResolvers<Response>();
-  const revised = { ...helpCatalog, entries: [{ ...helpCatalog.entries[0], text: 'Correction.' }] };
+  const revised = catalogAt(helpCatalog.version, 'Correction.');
   const changed = vi.fn();
   const debug = vi.fn();
   const download = vi.fn<typeof fetch>()
@@ -154,7 +160,7 @@ it('logs network and storage failures without exposing upstream error messages',
   ]));
 
   debug.mockClear();
-  const revised = { ...helpCatalog, entries: [{ ...helpCatalog.entries[0], text: 'Correction.' }] };
+  const revised = catalogAt(helpCatalog.version, 'Correction.');
   const changed = vi.fn();
   const offline = new HelperCatalog(zcc.storage.kv, vi.fn(async () => Response.json(revised)), changed, debug);
   vi.spyOn(zcc.storage.kv, 'set').mockRejectedValueOnce(new Error(sensitive));

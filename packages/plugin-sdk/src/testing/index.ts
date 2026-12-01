@@ -183,6 +183,8 @@ export interface FakePluginHostOptions {
     order?: 'asc' | 'desc';
   }) => Promise<import('../server.js').PluginSdkThreadEventRow[]>;
   postThreadMessage?: (args: { threadId: string; text: string }) => Promise<void>;
+  postThreadMessageOnce?: (args: { threadId: string; text: string; requestId: string }) => Promise<void>;
+  threadStorageFiles?: import('../server.js').PluginSdkThreads['storageFiles'];
   sendThread?: (args: import('../server.js').PluginSdkThreadSendArgs) => Promise<{ id: string }>;
   stopThread?: (args: { threadId: string }) => Promise<{ ok: true }>;
   threadOutput?: (args: { threadId: string }) => Promise<import('../server.js').PluginSdkThreadOutput>;
@@ -626,6 +628,8 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
           if (!options?.postThreadMessage) throw new Error('Thread message posting is unavailable');
           await options.postThreadMessage(args);
         },
+        ...(options?.postThreadMessageOnce ? { postMessageOnce: options.postThreadMessageOnce } : {}),
+        ...(options?.threadStorageFiles ? { storageFiles: options.threadStorageFiles } : {}),
         async send(args) {
           if (!options?.sendThread) {
             throw new Error('zcc.sdk is not available in this runtime');

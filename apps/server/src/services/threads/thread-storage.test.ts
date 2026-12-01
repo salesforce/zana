@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,41 @@ import { ProjectFsError } from '../../http/project-fs-via-host.js';
 import type { ProductHttpContext } from '../../http/product-context.js';
 
 describe('thread storage', () => {
+  it.skipIf(process.platform === 'win32')('keeps the thread root and file contents confined to their owning storage', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-storage-boundary-'));
+    try {
+      vi.mocked(getConversationThread).mockReturnValue({ id: 'owned' } as never);
+      const ctx = { dataDir, db: {} } as unknown as ProductHttpContext;
+      const root = threadStorageRoot(dataDir, 'owned');
+      const sibling = threadStorageRoot(dataDir, 'sibling');
+      mkdirSync(sibling, { recursive: true });
+      writeFileSync(join(sibling, 'report.md'), 'Other conversation');
+      symlinkSync(sibling, root, 'dir');
+      await expect(listThreadStorageFiles(ctx, 'owned')).rejects.toMatchObject({ status: 403 });
+      await expect(readThreadStorageFile(ctx, 'owned', 'report.md')).rejects.toMatchObject({ status: 404 });
+      rmSync(root);
+      mkdirSync(root);
+      symlinkSync(join(sibling, 'report.md'), join(root, 'report.md'));
+      expect((await listThreadStorageFiles(ctx, 'owned')).files).toEqual([]);
+      await expect(readThreadStorageFile(ctx, 'owned', 'report.md')).rejects.toMatchObject({ status: 404 });
+      await expect(listThreadStorageFiles(ctx, '..')).rejects.toMatchObject({ status: 400 });
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  });
+  it('reports truncation only when more files are left to list', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-storage-cap-'));
+    try {
+      vi.mocked(getConversationThread).mockReturnValue({ id: 'owned' } as never);
+      const ctx = { dataDir, db: {} } as unknown as ProductHttpContext;
+      const root = threadStorageRoot(dataDir, 'owned');
+      mkdirSync(root, { recursive: true });
+      for (let index = 0; index < 500; index++) writeFileSync(join(root, String(index)), '');
+      expect((await listThreadStorageFiles(ctx, 'owned')).truncated).toBe(false);
+      writeFileSync(join(root, 'another'), '');
+      const result = await listThreadStorageFiles(ctx, 'owned');
+      expect(result.truncated).toBe(true);
+      expect(result.files).toHaveLength(500);
+    } finally { rmSync(dataDir, { recursive: true, force: true }); }
+  });
   it('lists confined files and reads content', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-storage-'));
     vi.mocked(getConversationThread).mockReturnValue({ id: 'thr_storage' } as never);

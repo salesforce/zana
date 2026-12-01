@@ -1,4 +1,4 @@
-import bundled from './catalog.generated.json' with { type: 'json' };
+export { GUIDE_REPOSITORY } from './catalog-limits.mjs';
 
 export interface HelperGuide {
   id: string;
@@ -9,7 +9,6 @@ export interface HelperGuide {
   plugin?: string;
 }
 
-export const GUIDE_REPOSITORY = 'https://github.com/salesforce/zana/blob/';
 export const HELPER_GUIDES_CHANGED = 'bots:helper-guides-changed';
 
 /** Resolve inline Markdown destinations against the same source as the guide. */
@@ -65,5 +64,3 @@ export function browseGuides(entries: readonly HelperGuide[], query: string): He
     .sort((first, second) => second.score - first.score)
     .map(({ guide }) => guide);
 }
-
-export const helpCatalog: { schemaVersion: number; version: string; entries: HelperGuide[] } = bundled;

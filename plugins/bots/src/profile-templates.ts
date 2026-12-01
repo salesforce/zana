@@ -5,6 +5,12 @@ export const recordTypes = ['salesforce/Account', 'salesforce/Opportunity', 'sal
 type Template = { name: string; profile: string; personality: string; color: string; recordKinds: readonly string[] };
 
 export const PROFILE_TEMPLATES: Record<string, Template> = {
+  'personal-assistant': { name: 'Personal assistant', profile: '', color: '#367ECF', recordKinds: [],
+    personality: 'Help me manage my calendar, inbox and Slack. Use my connected accounts, keep meeting times in my timezone, and confirm who will receive anything I ask you to send.' },
+  'meeting-brief': { name: 'Meeting brief', profile: '', color: '#148477', recordKinds: [],
+    personality: 'Prepare a short brief for the meeting I select. Use relevant calendar details, emails and Slack discussions. Include links to sources and flag open decisions.' },
+  'research': { name: 'Research', profile: '', color: '#7957B2', recordKinds: [],
+    personality: 'Research the question I give you, keep track of sources, and save a concise brief or presentation in the conversation that requested it.' },
   'meeting-prep': { name: 'Meeting Prep', profile: 'salesforce/sales', color: '#367ECF', recordKinds: recordTypes.slice(0, 2),
     personality: 'Help the seller prepare for a customer meeting. Use the selected customer record for facts, identify missing information and suggest specific questions and next steps.' },
   'pipeline-review': { name: 'Pipeline Review', profile: 'salesforce/sales', color: '#7957B2', recordKinds: ['salesforce/Opportunity'],

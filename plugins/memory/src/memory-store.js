@@ -65,7 +65,9 @@ export const MEMORY_SCHEMA = [
    END;
    INSERT INTO memories_fts(memory_id, name, summary, details, tags)
      SELECT id, name, summary, details, tags_json FROM memories
-     WHERE id NOT IN (SELECT memory_id FROM memories_fts);`
+     WHERE id NOT IN (SELECT memory_id FROM memories_fts);`,
+  `ALTER TABLE memories ADD COLUMN bot_owner_key TEXT;
+   CREATE INDEX memories_bot_owner ON memories(bot_owner_key, updated_at DESC);`
 ];
 
 export class CliError extends Error {}
@@ -275,6 +277,16 @@ export function scopeSql(scope, projectId, columnPrefix = 'm.') {
   };
 }
 
+// Private bot entries accompany only their owning bot. Ordinary project and global
+// records retain their original visibility, including the user's Memory settings.
+function visibleScope(scope, projectId, botOwnerKey) {
+  const scoped = scopeSql(scope, projectId);
+  return {
+    sql: `((${scoped.sql} AND m.bot_owner_key IS NULL) OR (m.bot_owner_key = ? AND (? = 'all' OR m.scope = ?)))`,
+    params: [...scoped.params, botOwnerKey ?? null, scope, scope]
+  };
+}
+
 export function searchExpression(query) {
   const tokens = String(query).toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? [];
   if (tokens.length === 0) throw new CliError('search query has no searchable terms');
@@ -360,13 +372,13 @@ export class MemoryStore {
             `INSERT INTO memories (
                id, scope, scope_key, project_id, name, summary, details, kind,
                tags_json, importance, pinned, source_thread_id, write_reason,
-               version, created_at, updated_at, deleted_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+               version, created_at, updated_at, deleted_at, bot_owner_key
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
           )
           .run(
             record.id,
             record.scope,
-            scopeKey(record.scope, record.projectId),
+            input.botOwnerKey ? `bot:${input.botOwnerKey}:${record.scope}` : scopeKey(record.scope, record.projectId),
             record.projectId,
             record.name,
             record.summary,
@@ -379,7 +391,8 @@ export class MemoryStore {
             record.writeReason,
             record.version,
             record.createdAt,
-            record.updatedAt
+            record.updatedAt,
+            input.botOwnerKey ?? null
           );
         this.insertHistory(record, 'create');
       });
@@ -393,7 +406,7 @@ export class MemoryStore {
   }
 
   listTagged(tag, projectId, offset) {
-    const scope = scopeSql('all', projectId);
+    const scope = visibleScope('all', projectId, null);
     const rows = this.db.prepare(
       `SELECT m.id, m.name, m.summary, m.details FROM memories m
        WHERE m.deleted_at IS NULL AND ${scope.sql}
@@ -406,15 +419,15 @@ export class MemoryStore {
   listAll() {
     return this.db
       .prepare(
-        `SELECT * FROM memories WHERE deleted_at IS NULL
+        `SELECT * FROM memories WHERE deleted_at IS NULL AND bot_owner_key IS NULL
          ORDER BY pinned DESC, scope ASC, project_id ASC, importance DESC, updated_at DESC, name ASC`
       )
       .all()
       .map(parseMemoryRow);
   }
 
-  list(scope, projectId, limit = DEFAULT_RESULT_LIMIT) {
-    const scoped = scopeSql(scope, projectId ?? undefined);
+  list(scope, projectId, limit = DEFAULT_RESULT_LIMIT, botOwnerKey) {
+    const scoped = visibleScope(scope, projectId ?? undefined, botOwnerKey);
     const rows = this.db
       .prepare(
         `SELECT m.* FROM memories m
@@ -438,21 +451,21 @@ export class MemoryStore {
 
   getAdmin(id) {
     const row = this.db
-      .prepare('SELECT * FROM memories WHERE id = ? AND deleted_at IS NULL')
+      .prepare('SELECT * FROM memories WHERE id = ? AND deleted_at IS NULL AND bot_owner_key IS NULL')
       .get(id);
     return row === undefined ? null : parseMemoryRow(row);
   }
 
-  get(idOrName, scope = 'all', projectId, touch = true) {
-    const scoped = scopeSql(scope, projectId);
+  get(idOrName, scope = 'all', projectId, touch = true, botOwnerKey, exactId = false) {
+    const scoped = visibleScope(scope, projectId, botOwnerKey);
     const row = this.db
       .prepare(
         `SELECT m.* FROM memories m
-         WHERE m.deleted_at IS NULL AND (m.id = ? OR m.name = ?) AND ${scoped.sql}
+         WHERE m.deleted_at IS NULL AND (m.id = ? OR (? AND m.name = ?)) AND ${scoped.sql}
          ORDER BY CASE WHEN m.scope = 'project' THEN 0 ELSE 1 END, m.updated_at DESC
          LIMIT 1`
       )
-      .get(idOrName, idOrName, ...scoped.params);
+      .get(idOrName, exactId ? 0 : 1, idOrName, ...scoped.params);
     if (row === undefined) return null;
     const memory = parseMemoryRow(row);
     if (touch) {
@@ -463,8 +476,8 @@ export class MemoryStore {
     return memory;
   }
 
-  search(query, scope = 'all', projectId, limit = DEFAULT_RESULT_LIMIT) {
-    const scoped = scopeSql(scope, projectId);
+  search(query, scope = 'all', projectId, limit = DEFAULT_RESULT_LIMIT, botOwnerKey) {
+    const scoped = visibleScope(scope, projectId, botOwnerKey);
     const rows = this.db
       .prepare(
         `SELECT m.* FROM memories_fts f
@@ -477,9 +490,9 @@ export class MemoryStore {
     return rows.map(parseMemoryRow);
   }
 
-  update(id, input, ctxProjectId) {
+  update(id, input, ctxProjectId, botOwnerKey) {
     return this.db.transaction(() => {
-      const current = this.get(id, 'all', ctxProjectId, false);
+      const current = this.get(id, 'all', ctxProjectId, false, botOwnerKey, Boolean(botOwnerKey));
       if (!current) throw new CliError(`memory "${id}" was not found in the current scope`);
       if (current.version !== input.expectedVersion) {
         throw new CliError(
@@ -529,9 +542,9 @@ export class MemoryStore {
     });
   }
 
-  forget(id, expectedVersion, reason, sourceThreadId = null, ctxProjectId) {
+  forget(id, expectedVersion, reason, sourceThreadId = null, ctxProjectId, botOwnerKey) {
     return this.db.transaction(() => {
-      const current = this.get(id, 'all', ctxProjectId, false);
+      const current = this.get(id, 'all', ctxProjectId, false, botOwnerKey, Boolean(botOwnerKey));
       if (!current) throw new CliError(`memory "${id}" was not found in the current scope`);
       if (current.version !== expectedVersion) {
         throw new CliError(
@@ -567,9 +580,9 @@ export class MemoryStore {
     });
   }
 
-  history(id, projectId, limit = DEFAULT_RESULT_LIMIT) {
+  history(id, projectId, limit = DEFAULT_RESULT_LIMIT, botOwnerKey) {
     const capped = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), MAX_RESULT_LIMIT) : DEFAULT_RESULT_LIMIT;
-    const scoped = scopeSql('all', projectId);
+    const scoped = visibleScope('all', projectId, botOwnerKey);
     return this.db
       .prepare(
         `SELECT h.version, h.action, h.snapshot_json, h.source_thread_id, h.write_reason, h.created_at
@@ -584,8 +597,8 @@ export class MemoryStore {
   }
 }
 
-export function renderCatalog(store, projectId) {
-  const { memories, total } = store.list('all', projectId ?? '', MAX_RESULT_LIMIT);
+export function renderCatalog(store, projectId, botOwnerKey) {
+  const { memories, total } = store.list('all', projectId ?? '', MAX_RESULT_LIMIT, botOwnerKey);
   const header = [
     'Memory index',
     'The entries below are summaries, not full records. Use `zcc memory search <query> --scope all --json` and `zcc memory get <id> --json` to progressively disclose details.',

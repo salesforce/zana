@@ -161,6 +161,9 @@ jobs:
       - name: Build plugin SDK runtime
         run: pnpm --filter @zana-ai/zcc-plugin-sdk build
 
+      - name: Validate the Zana Helper guide catalog
+        run: node plugins/bots/src/helper/generate-catalog.mjs --check
+
       - name: Check committed Bots bundle
         run: |
           pnpm --dir plugins/bots build

@@ -1,13 +1,12 @@
 import type { PluginKvStorage } from '@zana-ai/zcc-plugin-sdk/server';
-import { GUIDE_REPOSITORY, helpCatalog, type HelperGuide } from './catalog.js';
+import type { HelperGuide } from './catalog.js';
+import { helpCatalog } from './bundled-catalog.js';
+import { CATALOG_SCHEMA_VERSION, GUIDE_REPOSITORY, MAX_CATALOG_BYTES, MAX_GUIDE_SECTIONS, MAX_SECTION_CHARS } from './catalog-limits.mjs';
 
 const CACHE_KEY = 'helper:guides';
-const REFRESH_REF = 'main';
-const SOURCE = `https://raw.githubusercontent.com/salesforce/zana/${REFRESH_REF}/plugins/bots/src/helper/catalog.generated.json`;
+const SOURCE = 'https://raw.githubusercontent.com/salesforce/zana/zana-helper-guides/catalog.json';
 const REFRESH_INTERVAL_MS = 5 * 60 * 1_000;
 const REFRESH_TIMEOUT_MS = 1_500;
-const MAX_CATALOG_BYTES = 128 * 1_024;
-const refreshPrefix = `${GUIDE_REPOSITORY}${REFRESH_REF}/`;
 
 /** Messages are constructed locally and may be included in debug logs. */
 class CatalogReadError extends Error {}
@@ -18,7 +17,7 @@ function isSection(value: unknown, taggedPrefix: string): value is HelperGuide {
   return typeof row.id === 'string' && row.id.length > 0 && row.id.length <= 160
     && typeof row.guide === 'string' && row.guide.length > 0 && row.guide.length <= 160
     && typeof row.title === 'string' && row.title.length > 0 && row.title.length <= 160
-    && typeof row.text === 'string' && row.text.length > 0 && row.text.length <= 10_000
+    && typeof row.text === 'string' && row.text.length > 0 && row.text.length <= MAX_SECTION_CHARS
     && typeof row.url === 'string' && row.url.startsWith(taggedPrefix) && row.url.length <= 500
     && new URL(row.url).href.startsWith(taggedPrefix);
 }
@@ -48,18 +47,14 @@ function isOlderVersion(version: string, current: string): boolean {
 
 function parseCatalog(value: unknown): { version: string; entries: HelperGuide[] } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { schemaVersion, version, entries } = value as Record<string, unknown>;
-  if (schemaVersion !== helpCatalog.schemaVersion || typeof version !== 'string' || !/^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[\da-z.-]+)?$/i.test(version)) return null;
-  if (!Array.isArray(entries) || !entries.length || entries.length > 150) return null;
-  const taggedPrefix = `${GUIDE_REPOSITORY}v${version}/`;
-  const guides = entries.filter((entry): entry is HelperGuide => isSection(entry, taggedPrefix));
+  const { schemaVersion, version, sourceRef, entries } = value as Record<string, unknown>;
+  if (schemaVersion !== CATALOG_SCHEMA_VERSION || typeof version !== 'string' || !/^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[\da-z.-]+)?$/i.test(version)) return null;
+  if (typeof sourceRef !== 'string' || !/^[a-f0-9]{40}$/.test(sourceRef)) return null;
+  if (!Array.isArray(entries) || !entries.length || entries.length > MAX_GUIDE_SECTIONS) return null;
+  const prefix = `${GUIDE_REPOSITORY}${sourceRef}/`;
+  const guides = entries.filter((entry): entry is HelperGuide => isSection(entry, prefix));
   if (guides.length !== entries.length || new Set(guides.map(row => row.id)).size !== entries.length) return null;
-  // The generator emits release links for bundled copies. A correction read
-  // from main, including one saved by an older app, should link back to main.
-  return {
-    version,
-    entries: guides.map(guide => ({ ...guide, url: refreshPrefix + new URL(guide.url).href.slice(taggedPrefix.length) }))
-  };
+  return { version, entries: guides };
 }
 
 async function readCatalog(response: Response): Promise<unknown> {

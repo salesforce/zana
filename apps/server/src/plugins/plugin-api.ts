@@ -1,5 +1,6 @@
 import { openRecordConversation } from '../http/record-conversation.js';
 import { pagedConversationPromptHistory } from '../services/threads/conversation-prompt-history.js';
+import { pluginThreadStorageFiles } from './plugin-thread-storage-files.js';
 import { serializeSshPreparation } from './ssh-connection-providers.js';
 import { redactPromptText } from './admission-prompt.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -332,7 +333,7 @@ export function createPluginApi(
       types?: readonly string[];
       order?: 'asc' | 'desc';
     }) => Promise<PluginSdkThreadEventRow[]>;
-    postThreadMessage?: (args: { pluginId: string; threadId: string; text: string }) => Promise<void>;
+    postThreadMessage?: (args: { pluginId: string; threadId: string; text: string; requestId?: string }) => Promise<void>;
     sendThread?: (args: {
       pluginId: string;
       threadId: string;
@@ -737,6 +738,15 @@ export function createPluginApi(
   });
 
   const threadInteractions = createPluginThreadInteractions(pluginId, options?.productContext);
+  const postMessage = async (args: { threadId: string; text: string }, requestId?: string) => {
+    assertLive();
+    if (!options?.postThreadMessage) throw new Error('Thread message posting is unavailable');
+    const threadId = typeof args?.threadId === 'string' ? args.threadId.trim() : '';
+    if (!threadId) throw new Error('threadId is required');
+    const text = typeof args?.text === 'string' ? args.text.trim() : '';
+    if (!text || text.length > 8000) throw new Error('Message must be 1 to 8000 characters');
+    await options.postThreadMessage({ pluginId, threadId, text, ...(requestId ? { requestId } : {}) });
+  };
   const api: ZccPluginApi = {
     sshConnections: {
       register(provider) {
@@ -1395,14 +1405,13 @@ export function createPluginApi(
             });
           }
         },
-        postMessage: async (args) => {
-          assertLive();
-          if (!options?.postThreadMessage) throw new Error('Thread message posting is unavailable');
-          const threadId = typeof args?.threadId === 'string' ? args.threadId.trim() : '';
-          if (!threadId) throw new Error('threadId is required');
-          const text = typeof args?.text === 'string' ? args.text.trim() : '';
-          if (!text || text.length > 8000) throw new Error('Message must be 1 to 8000 characters');
-          await options.postThreadMessage({ pluginId, threadId, text });
+        postMessage: args => postMessage(args),
+        ...(options?.productContext && { storageFiles: pluginThreadStorageFiles(options.productContext, pluginId, assertLive) }),
+        postMessageOnce: async (args) => {
+          if (typeof args?.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(args.requestId)) {
+            throw new Error('A valid delivery requestId is required');
+          }
+          await postMessage(args, args.requestId);
         },
         send: async (args) => {
           assertLive();

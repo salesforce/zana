@@ -9,7 +9,10 @@ async function loadPlugin() {
     pluginId: 'memory',
     database: createMemorySqlite()
   });
-  await plugin(zcc);
+  await plugin({
+    ...zcc,
+    sdk: { ...zcc.sdk, threads: { ...zcc.sdk.threads, get: async ({ threadId }: { threadId: string }) => ({ id: threadId, originPluginId: null }) } }
+  });
   return harness;
 }
 

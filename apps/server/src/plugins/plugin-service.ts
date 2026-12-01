@@ -467,7 +467,7 @@ export interface PluginServiceOptions {
     types?: readonly string[];
     order?: 'asc' | 'desc';
   }) => Promise<import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadEventRow[]>;
-  postThreadMessage?: (args: { pluginId: string; threadId: string; text: string }) => Promise<void>;
+  postThreadMessage?: (args: { pluginId: string; threadId: string; text: string; requestId?: string }) => Promise<void>;
   sendThread?: (args: {
     pluginId: string;
     threadId: string;

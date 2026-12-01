@@ -1,10 +1,46 @@
-import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { browseGuides, GUIDE_REPOSITORY, guideMarkdown, helpCatalog } from './catalog.js';
+import { browseGuides, GUIDE_REPOSITORY, guideMarkdown, type HelperGuide } from './catalog.js';
+import { helpCatalog } from './bundled-catalog.js';
+import { buildCatalog } from './generate-catalog.mjs';
 
-it('builds the offline catalog from the current user guides and product version', () => {
-  execFileSync(process.execPath, [fileURLToPath(new URL('./generate-catalog.mjs', import.meta.url)), '--check']);
+it('builds an offline catalog from the existing published guides', () => {
+  const catalog = JSON.parse(buildCatalog());
+  expect(catalog.entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ guide: 'Using Zana Command Center' }),
+    expect.objectContaining({ guide: 'Start using Squads' }),
+    expect.objectContaining({ guide: 'Using Zana on multiple machines' })
+  ]));
+});
+
+it('automatically discovers a new help guide and cites the exact published source', () => {
+  const repoRoot = mkdtempSync(join(tmpdir(), 'zana-helper-guides-'));
+  const root = fileURLToPath(new URL('../../../../', import.meta.url));
+  const prefix = `${GUIDE_REPOSITORY}v${helpCatalog.version}/`;
+  try {
+    const paths = new Set(helpCatalog.entries.map(entry => entry.url.slice(prefix.length).split('#')[0]!));
+    for (const path of ['package.json', ...paths]) {
+      const destination = join(repoRoot, path);
+      mkdirSync(dirname(destination), { recursive: true });
+      copyFileSync(join(root, path), destination);
+    }
+    const path = 'docs/help/example-feature.md';
+    mkdirSync(join(repoRoot, 'docs/help'), { recursive: true });
+    writeFileSync(join(repoRoot, path), '# Example feature\n\n## Configure it\n\nOpen chartreuseflux.\n\n```sh\n## Inside a command\n```\n');
+    writeFileSync(join(repoRoot, 'docs/private-audit.md'), '# Private audit\n\nChartreuseflux audit details.');
+    const sourceRef = 'a'.repeat(40);
+    const catalog = JSON.parse(buildCatalog({ repoRoot, sourceRef })) as { entries: HelperGuide[] };
+    const results = browseGuides(catalog.entries, 'chartreuseflux');
+    expect(results).toEqual([
+      expect.objectContaining({ guide: 'Example feature', title: 'Configure it', url: `${GUIDE_REPOSITORY}${sourceRef}/${path}#configure-it` })
+    ]);
+    expect(results[0]?.text).toContain('## Inside a command');
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
 });
 
 it('finds help for the supported first-run, scheduling, and provider questions', () => {

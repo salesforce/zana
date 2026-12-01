@@ -20,18 +20,20 @@ export function botSummary(bot: Bot) {
     color: bot.color ?? null,
     personality: bot.personality.slice(0, 280),
     mainThreadId: bot.mainThreadId ?? null,
-    routines: bot.routines.map(({ id, name, cron, enabled, kind = 'agent' }) => ({ id, name, cron, enabled, kind }))
+    routines: bot.routines.map(({ id, name, cron, runAt, timezone, enabled, kind = 'agent' }) => ({
+      id, name, cron, ...(runAt !== undefined && { runAt }), ...(timezone && { timezone }), enabled, kind
+    }))
   };
 }
 
 /** What an agent sees of a bot: no thread ids, so it cannot address bot threads directly. */
 export function agentBotSummary(bot: Bot) {
-  const { mainThreadId: _hidden, ...rest } = botSummary(bot);
+  const { mainThreadId: _hidden, ...rest } = botSummary({ ...bot, routines: bot.routines.filter(row => !row.topicThreadId) });
   return { ...rest, hasMainThread: bot.mainThreadId !== undefined };
 }
 
 /** Bot management and messaging tools. Vault tools are registered separately. */
-export const BOT_TOOL_NAMES = ['bot_list', 'bot_send', 'bot_reply', 'bot_job_start', 'bot_routines', 'bot_create'] as const;
+export const BOT_TOOL_NAMES = ['bot_list', 'bot_send', 'bot_reply', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_create'] as const;
 
 /**
  * Tools offered per thread role (the service enforces the same rules again).
@@ -42,6 +44,7 @@ export function toolsFor(role: SessionRole): string[] {
   if (role.kind === 'main') {
     return role.bot.isHelper ? ['bot_list', 'bot_search_zana_guides'] : [...BOT_TOOL_NAMES, 'bot_vault_list'];
   }
+  if (role.kind === 'topic') return ['bot_list', 'bot_send', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_vault_list'];
   if (role.kind === 'job') return ['bot_list'];
   if (role.kind === 'routine') return ['bot_list', 'bot_vault_list'];
   return ['bot_list', 'bot_send', 'bot_routines', 'bot_create'];
@@ -126,13 +129,32 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'Complete, self-contained instructions for the job.' },
-        title: { type: 'string', description: 'Short label for the job.' }
+        title: { type: 'string', description: 'Short label for the job.' },
+        requestId: { type: 'string', format: 'uuid', description: 'Provide a new UUID for each assignment. Reuse it with the identical prompt and title if the outcome is uncertain.' }
       },
       required: ['prompt'],
       additionalProperties: false
     },
     presentation: { label: { pending: 'Starting background job', completed: 'Started background job' }, icon: { glyph: 'Layers' } },
     execute: async (input, ctx) => service.startJob(ctx.threadId, record(input))
+  });
+
+  zcc.agents.registerTool({
+    name: 'bot_job_status',
+    description: toolInstructions.bot_job_status,
+    parameters: {
+      type: 'object',
+      properties: {
+        threadId: { type: 'string', description: 'Child thread ID returned by bot_job_start in this conversation.' },
+        expectedFiles: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 512 }, description: 'Optional exact relative paths expected in the job’s thread storage.' }
+      },
+      required: ['threadId'], additionalProperties: false
+    },
+    presentation: { label: { pending: 'Checking background job', completed: 'Checked background job' }, icon: { glyph: 'Layers' } },
+    execute: (input, ctx) => {
+      const args = record(input);
+      return service.jobStatus(ctx.threadId, str(args.threadId, 'threadId'), args.expectedFiles);
+    }
   });
 
   zcc.agents.registerTool({
@@ -146,6 +168,8 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
         routine: { type: 'string', description: 'Routine id or name (update/remove/run).' },
         name: { type: 'string' },
         cron: { type: 'string' },
+        runAt: { type: 'string', description: 'One-time RFC 3339 date and time with offset. Use instead of cron.' },
+        timezone: { type: 'string', description: 'IANA time zone for recurring schedules, e.g. Europe/Zurich.' },
         kind: { type: 'string', enum: Object.keys(ROUTINE_KINDS) },
         asset: { type: 'string', description: 'Base symbol for price checks, e.g. BTC.' },
         currencies: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 4, description: 'Quote currencies, e.g. ["USD", "CHF"].' },
@@ -162,19 +186,24 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
       if (!['list', 'add', 'update', 'remove', 'run'].includes(String(args.action))) {
         throw new BotValidationError('action must be list, add, update, remove or run');
       }
-      const bot = await service.routineTarget({ kind: 'agent', threadId: ctx.threadId, approve }, ref, args.action !== 'list');
-      const fields = { name: args.name, cron: args.cron, prompt: args.prompt, enabled: args.enabled, kind: args.kind, asset: args.asset, currencies: args.currencies };
+      const from = { kind: 'agent' as const, threadId: ctx.threadId, approve };
+      const topicThreadId = service.roleOf(ctx.threadId).kind === 'topic' ? ctx.threadId : undefined;
+      const routineId = ['remove', 'run', 'update'].includes(String(args.action)) ? str(args.routine, 'routine') : undefined;
+      const bot = await service.routineTarget(from, ref, args.action !== 'list', routineId);
+      const fields = { name: args.name, cron: args.cron, runAt: args.runAt, timezone: args.timezone, prompt: args.prompt, enabled: args.enabled, kind: args.kind, asset: args.asset, currencies: args.currencies };
       switch (args.action) {
         case 'list':
           return bot.routines;
         case 'add':
-          return (await service.addRoutine(bot.id, fields)).routine;
+          return (await service.addRoutine(bot.id, fields, topicThreadId)).routine;
         case 'update':
-          return (await service.updateRoutine(bot.id, str(args.routine, 'routine'), fields)).routines;
+          await service.updateRoutine(bot.id, routineId!, fields, topicThreadId);
+          return (await service.routineTarget(from, ref, false)).routines;
         case 'remove':
-          return (await service.removeRoutine(bot.id, str(args.routine, 'routine'))).routines;
+          await service.removeRoutine(bot.id, routineId!, topicThreadId);
+          return (await service.routineTarget(from, ref, false)).routines;
         default:
-          return service.runRoutine(bot.id, str(args.routine, 'routine'));
+          return service.runRoutine(bot.id, routineId!, topicThreadId);
       }
     }
   });
@@ -194,7 +223,9 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
     presentation: { label: { pending: 'Creating bot', completed: 'Created bot' }, icon: { glyph: 'Bot' } },
     execute: async (input, ctx) => {
       const args = record(input);
-      if (isBackground(service.roleOf(ctx.threadId))) throw new BotValidationError('background jobs cannot create bots');
+      const role = service.roleOf(ctx.threadId);
+      if (isBackground(role)) throw new BotValidationError('background jobs cannot create bots');
+      if (role.kind === 'topic') throw new BotValidationError('Create bots from the Bots panel.');
       return agentBotSummary(await service.create({ name: args.name, personality: args.personality, projectId: ctx.projectId }));
     }
   });

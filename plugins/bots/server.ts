@@ -7,6 +7,8 @@ import { profileBot } from './src/profile-templates.js';
 import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
 import { registerVault } from './src/vault/register.js';
 import { registerHelper } from './src/helper/register.js';
+import { registerProfileMemory } from './src/profile-memory.js';
+import { registerBotFiles } from './src/bot-files.js';
 import { BotStore } from './src/store.js';
 import { registerBotTools, toolsFor } from './src/tools.js';
 
@@ -30,6 +32,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     const send = args.send === undefined ? undefined : record(args.send);
     return service.recordThread(ref(args), args.page as PluginPageContext, send && { prompt: ref(send, 'prompt'), requestId: ref(send, 'requestId') });
   });
+  registerBotFiles(zcc, service);
   zcc.rpc.method('list', async () => {
     await provisionHelper();
     return service.listViews();
@@ -47,7 +50,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     if (role.kind === 'thread') return null;
     if (args.profile === true) return service.view(role.bot);
     const { id, name, color } = role.bot;
-    return { id, name, color };
+    return { id, name, color, ...(role.kind === 'topic' && { topicTitle: role.title }) };
   });
   zcc.rpc.method('get', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
@@ -67,6 +70,15 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     const { threadId } = await service.openMainThread(ref(record(raw)));
     return { threadId };
   });
+  zcc.rpc.method('topics', raw => service.topics(ref(record(raw))));
+  zcc.rpc.method('createTopic', raw => {
+    const args = record(raw);
+    return service.createTopic(ref(args), args.requestId, args.title);
+  });
+  zcc.rpc.method('openTopic', raw => {
+    const args = record(raw);
+    return service.openTopic(ref(args), ref(args, 'threadId'));
+  });
   zcc.rpc.method('send', async (raw) => {
     const args = record(raw);
     const result = await service.send(ref(args), String(args.message ?? ''), { kind: 'user', via: 'Bots panel' });
@@ -74,7 +86,9 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
   });
   zcc.rpc.method('addRoutine', async (raw) => {
     const args = record(raw);
-    return (await service.addRoutine(ref(args), record(args.routine))).bot;
+    const bot = ref(args);
+    const topicId = args.topicThreadId === undefined ? undefined : ref(args, 'topicThreadId');
+    return (await service.addRoutine(bot, record(args.routine), topicId)).bot;
   });
   zcc.rpc.method('updateRoutine', (raw) => {
     const args = record(raw);
@@ -122,7 +136,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
   zcc.rpc.method('nextRuns', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
     const now = Date.now();
-    return Object.fromEntries(bot.routines.filter(r => r.enabled).map(r => [r.id, nextRoutineRun(r.cron, now)]));
+    return Object.fromEntries(bot.routines.filter(r => r.enabled).map(r => [r.id, r.runAt ?? nextRoutineRun(r.cron, now, r.timezone)]));
   });
   zcc.rpc.method('jobs', async (raw) => service.jobs((await service.requireBot(ref(record(raw)))).id));
 }
@@ -144,6 +158,7 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   });
   registerBotTools(zcc, service);
   registerVault(zcc, service);
+  registerProfileMemory(zcc, service);
   registerRpc(zcc, service, provisionHelper);
 
   zcc.cli.register({
