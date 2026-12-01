@@ -226,7 +226,7 @@ describe('plugin service responsiveness failures', () => {
   });
 
   it('logs the startup total when startup is cancelled', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { service: setup, plugin, dataDir } = fixture();
     await setup.install(plugin);
     setup.stop();
@@ -238,7 +238,7 @@ describe('plugin service responsiveness failures', () => {
     service.stop();
     deferred.resolve();
     await starting.catch(() => undefined);
-    expect(info.mock.calls.map(call => String(call[0])).some(line => line.startsWith(`[plugins] startup cancelled in `))).toBe(true);
+    expect(warn.mock.calls.map(call => String(call[0])).some(line => line.startsWith(`[plugins] startup cancelled in `))).toBe(true);
   });
 
   it.each(['disable', 'remove'] as const)('does not undo a plugin %s while startup waits on a scan', async (operation) => {

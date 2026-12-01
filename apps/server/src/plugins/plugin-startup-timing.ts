@@ -22,7 +22,10 @@ export interface PluginStartupTimer {
 export function createPluginStartupTimer(options: PluginStartupTimerOptions = {}): PluginStartupTimer {
   const now = options.now ?? Date.now;
   const warn = options.warn ?? ((message) => console.warn(message));
-  const info = options.info ?? ((message) => console.info(message));
+  // The runtime log (packages/process-utils/src/runtime-log.ts) wraps only
+  // console.warn and console.error, so console.info never reaches server.log.
+  // The summary is routed through warn so it is written next to the slow-step lines.
+  const info = options.info ?? ((message) => console.warn(message));
   const startedAt = now();
   const steps: Array<{ label: string; ms: number }> = [];
   return {

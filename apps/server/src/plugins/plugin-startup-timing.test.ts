@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createPluginStartupTimer, PLUGIN_STARTUP_SLOW_STEP_MS } from './plugin-startup-timing.js';
 
 function harness() {
@@ -41,7 +41,19 @@ describe('createPluginStartupTimer', () => {
     const { timer, infos } = harness();
     timer.finish();
     expect(infos).toEqual(['[plugins] startup finished in 0ms']);
-    expect(() => createPluginStartupTimer().finish()).not.toThrow();
+  });
+
+  it('writes the default finish line through console.warn, the only console level the runtime log records', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      createPluginStartupTimer({ now: () => 0 }).finish();
+      expect(warn).toHaveBeenCalledWith('[plugins] startup finished in 0ms');
+      expect(info).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      info.mockRestore();
+    }
   });
 
   it.each(['failed', 'cancelled'] as const)('labels a startup that %s', async (outcome) => {
