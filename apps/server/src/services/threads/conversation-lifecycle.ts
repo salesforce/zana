@@ -1,4 +1,5 @@
 import { assertPeerDispatch, getPeerReview, markPeerDelivered, quarantineLegacyPeerMessages } from './thread-peer-review.js';
+import { assertRecordPageMatches, authorizeRecord, recordConversationInput } from '../../http/record-conversation.js';
 import { authorizedServiceTier } from './provider-service-tier.js';
 import { normalizePortableAttachments } from '../projects/portable-attachments.js';
 import { attachmentPathResolverForHost } from '../projects/host-attachments.js';
@@ -6,6 +7,8 @@ import { assertPlanImplementationReady, assertPlanRevision } from './conversatio
 import { withConversationSend, withConversationSendCancellation, type ConversationSendLease } from './conversation-send-guard.js';
 import {
   archiveConversationThread,
+  recordConversationPage,
+  bindRecordFork,
   clearConversationSessionOpen,
   clearConversationSessionsOpenForHost,
   consumeDispatchAdmissionOverride,
@@ -43,6 +46,7 @@ import {
   sendDeferredConversationMessage
 } from './conversation-deferred-messages.js';
 import type { ProductHttpContext } from '../../http/product-context.js';
+import type { HostRpcCommand } from '@zana-ai/zcc-contracts/host-rpc';
 import type { PermissionMode, ReasoningLevel, PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 import { ThreadCreateError } from '../../http/thread-create.js';
 import {
@@ -119,6 +123,9 @@ import {
 
 export type { ThreadSendMode } from './conversation-dispatch-checkpoint.js';
 
+type ThreadStartCommand = Extract<HostRpcCommand, { type: 'thread.start' }>;
+type ExistingEnvironment = NonNullable<ThreadStartCommand['existingEnvironment']>;
+
 export async function sendConversationTurn(
   ctx: ProductHttpContext,
   threadId: string,
@@ -133,7 +140,7 @@ export async function sendConversationTurn(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
+  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   return withConversationSend(ctx.db, threadId, lease => {
     if (options.senderThreadId) assertPeerDispatch(ctx, threadId, options.senderThreadId, options.peerReviewId, input);
@@ -160,7 +167,7 @@ async function sendConversationTurnWithLease(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
+  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) {
@@ -169,6 +176,10 @@ async function sendConversationTurnWithLease(
   let live = recoverConversationProviderThreadId(ctx.db, thread);
   if (options.planRevision !== undefined) assertPlanImplementationReady(ctx, live, options.planRevision);
   ensureConversationThreadIsWritable(live);
+  const record = thread.originPluginId ? recordConversationPage(ctx.db, threadId) : undefined;
+  if (record) assertRecordPageMatches(record, options.recordPageContext);
+  const recordContent = record ? await authorizeRecord(ctx, record) : undefined;
+  lease.assertCurrent();
   if (!options.skipAdmission) {
     const outcome = await admitDispatch(ctx, {
       threadId: live.id,
@@ -282,11 +293,13 @@ async function sendConversationTurnWithLease(
     ctx.hub.emit('threads:updated', conversationThreadView(ctx, live));
     return live;
   }
+  // Deferred messages retain only their user input. Every queue drain obtains fresh authorization and data.
+  const dispatchInput = record ? await recordConversationInput(ctx, input, record, undefined, recordContent) : input;
   let resolvedMode = resolveConversationSendMode(live, mode);
   ensureRuntimeCanAcceptActiveSend(ctx, live, resolvedMode);
   const resolvedInput = prependDeferredFirstTurnContext(
     await withResolvedPathMentionContext(
-      await withResolvedPluginMentionContext(ctx.plugins, input),
+      await withResolvedPluginMentionContext(ctx.plugins, dispatchInput),
       threadPathMentionReaders(ctx, live.id)
     ),
     resolveDeferredFirstTurnContext(ctx, live.id)
@@ -315,6 +328,15 @@ async function sendConversationTurnWithLease(
     throw new ThreadCreateError(409, 'environment_not_ready', 'thread has no environment');
   }
   const environment = getEnvironment(ctx.db, live.environmentId);
+  let existingEnvironment: ExistingEnvironment | undefined;
+  if (!live.providerThreadId && (live.originKind === 'fork'
+    || (live.originPluginId && preparedThreadEvent(ctx, live.id)))) {
+    if (!environment?.path || environment.status !== 'ready'
+      || environment.projectId !== live.projectId || environment.hostId !== live.hostId) {
+      throw new ThreadCreateError(409, 'environment_not_ready', 'The conversation workspace is unavailable');
+    }
+    existingEnvironment = { path: environment.path, workspaceProvisionType: environment.workspaceProvisionType };
+  }
   await validateProviderModelSelection(ctx, {
     hostId: live.hostId,
     providerId: live.providerId,
@@ -363,6 +385,7 @@ async function sendConversationTurnWithLease(
     execution: packedExecution,
     clientRequestId,
     input,
+    existingEnvironment,
     ...(options.peerReviewId ? { onAccepted: () => markPeerDelivered(ctx, getPeerReview(ctx, options.peerReviewId!)!) } : {}),
     drain: options.drain === true
   });
@@ -404,6 +427,7 @@ async function dispatchTurnSubmit(
     };
     clientRequestId?: string;
     input: unknown;
+    existingEnvironment?: ExistingEnvironment;
     onAccepted?: () => void;
     drain: boolean;
   }
@@ -438,11 +462,11 @@ async function dispatchTurnSubmit(
     }
   };
   try {
-    if (!args.thread.providerThreadId && (args.thread.originKind === 'fork'
-      || (args.thread.originPluginId && preparedThreadEvent(ctx, args.thread.id)))) {
+    if (args.existingEnvironment) {
       const command = await threadStartCommandForFirstMessage(
         ctx,
         args.thread,
+        args.existingEnvironment,
         args.prompt,
         args.execution,
         args.clientRequestId
@@ -791,6 +815,8 @@ export async function forkConversation(
   if (!thread.environmentId) {
     throw new ThreadCreateError(409, 'environment_not_ready', 'thread has no environment');
   }
+  const record = thread.originPluginId ? recordConversationPage(ctx.db, thread.id) : undefined;
+  if (record) await authorizeRecord(ctx, record);
   // A fork starts a new line of work from the source thread. It cannot be held
   // for later, so a wait is a refusal and nothing is created.
   const refusal = admissionRefusal(await admitDispatch(ctx, {
@@ -808,19 +834,25 @@ export async function forkConversation(
     sourceProviderThreadId: thread.providerThreadId,
     sourceSeqEnd: options?.sourceSeqEnd
   });
-  const forked = createConversationThread(ctx.db, {
+  const environmentId = thread.environmentId;
+  const createFork = () => createConversationThread(ctx.db, {
     projectId: thread.projectId,
     hostId: thread.hostId,
-    environmentId: thread.environmentId,
+    environmentId,
     providerId: thread.providerId,
     title: options?.title
       ?? (thread.title ? `${thread.title} (fork)` : 'Forked thread'),
     status: 'idle',
     parentThreadId: thread.id,
     originKind: 'fork',
-    originPluginId: options?.originPluginId ?? null,
+    originPluginId: options?.originPluginId ?? (record ? thread.originPluginId : null),
     visibility: options?.visibility ?? 'visible'
   });
+  const forked = record ? ctx.db.transaction(() => {
+    const row = createFork();
+    bindRecordFork(ctx.db, thread.id, row.id);
+    return row;
+  }) : createFork();
   const copied = copyForkSourceHistory(ctx.db, {
     sourceThreadId: thread.id,
     targetThreadId: forked.id,
@@ -1097,6 +1129,7 @@ async function turnSubmitCommand(
 async function threadStartCommandForFirstMessage(
   ctx: ProductHttpContext,
   thread: ConversationThreadRow,
+  existingEnvironment: ExistingEnvironment,
   prompt: PromptInput[],
   execution?: {
     permissionMode?: PermissionMode;
@@ -1108,11 +1141,10 @@ async function threadStartCommandForFirstMessage(
     providerOptions?: Record<string, unknown>;
   },
   clientRequestId?: string
-): Promise<Parameters<ProductHttpContext['hostHub']['callHostOnlineRpc']>[0]['command']> {
+): Promise<ThreadStartCommand> {
   if (!thread.environmentId) {
     throw new ThreadCreateError(409, 'environment_not_ready', 'thread has no environment');
   }
-  const environment = getEnvironment(ctx.db, thread.environmentId);
   const permissionMode = threadPermissionMode(ctx, thread, execution?.permissionMode);
   const sessionTooling = await packConversationSessionTooling(ctx, {
     threadId: thread.id,
@@ -1132,7 +1164,8 @@ async function threadStartCommandForFirstMessage(
     projectId: thread.projectId,
     providerId: thread.providerId,
     input: prompt,
-    cwd: project?.remote && !remoteToolProxy ? undefined : environment?.path ?? undefined,
+    cwd: project?.remote && !remoteToolProxy ? undefined : existingEnvironment.path,
+    existingEnvironment,
     ...(remoteToolProxy ? { remoteToolProxy: true, remote: threadLaunchRemote(project, remoteWorkspacePath(
       project, true, ctx.config.getConfig().remoteDefaultPath, listExecutionHosts(ctx.db).map(toRemoteStartPathHost)
     )) } : {}),

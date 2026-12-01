@@ -58,7 +58,7 @@ it('records missing sidecars once and does not refetch ordinary cached catalogue
   await f.store.add(f.source, index);
   vi.stubEnv('ZCC_INTERNAL_MARKETPLACE_SOURCE', f.source);
   const service = await f.start();
-  expect(service.listMarketplaces()[0]).toMatchObject({ cachedPacks: null, packsError: null });
+  expect(service.listMarketplaces()[0]).toMatchObject({ cachedPacks: null, packsError: null, cachedViewProfiles: null, viewProfilesError: null });
   await service.stop();
   rmSync(f.catalogDir, { recursive: true });
   const restarted = await f.start();
@@ -81,8 +81,11 @@ it('includes sidecar discovery for the official HTTPS feed and upgrades its exis
   const source = 'https://example.test/marketplace.json';
   await f.store.add(source, index, { official: true });
   vi.stubEnv('ZCC_OFFICIAL_MARKETPLACE_URL', source);
-  const fetchJson = vi.fn(async (url: string) => url.endsWith('/packs.json') ? packs : index);
+  const fetchJson = vi.fn(async (url: string) => {
+    if (url.endsWith('/view-profiles.json') || url.endsWith('/profile-bot-suggestions.json')) return { schemaVersion: 1, profiles: [] };
+    return url.endsWith('/packs.json') ? packs : index;
+  });
   const service = await f.start(fetchJson);
   expect(service.pluginPacks.list()).toHaveLength(1);
-  expect(fetchJson.mock.calls.map(([url]) => url)).toEqual([source, 'https://example.test/packs.json']);
+  expect(fetchJson.mock.calls.map(([url]) => url)).toEqual([source, 'https://example.test/packs.json', 'https://example.test/view-profiles.json', 'https://example.test/profile-bot-suggestions.json']);
 });

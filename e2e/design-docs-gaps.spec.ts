@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -179,7 +180,7 @@ test('shows the stored name for a removed project and maps a peer project on con
   // Show docs lazily loads the full title list over the new RPC (titles only, never ids).
   await dialog.getByRole('button', { name: 'Show docs' }).click();
   await expect(dialog.getByRole('list', { name: 'Doc titles' }).getByText('Peer received doc')).toBeVisible({ timeout: 30_000 });
-  await dialog.getByLabel('Your Project for Peer received doc').selectOption(targetId);
+  await choosePicklistValue(dialog.getByRole('button', { name: 'Your Project for Peer received doc', exact: true }), targetId);
   // Picking alone applies nothing: only Map applies it.
   expect((await rpc<unknown[]>(win, 'listUnassignedProjects')).length).toBeGreaterThan(0);
   await dialog.getByRole('button', { name: 'Map 1 doc to dd-gaps-target', exact: true }).click();
@@ -260,7 +261,8 @@ test('scrolls to a heading anchor, and adds a template twice with numbered names
   for (const expected of ['README-2.md', 'README-3.md']) {
     await win.getByRole('button', { name: 'Add to doc' }).click();
     await win.getByRole('menuitem', { name: /^From template/ }).click();
-    await win.getByRole('combobox').selectOption({ label: 'Technical design' });
+    await win.getByRole('button', { name: 'Template' }).click();
+    await win.getByRole('option', { name: 'Technical design' }).click();
     await win.getByRole('dialog').getByRole('button', { name: 'Add files' }).click();
     await expect(win.getByRole('dialog')).toHaveCount(0, { timeout: 15_000 });
     await expect(win.getByRole('button', { name: expected })).toBeVisible({ timeout: 15_000 });

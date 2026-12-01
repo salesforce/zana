@@ -25,7 +25,7 @@ function sameFrame(a: InspectorFrame | null, b: InspectorFrame | null): boolean 
   return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
 }
 
-export function useInspectorWindow() {
+export function useInspectorWindow({ focusOnMount = true } = {}) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [fullScreen, setFullScreen] = useState(false);
   const [frame, setFrame] = useState<InspectorFrame | null>(() => currentInspectorFrame(inspectorViewport()));
@@ -47,8 +47,8 @@ export function useInspectorWindow() {
   // Mount-only focus. Do not depend on per-render values — a 1s tick or status
   // poll would yank focus off the live xterm the user is typing into.
   useEffect(() => {
-    focusInspectorDialog(ref.current);
-  }, []);
+    if (focusOnMount) focusInspectorDialog(ref.current);
+  }, [focusOnMount]);
   useEffect(() => {
     const onWindowResize = () => {
       // A drag owns the size until pointerup. App-window changes scale the

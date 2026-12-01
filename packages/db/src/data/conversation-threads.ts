@@ -122,6 +122,33 @@ export function getConversationThread(db: ZccDatabase, id: string): Conversation
   return row ? toThread(row) : null;
 }
 
+export type ConversationLaunchParent = Pick<ConversationThreadRow, 'id' | 'projectId' | 'title'>;
+
+/** Use the explicit parent or the attribution on the original spawn request. */
+export function getConversationLaunchParent(
+  db: ZccDatabase,
+  thread: Pick<ConversationThreadRow, 'id' | 'originKind' | 'parentThreadId'>
+): ConversationLaunchParent | null {
+  if (thread.originKind === 'fork') return null;
+  // Seek the first request using the thread/type/sequence index. Later messages
+  // from other threads don't establish lineage.
+  const row = db.sqlite.prepare(`
+    SELECT id, project_id AS projectId, title FROM threads
+    WHERE visibility = 'visible' AND id <> ? AND id = COALESCE(?, (
+      SELECT CASE WHEN json_valid(payload) THEN
+        CASE WHEN json_extract(payload, '$.source') = 'spawn'
+          AND json_extract(payload, '$.target.kind') = 'thread-start'
+          AND json_extract(payload, '$.messageSource.kind') = 'thread'
+          AND json_extract(payload, '$.messageSource.pluginId') = 'sdk'
+        THEN json_extract(payload, '$.messageSource.threadId') END
+      END
+      FROM thread_events WHERE thread_id = ? AND type = 'client/turn/requested'
+      ORDER BY sequence LIMIT 1
+    ))
+  `).get(thread.id, thread.parentThreadId, thread.id) as ConversationLaunchParent | undefined;
+  return row ?? null;
+}
+
 /** Compare-and-swap the location without replacing history, read state or provider identity. */
 export function relocateConversationThread(
   db: ZccDatabase,

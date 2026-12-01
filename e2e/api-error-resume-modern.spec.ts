@@ -67,19 +67,19 @@ const okTurn = (id: string) => [
   { method: 'turn/completed', params: { threadId: 'fixture', turn: { id, status: 'completed' } } }
 ];
 
-async function startThread(window: Page, home: string): Promise<string> {
+async function startThread(window: Page, home: string, input = 'Do the thing'): Promise<string> {
   const root = join(home, 'modern-project');
   mkdirSync(root, { recursive: true });
-  return window.evaluate(async (path) => {
+  return window.evaluate(async ({ path, input }) => {
     const project = await window.cc.projects.add(path);
     if (!project.ok) throw new Error(project.message);
     const response = await fetch('/api/v1/threads', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ projectId: project.value.id, providerId: 'codex', input: 'Do the thing', permissionMode: 'full' })
+      body: JSON.stringify({ projectId: project.value.id, providerId: 'codex', input, permissionMode: 'full' })
     });
     if (!response.ok) throw new Error(await response.text());
     return (await response.json()).thread.id as string;
-  }, root);
+  }, { path: root, input });
 }
 
 const requests = (window: Page, threadId: string) => window.evaluate(async (id) => {
@@ -87,6 +87,24 @@ const requests = (window: Page, threadId: string) => window.evaluate(async (id) 
   const list = (Array.isArray(rows) ? rows : rows.events ?? []) as Array<{ type?: string; payload?: { input?: Array<{ text?: string }> } }>;
   return list.filter((r) => r.type === 'client/turn/requested').map((r) => r.payload?.input?.[0]?.text ?? '');
 }, threadId);
+
+test('a cold Codex prompt records exactly one native start and completion', async ({ app }) => {
+  const { window, home } = app;
+  const threadId = await startThread(window, home, '/late-start');
+  const boundaries = () => window.evaluate(async (id) => {
+    const response = await fetch(`/api/v1/threads/${id}/events?limit=200`);
+    if (!response.ok) throw new Error(await response.text());
+    const { events } = await response.json() as {
+      events: Array<{ type: string; payload?: { providerCheckpointId?: string; event?: { providerCheckpointId?: string } } }>;
+    };
+    return events.filter(row => row.type === 'turn/started' || row.type === 'turn.completed')
+      .map(row => ({ type: row.type, checkpoint: (row.payload?.event ?? row.payload)?.providerCheckpointId ?? null }));
+  }, threadId);
+  await expect.poll(boundaries, { timeout: 30_000 }).toEqual([
+    { type: 'turn/started', checkpoint: null },
+    { type: 'turn.completed', checkpoint: 'turn-fx-1' }
+  ]);
+});
 
 test('a Modern thread that fails on a temporary API error is resumed by a matching rule', async ({ app }) => {
   test.setTimeout(120_000);

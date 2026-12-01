@@ -17,6 +17,7 @@ function restoreHelpFocus() {
   const toggles = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-help-toggle]'));
   // On phones the Help toggle lives in a closed drawer; focus its entry point.
   const target = toggles.find((toggle) => toggle.getBoundingClientRect().width > 0)
+    ?? document.querySelector<HTMLButtonElement>('.titlebar-more')
     ?? document.querySelector<HTMLButtonElement>('.sidebar-trigger-overlay .sidebar-expand-control');
   target?.focus();
 }

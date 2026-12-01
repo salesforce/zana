@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../ui/PopoverPicklist.js';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import type { TimelineViewWorkRow } from '@zana-ai/zcc-thread-view';
 import { formatDiffStatsText } from '@zana-ai/zcc-thread-view';
@@ -185,6 +186,7 @@ function FileChangeBody({
     : '';
   const openers = useSyncExternalStore(subscribePluginSlots, listFileOpeners, listFileOpeners);
   const matches = matchingFileOpeners(change.path, openers);
+  const [selectedOpener, setSelectedOpener] = useState('');
   return (
     <div className="thread-file-change-body">
       <div className="thread-file-change-meta">
@@ -213,24 +215,21 @@ function FileChangeBody({
         {matches.length > 0 ? (
           <label className="thread-file-open-with">
             <span className="thread-file-open-with-label">Open with</span>
-            <select
-              aria-label="Open with"
-              data-testid="thread-file-change-open-with"
-              defaultValue=""
-              onChange={(event) => {
-                const key = event.target.value;
-                const opener = matches.find((row) => fileOpenerKey(row) === key);
+            <PopoverPicklist
+              ariaLabel="Open with"
+              triggerTestId="thread-file-change-open-with"
+              value={matches.some(row => fileOpenerKey(row) === selectedOpener) ? selectedOpener : ''}
+              onChange={key => {
+                const opener = matches.find(row => fileOpenerKey(row) === key);
                 if (!opener || !threadId) return;
+                setSelectedOpener(key);
                 dispatchThreadOpenFile(threadId, change.path, firstChangedLine(change.diff));
               }}
-            >
-              <option value="" disabled>Choose…</option>
-              {matches.map((row) => (
-                <option key={fileOpenerKey(row)} value={fileOpenerKey(row)}>
-                  {row.title}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: 'Choose…', disabled: true },
+                ...matches.map(row => ({ value: fileOpenerKey(row), label: row.title }))
+              ]}
+            />
           </label>
         ) : null}
       </div>

@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import type { GroupStatus, PeerLifecycleReason, RepairResult } from '../shared/peer-group.js';
@@ -7,6 +8,7 @@ import { PEER_STATE_CHANNEL } from '../shared/contract.js';
 import { syncResultMessage } from './sync-status.js';
 import { errorMessage, toast, useApi, type ConnectionView, type PeerStatus } from './api.js';
 import { IconButton, Spinner } from './ui.js';
+import { AutoConvergeToggle } from './AutoConvergeToggle.js';
 import { SyncDiagnosticsPanel } from './SyncDiagnosticsPanel.js';
 
 export interface PeerSync {
@@ -350,8 +352,8 @@ export function PeerSettings() {
   const lifecycle = !status || status.lifecycleAvailable;
   return (
     <section className="dd-peers" aria-label="Database sync peers">
+      <AutoConvergeToggle />
       {/* Core owns connections; this panel only points at them and lists what Design Docs may use. */}
-      <a className="dd-peers-core-link" href="/settings/peers">Add or remove computers in Settings → Peers</a>
       {connections ? (
         list.length ? (
           <section className="dd-peers-block dd-peers-computers" aria-label="Computers">
@@ -365,12 +367,14 @@ export function PeerSettings() {
             </ul>
           </section>
         ) : (
-          <div className="dd-peers-block" role="status">
-            <p>No computers are connected. Connect a computer first to enable Design Docs sync with it.</p>
+          <section className="dd-peers-block dd-peers-computers" aria-label="Computers">
+            <h4>Computers</h4>
+            <p role="status">No computers are connected. Connect a computer first to enable Design Docs sync with it.</p>
             <button type="button" className="btn primary dd-peers-connect" onClick={() => window.location.assign('/settings/peers')}>Connect a computer</button>
-          </div>
+          </section>
         )
       ) : null}
+      <a className="dd-peers-core-link" href="/settings/peers">Add or remove computers in Settings → Peers</a>
       {groupSize > 1 ? (
         <div className="dd-peers-summary">
           <span>{`Sync group: ${groupSize} of 8 computers`}</span>
@@ -418,12 +422,8 @@ export function PeerSettings() {
           {legacy.length ? (
             <label className="dd-field-inline">
               Enrolled peer
-              <select className="dd-input dd-select" aria-label="Enrolled peer" value={peerId} onChange={(event) => setPeerId(event.target.value)}>
-                <option value="">Choose one peer</option>
-                {legacy.map((peer) => (
-                  <option key={peer.id} value={peer.id} disabled={!peer.connected}>{peer.name}{peer.connected ? '' : ' - offline'}</option>
-                ))}
-              </select>
+              <PopoverPicklist ariaLabel="Enrolled peer" className="dd-input dd-select" value={peerId}
+                options={[{ value: '', label: 'Choose one peer' }, ...legacy.map(peer => ({ value: peer.id, label: peer.connected ? peer.name : peer.name + ' - offline', disabled: !peer.connected }))]} onChange={setPeerId} />
             </label>
           ) : null}
           {status.lifecycleChecking ? (

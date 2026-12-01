@@ -95,6 +95,7 @@ async function closeAgentModal(window: Page): Promise<void> {
 async function openInboxCard(window: Page, subject: string) {
   await closeAgentModal(window);
   await window.getByTestId('nav-inbox').or(window.getByTestId('project-nav-inbox')).click();
+  await window.getByRole('button', { name: 'Split view', exact: true }).click();
   const row = window.locator('.inbox-row').filter({ hasText: subject }).first();
   await expect(row).toBeVisible({ timeout: 30_000 });
   await row.click();
@@ -192,6 +193,7 @@ async function expectLaunchedCardAndOrigin(window: Page, electron: Electron, out
   await window.locator('.agent-card').filter({ hasText: TITLE }).first().click();
   const details = window.getByLabel('Squad details');
   await expect(details.getByText('Loading Squad details…')).toHaveCount(0, { timeout: 15_000 });
+  await details.getByText('Diagnostics', { exact: true }).click();
   await expect(details.getByText('Started from', { exact: true })).toBeVisible();
   await expect(details.locator('dt:text-is("Started from") + dd')).toContainText(proposerTitle);
   await captureElectronScreenshot(electron, window, outputPath('03-squad-details-started-from.png'));
@@ -213,7 +215,7 @@ async function setUpModernProject(window: Page, projectDir: string, agentPath: s
   }));
   await window.evaluate(() => window.cc.teams.save({
     id: 'e2e-job-team', name: 'E2E Job Team', description: 'Modern proposer team',
-    slots: [{ personaId: 'e2e-worker', quantity: 2 }], orchestratorPersonaId: 'e2e-orchestrator', defaultPlanning: 'provided'
+    slots: [{ personaId: 'e2e-worker', quantity: 2 }], orchestratorPersonaId: 'e2e-orchestrator', defaultPlanning: 'provided', transport: 'CLI'
   }));
   return window.evaluate(async (path) => {
     const result = await window.cc.projects.add(path);
@@ -539,7 +541,7 @@ test.describe('CLI Agent proposer', () => {
       await closeAgentModal(window);
       await window.getByTestId('nav-inbox').or(window.getByTestId('project-nav-inbox')).click();
       await expect(window.locator('.inbox-view')).toBeVisible();
-      await expect(window.locator('.inbox-row').filter({ hasText: 'Squad launch ready' })).toHaveCount(0);
+      await expect(window.getByRole('button', { name: /Squad launch ready/ })).toHaveCount(0);
     } catch (error) {
       throw jobTeamFailure(ctx, error);
     } finally {

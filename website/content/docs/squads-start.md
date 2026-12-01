@@ -188,7 +188,8 @@ When the run finishes, the Inbox shows "Squad completed: your title".
 3. Open the `report` step. Its text is your research report.
 
 Copy the report from there. Zana does not write the report to a file in your
-Project for you.
+Project unless you ask. To get a file, see
+[Getting the result as a file](/docs/squads-catalogue/#getting-the-result-as-a-file).
 
 ### Review it yourself
 

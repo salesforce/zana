@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import type { Project } from '@zana-ai/zcc-domain/product';
@@ -43,14 +44,15 @@ it('offers only machines without a checkout and adds a new one', async () => {
   mocks.apiJson.mockResolvedValue({ sources });
   const view = render(<ProjectSourcesSettings project={project} onSaved={vi.fn()} />);
   await view.findByText('/home/me/zcc');
-  const select = view.getByLabelText('Checkout machine') as HTMLSelectElement;
-  expect([...select.options].map(option => option.textContent)).toEqual(['Choose a machine', 'old-mac (offline)']);
+  const select = view.getByRole('button', { name: 'Checkout machine' }) as HTMLButtonElement;
+  fireEvent.click(select);
+  expect(view.getAllByRole('option').map(option => option.textContent)).toEqual(['Choose a machine', 'old-mac (offline)']);
   const add = view.getByRole('button', { name: 'Add checkout' }) as HTMLButtonElement;
   expect(add.disabled).toBe(true);
 
   mocks.hosts.push({ id: 'h4', name: 'server', status: 'connected' });
   view.rerender(<ProjectSourcesSettings project={project} onSaved={vi.fn()} />);
-  fireEvent.change(view.getByLabelText('Checkout machine'), { target: { value: 'h4' } });
+  choosePicklistValue(select, 'h4');
   fireEvent.change(view.getByLabelText('Checkout folder'), { target: { value: '/srv/zcc' } });
   expect(add.disabled).toBe(false);
   fireEvent.click(add);
@@ -64,9 +66,9 @@ it('disables the machine picker when every machine already has a checkout', asyn
   mocks.apiJson.mockResolvedValue({ sources: [...sources, { id: 's3', hostId: 'h3', path: '/x' }] });
   const view = render(<ProjectSourcesSettings project={project} onSaved={vi.fn()} />);
   await view.findByText('/x');
-  const select = view.getByLabelText('Checkout machine') as HTMLSelectElement;
+  const select = view.getByRole('button', { name: 'Checkout machine' }) as HTMLButtonElement;
   expect(select.disabled).toBe(true);
-  expect(select.options[0].textContent).toBe('No other machines');
+  expect(select.textContent).toBe('No other machines');
 });
 
 it('surfaces load and mutation errors', async () => {

@@ -9,11 +9,16 @@ import {
   putProviderModelCatalog,
   type ZccDatabase
 } from '@zana-ai/zcc-db';
+import { mergeBasicModelList } from './provider-model-catalog-merge.js';
 import { classifyModelListError, modelListErrorDetail, type ThreadModelLoadErrorCode } from './thread-execution-options.js';
 
 export const PROVIDER_MODEL_CATALOG_FRESH_MS = 5 * 60_000;
 export const PROVIDER_MODEL_VALIDATION_REFRESH_MS = 60_000;
 export const PROVIDER_MODEL_FAILURE_TTL_MS = 30_000;
+/** Providers declaring `models.refresh: "infrequent"` pay for each probe (e.g. a persisted session). */
+export const PROVIDER_MODEL_INFREQUENT_FRESH_MS = 60 * 60_000;
+export const PROVIDER_MODEL_INFREQUENT_VALIDATION_REFRESH_MS = 10 * 60_000;
+export const PROVIDER_MODEL_INFREQUENT_FAILURE_TTL_MS = 5 * 60_000;
 export const PROVIDER_MODEL_PREWARM_REFRESH_MS = 4 * 60 * 60_000;
 export const PROVIDER_MODEL_WORKSPACE_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const MAX_MEMORY_CATALOGS = 256;
@@ -27,6 +32,8 @@ export interface ProviderModelCatalogRequest {
   forceRefresh?: boolean;
   requiredModel?: string | null;
   prewarm?: boolean;
+  /** From the provider's `models.refresh` declaration; absent reads as `'default'`. */
+  refresh?: 'default' | 'infrequent';
 }
 
 export interface ProviderModelCatalogResult extends ProviderListModelsResult {
@@ -41,7 +48,9 @@ interface MemoryEntry extends ProviderListModelsResult {
   fingerprint: string;
   fetchedAt: number;
   lastUsedAt: number;
-  failure?: { code: Exclude<ThreadModelLoadErrorCode, 'provider_unavailable'>; detail: string | null; at: number };
+  failure?: { code: Exclude<ThreadModelLoadErrorCode, 'provider_unavailable'>; detail: string | null; at: number; lazy?: boolean };
+  /** In-memory only: the bridge answered a lazy request with a full result, so it cannot list cheaply. */
+  lazyUnsupported?: boolean;
 }
 
 interface ProviderModelCatalogStoreOptions {
@@ -54,6 +63,7 @@ interface ProviderModelCatalogStoreOptions {
       providerId: string;
       bridgeLaunch: HostBridgeLaunch;
       cwd?: string;
+      lazy?: boolean;
     };
   }): Promise<ProviderListModelsResult>;
   onChanged?: (payload: { hostId: string; providerId: string; scopeKey: string }) => void;
@@ -106,11 +116,17 @@ export class ProviderModelCatalogStore {
     }
     if (entry) entry.lastUsedAt = now;
     const requiredMissing = Boolean(request.requiredModel && entry && !modelPresent(entry, request.requiredModel));
+    const infrequent = request.refresh === 'infrequent';
+    const freshMs = infrequent ? PROVIDER_MODEL_INFREQUENT_FRESH_MS : PROVIDER_MODEL_CATALOG_FRESH_MS;
+    const validationMs = infrequent
+      ? PROVIDER_MODEL_INFREQUENT_VALIDATION_REFRESH_MS
+      : PROVIDER_MODEL_VALIDATION_REFRESH_MS;
+    const failureTtlMs = infrequent ? PROVIDER_MODEL_INFREQUENT_FAILURE_TTL_MS : PROVIDER_MODEL_FAILURE_TTL_MS;
     const refreshAge = request.prewarm
       ? PROVIDER_MODEL_PREWARM_REFRESH_MS
-      : requiredMissing ? PROVIDER_MODEL_VALIDATION_REFRESH_MS : PROVIDER_MODEL_CATALOG_FRESH_MS;
+      : requiredMissing ? validationMs : freshMs;
     const fresh = entry?.fingerprint === fingerprint && now - entry.fetchedAt < refreshAge;
-    const recentFailure = entry?.failure && now - entry.failure.at < PROVIDER_MODEL_FAILURE_TTL_MS;
+    const recentFailure = entry?.failure && now - entry.failure.at < failureTtlMs;
     if (!request.forceRefresh && (fresh || recentFailure)) return this.response(request.providerId, entry);
 
     const inFlight = this.pending.get(key);
@@ -139,23 +155,48 @@ export class ProviderModelCatalogStore {
     fingerprint: string,
     previous: MemoryEntry | undefined
   ): Promise<ProviderModelCatalogResult> {
+    // Background refreshes of providers whose full probe is costly skip it and
+    // enrich nothing: the host lists ids only and we keep the previous detail.
+    // Forced refreshes, first loads and fingerprint changes always take the
+    // full probe. A prior failure only forces the full probe when it came from
+    // a full attempt; a failed lazy refresh keeps its good catalog and retries
+    // lazily, so a broken CLI list cannot spawn a session probe every TTL.
+    // A bridge without a cheap list command ignores `lazy` and returns a full
+    // result; the entry is then marked lazyUnsupported and never asked again.
+    const lazy = request.refresh === 'infrequent'
+      && !request.forceRefresh
+      && previous !== undefined
+      && previous.lazyUnsupported !== true
+      && previous.fingerprint === fingerprint
+      && (previous.failure === undefined || previous.failure.lazy === true);
     try {
-      const listed = await this.options.callHostOnlineRpc({
+      const rawListed = await this.options.callHostOnlineRpc({
         hostId: request.hostId,
         timeoutMs: 45_000,
         command: {
           type: 'provider.list_models',
           providerId: request.providerId,
           bridgeLaunch: request.bridgeLaunch,
-          ...(request.scope === 'workspace' && request.cwd ? { cwd: request.cwd } : {})
+          ...(request.scope === 'workspace' && request.cwd ? { cwd: request.cwd } : {}),
+          ...(lazy ? { lazy: true } : {})
         }
       });
+      const { detail, ...fullListed } = rawListed;
+      let listed: ProviderListModelsResult = fullListed;
+      if (detail === 'basic') {
+        if (!lazy || previous === undefined) throw new Error('unexpected basic model listing');
+        if (fullListed.models.length === 0) throw new Error('basic model listing was empty');
+        listed = { ...fullListed, ...mergeBasicModelList(previous, fullListed) };
+      }
       const now = this.now();
       const next: MemoryEntry = {
         ...listed,
         fingerprint,
         fetchedAt: now,
-        lastUsedAt: now
+        lastUsedAt: now,
+        ...((lazy && detail !== 'basic') || (previous?.lazyUnsupported === true && previous.fingerprint === fingerprint)
+          ? { lazyUnsupported: true }
+          : {})
       };
       const changed = !previous
         || JSON.stringify([previous.models, previous.selectedOnlyModels, previous.acpMode])
@@ -182,7 +223,8 @@ export class ProviderModelCatalogStore {
       const failure = {
         code: classifyModelListError(error),
         detail: modelListErrorDetail(error),
-        at: this.now()
+        at: this.now(),
+        ...(lazy ? { lazy: true } : {})
       };
       if (previous) {
         previous.failure = failure;

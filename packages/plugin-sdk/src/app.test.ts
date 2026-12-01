@@ -9,6 +9,19 @@ import { collectPluginAppRegistrations } from './internal/plugin-app-collector.j
 import { shimLegacyExtensionManifest } from './legacy-shim.js';
 
 describe('definePluginApp', () => {
+  it('collects and validates a Notifications section in both app hosts', () => {
+    const Section = () => null;
+    const definition = (component: typeof Section) => definePluginApp(app => app.slots.navPanel({
+      id: 'activity', path: 'activity', title: 'Activity', icon: 'Bell', component: Section,
+      experimental_activityPanel: component
+    }));
+    expect(collectPluginApp('example', 1, definition(Section)).navPanels[0]?.experimental_activityPanel).toBe(Section);
+    expect(collectPluginAppRegistrations(definition(Section)).navPanels[0]?.experimental_activityPanel).toBe(Section);
+    const invalid = definition('section' as unknown as typeof Section);
+    expect(() => collectPluginApp('example', 1, invalid)).toThrow(/experimental_activityPanel/);
+    expect(() => collectPluginAppRegistrations(invalid)).toThrow(/experimental_activityPanel/);
+  });
+
   it('preserves per-tab footer ownership without changing the default', () => {
     const slots = collectPluginApp('example', 1, definePluginApp(app => {
       app.slots.projectTab({ id: 'workbench', label: 'Workbench', statusbar: 'hidden', component: () => null });
@@ -597,14 +610,83 @@ describe.each([
 describe.each([
   ['host', (definition: ReturnType<typeof definePluginApp>) => collectPluginApp('test', 1, definition)],
   ['test harness', collectPluginAppRegistrations]
-] as const)('%s Basic sidebar registration', (_name, collect) => {
+] as const)('%s sidebar registration', (_name, collect) => {
   const registration = { id: 'sample', path: 'sample', title: 'Sample', icon: 'List', component: () => null };
-  it('retains the optional component and rejects a malformed contribution', () => {
+  it.each(['experimental_basicSidebarSection', 'experimental_sidebarSection'] as const)('validates %s', (key) => {
     const section = () => null;
     const appWith = (value: unknown) => definePluginApp(app => app.slots.navPanel({
-      ...registration, experimental_basicSidebarSection: value as typeof section
+      ...registration, [key]: value as typeof section
     }));
-    expect(collect(appWith(section)).navPanels[0]?.experimental_basicSidebarSection).toBe(section);
-    expect(() => collect(appWith(42))).toThrow(/experimental_basicSidebarSection/);
+    expect(collect(appWith(section)).navPanels[0]?.[key]).toBe(section);
+    expect(() => collect(appWith(42))).toThrow(key);
+  });
+});
+
+describe('experimental work modes', () => {
+  const component = () => null;
+  const sidebar = () => null;
+
+  it('retains a bot directory and rejects an invalid capability at registration', () => {
+    const directory = {list: vi.fn(),open: vi.fn(),recordThread: vi.fn(),changeChannel:'directory:changed'};
+    const definition = (value: unknown) => definePluginApp(app => {
+      app.slots.navPanel({id:'crew',path:'crew',title:'Crew',icon:'Bot',component,experimental_profileBots:value as typeof directory});
+    });
+    for (const collect of [collectPluginAppRegistrations,(def: ReturnType<typeof definition>) => collectPluginApp('example',1,def)]) {
+      expect(collect(definition(directory)).navPanels[0]?.experimental_profileBots).toBe(directory);
+      for (const bad of [null, {}, {...directory,open:1}, {...directory,recordThread:1}, {...directory,changeChannel:''}])
+        expect(() => collect(definition(bad))).toThrow(/profile bot directory/);
+    }
+  });
+
+  it('retains the registered sidebar in the collected panel', () => {
+    const slots = collectPluginApp('demo', 7, definePluginApp(app => {
+      app.slots.navPanel({
+        id: 'records', title: 'Records', icon: 'BriefcaseBusiness', placement: 'unlisted',
+        component, experimental_workMode: { sidebar },
+      });
+    }));
+    expect(slots.navPanels[0]).toMatchObject({
+      pluginId: 'demo', generation: 7, experimental_workMode: { sidebar },
+    });
+  });
+
+  it('rejects a hub-owned mode or an invalid sidebar', () => {
+    function collect(placement: 'extensions' | 'unlisted', value: unknown) {
+      return collectPluginApp('demo', 1, definePluginApp(app => app.slots.navPanel({
+        id: 'records', title: 'Records', icon: 'BriefcaseBusiness', placement, component,
+        experimental_workMode: value as { sidebar: typeof sidebar },
+      })));
+    }
+    expect(() => collect('extensions', { sidebar })).toThrow(/standalone plugin page/);
+    expect(() => collect('unlisted', null)).toThrow(/standalone plugin page/);
+    expect(() => collect('unlisted', { sidebar: 'invalid' })).toThrow(/experimental_workMode.sidebar/);
+  });
+});
+
+describe('view provider contract', () => {
+  const sidebar = () => null;
+  const route = (id: string) => id;
+  const listConnections = async () => [{ id: 'test', label: 'Test connection' }];
+  function register(options: unknown) {
+    return collectPluginApp('example', 1, definePluginApp(app => app.slots.navPanel({
+      id:'desk',title:'Desk',icon:'Layout',component:()=>null,experimental_workMode:options as {sidebar: typeof sidebar}
+    }))).navPanels[0]!.experimental_workMode;
+  }
+  it('preserves an explicit record-context capability', () => {
+    expect(register({ sidebar, sidebarLabel: 'Case queues' })?.sidebarLabel).toBe('Case queues');
+    expect(register({ sidebar, supportsRecordContext: false })?.supportsRecordContext).toBe(false);
+    expect(register({ sidebar, supportsRecordContext: true })?.supportsRecordContext).toBe(true);
+  });
+  it('keeps opaque connection and destination functions and normalizes entries', () => {
+    const destinationForPath = () => 'all';
+    expect(register({sidebar, destinationPath:route, destinationForPath, listConnections, destinations:[{id:'all',label:'All'}, {id:'urgent',label:'Urgent', icon:'Flag', visible:false}]}))
+      .toEqual({sidebar, destinationPath:route, destinationForPath, listConnections, destinations:[{id:'all',label:'All'}, {id:'urgent',label:'Urgent', icon:'Flag', visible:false}]});
+  });
+  it.each([
+    {destinations:[]}, {destinations:[null]}, {destinations:[{id:'../home',label:'Bad'}]},
+    {destinations:[{id:'a',label:'A'},{id:'a',label:'Duplicate'}]}, {destinations:[{id:'a',label:'x'.repeat(81)}]},
+    {listConnections:'bad'}, {destinationPath:'bad'}, {destinationForPath:'bad'}, { supportsRecordContext: 'yes' }, { sidebarLabel: 123 }, { sidebarLabel: 'x'.repeat(81) },
+  ])('rejects invalid profile registration %j', options => {
+    expect(()=>register({sidebar,...options})).toThrow();
   });
 });

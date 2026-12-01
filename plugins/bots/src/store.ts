@@ -124,7 +124,7 @@ export class BotStore {
       }
       let id = slug;
       while (bots.some((bot) => bot.id === id)) id = `${slug}-${this.ids()}`;
-      const bot = { ...draft, id };
+      const bot = { ...draft, id, instanceId: crypto.randomUUID() };
       await this.saveBots([...bots, bot]);
       return structuredClone(bot);
     });
@@ -173,8 +173,15 @@ export class BotStore {
     });
   }
 
-  update(ref: string, input: BotPatch): Promise<Bot> {
-    return this.mutate(ref, (bot) => patchBot(bot, input, this.now()));
+  update(ref: string, input: BotPatch, options?: { detachMainThread?: boolean }): Promise<Bot> {
+    return this.mutate(ref, (bot) => {
+      const next = patchBot(bot, input, this.now());
+      if (options?.detachMainThread) {
+        delete next.mainThreadId;
+        delete next.roleChanged;
+      }
+      return next;
+    });
   }
 
   setMainThread(ref: string, threadId: string): Promise<Bot> {

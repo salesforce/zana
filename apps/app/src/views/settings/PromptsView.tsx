@@ -1,3 +1,4 @@
+import { CUSTOMIZE_VIEW_PROMPT_ID } from '@zana-ai/zcc-domain/view-customization';
 import { product } from '../../lib/product-client.js';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FolderOpen, Play, RotateCcw } from 'lucide-react';
@@ -48,8 +49,9 @@ function buildProviderOptions(
  * one. Mirrors the QuickPrompt-store pattern: edits write a JSON file in
  * `~/.zcc/llm-prompts/` via `product.llmPrompts.*`.
  */
-export function PromptsView() {
-  const [prompts, setPrompts] = useState<LlmPromptEntry[]>([]);
+export function PromptsView({ customViewsEnabled = false }: { customViewsEnabled?: boolean }) {
+  const [registered, setPrompts] = useState<LlmPromptEntry[]>([]);
+  const prompts = useMemo(() => customViewsEnabled ? registered : registered.filter(p => p.id !== CUSTOMIZE_VIEW_PROMPT_ID), [registered, customViewsEnabled]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<LlmPromptEntry | null>(null);
   const [testVars, setTestVars] = useState<Record<string, string>>({});
@@ -71,7 +73,6 @@ export function PromptsView() {
       .then((list) => {
         if (!active) return;
         setPrompts(list);
-        setSelectedId((cur) => cur ?? list[0]?.id ?? null);
       })
       .catch(() => {});
     product.llmPrompts
@@ -93,7 +94,7 @@ export function PromptsView() {
   );
 
   const selected = useMemo(
-    () => prompts.find((p) => p.id === selectedId) ?? null,
+    () => prompts.find((p) => p.id === selectedId) ?? prompts[0] ?? null,
     [prompts, selectedId]
   );
 
@@ -189,7 +190,7 @@ export function PromptsView() {
               <li key={p.id}>
                 <button
                   type="button"
-                  className={`prompts-list-item ${p.id === selectedId ? 'active' : ''}`}
+                  className={`prompts-list-item ${p.id === selected?.id ? 'active' : ''}`}
                   onClick={() => setSelectedId(p.id)}
                 >
                   <span className="prompts-list-label">{p.label}</span>

@@ -42,7 +42,7 @@ describe('HostInstallDrawerView', () => {
   it('sits beside the notifications drawer in the shell', () => {
     const app = readFileSync(new NodeURL('../../App.tsx', import.meta.url), 'utf8');
     expect(app).toContain('<HostInstallDrawer />');
-    expect(app).toContain('<NotificationsDrawer />');
+    expect(app).toContain('<QuickAccessDrawers />');
   });
 
   it('shows a waiting state and supports close and Escape without closing on other keys', () => {

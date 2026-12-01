@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SharedPreviews } from './SharedPreviews.js';
@@ -22,7 +23,7 @@ beforeEach(() => {
 afterEach(cleanup);
 it('shares on the selected machine, copies, opens in-app and revokes', async () => {
   render(<SharedPreviews />); await screen.findByText('No shared previews.');
-  fireEvent.change(screen.getByLabelText('Machine'), { target: { value: 'remote' } });
+  choosePicklistValue(screen.getByLabelText('Machine'), 'remote');
   fireEvent.change(screen.getByLabelText('Port'), { target: { value: '5173' } });
   fireEvent.click(screen.getByText('Share preview'));
   await screen.findByText('Laptop:5173');
@@ -34,8 +35,9 @@ it('shares on the selected machine, copies, opens in-app and revokes', async () 
 });
 it('lists the primary host once, as the Zana computer default', async () => {
   render(<SharedPreviews />); await screen.findByText('No shared previews.');
-  const options = Array.from((screen.getByLabelText('Machine') as HTMLSelectElement).options).map(o => [o.value, o.textContent]);
-  expect(options).toEqual([['', 'Zana computer (laptop.local)'], ['remote', 'Remote']]);
+  fireEvent.click(screen.getByLabelText('Machine'));
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Zana computer (laptop.local)', 'Remote']);
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
   fireEvent.change(screen.getByLabelText('Port'), { target: { value: '5173' } });
   fireEvent.click(screen.getByText('Share preview')); await screen.findByText('Laptop:5173');
   expect(h.api).toHaveBeenCalledWith('/previews', { method: 'POST', body: JSON.stringify({ port: 5173 }) });
@@ -43,7 +45,7 @@ it('lists the primary host once, as the Zana computer default', async () => {
 it('keeps the plain default label when no primary host is enrolled', async () => {
   h.api.mockImplementation(async path => path === '/hosts' ? [{ id: 'remote', name: 'Remote' }] : { ...data });
   render(<SharedPreviews />); await screen.findByText('No shared previews.');
-  expect(screen.getByRole('option', { name: 'Zana computer' })).toBeTruthy();
+  expect(screen.getByLabelText('Machine').textContent).toBe('Zana computer');
 });
 it('allows web/mobile management, offers private links and explains missing addresses', async () => {
   h.desktop = false; data.shares = [share]; render(<SharedPreviews />);

@@ -5,7 +5,8 @@
 .history-refresh { margin-left: auto; }
 .history-toolbar p { flex: 1; font-size: 12px; color: var(--text-muted); }
 .history-toolbar input { flex: 1; min-width: 200px; }
-.history-toolbar input, .history-toolbar select { background: var(--bg-input); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+.history-toolbar input { background: var(--bg-input); color: var(--text-primary); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+.history-toolbar .launch-model-picker-trigger { width: auto; max-width: 100%; gap: 8px; }
 .history-toolbar [aria-pressed="true"] { background: var(--bg-hover); font-weight: 600; }
 .history-project-filter { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
 .history-coverage { position: relative; font-size: 12px; color: var(--text-secondary); }

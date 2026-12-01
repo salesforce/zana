@@ -1,3 +1,4 @@
+import { resolveUnmanagedAttach } from './host-unmanaged-path.js';
 import { projectOnHost, ProjectSourceUnavailableError } from '@zana-ai/zcc-domain/project';
 import {
   createEnvironment,
@@ -19,7 +20,6 @@ import type { EnvironmentProvisionCommand, EnvironmentProvisionResult } from '@z
 import { AmbiguousHostError, HostUnavailableError } from '../../http/host-hub.js';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { ThreadCreateError } from '../../http/thread-create.js';
-import { unmanagedAttachRefusal } from './workspace-path-claims.js';
 import { managedPathOnHost } from './host-managed-path.js';
 import { resolvePersonalTargetPathOnHost } from './host-personal-path.js';
 import {
@@ -214,21 +214,20 @@ export async function provisionProjectEnvironment(
   }
   let choice = spawnChoice.choice;
 
+  const requestedWorkspacePath = workspacePath;
   if (choice.kind === 'unmanaged' || input.checkout) {
-    const refusal = unmanagedAttachRefusal(ctx.db, {
-      dataDir: ctx.dataDir,
-      checksOutBranch: Boolean(input.checkout),
-      hostId,
-      path: workspacePath,
-      projectId: project.id
-    });
+    const { path, refusal } = await resolveUnmanagedAttach(ctx, {
+      hostId, primaryHostId: primary?.id, projectId: project.id, requestedPath: requestedWorkspacePath,
+      checksOutBranch: Boolean(input.checkout)
+    }).catch(error => { throw mapHostError(error); });
+    workspacePath = path;
     if (refusal) {
       throw new ThreadCreateError(409, refusal.reason, refusal.message);
     }
   }
 
   if (choice.kind === 'unmanaged') {
-    const existingUnmanaged = findProjectEnvironmentByHostPath(ctx.db, project.id, hostId, workspacePath);
+    const existingUnmanaged = findProjectEnvironmentByHostPath(ctx.db, project.id, hostId, workspacePath, requestedWorkspacePath);
     if (existingUnmanaged) {
       choice = { kind: 'reuse', environmentId: existingUnmanaged.id };
     }

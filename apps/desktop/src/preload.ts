@@ -1022,6 +1022,7 @@ const api: CcApi = {
     save: (entry) => ipcRenderer.invoke(IPC.llmPrompts.save, entry),
     delete: (id) => ipcRenderer.invoke(IPC.llmPrompts.delete, id),
     test: (id, vars) => ipcRenderer.invoke(IPC.llmPrompts.test, id, vars),
+    customizeView: (input) => ipcRenderer.invoke(IPC.llmPrompts.customizeView, input),
     revealDir: () => ipcRenderer.invoke(IPC.llmPrompts.revealDir),
     availableProviders: () => ipcRenderer.invoke(IPC.llmPrompts.availableProviders),
     onChanged: (cb) => {
@@ -1330,6 +1331,8 @@ const api: CcApi = {
       ipcRenderer.invoke(IPC.modules.replyHostDialog, requestId, answer)
   },
   app: {
+    /* v8 ignore next -- preload bridge; exercised through the built app in e2e/windows-titlebar-overlay-theme.spec.ts */
+    setModalOpen: async (open, alpha) => { await ipcRenderer.invoke(IPC.app.setModalOpen, open === true, alpha); },
     previewAgentSound: async (kind) => {
       const result = await ipcRenderer.invoke(IPC.app.previewAgentSound, kind);
       if (!result || typeof result.volume !== 'number') throw new Error('Sound preview unavailable');
@@ -1457,6 +1460,9 @@ const api: CcApi = {
     runSchedule: (taskId: string) => ipcRenderer.invoke(IPC.companion.runSchedule, taskId)
   },
   windows: {
+    secondary: process.argv.includes('--zcc-secondary-window'),
+    openNew: (projectId?: string) => ipcRenderer.invoke(IPC.windows.openNew, projectId),
+    leaveProject: (destination: 'projects' | 'settings') => ipcRenderer.invoke(IPC.windows.leaveProject, destination),
     openProject: (projectId: string) =>
       ipcRenderer.invoke(IPC.windows.openProject, projectId),
     openPluginView: (target: PluginViewTarget) =>

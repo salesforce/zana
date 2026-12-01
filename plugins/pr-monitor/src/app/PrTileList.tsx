@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 /**
  * The PR list surface (R-LIST-005…027): a toolbar (view toggle, segment tabs,
  * selection + bulk bar, shown count, quick search, host filter, sort, mark-read)
@@ -620,18 +621,8 @@ export function PrTileList({
 
         {viewMode === 'list' && (
         <div className="prm-sort" title="Sort order">
-          <select
-            className="prm-input prm-input--select prm-sort-select"
-            value={sortField}
-            onChange={(e) => onSortChange(e.target.value as SortField, sortDir)}
-            aria-label="Sort field"
-          >
-            {SORT_FIELDS.map((f) => (
-              <option key={f.id} value={f.id} title={f.title}>
-                {f.label}
-              </option>
-            ))}
-          </select>
+          <PopoverPicklist ariaLabel="Sort field" className="prm-input prm-input--select prm-sort-select" value={sortField}
+            options={SORT_FIELDS.map(field => ({ value: field.id, label: field.label, description: field.title }))} onChange={value => onSortChange(value, sortDir)} searchable={false} />
           <button
             type="button"
             className="prm-btn prm-btn--sm prm-sort-dir"

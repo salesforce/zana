@@ -21,12 +21,12 @@ describe('Basic document presentation', () => {
     expect(screen.getByText('plan.html')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Code' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Copy path' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'Open with' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open with' })).toBeNull();
     expect(view.container.querySelector('.thread-file-preview-dir')).toBeNull();
     view.rerender(<ThreadFilePreviewChrome {...props} />);
     expect(screen.getByRole('button', { name: 'Code' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Copy path' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Open with' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open with' })).toBeTruthy();
     expect(view.container.querySelector('.thread-file-preview-dir')).not.toBeNull();
   });
   it('renders output in Basic and restores the Advanced code choice without changing it', async () => {

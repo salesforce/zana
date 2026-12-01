@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { test, expect } from './fixtures/app.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -50,9 +51,9 @@ test('scheduler creates and edits launch overrides through visible UI', async ({
     await expect(editor.getByRole('button', { name: /Review resolved settings/i })).toHaveCount(0);
     const customize = editor.getByRole('button', { name: 'Customize launch' });
     await customize.click();
-    await editor.getByLabel('Checkout').selectOption('project-root');
-    await editor.getByLabel('Push').selectOption('false');
-    await editor.getByLabel('Named checks mode').selectOption('none');
+    await choosePicklistValue(editor.getByRole('button', { name: 'Checkout', exact: true }), 'project-root');
+    await choosePicklistValue(editor.getByRole('button', { name: 'Push', exact: true }), 'false');
+    await choosePicklistValue(editor.getByRole('button', { name: 'Named checks mode', exact: true }), 'none');
     await expect(launchPreview).toContainText('Worktree isolation');
     await expect(launchPreview).toContainText('Use checkout');
     await expect(launchPreview).toContainText('Push');
@@ -69,7 +70,7 @@ test('scheduler creates and edits launch overrides through visible UI', async ({
     });
     expect(scheduleId).toBeTruthy();
     await customize.click();
-    await editor.getByLabel('Push').selectOption('true');
+    await choosePicklistValue(editor.getByRole('button', { name: 'Push', exact: true }), 'true');
     await expect(launchPreview).toContainText('Allowed');
     await editor.getByRole('button', { name: 'Save changes' }).click();
     await window.getByRole('button', { name: 'Back to schedules' }).click();

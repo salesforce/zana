@@ -3,6 +3,8 @@ import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { CLI_COMMANDS, runCli } from './src/cli.js';
 import { BotValidationError } from './src/model.js';
 import { BotService, errorMessage } from './src/service.js';
+import { profileBot } from './src/profile-templates.js';
+import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
 import { registerVault } from './src/vault/register.js';
 import { registerHelper } from './src/helper/register.js';
 import { BotStore } from './src/store.js';
@@ -21,9 +23,23 @@ function ref(args: Record<string, unknown>, field = 'bot'): string {
 }
 
 export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: BotService, provisionHelper: () => Promise<void>): void {
+  zcc.rpc.method('openProfileBot', raw => service.openProfileMainThread(ref(record(raw))));
+  zcc.rpc.method('profileDirectory', async () => (await service.store.list()).map(profileBot));
+  zcc.rpc.method('recordThread', raw => {
+    const args = record(raw);
+    const send = args.send === undefined ? undefined : record(args.send);
+    return service.recordThread(ref(args), args.page as PluginPageContext, send && { prompt: ref(send, 'prompt'), requestId: ref(send, 'requestId') });
+  });
   zcc.rpc.method('list', async () => {
     await provisionHelper();
     return service.listViews();
+  });
+  zcc.rpc.method('activity', raw => {
+    const { projectId } = record(raw);
+    if (projectId != null && (typeof projectId !== 'string' || !projectId.trim())) {
+      throw new BotValidationError('Invalid project ID');
+    }
+    return service.activity(projectId ?? null);
   });
   zcc.rpc.method('threadBot', async raw => {
     const args = record(raw);
@@ -73,16 +89,19 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     return service.runRoutine(ref(args), ref(args, 'routineId'));
   });
   zcc.rpc.method('catalog', async (raw) => {
-    const providerId = typeof record(raw).providerId === 'string' ? (record(raw).providerId as string).trim() : '';
+    const args = record(raw);
+    const providerId = typeof args.providerId === 'string' ? args.providerId.trim() : '';
     const [projects, providers] = await Promise.all([
       zcc.sdk.projects.list().catch(() => []),
       zcc.sdk.providers.list().catch(() => [])
     ]);
     let models: string[] = [];
     let modelError: string | null = null;
-    if (providerId) {
+    const machines = projects.find(row => row.id === args.projectId)?.executionMachines;
+    const machine = args.hostId ? machines?.find(row => row.id === args.hostId) : machines?.find(row => row.isDefault);
+    if (providerId && (!args.hostId || machine)) {
       try {
-        const catalog = await zcc.sdk.providers.models({ providerId });
+        const catalog = await zcc.sdk.providers.models({ providerId, ...(machine ? { hostId: machine.id } : {}) });
         models = catalog.models.map((row) => row.model || row.id);
         modelError = catalog.modelLoadError?.code ?? null;
       } catch (error) {
@@ -95,6 +114,10 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
       models,
       modelError
     };
+  });
+  zcc.rpc.method('machines', async (raw) => {
+    const { projectId } = record(raw);
+    return (await zcc.sdk.projects.list()).find(row => row.id === projectId)?.executionMachines ?? [];
   });
   zcc.rpc.method('nextRuns', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
@@ -157,6 +180,9 @@ function registerThreadEvents(zcc: ZccPluginApi, service: BotService): void {
       }
     });
   }
+  zcc.events.on('thread.archived', event => {
+    if (isBotThread(event.threadId)) service.changed();
+  });
   zcc.events.on('thread.deleted', async (event) => {
     if (!isBotThread(event.threadId)) return;
     service.changed();

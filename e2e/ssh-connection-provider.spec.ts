@@ -17,13 +17,22 @@ test.use({
     writeFileSync(join(root, 'server.mjs'), `import { readFileSync, appendFileSync, writeFileSync } from 'node:fs';
 const home = process.env.HOME;
 export default async api => {
+  let cleaningUp = false;
   await api.sshConnections.register({
     owns: async (remote, signal) => { signal.throwIfAborted(); return remote.host === 'managed-fixture'; },
     prepare: async (_remote, signal) => {
+      if (cleaningUp) return { status: 'blocked', message: 'Previous sign-in still owns the lock' };
       appendFileSync(home + '/preparations', 'prepare\\n');
       const mode = readFileSync(home + '/preparation-mode', 'utf8');
       if (mode === 'wait') return new Promise(resolve => {
-        const cancelled = () => { appendFileSync(home + '/cancelled', 'cancelled\\n'); resolve({ status: 'blocked', message: 'Cancelled' }); };
+        const cancelled = () => {
+          cleaningUp = true;
+          setTimeout(() => {
+            cleaningUp = false;
+            appendFileSync(home + '/cancelled', 'cancelled\\n');
+            resolve({ status: 'ready' }); // Even a late success must never reach SSH.
+          }, 300);
+        };
         if (signal.aborted) cancelled(); else signal.addEventListener('abort', cancelled, { once: true });
       });
       if (mode === 'blocked') return { status: 'blocked', message: 'Workspace sign-in required. Complete sign-in and retry.' };
@@ -97,8 +106,22 @@ test('generic Reconnect prepares through a worker plugin, stops on failure, retr
   await pending;
   await expect.poll(() => existsSync(join(home, 'cancelled'))).toBe(true);
   const before = readFileSync(join(home, 'ssh-attempts'), 'utf8');
+  const stuck = request();
+  await expect.poll(() => readFileSync(join(home, 'preparations'), 'utf8').trim().split('\n').length).toBe(4);
+  await win.getByTestId(`machine-reconnect-${hostId}`).click();
+  await expect(drawer.getByRole('alert')).toContainText('Retry to stop that attempt');
+  expect(readFileSync(join(home, 'cancelled'), 'utf8')).toBe('cancelled\n');
+  writeFileSync(join(home, 'preparation-mode'), 'blocked');
+  await drawer.getByTestId('host-install-retry').click();
+  await expect(drawer.getByRole('alert')).toContainText('Workspace sign-in required');
+  expect(await stuck).toContain('Connection preparation stopped by Retry');
+  expect(readFileSync(join(home, 'cancelled'), 'utf8')).toBe('cancelled\ncancelled\n');
+  expect(readFileSync(join(home, 'preparations'), 'utf8').trim().split('\n')).toHaveLength(5);
+  expect(readFileSync(join(home, 'ssh-attempts'), 'utf8')).toBe(before);
+
+  writeFileSync(join(home, 'preparation-mode'), 'wait');
   const reloading = request();
-  await expect.poll(() => readFileSync(join(home, 'preparations'), 'utf8').split('\n').filter(Boolean).length).toBe(4);
+  await expect.poll(() => readFileSync(join(home, 'preparations'), 'utf8').split('\n').filter(Boolean).length).toBe(6);
   appendFileSync(join(home, 'connection-provider/server.mjs'), '\n// replacement generation\n');
   expect(await win.evaluate(id => window.cc.pluginApps.reload(id), id)).toEqual({ ok: true, value: true });
   await reloading;

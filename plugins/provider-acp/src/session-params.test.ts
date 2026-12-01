@@ -28,6 +28,34 @@ function profileFor(spec: HostDaemonAcpLaunchSpec) {
   return acpProfileFromLaunchSpec(spec, "acp-custom");
 }
 
+describe("buildAcpModelListParams lazy discovery", () => {
+  const spec: HostDaemonAcpLaunchSpec = {
+    displayName: "Custom ACP",
+    command: "custom-agent",
+    args: ["acp"],
+    env: {},
+    discoveryListCommand: { command: "custom-agent", args: ["models"] },
+  };
+
+  it("carries the discovery list command on the agent and the lazy flag", () => {
+    const params = buildAcpModelListParams(profileFor(spec), {
+      ...NO_PICKER,
+      lazy: true,
+    });
+    expect(params.lazy).toBe(true);
+    expect(params.agent?.discoveryListCommand).toEqual({
+      command: "custom-agent",
+      args: ["models"],
+    });
+  });
+
+  it("omits lazy unless requested, with or without a profile", () => {
+    expect(buildAcpModelListParams(profileFor(spec), NO_PICKER)).not.toHaveProperty("lazy");
+    expect(buildAcpModelListParams(null, { ...NO_PICKER, lazy: true }).lazy).toBe(true);
+    expect(buildAcpModelListParams(null, NO_PICKER)).not.toHaveProperty("lazy");
+  });
+});
+
 describe("buildAcpModelListParams", () => {
   it("discovers models with the spec's list command, cwd, and env", () => {
     const params = buildAcpModelListParams(

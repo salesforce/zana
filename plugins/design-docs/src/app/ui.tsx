@@ -146,7 +146,7 @@ export function useDismiss(open: boolean, onClose: () => void) {
       if (ref.current && event.target instanceof Node && !ref.current.contains(event.target)) closeRef.current();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeRef.current();
+      if (event.key === 'Escape' && !event.defaultPrevented) closeRef.current();
     };
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey);
@@ -395,7 +395,7 @@ export function Dialog({
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);

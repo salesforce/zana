@@ -9,6 +9,25 @@ surfaces) → a **list pane** (what's inside the selected surface) → the
 **main pane** (threads, terminals, and panels). Everything below is reachable
 from the sidebar.
 
+In the **Machines** sidebar, open **Organize projects** and turn on **Hide empty
+projects** to hide projects with no visible threads or CLI agents. Zana remembers
+your choice and keeps machine headings, Default Project, and your selected
+project visible.
+
+## Custom views
+
+Turn on **Settings → Experimental → Custom views** to choose a view from the
+top bar. In **Customize view**, choose which pages, bots, and project sections
+appear in your sidebar. You can also choose which pages appear in Basic.
+
+To build a personal page, open **Customize with AI** and describe what you
+need. For example, ask “Build a launch checklist with a completion counter.”
+Select **Build page**, try it in the preview, then choose **Add to** your view
+or **Make Basic home**. Select **Save view** to keep that placement. Open the
+same page and use **Customize with AI** again to request an edit.
+
+Turning off Custom views restores standard navigation and keeps your saved views.
+
 ---
 
 ## New Chat
@@ -44,6 +63,17 @@ From the board you can:
 A **CLI Agent** tab is a real harness PTY, so the native Claude Code, Cursor,
 OpenCode, Codex, or Pi workflow remains available inside Zana. **Threads** are
 the default conversation surface from New Chat.
+
+### Open threads in a split
+
+Right-click a thread card and choose **Open in split…**. The mini-map shows
+the current pane layout. Hover or focus an edge to preview the destination,
+then choose it to place the thread. You can also choose an empty pane. With a
+card focused, press Shift+F10 to open its menu.
+
+When the board shares the workspace with another pane, clicking a thread
+card opens the conversation in a centered modal. Press Escape or close the
+modal to return to the same card, filter, and scroll position.
 
 ### Environments
 
@@ -169,6 +199,12 @@ list that agents can claim. Browse official and community catalogs from
 **Plugins → Browse**. See the [Plugins overview](/docs/extensions/).
 
 ---
+
+## Zana Helper
+
+Open **Zana Helper** from the Bots panel and choose **Chat** for help using Zana or feedback on a prompt. It uses the provider selected for the conversation. If you already created a bot named Zana Helper, look for the built-in bot with a **(built-in)** suffix.
+
+In Helper’s **Library**, choose **Browse Zana guides** to search offline. To control guide downloads, open **Settings → Plugins → Bots → Configuration** and adjust **Download Zana guide updates**. Newer compatible guides are downloaded in the background.
 
 ## Scheduler
 

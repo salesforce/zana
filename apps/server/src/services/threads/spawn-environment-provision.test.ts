@@ -473,11 +473,16 @@ describe('provisionProjectEnvironment', () => {
     const resolveHostId = vi.fn((id?: string) => id ?? 'host-1');
     const result = await provisionProjectEnvironment(ctx({
       projects: [{ ...project, remote: { host: 'box' } } as Project],
-      resolveHostId
+      resolveHostId,
+      rpc: async ({ command }) => {
+        if (command.type === 'host.inspect_directories') return { directories: [{ requestedPath: '/tmp/demo', path: '/remote/canonical', status: 'ready' }] };
+        return { path: '/remote/canonical', isGitRepo: true, isWorktree: false };
+      }
     }), {
       projectId: 'proj-1',
       choice: { kind: 'unmanaged' }
     });
+    expect(db.createEnvironment).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ hostId: 'remote-host', path: '/remote/canonical' }));
     expect(result).toEqual(ready);
     expect(resolveHostId).toHaveBeenCalledWith('remote-host');
   });

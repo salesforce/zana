@@ -19,13 +19,17 @@ function thread(over: Partial<ThreadListItem> & Pick<ThreadListItem, 'id'>): Thr
 }
 
 describe('mergeThreadRoster', () => {
-  it('reuses the roster for unchanged metadata including equivalent runtime/activity snapshots', () => {
+  it('reuses the roster for equivalent runtime, activity and parent snapshots', () => {
     const row = thread({ id: 'stable', lastReadSeq: null, maxSeq: 0, updatedAt: 1,
+      launchParent: { id: 'parent', projectId: 'p1', title: 'Original title' },
       runtime: { displayStatus: 'idle', hostReconnectGraceExpiresAt: null },
       activity: { activeWorkflowCount: 0, activeBackgroundAgentCount: 0, activeBackgroundCommandCount: 0, activePlanModeCount: 0, activeGoalCount: 0 } });
     const rows = [row];
-    expect(mergeThreadRoster(rows, { ...row, runtime: { ...row.runtime! }, activity: { ...row.activity! } })).toBe(rows);
+    expect(mergeThreadRoster(rows, {
+      ...row, runtime: { ...row.runtime! }, activity: { ...row.activity! }, launchParent: { ...row.launchParent! }
+    })).toBe(rows);
     expect(mergeThreadRoster(rows, { ...row, runtime: { ...row.runtime!, displayStatus: 'active' } })).not.toBe(rows);
+    expect(mergeThreadRoster(rows, { ...row, launchParent: null })).not.toBe(rows);
     expect(mergeThreadRoster(rows, thread({ id: 'missing', archivedAt: 1 }))).toBe(rows);
   });
   it('keeps existing threads in place when an opened thread is refreshed', () => {

@@ -63,6 +63,18 @@ describe('LlmService.run', () => {
     });
   });
 
+  it('forwards the tool policy and separates its request identity', async () => {
+    const provider = fakeProvider();
+    const svc = new LlmService(new Map([['claude-cli', provider]]));
+    const prompt = entry();
+    await Promise.all([
+      svc.run(prompt, {}, 'same'),
+      svc.run({ ...prompt, disableTools: true }, {}, 'same'),
+    ]);
+    expect(provider.run).toHaveBeenCalledTimes(2);
+    expect(provider.run).toHaveBeenCalledWith(expect.objectContaining({ disableTools: true }));
+  });
+
   it('returns an ok:false result when the provider is missing', async () => {
     const svc = new LlmService(new Map());
     const r = await svc.run(entry({ provider: 'openai' }), {});

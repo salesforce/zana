@@ -136,11 +136,11 @@ is deferred. You can still control primary-machine workers from the browser.
 This is optional if you already use the browser.
 
 1. Install and open Zana on the second laptop.
-2. Open **Settings → Remote access** and expand **Open an existing Zana instead**.
-3. Under **Open a shared Zana**, click **Sign in** and finish browser sign-in
+2. Open **Settings → Remote access → This computer** and choose **Open another computer…**.
+3. If prompted, choose **Sign in to find your computers** and finish signing in
    with the same GitHub account.
-4. Find your primary instance and click **Open instance**. Use **Refresh
-   instances** if needed.
+4. Find your primary computer and choose **Open computer**. Use **Refresh
+   computers** if needed.
 
 The desktop now displays that instance's projects, threads, and machines.
 Opening it preserves the second laptop's independent local projects and running

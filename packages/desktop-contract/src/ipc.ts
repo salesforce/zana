@@ -563,6 +563,7 @@ export const IPC = {
     onLink: 'deepLinks:onLink',
   },
   app: {
+    setModalOpen: 'app:setModalOpen',
     previewAgentSound: 'app:previewAgentSound',
     getAgentSoundFiles: 'app:getAgentSoundFiles',
     chooseAgentSoundFile: 'app:chooseAgentSoundFile',
@@ -644,6 +645,8 @@ export const IPC = {
    */
   windows: {
     openProject: 'windows:openProject',
+    openNew: 'windows:openNew',
+    leaveProject: 'windows:leaveProject',
     openPluginView: 'windows:openPluginView',
     closePluginView: 'windows:closePluginView',
     pluginViewCloseReady: 'windows:pluginViewCloseReady',
@@ -857,6 +860,7 @@ export const IPC = {
     save: 'llmPrompts:save',
     delete: 'llmPrompts:delete',
     test: 'llmPrompts:test',
+    customizeView: 'llmPrompts:customizeView',
     revealDir: 'llmPrompts:revealDir',
     availableProviders: 'llmPrompts:availableProviders',
     onChanged: 'llmPrompts:onChanged'

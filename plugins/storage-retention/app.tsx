@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   definePluginApp,
@@ -648,20 +649,18 @@ function DaysField({
         <p className="sr-row-name">{label}</p>
         <p className="sr-muted sr-small">{description}</p>
       </div>
-      <select
+      <PopoverPicklist
+        ariaLabel={label}
+        searchable={options.length > 8}
         className="sr-select"
-        aria-label={label}
         disabled={disabled}
-        value={value === null ? "never" : String(value)}
-        onChange={(event) => onChange(event.target.value === "never" ? null : Number(event.target.value))}
-      >
-        <option value="never">Never</option>
-        {options.map((days) => (
-          <option key={days} value={String(days)}>
-            After {duration(days)}
-          </option>
-        ))}
-      </select>
+        value={value === null ? 'never' : String(value)}
+        onChange={next => onChange(next === 'never' ? null : Number(next))}
+        options={[
+          { value: 'never', label: 'Never' },
+          ...options.map(days => ({ value: String(days), label: `After ${duration(days)}` }))
+        ]}
+      />
     </div>
   );
 }

@@ -15,6 +15,7 @@
  * Mounts the real PrMonitorPanel with a stateful in-memory host, mirroring the
  * harness in PrMonitorPanel.dom.test.tsx.
  */
+import { openPicklist } from '../../../../scripts/testing/picklist.js';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -280,10 +281,10 @@ describe('PrMonitorPanel header', () => {
     await flush();
     const dialog = document.querySelector('.prm-modal[role="dialog"]')!;
     expect(dialog.querySelector('#prm-pull-title')?.textContent).toContain('Add PR');
-    const repoSelect = dialog.querySelector<HTMLSelectElement>('select[aria-label="Repository"]')!;
+    const repoSelect = dialog.querySelector<HTMLButtonElement>('button[aria-label="Repository"]')!;
     expect(repoSelect, 'repository selector present').toBeTruthy();
     // AC-LIST-3.3: options are exactly the active repos.
-    const opts = Array.from(repoSelect.querySelectorAll('option')).map((o) => o.textContent);
+    const opts = Array.from(openPicklist(repoSelect).querySelectorAll('[role="option"]')).map((o) => o.textContent);
     expect(opts.join(' ')).toContain('acme/webapp');
     expect(opts.join(' ')).toContain('acme/site');
     expect(dialog.querySelector('input[type="number"]'), 'PR number input present').toBeTruthy();

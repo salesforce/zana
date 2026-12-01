@@ -622,6 +622,32 @@ describe('normalizeConfig — catch-up summary flags', () => {
     expect(normalizeConfig({ classicSessionViewEnabled: 1 }).classicSessionViewEnabled).toBeUndefined();
   });
 
+  it('keeps Custom views opt-in and preserves an explicit off setting', () => {
+    expect(normalizeConfig({}).customViewsEnabled).toBeUndefined();
+    // @ts-expect-error intentional bad input
+    expect(normalizeConfig({ customViewsEnabled: 'true' }).customViewsEnabled).toBeUndefined();
+    expect(normalizeConfig({ customViewsEnabled: true }).customViewsEnabled).toBe(true);
+    expect(normalizeConfig({ customViewsEnabled: false }).customViewsEnabled).toBe(false);
+  });
+
+  it('retains valid saved views and drops a malformed preferences payload', () => {
+    const view = {
+      name: 'Front desk',
+      provider: 'example/desk',
+      home: 'inbox',
+      showContext: false,
+      destinations: [{ id: 'inbox', visible: true, basic: true }]
+    };
+    const preferences = { defaultId: 'desk', entries: { desk: view } };
+    expect(normalizeConfig({ viewProfilePreferences: preferences }).viewProfilePreferences).toEqual(
+      preferences
+    );
+    // @ts-expect-error corrupt persisted data can reach normalization on upgrade
+    expect(
+      normalizeConfig({ viewProfilePreferences: { entries: ['bad'] } }).viewProfilePreferences
+    ).toBeUndefined();
+  });
+
   it('accepts only boolean threadTabsEnabled values', () => {
     expect(normalizeConfig({ threadTabsEnabled: true }).threadTabsEnabled).toBe(true);
     expect(normalizeConfig({ threadTabsEnabled: false }).threadTabsEnabled).toBe(false);
@@ -639,6 +665,13 @@ describe('normalizeConfig — catch-up summary flags', () => {
       expect(normalizeConfig({ dockableThreadToolsEnabled: value }).dockableThreadToolsEnabled).toBeUndefined();
     }
     expect(normalizeConfig({}).dockableThreadToolsEnabled).toBeUndefined();
+  });
+
+  it('keeps Glass Mode optional and accepts only boolean values', () => {
+    expect(normalizeConfig({}).glassModeEnabled).toBeUndefined();
+    expect(normalizeConfig({ glassModeEnabled: 'true' }).glassModeEnabled).toBeUndefined();
+    expect(normalizeConfig({ glassModeEnabled: true }).glassModeEnabled).toBe(true);
+    expect(normalizeConfig({ glassModeEnabled: false }).glassModeEnabled).toBe(false);
   });
 
   it.each([true, false, 'true', undefined])('drops the retired inset workspace flag (%s)', value => {
@@ -1324,5 +1357,25 @@ describe('normalizeConfig — squadUnitCheckpointsEnabled', () => {
     expect(normalizeConfig({ squadUnitCheckpointsEnabled: true }).squadUnitCheckpointsEnabled).toBe(true);
     expect(normalizeConfig({ squadUnitCheckpointsEnabled: 'no' as unknown as boolean }).squadUnitCheckpointsEnabled).toBeUndefined();
     expect(normalizeConfig({}).squadUnitCheckpointsEnabled).toBeUndefined();
+  });
+});
+
+describe('normalizeConfig — squad transport defaults and launch-mode mirror', () => {
+  it.each(['follow', 'caller', 'CLI', 'MODERN'] as const)('keeps squadDefaultTransport %s', value => {
+    expect(normalizeConfig({ squadDefaultTransport: value })).toMatchObject({ squadDefaultTransport: value });
+  });
+  it.each(['CALLER', 'x', 1, null])('drops invalid squadDefaultTransport %s', value => {
+    expect(normalizeConfig({ squadDefaultTransport: value as never })).not.toHaveProperty('squadDefaultTransport');
+  });
+  it.each(['agent', 'thread', 'team'] as const)('keeps composerDefaultLaunchMode %s', value => {
+    expect(normalizeConfig({ composerDefaultLaunchMode: value })).toMatchObject({ composerDefaultLaunchMode: value });
+  });
+  it('drops an invalid launch mode', () => {
+    expect(normalizeConfig({ composerDefaultLaunchMode: 'bogus' as never })).not.toHaveProperty('composerDefaultLaunchMode');
+  });
+  it('keeps only agent and thread as the last transport mode', () => {
+    expect(normalizeConfig({ composerLastTransportMode: 'agent' })).toMatchObject({ composerLastTransportMode: 'agent' });
+    expect(normalizeConfig({ composerLastTransportMode: 'thread' })).toMatchObject({ composerLastTransportMode: 'thread' });
+    expect(normalizeConfig({ composerLastTransportMode: 'team' as never })).not.toHaveProperty('composerLastTransportMode');
   });
 });

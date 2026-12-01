@@ -96,7 +96,7 @@ describe('Machines reinstall daemon', () => {
     vi.mocked(product.hosts.repair).mockResolvedValueOnce([{ type: 'error', code: 'install_failed', message: 'upload failed' }]);
     reinstall();
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('upload failed'));
-    expect(product.hosts.repair).toHaveBeenCalledWith('h1', expect.any(Function));
+    expect(product.hosts.repair).toHaveBeenCalledWith('h1', expect.any(Function), undefined);
   });
 
   it('asks for an SSH host first when the machine has none', async () => {

@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 /**
  * Scheduler self-healing at the Electron boundary: missed-run recovery, the
  * Problems workbench, the configurable limit with its queue, and Classic
@@ -152,7 +153,7 @@ test('Problems: retry a failed run and dismiss another', async ({ app }, testInf
   await subview(app, 'Problems');
   await problems.getByRole('button', { name: 'Dismiss Always fails run' }).click();
   await expect(problems.getByText('No open problems. Self-healing handled everything.')).toBeVisible();
-  await problems.getByLabel('Show').selectOption('problems');
+  await choosePicklistValue(problems.getByRole('button', { name: 'Show', exact: true }), 'problems');
   await expect(row('Always fails')).toContainText('Exited with an error');
   expect(readTask(app, failing.id).status.runs[0].dismissedAt).toBeTruthy();
 });

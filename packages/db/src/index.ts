@@ -134,7 +134,7 @@ export {
   type ApplyConversationThreadLifecycleEventOutcome,
   type ApplyConversationThreadLifecycleEventArgs
 } from './data/conversation-threads.js';
-export { relocateConversationThread } from './data/conversation-threads.js';
+export { getConversationLaunchParent, relocateConversationThread, type ConversationLaunchParent } from './data/conversation-threads.js';
 export {
   appendThreadEvent,
   listThreadEvents,
@@ -207,6 +207,7 @@ export {
   releaseDeferredThreadMessageEditHold,
   updateDeferredThreadMessagePayload,
   markDeferredThreadMessageFailed,
+  hasPendingPeerReviewForThread,
   pauseDeferredThreadMessagesForThread,
   requeueDeferredThreadMessagesForThread,
   resumeDeferredThreadMessagesForThread,
@@ -265,3 +266,4 @@ export {
 } from './data/thread-plugin-metadata.js';
 
 export { listUserPromptHistory, userPromptHistoryQuery, formatUserPromptHistoryRows, type PromptHistoryCursor, type StoredPromptHistoryRow } from "./data/conversation-prompt-history.js";
+export { abandonRecordPreparation, bindRecordFork, markRecordDispatchStarted, bindRecordConversation, findRecordConversation, relatedRecordConversations, recordConversationPage, type RecordConversationBinding } from './data/record-conversations.js';

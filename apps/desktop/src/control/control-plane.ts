@@ -63,11 +63,12 @@ import {
   TEAM_TITLE_MAX_CHARS
 } from '@zana-ai/zcc-domain/product';
 import type { CreateTerminalRequest } from '@zana-ai/zcc-domain/product';
+import { VIEW_AI_BRIDGE_TIMEOUT_MS } from '@zana-ai/zcc-domain/view-customization';
 import { parseProfile } from '@zana-ai/zcc-domain/launch-provider';
 import { scheduleSummary } from '@zana-ai/zcc-domain/schedule-spec';
 import { scheduleRunQuerySchema, scheduleRunRefsSchema } from '@zana-ai/zcc-server/services/scheduler/schedule-run-schemas';
 import { scheduleDefinitionPatchSchema } from '@zana-ai/zcc-server/services/scheduler/schedule-manage-mcp-tools';
-import { parsePluginToolApprovalRequest, type PluginApprovalResult } from '@zana-ai/zcc-server/http/plugin-approval-proof';
+import { PLUGIN_APPROVAL_TTL_MS, parsePluginToolApprovalRequest, type PluginApprovalResult } from '@zana-ai/zcc-server/http/plugin-approval-proof';
 
 /** Caps a single request line so a malformed/hostile client can't balloon memory. */
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -75,6 +76,13 @@ const MAX_REQUEST_BYTES = 256 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 /** Authenticated plugin scripts/install preparation may take several minutes. */
 const PLUGIN_CLI_TIMEOUT_MS = 300_000;
+
+/** Approval timer length: the parser already bounds it; clamp again where the timer is armed. */
+export function boundedApprovalTimerMs(requested: number | undefined): number {
+  if (requested === undefined || !(requested >= 1)) return requested === undefined || Number.isNaN(requested) ? PLUGIN_APPROVAL_TTL_MS : 1;
+  if (requested > PLUGIN_APPROVAL_TTL_MS) return PLUGIN_APPROVAL_TTL_MS;
+  return Math.trunc(requested);
+}
 /**
  * Ceiling on simultaneous in-flight connections (CLAUDE.md #5 — bound unbounded
  * work on the main event loop). The CLI is one-request-per-connection and short;
@@ -1157,11 +1165,15 @@ async function handleConnection(
       clearTimeout(timer);
       timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT', message: 'plugin command timed out' }), PLUGIN_CLI_TIMEOUT_MS);
     }
+    if (authd.caller === 'product-server' && authd.op === 'product.invoke' && authd.args.method === 'llmPrompts.customizeView') {
+      clearTimeout(timer);
+      timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT', message: 'View suggestion timed out' }), VIEW_AI_BRIDGE_TIMEOUT_MS);
+    }
     if (authd.op === 'plugin.toolApproval.request' && authd.caller === 'product-server') {
       const request = parsePluginToolApprovalRequest(authd.args);
       if (request.ok) {
         clearTimeout(timer);
-        timer = setTimeout(() => finish({ ok: true, value: { approved: false, reason: 'timeout' } }), request.value.timeoutMs!);
+        timer = setTimeout(() => finish({ ok: true, value: { approved: false, reason: 'timeout' } }), boundedApprovalTimerMs(request.value.timeoutMs));
       }
     }
     try {

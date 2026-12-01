@@ -19,8 +19,8 @@ If one is explicitly requested, put it under `.worktrees/<branch-name>` so repo 
 6. **Core never names a specific extension in logic.** Concrete ids appear only in the `MAIN_MODULES` (empty) / `APP_MODULES` (`docs`) registration. The `'zana'` module-id literal must not appear anywhere in `apps/app/src/**` code; `apps/app/src/__tests__/rule6-zana-literal.guard.test.ts` fails on any bare `'zana'`/`"zana"` token in comment-stripped renderer code. The registration site is guarded by `apps/server/src/services/extensions/__tests__/core-extension-separation.guard.test.ts`.
 7. **Promotion to a built-in is deliberate and bounded** — only when the broker can't grant the capability even scoped, and the trusted version (`builtinExec`/`builtinFetch`) is no weaker than its broker-gated twin (redirects, body cap, timeout).
 8. **New or modified code needs at least 80% test coverage**, covering meaningful branches and failure paths. For Electron main/renderer seams, also add or update the built-Electron E2E test. Before completion, run the focused tests plus any matching command in the Verification triggers section (`docs/live-zana-verification.md`).
+   Docs: a change a user can see needs a doc update in `docs/**`, `website/**` or `content/videos/**` (not `docs/releases/**`, `docs/plans/**`, `docs/research/**`, `docs/third-party/**` or dated notes), or the `no-docs-needed` label plus a `No docs needed: <reason>` line in the PR body. The CI "Docs check" enforces the paths in `scripts/docs-required-paths.json`; read that file before deciding. It is a floor, not the definition of user-facing: do not park user-visible behavior in a path the check does not trigger on (for example `apps/desktop/src`) to avoid it.
 9. **PR monitoring means diagnose and repair.** Watch checks until complete. On failure, use `gh run view <run-id> --job <job-id> --log-failed`; for external checks, `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` then `gh api repos/<owner>/<repo>/check-runs/<id>/annotations` for file, line, rule, and remediation. Fix, verify locally, push, repeat until every required check passes.
-10. **Update user documentation in the same PR as a user-facing change.** Link the updated guide, plugin overview, release note, or help video in the PR. For a covered change with no docs impact, explain why in the PR's `Docs exception reason` field and request the `no-docs-needed` label from a maintainer.
 
 ## Native runtime and test isolation
 
@@ -32,7 +32,7 @@ If one is explicitly requested, put it under `.worktrees/<branch-name>` so repo 
 ## Local verification
 
 - Day-to-day changed-code verification: `pnpm verify:fast`. It runs typecheck, `vitest run --changed origin/main`, and source-text guard tests. Full CI remains merge authority.
-- Pre-push verifies feature branches in an isolated snapshot with typecheck, changed tests, and source-text guards. Protected refs and unsafe push shapes run `pnpm verify:full`. Policy: `docs/native-runtime-isolation.md`.
+- Pre-push verifies feature branches in an isolated snapshot with typecheck, changed tests, and source-text guards. Protected refs and unsafe push shapes run `pnpm verify:full`, except on Windows, where `verify:full` cannot pass and those pushes get the change-aware fast path against `origin/main` instead (CI remains the merge authority); deletion-only pushes skip. Policy: `docs/native-runtime-isolation.md`.
 
 ### Optional TinyNod review and skips
 
@@ -48,6 +48,9 @@ Guide: `docs/tinynod-local-review.md`. Opt-in is `git config zana.tinynod.enable
 
 ## Product Design Rules
 
+- **Call the switchable app configuration a View.** Engineering, Sales, Support and personal copies are views. Use “view template” for a shareable marketplace layout. Keep account, bot and harness profiles in their own terminology.
+
+- **Use the shared picklist for single-choice fields and filters.** In the renderer, use `components/ui/PopoverPicklist`. Plugins use `@zana-ai/zcc-ui/popover-picklist` or their wrapper around it. Give the trigger an accessible name, enable search for long lists, and keep short lists directly selectable. Test by opening the listbox and choosing an option. A native HTML `<select>` opens an operating-system menu outside the app theme.
 - **Explore meaningful UI changes interactively.** When building or substantially changing a user-facing Zana feature or plugin, proactively show a realistic, clickable mock early, with meaningful alternatives or a Current / Proposed comparison where useful; do not wait for an explicit mockup request. Make the interactions under review work. In Zana desktop, show the preview in the thread's in-app browser; in remote chat, return an accessible preview or artifact through that conversation. Use the `zana-ui-proposals` skill when available. Keep trivial fixes lightweight, honor explicit requests to implement directly, and continue within existing authorization without adding an automatic approval gate.
 - **A project has a fixed local or remote target.** Local projects browse their local checkout, remote projects their registered remote checkout. Explorer must not expose a Machine selector or a separate machine/path header, even when backend source mappings exist; thread explorers keep their recorded environment scope internally.
 - **Choose a layout per feature; never expose it as a preference.** A panel is either a centered reading/configuration surface or a full-width workbench, encoded in its layout classes. No global "Centered / Full width" Settings control.

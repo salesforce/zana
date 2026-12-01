@@ -6,6 +6,9 @@
     "zcc": ">=1.0.0",
     "zccPluginSdk": ">=0.1.0"
   },
+  "dependencies": {
+    "@zana-ai/zcc-ui": "workspace:*"
+  },
   "zcc": {
     "name": "Agent City",
     "description": "A living miniature city for your agents, projects, and scheduled work. Open Agents \u2192 World.",
@@ -16,7 +19,7 @@
     "app": "./app.tsx"
   },
   "scripts": {
-    "build": "node ../../packages/plugin-build/scripts/build-app.mjs .",
+    "build": "node --import tsx ../../packages/plugin-build/scripts/build-app.mjs .",
     "test": "vitest run"
   },
   "private": true

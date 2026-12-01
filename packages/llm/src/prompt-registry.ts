@@ -14,6 +14,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { LlmPromptEntry, LlmProviderId } from '@zana-ai/zcc-domain/llm';
+import { customizeViewPrompt } from './customize-view.js';
 import { isKnownModel } from './model-aliases.js';
 
 export interface PromptRegistryDeps {
@@ -87,6 +88,7 @@ const BUILTIN: LlmPromptEntry[] = [
     // returns in a few seconds, so 30s is ample and bounds a hung spinner.
     timeoutMs: 30_000
   },
+  customizeViewPrompt,
   {
     id: 'builtin:enhance-selection',
     label: 'Enhance selection',

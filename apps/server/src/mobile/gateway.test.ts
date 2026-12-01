@@ -235,6 +235,20 @@ describe('mobile gateway', () => {
     f.advance(60_001);
     expect((await f.session('wrong')).status).toBe(401);
   });
+  it('requires an active paired phone session for view suggestions', async () => {
+    const f = await setup();
+    const path = '/api/v1/views/customize';
+    const opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
+    expect((await f.call(path, opts)).status).toBe(401);
+    const paired = await f.pair();
+    const session = await f.session(paired.json.credential);
+    const fromPhone = { ...opts, headers: { ...opts.headers, cookie: session.cookie } };
+    expect((await f.call(path, fromPhone)).status).toBe(200);
+    expect(f.requests.at(-1)?.headers['x-zcc-app-surface']).toBe('mobile');
+    f.gateway.revoke(paired.json.deviceId);
+    expect((await f.call(path, fromPhone)).status).toBe(401);
+  });
+
   it('proxies full payloads while stripping host credentials and refusing internal routes', async () => {
     const f = await setup();
     const pair = await f.pair();

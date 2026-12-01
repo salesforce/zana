@@ -35,6 +35,7 @@ afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers(); });
 it('explains the desktop requirement without polling from a browser', () => {
   h.desktop = false; view();
   expect(screen.getByText('Remote access is managed on your computer')).toBeTruthy();
+  expect(screen.queryByLabelText('Zana switcher: This computer')).toBeNull();
   expect(h.mobile.status).not.toHaveBeenCalled();
 });
 it('waits for status and address before showing setup or an address chooser', async () => {
@@ -43,6 +44,8 @@ it('waits for status and address before showing setup or an address chooser', as
   h.mobile.browserAddress.mockImplementationOnce(() => new Promise(resolve => { address = resolve; }));
   view();
   expect(screen.getByText('Checking remote access…')).toBeTruthy();
+  const heading = screen.getByRole('heading', { name: 'Remote access' });
+  expect(within(heading.parentElement!).getByLabelText('Zana switcher: This computer')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Set up remote access' })).toBeNull();
   await act(async () => status(linked));
   expect(screen.queryByRole('link', { name: 'Choose address' })).toBeNull();

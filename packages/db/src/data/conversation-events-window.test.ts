@@ -27,13 +27,16 @@ it('reads bounded turn requests through the type index after a long streamed ans
   const first = appendConversationThreadEvent(db, { threadId: one.id, type, payload: { execution: { permissionMode: 'full' } } });
   for (let i = 0; i < 100; i++) appendConversationThreadEvent(db, { threadId: one.id, type: 'item/updated' });
   const second = appendConversationThreadEvent(db, { threadId: one.id, type });
+  const done = appendConversationThreadEvent(db, { threadId: one.id, type: 'turn.completed' });
   appendConversationThreadEvent(db, { threadId: two.id, type });
   expect(listConversationThreadEventsWindow(db, one.id, { limit: 80, type })).toEqual([first, second]);
   expect(listConversationThreadEventsWindow(db, one.id, { limit: 1, type })).toEqual([second]);
   expect(listConversationThreadEventsWindow(db, one.id, { limit: 1, type, beforeSeq: second.sequence })).toEqual([first]);
   expect(listConversationThreadEventsWindow(db, two.id, { limit: 1, type, beforeSeq: 1 })).toEqual([]);
-  expect(listConversationThreadEventsWindow(db, one.id, { limit: 1 })).toEqual([second]);
+  expect(listConversationThreadEventsWindow(db, one.id, { limit: 1 })).toEqual([done]);
   expect(listConversationThreadEventsWindow(db, one.id, { limit: 1, beforeSeq: second.sequence })[0]?.type).toBe('item/updated');
+  expect(listConversationThreadEventsWindow(db, one.id, { limit: 2, type: [type, 'turn.completed'] })).toEqual([second, done]);
+  expect(listConversationThreadEventsWindow(db, one.id, { limit: 80, type: [] })).toEqual([]);
   const plan = db.sqlite.prepare('EXPLAIN QUERY PLAN SELECT * FROM thread_events WHERE thread_id = ? AND type = ? ORDER BY sequence DESC LIMIT ?').all(one.id, type, 80);
   // Either column order provides an exact seek on both equality predicates.
   // The pruning index adds type-first lookup across threads.

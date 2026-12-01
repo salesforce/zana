@@ -64,6 +64,7 @@ import {
   writeLocalStorageItem
 } from './lib/safe-local-storage.js';
 import { product } from './lib/product-client.js';
+import { launchModeSeedPatch, readLaunchModePreference } from './lib/launch-mode-preference.js';
 import { subscribeProductEvent } from './lib/product-ws.js';
 import { prefetchThreadModelCatalog, reloadThreadModelCatalog, threadModelCatalogForHost, modelDiscoveryConfigKey, invalidateModelCatalogs } from './components/thread/pickers/thread-model-catalog.js';
 import { decodeRouteString } from './lib/decode-route.js';
@@ -479,7 +480,7 @@ interface UiState {
    * `null` ⇒ closed. Mutually exclusive with {@link agentModal} so only one
    * inspector overlay is up at a time.
    */
-  threadModal: { threadId: string } | null;
+  threadModal: { threadId: string; split?: { paneId: string; projectId: string | null; scopeKey: string } } | null;
   /**
    * The agent selected in the Agents "List" view's 3-pane monitor (center-pane
    * live terminal). Like {@link agentModal} it drives TerminalSurface to portal
@@ -559,8 +560,9 @@ interface UiState {
   // old nav-to-Inbox behavior). Persisted in localStorage like the favorites
   // drawer. Opening either panel closes the other.
   notificationsDrawerOpen: boolean;
+  notificationsDrawerTab: 'notifications' | 'activity';
   toggleNotificationsDrawer: () => void;
-  setNotificationsDrawerOpen: (open: boolean) => void;
+  setNotificationsDrawerOpen: (open: boolean, tab?: 'notifications' | 'activity') => void;
   /** Right-edge install log drawer — live NDJSON from host-daemon Install/Fix. */
   hostInstallDrawer: HostInstallDrawerState;
   openHostInstallDrawer: (input: { kind: HostInstallKind; target: string }) => void;
@@ -673,7 +675,7 @@ interface UiState {
   /** Close the agent-inspector modal. */
   closeAgentModal: () => void;
   /** Open the thread-inspector modal without leaving the current view. */
-  openThreadModal: (threadId: string) => void;
+  openThreadModal: (threadId: string, split?: { paneId: string; projectId: string | null }) => void;
   /** Close the thread-inspector modal. */
   closeThreadModal: () => void;
   /**
@@ -927,8 +929,10 @@ function mirroredConfigFlags(config: AppConfig) {
     catchUpSummaryEnabled: config.catchUpSummaryEnabled ?? false,
     closeWrapUpEnabled: config.closeWrapUpEnabled ?? false,
     classicSessionViewEnabled: config.classicSessionViewEnabled ?? false,
+    customViewsEnabled: config.customViewsEnabled === true,
     threadTabsEnabled: config.threadTabsEnabled ?? true,
     dockableThreadToolsEnabled: config.dockableThreadToolsEnabled ?? true,
+    glassModeEnabled: config.glassModeEnabled === true,
     catchUpSummaryDelaySeconds: config.catchUpSummaryDelaySeconds ?? 20,
     feedNoiseClassifierEnabled: config.feedNoiseClassifierEnabled ?? false,
     terminalClipboardWriteEnabled: config.terminalClipboardWriteEnabled ?? true,
@@ -951,6 +955,9 @@ function mirroredConfigFlags(config: AppConfig) {
     teamJobLaunchEnabled: config.teamJobLaunchEnabled !== false,
     composerShowCliAgent: config.composerShowCliAgent !== false,
     composerShowModern: config.composerShowModern !== false,
+    squadDefaultTransport: config.squadDefaultTransport ?? 'caller',
+    composerDefaultLaunchMode: config.composerDefaultLaunchMode ?? null,
+    composerLastTransportMode: config.composerLastTransportMode ?? null,
     composerShowAutonomousTeam: config.composerShowAutonomousTeam !== false,
     openerHiddenTargets: config.openerHiddenTargets ?? [],
     lastProjectId: config.lastProjectId ?? null,
@@ -1247,11 +1254,12 @@ export const useUi = create<UiState>((set, get) => ({
     set({ favoritesDrawerOpen: open, ...(open ? { notificationsDrawerOpen: false } : {}) });
   },
   notificationsDrawerOpen: readLocalStorageItem('zcc.notificationsDrawerOpen') === '1',
+  notificationsDrawerTab: 'notifications',
   toggleNotificationsDrawer: () => get().setNotificationsDrawerOpen(!get().notificationsDrawerOpen),
-  setNotificationsDrawerOpen: (open) => {
+  setNotificationsDrawerOpen: (open, tab = 'notifications') => {
     writeLocalStorageItem('zcc.notificationsDrawerOpen', open ? '1' : '0');
     writeLocalStorageItem('zcc.favoritesDrawerOpen', !open && get().favoritesDrawerOpen ? '1' : '0');
-    set({ notificationsDrawerOpen: open, ...(open ? { favoritesDrawerOpen: false } : {}) });
+    set({ notificationsDrawerOpen: open, notificationsDrawerTab: tab, ...(open ? { favoritesDrawerOpen: false } : {}) });
   },
   hostInstallDrawer: EMPTY_HOST_INSTALL_DRAWER,
   openHostInstallDrawer: (input) => set((s) => ({
@@ -1450,7 +1458,12 @@ export const useUi = create<UiState>((set, get) => ({
   openAgentModal: (sessionId, projectId) =>
     set({ agentModal: { sessionId, projectId }, threadModal: null }),
   closeAgentModal: () => set({ agentModal: null }),
-  openThreadModal: (threadId) => set({ threadModal: { threadId }, agentModal: null }),
+  openThreadModal: (threadId, split) => set({
+    threadModal: split
+      ? { threadId, split: { ...split, scopeKey: useSplitWorkspace.getState().scopeKey } }
+      : { threadId },
+    agentModal: null
+  }),
   closeThreadModal: () => set({ threadModal: null }),
   selectMonitorAgent: (sessionId, projectId) =>
     set((s) => (
@@ -1902,8 +1915,10 @@ interface DataState {
    *  and open CLI agents / threads as full pages (EXPERIMENTAL). Hydrated on init,
    *  kept live by the Settings toggle. Default off. */
   classicSessionViewEnabled: boolean;
+  customViewsEnabled: boolean;
   threadTabsEnabled: boolean;
   dockableThreadToolsEnabled: boolean;
+  glassModeEnabled: boolean;
   /** Mirror of AppConfig.catchUpSummaryDelaySeconds — idle/blocked dwell before
    *  the add-on fires. Hydrated on init. Default 20. Used by the card to compute
    *  the shimmer threshold. */
@@ -1987,6 +2002,10 @@ interface DataState {
   setComposerShowCliAgent: (on: boolean) => void;
   /** Mirror of AppConfig.composerShowModern — Modern in the launch switcher. */
   composerShowModern: boolean;
+  /** Mirrors of AppConfig squad launch-mode settings, read by the transport display helpers. */
+  squadDefaultTransport: NonNullable<AppConfig['squadDefaultTransport']>;
+  composerDefaultLaunchMode: NonNullable<AppConfig['composerDefaultLaunchMode']> | null;
+  composerLastTransportMode: NonNullable<AppConfig['composerLastTransportMode']> | null;
   setComposerShowModern: (on: boolean) => void;
   /** Mirror of AppConfig.composerShowAutonomousTeam — Team in the switcher. */
   composerShowAutonomousTeam: boolean;
@@ -2428,8 +2447,10 @@ export const useData = create<DataState>((set, get) => ({
   catchUpSummaryEnabled: false,
   closeWrapUpEnabled: false,
   classicSessionViewEnabled: false,
+  customViewsEnabled: false,
   threadTabsEnabled: true,
   dockableThreadToolsEnabled: true,
+  glassModeEnabled: false,
   catchUpSummaryDelaySeconds: 20,
   feedNoiseClassifierEnabled: false,
   terminalClipboardWriteEnabled: true,
@@ -2464,6 +2485,9 @@ export const useData = create<DataState>((set, get) => ({
   teamJobLaunchEnabled: true,
   composerShowCliAgent: true,
   composerShowModern: true,
+  squadDefaultTransport: 'caller',
+  composerDefaultLaunchMode: null,
+  composerLastTransportMode: null,
   composerShowAutonomousTeam: true,
   worktreeIsolationDefault: false,
 
@@ -2822,6 +2846,13 @@ export const useData = create<DataState>((set, get) => ({
       // can't diverge — every gate is listed in exactly one place
       // (`mirroredConfigFlags`). Only `projects` is init-specific.
       set({ projects, ...mirroredConfigFlags(config), configLoaded: true });
+      // Seed the launch-mode mirror once so main/server see the stored choice.
+      const seed = launchModeSeedPatch(config, readLaunchModePreference());
+      if (seed) {
+        product.config.set(seed).catch((error) => {
+          console.warn('launch-mode seed mirror failed; main resolves Squad transport without the stored Composer mode', seed, error);
+        });
+      }
       // Project rows are interactive now. Subscribe before slower session/plugin
       // hydration so SDK and IPC changes cannot be missed during startup.
       product.projects.onChanged((next) => {
@@ -2937,7 +2968,7 @@ export const useData = create<DataState>((set, get) => ({
       // belongs to the unscoped main window. The scoped window already hydrated
       // its own live ptys above (display only). A thread view window may have
       // no project, so it is checked on its own.
-      if (!isScopedWindow() && !isThreadViewSurface() && hasDesktopBridge()) {
+      if (!isScopedWindow() && !isThreadViewSurface() && hasDesktopBridge() && !window.cc.windows?.secondary) {
         await get().restoreSessions(hydrationFailed);
       }
     } catch (err) {

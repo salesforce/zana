@@ -4,6 +4,7 @@ import { dirname, join, basename, isAbsolute, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PLUGIN_SDK_API_MAJOR, PLUGIN_SDK_VERSION, derivePluginId } from '@zana-ai/zcc-plugin-sdk';
 import { getPluginBuildToolchain, type PluginBuildToolchain } from './toolchain.js';
+import type { Plugin } from 'esbuild';
 
 const NODE_ESM_REQUIRE_BANNER = [
   'import { createRequire as __createRequire } from "node:module";',
@@ -137,20 +138,20 @@ export const hydrateRoot = ReactDOMClient.hydrateRoot;
   };
 }
 
-function resolvePluginSdkAppEntry(): string {
+function rendererRuntimeEntry(sourcePath: string, packagedFile: string, specifier: string): string {
   const here = dirname(fileURLToPath(import.meta.url));
-  const src = join(here, '../../plugin-sdk/src/app.ts');
+  const src = join(here, '../..', sourcePath);
   if (existsSync(src)) return src;
-  const packaged = join(here, '../runtime/plugin-sdk-app.js');
+  const packaged = join(here, '../runtime', packagedFile);
   if (existsSync(packaged)) return packaged;
   const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  const desktop = resources && join(resources, 'zcc-cli/runtime/plugin-sdk-app.js');
+  const desktop = resources && join(resources, 'zcc-cli/runtime', packagedFile);
   if (desktop && existsSync(desktop)) return desktop;
   for (const depth of ['../..', '../../..']) {
-    const built = join(here, depth, 'packages/cli/dist/runtime/plugin-sdk-app.js');
+    const built = join(here, depth, 'packages/cli/dist/runtime', packagedFile);
     if (existsSync(built)) return built;
   }
-  return fileURLToPath(import.meta.resolve('@zana-ai/zcc-plugin-sdk/app'));
+  return fileURLToPath(import.meta.resolve(specifier));
 }
 
 /**
@@ -169,7 +170,7 @@ function hostPluginSdkPlugin(externalServerSdk = false): {
     ): void;
   }): void;
 } {
-  const sdkApp = resolvePluginSdkAppEntry();
+  const sdkApp = rendererRuntimeEntry('plugin-sdk/src/app.ts', 'plugin-sdk-app.js', '@zana-ai/zcc-plugin-sdk/app');
   return {
     name: 'zcc-host-plugin-sdk-app',
     setup(build) {
@@ -177,6 +178,25 @@ function hostPluginSdkPlugin(externalServerSdk = false): {
         build.onResolve({ filter: /^@zana-ai\/zcc-plugin-sdk(?:\/server)?$/ }, (args) => ({ path: args.path, external: true }));
       }
       build.onResolve({ filter: /^@zana-ai\/zcc-plugin-sdk\/app$/ }, () => ({ path: sdkApp }));
+    }
+  };
+}
+
+/** Use the installed plugin's own picker when present and the CLI copy for a standalone source install. */
+function portablePicklistPlugin(): Plugin {
+  const resolvingLocal = Symbol('resolve-local-picklist');
+  return {
+    name: 'zcc-portable-picklist',
+    setup(build) {
+      build.onResolve({ filter: /^@zana-ai\/zcc-ui\/popover-picklist$/ }, async args => {
+        if (args.pluginData === resolvingLocal) return;
+        const local = await build.resolve(args.path, {
+          kind: args.kind, importer: args.importer, namespace: args.namespace,
+          resolveDir: args.resolveDir, pluginData: resolvingLocal
+        });
+        if (!local.errors.length) return local;
+        return { path: rendererRuntimeEntry('ui/src/popover-picklist.tsx', 'popover-picklist.js', args.path) };
+      });
     }
   };
 }
@@ -215,7 +235,7 @@ export async function bundlePluginEntry(opts: {
       sourcemap: opts.sourcemap ?? false,
       logLevel: 'silent',
       loader: opts.platform === 'browser' ? { '.css': 'text' } : undefined,
-      plugins: opts.platform === 'browser' ? [hostReactPlugin(), hostPluginSdkPlugin()]
+      plugins: opts.platform === 'browser' ? [hostReactPlugin(), hostPluginSdkPlugin(), portablePicklistPlugin()]
         : opts.bundleSdk ? undefined : [hostPluginSdkPlugin(true)],
       banner: opts.platform === 'node' ? { js: NODE_ESM_REQUIRE_BANNER } : undefined,
       external:

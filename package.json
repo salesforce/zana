@@ -64,6 +64,7 @@
     "squad-cheat-sheet": "tsx scripts/generate-squad-cheat-sheet.ts",
     "test:squad-cheat-sheet": "vitest run scripts/squad-cheat-sheet.guard.test.ts",
     "check:release-notes": "node scripts/check-release-notes.mjs",
+    "check:docs-required": "node scripts/check-docs-required.mjs",
     "clean:dist": "node scripts/clean-dist.mjs",
     "dist": "pnpm --filter @zana-ai/zcc-desktop package",
     "dist:mac": "pnpm --filter @zana-ai/zcc-desktop package:mac",
@@ -83,7 +84,7 @@
     "croner": "^10.0.1",
     "electron-updater": "^6.8.9",
     "jiti": "^2.6.1",
-    "node-pty": "1.2.0-beta.15",
+    "node-pty": "1.2.0-beta.17",
     "smol-toml": "^1.9.0",
     "ws": "^8.21.3",
     "zod": "^4.6.6"

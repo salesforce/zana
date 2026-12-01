@@ -1,4 +1,6 @@
+import { openRecordConversation } from '../http/record-conversation.js';
 import { pagedConversationPromptHistory } from '../services/threads/conversation-prompt-history.js';
+import { serializeSshPreparation } from './ssh-connection-providers.js';
 import { redactPromptText } from './admission-prompt.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
@@ -321,7 +323,7 @@ export function createPluginApi(
     onNeedsConfiguration?: (message: string) => void;
     /** `zcc.status` calls: a message marks the plugin, `null` clears its mark. Falls back to `onNeedsConfiguration`. */
     onPluginStatus?: (message: string | null) => void;
-    spawnThread?: (args: Omit<PluginSdkThreadSpawnArgs, 'source' | 'agentContext'> & { pluginId: string } & PluginMessageAttribution) => Promise<{ id: string }>;
+    spawnThread?: (args: Omit<PluginSdkThreadSpawnArgs, 'source' | 'agentContext'> & { pluginId: string; record?: { binding: import('@zana-ai/zcc-db').RecordConversationBinding; content: string } } & PluginMessageAttribution) => Promise<{ id: string }>;
     getThread?: (args: { pluginId: string; threadId: string }) => Promise<PluginSdkThreadSummary | null>;
     listThreadEvents?: (args: {
       pluginId: string;
@@ -388,7 +390,7 @@ export function createPluginApi(
       set: JsonObject;
       remove: readonly string[];
     }) => Promise<JsonObject>;
-    pushInbox?: (args: { pluginId: string; projectId: string; comments: string }) => Promise<{ id: string }>;
+    pushInbox?: (args: { pluginId: string; projectId: string; comments: string; offerAgentFix?: true }) => Promise<{ id: string }>;
     listProjects?: (args: { pluginId: string }) => Promise<Array<{ id: string; name: string; path?: string; icon?: ProjectIcon }>>;
     productContext?: import('../http/product-context.js').ProductHttpContext;
     /** Names the manifest allows this plugin to set on remote machines (`zcc.extra.remoteEnvironment`). */
@@ -740,8 +742,7 @@ export function createPluginApi(
       register(provider) {
         assertLive();
         if (sshConnection.provider) throw new Error('SSH connection provider already registered');
-        if (!provider || typeof provider.owns !== 'function' || typeof provider.prepare !== 'function') throw new Error('Invalid SSH connection provider');
-        sshConnection.provider = provider;
+        sshConnection.provider = serializeSshPreparation(provider);
       }
     },
     pluginId,
@@ -1303,6 +1304,15 @@ export function createPluginApi(
           resolve: async (args) => { assertLive(); return threadInteractions.resolve(args); }
         },
         messageSources: true,
+        recordConversation: async (args) => {
+          assertLive();
+          if (!options?.productContext || !options.spawnThread) throw new Error('Record conversations are unavailable.');
+          return openRecordConversation(options.productContext, pluginId, args, (binding, content) => options.spawnThread!({
+            pluginId, projectId: args.projectId, hostId: args.hostId, title: args.title, model: args.model,
+            providerId: args.providerId, harness: args.harness, prompt: args.send!.prompt, permissionMode: 'auto', visibility: 'visible',
+            ...(args.pluginMetadata && { pluginMetadata: validatePluginMetadata(args.pluginMetadata) }), record: { binding, content }
+          }));
+        },
         search: async (args) => {
           assertLive();
           if (!options?.productContext) throw new Error('zcc.sdk is not available in this runtime');
@@ -1606,7 +1616,7 @@ export function createPluginApi(
           const comments = typeof args?.comments === 'string' ? args.comments : '';
           if (!projectId) throw new Error('projectId is required');
           if (!comments.trim()) throw new Error('comments is required');
-          return options.pushInbox({ pluginId, projectId, comments });
+          return options.pushInbox({ pluginId, projectId, comments, ...(args.offerAgentFix === true && { offerAgentFix: true }) });
         }
       },
       projects: {

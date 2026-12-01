@@ -1,3 +1,5 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
+import { moreControls, selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { createServer } from 'node:net';
 import { chromium, webkit } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
@@ -11,12 +13,12 @@ test.use({
 
 /** The title-bar "?" opens the Help menu; its first row switches page hints. */
 async function switchHints(window: import('@playwright/test').Page) {
-  await window.getByTestId('titlebar-help-toggle').click();
+  await selectTitlebarControl(window, window.getByTestId('titlebar-help-toggle'));
   await window.getByRole('switch', { name: /Page hints/ }).click();
   await window.keyboard.press('Escape');
 }
 
-test('global Help is saved, sits beside the star, and keeps New Chat drafts intact', async ({ app }, testInfo) => {
+test('global Help is saved, is reachable through More controls, and keeps New Chat drafts intact', async ({ app }, testInfo) => {
   const { window } = app;
   await window.getByTestId('nav-home').click();
   const help = window.getByTestId('titlebar-help-toggle');
@@ -25,10 +27,8 @@ test('global Help is saved, sits beside the star, and keeps New Chat drafts inta
   await expect(help).toHaveClass(/is-active/);
   await expect(invitation).toBeVisible();
   await expect(guide.locator('[data-tip-id]')).toHaveCount(0);
-  const helpBox = (await help.boundingBox())!;
-  const starBox = (await window.locator('.titlebar-fav').boundingBox())!;
-  expect(starBox.x - helpBox.x).toBeCloseTo(32, 1);
-  await window.screenshot({ path: testInfo.outputPath('help-invitation.png') });
+  await expect(moreControls(window)).toBeVisible();
+  await captureElectronScreenshot(app.electron, window, testInfo.outputPath('help-invitation.png'));
 
   await guide.getByRole('button', { name: 'Modern', exact: true }).click();
   const editor = guide.getByTestId('thread-command-input');
@@ -39,8 +39,8 @@ test('global Help is saved, sits beside the star, and keeps New Chat drafts inta
   await expect(guide.getByRole('region')).toContainText('best UX');
   await expect(guide.getByRole('region')).toContainText('accessible via mobile');
   await expect.poll(() => guide.getByRole('region').evaluate((node) => getComputedStyle(node).opacity)).toBe('1');
-  await window.screenshot({ path: testInfo.outputPath('help-exploring.png') });
-  await help.click();
+  await captureElectronScreenshot(app.electron, window, testInfo.outputPath('help-exploring.png'));
+  await selectTitlebarControl(window, help);
   const hints = window.getByRole('switch', { name: /Page hints/ });
   await expect(hints).toBeFocused();
   await hints.click();
@@ -51,8 +51,8 @@ test('global Help is saved, sits beside the star, and keeps New Chat drafts inta
   await expect(hints).toHaveCount(0);
   await expect(editor).toHaveText('Keep this unsent draft');
   await expect(editor).toHaveAttribute('data-draft-instance', 'original');
-  await expect(help).toBeFocused();
-  await window.screenshot({ path: testInfo.outputPath('help-off.png') });
+  await expect(moreControls(window)).toBeFocused();
+  await captureElectronScreenshot(app.electron, window, testInfo.outputPath('help-off.png'));
 
   await window.getByTestId('nav-inbox').click();
   await window.getByTestId('nav-home').click();

@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -50,7 +51,7 @@ describe('SquadLaunchSettings', () => {
     expect(preview).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(valid).toHaveBeenLastCalledWith(true));
     fireEvent.click(screen.getByRole('button', { name: 'Customize launch' }));
-    fireEvent.change(screen.getByLabelText('Push'), { target: { value: 'true' } });
+    choosePicklistValue(screen.getByLabelText('Push'), 'true');
     expect(valid).toHaveBeenLastCalledWith(false);
     expect(preview).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
@@ -58,26 +59,25 @@ describe('SquadLaunchSettings', () => {
 
   it('makes named checks editable from empty mode and preserves typing', () => {
     const onChange = vi.fn(); const { rerender } = render(<SquadLaunchPolicyFields value={{}} onChange={onChange} disabled={false} />);
-    fireEvent.change(screen.getByLabelText('Named checks mode'), { target: { value: 'named' } });
+    choosePicklistValue(screen.getByLabelText('Named checks mode'), 'named');
     expect(onChange).toHaveBeenLastCalledWith({ checks: [''] });
     rerender(<SquadLaunchPolicyFields value={{ checks: [''] }} onChange={onChange} disabled={false} />);
     const input = screen.getByLabelText('Named checks input');
     fireEvent.change(input, { target: { value: 'lint, test' } });
     expect(onChange).toHaveBeenLastCalledWith({ checks: ['lint', 'test'] });
     expect((input as HTMLInputElement).value).toBe('lint, test');
-    fireEvent.change(screen.getByLabelText('Named checks mode'), { target: { value: '' } });
+    choosePicklistValue(screen.getByLabelText('Named checks mode'), '');
     expect(onChange).toHaveBeenLastCalledWith({});
   });
 
-  it('uses policy field isolation only when checkout is excluded', () => {
-    const { rerender } = render(<SquadLaunchPolicyFields value={{}} onChange={vi.fn()} disabled={false} />);
-    expect(screen.getByLabelText('Worktree isolation')).toBeTruthy();
-    expect(screen.getAllByRole('option', { name: 'Use default' })).toHaveLength(4);
-    expect(screen.getByTestId('precedence-launch.options').textContent).toMatch(/This launch.*Plan.*Squad.*Built-in default/);
-    expect(screen.queryByText(/Inherit resolved/)).toBeNull();
-    rerender(<SquadLaunchPolicyFields value={{}} onChange={vi.fn()} disabled={false} includeCheckout />);
+  it('uses shared picklists for composer policies and keeps checkout separate', () => {
+    const { rerender } = render(<SquadLaunchPolicyFields value={{}} onChange={vi.fn()} disabled={false} composer checkoutOwned />);
     expect(screen.queryByLabelText('Worktree isolation')).toBeNull();
-    expect(screen.getAllByRole('option', { name: 'Use default' })).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'On complete' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'On complete' }).textContent).toContain('Keep checkout and branch');
+    expect(screen.getByRole('button', { name: 'Push' })).toHaveProperty('disabled', false);
+    rerender(<SquadLaunchPolicyFields value={{}} onChange={vi.fn()} disabled={false} />);
+    expect(screen.getAllByText('Use default', { exact: true })).toHaveLength(3);
   });
 
   it('in Customize launch puts the strip first, above Checkout, once, and documents Checkout', () => {
@@ -96,16 +96,13 @@ describe('SquadLaunchSettings', () => {
 
   it('updates every policy selector and supports no checks', () => {
     const onChange = vi.fn();
-    const { rerender } = render(<SquadLaunchPolicyFields value={{}} onChange={onChange} disabled={false} />);
-    fireEvent.change(screen.getByLabelText('Worktree isolation'), { target: { value: 'true' } });
-    expect(onChange).toHaveBeenLastCalledWith({ worktree: true });
-    rerender(<SquadLaunchPolicyFields value={{ worktree: true }} onChange={onChange} disabled={false} />);
-    fireEvent.change(screen.getByLabelText('On complete'), { target: { value: 'delete' } });
+    const { rerender } = render(<SquadLaunchPolicyFields value={{ worktree: true }} onChange={onChange} disabled={false} />);
+    choosePicklistValue(screen.getByLabelText('On complete'), 'delete');
     expect(onChange).toHaveBeenLastCalledWith({ worktree: true, onComplete: 'delete' });
     rerender(<SquadLaunchPolicyFields value={{ worktree: true, onComplete: 'delete' }} onChange={onChange} disabled={false} />);
-    fireEvent.change(screen.getByLabelText('Push'), { target: { value: 'false' } });
+    choosePicklistValue(screen.getByLabelText('Push'), 'false');
     expect(onChange).toHaveBeenLastCalledWith({ worktree: true, onComplete: 'delete', push: false });
-    fireEvent.change(screen.getByLabelText('Named checks mode'), { target: { value: 'none' } });
+    choosePicklistValue(screen.getByLabelText('Named checks mode'), 'none');
     expect(onChange).toHaveBeenLastCalledWith({ worktree: true, onComplete: 'delete', checks: [] });
   });
 
@@ -126,14 +123,13 @@ describe('SquadLaunchSettings', () => {
   it('maps checkout tri-state and preserves missing branch choice', async () => {
     setup(); preview.mockResolvedValue(response()); render(<Harness initial={{ target: { kind: 'worktree', branch: 'gone' }, worktree: false, failurePolicyDefault: 'fail-run' }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Customize launch' }));
-    await vi.waitFor(() => expect(screen.getByRole('option', { name: 'gone (missing worktree)' })).toBeTruthy());
     const checkout = screen.getByLabelText('Checkout');
-    expect((checkout as HTMLSelectElement).value).toBe('worktree:gone');
-    fireEvent.change(checkout, { target: { value: '' } });
+    expect(checkout.textContent).toBe('gone (missing worktree)');
+    choosePicklistValue(checkout, '');
     await vi.waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ failurePolicyDefault: 'fail-run' })));
-    fireEvent.change(checkout, { target: { value: 'selected-checkout' } });
+    choosePicklistValue(checkout, 'selected-checkout');
     await vi.waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ worktree: false, failurePolicyDefault: 'fail-run' })));
-    fireEvent.change(checkout, { target: { value: 'new-worktree' } });
+    choosePicklistValue(checkout, 'new-worktree');
     await vi.waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ worktree: true })));
   });
 
@@ -141,10 +137,11 @@ describe('SquadLaunchSettings', () => {
     listProjects.mockResolvedValue([project]); listWorktrees.mockResolvedValue([{ path: '/trees/topic', branch: 'topic', head: 'abc', detached: false, bare: false, isMain: false }]); preview.mockResolvedValue(response());
     render(<Harness />); fireEvent.click(screen.getByRole('button', { name: 'Customize launch' }));
     const checkout = screen.getByLabelText('Checkout');
-    await vi.waitFor(() => expect(screen.getByRole('option', { name: 'topic (existing worktree)' })).toBeTruthy());
-    fireEvent.change(checkout, { target: { value: 'project-root' } });
+    fireEvent.click(checkout);
+    await screen.findByRole('option', { name: 'topic (existing worktree)' });
+    choosePicklistValue(checkout, 'project-root');
     await vi.waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ target: { kind: 'project-root' }, worktree: false })));
-    fireEvent.change(checkout, { target: { value: 'worktree:topic' } });
+    choosePicklistValue(checkout, 'worktree:topic');
     await vi.waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ target: { kind: 'worktree', branch: 'topic' }, worktree: false })));
   });
 
@@ -155,7 +152,7 @@ describe('SquadLaunchSettings', () => {
     const valid = vi.fn(); render(<Harness valid={valid} />);
     await vi.advanceTimersByTimeAsync(250);
     fireEvent.click(screen.getByRole('button', { name: 'Customize launch' }));
-    fireEvent.change(screen.getByLabelText('Push'), { target: { value: 'true' } });
+    choosePicklistValue(screen.getByLabelText('Push'), 'true');
     await vi.advanceTimersByTimeAsync(250);
     await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toBe('New preview failed'));
     first(response());
@@ -244,7 +241,7 @@ describe('SquadLaunchSettings', () => {
   it('keeps resolved values in launch preview and clears named editing lock on blur', async () => {
     setup(); preview.mockResolvedValue(response()); render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Customize launch' }));
-    fireEvent.change(screen.getByLabelText('Named checks mode'), { target: { value: 'named' } });
+    choosePicklistValue(screen.getByLabelText('Named checks mode'), 'named');
     fireEvent.change(screen.getByLabelText('Named checks input'), { target: { value: 'lint' } });
     fireEvent.blur(screen.getByLabelText('Named checks input'));
     expect(screen.queryByRole('button', { name: 'Review resolved settings' })).toBeNull();

@@ -59,7 +59,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     label: 'Open another computer',
     help: 'Open another computer’s projects and agents in this desktop app. Your local tabs and running work stay on this computer.',
     href: '/settings/remote-access#remote-access.shared-instance',
-    keywords: ['open another zana', 'open an existing zana', 'shared zana', 'sign in', 'refresh instances', 'open instance', 'shared client'],
+    keywords: ['this computer', 'switch computer', 'open another zana', 'open an existing zana', 'shared zana', 'sign in', 'refresh instances', 'open instance', 'shared client'],
     kind: 'action'
   }
 ];

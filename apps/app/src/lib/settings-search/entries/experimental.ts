@@ -46,6 +46,26 @@ export const entries: readonly SettingsSearchEntry[] = [
     kind: 'subsection'
   },
   {
+    id: 'experimental.custom-views',
+    section: 'experimental',
+    anchor: 'experimental-features',
+    label: 'Custom views',
+    help: 'Switch between saved sidebar and tab layouts. Turning this off restores standard navigation and keeps your saved views.',
+    keywords: ['sidebar', 'tabs', 'view switcher', 'profiles', 'sales', 'support', 'engineering', 'marketplace'],
+    kind: 'setting',
+    value: onOff(c => c.customViewsEnabled)
+  },
+  {
+    id: 'experimental.glass-mode',
+    section: 'experimental',
+    anchor: 'experimental-features',
+    label: 'Glass Mode',
+    help: 'Use translucent window chrome and floating panes in the macOS desktop app.',
+    keywords: ['macOS', 'vibrancy', 'transparency', 'sidebar', 'floating', 'appearance'],
+    kind: 'setting',
+    value: onOff((c) => c.glassModeEnabled)
+  },
+  {
     id: 'experimental.dockable-thread-tools',
     section: 'experimental',
     anchor: 'experimental-features',

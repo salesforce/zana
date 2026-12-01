@@ -1,3 +1,4 @@
+import type { ViewProfilePreferences } from './view-profile-preferences.js';
 import type { ApiErrorResumeConfig } from './api-error-resume.js';
 import type { AgentsViewId } from './agents-view.js';
 export { isAgentsViewId, type AgentsViewId } from './agents-view.js';
@@ -647,6 +648,8 @@ export interface InboxEntry {
    * unstamped rather than recorded as if verified.
    */
   extensionSource?: { extensionId: string };
+  /** An authenticated plugin offers an editable agent draft for this issue. */
+  offerAgentFix?: true;
   /**
    * OPTIONAL click-navigation redirect, set only by an extension's brokered
    * `ctx.inbox.push` (never the agent MCP tools or the renderer-panel path) and
@@ -1889,6 +1892,12 @@ export const PROJECT_EXPANDED_CAP = 200;
 
 export interface AppConfig {
   version: 1;
+  /** All Squads launch mode. Missing reads as `caller`. See `resolveSquadTransport`. */
+  squadDefaultTransport?: 'follow' | 'caller' | SquadTransport;
+  /** Mirror of the Composer default launch mode (`agent | thread | team`). */
+  composerDefaultLaunchMode?: 'agent' | 'thread' | 'team';
+  /** Last non-Team Composer mode; Team resolves Squad transport through it. */
+  composerLastTransportMode?: 'agent' | 'thread';
   /**
    * App light/dark mode. 'system' (added WARP-A2) follows the OS
    * `prefers-color-scheme` live; 'dark'/'light' pin it. Stored as this
@@ -2178,6 +2187,10 @@ export interface AppConfig {
   projectSidebarNavOrder?: string[];
   /** Hidden global sidebar destinations; hiding does not disable a plugin. */
   sidebarNavHidden?: string[];
+  /** Enable the experimental view switcher, editor and marketplace collection. Defaults to false. */
+  customViewsEnabled?: boolean;
+  /** Local desktop layouts and their default, stored independently of the renderer origin. */
+  viewProfilePreferences?: ViewProfilePreferences;
   /** Hidden project sidebar destinations, independent of the global rail. */
   projectSidebarNavHidden?: string[];
   /** Nav sidebar width in px. Absent ⇒ CSS default (256). Clamped [256, 480]. */
@@ -2557,6 +2570,8 @@ export interface AppConfig {
   threadTabsEnabled?: boolean;
   /** Drag thread tools between right and bottom panels. Defaults on. */
   dockableThreadToolsEnabled?: boolean;
+  /** Opt in to the Floating glass workspace on macOS desktop. */
+  glassModeEnabled?: boolean;
   /**
    * Idle / blocked dwell (seconds) before the catch-up-summary add-on fires its
    * micro-call. On the working/blocked → idle edge (or entering 'blocked'), the
@@ -5183,6 +5198,15 @@ export interface TeamLaunchAuthorizationResult {
   slots: Array<TeamLaunchTaskSlot & { personaId: string; authorizationId: string }>;
   context?: TeamLaunchAuthorizationContextV1;
   admissionDigest?: string;
+  /** Transport pinned for this run; recovery and resume read the stored copy. */
+  resolvedTransport?: ResolvedSquadTransport;
+}
+
+/** Run-level Squad transport decision. */
+export interface ResolvedSquadTransport {
+  transport: SquadTransport;
+  source: 'squad' | 'launch-picker' | 'caller' | 'global' | 'launch-mode' | 'fallback' | 'fallback-squad-mode';
+  fallbackReason?: string;
 }
 
 /** Main-issued audit snapshot. Historical only; never a reusable launch grant. */
@@ -5348,8 +5372,12 @@ export interface Team {
    * always-allowed skills. Only the boolean `true` is stored; see `effectiveSkills`.
    */
   leanWorkers?: boolean;
-  /** Transport selected for every squad member. Absent persisted teams remain CLI. */
-  transport?: SquadTransport;
+  /**
+   * Transport for every squad member. Absent = "Use default"; `CALLER` follows the
+   * launching session. Resolve with `resolveSquadTransport`; older builds read
+   * any non-MODERN value as CLI.
+   */
+  transport?: SquadTransport | 'CALLER';
   /** Planning mode preselected when this Squad is picked or proposed. Absent ⇒ the built-in default (infer when the orchestrator can plan). */
   defaultPlanning?: SquadPlanning;
   /** Keep the orchestrator session open after successful Squad completion. */
@@ -6460,6 +6488,8 @@ export interface PluginAppEntry {
   collection?: 'coding-agents';
   /** Offer this plugin’s enable switch in Experimental settings. */
   experimental?: true;
+  /** The host requires this plugin to stay installed and enabled. */
+  alwaysEnabled?: true;
   status: 'running' | 'disabled' | 'degraded' | 'needs-configuration';
   statusDetail?: string | null;
   /** Host-derived recovery choices; local paths and replacement sources remain private. */
@@ -7053,6 +7083,8 @@ export interface ExecutionBoardProjection {
   jobTitle: string;
   /** Main-owned coordination contract, so Job UI never infers its mode from a title. */
   coordinationMode?: TeamCoordinationMode;
+  /** Launch mode pinned for this run at launch. Display only; absent for runs started before launch modes resolved. */
+  resolvedTransport?: ResolvedSquadTransport;
   /** The PTY or thread conversation this run was started from, when launched from a Squad proposal. */
   startedFrom?: { kind: 'pty' | 'thread'; id: string; title?: string };
   origin?: LaunchOrigin;
@@ -7280,6 +7312,8 @@ export interface TeamJobLaunchInput {
   coordinationMode?: Extract<TeamCoordinationMode, 'structured' | 'freeform'>;
   /** Main-held Squad proposal id. Only valid from a desktop window; main re-authorizes it. */
   proposalId?: string;
+  /** New Agent launch picker choice for this launch only. A hint: main validates it and a pinned Squad ignores it. */
+  launchModePick?: SquadTransport;
   /** Existing user-owned execution target by role/branch. Absent keeps legacy behavior; main resolves and revalidates it. */
   target?: SquadExecutionTargetSelector;
 }

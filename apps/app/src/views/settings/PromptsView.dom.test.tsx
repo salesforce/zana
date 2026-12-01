@@ -27,6 +27,20 @@ describe('PromptsView settings-search targets', () => {
     for (const e of entries) expect(rendered, e.id).toContain(e.id);
   });
 
+  it('shows the view customization prompt only while the experiment is enabled', async () => {
+    const base = { source: 'builtin', provider: 'claude-cli', systemPrompt: 'Style', userTemplate: 'plain' };
+    mocks.list.mockResolvedValue([{ ...base, id: 'builtin:customize-view', label: 'Customize view' }, { ...base, id: 'builtin:tab-namer', label: 'Tab namer' }]);
+    const { rerender } = render(<PromptsView />);
+    await screen.findByText('Tab namer');
+    expect(screen.queryByText('Customize view')).toBeNull();
+    rerender(<PromptsView customViewsEnabled />);
+    fireEvent.click(screen.getByText('Customize view'));
+    expect(screen.getByDisplayValue('Customize view')).toBeTruthy();
+    rerender(<PromptsView />);
+    expect(screen.queryByDisplayValue('Customize view')).toBeNull();
+    expect(screen.getByDisplayValue('Tab namer')).toBeTruthy();
+  });
+
   it('renders the intro target and the no-placeholder test panel', async () => {
     mocks.list.mockResolvedValue([
       { id: 'user:x', label: 'X', source: 'user', provider: 'claude-cli', systemPrompt: 's', userTemplate: 'plain' }

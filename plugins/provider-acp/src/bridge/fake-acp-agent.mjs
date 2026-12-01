@@ -979,6 +979,9 @@ async function handleMessage(message) {
       }
       await handlePrompt(message);
       return;
+    case "session/close":
+      send({ jsonrpc: "2.0", id: message.id, result: {} });
+      return;
     case "session/cancel":
       if (activePromptId !== null) {
         const id = activePromptId;

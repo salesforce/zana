@@ -1,4 +1,5 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
+import { choosePicklistValue } from "../../scripts/testing/picklist.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@zana-ai/zcc-plugin-sdk/testing/app";
@@ -65,8 +66,8 @@ describe("Zana for Slack plugin settings", () => {
       },
       { setMentionDefault: setDefault },
     );
-    const select = await s.findByLabelText("Default Project for mentions");
-    fireEvent.change(select, { target: { value: "p1" } });
+    const trigger = await s.findByRole("button", { name: "Default Project for mentions" });
+    choosePicklistValue(trigger, "p1");
     await waitFor(() =>
       expect(setDefault).toHaveBeenCalledWith({ projectId: "p1" }),
     );
@@ -312,15 +313,11 @@ describe("Zana for Slack plugin settings", () => {
     fireEvent.change(s.getByLabelText("Slack channel ID"), {
       target: { value: "C123456" },
     });
-    fireEvent.change(s.getByLabelText("Project"), { target: { value: "p1" } });
-    fireEvent.change(s.getByLabelText("Machine"), { target: { value: "h1" } });
-    fireEvent.change(s.getByLabelText("Agent provider"), {
-      target: { value: "codex" },
-    });
-    await s.findByText("demo-model");
-    fireEvent.change(s.getByLabelText("Model"), {
-      target: { value: "demo-model" },
-    });
+    choosePicklistValue(s.getByRole("button", { name: "Project" }), "p1");
+    choosePicklistValue(s.getByRole("button", { name: "Machine" }), "h1");
+    choosePicklistValue(s.getByRole("button", { name: "Agent provider" }), "codex");
+    await waitFor(() => expect(s.getByRole("button", { name: "Model" }).matches(":disabled")).toBe(false));
+    choosePicklistValue(s.getByRole("button", { name: "Model" }), "demo-model");
     fireEvent.click(s.getByLabelText("Concise answers in Slack (recommended)"));
     fireEvent.click(s.getByText("Save channel mapping"));
     await s.findByText("Channel saved. Mention @Zana with a task to try it.");
@@ -537,16 +534,14 @@ describe("Zana for Slack plugin settings", () => {
     fireEvent.click(
       s.getByRole("button", { name: "Connect an existing Slack channel" }),
     );
-    fireEvent.change(s.getByLabelText("Machine"), { target: { value: "h1" } });
-    fireEvent.change(s.getByLabelText("Agent provider"), {
-      target: { value: "codex" },
-    });
+    choosePicklistValue(s.getByRole("button", { name: "Machine" }), "h1");
+    choosePicklistValue(s.getByRole("button", { name: "Agent provider" }), "codex");
     await s.findByText("Loading models…");
-    fireEvent.change(s.getByLabelText("Machine"), { target: { value: "h2" } });
+    choosePicklistValue(s.getByRole("button", { name: "Machine" }), "h2");
     await s.findByText("Machine offline");
     await act(async () => resolveOld([{ id: "stale", name: "Stale model" }]));
     expect(s.queryByText("Stale model")).toBeNull();
-    expect((s.getByLabelText("Model") as HTMLSelectElement).disabled).toBe(
+    expect((s.getByLabelText("Model") as HTMLButtonElement).disabled).toBe(
       true,
     );
     expect(
@@ -592,7 +587,7 @@ describe("Zana for Slack plugin settings", () => {
     ).toBe(false);
     fireEvent.click(s.getByText("Edit #demo"));
     await waitFor(() =>
-      expect((s.getByLabelText("Model") as HTMLSelectElement).value).toBe(
+      expect(s.getByRole("button", { name: "Model" }).textContent).toBe(
         "demo-model",
       ),
     );
@@ -603,7 +598,7 @@ describe("Zana for Slack plugin settings", () => {
         ) as HTMLInputElement
       ).checked,
     ).toBe(true);
-    expect((s.getByLabelText("Project") as HTMLSelectElement).value).toBe("p1");
+    expect(s.getByRole("button", { name: "Project" }).textContent).toBe("My Project");
     fireEvent.click(s.getByText("Find joined channels"));
     await act(async () => {});
     fireEvent.click(s.getByText("Reload models"));

@@ -346,3 +346,9 @@ describe('composer host status', () => {
     });
   });
 });
+
+it('carries the blocking attempt through a failed bootstrap outcome', () => {
+  const error = { type: 'error', code: 'connection_preparation_failed', message: 'Already preparing', retryPreparationId: 'attempt-id' };
+  expect(bootstrapOutcome([error])).toEqual({ ok: false, code: error.code, message: error.message, retryPreparationId: error.retryPreparationId });
+  expect(bootstrapOutcome([error, { type: 'done', hostId: 'box' }])).toEqual({ ok: true, hostId: 'box' });
+});

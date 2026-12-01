@@ -12,7 +12,7 @@ vi.mock('@/store', () => ({
     selector({
       teams: [
         { id: 'user:zebra', name: 'Zebra 10', description: 'Last', source: 'user', slots: [] },
-        { id: 'builtin:core', name: 'Core squad', description: 'Core', source: 'builtin', slots: [] },
+        { id: 'builtin:core', name: 'Core squad', description: 'Core', source: 'builtin', slots: [], transport: 'CLI' },
         { id: 'user:alpha-10', name: 'Alpha 10', description: 'Ten', source: 'user', slots: [] },
         { id: 'user:accent', name: 'Álpha 1', description: 'Accent', source: 'user', slots: [] },
         { id: 'user:alpha-2', name: 'alpha 2', description: 'Two', source: 'user', slots: [] },
@@ -62,6 +62,10 @@ describe('SquadsView transport labels', () => {
     expect(modern.querySelector('.fleet-kind-chip')?.getAttribute('data-kind')).toBe('thread');
     expect(modern.querySelector('.fleet-kind-chip')?.textContent).toBe('Modern');
     expect(modern.classList.contains('is-modern')).toBe(true);
+    expect(modern.getAttribute('title')).toBe('Modern squad member');
+    expect(modern.getAttribute('aria-description')).toBe('Modern squad member');
+    expect(cli.hasAttribute('title')).toBe(false);
+    expect(cli.hasAttribute('aria-description')).toBe(false);
   });
 
   it('marks a Modern squad agent with the dotted is-modern modifier when expanded', () => {
@@ -70,6 +74,8 @@ describe('SquadsView transport labels', () => {
     const item = container.querySelector('li[data-settings-target="squads.squad.user:mine"] .teams-agent-item');
     expect(item).not.toBeNull();
     expect(item!.classList.contains('is-modern')).toBe(true);
+    expect(item!.getAttribute('title')).toBe('Modern squad member');
+    expect(item!.getAttribute('aria-description')).toBe('Modern squad member');
   });
 });
 

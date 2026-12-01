@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { listComposerCustomizations, listCreateProjectActions, listHomepageSections, listNavPanels, listPendingInteractionSlots, listProjectTabs } from './plugin-slots.js';
 import { pluginAppIsLoadable, reconcilePluginApps, refreshPluginApps, reloadPluginApp, usePluginAppModules } from './plugin-app-loader.js';
+import { watchPluginApps } from './watch-plugin-apps.js';
 import { product } from '../lib/product-client.js';
+import * as productSocket from '../lib/product-ws.js';
 import type { PluginAppEntry } from '@zana-ai/zcc-domain/product';
 
 // The real product client creates a new HTTP family on each property access.
@@ -36,6 +38,32 @@ describe('plugin page recovery', () => {
     }
   } });
 
+  it('refreshes the registry on connection and plugin changes and releases both subscriptions', async () => {
+    let hostChanged!: (entries: PluginAppEntry[]) => void;
+    const offHost = vi.fn();
+    vi.spyOn(product.pluginApps, 'onChanged').mockImplementation(cb => { hostChanged = cb; return offHost; });
+    let socketEvent!: (event: productSocket.ProductWsEvent) => void;
+    const offSocket = vi.fn();
+    vi.spyOn(productSocket, 'subscribeProductWs').mockImplementation(cb => { socketEvent = cb; return offSocket; });
+    const list = vi.spyOn(product.pluginApps, 'list').mockResolvedValue([]);
+    const changed = vi.fn();
+    const stop = watchPluginApps(changed);
+    socketEvent({ type: 'threads:updated', payload: null });
+    expect(list).not.toHaveBeenCalled();
+    for (const type of ['product:connected', 'plugin-apps:changed', 'product:reset']) {
+      socketEvent({ type, payload: null });
+    }
+    hostChanged([]);
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(changed).toHaveBeenCalledTimes(4);
+    stop();
+    expect(offHost).toHaveBeenCalledOnce();
+    expect(offSocket).toHaveBeenCalledOnce();
+    hostChanged([]);
+    socketEvent({ type: 'plugin-apps:changed', payload: null });
+    expect(changed).toHaveBeenCalledTimes(4);
+  });
+
   it.each(['throw', 'invalid', 'setup'])('keeps known page destinations while removing executable contributions after %s', async failure => {
     await reconcilePluginApps([entry], { importer: valid });
     const oldComponent = listNavPanels()[0]!.component;
@@ -61,6 +89,23 @@ describe('plugin page recovery', () => {
     expect(usePluginAppModules.getState().modules[0]?.loadError).toBeUndefined();
     expect(listNavPanels()).toHaveLength(3);
     expect(listHomepageSections()).toHaveLength(1);
+  });
+
+  it('removes visible slots from a superseded snapshot while another plugin is still loading', async () => {
+    const slow = { ...entry, id: 'slow', appUrl: '/plugins/slow/assets/app.js' };
+    let finish!: (module: Awaited<ReturnType<typeof valid>>) => void;
+    const pending = new Promise<Awaited<ReturnType<typeof valid>>>(resolve => { finish = resolve; });
+    const importer = (url: string) => url === slow.appUrl ? pending : valid();
+    const installing = reconcilePluginApps([entry, slow], { importer });
+    await vi.waitFor(() => expect(listNavPanels().some(panel => panel.pluginId === entry.id)).toBe(true));
+    const disabling = reconcilePluginApps([{ ...entry, enabled: false, status: 'disabled' }, slow], { importer });
+    try {
+      expect(listNavPanels().some(panel => panel.pluginId === entry.id)).toBe(false);
+    } finally {
+      finish(await valid());
+      await Promise.all([installing, disabling]);
+    }
+    expect([...usePluginAppModules.getState().runtimeLoadedIds]).toEqual([slow.id]);
   });
 
   it('keeps known pages when the backend degrades, then removes them on disable', async () => {

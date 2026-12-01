@@ -56,7 +56,7 @@ it.each(['fresh', 'v26', 'main27', 'main28', 'candidate27'])('preserves data and
       .toEqual(['dispatch_admission_generations', 'peer_review_messages', 'plugin_interactions', 'thread_events_user_history_idx', 'threads_visible_project_idx'].map(name => ({ name })));
     if (lineage === 'v26' || lineage === 'candidate27') insertInteraction();
     expect(db.sqlite.prepare('SELECT version FROM runtime_schema_migrations WHERE version >= 27 ORDER BY version').all())
-      .toEqual(Array.from({ length: 14 }, (_, index) => ({ version: index + 27 })));
+      .toEqual(Array.from({ length: 16 }, (_, index) => ({ version: index + 27 })));
     db.close();
     db = openDatabase(file);
     expect(db.sqlite.prepare("SELECT status FROM plugin_interactions WHERE id = 'retained'").get()).toEqual({ status: 'pending' });
@@ -125,7 +125,7 @@ it.each([
       expect(db.sqlite.prepare('SELECT version, applied_at FROM runtime_schema_migrations ORDER BY version').all())
         .toEqual(expect.arrayContaining(history));
       expect(db.sqlite.prepare('SELECT version FROM runtime_schema_migrations WHERE version >= 33 ORDER BY version').all())
-        .toEqual([33, 34, 35, 36, 37, 38, 39, 40].map(version => ({ version })));
+        .toEqual([33, 34, 35, 36, 37, 38, 39, 40, 41, 42].map(version => ({ version })));
     };
     assertData();
     // Both new columns retain their authorization constraints after lineage repair.

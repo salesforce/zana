@@ -79,11 +79,20 @@ describe('hosts API', () => {
     expect(prepare.mock.calls.map(([identity]) => identity)).toEqual([
       { host: 'managed-alias' }, { host: 'managed-alias', user: 'sfwork' }, { host: 'managed-alias', user: 'sfwork' }
     ]);
+    const retryPreparationId = 'c7f8174c-df89-44b6-90e3-fec1c151b544';
+    for (const [path, target] of [['bootstrap', { projectId: 'managed-project' }], ['bootstrap', { ssh: { host: 'managed-alias' } }], [`${remote.id}/repair`, {}]] as const) {
+      const post = (id: string) => fetch(`${server!.url}api/v1/hosts/${path}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...target, retryPreparationId: id })
+      });
+      expect((await post('invalid')).status).toBe(400);
+      expect(await (await post(retryPreparationId)).text()).toContain('connection_preparation_failed');
+      expect(prepare).toHaveBeenLastCalledWith(expect.any(Object), expect.any(AbortSignal), expect.any(Function), retryPreparationId);
+    }
     const invalid = await fetch(`${server!.url}api/v1/hosts/bootstrap`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ssh: { host: '-bad' } }) });
-    expect(await invalid.text()).toContain('invalid_ssh'); expect(prepare).toHaveBeenCalledTimes(3);
+    expect(await invalid.text()).toContain('invalid_ssh'); expect(prepare).toHaveBeenCalledTimes(6);
     vi.spyOn(server!.ctx.hostHub, 'connectedHostIds').mockReturnValue([remote.id]);
     const reused = await fetch(`${server!.url}api/v1/hosts/bootstrap`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ssh: { host: 'managed-alias', user: 'sfwork' } }) });
-    expect(await reused.text()).toContain('already connected'); expect(prepare).toHaveBeenCalledTimes(3);
+    expect(await reused.text()).toContain('already connected'); expect(prepare).toHaveBeenCalledTimes(6);
     delete server!.ctx.plugins;
   });
   it('mints a join code without inserting a host row', async () => {

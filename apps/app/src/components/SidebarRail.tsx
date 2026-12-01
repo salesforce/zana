@@ -2,6 +2,7 @@ import {
   cloneElement,
   Fragment,
   useCallback,
+  useEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -27,6 +28,7 @@ import { getPluginSettingsRoutePath } from '../lib/route-paths.js';
 import { titleWithFixedShortcut, titleWithShortcut } from '../lib/keyboard-shortcut-settings.js';
 import { appNavigate } from '../lib/app-navigate.js';
 import { SidebarResizer } from './SidebarResizer.js';
+import { NewWindowButton } from './sidebar/NewWindowButton.js';
 import { SidebarFooterSlot } from './sidebar/SidebarFooterSlot.js';
 import {
   SortableNavItem,
@@ -42,13 +44,14 @@ import type { PaneContent } from '../lib/split-layout/types.js';
 import './sidebar/sidebar-appearance.css';
 import { useMobileNavDismiss } from './mobile-nav-context.js';
 import { RailProjects } from './sidebar/RailProjects.js';
-import { PROJECTS_SECTION_SORT_ID } from './sidebarNavOrder.js';
+import { isProjectsSection } from './sidebarNavOrder.js';
 import { MobileSidebarNav } from './MobileSidebarNav.js';
 
 export interface SidebarRailRow {
   kind: 'row';
   id: string;
   label: string;
+  viewProfileId?: string;
   /** Mobile promotes featured destinations and groups tools behind a disclosure. */
   mobileGroup?: 'featured' | 'tools';
   icon: ReactNode;
@@ -65,6 +68,8 @@ export interface SidebarRailRow {
   onClick?: (event: { preventDefault: () => void; metaKey?: boolean; ctrlKey?: boolean }) => void;
   /** When set, cmd-click and drag-to-edge open this content in the split workspace. */
   splitContent?: PaneContent;
+  /** Use a collection at this position while the desktop rail is expanded. */
+  expandedSection?: ReactElement;
   /** Row stays visible with navigation suppressed; `disabledReason` replaces the title tooltip. */
   disabled?: boolean;
   disabledReason?: string;
@@ -73,7 +78,16 @@ export interface SidebarRailRow {
 export interface SidebarRailSection {
   kind: 'section';
   id: string;
+  label?: string;
+  icon?: ReactNode;
   node: ReactElement;
+}
+
+export interface ProfileRailPreferences {
+  order: readonly string[];
+  hidden: string[];
+  save(order: readonly string[], hidden: readonly string[]): void;
+  customize(): void;
 }
 
 export type SidebarRailItem = SidebarRailRow | SidebarRailSection;
@@ -101,9 +115,10 @@ export function SidebarRail({
   trailingIds = [],
   items,
   header,
-  utilityStart,
+  newWindowProjectId,
   settingsRoutePath,
-  railVariant = 'expanded'
+  railVariant = 'expanded',
+  profileNavigation
 }: {
   className: string;
   navAriaLabel: string;
@@ -112,25 +127,41 @@ export function SidebarRail({
   trailingIds?: readonly string[];
   items: readonly SidebarRailItem[];
   header?: ReactNode;
-  utilityStart?: ReactNode;
+  newWindowProjectId?: string;
   /** Overrides remembered global settings for a project-scoped rail. */
   settingsRoutePath?: string;
   /** Icon-only 52px rail. Ignored in the mobile drawer. */
   railVariant?: 'expanded' | 'rail';
+  profileNavigation?: ProfileRailPreferences;
 }): ReactElement {
   const savedCollapsed = useUi((s) => s.sidebarCollapsed);
   const dismissMobileNav = useMobileNavDismiss();
   const rail = railVariant === 'rail' && !dismissMobileNav;
   const collapsed = (savedCollapsed && !dismissMobileNav) || rail;
-  const hiddenIds = useUi((s) => storageKey === PROJECT_NAV_ORDER_KEY ? s.projectSidebarNavHidden : s.sidebarNavHidden);
+  const globalHiddenIds = useUi((s) => storageKey === PROJECT_NAV_ORDER_KEY ? s.projectSidebarNavHidden : s.sidebarNavHidden);
+  const hiddenIds = profileNavigation?.hidden ?? globalHiddenIds;
   const hidden = new Set(hiddenIds ?? []);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const requestedSection = useRef<string | null>(null);
+  useEffect(() => {
+    if (rail || !requestedSection.current) return;
+    const sections = navRef.current?.querySelectorAll<HTMLElement>('[data-sortable-sidebar-section-id], [data-sidebar-section-id]');
+    const section = Array.from(sections ?? []).find(node => (node.dataset.sortableSidebarSectionId ?? node.dataset.sidebarSectionId) === requestedSection.current);
+    const control = section?.querySelector<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]');
+    control?.focus();
+    requestedSection.current = null;
+  }, [rail]);
   const collapseBehavior = useUi((s) => s.sidebarCollapseBehavior);
   const [popup, setPopup] = useState<SidebarNavigationPopupState | null>(null);
   const [saveError, setSaveError] = useState(false);
   const closePopup = useCallback(() => setPopup(null), []);
   const saveHidden = (ids: string[], resetOrder?: string[]) => {
     setSaveError(false);
+    if (profileNavigation) {
+      try { profileNavigation.save(resetOrder ?? profileNavigation.order, ids); } catch { setSaveError(true); }
+      return;
+    }
     void useUi.getState().setSidebarNavHidden(storageKey, ids, resetOrder).catch(() => setSaveError(true));
   };
   const { nav } = useRouteState();
@@ -145,7 +176,10 @@ export function SidebarRail({
     storageKey,
     items.map((item) => item.id),
     pinnedIds,
-    trailingIds
+    trailingIds,
+    profileNavigation && { order: profileNavigation.order, onChange: order => {
+      try { profileNavigation.save(order, profileNavigation.hidden); } catch { setSaveError(true); }
+    } }
   );
   const {
     pinnedNavIds,
@@ -161,7 +195,9 @@ export function SidebarRail({
   const orderedIds = [...pinnedNavIds, ...sortableNavIds, ...trailingNavIds];
   const rows = orderedIds.map((id) => itemsById.get(id)!).filter((item): item is SidebarRailRow => item.kind === 'row');
   const hiddenRows = rows.filter((row) => hidden.has(row.id));
-  const visibleIds = (ids: readonly string[]) => ids.filter((id) => itemsById.get(id)?.kind === 'section' || !hidden.has(id));
+  const hasExpandedCollection = !rail && rows.some((row) => row.expandedSection && !hidden.has(row.id));
+  const visibleIds = (ids: readonly string[]) => ids.filter((id) =>
+    !hidden.has(id) || (!profileNavigation && itemsById.get(id)?.kind === 'section'));
   const openContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
     const row = target.closest<HTMLElement>('[data-sidebar-nav-id]');
@@ -178,13 +214,22 @@ export function SidebarRail({
   const renderItem = (id: string, sortable: boolean, inMenu = false) => {
     const item = itemsById.get(id);
     if (!item) return null;
-    if (item.kind === 'section') {
-      if (rail) {
-        // Rail: Projects collapse to an icon switcher; the Sessions tree has no icon form.
-        return id === PROJECTS_SECTION_SORT_ID ? <RailProjects key={id} /> : null;
-      }
+    if (item.kind === 'section' && rail) {
+      if (isProjectsSection(id)) return <RailProjects key={id} />;
+      if (!item.label || !item.icon) return null;
+      return <button key={id} className="nav-item" type="button" title={item.label} aria-label={item.label}
+        onClick={() => {
+          requestedSection.current = id;
+          useUi.getState().setSidebarMode('expanded');
+        }}>
+        <span className="nav-item-icon">{item.icon}</span>
+      </button>;
+    }
+    const collection = item.kind === 'section' ? item.node
+      : !rail && !dismissMobileNav && !inMenu ? item.expandedSection : undefined;
+    if (collection) {
       const section = cloneElement(
-        item.node as ReactElement<{
+        collection as ReactElement<{
           dragHandle?: HTMLAttributes<HTMLElement>;
           onNavigate?: (event: { preventDefault: () => void }) => void;
         }>,
@@ -192,7 +237,7 @@ export function SidebarRail({
       );
       if (!sortable) {
         return (
-          <div key={id} className="sidebar-section-sortable">
+          <div key={id} className="sidebar-section-sortable" data-sidebar-section-id={id}>
             {section}
           </div>
         );
@@ -203,6 +248,7 @@ export function SidebarRail({
         </SortableSidebarSection>
       );
     }
+    if (item.kind === 'section') return null;
     const row = item.splitContent && !dismissMobileNav && !inMenu ? (
       <SplitEnabledNavRow
         item={item}
@@ -220,6 +266,7 @@ export function SidebarRail({
         badge={item.badge}
         running={item.running}
         to={item.to}
+        viewProfileId={item.viewProfileId}
         disabled={item.disabled}
         disabledReason={item.disabledReason}
         role={inMenu ? 'menuitem' : undefined}
@@ -263,8 +310,8 @@ export function SidebarRail({
         onDragEnd={onDragEnd}
       >
         <div className="sidebar-sections" onContextMenu={openContextMenu}>
-          <nav
-            className="sidebar-nav sidebar-nav--sortable"
+          <nav ref={navRef}
+            className={`sidebar-nav sidebar-nav--sortable${hasExpandedCollection ? ' sidebar-nav--with-collection' : ''}`}
             aria-label={navAriaLabel}
             data-testid="sidebar-navigation"
             onKeyDown={(event) => {
@@ -287,7 +334,10 @@ export function SidebarRail({
       {saveError && <span role="alert" className="sidebar-navigation-error">Couldn’t save sidebar visibility. Try again.</span>}
       {popup && <SidebarNavigationPopup popup={popup} rows={rows} hidden={hidden} pinnedIds={pinnedIds} drag={drag}
         returnFocus={moreButton} onClose={closePopup}
-        onCustomize={() => setPopup({ ...popup, kind: 'customize' })}
+        onCustomize={() => {
+          if (profileNavigation) { closePopup(); profileNavigation.customize(); }
+          else setPopup({ ...popup, kind: 'customize' });
+        }}
         onVisibleChange={(id, visible) => saveHidden(visible ? (hiddenIds ?? []).filter((key) => key !== id) : [...(hiddenIds ?? []), id])}
         onReset={() => {
           useUi.getState().setSidebarCollapseBehavior('two-state');
@@ -298,7 +348,6 @@ export function SidebarRail({
         onCollapseBehaviorChange={(b) => useUi.getState().setSidebarCollapseBehavior(b)} />}
       {storageKey !== PROJECT_NAV_ORDER_KEY && <SidebarFooterSlot />}
       <div className="sidebar-utility-bar" aria-label="Sidebar utilities">
-        {utilityStart}
         <Link
           to={settingsRoutePath ?? routeMemory.settingsRoutePath}
           className={`sidebar-utility-button sidebar-utility-button--settings ${nav === 'settings' ? 'active' : ''}`}
@@ -308,28 +357,11 @@ export function SidebarRail({
           onClick={() => dismissMobileNav?.()}
         >
           <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
-          {!collapsed && <span>Settings</span>}
         </Link>
-        <button
-          ref={moreButton}
-          type="button"
-          className={`sidebar-utility-button sidebar-utility-button--more${hiddenRows.some((row) => row.active) ? ' has-active' : ''}`}
-          aria-label="More"
-          title="More"
-          aria-haspopup="menu"
-          aria-expanded={popup !== null}
-          onClick={() => {
-            if (popup) { closePopup(); return; }
-            // The utility bar sits at the bottom of the rail, so the menu opens upward.
-            const rect = moreButton.current!.getBoundingClientRect();
-            setPopup({ kind: 'more', x: rect.left, y: rect.top - 4, placement: 'above' });
-          }}
-        >
-          <Ellipsis size={18} aria-hidden="true" />
-        </button>
+        <NewWindowButton projectId={newWindowProjectId} />
         <button
           type="button"
-          className="sidebar-utility-button"
+          className="sidebar-utility-button sidebar-utility-button--report-bug"
           aria-label="Report a bug"
           title="Report a bug"
           onClick={() => openBugReport()}
@@ -364,6 +396,23 @@ export function SidebarRail({
             </button>
           );
         })}
+        <button
+          ref={moreButton}
+          type="button"
+          className={`sidebar-utility-button sidebar-utility-button--more${hiddenRows.some((row) => row.active) ? ' has-active' : ''}`}
+          aria-label="More"
+          title="More"
+          aria-haspopup="menu"
+          aria-expanded={popup !== null}
+          onClick={() => {
+            if (popup) { closePopup(); return; }
+            // The utility bar sits at the bottom of the rail, so the menu opens upward.
+            const rect = moreButton.current!.getBoundingClientRect();
+            setPopup({ kind: 'more', x: rect.left, y: rect.top - 4, placement: 'above' });
+          }}
+        >
+          <Ellipsis size={18} aria-hidden="true" />
+        </button>
       </div>
       {!dismissMobileNav && !rail && <SidebarResizer />}
     </aside>
@@ -402,6 +451,7 @@ function SplitEnabledNavRow({
       badge={item.badge}
       running={item.running}
       to={item.to}
+      viewProfileId={item.viewProfileId}
       disabled={item.disabled}
       disabledReason={item.disabledReason}
       accessory={
@@ -435,7 +485,7 @@ function SplitEnabledNavRow({
   );
 }
 
-function SidebarNavRow({
+export function SidebarNavRow({
   label,
   icon,
   active,
@@ -445,6 +495,7 @@ function SidebarNavRow({
   badge,
   running,
   to,
+  viewProfileId,
   accessory,
   disabled,
   disabledReason,
@@ -462,6 +513,7 @@ function SidebarNavRow({
   badge?: ReactNode;
   running?: boolean;
   to: string;
+  viewProfileId?: string;
   accessory?: ReactNode;
   disabled?: boolean;
   disabledReason?: string;
@@ -475,6 +527,7 @@ function SidebarNavRow({
   return (
     <Link
       to={to}
+      state={viewProfileId ? { viewProfileId } : undefined}
       {...rest}
       data-testid={testId}
       className={`nav-item ${active ? 'active' : ''} ${disabled ? 'nav-item--disabled' : ''}`}

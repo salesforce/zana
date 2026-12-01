@@ -191,7 +191,7 @@ export type HostBootstrapEvent =
   | { type: 'log'; text: string }
   | { type: 'stage'; stage: HostBootstrapStage; status: 'running' | 'passed' | 'failed'; reason?: string; limitMs?: number }
   | { type: 'done'; hostId: string }
-  | { type: 'error'; code: string; message: string; pairingCommand?: string };
+  | { type: 'error'; code: string; message: string; pairingCommand?: string; retryPreparationId?: string };
 
 export interface ProjectFileScope { projectId: string; hostId: string; environmentId?: string }
 
@@ -446,13 +446,14 @@ export interface CcApi {
     ): Promise<Host>;
     retryUpdate(id: string): Promise<{ ok: true }>;
     remove(id: string): Promise<{ ok: true }>;
-    bootstrap(projectId: string, onEvent?: (event: HostBootstrapEvent) => void): Promise<HostBootstrapEvent[]>;
+    bootstrap(projectId: string, onEvent?: (event: HostBootstrapEvent) => void, retryPreparationId?: string): Promise<HostBootstrapEvent[]>;
     /** Host-only install for an SSH identity, through the persistent tunnel when no public origin is usable. */
     bootstrapBySsh(
       ssh: { host: string; user?: string },
-      onEvent?: (event: HostBootstrapEvent) => void
+      onEvent?: (event: HostBootstrapEvent) => void,
+      retryPreparationId?: string
     ): Promise<HostBootstrapEvent[]>;
-    repair(id: string, onEvent?: (event: HostBootstrapEvent) => void): Promise<HostBootstrapEvent[]>;
+    repair(id: string, onEvent?: (event: HostBootstrapEvent) => void, retryPreparationId?: string): Promise<HostBootstrapEvent[]>;
     updateSshIdentity(
       id: string,
       patch: { host: string; user?: string; proxyJump?: string }
@@ -1352,6 +1353,8 @@ export interface CcApi {
     }>;
   };
   app: {
+    /** Tell main a modal backdrop is showing (and how dark it is, 0-1), so the Windows caption buttons dim under it. */
+    setModalOpen?(open: boolean, alpha?: number): Promise<void>;
     previewAgentSound?(kind: import('@zana-ai/zcc-domain/product').AgentSoundKind): Promise<void>;
     getAgentSoundFiles?(): Promise<import('@zana-ai/zcc-domain/product').AgentSoundFilesSelection>;
     chooseAgentSoundFile?(kind: import('@zana-ai/zcc-domain/product').AgentSoundKind): Promise<{ name: string } | null>;
@@ -1471,11 +1474,17 @@ export interface CcApi {
   /** Multi-window control surface (project, plugin view and thread view windows). */
   windows: {
     /**
-     * Open (or focus) a window locked to a single project — the renderer-side
-     * half of "Open in New Window". Main validates the id and de-dupes against
+     * Open (or focus) a window scoped to a single project.
+     * Main validates the id and de-dupes against
      * an existing window for the same project. Resolves `true` once handled.
      */
     openProject(projectId: string): Promise<boolean>;
+    /** Always create an independent shell window, optionally starting in a registered project. */
+    openNew(projectId?: string): Promise<boolean>;
+    /** Return this project window to its cross-project shell. */
+    leaveProject(destination: 'projects' | 'settings'): Promise<boolean>;
+    /** Auxiliary windows leave app-wide startup work to the primary window. */
+    readonly secondary: boolean;
     /**
      * Open (or focus) a window showing one plugin project tab. Main checks the
      * project and plugin; the window's renderer checks the tab opted in with
@@ -2198,6 +2207,7 @@ export interface CcApi {
     delete(id: string): Promise<void>;
     /** Run a prompt with template vars and return the result (Test button). */
     test(id: string, vars: Record<string, string>): Promise<LlmRunResult>;
+    customizeView(input: { request: string; view: string }): Promise<LlmRunResult>;
     revealDir(): Promise<{ ok: boolean; path: string; message?: string }>;
     /** Ids of providers usable right now (registered + key/binary present). */
     availableProviders(): Promise<LlmProviderId[]>;

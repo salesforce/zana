@@ -34,7 +34,9 @@ interface PluginPanelToolRequest {
   handled: boolean;
 }
 
-const PluginPagePanelContext = createContext<PluginThreadPanelPage | null>(null);
+/** The enclosing host page supplies the fixed Project of a project tab, including in split layouts. */
+type HostPanelPage = PluginThreadPanelPage & { projectId?: string };
+const PluginPagePanelContext = createContext<HostPanelPage | null>(null);
 const PluginPagePanelOpenContext = createContext<boolean | undefined>(undefined);
 const PluginPagePublicationScopeContext = createContext<object | undefined>(undefined);
 
@@ -42,14 +44,14 @@ const PluginPagePublicationScopeContext = createContext<object | undefined>(unde
  * Marks a plugin page as sitting beside a host side panel (`useZccContext().sidePanel`);
  * `open` is whether that panel is showing (`useZccContext().sidePanelOpen`).
  */
-export function PluginPagePanelProvider({ page, open, publicationScope, children }: { page: PluginThreadPanelPage; open?: boolean; publicationScope?: object; children: ReactNode }) {
+export function PluginPagePanelProvider({ page, open, publicationScope, children }: { page: HostPanelPage; open?: boolean; publicationScope?: object; children: ReactNode }) {
   return createElement(PluginPagePanelContext.Provider, { value: page },
     createElement(PluginPagePanelOpenContext.Provider, { value: open },
       createElement(PluginPagePublicationScopeContext.Provider, { value: publicationScope }, children)));
 }
 
 /** The page whose side panel encloses the caller, or null outside one. */
-export function usePluginPagePanel(): PluginThreadPanelPage | null {
+export function usePluginPagePanel(): HostPanelPage | null {
   return useContext(PluginPagePanelContext);
 }
 

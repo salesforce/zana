@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   show: vi.fn(async () => true),
   navigate: null as null | ((path: string) => void)
 }));
+vi.mock('@/lib/product-ws', () => ({ subscribeProductWs: () => () => {} }));
 vi.mock('@/lib/monaco-loader', () => ({}));
 vi.mock('@/store', () => ({ useData: (select: (state: typeof h.state) => unknown) => select(h.state) }));
 vi.mock('@/components/HostDialogs', () => ({ HostDialogs: () => null }));

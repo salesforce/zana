@@ -27,6 +27,7 @@ import {
 } from '../../components/thread/thread-timeline-model.js';
 import { ThreadDetailActions, ThreadDetailHeading, ThreadPromptModeCard, ThreadStatusBadge, ThreadTodoCard } from '../../components/thread/timeline/ThreadBanners.js';
 import { ThreadDetailContext } from '../../components/thread/ThreadDetailContext.js';
+import { ThreadParentLink } from '../../components/thread/ThreadParentLink.js';
 import { useLiveThreadContext } from '../../components/thread/useLiveThreadContext.js';
 import {
   BackgroundCommandsCard,
@@ -35,6 +36,7 @@ import {
   QueuedMessagesCard
 } from '../../components/thread/timeline/ComposerStackCards.js';
 import { ThreadDetailOverflow } from '../../components/thread/ThreadDetailOverflow.js';
+import { MobileMoreMenu } from '../../components/MobilePageHeader.js';
 import { DetachedThread, useThreadDetached } from '../../components/thread/DetachedThread.js';
 import { ThreadDetailSearch } from '../../components/thread/ThreadDetailSearch.js';
 import { createCoalescedRunner } from '../../lib/coalesced-runner.js';
@@ -44,7 +46,7 @@ import { useRouteState } from '../../hooks/useRouteState.js';
 import { useCompactLayout } from '../../hooks/useCompactLayout.js';
 import { useHosts } from '../../hooks/useHosts.js';
 import { sessionLocation } from '../../lib/session-location.js';
-import { pendingChildThreads, useThreads, type ThreadListItem } from '../../thread-store.js';
+import { pendingChildThreads, useThreads, type ThreadLaunchParent, type ThreadListItem } from '../../thread-store.js';
 import { useData } from '../../store.js';
 import { useThreadFindTarget } from '../../lib/use-thread-find-target.js';
 import { ThreadPendingInteractionBanner } from '../../components/thread/pending-interactions/ThreadPendingInteractionBanner.js';
@@ -147,6 +149,7 @@ function ThreadDetailBody({
   showSecondaryPanel = !embedded,
   mobileTitleInShell = false,
   modal = false,
+  autoFocusComposer = true,
   leadingContent,
   messageActions,
   includePluginMessageActions = true
@@ -164,6 +167,8 @@ function ThreadDetailBody({
   mobileTitleInShell?: boolean;
   /** Hosted in the thread inspector modal; dialog close/fullscreen live on the modal header. */
   modal?: boolean;
+  /** A preview dialog keeps initial keyboard focus on the dialog itself. */
+  autoFocusComposer?: boolean;
   leadingContent?: ReactNode;
   messageActions?: readonly ThreadChatMessageAction[];
   includePluginMessageActions?: boolean;
@@ -283,6 +288,7 @@ function ThreadDetailBody({
   const [backgroundCommands, setBackgroundCommands] = useState<TimelineViewWorkflowWorkRow[]>([]);
   const [modelFallback, setModelFallback] = useState<ThreadTimelineModelFallback | null>(null);
   const [parentThreadId, setParentThreadId] = useState<string | null>(null);
+  const [launchParent, setLaunchParent] = useState<ThreadLaunchParent | null>(null);
   const [pluginOwner, setPluginOwner] = useState<{ threadId: string; id: string } | null>(null);
   const [originKind, setOriginKind] = useState<string | null>(null);
   const [promptMode, setPromptMode] = useState<{ mode: string; prompt?: string } | null>(null);
@@ -492,6 +498,7 @@ function ThreadDetailBody({
         serviceTier?: string | null;
         permissionMode?: string | null;
         parentThreadId?: string | null;
+        launchParent?: ThreadLaunchParent | null;
         visibility?: ThreadListItem['visibility'];
         originKind?: unknown;
         originPluginId?: string | null;
@@ -520,6 +527,7 @@ function ThreadDetailBody({
         ? (previous?.threadId === threadId && previous.id === owner ? previous : { threadId, id: owner })
         : null);
       setParentThreadId(thread.parentThreadId ?? null);
+      setLaunchParent(thread.launchParent ?? null);
       setOriginKind(typeof thread.originKind === 'string' ? thread.originKind : null);
       if (thread.id) {
         const existing = useThreads.getState().threads.find((row) => row.id === thread.id);
@@ -537,6 +545,7 @@ function ThreadDetailBody({
           isWorktree: thread.isWorktree ?? false,
           archivedAt: thread.archivedAt ?? null,
           parentThreadId: thread.parentThreadId ?? null,
+          launchParent: thread.launchParent,
           visibility: thread.visibility,
           originPluginId: owner === undefined ? existing?.originPluginId : owner,
           hasPendingInteraction: Boolean(thread.hasPendingInteraction),
@@ -996,6 +1005,9 @@ function ThreadDetailBody({
     });
   }, [planExitPending, threadId]);
 
+  const canOpenTools = !panel.state.isOpen && showSecondaryPanel;
+  const hideBasicChat = basic && showSecondaryPanel && panel.state.isOpen && (basicCompact || panel.state.isMaximized);
+  const parentLink = launchParent && <ThreadParentLink parent={launchParent} inModal={modal} />;
   const overflow = (
     <ThreadDetailOverflow
       threadId={threadId}
@@ -1006,6 +1018,7 @@ function ThreadDetailBody({
       onRenamed={setTitle}
       onUnread={() => setLastReadSeq(0)}
       onSearch={mobileControlsTarget ? () => setMobileSearchOpen(true) : undefined}
+      onOpenTools={compact && canOpenTools ? panel.open : undefined}
       extraActions={mobileControlsTarget ? <div className="mobile-menu-labeled"><PluginThreadHeaderActions threadId={threadId} projectId={projectId} /></div> : undefined}
     />
   );
@@ -1023,8 +1036,8 @@ function ThreadDetailBody({
       <div className="thread-detail-split">
       <div className={dockEnabled ? "thread-tool-main" : "thread-tool-main--legacy"}>
       <div ref={mainRef} className="thread-detail-main"
-        hidden={basic && showSecondaryPanel && panel.state.isOpen && (basicCompact || panel.state.isMaximized)}
-        inert={basic && showSecondaryPanel && panel.state.isOpen && (basicCompact || panel.state.isMaximized) || undefined}>
+        hidden={!compact && hideBasicChat}
+        inert={hideBasicChat || (compact && panelOpen) || undefined}>
         <header className="thread-detail-header thread-detail-header--balanced" data-title-in-shell={Boolean(mobileTitleTarget) || undefined} data-controls-in-shell={Boolean(mobileControlsTarget) || undefined}>
           <ThreadDetailHeading
             title={title}
@@ -1043,7 +1056,7 @@ function ThreadDetailBody({
                 ? (event) => pane.beginPaneDrag?.(event, title)
                 : undefined
             }
-            status={!mobileControlsTarget ? <ThreadStatusBadge status={status} waitingOnUser={awaitingUser} thinking={thinking} /> : null}
+            status={!compact ? <ThreadStatusBadge status={status} waitingOnUser={awaitingUser} thinking={thinking} /> : null}
             metadata={!mobileControlsTarget && Boolean(title) && <><span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span><span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}><ThreadDetailContext key={threadId} agent={{
               providerId: threadProviderId,
               model: threadModel,
@@ -1051,7 +1064,7 @@ function ThreadDetailBody({
               machineName: executionLocation.machineName,
               machineRemote: executionLocation.remote,
               branchName: displayedBranch ?? null
-            }} /></span></>}
+            }} /></span>{parentLink}</>}
           />
           <ThreadDetailActions target={mobileControlsTarget}>
             {(!mobileControlsTarget || mobileSearchOpen) && <ThreadDetailSearch
@@ -1066,16 +1079,17 @@ function ThreadDetailBody({
               matchCount={searchActive && !search.pending ? search.matches.length : undefined}
               partial={searchActive && search.partial}
             />}
-            {mobileControlsTarget && <ThreadStatusBadge status={status} waitingOnUser={awaitingUser} thinking={thinking} />}
             {!mobileControlsTarget && <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}><PluginThreadHeaderActions threadId={threadId} projectId={projectId} /></span>}
             <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}><SplitPaneHeaderActions /></span>
-            {dockEnabled ? <button type="button" className="icon-btn basic-thread-advanced-chrome" hidden={basic}
-              aria-label={dockPanels.bottom.isOpen && !toolDock.dock.collapsed ? 'Hide bottom panel' : 'Show bottom panel'}
-              title={dockPanels.bottom.isOpen && !toolDock.dock.collapsed ? 'Hide bottom panel' : 'Show bottom panel'}
-              aria-pressed={dockPanels.bottom.isOpen && !toolDock.dock.collapsed}
-              onClick={() => !dockPanels.bottom.isOpen ? addDockTab('bottom')
-                : toolDock.update(current => ({ ...current, collapsed: !current.collapsed, maximized: false }))}><PanelBottom size={14} /></button> : null}
-            {!panel.state.isOpen && showSecondaryPanel ? (
+            {dockEnabled ? <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}>
+              <button type="button" className="icon-btn"
+                aria-label={dockPanels.bottom.isOpen && !toolDock.dock.collapsed ? 'Hide bottom panel' : 'Show bottom panel'}
+                title={dockPanels.bottom.isOpen && !toolDock.dock.collapsed ? 'Hide bottom panel' : 'Show bottom panel'}
+                aria-pressed={dockPanels.bottom.isOpen && !toolDock.dock.collapsed}
+                onClick={() => !dockPanels.bottom.isOpen ? addDockTab('bottom')
+                  : toolDock.update(current => ({ ...current, collapsed: !current.collapsed, maximized: false }))}><PanelBottom size={14} /></button>
+            </span> : null}
+            {!compact && canOpenTools ? (
               <button
                 type="button"
                 className="icon-btn"
@@ -1087,9 +1101,13 @@ function ThreadDetailBody({
                 <PanelRight size={14} />
               </button>
             ) : null}
+            {compact && basic && canOpenTools && <MobileMoreMenu title="Conversation">
+              <button type="button" onClick={panel.open}><PanelRight size={16} aria-hidden="true" /> Thread tools</button>
+            </MobileMoreMenu>}
             <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}>{overflow}</span>
           </ThreadDetailActions>
         </header>
+        {(mobileTitleTarget || mobileControlsTarget) && parentLink && <div className="thread-detail-mobile-parent">{parentLink}</div>}
         <div className="thread-detail-body">
           {basic && openingThread ? (
             <p className="basic-thread-loading" role="status">Loading conversation…</p>
@@ -1198,7 +1216,7 @@ function ThreadDetailBody({
                 threadId={threadId}
                 onRunTerminal={startPanelTerminal}
                 project={project ?? undefined}
-                autoFocus={!embedded && pane?.isFocused !== false && pendingInteractions.length === 0}
+                autoFocus={autoFocusComposer && !embedded && pane?.isFocused !== false && pendingInteractions.length === 0}
                 status={status}
                 inFlightRetry={inFlightRetry}
                 sendBlocked={pendingInteractions.length > 0}

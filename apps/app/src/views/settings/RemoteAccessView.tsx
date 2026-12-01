@@ -6,6 +6,7 @@ import { hasDesktopBridge } from '../../lib/app-surface.js';
 import { ipcErrorMessage, isConnectAccessRevoked } from '../../lib/ipc-error.js';
 import { useHosts } from '../../hooks/useHosts.js';
 import { Modal } from '../../components/Modal.js';
+import { InstanceMenu } from '../../components/InstanceMenu.js';
 import { PhoneAccountConnection } from './PhoneAccountConnection.js';
 import { ConnectCodePairing } from './ConnectCodePairing.js';
 import { SharedPreviews } from './SharedPreviews.js';
@@ -123,8 +124,10 @@ export function RemoteAccessView({ config, onConfigDraft }: {
   </section>;
 
   return <section className="remote-access-card" aria-label="Remote access setup">
-    <header className="remote-access-heading"><div><span className="remote-access-eyebrow">This computer</span>
-      <h1>Remote access</h1><p>Use this computer’s Zana from your phone or another browser.</p></div></header>
+    <header className="remote-access-heading">
+      <div className="remote-access-title"><h1>Remote access</h1><InstanceMenu /></div>
+      <p>Use this computer’s Zana from your phone or another browser.</p>
+    </header>
     {unlinked && !linked && <p className="remote-access-flash" role="status"><Check size={16} aria-hidden="true" /> Computer unlinked. Your local work keeps running.</p>}
     <section className="remote-access-connection" aria-label="This computer’s remote access">
       <div className="remote-access-computer"><span className="remote-access-computer-icon"><Laptop size={21} aria-hidden="true" /></span>

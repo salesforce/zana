@@ -1,3 +1,4 @@
+import { validateProfileBotDirectory } from './internal/profile-bot-directory.js';
 import type { ComponentType, ReactNode, HTMLAttributes } from 'react';
 import type { JsonValue } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ProjectIcon } from '@zana-ai/zcc-domain';
@@ -15,6 +16,52 @@ export interface PluginSlotBase {
 export interface PluginNavPanelProps {
   pluginId: string;
   subPath: string;
+  /** Present when the page is displayed by its active view. */
+  viewProfile?: PluginViewProfileBinding;
+}
+
+
+export interface PluginProfileBot {
+  id: string;
+  name: string;
+  projectId: string;
+  color?: string;
+  /** Stable template identity within this contributor's namespace. */
+  templateKey?: string;
+  suggestedProfiles?: readonly string[];
+  recordKinds?: readonly string[];
+}
+
+export interface PluginProfileBotDirectory {
+  list(pluginId: string): Promise<readonly PluginProfileBot[]>;
+  open(pluginId: string, botId: string): Promise<string>;
+  changeChannel?: string;
+  /** Resolve an existing record thread, or send an explicit first message to it. */
+  recordThread?(pluginId: string, botId: string, page: import('@zana-ai/zcc-domain/thread-runtime').PluginPageContext,
+    send?: { prompt: string; requestId: string }): Promise<string | null>;
+}
+
+export interface PluginViewProfileBinding {
+  /** Installed pins currently available for this view. The host verifies record access on use. */
+  pinnedBots?: readonly { contributorId: string; botId: string; name: string; projectId: string; recordKinds?: readonly string[] }[];
+  id: string;
+  connectionId?: string;
+  showContext: boolean;
+  setConnection(id: string | undefined): void;
+}
+
+export interface PluginWorkModeRegistration {
+  sidebar: ComponentType<PluginWorkModeSidebarProps>;
+  /** Name for this sidebar collection in the view editor. */
+  sidebarLabel?: string;
+  /** Set false when this work mode has no optional record context. Defaults to true. */
+  supportsRecordContext?: boolean;
+  /** Without destinations, the sidebar retains ownership of its navigation. */
+  destinations?: readonly { id: string; label: string; icon?: string; visible?: boolean }[];
+  destinationPath?(id: string, connectionId?: string): string;
+  /** Return the destination IDs that can open a related subpath, such as a record or filtered list. */
+  destinationForPath?(subPath: string): string | readonly string[] | undefined;
+  listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
 }
 
 export const PLUGIN_NAV_PANEL_PLACEMENTS = ['sidebar', 'extensions', 'unlisted'] as const;
@@ -32,11 +79,38 @@ export function navPanelListsInExtensionsHub(placement?: PluginNavPanelPlacement
 
 export interface BasicSidebarSectionProps {
   searchQuery: string;
+  /** The section is displayed in the compact navigation drawer. */
+  compact?: boolean;
   activeThreadId: string | null;
   projectIds: readonly string[];
   openThread(threadId: string): void;
   /** Omit these threads from ordinary history while the section represents them. */
   registerThreads(threadIds: readonly string[]): () => void;
+}
+
+export interface PluginSidebarSectionProps {
+  activeThreadId: string | null;
+  openThread(threadId: string): void;
+  /** Opens the plugin’s full panel from its expanded sidebar section. */
+  panelLink: ReactNode;
+  dragHandle?: HTMLAttributes<HTMLElement>;
+  onNavigate?: (event: { preventDefault(): void }) => void;
+}
+
+export interface PluginActivityPanelProps {
+  /** The drawer's project scope, or null when showing all projects. */
+  projectId: string | null;
+  /** Close the drawer after navigating to an activity item. */
+  onNavigate(): void;
+  /** Report the current number of working bots in this project scope. */
+  onWorkingCountChange(count: number): void;
+}
+
+export interface PluginWorkModeSidebarProps extends PluginNavPanelProps {
+  /** True when the displayed page belongs to this contributor. */
+  active?: boolean;
+  /** Open this mode's page or an item within it. */
+  openPage(subPath?: string): void;
 }
 
 export interface PluginNavPanelRegistration extends PluginSlotBase {
@@ -53,6 +127,13 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
   component: ComponentType<PluginNavPanelProps>;
   experimental_sidebarAccessory?: ComponentType;
   experimental_basicSidebarSection?: ComponentType<BasicSidebarSectionProps>;
+  /** Replaces the destination row in the expanded desktop sidebar. */
+  experimental_sidebarSection?: ComponentType<PluginSidebarSectionProps>;
+  /** Contributes recent or live bot activity to the titlebar's Bot activity tab. */
+  experimental_activityPanel?: ComponentType<PluginActivityPanelProps>;
+  /** Presents this page as a switchable mode in the unscoped desktop shell. */
+  experimental_workMode?: PluginWorkModeRegistration;
+  experimental_profileBots?: PluginProfileBotDirectory;
   headerContent?: ComponentType<PluginNavPanelProps>;
 }
 
@@ -1072,6 +1153,9 @@ export interface ZccNavigate {
   supportsContextReferences?: true;
   /** Adds a copied snapshot to the owning thread's draft, without sending. */
   addThreadContext?(reference: import('./context-reference.js').ContextReference): boolean;
+  /** Conversations linked to the record currently published by this mounted plugin page. */
+  recordConversations?(view: string): Promise<readonly { id: string; title: string | null; projectId: string }[]>;
+  onRecordConversationsChanged?(listener: () => void): () => void;
   openPanelAgent(options: ZccPanelAgentOptions): boolean;
   /**
    * Open one of this plugin's `threadPanelAction` tabs in this page's side
@@ -1188,7 +1272,7 @@ export type ZccPanelAgentOptions =
        * doc id); it is recorded as the agent's starting view in place of the page's
        * current route, so a page without routes (a project tab) can still name it.
        */
-      draft: { prompt: string; projectId?: string; view?: string; selection?: import('./editor-selection.js').EditorSelection; references?: readonly import('./context-reference.js').ContextReference[] };
+      draft: { prompt: string; bot?: { contributorId: string; botId: string; recordKind: string; connectionLabel: string }; projectId?: string; view?: string; selection?: import('./editor-selection.js').EditorSelection; references?: readonly import('./context-reference.js').ContextReference[] };
       title?: string;
     };
 
@@ -1411,6 +1495,43 @@ function requireUniqueId(kind: string, seen: Set<string>, id: string): void {
   seen.add(id);
 }
 
+function validateWorkMode(kind: string, mode: PluginWorkModeRegistration): PluginWorkModeRegistration {
+  const sidebar = requireComponent<PluginWorkModeRegistration['sidebar']>(kind, 'experimental_workMode.sidebar', mode.sidebar);
+  const value: PluginWorkModeRegistration = { sidebar };
+  if (mode.sidebarLabel !== undefined) {
+    const label = requireNonEmptyString(kind, 'sidebarLabel', mode.sidebarLabel);
+    if (label.length > 80) throw new Error(`${kind}: sidebarLabel too long`);
+    value.sidebarLabel = label;
+  }
+  if (mode.supportsRecordContext !== undefined) {
+    if (typeof mode.supportsRecordContext !== 'boolean') throw new Error(`${kind}: supportsRecordContext must be a boolean`);
+    value.supportsRecordContext = mode.supportsRecordContext;
+  }
+  if (mode.destinations !== undefined) {
+    if (!Array.isArray(mode.destinations) || !mode.destinations.length || mode.destinations.length > 40) {
+      throw new Error(`${kind}: work mode destinations must contain 1–40 entries`);
+    }
+    const ids = new Set<string>();
+    value.destinations = mode.destinations.map(destination => {
+      if (!destination || typeof destination.id !== 'string' || destination.id.length > 80
+        || !PLUGIN_SLOT_ID_PATTERN.test(destination.id) || ids.has(destination.id)) {
+        throw new Error(`${kind}: invalid or duplicate work mode destination id`);
+      }
+      ids.add(destination.id);
+      const label = requireNonEmptyString(kind, 'destination label', destination.label);
+      if (label.length > 80) throw new Error(`${kind}: destination label too long`);
+      return { id: destination.id, label, ...(typeof destination.visible === 'boolean' ? { visible: destination.visible } : {}), ...(typeof destination.icon === 'string' ? { icon: destination.icon } : {}) };
+    });
+  }
+  for (const key of ['destinationPath', 'destinationForPath', 'listConnections'] as const) {
+    if (mode[key] !== undefined && typeof mode[key] !== 'function') throw new Error(`${kind}: invalid work mode ${key}`);
+  }
+  if (mode.destinationPath) value.destinationPath = mode.destinationPath;
+  if (mode.destinationForPath) value.destinationForPath = mode.destinationForPath;
+  if (mode.listConnections) value.listConnections = mode.listConnections;
+  return value;
+}
+
 function requireNonEmptyString(kind: string, field: string, value: unknown): string {
   if (typeof value !== 'string' || value.length === 0) {
     throw new Error(`${kind}: "${field}" must be a non-empty string`);
@@ -1586,12 +1707,24 @@ export function collectPluginApp(
         ) {
           throw new Error(`${kind}: "experimental_basicSidebarSection" must be a React component function when set`);
         }
+        if (registration.experimental_sidebarSection !== undefined && typeof registration.experimental_sidebarSection !== 'function') {
+          throw new Error(`${kind}: "experimental_sidebarSection" must be a React component function when set`);
+        }
+        if (registration.experimental_activityPanel !== undefined && typeof registration.experimental_activityPanel !== 'function') {
+          throw new Error(`${kind}: "experimental_activityPanel" must be a React component function when set`);
+        }
         if (
           registration.placement !== undefined &&
           !PLUGIN_NAV_PANEL_PLACEMENTS.includes(registration.placement)
         ) {
           throw new Error(`${kind}: "placement" must be "sidebar", "extensions", or "unlisted"`);
         }
+        const directory = validateProfileBotDirectory(kind, registration.experimental_profileBots);
+        const workMode = registration.experimental_workMode;
+        if (workMode !== undefined && (!workMode || registration.placement === 'extensions')) {
+          throw new Error(`${kind}: work modes require a standalone plugin page`);
+        }
+        const registeredMode = workMode && validateWorkMode(kind, workMode);
         set.navPanels.push(
           stamp({
             id,
@@ -1601,10 +1734,14 @@ export function collectPluginApp(
             ...(registration.placement ? { placement: registration.placement } : {}),
             component: requireComponent(kind, 'component', registration.component),
             ...(registration.experimental_basicSidebarSection ? { experimental_basicSidebarSection: registration.experimental_basicSidebarSection } : {}),
+            ...(registration.experimental_sidebarSection ? { experimental_sidebarSection: registration.experimental_sidebarSection } : {}),
+            ...(registration.experimental_activityPanel ? { experimental_activityPanel: registration.experimental_activityPanel } : {}),
             ...(registration.experimental_sidebarAccessory
               ? { experimental_sidebarAccessory: registration.experimental_sidebarAccessory }
               : {}),
-            ...(registration.headerContent ? { headerContent: registration.headerContent } : {})
+            ...(registration.headerContent ? { headerContent: registration.headerContent } : {}),
+            ...(directory ? { experimental_profileBots: directory } : {}),
+            ...(registeredMode ? { experimental_workMode: registeredMode } : {})
           })
         );
       },

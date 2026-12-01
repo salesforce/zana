@@ -34,7 +34,7 @@ it('repairs only the bound remote and refreshes the project after successful con
   const f = setup();
   fireEvent.click(screen.getByTestId('composer-host-action'));
   await waitFor(() => expect(f.onConnected).toHaveBeenCalledOnce());
-  expect(product.hosts.repair).toHaveBeenCalledWith('remote', expect.any(Function));
+  expect(product.hosts.repair).toHaveBeenCalledWith('remote', expect.any(Function), undefined);
   expect(f.onError.mock.calls.every(call => call[0] === null)).toBe(true);
 });
 
@@ -42,7 +42,7 @@ it('installs a daemon for an unbound remote project', async () => {
   const f = setup({ ...project, hostId: undefined });
   fireEvent.click(screen.getByTestId('composer-host-action'));
   await waitFor(() => expect(f.onConnected).toHaveBeenCalledOnce());
-  expect(product.hosts.bootstrap).toHaveBeenCalledWith(project.id, expect.any(Function));
+  expect(product.hosts.bootstrap).toHaveBeenCalledWith(project.id, expect.any(Function), undefined);
 });
 
 it('hides repair for a connected machine', () => {

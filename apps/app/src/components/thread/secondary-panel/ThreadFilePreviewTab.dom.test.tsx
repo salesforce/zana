@@ -1,5 +1,6 @@
 /** @vitest-environment happy-dom */
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+import { choosePicklistValue } from '../../../../../../scripts/testing/picklist.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { ThreadFilePreviewTab, ThreadFilePreviewView, ThreadHtmlPreviewFrame } from './ThreadFilePreviewTab.js';
@@ -29,7 +30,7 @@ describe('file opener host preview lifetime', () => {
     mocks.hostFileContent.mockResolvedValue({ content: '# Report' });
     const view = render(<ThreadFilePreviewTab path="first.md" threadId="t1" />);
     await view.findByRole('heading', { name: 'Report' });
-    fireEvent.change(view.getByRole('combobox', { name: 'Open with' }), { target: { value: 'host' } });
+    choosePicklistValue(view.getByRole('button', { name: 'Open with' }), 'host');
     expect(view.container.querySelector('.docs-file-opener')).toBeNull();
     view.rerender(<ThreadFilePreviewTab path="second.mdx" threadId="t1" />);
     await view.findByRole('heading', { name: 'Report' });
@@ -187,10 +188,10 @@ describe('file opener host preview lifetime', () => {
     const view = render(<ThreadFilePreviewTab path="guide.md" />);
     await view.findByRole('heading', { name: 'Loaded' });
     expect(view.container.querySelector('.docs-file-opener')).not.toBeNull();
-    fireEvent.change(view.getByRole('combobox', { name: 'Open with' }), { target: { value: 'host' } });
+    choosePicklistValue(view.getByRole('button', { name: 'Open with' }), 'host');
     expect(view.container.querySelector('.docs-file-opener')).toBeNull();
     expect(view.getByRole('heading', { name: 'Loaded' })).toBeTruthy();
-    fireEvent.change(view.getByRole('combobox', { name: 'Open with' }), { target: { value: 'docs/markdown' } });
+    choosePicklistValue(view.getByRole('button', { name: 'Open with' }), 'docs/markdown');
     expect(view.container.querySelector('.docs-file-opener')).not.toBeNull();
     mocks.readFile.mockRejectedValue(new Error('unavailable'));
     view.rerender(<ThreadFilePreviewTab path="missing.md" />);
@@ -328,7 +329,7 @@ describe('HTML file preview', () => {
   it('shows an installer card without reading binary contents', () => {
     const view = render(<ThreadFilePreviewTab path="dist/build.dmg" threadId="t1" />);
     expect(view.getByText('macOS disk image')).toBeTruthy();
-    expect(view.getByText('This file opens outside the preview.')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Download file' })).toBeTruthy();
     expect(mocks.readFile).not.toHaveBeenCalled();
     expect(mocks.hostFileContent).not.toHaveBeenCalled();
   });

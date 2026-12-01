@@ -42,6 +42,8 @@ import {
   requireUniqueId,
 } from "./composer-customization-validation.js";
 
+import { validateProfileBotDirectory } from './profile-bot-directory.js';
+
 export type ExperimentalSidebarFooterCommandKind = "open" | "close" | "toggle";
 
 export interface ExperimentalSidebarFooterRuntimeSnapshot {
@@ -252,7 +254,10 @@ const NAV_PANEL_REGISTRATION_KEYS: ReadonlySet<string> = new Set(
     component: true,
     fixedTabs: true,
     experimental_sidebarAccessory: true,
+    experimental_profileBots: true,
     experimental_basicSidebarSection: true,
+    experimental_sidebarSection: true,
+    experimental_activityPanel: true,
     headerContent: true,
   } satisfies Record<keyof PluginNavPanelRegistration, true>),
 );
@@ -438,6 +443,7 @@ export function collectPluginAppRegistrations(
         const id = requireSlotId(kind, registration?.id);
         requireUniqueId(kind, seenIds.navPanel, id);
         rejectStaleNavPanelKeys(kind, registration);
+        const directory = validateProfileBotDirectory(kind, registration.experimental_profileBots);
         const panelId = id;
         const path = requireNonEmptyString(kind, "path", registration.path);
         if (!PLUGIN_SLOT_ID_PATTERN.test(path)) {
@@ -468,6 +474,12 @@ export function collectPluginAppRegistrations(
           throw new Error(
             `${kind}: "experimental_basicSidebarSection" must be a React component function when set`,
           );
+        }
+        if (registration.experimental_sidebarSection !== undefined && typeof registration.experimental_sidebarSection !== "function") {
+          throw new Error(`${kind}: "experimental_sidebarSection" must be a React component function when set`);
+        }
+        if (registration.experimental_activityPanel !== undefined && typeof registration.experimental_activityPanel !== "function") {
+          throw new Error(`${kind}: "experimental_activityPanel" must be a React component function when set`);
         }
         const fixedTabs: PluginNavPanelFixedTabRegistration[] = (() => {
           if (registration.fixedTabs === undefined) return [];
@@ -541,8 +553,15 @@ export function collectPluginAppRegistrations(
           path,
           component: requireComponent(kind, registration.component),
           ...(fixedTabs.length > 0 ? { fixedTabs } : {}),
+          ...(directory ? { experimental_profileBots: directory } : {}),
           ...(registration.experimental_basicSidebarSection !== undefined
             ? { experimental_basicSidebarSection: registration.experimental_basicSidebarSection }
+            : {}),
+          ...(registration.experimental_sidebarSection !== undefined
+            ? { experimental_sidebarSection: registration.experimental_sidebarSection }
+            : {}),
+          ...(registration.experimental_activityPanel !== undefined
+            ? { experimental_activityPanel: registration.experimental_activityPanel }
             : {}),
           ...(registration.experimental_sidebarAccessory !== undefined
             ? {

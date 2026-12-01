@@ -4,9 +4,10 @@
 .lede { max-width: 590px; color: var(--muted); font-size: 18px; line-height: 1.75; margin: 0; }
 .feature { overflow: hidden; border: 1px solid var(--border); border-radius: 18px; background: var(--panel); box-shadow: 0 25px 80px -55px var(--accent-lavender); }
 .player { width: 100%; aspect-ratio: 16 / 9; background: #070a12; }
-.player iframe, .play, .play img { width: 100%; height: 100%; display: block; border: 0; }
-.play { cursor: pointer; padding: 0; position: relative; color: #eef2fb; background: #070a12; text-align: left; font: inherit; }
-.play img { object-fit: contain; }
+.player iframe, .play { width: 100%; height: 100%; display: block; border: 0; }
+.play { cursor: pointer; padding: 0; position: relative; color: #eef2fb; text-align: left; font: inherit; }
+.play { background: #070a12 url('/media/presentations/zana-cover.webp') center / contain no-repeat; }
+:global(html[data-theme='light']) .play { background: #f7f9fc url('/media/presentations/zana-light-cover.webp') center / contain no-repeat; }
 .playLabel { position: absolute; bottom: 25px; right: 28px; display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 10px; border: 1px solid #6177a1; border-radius: 999px; background: #10182deb; font-size: 13px; font-weight: 550; box-shadow: 0 8px 30px #0005; }
 .playIcon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: #0d152b; background: #93dfff; font-size: 22px; }
 .play:hover .playLabel { border-color: #93dfff; background: #192943; }
@@ -16,6 +17,9 @@
 .caption h2 { margin: 0 0 10px; font-size: 24px; font-weight: 550; letter-spacing: -.035em; }
 .caption > div > p:last-child { margin: 0; color: var(--muted); max-width: 510px; font-size: 13px; line-height: 1.7; }
 .caption > a { flex-shrink: 0; }
+.caption .lightLink, :global(html[data-theme='light']) .caption .darkLink { display: none; }
+:global(html[data-theme='light']) .caption .lightLink { display: inline-flex; }
+.downloads { display: flex; flex-wrap: wrap; gap: 16px; margin-top: auto; }
 .resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; padding-top: 28px; }
 .resources article { padding: 28px; border: 1px solid var(--border); border-radius: 16px; background: radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--accent-lavender) 9%, transparent), transparent 60%), var(--panel); transition: border-color .2s, box-shadow .2s; display: flex; flex-direction: column; align-items: flex-start; }
 .resources h2 { margin: 0 0 14px; font-size: 20px; font-weight: 550; letter-spacing: -.03em; }

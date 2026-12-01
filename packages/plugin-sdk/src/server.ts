@@ -548,9 +548,17 @@ export interface PluginSdkQueuedMessage {
   id: string;
 }
 
+/** A contributor requests its own local assistant, scoped to a registered record provider's reference. */
+export interface PluginSdkRecordThreadArgs extends Pick<PluginSdkThreadSpawnArgs, 'projectId'|'hostId'|'providerId'|'model'|'harness'|'pluginMetadata'|'title'> {
+  assistantId: string;
+  page: import('@zana-ai/zcc-domain/thread-runtime').PluginPageContext;
+  send?: { prompt: string; requestId: string };
+}
+
 export interface PluginSdkThreads {
   /** Check sdk.capabilities.forThread for `thread-interactions` before using on older hosts. */
   readonly interactions: PluginThreadInteractions;
+  recordConversation?(args: PluginSdkRecordThreadArgs): Promise<string | null>;
   spawn(args: PluginSdkThreadSpawnArgs): Promise<{ id: string }>;
   get(args: { threadId: string }): Promise<PluginSdkThreadSummary | null>;
   list(args?: PluginSdkThreadListArgs): Promise<PluginSdkThreadSummary[]>;
@@ -662,6 +670,8 @@ export interface PluginSdkProviders {
 export interface PluginSdkInboxPushArgs {
   projectId: string;
   comments: string;
+  /** Offer an editable agent draft seeded with the Inbox message. */
+  offerAgentFix?: true;
 }
 
 export interface PluginSdkInbox {
@@ -716,6 +726,15 @@ export interface PluginSdkProject {
   id: string;
   name: string;
   path?: string;
+  /** Enrolled machines with a registered checkout. The Project default is marked explicitly. */
+  executionMachines?: PluginSdkProjectMachine[];
+}
+
+export interface PluginSdkProjectMachine {
+  id: string;
+  name: string;
+  connected: boolean;
+  isDefault: boolean;
 }
 
 export interface PluginSdkProjects {
@@ -1234,6 +1253,7 @@ export interface PluginProviderDeclaration {
   models?: {
     fallback?: readonly PluginProviderFallbackModel[];
     scope?: PluginProviderModelCatalogScope;
+    refresh?: PluginProviderModelRefresh;
   };
   env?: { passthrough: readonly string[] };
   experimental_nativeSkillRoots?: PluginProviderNativeRoots;
@@ -1339,6 +1359,7 @@ import type {
   PluginProviderFallbackModel,
   PluginProviderMaintenance,
   PluginProviderModelCatalogScope,
+  PluginProviderModelRefresh,
   PluginProviderNativeRoots,
   PluginProviderOptionDescriptor,
   PluginProviderStrings

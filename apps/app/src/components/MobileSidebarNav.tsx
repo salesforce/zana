@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Folder, Search, X } from 'lucide-react';
 import type { SidebarRailItem } from './SidebarRail.js';
-import { PROJECTS_SECTION_SORT_ID } from './sidebarNavOrder.js';
+import { isProjectsSection } from './sidebarNavOrder.js';
 import '../styles/mobile-tools-picker.css';
 
 /** A searchable tile picker over the same live destinations as the desktop rail. */
@@ -17,8 +17,7 @@ export function MobileSidebarNav({ items, navAriaLabel, renderItem }: {
   const sectionButtons = useRef(new Map<string, HTMLButtonElement>());
   const lastSection = useRef<string | null>(null);
   const section = items.find((item) => item.kind === 'section' && item.id === sectionId);
-  const labelFor = (item: SidebarRailItem) => item.kind === 'row'
-    ? item.label : item.id === PROJECTS_SECTION_SORT_ID ? 'Projects' : 'Project agents';
+  const labelFor = (item: SidebarRailItem) => item.label ?? (isProjectsSection(item.id) ? 'Projects' : 'Project agents');
   const needle = query.trim().toLocaleLowerCase();
   const visible = items.filter((item) =>
     item.id !== 'home' && item.id !== 'inbox' &&
@@ -61,7 +60,7 @@ export function MobileSidebarNav({ items, navAriaLabel, renderItem }: {
                   lastSection.current = item.id;
                   setSectionId(item.id);
                 }}>
-                <Folder size={24} aria-hidden="true" />
+                {item.icon ?? <Folder size={24} aria-hidden="true" />}
                 <span>{labelFor(item)}</span>
               </button>
             ))}

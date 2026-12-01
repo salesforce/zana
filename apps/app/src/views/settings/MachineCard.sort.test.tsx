@@ -4,7 +4,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderCliStatus } from '@zana-ai/zcc-contracts/host-rpc';
-import { MachineCliInventory } from './MachineCard.js';
+import { MachineCard, MachineCliInventory } from './MachineCard.js';
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import type { MachineProviderCliRow } from './machine-provider-clis.js';
 
 vi.mock('../../lib/product-client.js', () => ({ product: { hosts: {} } }));
@@ -26,6 +27,20 @@ function cli(displayName: string, overrides: Partial<ProviderCliStatus> = {}): P
 }
 
 afterEach(cleanup);
+
+it('submits the chosen permission ceiling for the machine', () => {
+  const change = vi.fn();
+  const noop = () => {};
+  render(<MachineCard host={{ id: 'local', name: 'Laptop', type: 'persistent', status: 'connected',
+    isPrimary: true, canRepairViaSsh: false, maxPermissionMode: 'auto', lastSeenAt: null, lastRejectedProtocolVersion: null, createdAt: 0, updatedAt: 0 }}
+    projectCount={1} now={0} cliRows={[]} busyKey={null} renaming={false} renameValue="" reconnecting={false} reconnectError={null}
+    onRenameValue={noop} onRenameStart={noop} onRenameCommit={noop} onPermissionChange={change}
+    onRetryUpdate={noop} onRemove={noop} onReconnect={noop} onInstall={noop} />);
+  const picker = screen.getByRole('button', { name: 'Permission ceiling' });
+  expect(picker.textContent).toBe('Auto');
+  choosePicklistValue(picker, 'accept-edits');
+  expect(change).toHaveBeenCalledWith('accept-edits');
+});
 
 describe('MachineCliInventory ordering', () => {
   it('renders rows alphabetically by display name and keeps provider-keyed actions', () => {

@@ -4,6 +4,8 @@
  * Everything here is pure so it can be validated without a host.
  */
 
+import { profileTemplate, recordTypes } from './profile-templates.js';
+
 export const ROUTINE_KINDS = { agent: 'AI prompt', price: 'Price check', reminder: 'Fixed message' } as const;
 export type RoutineKind = keyof typeof ROUTINE_KINDS;
 
@@ -54,6 +56,10 @@ export interface BotRoutine {
 }
 
 export interface Bot {
+  /** Stable across a rename. A newly created bot with the same slug gets a different identity. */
+  instanceId?: string;
+  templateKey?: string;
+  recordKinds?: string[];
   id: string;
   name: string;
   /** Set exclusively by the built-in Helper provisioning path. */
@@ -66,6 +72,8 @@ export interface Bot {
   personality: string;
   /** Project the bot's threads run in. Bots are global; this is only an execution anchor. */
   projectId: string;
+  /** Optional pin to a registered checkout on this machine. */
+  hostId?: string;
   providerId?: string;
   model?: string;
   /** The single visible thread that is the bot. Absent until first contact. */
@@ -78,10 +86,13 @@ export interface Bot {
 }
 
 export interface BotInput {
+  templateKey?: unknown;
+  recordKinds?: unknown;
   name?: unknown;
   color?: unknown;
   personality?: unknown;
   projectId?: unknown;
+  hostId?: unknown;
   providerId?: unknown;
   model?: unknown;
 }
@@ -112,6 +123,14 @@ export const DIRECT_INTERVAL_MINUTES = 10;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 /** Profile colors offered in the UI; any #rrggbb value is accepted. */
 export const BOT_COLORS = ['#3b82f6', '#f97316', '#10b981', '#a855f7', '#ef4444', '#eab308', '#ec4899', '#14b8a6'] as const;
+
+function botRecordKinds(raw: unknown): string[] {
+  const supported: readonly unknown[] = recordTypes;
+  if (!Array.isArray(raw) || raw.length > supported.length || raw.some(kind => !supported.includes(kind)) || new Set(raw).size !== raw.length) {
+    throw new BotValidationError('Choose the supported record types.');
+  }
+  return [...raw];
+}
 
 export class BotValidationError extends Error {
   constructor(message: string) {
@@ -319,14 +338,19 @@ export function describeCron(cron: string): string {
 }
 
 export function newBot(input: BotInput, id: string, now: number): Bot {
+  const template = profileTemplate(input.templateKey);
+  if (input.templateKey !== undefined && !template) throw new BotValidationError('Unknown bot template.');
   const projectId = text(input.projectId);
   if (!projectId) throw new BotValidationError('projectId is required');
   return {
     id,
-    name: validateName(input.name),
-    ...(validateColor(input.color) ? { color: validateColor(input.color) } : {}),
-    personality: validatePersonality(input.personality),
+    name: validateName(input.name ?? template?.name),
+    ...(template && { templateKey: input.templateKey as string }),
+    ...(input.recordKinds !== undefined && { recordKinds: botRecordKinds(input.recordKinds) }),
+    ...(validateColor(input.color ?? template?.color) ? { color: validateColor(input.color ?? template?.color) } : {}),
+    personality: validatePersonality(input.personality ?? template?.personality),
     projectId,
+    ...(optionalText(input.hostId) ? { hostId: optionalText(input.hostId) } : {}),
     ...(optionalText(input.providerId) ? { providerId: optionalText(input.providerId) } : {}),
     ...(optionalText(input.model) ? { model: optionalText(input.model) } : {}),
     routines: [],
@@ -337,6 +361,7 @@ export function newBot(input: BotInput, id: string, now: number): Bot {
 
 export function patchBot(bot: Bot, input: BotPatch, now: number): Bot {
   const next: Bot = { ...bot, updatedAt: now };
+  if (input.recordKinds !== undefined) next.recordKinds = botRecordKinds(input.recordKinds);
   if (input.pinned !== undefined) {
     if (typeof input.pinned !== 'boolean') throw new BotValidationError('pinned must be a boolean');
     if (input.pinned) next.pinnedAt ??= now;
@@ -352,9 +377,10 @@ export function patchBot(bot: Bot, input: BotPatch, now: number): Bot {
   if (input.projectId !== undefined) {
     const projectId = text(input.projectId);
     if (!projectId) throw new BotValidationError('projectId cannot be empty');
+    if (projectId !== bot.projectId) delete next.hostId;
     next.projectId = projectId;
   }
-  for (const key of ['providerId', 'model'] as const) {
+  for (const key of ['hostId', 'providerId', 'model'] as const) {
     if (input[key] === undefined) continue;
     const value = optionalText(input[key]);
     if (value) next[key] = value;

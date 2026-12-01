@@ -27,6 +27,8 @@ export interface SurfaceMapState {
   setActiveId: (id: string | null) => void;
   expandedId: string | null;
   spotlightId?: string | null;
+  exampleContent?: boolean;
+  persistentMarkers?: boolean;
   numberOf: (id: string) => number | null;
   pluginPageHref?: (displayName: string) => string | null;
   onSelect?: (id: string) => void;
@@ -413,6 +415,7 @@ function TrafficLights(): ReactNode {
 }
 
 export function AppShellWireframe(): ReactNode {
+  const { exampleContent } = useSurfaceMap();
   const menu = useEngagement('experimental_projectMenuAction');
   const create = useEngagement('experimental_createProjectAction');
   return (
@@ -529,9 +532,23 @@ export function AppShellWireframe(): ReactNode {
           </aside>
           <section className="plugin-guide-workspace">
             <div className="plugin-guide-fx-canvas">
-              <div className="plugin-guide-fx-skel" />
-              <div className="plugin-guide-fx-skel is-short" />
-              <div className="plugin-guide-fx-skel" />
+              {exampleContent ? (
+                <div className="plugin-guide-example-tasks">
+                  <h4>Tasks</h4>
+                  <p>Checkout launch</p>
+                  <ul>
+                    <li>Stabilize checkout tests <small>In review</small></li>
+                    <li>Verify payment retry <small>Ready</small></li>
+                    <li>Write release notes <small>To do</small></li>
+                  </ul>
+                </div>
+              ) : (
+                <>
+                  <div className="plugin-guide-fx-skel" />
+                  <div className="plugin-guide-fx-skel is-short" />
+                  <div className="plugin-guide-fx-skel" />
+                </>
+              )}
             </div>
           </section>
         </div>
@@ -540,9 +557,24 @@ export function AppShellWireframe(): ReactNode {
   );
 }
 
+function AgentCardAction({ id, title }: { id: string; title: string }): ReactNode {
+  const { outlined } = useEngagement(id);
+  return (
+    <Mark id={id} label={title} chip="side" className="plugin-guide-icon-hit" title={title}>
+      <Icon name="more" />
+      {outlined ? (
+        <span className="plugin-guide-ws-menu" aria-hidden>
+          {id === 'experimental_agentCardAction' && <span>Restart</span>}
+          <span className="is-plugin"><Plug /> Your action</span>
+        </span>
+      ) : null}
+    </Mark>
+  );
+}
+
 export function ProjectShellWireframe(): ReactNode {
+  const { persistentMarkers } = useSurfaceMap();
   const [workspace, setWorkspace] = useState<'agents' | 'library'>('agents');
-  const card = useEngagement('experimental_agentCardAction');
   const statusbar = useEngagement('projectStatusbarItem');
   return (
     <div className="plugin-guide-stage">
@@ -617,7 +649,7 @@ export function ProjectShellWireframe(): ReactNode {
               label="Project tab"
               showChip={false}
               className={classNames('plugin-guide-fx-list-row', workspace === 'library' && 'is-selected')}
-              onActivate={() => setWorkspace('library')}
+              onActivate={persistentMarkers ? undefined : () => setWorkspace('library')}
             >
               <Plug /> Library
             </Mark>
@@ -673,23 +705,7 @@ export function ProjectShellWireframe(): ReactNode {
                       <span className="plugin-guide-tl-meta">
                         <Icon name="agents" /> Pairing relay
                       </span>
-                      <Mark
-                        id="experimental_agentCardAction"
-                        label="Agent card action"
-                        chip="side"
-                        className="plugin-guide-icon-hit"
-                        title="Agent card action"
-                      >
-                        <Icon name="more" />
-                        {card.outlined ? (
-                          <span className="plugin-guide-ws-menu" aria-hidden>
-                            <span>Restart</span>
-                            <span className="is-plugin">
-                              <Plug /> Your action
-                            </span>
-                          </span>
-                        ) : null}
-                      </Mark>
+                      <AgentCardAction id="experimental_agentCardAction" title="Agent card action" />
                     </span>
                     <p>Ship the pairing flow on this host.</p>
                   </div>
@@ -697,8 +713,9 @@ export function ProjectShellWireframe(): ReactNode {
                 <div className="plugin-guide-agent-col">
                   <span className="plugin-guide-agent-col-head">Idle</span>
                   <div className="plugin-guide-agent-card">
-                    <span className="plugin-guide-tl-meta">
-                      <Icon name="agents" /> Checkout flakes
+                    <span className="plugin-guide-agent-card-head">
+                      <span className="plugin-guide-tl-meta"><Icon name="agents" /> Checkout flakes</span>
+                      <AgentCardAction id="experimental_threadCardAction" title="Modern agent card action" />
                     </span>
                     <p>Fix the flaky checkout tests</p>
                   </div>
@@ -943,9 +960,9 @@ export function ComposerWireframe(): ReactNode {
 }
 
 export function ThreadWireframe(): ReactNode {
-  const { expandedId } = useSurfaceMap();
+  const { expandedId, exampleContent, persistentMarkers } = useSurfaceMap();
   const [hovered, setHovered] = useState(false);
-  const actionsVisible = hovered || expandedId === 'messageAction';
+  const actionsVisible = persistentMarkers || hovered || expandedId === 'messageAction';
   return (
     <div className="plugin-guide-stage">
       <MeasuredBadge
@@ -993,8 +1010,14 @@ export function ThreadWireframe(): ReactNode {
                   chip="side"
                   className="plugin-guide-tl-body"
                 >
-                  <span className="plugin-guide-bar" />
-                  <span className="plugin-guide-bar is-accent" />
+                  {exampleContent ? (
+                    <span>20 tests · 18 passed · 2 flaky</span>
+                  ) : (
+                    <>
+                      <span className="plugin-guide-bar" />
+                      <span className="plugin-guide-bar is-accent" />
+                    </>
+                  )}
                 </Mark>
               </div>
               <div
@@ -1012,7 +1035,7 @@ export function ThreadWireframe(): ReactNode {
                     <i />
                   </span>
                   <span>
-                    <Plug /> ::your-directive
+                    <Plug /> {exampleContent ? 'Checkout retry rate' : '::your-directive'}
                   </span>
                 </Mark>
                 <p>
@@ -1051,8 +1074,19 @@ export function ThreadWireframe(): ReactNode {
             </header>
             <div className="plugin-guide-side-body">
               <strong>Open tasks</strong>
-              <div className="plugin-guide-skel" />
-              <div className="plugin-guide-skel is-short" />
+              {exampleContent ? (
+                <div className="plugin-guide-example-tasks">
+                  <ul>
+                    <li>Stabilize checkout tests <small>In review</small></li>
+                    <li>Verify payment retry <small>Ready</small></li>
+                  </ul>
+                </div>
+              ) : (
+                <>
+                  <div className="plugin-guide-skel" />
+                  <div className="plugin-guide-skel is-short" />
+                </>
+              )}
             </div>
             <div className="plugin-guide-browser" aria-label="Thread browser">
               <div className="plugin-guide-browser-bar">
@@ -1082,6 +1116,7 @@ export function ThreadWireframe(): ReactNode {
 const RELEASE_DEMO_MS = 2400;
 
 export function PaletteWireframe(): ReactNode {
+  const { persistentMarkers } = useSurfaceMap();
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [panelOpen, setPanelOpen] = useState(false);
   const restore = useRef<number | undefined>(undefined);
@@ -1165,7 +1200,7 @@ export function PaletteWireframe(): ReactNode {
                 label="Palette action"
                 chip="side"
                 className="plugin-guide-palette-row"
-                onActivate={run}
+                onActivate={persistentMarkers ? undefined : run}
               >
                 <Plug /> Run release checklist
                 <kbd>Plugins</kbd>
@@ -1209,6 +1244,10 @@ export function SettingsWireframe(): ReactNode {
             <Mark id="settingsSection" label="Settings section" className="plugin-guide-hub-section">
               <strong>Your settings UI</strong>
               <p>Plugin-owned React on this hub page, not in Global Settings.</p>
+            </Mark>
+            <Mark id="notificationSoundProvider" label="Notification sound provider" className="plugin-guide-hub-section">
+              <strong>App Settings → Notifications</strong>
+              <p>Sound Studio · Notification sound provider</p>
             </Mark>
           </div>
         </div>

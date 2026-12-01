@@ -101,6 +101,14 @@ export const KNOWN_ACP_AGENTS: readonly AcpAgentDefinition[] = [
       command: "opencode",
       args: ["acp"],
       env: {},
+      // ACP session/close leaves the session in OpenCode's store; only the CLI
+      // removes it.
+      discoverySessionCleanup: {
+        command: "opencode",
+        args: ["session", "delete", "{sessionId}"],
+      },
+      // Background refreshes list ids with this instead of opening a session.
+      discoveryListCommand: { command: "opencode", args: ["models"] },
       nativeSkillRoots: {
         user: [CLAUDE_SKILLS_ROOT, ".agents/skills"],
         project: ancestorRoots([

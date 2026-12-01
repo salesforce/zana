@@ -6,7 +6,7 @@ import { showOngoingThreadWork, threadStatusLabel, threadStatusTone } from './th
 import { useThreadWorkingPhrase } from './thread/useThreadWorkingPhrase.js';
 import { ProviderIcon } from './thread/pickers/ProviderIcon.js';
 import { FleetKindChip } from './FleetKindChip.js';
-import { isModernSquadThread } from '../lib/squad-transport.js';
+import { isModernSquadThread, modernSquadDescription, withModernSquadLabel } from '../lib/squad-transport.js';
 import {
   getThreadListIndicatorLabel,
   resolveThreadListIndicator,
@@ -33,10 +33,10 @@ export function ThreadListEntry({
   const navigate = useNavigate();
   const modernSquad = isModernSquadThread(thread);
   const displayStatus = thread.runtime?.displayStatus ?? thread.status;
-  const waitingOnUser = displayStatus !== 'error' && Boolean(thread.hasPendingInteraction);
+  const waitingOnUser = thread.hasPendingPeerReview || (displayStatus !== 'error' && Boolean(thread.hasPendingInteraction));
   const working = showOngoingThreadWork(displayStatus, waitingOnUser);
   const workingPhrase = useThreadWorkingPhrase(working);
-  const tone = threadStatusTone(displayStatus, waitingOnUser);
+  const tone = thread.hasPendingPeerReview ? 'blocked' : threadStatusTone(displayStatus, waitingOnUser);
   const statusLabel = threadStatusLabel(displayStatus, waitingOnUser, null, workingPhrase);
   const routeProjectId = projectId ?? null;
   const listIndicator = resolveThreadListIndicator(threadListIndicatorState(thread));
@@ -71,7 +71,8 @@ export function ThreadListEntry({
       }}
       onContextMenu={onContextMenu}
       aria-current={active ? 'true' : undefined}
-      title={`${thread.title ?? 'Untitled agent'}${projectName ? ` — ${projectName}` : ''} · ${thread.status}`}
+      aria-description={modernSquadDescription(modernSquad)}
+      title={withModernSquadLabel(`${thread.title ?? 'Untitled agent'}${projectName ? ` — ${projectName}` : ''} · ${thread.status}`, modernSquad)}
     >
       <span className="agents-row-icon">
         <ProviderIcon providerId={thread.providerId} size={13} />

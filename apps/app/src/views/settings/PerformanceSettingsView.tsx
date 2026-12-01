@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../components/ui/PopoverPicklist.js';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Copy, RefreshCw } from 'lucide-react';
@@ -60,10 +61,19 @@ export function PerformanceSettingsView() {
   };
   return <div className="performance-view" data-testid="performance-view">
     <div className="performance-toolbar" data-settings-target={MACHINE_PICKER.searchId}>
-      <label>Machine<select aria-label="Performance machine" value={host?.id ?? ''} disabled={!hosts.length} onChange={event => { setSelectedId(event.target.value); setCopyStatus(''); }}>
-        {!hosts.length && <option value="">No machines available</option>}
-        {hosts.map(item => <option key={item.id} value={item.id}>{item.name}{item.isPrimary ? ' · primary' : ''}</option>)}
-      </select></label>
+      <label>Machine<PopoverPicklist
+          ariaLabel="Performance machine"
+          value={host?.id ?? ''}
+          disabled={!hosts.length}
+          onChange={next => {
+            setSelectedId(next);
+            setCopyStatus('');
+          }}
+          options={[
+            ...(!hosts.length ? [{ value: '', label: 'No machines available' }] : []),
+            ...hosts.map(item => ({ value: item.id, label: `${item.name}${item.isPrimary ? ' · primary' : ''}` }))
+          ]}
+        /></label>
       <button className="settings-btn" type="button" disabled={!host || state.refreshing} onClick={state.refresh}><RefreshCw size={14} />Refresh</button>
       <button className="settings-btn" type="button" disabled={!summary && !state.resources} onClick={() => void copy()}><Copy size={14} />Copy diagnostics</button>
     </div>

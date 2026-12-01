@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRealtime, useRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import { Plus } from 'lucide-react';
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { Section, botSectionCss } from '../BotSection.js';
 import { botScopeKey, contactFields, isShared, type BotIdentity, type VaultItem, type VaultKind } from './items.js';
 
@@ -32,12 +33,15 @@ function ItemEditor({ editor, bots, contacts, bot, busy, save, close, remove }: 
   const { kind, item } = editor;
   const [all, setAll] = useState(item ? item.scope === 'all' : false);
   const [deleting, setDeleting] = useState(false);
+  const [billingContactId, setBillingContactId] = useState(item?.billingContactId ?? '');
+  const selectedContactId = contacts.some(contact => contact.id === billingContactId) ? billingContactId : '';
   const scope = item ? item.scope : bot ? [botScopeKey(bot)] : [];
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const input = Object.fromEntries(fd.entries());
     save({ ...input, kind, id: item?.id, revision: item?.revision, scope: all ? 'all' : fd.getAll('scope'),
+      ...(kind === 'card' ? { billingContactId: selectedContactId } : {}),
       ...(kind === 'login' ? { sites: String(input.sites ?? '').split(/[\s,]+/).filter(Boolean) } : {}) });
   }
   return <form className="bt-form" onSubmit={submit}>
@@ -52,9 +56,13 @@ function ItemEditor({ editor, bots, contacts, bot, busy, save, close, remove }: 
       <label className="bt-form-row">Nickname<input name="label" defaultValue={item?.label} placeholder="Travel card" /></label>
       <label className="bt-form-row">Name on card<input name="nameOnCard" autoComplete="off" defaultValue={item?.nameOnCard} /></label>
       <WriteOnly name="number" label="Card number" saved={!!item} /><WriteOnly name="expiry" label="Expiry (MM/YY)" saved={!!item} />
-      <label className="bt-form-row">Billing contact<select name="billingContactId" defaultValue={item?.billingContactId ?? ''}>
-        <option value="">None</option>{contacts.map(contact => <option key={contact.id} value={contact.id}>{contact.label}</option>)}
-      </select></label>
+      <div className="bt-form-row">Billing contact
+        <PopoverPicklist ariaLabel="Billing contact" className="bt-picker" value={selectedContactId}
+          searchPlaceholder="Search contacts" options={[
+            { value: '', label: 'None' },
+            ...contacts.map(contact => ({ value: contact.id, label: contact.label }))
+          ]} onChange={setBillingContactId} />
+      </div>
       <WriteOnly name="securityCode" label="Security code (optional)" saved={!!item?.hasCode} />
     </>}
     {kind === 'contact' && contactFields.map(([key, label]) => <label className="bt-form-row" key={key}>{label}<input name={key} required={key === 'fullName'} defaultValue={item?.contact?.[key]} /></label>)}

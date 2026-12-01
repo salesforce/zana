@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../components/ui/PopoverPicklist.js';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import './installed-plugin-collection.css';
 import { ArrowDownAZ, ArrowUpAZ, CheckCircle2, ChevronRight, Search } from 'lucide-react';
@@ -104,14 +105,14 @@ export function InstalledPluginCollection({ rows, onOpen, onBrowse, headerAction
           {STATUS_FILTERS.map((filter) => <button key={filter.id} type="button" aria-pressed={status === filter.id}
             className={status === filter.id ? 'is-active' : ''} onClick={() => setStatus(filter.id)}>{filter.label}</button>)}
         </div>
-        {capabilities.length > 0 ? <select className="ext-installed-publisher-filter" aria-label="Filter by capability" value={selectedCapability}
-          onChange={(e) => setCapability(e.target.value)}>
-          <option value="all">All capabilities</option>{capabilities.map((item) => <option key={item}>{item}</option>)}
-        </select> : null}
-        {sources.length > 1 ? <select className="ext-installed-publisher-filter" aria-label="Filter by source" value={selectedSource}
-          onChange={(e) => setSource(e.target.value)}>
-          <option value="all">All sources</option>{sources.map((item) => <option key={item}>{item}</option>)}
-        </select> : null}
+        {capabilities.length > 0 && <PopoverPicklist className="ext-installed-publisher-filter" ariaLabel="Filter by capability"
+          value={selectedCapability} onChange={setCapability} options={[
+            { value: 'all', label: 'All capabilities' }, ...capabilities.map(item => ({ value: item, label: item }))
+          ]} />}
+        {sources.length > 1 && <PopoverPicklist className="ext-installed-publisher-filter" ariaLabel="Filter by source"
+          value={selectedSource} onChange={setSource} options={[
+            { value: 'all', label: 'All sources' }, ...sources.map(item => ({ value: item, label: item }))
+          ]} />}
         <button type="button" className="ext-installed-sort" title={sortDir === 'asc' ? 'Name A–Z' : 'Name Z–A'}
           aria-label={`Sort by name ${sortDir === 'asc' ? 'descending' : 'ascending'}`}
           onClick={() => setSortDir((dir) => dir === 'asc' ? 'desc' : 'asc')}>

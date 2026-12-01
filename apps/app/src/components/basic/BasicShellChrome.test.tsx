@@ -6,7 +6,7 @@ import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadListItem } from '../../thread-store.js';
-import { BasicConversationSidebar, BasicShellHeading, BasicUiModeSwitch, BasicUnsupportedDestination } from './BasicShellChrome.js';
+import { BasicConversationSidebar, BasicShellHeading, BasicUiModeSwitch, BasicUnsupportedDestination, MobileInterfaceView } from './BasicShellChrome.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
 import zanaGlyph from '../../assets/zana-glyph.svg';
 import { MobileNavDismiss } from '../mobile-nav-context.js';
@@ -15,17 +15,25 @@ import { act, waitFor } from '@testing-library/react';
 
 const slots = vi.hoisted(() => ({ panels: [] as PluginNavPanelRegistration[] }));
 vi.mock('../../plugins/plugin-slots.js', () => ({ listNavPanels: () => slots.panels, subscribePluginSlots: () => () => {} }));
-const data = vi.hoisted(() => ({ threads: [] as ThreadListItem[], loading: false, scoped: null as string | null, ensure: vi.fn() }));
+const data = vi.hoisted(() => ({ threads: [] as ThreadListItem[], loading: false, scoped: null as string | null, ensure: vi.fn(), remove: vi.fn(), upsert: vi.fn() }));
+const actions = vi.hoisted(() => ({
+  archive: vi.fn(), unarchive: vi.fn(), pin: vi.fn(), unpin: vi.fn(), read: vi.fn(), unread: vi.fn(), rename: vi.fn(),
+  copy: vi.fn(), move: vi.fn(), toast: vi.fn()
+}));
 vi.mock('../../store.js', () => ({
-  useData: (selector: (state: unknown) => unknown) => selector({ projects: [{ id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website' }] }),
+  useData: (selector: (state: unknown) => unknown) => selector({ projects: [{ id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' }] }),
+  useUi: { getState: () => ({ pushToast: actions.toast }) },
+  errorMessage: (error: Error) => error.message,
   SIDEBAR_MIN: 256, SIDEBAR_MAX: 480
 }));
 const archive = vi.hoisted(() => ({ listeners: new Set<() => void>(), history: vi.fn() }));
 vi.mock('../../thread-store.js', () => ({
-  useThreads: (selector: (state: unknown) => unknown) => selector(data),
+  useThreads: Object.assign((selector: (state: unknown) => unknown) => selector(data), { getState: () => data }),
   onThreadArchived: (listener: () => void) => { archive.listeners.add(listener); return () => archive.listeners.delete(listener); }
 }));
-vi.mock('../../lib/product-client.js', () => ({ product: { threads: { history: archive.history } } }));
+vi.mock('../../lib/product-client.js', () => ({ product: { threads: { ...actions, history: archive.history } } }));
+vi.mock('../../lib/copy-text.js', () => ({ copyTextOrFail: actions.copy }));
+vi.mock('../../lib/session-move.js', () => ({ useSessionMove: { getState: () => ({ open: actions.move }) } }));
 vi.mock('../../hooks/useEnsureThreads.js', () => ({ useEnsureThreads: () => data.ensure() }));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [{ id: 'local', isPrimary: true }], primaryHost: (hosts: { id: string }[]) => hosts[0] }));
 vi.mock('../../lib/windowScope.js', () => ({ getScopedProjectId: () => data.scoped }));
@@ -40,9 +48,67 @@ function sidebar(path = '/') {
   render(<MemoryRouter initialEntries={[path]}><BasicConversationSidebar onNavigate={onNavigate} /><RouteProbe /></MemoryRouter>);
   return onNavigate;
 }
-afterEach(() => { cleanup(); useBasicConversationView.setState({ view: { ...DEFAULT_BASIC_CONVERSATION_VIEW } }); archive.history.mockReset(); archive.listeners.clear(); slots.panels = []; data.threads = []; data.loading = false; data.scoped = null; data.ensure.mockClear(); setBasicUiMode('advanced'); });
+afterEach(() => { cleanup(); useBasicConversationView.setState({ view: { ...DEFAULT_BASIC_CONVERSATION_VIEW }, conversationsCollapsed: false }); archive.history.mockReset(); archive.listeners.clear(); slots.panels = []; data.threads = []; data.loading = false; data.scoped = null; data.ensure.mockClear(); setBasicUiMode('advanced'); });
+
+it('shows the current interface view in mobile navigation and dismisses it after a change', () => {
+  const onChange = vi.fn();
+  render(<MemoryRouter initialEntries={['/agents']}><MobileInterfaceView onChange={onChange} /><RouteProbe /></MemoryRouter>);
+  const advanced = screen.getByRole('button', { name: 'Interface view Advanced' });
+  fireEvent.click(advanced);
+  let sheet = within(screen.getByRole('dialog', { name: 'Interface view' }));
+  expect(sheet.getByRole('button', { name: 'Advanced' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(sheet.getByRole('button', { name: 'Advanced' }));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(advanced);
+  fireEvent.click(advanced);
+  sheet = within(screen.getByRole('dialog', { name: 'Interface view' }));
+  fireEvent.click(sheet.getByRole('button', { name: 'Basic' }));
+  expect(getBasicUiMode()).toBe('basic');
+  expect(screen.getByTestId('route').textContent).toBe('/');
+  expect(screen.getByRole('button', { name: 'Interface view Basic' })).toBeTruthy();
+  expect(onChange).toHaveBeenCalledOnce();
+});
 
 describe('Basic conversation navigation', () => {
+  it('keeps conversations collapsed after reopening the drawer and shows results during search', () => {
+    data.threads = [thread('one'), thread('two', { title: 'Website outline' })];
+    const drawer = (open: boolean) => <MemoryRouter><MobileNavDismiss.Provider value={() => {}}>
+      {open && <BasicConversationSidebar onNavigate={() => {}} />}
+    </MobileNavDismiss.Provider></MemoryRouter>;
+    const view = render(drawer(true));
+    const toggle = () => screen.getByRole('button', { name: 'Conversations', exact: true });
+    const list = () => document.getElementById(toggle().getAttribute('aria-controls')!)!;
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle());
+    expect(list().hidden).toBe(true);
+    expect(screen.queryByRole('link', { name: /Website outline/ })).toBeNull();
+    view.rerender(drawer(false));
+    view.rerender(drawer(true));
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+
+    const search = screen.getByRole('searchbox', { name: 'Search chats' });
+    fireEvent.change(search, { target: { value: 'website' } });
+    expect(list().hidden).toBe(false);
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('link', { name: /Website outline/ })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /Chat one/ })).toBeNull();
+    fireEvent.change(search, { target: { value: ' ' } });
+    expect(list().hidden).toBe(true);
+    fireEvent.click(toggle());
+    expect(screen.getByRole('link', { name: /Chat one/ })).toBeTruthy();
+  });
+
+  it('omits New Window from the Basic desktop sidebar', () => {
+    vi.stubGlobal('cc', {});
+    try {
+      setBasicUiMode('basic');
+      sidebar();
+      expect(screen.queryByRole('button', { name: 'New Window' })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('provides the shared desktop resize handle and omits it inside the mobile drawer', () => {
     const view = render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
     const handle = screen.getByRole('separator');
@@ -112,6 +178,7 @@ describe('Basic conversation navigation', () => {
     expect(screen.getByText('New conversation')).toBeTruthy();
     expect(screen.getByText('Project unavailable')).toBeTruthy();
     expect(screen.getByText('Needs review')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'New conversation, Project unavailable, Needs review' })).toBeTruthy();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'absent' } });
     expect(screen.getByRole('status').textContent).toBe('No matching conversations.');
   });
@@ -126,15 +193,18 @@ describe('Basic conversation navigation', () => {
     ];
     sidebar('/threads/open');
     const row = screen.getByTestId('basic-chat-row-new');
+    expect(row.dataset.rowStatus).toBe('Unread');
     expect(row.className).toContain('is-unread');
     expect(row.getAttribute('aria-label')).toBe('Chat new, Personal, unread');
     expect(within(row).getByText('Unread')).toBeTruthy();
     for (const id of ['read', 'never', 'open']) {
       expect(screen.queryByTestId(`basic-chat-unread-${id}`)).toBeNull();
       expect(screen.getByTestId(`basic-chat-row-${id}`).className).not.toContain('is-unread');
+      expect(screen.getByTestId(`basic-chat-row-${id}`).dataset.rowStatus).toBe('Idle');
     }
     expect(screen.queryByTestId('basic-chat-unread-live')).toBeNull();
-    expect(within(screen.getByTestId('basic-chat-row-live')).getByText('Working')).toBeTruthy();
+    expect(within(screen.getByRole('link', { name: 'Chat live, Personal, Working' })).getByText('Working')).toBeTruthy();
+    expect(screen.getByTestId('basic-chat-row-live').dataset.rowStatus).toBe('Working');
   });
 
   it('shows Unread even inside a project window where no project label is rendered', () => {
@@ -160,13 +230,18 @@ describe('Basic conversation navigation', () => {
   });
 
   it('shows no project headers, names the project under each title, and searches project names', () => {
-    data.threads = [thread('one', { updatedAt: 3 }), thread('two', { projectId: 'p2', title: 'Design a homepage', updatedAt: 2, status: 'running' }), thread('three', { projectId: 'p2', updatedAt: 1 })];
+    data.threads = [thread('one', { updatedAt: 3 }), thread('two', { projectId: 'p2', title: 'Design a homepage', updatedAt: 2, status: 'active' }), thread('three', { projectId: 'p2', updatedAt: 1 })];
     sidebar();
     expect(screen.queryByRole('region')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Website' })).toBeNull();
     const rows = screen.getAllByRole('link').filter(link => link.dataset.testid?.startsWith('basic-chat-row-'));
-    expect(rows.map(link => link.getAttribute('aria-label'))).toEqual(['Chat one, Personal', 'Design a homepage, Website', 'Chat three, Website']);
-    expect(within(rows[1]!).getByText('Website').className).toBe('basic-ui-chat-project');
+    expect(rows.map(link => link.getAttribute('aria-label'))).toEqual(['Chat one, Personal', 'Design a homepage, Website, Working', 'Chat three, Website']);
+    const personal = within(rows[0]!).getByText('Personal');
+    const website = within(rows[1]!).getByText('Website');
+    expect(personal.style.getPropertyValue('--basic-chat-project-color')).toBe('');
+    expect(website.className).toBe('basic-ui-chat-project');
+    expect(website.style.getPropertyValue('--basic-chat-project-color')).toBe('#2f81f7');
+    expect(within(rows[1]!).getByText('Working')).toBeTruthy();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '  WEBSITE  ' } });
     expect(screen.getAllByRole('link').filter(link => link.dataset.testid?.startsWith('basic-chat-row-'))).toHaveLength(2);
   });
@@ -182,17 +257,14 @@ describe('Basic conversation navigation', () => {
 });
 
 describe('Basic shell controls', () => {
-  it('provides named icon buttons with tooltips and the current view selected', () => {
+  it('provides labeled buttons with tooltips and the current view selected', () => {
     render(<MemoryRouter><BasicUiModeSwitch /></MemoryRouter>);
     const basic = screen.getByRole('button', { name: 'Basic view' });
     const advanced = screen.getByRole('button', { name: 'Advanced view' });
     for (const button of [basic, advanced]) {
-      expect(button.textContent).toBe('');
+      expect(button.textContent).toBe(button === basic ? 'Basic' : 'Advanced');
       expect(button.title).toBe(button.getAttribute('aria-label'));
-      expect(button.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
     }
-    expect((basic.querySelector('.zana-brand-icon') as HTMLElement).style.mask).toContain(zanaGlyph);
-    expect(basic.querySelector('svg')).toBeNull();
     expect(advanced.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(basic);
     expect(basic.getAttribute('aria-pressed')).toBe('true');
@@ -254,7 +326,7 @@ describe('Basic shell controls', () => {
     view.rerender(<BasicShellHeading compact collapsed onToggleNavigation={onToggleNavigation} />);
     const menu = screen.getByRole('button', { name: 'Open conversations' });
     expect(menu.querySelector('.lucide-menu')).toBeTruthy();
-    expect(menu.closest('.sidebar-trigger-overlay')).toBeNull();
+    expect(menu.closest('.sidebar-trigger-overlay')).toBeTruthy();
     fireEvent.click(menu);
     expect(onToggleNavigation).toHaveBeenCalledTimes(3);
   });
@@ -301,22 +373,56 @@ describe('Basic conversation view menu', () => {
     fireEvent.click(within(screen.getByRole('group', { name: choice })).getByRole('menuitemradio', { name: option }));
   };
 
+  it('switches layouts without leaving the current chat and reveals collapsed groups during search', () => {
+    data.threads = [thread('old', { updatedAt: 1 }), thread('web', { projectId: 'p2', updatedAt: 2 }),
+      thread('recent', { updatedAt: 3 })];
+    sidebar('/threads/web');
+    const trigger = screen.getByRole('button', { name: 'Conversation view options' });
+    const search = screen.getByRole('searchbox', { name: 'Search chats' });
+    const web = () => screen.getByRole('link', { name: 'Chat web, Website' });
+    const chatOrder = () => within(screen.getByRole('navigation')).getAllByRole('link').map(link => link.textContent);
+    expect(chatOrder()).toEqual(['Chat recentPersonal', 'Chat webWebsite', 'Chat oldPersonal']);
+
+    open();
+    pick('Layout', 'By project');
+    expect(document.activeElement).toBe(trigger);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(trigger.className).not.toContain('is-filtered');
+    expect(chatOrder()).toEqual(['Chat recent', 'Chat old', 'Chat web']);
+    expect(web().getAttribute('aria-current')).toBe('page');
+    expect(screen.getByTestId('route').textContent).toBe('/threads/web');
+    const website = screen.getByRole('button', { name: 'Website' });
+    fireEvent.click(website);
+    expect(website.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('link', { name: 'Chat web, Website' })).toBeNull();
+    fireEvent.change(search, { target: { value: 'Website' } });
+    expect(website.getAttribute('aria-expanded')).toBe('true');
+    expect(web()).toBeTruthy();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(website.getAttribute('aria-expanded')).toBe('false');
+
+    open();
+    pick('Layout', 'Quiet list');
+    expect(screen.queryByRole('button', { name: 'Website' })).toBeNull();
+    expect(web().getAttribute('aria-current')).toBe('page');
+  });
+
   it('sorts by title, hides automations and shows a filter summary', () => {
     data.threads = [thread('b', { title: 'Beta', updatedAt: 9 }), thread('a', { title: 'Alpha', updatedAt: 1 }),
       thread('bot', { title: 'Bot chat', originPluginId: 'bots', updatedAt: 5 })];
     sidebar();
-    const names = () => screen.getAllByRole('link').map(link => link.querySelector('.basic-ui-chat-name')?.textContent ?? link.textContent);
-    expect(names()).toEqual(['New chat', 'Beta', 'Bot chat', 'Alpha']);
+    const names = () => within(screen.getByRole('navigation', { name: 'Recent conversations' })).getAllByRole('link').map(link => link.querySelector('.basic-ui-chat-name')?.textContent);
+    expect(names()).toEqual(['Beta', 'Bot chat', 'Alpha']);
     open();
     expect(screen.getByRole('menu', { name: 'Conversation view options' })).toBeTruthy();
     pick('Sort by', 'Title');
-    expect(names()).toEqual(['New chat', 'Alpha', 'Beta', 'Bot chat']);
+    expect(names()).toEqual(['Alpha', 'Beta', 'Bot chat']);
     expect(screen.queryByTestId('basic-conversation-filter')).toBeNull();
     const toggle = screen.getByRole('menuitemcheckbox', { name: 'Automations' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(names()).toEqual(['New chat', 'Alpha', 'Beta']);
+    expect(names()).toEqual(['Alpha', 'Beta']);
     expect(screen.getByTestId('basic-conversation-filter').textContent).toBe('No automations');
     expect(screen.getByRole('button', { name: 'Conversation view options' }).className).toContain('is-filtered');
     pick('Last activity', 'Today');
@@ -356,15 +462,15 @@ describe('Basic conversation view menu', () => {
     expect(archive.history).not.toHaveBeenCalled();
     open();
     pick('Status', 'All');
-    await waitFor(() => expect(screen.getByRole('link', { name: 'Archived plan, Website' })).toBeTruthy());
-    expect(within(screen.getByRole('link', { name: 'Archived plan, Website' })).getByText('Archived')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Archived plan, Website, Archived' })).toBeTruthy());
+    expect(within(screen.getByRole('link', { name: 'Archived plan, Website, Archived' })).getByText('Archived')).toBeTruthy();
     expect(archive.history).toHaveBeenNthCalledWith(1, { archived: 'archived', offset: 0 });
     expect(archive.history).toHaveBeenNthCalledWith(2, { archived: 'archived', offset: 40 });
     expect(screen.getByRole('link', { name: 'Chat one, Personal' })).toBeTruthy();
     expect(screen.queryByText('Stale copy')).toBeNull();
     expect(screen.getByTestId('basic-conversation-filter').textContent).toBe('All');
     pick('Status', 'Archived');
-    expect(screen.getByRole('link', { name: 'Archived plan, Website' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Archived plan, Website, Archived' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Chat one, Personal' })).toBeNull();
     const calls = archive.history.mock.calls.length;
     act(() => { for (const listener of archive.listeners) listener(); });
@@ -378,5 +484,108 @@ describe('Basic conversation view menu', () => {
     sidebar();
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Archived conversations could not be loaded'));
     expect(archive.history).toHaveBeenCalledWith({ archived: 'archived', offset: 0, projectId: 'p1' });
+  });
+});
+
+describe('Basic conversation row actions', () => {
+  const trigger = () => screen.getByRole('button', { name: 'Actions for Chat one' });
+  const item = (name: string) => screen.getByRole('menuitem', { name, exact: true });
+  const choose = (name: string) => { fireEvent.click(trigger()); fireEvent.click(item(name)); };
+
+  afterEach(() => {
+    Object.values(actions).forEach(mock => mock.mockReset());
+    data.remove.mockClear();
+    data.upsert.mockClear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('opens by right-click or keyboard, returns focus on Escape and copies the row ID without opening it', async () => {
+    data.threads = [thread('one')];
+    const onNavigate = sidebar();
+    fireEvent.contextMenu(screen.getByTestId('basic-chat-row-one'));
+    expect(document.activeElement).toBe(item('Pin'));
+    fireEvent.keyDown(item('Pin'), { key: 'Escape' });
+    expect(document.activeElement).toBe(trigger());
+    fireEvent.keyDown(trigger(), { key: 'ArrowDown' });
+    fireEvent.click(item('Copy conversation ID'));
+    await waitFor(() => expect(actions.toast).toHaveBeenCalledWith('Conversation ID copied'));
+    expect(actions.copy).toHaveBeenCalledWith('one');
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('route').textContent).toBe('/');
+  });
+
+  it.each([
+    ['Pin', 'pin', {}], ['Unpin', 'unpin', { pinnedAt: 1 }],
+    ['Mark as unread', 'unread', {}], ['Mark as read', 'read', { maxSeq: 5, lastReadSeq: 0 }]
+  ] as const)('wires %s to the existing thread action and refreshes the roster', async (label, method, patch) => {
+    data.threads = [thread('one', patch)];
+    const changed = thread('one', { updatedAt: 10 });
+    actions[method].mockResolvedValue({ thread: changed });
+    sidebar();
+    choose(label);
+    expect(actions[method]).toHaveBeenCalledWith('one');
+    await waitFor(() => expect(data.upsert).toHaveBeenCalledWith(changed));
+  });
+
+  it('uses the existing move dialog and lets users cancel or submit a rename', async () => {
+    data.threads = [thread('one')];
+    sidebar();
+    choose('Move to project…');
+    expect(actions.move).toHaveBeenCalledWith('one');
+    choose('Rename');
+    let dialog = within(screen.getByRole('dialog', { name: 'Rename conversation' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(actions.rename).not.toHaveBeenCalled();
+    choose('Rename');
+    dialog = within(screen.getByRole('dialog', { name: 'Rename conversation' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Title' }), { target: { value: 'Updated title' } });
+    actions.rename.mockResolvedValue({ thread: thread('one', { title: 'Updated title' }) });
+    fireEvent.click(dialog.getByRole('button', { name: 'Rename' }));
+    await waitFor(() => expect(data.upsert).toHaveBeenCalledWith(expect.objectContaining({ title: 'Updated title' })));
+    expect(actions.rename).toHaveBeenCalledWith('one', 'Updated title');
+  });
+
+  it('confirms archive and returns the selected conversation to Basic new chat', async () => {
+    data.threads = [thread('one')];
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', confirm);
+    actions.archive.mockResolvedValue({ ok: true });
+    sidebar('/threads/one');
+    choose('Archive');
+    expect(actions.archive).not.toHaveBeenCalled();
+    choose('Archive');
+    expect(confirm).toHaveBeenCalledWith('Archive “Chat one”?');
+    expect(actions.archive).toHaveBeenCalledWith('one');
+    await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/'));
+    expect(data.remove).toHaveBeenCalledWith('one');
+  });
+
+  it('reloads visible archive history when the archive response arrives before the roster event', async () => {
+    data.threads = [thread('one')];
+    useBasicConversationView.setState({ view: { ...DEFAULT_BASIC_CONVERSATION_VIEW, status: 'all' } });
+    archive.history.mockResolvedValue({ rows: [] });
+    actions.archive.mockResolvedValue({ ok: true });
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    sidebar('/threads/two');
+    await waitFor(() => expect(archive.history).toHaveBeenCalledTimes(1));
+    choose('Archive');
+    await waitFor(() => expect(archive.history).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('route').textContent).toBe('/threads/two');
+  });
+
+  it('offers only copy and restore for archived conversations and handles a retry after failure', async () => {
+    archive.history.mockResolvedValue({ rows: [{ id: 'one', projectId: 'p1', providerId: 'fake', title: 'Chat one', updatedAt: 5, archivedAt: 6 }] });
+    useBasicConversationView.setState({ view: { ...DEFAULT_BASIC_CONVERSATION_VIEW, status: 'archived' } });
+    actions.unarchive.mockRejectedValueOnce(new Error('Environment unavailable')).mockResolvedValueOnce({ thread: thread('one') });
+    sidebar();
+    await screen.findByRole('button', { name: 'Actions for Chat one' });
+    fireEvent.click(trigger());
+    expect(screen.getAllByRole('menuitem').map(entry => entry.textContent)).toEqual(['Copy conversation ID', 'Restore']);
+    fireEvent.click(item('Restore'));
+    await waitFor(() => expect(actions.toast).toHaveBeenCalledWith('Environment unavailable', 'error'));
+    expect(data.upsert).not.toHaveBeenCalled();
+    choose('Restore');
+    await waitFor(() => expect(data.upsert).toHaveBeenCalledWith(thread('one')));
   });
 });

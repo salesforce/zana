@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { test, expect } from './fixtures/app.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -66,7 +67,7 @@ test('Performance keeps remote resources unavailable and stops polling after nav
   await win.getByRole('link', { name: 'Settings', exact: true }).click();
   await win.getByTestId('settings-nav-performance').click();
   const panel = win.getByTestId('performance-view');
-  await panel.getByRole('combobox', { name: 'Performance machine' }).selectOption(remote.id);
+  await choosePicklistValue(panel.getByRole('button', { name: 'Performance machine' }), remote.id);
   await expect(panel.getByText(/Remote resource metrics are not available yet/)).toBeVisible();
   await expect(panel.locator('.performance-metric').filter({ hasText: 'Daemon CPU' })).toContainText('Unavailable');
   await expect(panel.getByText('Last known workload')).toBeVisible();

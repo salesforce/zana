@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../components/ui/PopoverPicklist.js';
 import { useEffect, useRef, useState } from 'react';
 import { MachineEnvironmentSaveSchema, MachineEnvironmentSettingsSchema, type MachineEnvironmentSettings as Snapshot } from '@zana-ai/zcc-contracts/host-rpc';
 import { Section } from '../../components/settings/FormFields.js';
@@ -12,10 +13,18 @@ export function MachineEnvironmentSettings() {
   const host = hosts.find((item) => item.id === hostId);
   return <Section searchId="harness.environment" anchorId="harness-environment" title="API keys and environment" help="Save variables for chat providers and terminals on one machine. Credentials are never forwarded to your other machines.">
     <div className="machine-env" aria-label="API keys and environment">
-      <label className="machine-env-machine">Machine <select aria-label="Environment machine" value={hostId ?? ''} onChange={(event) => setSelected(event.target.value)}>
-        {!host ? <option value={hostId ?? ''}>{hostId ? 'Machine unavailable' : 'Select a machine'}</option> : null}
-        {hosts.map((item) => <option key={item.id} value={item.id}>{item.name}{item.status !== 'connected' ? ' · disconnected' : ''}</option>)}
-      </select></label>
+      <label className="machine-env-machine">Machine <PopoverPicklist
+          ariaLabel="Environment machine"
+          value={hostId ?? ''}
+          onChange={next => setSelected(next)}
+          options={[
+            ...(!host ? [{ value: hostId ?? '', label: hostId ? 'Machine unavailable' : 'Select a machine' }] : []),
+            ...hosts.map(item => ({
+              value: item.id,
+              label: `${item.name}${item.status !== 'connected' ? ' · disconnected' : ''}`
+            }))
+          ]}
+        /></label>
       <MachineEnvironmentForm key={hostId ?? ''} hostId={hostId} connected={host?.status === 'connected'} />
     </div>
   </Section>;

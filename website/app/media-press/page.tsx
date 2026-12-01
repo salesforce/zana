@@ -36,14 +36,6 @@ export default function MediaPressPage() {
 
         <article className={styles.feature} aria-labelledby="presentation-heading">
           <PresentationPlayer />
-          <div className={styles.caption}>
-            <div>
-              <p className={styles.eyebrow}>Featured presentation · 16 slides</p>
-              <h2 id="presentation-heading">One workspace for every AI agent.</h2>
-              <p>The original presentation, with its animations and product views. Use the arrow keys to explore.</p>
-            </div>
-            <a className="zcc-btn zcc-btn-primary" href="/media/presentations/zana.html#1" target="_blank" rel="noopener noreferrer">Open presentation <span aria-hidden="true">↗</span></a>
-          </div>
         </article>
 
         <section className={styles.resources} aria-label="Downloads">
@@ -52,14 +44,20 @@ export default function MediaPressPage() {
             <p className={styles.eyebrow}>Read &amp; share</p>
             <h2>Presentation PDF</h2>
             <p>The same design, ready to read, print, and share. Text stays crisp as you zoom.</p>
-            <a href="/media/presentations/zana.pdf" download>Download PDF <span aria-hidden="true">↓</span></a>
+            <div className={styles.downloads}>
+              <a href="/media/presentations/zana.pdf" download>Dark PDF <span aria-hidden="true">↓</span></a>
+              <a href="/media/presentations/zana-light.pdf" download>Light PDF <span aria-hidden="true">↓</span></a>
+            </div>
           </article>
           <article>
             <Icon d="M3 4h18v12H3zM8 20h8M12 16v4M10 8l4 2-4 2z" />
             <p className={styles.eyebrow}>Present anywhere</p>
             <h2>Offline presentation</h2>
             <p>Save the complete HTML presentation, including the images, and open it in your browser.</p>
-            <a href="/media/presentations/zana.html" download>Download HTML <span aria-hidden="true">↓</span></a>
+            <div className={styles.downloads}>
+              <a href="/media/presentations/zana.html" download>Dark HTML <span aria-hidden="true">↓</span></a>
+              <a href="/media/presentations/zana-light.html" download>Light HTML <span aria-hidden="true">↓</span></a>
+            </div>
           </article>
           <article>
             <Icon d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z" />

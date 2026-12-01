@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { mkdirSync, realpathSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -131,7 +132,7 @@ test('CLI history survives relaunch, previews large native transcripts and resum
   await app.window.getByTestId('nav-conversation-history').click();
   let dialog = app.window.getByRole('dialog', { name: 'Conversation history' });
   await dialog.getByRole('button', { name: 'CLI Agents', exact: true }).click();
-  await dialog.getByLabel('History project').selectOption(project.id);
+  await choosePicklistValue(dialog.getByRole('button', { name: 'History project', exact: true }), project.id);
   await dialog.getByRole('button', { name: /^Claude saved history/ }).click({ timeout: 45_000 });
   await expect(dialog.getByLabel('Saved conversation')).toContainText('CLAUDE TRANSCRIPT END');
   await dialog.getByRole('button', { name: /^OpenCode saved history/ }).click({ timeout: 45_000 });
@@ -168,7 +169,7 @@ test('CLI history survives relaunch, previews large native transcripts and resum
     await restarted.window.getByTestId('nav-conversation-history').click();
     dialog = restarted.window.getByRole('dialog', { name: 'Conversation history' });
     await dialog.getByRole('button', { name: 'CLI Agents', exact: true }).click();
-    await dialog.getByLabel('History project').selectOption(project.id);
+    await choosePicklistValue(dialog.getByRole('button', { name: 'History project', exact: true }), project.id);
     await dialog.getByRole('button', { name: /^Native history regression/ }).click({ timeout: 45_000 });
     await expect(dialog.getByLabel('Saved conversation')).toContainText('COMPLETE TRANSCRIPT END');
     await dialog.getByRole('button', { name: 'Resume conversation' }).click();

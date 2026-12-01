@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { choosePicklistValue, openPicklist } from '../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TasksHostContext, experimental_ProviderModelPicker as Picker, experimental_PermissionModePicker as Permissions } from './app';
@@ -21,11 +22,11 @@ it('loads the selected host catalog and only offers service tiers for a capable 
   const view = render(<TasksHostContext.Provider value={host}><Picker value={value} onChange={onChange} routing={{ kind: 'host', hostId: 'host-1' }} /></TasksHostContext.Provider>);
   await screen.findByLabelText('Service tier');
   expect(call).toHaveBeenCalledWith('executionCatalog', { providerId: 'capable', hostId: 'host-1' });
-  fireEvent.change(screen.getByLabelText('Service tier'), { target: { value: 'default' } });
+  choosePicklistValue(screen.getByLabelText('Service tier'), 'default');
   expect(onChange).toHaveBeenLastCalledWith({ ...value, serviceTier: 'default' });
-  fireEvent.change(screen.getByLabelText('Reasoning level'), { target: { value: 'low' } });
+  choosePicklistValue(screen.getByLabelText('Reasoning level'), 'low');
   expect(onChange).toHaveBeenLastCalledWith({ ...value, reasoningLevel: 'low' });
-  fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'plain' } });
+  choosePicklistValue(screen.getByLabelText('Provider'), 'plain');
   expect(onChange).toHaveBeenLastCalledWith({ ...value, providerId: 'plain', model: '', serviceTier: undefined });
   view.rerender(<TasksHostContext.Provider value={host}><Picker value={{ ...value, providerId: 'plain', serviceTier: undefined }} onChange={onChange} /></TasksHostContext.Provider>);
   await waitFor(() => expect(call).toHaveBeenCalledWith('executionCatalog', { providerId: 'plain', hostId: undefined }));
@@ -40,10 +41,11 @@ it('keeps saved model choices readable on discovery failure and respects permiss
     <Permissions value="full" onChange={onChange} providerId="capable" />
   </TasksHostContext.Provider>);
   expect((await screen.findByRole('alert')).textContent).toContain('discovery unavailable');
-  expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('model-a');
+  expect(screen.getByLabelText('Model').textContent).toBe('model-a');
   expect(onChange).not.toHaveBeenCalled();
-  expect((screen.getByRole('option', { name: 'Accept Edits' }) as HTMLOptionElement).disabled).toBe(true);
-  expect((screen.getByRole('option', { name: 'Full Access' }) as HTMLOptionElement).disabled).toBe(false);
+  openPicklist(screen.getByLabelText('Permissions'));
+  expect((screen.getByRole('option', { name: 'Accept Edits' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('option', { name: 'Full Access' }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 it('normalizes stale model and reasoning selections only after live discovery', async () => {
@@ -65,7 +67,7 @@ it('keeps a selected-only model, reconciles to the closest effort, and clears un
     <Picker value={{ ...value, providerId: 'plain', model: 'retired', reasoningLevel: 'medium' }} onChange={onChange} />
   </TasksHostContext.Provider>);
   await waitFor(() => expect(onChange).toHaveBeenCalledWith({ providerId: 'plain', model: 'retired', reasoningLevel: 'high', serviceTier: undefined }));
-  expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('retired');
+  expect(screen.getByLabelText('Model').textContent).toBe('retired');
 });
 
 it('does not apply the previous provider catalog while the next provider loads', async () => {
@@ -76,7 +78,7 @@ it('does not apply the previous provider catalog while the next provider loads',
   await screen.findByLabelText('Service tier');
   view.rerender(<TasksHostContext.Provider value={host}><Picker value={{ ...value, providerId: 'plain', model: 'next-model' }} onChange={onChange} /></TasksHostContext.Provider>);
   expect(onChange).not.toHaveBeenCalled();
-  expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('next-model');
+  expect(screen.getByLabelText('Model').textContent).toBe('next-model');
 });
 
 it('preserves saved execution settings when the host RPC rejects', async () => {
@@ -86,8 +88,8 @@ it('preserves saved execution settings when the host RPC rejects', async () => {
     <Picker value={value} onChange={onChange} />
   </TasksHostContext.Provider>);
   expect((await screen.findByRole('alert')).textContent).toContain('Host offline');
-  expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('model-a');
-  expect((screen.getByLabelText('Model') as HTMLSelectElement).disabled).toBe(true);
+  expect(screen.getByLabelText('Model').textContent).toBe('model-a');
+  expect((screen.getByLabelText('Model') as HTMLButtonElement).disabled).toBe(true);
   expect(onChange).not.toHaveBeenCalled();
 });
 
@@ -101,6 +103,6 @@ it('resolves a unique provider-prefixed model without losing supported reasoning
     <Picker value={value} onChange={onChange} />
   </TasksHostContext.Provider>);
   await waitFor(() => expect(onChange).toHaveBeenCalledWith({ ...value, model: 'provider/model-a' }));
-  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'default-model' } });
+  choosePicklistValue(screen.getByLabelText('Model'), 'default-model');
   expect(onChange).toHaveBeenLastCalledWith({ ...value, model: 'default-model' });
 });

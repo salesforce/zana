@@ -7,9 +7,9 @@ import { inspectAgentSession, inspectThread } from '../lib/inspect-session.js';
 import { useAllAgentCards } from '../hooks/useAgentCards.js';
 import { useThreads, type ThreadListItem } from '../thread-store.js';
 import type { AgentCard } from './AgentBoard.js';
-import { QuickAccessPanel } from './QuickAccessPanel.js';
+import { QuickAccessPanelContent } from './QuickAccessPanel.js';
 import { isVisibleThread, threadTitle } from './fleet-item.js';
-import { threadStatusToAgentState } from './thread/thread-timeline-model.js';
+import { threadAgentState } from './thread/thread-timeline-model.js';
 import { ZanaFairy } from './fairy/ZanaFairy.js';
 
 /**
@@ -86,7 +86,6 @@ export function sectionOfEntry(entry: FollowedEntry): FavSectionId {
 
 export function FavoriteAgentsDrawer() {
   const navigate = useNavigate();
-  const open = useUi((s) => s.favoritesDrawerOpen);
   const setOpen = useUi((s) => s.setFavoritesDrawerOpen);
   const favoriteIds = useFavoriteAgents((s) => s.favoriteIds);
   const toggleFavorite = useFavoriteAgents((s) => s.toggleFavorite);
@@ -108,7 +107,7 @@ export function FavoriteAgentsDrawer() {
         thread,
         projectName: project?.name ?? 'Unknown',
         projectColor: project?.color,
-        state: threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity)
+        state: threadAgentState(thread)
       });
     }
     const byId: Record<FavSectionId, FollowedEntry[]> = {
@@ -125,8 +124,6 @@ export function FavoriteAgentsDrawer() {
     };
   }, [cards, favoriteIds, threads, projects]);
 
-  if (!open) return null;
-
   const inspect = (entry: FollowedEntry) => {
     setOpen(false);
     if (entry.kind === 'thread') {
@@ -139,7 +136,7 @@ export function FavoriteAgentsDrawer() {
   const total = sections.starred.length;
 
   return (
-    <QuickAccessPanel kind="favorites" summary={`${total} followed · All projects`} footer="View all agents"
+    <QuickAccessPanelContent summary={`${total} followed · All projects`} footer="View all agents"
       onViewAll={() => { setOpen(false); useUi.getState().setNav('agents'); }}>
       {total === 0 ? (
         <div className="quick-access-empty">
@@ -188,6 +185,6 @@ export function FavoriteAgentsDrawer() {
           ))}
         </div>
       )}
-    </QuickAccessPanel>
+    </QuickAccessPanelContent>
   );
 }

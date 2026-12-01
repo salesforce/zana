@@ -76,6 +76,7 @@ export async function launchJobTeamCliOwner(ctx: JobTeamContext, opts: {
 
   await window.evaluate((bin) => window.cc.config.set({
     teamJobLaunchEnabled: true,
+    squadDefaultTransport: 'CLI',
     sponsorPromptDismissed: true,
     claudeBinary: bin,
     defaultHarness: 'claude'
@@ -93,20 +94,16 @@ export async function launchJobTeamCliOwner(ctx: JobTeamContext, opts: {
     slots: [{ personaId: 'e2e-worker', quantity }], orchestratorPersonaId: 'e2e-orchestrator', ...extra
   }), { quantity: opts.workerQuantity, extra: opts.teamExtra ?? {} });
 
-  // Refresh cached harness verification after replacing the Claude binary. The
-  // renderer probes harnesses once at boot and AI Harness reuses that result
-  // (#322), so it predates the config.set above and still reflects the fixture's
-  // disabled stub. Check status is the explicit re-probe against the fake binary.
+  // The boot probe may have seen the disabled stub or it may already be checking our new binary.
   await window.getByRole('link', { name: 'Settings' }).click();
   await window.locator('.settings-section-item').filter({ hasText: 'AI Harness' }).click();
-  // AI Harness reuses the boot-time probe; re-probe explicitly after replacing the CLI.
-  await window.getByRole('button', { name: 'Check status' }).click();
-  const claudeSettings = window.locator('#settings-anchor-harness-claude');
-  const check = window.getByRole('button', { name: /^(Check status|Checking…)$/ });
-  await expect(check).toBeEnabled({ timeout: 20_000 });
-  await check.click();
-  await expect(check).toHaveText('Check status', { timeout: 30_000 });
-  await expect(claudeSettings.locator('.opener-row-status')).toHaveClass(/opener-row-status--ok/, { timeout: 20_000 });
+  const coordinator = window.locator('#settings-anchor-harness-claude .opener-row-status--ok')
+    .and(window.getByTitle(/^2\.1\.220\b/));
+  const check = window.getByRole('button', { name: 'Check status', exact: true, disabled: false });
+  await expect(coordinator.or(check).first()).toBeVisible({ timeout: 30_000 });
+  // Activate the real button by keyboard, including in a background Electron renderer.
+  if (!(await coordinator.isVisible())) await check.press('Enter', { timeout: 30_000 });
+  await expect(coordinator).toBeVisible({ timeout: 30_000 });
   await window.locator('.settings-app-back').click();
 
   const projectId = await window.evaluate(async (path) => {
@@ -229,6 +226,7 @@ export async function openSquadReview(ctx: JobTeamContext, title: string) {
   const ownerModal = window.getByRole('dialog', { name: /^Agent / }).first();
   if (await ownerModal.count()) await ownerModal.getByRole('button', { name: 'Close' }).click();
   await window.getByTestId('nav-inbox').or(window.getByTestId('project-nav-inbox')).click();
+  await window.getByRole('button', { name: 'Split view', exact: true }).click();
   const row = window.locator('.inbox-row').filter({ hasText: `Squad launch ready: ${title}` }).first();
   await expect(row).toBeVisible({ timeout: 30_000 });
   await row.click();
@@ -322,11 +320,11 @@ export async function answerJobBlockerThroughUi(args: {
 
   const details = window.getByLabel('Squad details');
   await expect(details).toBeVisible();
-  await expect(details.getByText('Current blocker', { exact: true })).toBeVisible();
-  await expect(details.getByText('Which label should result.txt use?', { exact: true })).toBeVisible();
+  await expect(details.getByRole('heading', { name: 'Which label should result.txt use?' })).toBeVisible();
   await expect(details.getByText('About · About Atlas', { exact: true })).toBeVisible();
 
   await window.getByTestId('nav-inbox').or(window.getByTestId('project-nav-inbox')).click();
+  await window.getByRole('button', { name: 'Split view', exact: true }).click();
   const pinned = window.locator('.inbox-questions-pinned');
   await expect(pinned.getByText('Needs your answer', { exact: true })).toBeVisible({ timeout: 15_000 });
   await pinned.getByText(jobTitle, { exact: true }).click();
@@ -344,6 +342,6 @@ export async function answerJobBlockerThroughUi(args: {
   await window.getByTestId('nav-agents').or(window.getByTestId('project-nav-agents')).click();
   await window.locator('.agent-card').filter({ hasText: jobTitle }).first().click();
   const completed = window.getByLabel('Squad details');
-  await expect(completed.getByText(/COMPLETED · attempt/)).toBeVisible({ timeout: 15_000 });
+  await expect(completed.getByTestId('execution-run-state')).toHaveText('Completed', { timeout: 15_000 });
   await expect(completed.getByText('4/4 complete', { exact: false })).toBeVisible();
 }

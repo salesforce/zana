@@ -1,10 +1,11 @@
 import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
+import { choosePicklistValue } from './fixtures/picklist.js';
 
 test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' } });
 
-test('Docs file preview preserves scroll while the thread receives content', async ({ app }) => {
+test('Library file preview preserves scroll while the thread receives content', async ({ app }) => {
   const { window } = app;
   const markdown = '# Independent document\n\n' + Array.from({ length: 100 }, (_, i) =>
     `## Section ${i}\n\nParagraph ${i} is unrelated to the running thread.\n\n`
@@ -35,10 +36,8 @@ test('Docs file preview preserves scroll while the thread receives content', asy
   }, documentPath);
   const opener = detail.getByTestId('thread-file-open-with');
   await expect(opener).toBeVisible({ timeout: 30_000 });
-  const docsValue = await opener.locator('option').filter({ hasText: /^Docs$/ }).getAttribute('value');
-  expect(docsValue).toBeTruthy();
-  await opener.selectOption(docsValue!);
-  const preview = detail.getByTestId('thread-file-preview');
+  await choosePicklistValue(opener, 'docs/md');
+  const preview = detail.locator('.docs-file-opener .md-document-preview');
   await expect(preview).toContainText('Section 99');
   await preview.evaluate((node) => {
     node.setAttribute('data-scroll-witness', 'original');

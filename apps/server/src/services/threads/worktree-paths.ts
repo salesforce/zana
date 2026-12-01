@@ -70,12 +70,20 @@ export function resolvePersonalTargetPathFromCloneDefault(
   });
 }
 
-export function isZccManagedWorkspacePath(args: { dataDir: string; path: string }): boolean {
-  const roots = [
-    path.posix.join(args.dataDir, MANAGED_WORKTREE_DIR_NAME),
-    path.posix.join(args.dataDir, PERSONAL_WORKSPACE_DIR_NAME)
-  ];
-  return roots.some((root) => args.path === root || args.path.startsWith(`${root}/`));
+export function isZccManagedWorkspacePath(args: {
+  dataDir: string; path: string; environment?: { id: string; workspaceProvisionType: string };
+}): boolean {
+  if (args.environment && (!args.environment.id || args.environment.id === '.' || args.environment.id === '..' || /[/\\]/.test(args.environment.id))) return false;
+  const fsPath = /^[a-z]:[/\\]|^[/\\]{2}/i.test(args.dataDir) ? path.win32 : path.posix;
+  const roots = args.environment
+    ? (args.environment.workspaceProvisionType === 'personal' ? [PERSONAL_WORKSPACE_DIR_NAME]
+      : args.environment.workspaceProvisionType === 'managed-worktree' ? [MANAGED_WORKTREE_DIR_NAME] : [])
+    : [MANAGED_WORKTREE_DIR_NAME, PERSONAL_WORKSPACE_DIR_NAME];
+  return roots.some(name => {
+    const root = fsPath.join(args.dataDir, name, args.environment?.id ?? '');
+    const relative = fsPath.relative(root, args.path);
+    return !fsPath.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + fsPath.sep);
+  });
 }
 
 export function isLegacyWorktreePath(homeDir: string, candidate: string): boolean {

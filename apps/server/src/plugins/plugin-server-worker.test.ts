@@ -1,3 +1,4 @@
+import type { PluginSshConnectionProvider } from '@zana-ai/zcc-plugin-sdk/server';
 import { EventEmitter } from 'node:events';
 import type { MessagePort } from 'node:worker_threads';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -65,6 +66,26 @@ it('loads TypeScript factories through jiti', async () => {
   const f = await fixture(`export default (api: any) => { const result: number = 42; api.rpc.method('value', () => result); };`, 'ts');
   expect(f.port.postMessage).toHaveBeenCalledWith({ kind: 'ready' });
   expect(f.handlers.get('value')!({})).toBe(42);
+});
+
+it('waits for the SSH provider in the worker to release its resources before preparing again', async () => {
+  const cleanup = Promise.withResolvers<{ status: 'ready' }>();
+  const prepare = vi.fn<PluginSshConnectionProvider['prepare']>().mockReturnValueOnce(cleanup.promise).mockResolvedValue({ status: 'ready' });
+  const register = vi.fn<(provider: PluginSshConnectionProvider) => void>();
+  await fixture('export default api => api.sshConnections.register({ owns: () => true, prepare: api.prepare })', 'mjs', {
+    sshConnections: { register }, prepare
+  });
+  const provider = register.mock.calls[0]![0];
+  const remote = { host: 'box' };
+  const request = new AbortController();
+  const first = provider.prepare(remote, request.signal);
+  request.abort();
+  const retry = provider.prepare(remote, new AbortController().signal);
+  expect(prepare).toHaveBeenCalledOnce();
+  cleanup.resolve({ status: 'ready' });
+  await first;
+  await expect(retry).resolves.toEqual({ status: 'ready' });
+  expect(prepare).toHaveBeenCalledTimes(2);
 });
 
 it('delegates legacy setup without executing it in the worker', async () => {

@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../ui/PopoverPicklist.js';
 import { useMemo, useState } from 'react';
 import { MessageSquareReply, Search } from 'lucide-react';
 import { product } from '../../lib/product-client.js';
@@ -177,11 +178,17 @@ export function ProblemsPanel({ tasks, projects, onOpenSchedule, onOpenSession, 
         </button>
       )}
       <div className="schedule-filters problems-filters">
-        <select aria-label="Show" value={state} onChange={(e) => reset(setState)(e.target.value as StateFilter)}>
-          <option value="open">Open</option>
-          <option value="problems">All problems</option>
-          <option value="all">All runs</option>
-        </select>
+        <PopoverPicklist
+          ariaLabel="Show"
+          value={state}
+          onChange={next => reset(setState)(next as StateFilter)}
+          searchable={false}
+          options={[
+            { value: 'open', label: 'Open' },
+            { value: 'problems', label: 'All problems' },
+            { value: 'all', label: 'All runs' }
+          ]}
+        />
         <div className="problems-outcomes" role="group" aria-label="Outcome">
           {OUTCOMES.map((o) => (
             <button
@@ -195,15 +202,23 @@ export function ProblemsPanel({ tasks, projects, onOpenSchedule, onOpenSession, 
             </button>
           ))}
         </div>
-        <select aria-label="Range" value={range} onChange={(e) => reset(setRange)(e.target.value as RangeFilter)}>
-          <option value="24h">Last 24 hours</option>
-          <option value="7d">Last 7 days</option>
-          <option value="all">All time</option>
-        </select>
-        <select aria-label="Project" value={projectId} onChange={(e) => reset(setProjectId)(e.target.value)}>
-          <option value="">All projects</option>
-          {projectOptions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+        <PopoverPicklist
+          ariaLabel="Range"
+          value={range}
+          onChange={next => reset(setRange)(next as RangeFilter)}
+          searchable={false}
+          options={[
+            { value: '24h', label: 'Last 24 hours' },
+            { value: '7d', label: 'Last 7 days' },
+            { value: 'all', label: 'All time' }
+          ]}
+        />
+        <PopoverPicklist
+          ariaLabel="Project"
+          value={projectId}
+          onChange={next => reset(setProjectId)(next)}
+          options={[{ value: '', label: 'All projects' }, ...projectOptions.map(p => ({ value: p.id, label: p.name }))]}
+        />
         <label className="schedule-search">
           <Search size={15} aria-hidden />
           <input

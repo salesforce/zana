@@ -1,9 +1,11 @@
 import { test, expect } from './fixtures/app.js';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 test.use({ e2e: true, launchEnv: { ZCC_FAKE_PROVIDER: '1' } });
 
-async function createThread(window: import('@playwright/test').Page, title: string): Promise<string> {
-  return window.evaluate(async (threadTitle) => {
+async function createThread(window: import('@playwright/test').Page, title: string, projectId?: string): Promise<string> {
+  return window.evaluate(async ({ threadTitle, projectId }) => {
     const projects = await fetch('/api/v1/projects').then((response) => response.json()) as {
       projects: Array<{ id: string }>;
     };
@@ -11,7 +13,7 @@ async function createThread(window: import('@playwright/test').Page, title: stri
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        projectId: projects.projects[0]!.id,
+        projectId: projectId ?? projects.projects[0]!.id,
         providerId: 'fake',
         title: threadTitle,
         input: 'delay:60000 parity probe'
@@ -20,7 +22,7 @@ async function createThread(window: import('@playwright/test').Page, title: stri
     const body = await response.json() as { thread: { id: string } };
     if (!response.ok) throw new Error(JSON.stringify(body));
     return body.thread.id;
-  }, title);
+  }, { threadTitle: title, projectId });
 }
 
 test('Modern thread actions work from Kanban and list hosts', async ({ app }) => {
@@ -130,4 +132,100 @@ test('Thread menu changes the phone notification level and the server gates on i
   await window.getByTestId('thread-notification-level').click();
   await window.getByRole('menuitemradio', { name: 'Default' }).click();
   await expect.poll(() => readLevel(threadId)).toEqual({ own: 'inherit', effective: 'all', send: true });
+});
+
+test('thread placement targets a pane and Kanban preview preserves the board', async ({ app }) => {
+  const { window, home } = app;
+  const createDemoThread = async (title: string) => {
+    const path = join(home, title);
+    mkdirSync(path);
+    const projectId = await window.evaluate(async (path) => {
+      const result = await window.cc.projects.add(path);
+      if (!result.ok) throw new Error(result.message);
+      return result.value.id;
+    }, path);
+    return createThread(window, title, projectId);
+  };
+  const releaseId = await createDemoThread('Release Notes');
+  const oauthId = await createDemoThread('OAuth Optimization');
+  const profileId = await createDemoThread('Zana Profile Concept');
+  const agents = window.getByTestId('nav-agents');
+  const workspace = window.getByTestId('split-workspace');
+  const panes = workspace.locator('.split-pane');
+  const card = (title: string) => window.locator('.agent-card.is-thread', { hasText: title });
+  const picker = window.getByRole('group', { name: 'Workspace layout' });
+  const modal = window.getByTestId('thread-modal');
+
+  const choosePlacement = async (title: string) => {
+    await card(title).click({ button: 'right' });
+    await window.getByTestId('thread-context-menu').getByRole('button', { name: 'Open in split…' }).click();
+  };
+
+  await agents.click();
+  await expect(workspace).toHaveAttribute('data-split', 'false');
+  await card('Zana Profile Concept').click();
+  await expect(window).toHaveURL(new RegExp(`/threads/${profileId}`));
+  await expect(modal).toHaveCount(0);
+
+  await agents.click();
+  await choosePlacement('Release Notes');
+  const right = picker.getByRole('button', { name: 'Right of Agents' });
+  await right.hover();
+  await expect(window.locator('.split-placement-preview')).toContainText('Right of Agents');
+  await right.click();
+  await expect(window).toHaveURL(new RegExp(`/threads/${releaseId}`));
+  await expect(panes).toHaveCount(2);
+
+  const filter = window.getByRole('textbox', { name: 'Filter agents' });
+  await filter.fill('OAuth');
+  await card('OAuth Optimization').click();
+  await expect(modal).toHaveAccessibleName('OAuth Optimization');
+  const frame = await modal.evaluate((element) => {
+    const dialog = element.getBoundingClientRect();
+    const backdrop = element.parentElement!.getBoundingClientRect();
+    return {
+      centerX: dialog.x + dialog.width / 2 - (backdrop.x + backdrop.width / 2),
+      centerY: dialog.y + dialog.height / 2 - (backdrop.y + backdrop.height / 2),
+      width: dialog.width,
+      standardWidth: Math.min(1080, backdrop.width * 0.94),
+      heightFraction: dialog.height / backdrop.height
+    };
+  });
+  expect(frame.centerX).toBeCloseTo(0, 0);
+  expect(frame.centerY).toBeCloseTo(0, 0);
+  expect(frame.width).toBeCloseTo(frame.standardWidth, 0);
+  expect(frame.heightFraction).toBeCloseTo(0.94, 2);
+  await expect(panes).toHaveCount(2);
+  await window.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await expect(filter).toHaveValue('OAuth');
+  await expect(card('OAuth Optimization')).toBeFocused();
+
+  await window.keyboard.press('Shift+F10');
+  const contextMenu = window.getByTestId('thread-context-menu');
+  await expect(contextMenu.getByRole('button', { name: 'Open', exact: true })).toBeFocused();
+  await window.keyboard.press('Tab');
+  await expect(contextMenu.getByRole('button', { name: 'Open in split…' })).toBeFocused();
+  await window.keyboard.press('Enter');
+  await expect(contextMenu.getByRole('button', { name: 'Close split picker' })).toBeFocused();
+  const belowNotes = picker.getByRole('button', { name: 'Below Release Notes' });
+  await belowNotes.focus();
+  await expect(window.locator('.split-placement-preview')).toContainText('Below Release Notes');
+  await window.keyboard.press('Enter');
+  await expect(window).toHaveURL(new RegExp(`/threads/${oauthId}`));
+  await expect(panes).toHaveCount(3);
+  await expect(filter).toHaveValue('OAuth');
+  await choosePlacement('OAuth Optimization');
+  await expect(picker).toHaveCount(0);
+  await expect(panes).toHaveCount(3);
+  await expect(window).toHaveURL(new RegExp(`/threads/${oauthId}`));
+
+  await filter.clear();
+  await card('Zana Profile Concept').click();
+  await modal.getByRole('button', { name: 'Open full view' }).click();
+  await expect(window).toHaveURL(new RegExp(`/threads/${profileId}`));
+  const expanded = workspace.locator('.split-pane[data-maximized="true"]');
+  await expect(expanded).toBeVisible();
+  await expanded.getByRole('button', { name: 'Restore pane' }).click();
+  await expect(card('OAuth Optimization')).toBeVisible();
 });

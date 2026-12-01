@@ -69,8 +69,9 @@ const isConversation = (
   tab: ApplicationTab
 ): tab is ThreadApplicationTab | AgentApplicationTab =>
   tab.kind === 'thread' || tab.kind === 'agent';
-const storageKey = (scope: string | null) =>
-  `zcc.application-tabs.v1:${scope ?? 'main'}`;
+// sessionStorage already isolates native windows. Back changes the scope of the same window.
+const WINDOW_TABS_KEY = 'zcc.application-tabs.v2';
+const profileTabsKey = (profile: string) => 'zcc.application-tabs.v1:main:profile:' + profile;
 // Hard bound on what restore will parse: thread rows plus the plugin row budget.
 const MAX_SAVED_CHARS = 128_000 + MAX_PLUGIN_ROWS_CHARS;
 const MAX_ID_CHARS = 128;
@@ -229,15 +230,19 @@ function conversationCap(pins: number, limit = MAX_TABS): number {
 /** Conversations and plugin pins can be restored after reload. Setup references require a live draft. */
 export function readApplicationTabs(
   storage: Pick<Storage, 'getItem'>,
-  scope: string | null
+  scope: string | null,
+  profile?: string
 ): ApplicationTabsState {
   let saved: string | null = null;
   try {
-    saved = storage.getItem(storageKey(scope));
+    saved = profile
+      ? storage.getItem(profileTabsKey(profile))
+      : storage.getItem(WINDOW_TABS_KEY) ?? storage.getItem(`zcc.application-tabs.v1:${scope ?? 'main'}`);
   } catch {
     /* Storage can be disabled. */
   }
   if (saved === null) {
+    if (profile) return { open: [], closed: [] };
     // Previous thread-only format.
     const history = readThreadTabs(
       { getItem: (key) => storage.getItem(key) },
@@ -264,8 +269,8 @@ export function readApplicationTabs(
 }
 export function saveApplicationTabs(
   storage: Pick<Storage, 'setItem'>,
-  scope: string | null,
-  state: ApplicationTabsState
+  state: ApplicationTabsState,
+  profile?: string
 ) {
   const rows = (tabs: ApplicationTab[]): object[] =>
     tabs.flatMap<object>((tab) =>
@@ -292,7 +297,7 @@ export function saveApplicationTabs(
     );
   try {
     storage.setItem(
-      storageKey(scope),
+      profile ? profileTabsKey(profile) : WINDOW_TABS_KEY,
       JSON.stringify({ open: rows(state.open), closed: rows(state.closed) })
     );
   } catch {
@@ -438,11 +443,15 @@ export function moveApplicationTab(
   return { ...state, open };
 }
 
+// Setup drafts live only in this renderer. Keep their tab positions across profile changes.
+const suspendedSetups = new Map<string, { tab: ApplicationTab; index: number }[]>();
+
 /** One ordered registry per window; each tab kind owns its content and close policy. */
 export const useApplicationTabs = create<
   ApplicationTabsState & {
     initializedScope: string | null | undefined;
-    initialize(storage: Pick<Storage, 'getItem'>, scope: string | null): void;
+    initializedProfile?: string;
+    initialize(storage: Pick<Storage, 'getItem'>, scope: string | null, profile?: string): void;
     /** Returns why a plugin tab was refused, or null when applied. */
     openTab(tab: ApplicationTab): ApplicationTabRefusal | null;
     closeTab(id: string, remember?: boolean): void;
@@ -453,12 +462,22 @@ export const useApplicationTabs = create<
   open: [],
   closed: [],
   initializedScope: undefined,
-  initialize(storage, scope) {
-    if (get().initializedScope === scope) return;
-    const restored = readApplicationTabs(storage, scope);
-    const current = get().initializedScope === undefined ? get().open : [];
+  initialize(storage, scope, profile) {
+    if (get().initializedScope === scope && get().initializedProfile === profile) return;
+    const restored = readApplicationTabs(storage, scope, profile);
+    const previous = get();
+    if (previous.initializedScope !== undefined) {
+      const key = JSON.stringify([previous.initializedScope, previous.initializedProfile]);
+      const setups = previous.open.flatMap((tab, index) => tab.kind === 'setup' ? [{ tab, index }] : []);
+      if (setups.length) suspendedSetups.set(key, setups);
+      else suspendedSetups.delete(key);
+      const nextKey = JSON.stringify([scope, profile]);
+      for (const { tab, index } of suspendedSetups.get(nextKey) ?? []) restored.open.splice(index, 0, tab);
+      suspendedSetups.delete(nextKey);
+    } else suspendedSetups.clear();
+    const current = previous.initializedScope === undefined ? previous.open : [];
     const merged = current.reduce(openApplicationTab, restored);
-    set({ ...merged, initializedScope: scope });
+    set({ ...merged, initializedScope: scope, initializedProfile: profile });
   },
   openTab(tab) {
     const current = get();
@@ -466,8 +485,16 @@ export const useApplicationTabs = create<
     if (result.state !== current) set(result.state);
     return result.refusal ?? null;
   },
-  closeTab: (id, remember) =>
-    set((state) => closeApplicationTab(state, id, remember)),
+  closeTab(id, remember) {
+    if (id.startsWith('setup:')) {
+      for (const [key, tabs] of suspendedSetups) {
+        const remaining = tabs.filter(({tab}) => applicationTabId(tab) !== id);
+        if (remaining.length) suspendedSetups.set(key, remaining);
+        else suspendedSetups.delete(key);
+      }
+    }
+    set(state => closeApplicationTab(state, id, remember));
+  },
   moveTab: (id, targetId) =>
     set((state) => moveApplicationTab(state, id, targetId)),
   replaceTab: (oldId, next) =>

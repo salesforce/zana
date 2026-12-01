@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
-import { chromium, type Page, type Route } from '@playwright/test';
+import { chromium, type Locator, type Page, type Route } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
 import { startMobileGateway } from '../apps/server/src/mobile/gateway.js';
 
@@ -41,7 +41,7 @@ async function capture(page: Page) {
   return page.locator('.shell-main').evaluate((root) => {
     const viewport = innerWidth;
     return [...root.querySelectorAll<HTMLElement>('*')].filter((el) => {
-      if (el.closest('.aurora-grid, .zcc-kanban, .mobile-agent-lanes')) return false;
+      if (el.closest('.aurora-grid, .zcc-kanban')) return false;
       const box = el.getBoundingClientRect();
       const style = getComputedStyle(el);
       return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' &&
@@ -50,6 +50,37 @@ async function capture(page: Page) {
       text: el.textContent?.slice(0, 60), width: Math.round(el.getBoundingClientRect().width),
       right: Math.round(el.getBoundingClientRect().right) }));
   });
+}
+
+async function expectQuietRowStatus(list: Locator) {
+  const dots = await Promise.all(['Idle', 'Unread', 'Working', 'Needs you', 'Error'].map(async (status) => {
+    const row = list.locator(`[data-row-status="${status}"]`).first();
+    await expect(row).toBeAttached();
+    const appearance = await row.evaluate(link => {
+      const surface = getComputedStyle(link.closest('.basic-ui-chat-item, .mobile-agent-row-surface') ?? link);
+      const status = link.querySelector('.basic-ui-chat-status, .mobile-agent-status:not(.sr-only)');
+      const dot = status ? getComputedStyle(status, '::before') : null;
+      const title = link.querySelector('.basic-ui-chat-name, .mobile-agent-row-title')!;
+      return {
+        background: surface.backgroundImage, shadow: surface.boxShadow,
+        dotSize: dot?.width, dotColor: dot?.backgroundColor,
+        titleWeight: Number(getComputedStyle(title).fontWeight)
+      };
+    });
+    expect(appearance.shadow).toBe('none');
+    if (status === 'Unread') {
+      expect(appearance.background).toContain('linear-gradient');
+      expect(appearance.titleWeight).toBeGreaterThanOrEqual(650);
+    } else {
+      expect(appearance.background).toBe('none');
+    }
+    if (status !== 'Idle') {
+      expect(appearance.dotSize).toBe('6px');
+      expect(appearance.dotColor).not.toBe('rgba(0, 0, 0, 0)');
+    }
+    return appearance.dotColor;
+  }));
+  expect(new Set(dots).size).toBe(dots.length);
 }
 
 test('Main views and populated Inbox fit phone and tablet screens', async ({ app }, testInfo) => {
@@ -120,7 +151,9 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
         body.threads = body.threads.map((thread: Record<string, unknown>, index: number) => ({
           ...thread,
           status: index === 0 ? 'active' : index === 2 ? 'error' : 'idle',
-          hasPendingInteraction: index === 1
+          hasPendingInteraction: index === 1,
+          lastReadSeq: 0,
+          maxSeq: index === 3 ? 2 : 0
         }));
         await route.fulfill({ response, json: body });
       };
@@ -141,9 +174,9 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
       await expect(drawer.getByPlaceholder('Filter projects')).toHaveCount(0);
       const newAgent = drawer.getByRole('link', { name: 'New agent', exact: true });
       const inboxShortcut = drawer.getByTestId('mobile-nav-inbox');
-      const more = drawer.getByRole('button', { name: 'More', exact: true });
+      const toolsShortcut = drawer.getByRole('button', { name: 'Tools', exact: true });
       const search = drawer.getByRole('searchbox', { name: 'Search agents' });
-      for (const control of [newAgent, inboxShortcut, more, search, history.getByRole('link').first()]) {
+      for (const control of [newAgent, inboxShortcut, toolsShortcut, search, history.getByRole('link').first()]) {
         const box = (await control.boundingBox())!;
         expect(box.height).toBeGreaterThanOrEqual(44);
         expect(box.x).toBeGreaterThanOrEqual(0);
@@ -151,33 +184,50 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
       }
       const createBox = (await newAgent.boundingBox())!;
       const inboxBox = (await inboxShortcut.boundingBox())!;
-      const moreBox = (await more.boundingBox())!;
+      const toolsBox = (await toolsShortcut.boundingBox())!;
       expect(inboxBox.y).toBeGreaterThanOrEqual(createBox.y + createBox.height);
-      expect(inboxBox.y).toBe(moreBox.y);
-      expect(inboxBox.x + inboxBox.width).toBeLessThan(moreBox.x);
+      expect(inboxBox.y).toBe(toolsBox.y);
+      expect(inboxBox.x + inboxBox.width).toBeLessThan(toolsBox.x);
       await expect(inboxShortcut.locator('.mobile-agent-inbox-count')).toHaveText(/^[1-9]\d*$/);
       const working = history.locator('.mobile-agent-status[data-status="Working"]');
       const attention = history.locator('.mobile-agent-status[data-status="Needs you"]');
       const failed = history.locator('.mobile-agent-status[data-status="Error"]');
-      await expect(working).toHaveCSS('animation-name', 'agent-card-pulse');
+      await expect(working).toHaveCSS('animation-name', 'none');
       await expect.poll(() => working.evaluate((el) => getComputedStyle(el, '::before').animationName)).toBe('agent-dot-pulse');
       for (const row of await history.getByRole('link').all()) {
         const project = row.locator('.mobile-agent-project');
-        const badge = row.locator('.mobile-agent-status');
+        const status = row.locator('.mobile-agent-status:not(.sr-only)');
         await expect(project).toHaveAttribute('title', 'Mobile interface verification');
         const projectBox = (await project.boundingBox())!;
-        const badgeBox = (await badge.boundingBox())!;
         expect(projectBox.width).toBeGreaterThan(60);
-        expect(projectBox.x + projectBox.width).toBeLessThanOrEqual(badgeBox.x - 7);
-        expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(width - 16);
+        if (await status.count()) {
+          const statusBox = (await status.boundingBox())!;
+          expect(projectBox.x + projectBox.width).toBeLessThanOrEqual(statusBox.x - 7);
+          expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(width - 16);
+        }
       }
       for (const theme of ['light', 'dark'] as const) {
         await page.evaluate((theme) => document.documentElement.setAttribute('data-theme', theme), theme);
-        const danger = theme === 'light' ? 'rgb(207, 34, 46)' : 'rgb(248, 81, 73)';
-        await expect(attention).toHaveCSS('color', danger);
-        await expect(failed).toHaveCSS('color', danger);
+        await expect(failed).toHaveCSS('--mobile-row-accent', theme === 'light' ? '#cf222e' : '#f85149');
         await expect(attention).toHaveCSS('animation-name', 'none');
-        await page.screenshot({ path: testInfo.outputPath(`${width}-agent-badges-${theme}.png`) });
+        await expectQuietRowStatus(history);
+        await page.screenshot({ path: testInfo.outputPath(`${width}-agent-status-${theme}.png`) });
+      }
+      if (width === 390) {
+        const basic = await context.newPage();
+        try {
+          await basic.route(rosterUrl, badgeRoster);
+          await basic.goto(serverUrl + '/?ui=basic');
+          await basic.getByRole('button', { name: 'Open conversations', exact: true }).click();
+          const chats = basic.getByRole('navigation', { name: 'Recent conversations' });
+          for (const theme of ['light', 'dark'] as const) {
+            await basic.evaluate((theme) => document.documentElement.setAttribute('data-theme', theme), theme);
+            await expectQuietRowStatus(chats);
+            await basic.screenshot({ path: testInfo.outputPath(`390-chat-status-${theme}.png`) });
+          }
+        } finally {
+          await basic.close();
+        }
       }
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await expect(working).toHaveCSS('animation-name', 'none');
@@ -227,10 +277,10 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
       await page.getByRole('link', { name: 'Back to agents', exact: true }).click();
       await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
       await expect(drawer.getByTestId('mobile-nav-agents')).toHaveAttribute('aria-current', 'page');
-      await drawer.getByRole('button', { name: 'More', exact: true }).click();
+      await drawer.getByRole('button', { name: 'Tools', exact: true }).click();
       await expect(drawer.getByTestId('nav-agents')).toBeVisible();
       await drawer.getByRole('button', { name: 'All agents', exact: true }).click();
-      await expect(drawer.getByRole('button', { name: 'More', exact: true })).toBeFocused();
+      await expect(drawer.getByRole('button', { name: 'Tools', exact: true })).toBeFocused();
       await inboxShortcut.click();
       await expect(page).toHaveURL(serverUrl + '/inbox');
       await expect(drawer).toBeHidden();
@@ -279,6 +329,7 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
           await sheet.getByRole('button', { name: 'Close actions', exact: true }).click();
         }
         if (name === 'inbox') {
+          await page.getByRole('button', { name: 'Split view', exact: true }).click();
           const firstRow = page.locator('.inbox-row.unread').first();
           await expect(firstRow).toBeVisible();
           const title = (await firstRow.locator('.inbox-row-title').boundingBox())!;
@@ -557,46 +608,25 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
         }
         if (name === 'agents') {
           await page.getByRole('button', { name: 'Agents actions', exact: true }).click();
-          await expect(page.getByRole('button', { name: 'Canvas view', exact: true })).toBeVisible();
+          await expect(page.getByRole('button', { name: 'Squads view', exact: true })).toBeVisible();
           if (width === 320) {
             await expect(page.getByRole('button', { name: 'Board view', exact: true })).toHaveAttribute('aria-pressed', 'true');
           }
-          await page.getByRole('button', { name: 'Canvas view', exact: true }).click();
-          const canvas = page.locator('.squad-flow-canvas').first();
-          await expect(canvas).toBeVisible();
-          const canvasBox = await canvas.boundingBox();
-          expect(canvasBox!.width).toBeGreaterThanOrEqual(width - 48);
-          expect(canvasBox!.x + canvasBox!.width).toBeLessThanOrEqual(width);
-          const canvasAgent = canvas.locator('.squad-flow-node').first();
-          await expect(canvasAgent).toBeVisible();
-          expect(await canvasAgent.evaluate(el => getComputedStyle(el).touchAction)).toBe('pan-x pan-y');
-          await page.screenshot({ path: testInfo.outputPath(`${width}-agents-canvas.png`) });
-          const nodeBox = await canvasAgent.boundingBox();
-          expect(nodeBox!.x).toBeGreaterThanOrEqual(canvasBox!.x);
-          expect(nodeBox!.x + nodeBox!.width).toBeLessThanOrEqual(canvasBox!.x + canvasBox!.width);
-          if (width === 320) {
-            const beforePan = await canvas.evaluate(el => el.scrollLeft);
-            const position = await canvasAgent.getAttribute('style');
-            const touch = await context.newCDPSession(page);
-            const x = nodeBox!.x + nodeBox!.width / 2;
-            const y = nodeBox!.y + nodeBox!.height / 2;
-            await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            for (const offset of [20, 40, 60, 80]) {
-              await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - offset, y }] });
-            }
-            await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-            await expect.poll(() => canvas.evaluate(el => el.scrollLeft)).toBeGreaterThan(beforePan + 15);
-            await expect(canvasAgent).toHaveAttribute('style', position!);
-            await expect(page).not.toHaveURL(/\/sessions\//);
-            await touch.detach();
-            await canvas.evaluate((el, left) => { el.scrollLeft = left; }, beforePan);
-          }
-          await canvasAgent.tap();
-          await expect(page).toHaveURL(/\/sessions\//);
-          await expect(page.locator('.agent-terminal-modal')).toHaveCount(0);
-          await page.goBack();
+          await page.getByRole('button', { name: 'Squads view', exact: true }).click();
+          const overview = page.getByRole('region', { name: 'Squads', exact: true });
+          await expect(overview).toBeVisible();
+          const overviewBox = await overview.boundingBox();
+          expect(overviewBox!.width).toBeGreaterThanOrEqual(width - 48);
+          expect(overviewBox!.x + overviewBox!.width).toBeLessThanOrEqual(width);
+          const emptySquads = overview.getByText('No Squad runs', { exact: true });
+          await expect(emptySquads).toBeVisible();
+          await overview.getByRole('button', { name: 'Map', exact: true }).tap();
+          await expect(emptySquads).toBeVisible();
+          await overview.getByRole('button', { name: 'Overview', exact: true }).tap();
+          await expect(overview.locator('.squad-roster-row')).toHaveCount(0);
+          await page.screenshot({ path: testInfo.outputPath(`${width}-agents-squads.png`) });
           await page.getByRole('button', { name: 'Agents actions', exact: true }).click();
-          await expect(page.getByRole('button', { name: 'Canvas view', exact: true })).toHaveAttribute('aria-pressed', 'true');
+          await expect(page.getByRole('button', { name: 'Squads view', exact: true })).toHaveAttribute('aria-pressed', 'true');
           await page.getByRole('button', { name: 'List view', exact: true }).click();
           await expect(page.locator('.agent-monitor-row').first()).toBeVisible();
           await page.screenshot({ path: testInfo.outputPath(`${width}-agents-list.png`) });
@@ -640,39 +670,42 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
           const board = page.getByTestId('mobile-agent-board');
           await expect(board).toBeVisible();
           await expect(page.locator('.zcc-kanban')).toHaveCount(0);
-          await expect(board.getByRole('tabpanel')).toHaveCount(1);
-          await expect(board.locator('.agent-card').first()).toBeVisible();
-          const card = board.locator('.agent-card').first();
+          const panel = board.getByRole('region', { name: 'All agents', exact: true });
+          await expect(panel).toBeVisible();
+          const card = panel.locator('.agent-card').first();
+          await expect(card).toBeVisible();
           expect((await card.boundingBox())!.width).toBeGreaterThanOrEqual(width - 32);
           await expect(card).toHaveAttribute('draggable', 'false');
-          const populatedTab = await board.getByRole('tab', { selected: true }).getAttribute('id');
-          for (const tab of await board.getByRole('tab').all()) {
-            await tab.scrollIntoViewIfNeeded();
-            expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-            await tab.click();
-            await expect(tab).toHaveAttribute('aria-selected', 'true');
-            await expect(board.getByRole('tabpanel')).toHaveCount(1);
-          }
-          await board.getByRole('tab', { name: /^Needs you/ }).click();
-          await expect(board.getByText('No agents in this column')).toBeVisible();
-          await page.locator(`[id="${populatedTab}"]`).click();
+          const search = board.getByRole('textbox', { name: 'Filter agents' });
+          const filter = board.getByRole('button', { name: /^Filter by status/ });
+          const searchBox = (await search.boundingBox())!;
+          const filterBox = (await filter.boundingBox())!;
+          expect(Math.abs(searchBox.y + searchBox.height / 2 - (filterBox.y + filterBox.height / 2))).toBeLessThan(3);
+          expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(filterBox.x);
+          expect(filterBox.height).toBeGreaterThanOrEqual(44);
+          await filter.click();
+          const filters = page.getByRole('dialog', { name: 'Filter by status' });
+          await expect(filters.getByRole('button', { name: 'All agents' })).toHaveAttribute('aria-pressed', 'true');
+          await filters.getByRole('button', { name: /^Needs you/ }).click();
+          await expect(board.getByText('No agents need you.')).toBeVisible();
+          await filter.click();
+          await expect(filters.getByRole('button', { name: /^Needs you/ })).toHaveAttribute('aria-pressed', 'true');
+          await filters.getByRole('button', { name: 'All agents' }).click();
+          await search.fill('no-such-agent-here');
+          await expect(board.getByText('No agents match your filters.')).toBeVisible();
+          await board.getByRole('button', { name: 'Clear filter' }).click();
+          await expect(card).toBeVisible();
           await page.screenshot({ path: testInfo.outputPath(`${width}-agents-board.png`) });
           expect.soft(await capture(page), `${width}px agents board`).toEqual([]);
-          const panel = board.getByRole('tabpanel');
           await panel.hover();
           await page.mouse.wheel(0, 600);
           await expect.poll(() => panel.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-          expect((await board.getByRole('tab', { selected: true }).boundingBox())!.y).toBeLessThan(300);
+          expect((await filter.boundingBox())!.y).toBeLessThan(300);
           // Even when desktop prefers inspectors, mobile cards open the page.
           for (const kind of ['thread', 'terminal'] as const) {
             const agentCard = kind === 'thread'
               ? board.locator('.agent-card[data-kind="thread"]').first()
               : board.locator('.agent-card').filter({ hasText: 'Mobile terminal' });
-            for (const tab of await board.getByRole('tab').all()) {
-              await tab.click();
-              await expect(tab).toHaveAttribute('aria-selected', 'true');
-              if (await agentCard.count()) break;
-            }
             await agentCard.click();
             await expect(page).toHaveURL(kind === 'thread' ? /\/threads\/[^/]+$/ : /\/sessions\/[^/]+$/);
             await expect(page.locator('.agent-terminal-modal, .modal-backdrop')).toHaveCount(0);
@@ -733,18 +766,127 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
     const desktopDetail = await page.locator('.agent-monitor-main').boundingBox();
     expect(desktopDetail!.x).toBeGreaterThanOrEqual(desktopList!.x + desktopList!.width - 1);
     await expect(page.getByRole('button', { name: 'Back to agents', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Flow view', exact: true }).click();
+    await page.getByRole('button', { name: 'Squads view', exact: true }).click();
     await page.setViewportSize({ width: 390, height: 900 });
     await page.getByRole('button', { name: 'Agents actions', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Canvas view', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Squads view', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Close actions', exact: true }).click();
     await expect(page.getByTestId('mobile-agent-board')).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 900 });
-    await expect(page.getByRole('button', { name: 'Flow view', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Squads view', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.squad-flow, .squad-flow-empty').first()).toBeVisible();
     writeFileSync(testInfo.outputPath('responsive-audit.json'), JSON.stringify(audit, null, 2));
   } finally {
     await browser.close();
+    await gateway.close();
+  }
+});
+
+
+test('Basic mobile navigation collapses conversations, filters projects and aligns the chat header', async ({ app }) => {
+  const threadId = await app.window.evaluate(async () => {
+    const response = await fetch('/api/v1/threads', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        projectId: 'responsive-project', providerId: 'fake',
+        title: 'Review the responsive layout', input: 'A useful result'
+      })
+    });
+    if (!response.ok) throw new Error(await response.text());
+    return (await response.json()).thread.id as string;
+  });
+  const reservation = createServer();
+  await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve));
+  const port = (reservation.address() as { port: number }).port;
+  await new Promise<void>(resolve => reservation.close(() => resolve()));
+  const url = `http://127.0.0.1:${port}`;
+  const gateway = await startMobileGateway({ upstream: new URL(app.window.url()).origin, publicUrl: url, port });
+  try {
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      const pair = await context.request.post(`${url}/_mobile/pair`, {
+        data: { code: gateway.pair().code, label: 'Basic layout' }
+      });
+      const { credential } = await pair.json();
+      expect((await context.request.post(`${url}/_mobile/session`, {
+        headers: { authorization: `Bearer ${credential}` }
+      })).ok()).toBe(true);
+      const page = await context.newPage();
+      await page.route(url => url.pathname === '/api/v1/threads', async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.threads = body.threads.map((thread: { id: string }) => thread.id === threadId
+          ? { ...thread, status: 'idle', lastReadSeq: 1, maxSeq: 2 }
+          : thread);
+        await route.fulfill({ response, json: body });
+      });
+      await page.goto(`${url}/?ui=basic`);
+      const launcher = page.getByRole('button', { name: 'Open conversations', exact: true });
+      await launcher.click();
+      const chats = page.getByRole('navigation', { name: 'Recent conversations' });
+      const toggle = chats.getByRole('button', { name: 'Conversations', exact: true });
+      const row = chats.getByTestId(`basic-chat-row-${threadId}`);
+      const filters = page.getByRole('button', { name: 'Filters', exact: true });
+      const menu = page.getByRole('menu', { name: 'Conversation view options' });
+      const projectName = row.locator('.basic-ui-chat-project');
+      const unread = row.getByText('Unread', { exact: true });
+      await expect(projectName).toHaveText('Mobile interface verification');
+      await expect(unread).toBeVisible();
+      await expect(row).toHaveAccessibleName('Review the responsive layout, Mobile interface verification, unread');
+      for (const width of [320, 390, 430]) {
+        await page.setViewportSize({ width, height: 844 });
+        const [status, project, title] = await Promise.all([
+          row.locator('.basic-ui-chat-statuses').boundingBox(), projectName.boundingBox(),
+          row.locator('.basic-ui-chat-name').boundingBox()
+        ]);
+        expect(status!.x).toBeCloseTo(title!.x, 0);
+        expect(status!.x + status!.width).toBeLessThan(project!.x);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await toggle.tap();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(row).toHaveCount(0);
+      await page.getByRole('dialog', { name: 'Navigation' }).getByRole('button', { name: 'Close navigation' }).tap();
+      await launcher.tap();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      const search = page.getByRole('searchbox', { name: 'Search chats' });
+      await search.fill('responsive');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(row).toBeVisible();
+      await search.clear();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await toggle.tap();
+      await filters.click();
+      await menu.getByRole('menuitem', { name: /^Layout/ }).click();
+      await menu.getByRole('menuitemradio', { name: 'By project' }).click();
+      await expect(filters).toBeFocused();
+      const project = chats.getByRole('region', { name: 'Mobile interface verification' });
+      await expect(project.getByTestId(`basic-chat-row-${threadId}`)).toBeVisible();
+      await expect(row.locator('.basic-ui-chat-project')).toHaveCount(0);
+      await filters.click();
+      await menu.getByRole('menuitem', { name: /^Layout/ }).click();
+      await menu.getByRole('menuitemradio', { name: 'Quiet list' }).click();
+      await expect(project).toHaveCount(0);
+      await expect(row.locator('.basic-ui-chat-project')).toHaveText('Mobile interface verification');
+      await row.tap();
+      const title = page.locator('.mobile-thread-title-slot h1');
+      await expect(title).toBeVisible();
+      for (const width of [320, 390, 430]) {
+        await page.setViewportSize({ width, height: 844 });
+        const [leading, heading] = await Promise.all([launcher.boundingBox(), title.boundingBox()]);
+        expect(leading).not.toBeNull();
+        expect(heading).not.toBeNull();
+        expect(leading!.x).toBeLessThanOrEqual(8);
+        expect(leading!.width).toBeGreaterThanOrEqual(44);
+        expect(heading!.x).toBeGreaterThanOrEqual(leading!.x + leading!.width);
+        expect(heading!.width).toBeGreaterThan(60);
+        expect(Math.abs(leading!.y + leading!.height / 2 - heading!.y - heading!.height / 2)).toBeLessThanOrEqual(1);
+      }
+    } finally {
+      await browser.close();
+    }
+  } finally {
     await gateway.close();
   }
 });

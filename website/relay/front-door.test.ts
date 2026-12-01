@@ -124,6 +124,40 @@ describe('front door', () => {
     }
   });
 
+  it('serves the public Super Zana OAuth pages at their submitted URLs', async () => {
+    const nextOrigin = await listenNext();
+    door = await startFrontDoor({ host: '127.0.0.1', port: 0, spawnNext: false, nextOrigin, connect: null, env: {} as NodeJS.ProcessEnv });
+    const home = await fetch(new URL('super-zana/', door.url), { redirect: 'manual' });
+    expect(home.status).toBe(200);
+    expect(home.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(home.headers.get('set-cookie')).toBeNull();
+    const homeBody = await home.text();
+    expect(homeBody).toContain('<h1>Super Zana</h1>');
+    expect(homeBody).toContain('href="/super-zana/privacy/"');
+    expect(homeBody).toContain('How Super Zana uses Google data');
+
+    const privacy = await fetch(new URL('super-zana/privacy/', door.url), { redirect: 'manual' });
+    expect(privacy.status).toBe(200);
+    const privacyBody = await privacy.text();
+    expect(privacyBody).toContain('<h1>Super Zana Privacy Policy</h1>');
+    expect(privacyBody).toContain('Limited Use requirements');
+    expect(privacyBody).toContain('Disconnect or request deletion');
+
+    const head = await fetch(new URL('super-zana/privacy/', door.url), { method: 'HEAD', redirect: 'manual' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe(String(Buffer.byteLength(privacyBody)));
+    await expect(head.text()).resolves.toBe('');
+    for (const path of ['super-zana', 'super-zana/privacy']) {
+      const redirect = await fetch(new URL(path, door.url), { redirect: 'manual' });
+      expect(redirect.status).toBe(308);
+      expect(redirect.headers.get('location')).toBe(`/${path}/`);
+    }
+    const unrelated = await fetch(new URL('super-zana/unknown/', door.url));
+    await expect(unrelated.text()).resolves.toContain('docs /super-zana/unknown/');
+    const post = await fetch(new URL('super-zana/', door.url), { method: 'POST' });
+    await expect(post.text()).resolves.toContain('docs /super-zana/');
+  });
+
   it('refuses every non-Connect WebSocket upgrade, including the old laptop and host sockets', async () => {
     door = await startFrontDoor({ host: '127.0.0.1', port: 0, spawnNext: false, nextOrigin: 'http://127.0.0.1:9', connect: null, env: {} as NodeJS.ProcessEnv });
     for (const path of ['/_zcc/relay', '/internal/hosts/ws', '/t/zcrs_abcdefghijklmnop/internal/hosts/ws', '/']) {

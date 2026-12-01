@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ProductMap } from '../../../lib/plugin-guide/product-map.tsx';
+import { PluginGuideMap } from './PluginGuideMap';
 import { hrefForSlide, slideIdFromHash } from './slide-hash.ts';
 
 describe('plugin guide slide hash', () => {
@@ -32,10 +32,13 @@ describe('Plugin Guide map markup', () => {
   });
 });
 
-describe('website Plugin Guide viewport', () => {
-  it('lets the page scroll instead of trapping the map in an inner pane', () => {
-    const css = readFileSync(new URL('./plugin-guide-site.css', import.meta.url), 'utf8');
-    expect(css).toMatch(/overflow:\s*visible/);
-    expect(css).toMatch(/height:\s*auto/);
+describe('website Plugin Guide explorer', () => {
+  it('starts with a named surface, its product example, and the matching SDK slot', () => {
+    const html = renderToStaticMarkup(createElement(PluginGuideMap));
+    expect(html).toContain('aria-label="Find a plugin surface"');
+    expect(html).toContain('Checkout launch');
+    expect(html).toContain('PluginAppSlots.navPanel');
+    expect(html).toMatch(/\/docs\/extensions-sdk-reference\/?#app-shell/);
+    expect(html).not.toContain('aria-roledescription="carousel"');
   });
 });

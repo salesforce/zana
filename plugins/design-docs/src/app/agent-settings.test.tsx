@@ -86,12 +86,12 @@ describe('Design Docs settings: Agent section', () => {
     installEditorProbe();
     await openAgentSettings(harness);
     fireEvent.click(screen.getByRole('tab', { name: 'Project' }));
-    const select = await screen.findByRole('combobox', { name: 'Project' });
+    expect((await screen.findByRole('button', { name: 'Project' })).textContent).toBe('App');
     await waitFor(() => expect(screen.getByTestId('harness-editor').getAttribute('data-loading')).toBe('false'));
     fireEvent.click(screen.getByRole('button', { name: 'choose sonnet' }));
     await waitFor(() => expect(harness.harnessStore.size).toBe(1));
     const [storedKey] = [...harness.harnessStore.keys()];
-    expect(JSON.parse(storedKey!)).toEqual({ kind: 'project', projectId: (select as HTMLSelectElement).value });
+    expect(JSON.parse(storedKey!)).toEqual({ kind: 'project', projectId: 'p1' });
     fireEvent.click(screen.getByRole('tab', { name: 'Default' }));
     await waitFor(() => expect(screen.getByTestId('harness-editor-value').textContent).toBe('null'));
   });
@@ -105,14 +105,14 @@ describe('Design Docs settings: Agent section', () => {
     expect(global.tabIndex).toBe(0);
     expect(screen.getByRole('tab', { name: 'Project' }).tabIndex).toBe(-1);
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(global.id);
-    expect(screen.queryByRole('combobox', { name: 'Project' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();
 
     fireEvent.keyDown(global, { key: 'ArrowLeft' });
     const project = screen.getByRole('tab', { name: 'Project' });
     expect(project.getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(project);
     expect(screen.getByRole('tabpanel').textContent).toContain('Applies only to docs in this project, over Default.');
-    expect((await screen.findByRole('combobox', { name: 'Project' })).className).toContain('dd-input');
+    expect((await screen.findByRole('button', { name: 'Project' })).className).toContain('dd-input');
 
     fireEvent.keyDown(project, { key: 'ArrowRight' });
     expect(screen.getByRole('tab', { name: 'Default' }).getAttribute('aria-selected')).toBe('true');
@@ -220,9 +220,9 @@ describe('Design Docs settings: Agent section', () => {
     await waitFor(() => expect(screen.getByTestId('harness-editor').getAttribute('data-loading')).toBe('false'));
     expect(harness.rpcCalls.find((call) => call.method === 'harnessDescriptors')?.input ?? null).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Project' }));
-    const select = await screen.findByRole('combobox', { name: 'Project' }) as HTMLSelectElement;
+    expect((await screen.findByRole('button', { name: 'Project' })).textContent).toBe('App');
     await waitFor(() => expect(harness.rpcCalls.some((call) => call.method === 'harnessDescriptors'
-      && (call.input as { projectId?: string } | undefined)?.projectId === select.value)).toBe(true));
+      && (call.input as { projectId?: string } | undefined)?.projectId === 'p1')).toBe(true));
     expect(probe.props().rowCopy.expandLabel('Claude Code')).toBe('Agent settings for Claude Code');
   });
 });

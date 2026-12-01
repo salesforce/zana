@@ -185,7 +185,7 @@ describe('harness step', () => {
     render(<OnboardingCompanion profile={null} />);
     const codex = (await screen.findByText('Codex')).closest('li') as HTMLElement;
     expect(codex.textContent).toContain('checking sign-in');
-    expect(api.prefetch).toHaveBeenCalled();
+    await waitFor(() => expect(api.prefetch).toHaveBeenCalled());
     await waitFor(() => expect(codex.textContent).toContain('Installed · sign-in unknown'), { timeout: 9000 });
     expect(codex.textContent).not.toContain('checking');
     expect(screen.queryByRole('button', { name: 'Open settings for Codex' })).toBeNull();
@@ -450,13 +450,13 @@ describe('bundle step', () => {
 describe('advanced step and coachmark', () => {
   const anchor = () => {
     const el = document.createElement('div');
-    el.className = 'basic-ui-mode-switch';
+    el.className = 'titlebar-more';
     el.getBoundingClientRect = () => ({ left: 500, top: 4, width: 160, height: 28, right: 660, bottom: 32, x: 500, y: 4, toJSON: () => ({}) });
     document.body.append(el);
     return el;
   };
   const toAdvanced = () => setStore({ progress: progressOf({ steps: { harness: 'done', workplace: 'skipped', bundle: 'done' } }) });
-  afterEach(() => document.querySelectorAll('.basic-ui-mode-switch').forEach(el => el.remove()));
+  afterEach(() => document.querySelectorAll('.titlebar-more').forEach(el => el.remove()));
   const spotlight = () => document.body.dataset.onboardingSpotlight;
 
   it('anchors the coachmark to the title-bar switch and highlights it', async () => {

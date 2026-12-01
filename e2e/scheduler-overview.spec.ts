@@ -1,3 +1,5 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { test, expect } from './fixtures/app.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -40,6 +42,7 @@ test('scheduler overview: triage, filters, pagination and responsive layout', as
 
   await win.locator('.nav-item').filter({ hasText: 'Scheduler' }).first().click();
   const page = win.getByTestId('scheduler-view');
+  const capture = (filename: string) => captureElectronScreenshot(app.electron, win, testInfo.outputPath(filename), page);
   const inventory = page.getByRole('region', { name: 'All schedules' });
   await expect(page.getByText('3 schedules need attention')).toBeVisible();
   await expect(inventory.getByRole('checkbox')).toHaveCount(8);
@@ -50,8 +53,8 @@ test('scheduler overview: triage, filters, pagination and responsive layout', as
   const problems = win.getByRole('region', { name: 'Problems' });
   await expect(problems.locator('tbody tr')).toHaveCount(2);
   await win.locator('.scheduler-subview-toggle button', { hasText: 'Overview' }).click();
-  await inventory.getByRole('combobox').selectOption('attention');
-  await expect(inventory.getByRole('combobox')).toHaveValue('attention');
+  await choosePicklistValue(inventory.getByRole('button', { name: 'Filter schedules' }), 'attention');
+  await expect(inventory.getByRole('button', { name: 'Filter schedules' })).toHaveText('Needs attention');
   await expect(inventory.getByRole('checkbox')).toHaveCount(3);
   await inventory.getByRole('searchbox').fill('dependency');
   await expect(inventory.getByRole('checkbox')).toHaveCount(1);
@@ -59,17 +62,17 @@ test('scheduler overview: triage, filters, pagination and responsive layout', as
   await expect(inventory.getByText('No schedules match these filters.')).toBeVisible();
   await inventory.getByRole('button', { name: 'Clear filters' }).click();
   await expect(inventory.getByRole('checkbox')).toHaveCount(8);
-  await inventory.getByRole('combobox').selectOption('skipped');
+  await choosePicklistValue(inventory.getByRole('button', { name: 'Filter schedules' }), 'skipped');
   await expect(inventory.getByRole('checkbox'), 'Skipped last run keeps only the schedule whose last run was skipped').toHaveCount(1);
   await expect(inventory.getByText('Repo health check', { exact: true }), 'the skipped schedule is listed').toBeVisible();
   await expect(inventory.locator('.schedule-issue-label--skipped'), 'the Overview row says why it was skipped').toContainText('Previous run still active');
-  await inventory.getByRole('combobox').selectOption('all');
+  await choosePicklistValue(inventory.getByRole('button', { name: 'Filter schedules' }), 'all');
   await expect(inventory.getByRole('checkbox'), 'All schedules shows every enabled and off schedule again').toHaveCount(8);
 
   await win.setViewportSize({ width: 1440, height: 1100 });
   await win.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   await page.locator('.settings-inner').evaluate(el => { el.scrollTop = 0; });
-  await page.screenshot({ path: testInfo.outputPath('scheduler-desktop.png') });
+  await capture('scheduler-desktop.png');
   for (const size of [{ width: 820, height: 1000 }, { width: 430, height: 932 }]) {
     if (size.width < 600) await win.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
     await win.setViewportSize(size);
@@ -77,31 +80,31 @@ test('scheduler overview: triage, filters, pagination and responsive layout', as
     await expect.poll(() => page.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect.poll(() => page.locator('.settings-inner').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect.poll(() => page.locator('.overview-columns').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1);
-    await page.screenshot({ path: testInfo.outputPath(`scheduler-${size.width}.png`) });
+    await capture(`scheduler-${size.width}.png`);
     await inventory.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: testInfo.outputPath(`scheduler-inventory-${size.width}.png`) });
+    await capture(`scheduler-inventory-${size.width}.png`);
   }
   await win.setViewportSize({ width: 1440, height: 1100 });
   await win.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
   await page.locator('.settings-inner').evaluate(el => { el.scrollTop = 0; });
-  await page.screenshot({ path: testInfo.outputPath('scheduler-dark.png') });
+  await capture('scheduler-dark.png');
   await page.getByRole('button', { name: 'View schedules', exact: true }).click();
-  await page.getByRole('combobox').selectOption('skipped');
+  await choosePicklistValue(page.getByRole('button', { name: 'Filter schedules' }), 'skipped');
   await expect(page.locator('.scheduler-card'), 'the Schedules list keeps only the skipped schedule').toHaveCount(1);
   await expect(page.getByTestId('schedule-skipped-last'), 'the row pill gives the time').toContainText('skipped');
   await expect(page.getByTestId('schedule-skipped-last'), 'the row pill gives the reason').toContainText('Previous run still active');
-  await page.screenshot({ path: testInfo.outputPath('scheduler-skipped-last-run.png') });
+  await capture('scheduler-skipped-last-run.png');
   // The pill must not squeeze the schedule name out of a narrow row.
   await win.setViewportSize({ width: 430, height: 932 });
   const skippedCard = page.locator('.scheduler-card').first();
   await expect.poll(() => skippedCard.evaluate(el => el.scrollWidth <= el.clientWidth + 1), { message: 'the skipped row fits a narrow window' }).toBe(true);
   await expect.poll(() => skippedCard.locator('.scheduler-card-title').evaluate(el => Math.round(el.getBoundingClientRect().width)),
     { message: 'the schedule name keeps room beside the pill' }).toBeGreaterThan(90);
-  await page.screenshot({ path: testInfo.outputPath('scheduler-skipped-last-run-430.png') });
+  await capture('scheduler-skipped-last-run-430.png');
   await win.setViewportSize({ width: 1440, height: 1100 });
-  await page.getByRole('combobox').selectOption('all');
+  await choosePicklistValue(page.getByRole('button', { name: 'Filter schedules' }), 'all');
   await page.getByRole('searchbox').fill('dependency');
-  await page.getByRole('combobox').selectOption('attention');
+  await choosePicklistValue(page.getByRole('button', { name: 'Filter schedules' }), 'attention');
   await expect(page.locator('.scheduler-card')).toHaveCount(1);
   await page.locator('.scheduler-card-main').click();
   await expect(win.getByTestId('schedule-detail')).toBeVisible();

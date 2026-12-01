@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { ArrowRight, Bot, ChevronRight, CircleHelp, Clapperboard, Play, Rocket, RotateCcw, Sparkles, Users, Video, X } from 'lucide-react';
 import type { HelpVideo } from '../../lib/help-videos.js';
 import { useUi } from '../../store.js';
@@ -26,7 +27,10 @@ function categoryPresentation(group: string) {
  * stays highlighted while hints are on), then the video catalogue and the
  * other ways to learn the app.
  */
-export function HelpMenu({ discoveryEnabled = false }: { discoveryEnabled?: boolean }) {
+export function HelpMenu({ discoveryEnabled = false, overflow }: {
+  discoveryEnabled?: boolean;
+  overflow?: { slot: HTMLElement | null; anchor: RefObject<HTMLButtonElement | null>; onOpen(): void };
+}) {
   const { enabled, setEnabled } = useHelp();
   const watched = useHelpVideos((s) => s.watched);
   const openVideos = useHelpVideos((s) => s.open);
@@ -64,10 +68,11 @@ export function HelpMenu({ discoveryEnabled = false }: { discoveryEnabled?: bool
     return () => document.removeEventListener('pointerdown', outside);
   }, [open, refreshVideos]);
 
-  const close = () => { setOpen(false); trigger.current?.focus(); };
-  const dismissDiscovery = () => { discovery.dismiss(); trigger.current?.focus(); };
+  const focusAnchor = () => (overflow?.anchor.current ?? trigger.current)?.focus();
+  const close = () => { setOpen(false); focusAnchor(); };
+  const dismissDiscovery = () => { discovery.dismiss(); focusAnchor(); };
   // Focus the trigger first so a dialog opened by the action returns there.
-  const run = (action: () => void) => { setOpen(false); trigger.current?.focus(); action(); };
+  const run = (action: () => void) => { setOpen(false); focusAnchor(); action(); };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') { event.stopPropagation(); close(); return; }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -78,20 +83,23 @@ export function HelpMenu({ discoveryEnabled = false }: { discoveryEnabled?: bool
     event.preventDefault();
   };
 
+  const helpButton = <button ref={trigger} type="button" data-help-toggle="titlebar" data-testid="titlebar-help-toggle"
+          className={`titlebar-help${enabled ? ' is-active' : ''}${open ? ' is-open' : ''}`}
+          aria-label="Help" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? 'help-menu-popover' : undefined}
+          aria-describedby={discovery.visible ? discoveryId : undefined}
+          title="Help, videos and page hints" onClick={() => { discovery.dismiss(); overflow?.onOpen(); setOpen((value) => !value); setExpandedCategory(null); }}>
+          <CircleHelp size={15} aria-hidden="true" />
+          {overflow && <span>Help</span>}
+          {discovery.visible && <span className="help-discovery-dot" aria-hidden="true" />}
+        </button>;
+
   return (
     <>
       <div className="help-menu" ref={root} onKeyDown={open ? onKeyDown : discovery.visible ? (event) => {
         if (event.key === 'Escape') { event.stopPropagation(); dismissDiscovery(); }
       } : undefined}
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
-        <button ref={trigger} type="button" data-help-toggle="titlebar" data-testid="titlebar-help-toggle"
-          className={`titlebar-help${enabled ? ' is-active' : ''}${open ? ' is-open' : ''}`}
-          aria-label="Help" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? 'help-menu-popover' : undefined}
-          aria-describedby={discovery.visible ? discoveryId : undefined}
-          title="Help, videos and page hints" onClick={() => { discovery.dismiss(); setOpen((value) => !value); setExpandedCategory(null); }}>
-          <CircleHelp size={15} aria-hidden="true" />
-          {discovery.visible && <span className="help-discovery-dot" aria-hidden="true" />}
-        </button>
+        {overflow ? (overflow.slot && createPortal(helpButton, overflow.slot)) : helpButton}
         {discovery.visible && <>
           <span className="help-discovery-pointer" aria-hidden="true" />
           <section className="help-tutorial-discovery" aria-label="Discover video tutorials">
@@ -102,7 +110,7 @@ export function HelpMenu({ discoveryEnabled = false }: { discoveryEnabled?: bool
               </button>
             </div>
             <h2>Learn Zana in a few minutes</h2>
-            <p id={discoveryId}>Short video tutorials for projects, Squads and Agentforce. Find them any time under <span className="help-tutorial-discovery-anchor">?</span>.</p>
+            <p id={discoveryId}>Short video tutorials for projects, Squads and Agentforce. Find them any time under {overflow ? <strong>More controls → Help</strong> : <span className="help-tutorial-discovery-anchor">?</span>}.</p>
             <div className="help-tutorial-discovery-actions">
               <button type="button" className="settings-btn primary" onClick={() => { dismissDiscovery(); openVideos(); }}>
                 <Play size={13} aria-hidden="true" /> Watch tutorials

@@ -29,6 +29,7 @@ import type {
   PluginProviderExtensionKindDeclaration,
   PluginProviderFallbackModel,
   PluginProviderModelCatalogScope,
+  PluginProviderModelRefresh,
   PluginProviderOptionDescriptor,
   PluginProviderPermissionMode,
   PluginProviderReasoningLevel,
@@ -911,6 +912,29 @@ const PROVIDER_MODEL_CATALOG_SCOPES = [
   "workspace",
 ] as const satisfies readonly PluginProviderModelCatalogScope[];
 
+const PROVIDER_MODEL_REFRESH_MODES = [
+  "default",
+  "infrequent",
+] as const satisfies readonly PluginProviderModelRefresh[];
+
+function validateProviderModelRefresh(
+  providerId: string,
+  value: unknown,
+): PluginProviderModelRefresh | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (
+    typeof value !== "string" ||
+    !(PROVIDER_MODEL_REFRESH_MODES as readonly string[]).includes(value)
+  ) {
+    throw new Error(
+      `provider "${providerId}" models.refresh must be one of ${PROVIDER_MODEL_REFRESH_MODES.join(", ")}`,
+    );
+  }
+  return value as PluginProviderModelRefresh;
+}
+
 /**
  * How far one `model/list` answer travels. Absent means `"workspace"`: a
  * bridge ZCC knows nothing about may read the workspace path, and probing per
@@ -1268,6 +1292,7 @@ export type NormalizedPluginProviderDeclaration = Omit<
   readonly models: {
     readonly fallback?: readonly PluginProviderFallbackModel[];
     readonly scope: PluginProviderModelCatalogScope;
+    readonly refresh?: PluginProviderModelRefresh;
   };
 };
 
@@ -1554,6 +1579,10 @@ export function validatePluginProviderDeclaration(
     id,
     declaration.models?.scope,
   );
+  const modelRefresh = validateProviderModelRefresh(
+    id,
+    declaration.models?.refresh,
+  );
   const envPassthrough =
     declaration.env === undefined
       ? undefined
@@ -1613,6 +1642,7 @@ export function validatePluginProviderDeclaration(
     models: Object.freeze({
       ...(fallbackModels === undefined ? {} : { fallback: fallbackModels }),
       scope: modelCatalogScope,
+      ...(modelRefresh === undefined ? {} : { refresh: modelRefresh }),
     }),
     ...(envPassthrough === undefined
       ? {}

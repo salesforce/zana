@@ -6,12 +6,6 @@
 
 <!-- The problem or motivation. Link issues/tickets if any. -->
 
-## Documentation
-
-<!-- Link the user guide, plugin overview, release note, or help video updated for this change. For a covered change with no docs impact, ask a maintainer for the no-docs-needed label and give a one-line reason below. -->
-
-Docs exception reason: <!-- Fill in only when requesting the label. -->
-
 ## How verified
 
 - [ ] `npm run typecheck` passes
@@ -19,6 +13,14 @@ Docs exception reason: <!-- Fill in only when requesting the label. -->
 - [ ] Ran the app locally and exercised the change (`npm run dev`)
 
 <!-- Screenshots / recordings for UI changes -->
+
+## Docs
+
+<!-- Which doc covers this change? Update it under docs/**, website/** or content/videos/**.
+     If this PR changes nothing a user can see, add the `no-docs-needed` label AND fill in the
+     line below (10+ characters). Leave it blank otherwise. -->
+
+No docs needed:
 
 ## Notes for reviewers
 

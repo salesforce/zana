@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { errorMessage, toast, useApi, type ProjectInfo, type UnassignedProject } from './api.js';
@@ -133,13 +134,12 @@ export function UnassignedProjectsDialog({
 
   // The shortcut from the tree opens the dialog on one card. Nothing is applied: the suggestion is only preselected.
   const focusCard = useRef<HTMLElement | null>(null);
-  const focusSelect = useRef<HTMLSelectElement | null>(null);
   const focused = focusForeignId === undefined ? undefined : unassigned.find((item) => item.foreignProjectId === focusForeignId);
   const focusedId = focused?.foreignProjectId;
   useEffect(() => {
     if (focusedId === undefined) return;
     focusCard.current?.scrollIntoView?.({ block: 'center' });
-    focusSelect.current?.focus();
+    focusCard.current?.querySelector<HTMLButtonElement>('.dd-map-pick button[aria-haspopup="listbox"]')?.focus();
   }, [focusedId]);
 
   const toggleDocs = (id: string) => {
@@ -244,18 +244,8 @@ export function UnassignedProjectsDialog({
             </button>
             <div className="dd-map-pick">
               <span className="dd-muted" aria-hidden="true">Map to</span>
-              <select
-                ref={id === focusedId ? focusSelect : undefined}
-                className="dd-input dd-select"
-                aria-label={`Your Project for ${label}`}
-                value={picked}
-                onChange={(event) => setPicks(new Map(picks).set(id, event.target.value))}
-              >
-                <option value="">Choose a Project…</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>{project.name}</option>
-                ))}
-              </select>
+              <PopoverPicklist ariaLabel={`Your Project for ${label}`} className="dd-input dd-select" value={picked}
+                options={[{ value: '', label: 'Choose a Project…' }, ...projects.map(project => ({ value: project.id, label: project.name }))]} onChange={value => setPicks(new Map(picks).set(id, value))} />
               {suggestion && picked === suggestion.projectId ? <span className="dd-map-chip">Suggested · same {suggestion.basis}</span> : null}
               <button type="button" className="btn primary" disabled={!picked || busy !== null} onClick={() => void confirm(id, picked)}>
                 {picked ? `Map ${docs(item.docCount)} to ${pickedName ?? 'Project'}` : 'Map docs'}

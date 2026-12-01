@@ -3,7 +3,7 @@ import { test, expect, launchApp } from './fixtures/app.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sharedInstancePage } from './fixtures/shared-instance.js';
+import { sharedInstancePage, visitComputerMenu } from './fixtures/shared-instance.js';
 
 test('shared sign-in opens the system browser without a popup and refreshes instances after approval', async ({ home }, testInfo) => {
   test.setTimeout(180_000);
@@ -33,7 +33,8 @@ test('shared sign-in opens the system browser without a popup and refreshes inst
         return new Response('Denied', { status: 403 });
       });
     }, { serverId, instanceId });
-    await app.window.locator('.instance-menu > summary').click();
+    const summary = await visitComputerMenu(app.window);
+    await summary.click();
     await app.window.getByRole('button', { name: 'Open another computer…', exact: true }).click();
     const picker = app.window.getByRole('region', { name: 'Zana instances' });
     await picker.getByRole('button', { name: 'Sign in to find your computers', exact: true }).click();
@@ -47,9 +48,7 @@ test('shared sign-in opens the system browser without a popup and refreshes inst
     await expect(picker.getByRole('button', { name: 'Refresh computers', exact: true })).toBeEnabled();
     expect(await app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(win => win.id))).toEqual(windowIds);
     await app.window.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
-    await app.window.getByRole('link', { name: 'Settings', exact: true }).click();
-    await app.window.getByTestId('settings-nav-remote-access').click();
-    await expect(app.window.locator('.instance-menu > summary')).toBeVisible();
+    await app.window.getByTestId('settings-nav-global').click();
     await app.window.getByRole('combobox', { name: 'Search settings' }).fill('Open another computer');
     await app.window.getByRole('option').filter({ hasText: 'Open another computer' }).click();
     await expect(app.window.getByRole('dialog', { name: 'Open another computer', exact: true })).toBeVisible();
@@ -102,7 +101,8 @@ test('shared desktop targets are account-selected, isolated from local IPC, and 
     const instances = await app.window.evaluate(() => window.cc.sharedClient.list());
     expect(instances).toEqual([{ id: serverId, instanceId, name: 'Shared fixture', url: 'https://shared-fixture.zana-ide.com', online: true }]);
     await expect(app.window.evaluate(() => window.cc.sharedClient.select('https://evil.example'))).rejects.toThrow('unavailable');
-    await app.window.locator('.instance-menu > summary').click();
+    const summary = await visitComputerMenu(app.window);
+    await summary.click();
     await app.window.getByRole('button', { name: 'Open another computer…', exact: true }).click();
     await app.window.getByRole('region', { name: 'Zana instances' }).getByRole('button', { name: 'Open computer', exact: true }).click();
     const shared = await sharedInstancePage(app, 'https://shared-fixture.zana-ide.com');

@@ -920,14 +920,8 @@ export function NewDocDialog({
         <div className="dd-field-row">
           <label className="dd-field">
             <span className="dd-field-label">Project</span>
-            <select className="dd-input dd-select" value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-              <option value="">Global (all projects)</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
+            <PopoverPicklist ariaLabel="Project" className="dd-input dd-select" value={projectId}
+              options={[{ value: '', label: 'Global (all projects)' }, ...projects.map(project => ({ value: project.id, label: project.name }))]} onChange={setProjectId} />
           </label>
           <label className="dd-field">
             <span className="dd-field-label">Tags</span>

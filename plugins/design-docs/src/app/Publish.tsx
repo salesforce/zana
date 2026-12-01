@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useState } from 'react';
 import { CloudUpload } from 'lucide-react';
 import { useZccNavigate } from '@zana-ai/zcc-plugin-sdk/app';
@@ -114,10 +115,8 @@ function PublishDialog({ doc, onClose }: { doc: DesignDocDetail; onClose(): void
       <div className="dd-publish-fields">
         <label className="dd-field">
           <span className="dd-field-label">Repository</span>
-          <select className="dd-input dd-select" value={ownRepo ? 'own' : 'other'} onChange={(event) => setOwnRepo(event.target.value === 'own')}>
-            <option value="own">This project's repository</option>
-            <option value="other">Another repository…</option>
-          </select>
+          <PopoverPicklist ariaLabel="Repository" className="dd-input dd-select" value={ownRepo ? 'own' : 'other'}
+            options={[{ value: 'own', label: "This project's repository" }, { value: 'other', label: 'Another repository…' }]} onChange={value => setOwnRepo(value === 'own')} searchable={false} />
         </label>
         {ownRepo ? null : (
           <label className="dd-field">
@@ -146,23 +145,15 @@ function PublishDialog({ doc, onClose }: { doc: DesignDocDetail; onClose(): void
           </label>
           <label className="dd-field">
             <span className="dd-field-label">Folder</span>
-            <select className="dd-input dd-select" value={target.folder} onChange={(event) => set({ folder: event.target.value as PublishFolder })}>
-              <option value="root">/ (root)</option>
-              <option value="docs">/docs</option>
-            </select>
+            <PopoverPicklist<PublishFolder> ariaLabel="Folder" className="dd-input dd-select" value={target.folder}
+              options={[{ value: 'root', label: '/ (root)' }, { value: 'docs', label: '/docs' }]} onChange={folder => set({ folder })} searchable={false} />
           </label>
         </div>
         {needsProject ? (
           <label className="dd-field">
             <span className="dd-field-label">Run the agent in</span>
-            <select className="dd-input dd-select" value={chosenProject} onChange={(event) => setProjectId(event.target.value)}>
-              {projectOptions.length ? null : <option value="">No projects</option>}
-              {projectOptions.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
+            <PopoverPicklist ariaLabel="Run the agent in" className="dd-input dd-select" value={chosenProject}
+              options={projectOptions.map(project => ({ value: project.id, label: project.name }))} onChange={setProjectId} placeholder="No projects" disabled={!projectOptions.length} />
           </label>
         ) : null}
       </div>

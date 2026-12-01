@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 /**
  * Design Docs agents run on the project's effective AI harness
  * (`harness: 'project-default'`) with that harness's AI-harness overrides,
@@ -202,7 +203,7 @@ test('Design Docs agents run on the project harness and honor its AI-harness ove
     // A Project-scope plugin override wins over the plugin's Global one, whole:
     // Global's model is not merged in.
     await agent.getByRole('tab', { name: 'Project', exact: true }).click();
-    await agent.getByRole('combobox', { name: 'Project' }).selectOption(projectId);
+    await choosePicklistValue(agent.getByRole('button', { name: 'Project' }), projectId);
     await expandClaude(win);
     await pick(win, 'Default execution state', /\[Accept Edits\]$/);
     await expect.poll(() => storedRouting(win, { kind: 'project', projectId })).toEqual({

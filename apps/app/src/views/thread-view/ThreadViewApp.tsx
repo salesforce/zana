@@ -6,13 +6,13 @@ import { useData } from '@/store';
 import { HostDialogs } from '@/components/HostDialogs';
 import { Toaster } from '@/components/Toaster';
 import { PluginThemesHost } from '@/plugins/PluginThemesHost';
-import { initPluginApps, reconcilePluginApps } from '@/plugins/plugin-app-loader';
+import { initPluginApps } from '@/plugins/plugin-app-loader';
+import { watchPluginApps } from '@/plugins/watch-plugin-apps';
 import { showInMainWindow } from '@/plugins/plugin-view-windows';
 import { closeThreadViewWindow } from '@/lib/thread-view-windows';
 import { installThreadOpenFileSignals } from '@/components/thread/secondary-panel/useThreadOpenFileSignal';
 import { useShellChromeState } from '@/hooks/useShellChromeState';
 import { useEnsureThreads } from '@/hooks/useEnsureThreads';
-import { product } from '@/lib/product-client';
 import { getThreadRoutePath } from '@/lib/route-paths';
 import type { ThreadViewSurfaceTarget } from '@/lib/threadViewSurface';
 import { onThreadArchived, useThreads } from '@/thread-store';
@@ -43,15 +43,9 @@ export function ThreadViewApp({ target }: { target: ThreadViewSurfaceTarget }) {
   useEffect(installThreadOpenFileSignals, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const off = watchPluginApps();
     void initPluginApps();
-    const off = product.pluginApps.onChanged((entries) => {
-      if (!cancelled) void reconcilePluginApps(entries);
-    });
-    return () => {
-      cancelled = true;
-      off();
-    };
+    return off;
   }, []);
 
   useEffect(() => {

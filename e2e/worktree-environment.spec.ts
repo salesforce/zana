@@ -48,7 +48,11 @@ test.use({
     PATH: `${fakeGhDir}:${process.env.PATH ?? '/usr/bin:/bin'}`,
     ZCC_GH_BINARY: join(fakeGhDir, 'gh')
   },
-  initialConfig: { claudeBinary: join(fakeGhDir, 'claude'), defaultHarness: 'claude', sponsorPromptDismissed: true }
+  initialConfig: {
+    claudeBinary: join(fakeGhDir, 'claude'), defaultHarness: 'claude', sponsorPromptDismissed: true,
+    // This suite exercises the terminal inspector's checkout and pull-request actions.
+    classicSessionViewEnabled: false, threadTabsEnabled: false
+  }
 });
 
 function git(cwd: string, args: string[]): void {

@@ -27,8 +27,15 @@
       "id": "getting-started-3-start-a-thread",
       "guide": "Getting started",
       "title": "3. Start a thread",
-      "text": "Open **New Chat**, choose your project and agent, and describe what you want\ndone. Follow the conversation in the thread and check the **Inbox** for\nreports and questions.",
+      "text": "Open **New Chat**, choose your project and agent, and describe what you want\ndone. Follow the conversation in the thread and check the **Inbox** for\nreports and questions.\n\nZana refreshes an agent's model list in the background. For OpenCode and\nCursor-style agents, where listing models starts a short-lived agent session,\nthe list refreshes about once an hour, using a quick command-line listing when\nthe agent offers one so no session is created. That listing only updates which\nmodels exist; **Reload models** in **Settings → AI Harness** runs a full probe\nthat also refreshes reasoning levels and modes. Click it if a new model or its\noptions are missing.",
       "url": "https://github.com/salesforce/zana/blob/v2.7.0/docs/getting-started.md#3-start-a-thread"
+    },
+    {
+      "id": "getting-started-try-glass-mode-on-macos",
+      "guide": "Getting started",
+      "title": "Try Glass Mode on macOS",
+      "text": "Open **Settings → Experimental** and turn on **Glass Mode** to give the desktop sidebar, docks, and split panes a floating glass appearance. Glass Mode is off by default, and switching it on updates open desktop windows immediately.",
+      "url": "https://github.com/salesforce/zana/blob/v2.7.0/docs/getting-started.md#try-glass-mode-on-macos"
     },
     {
       "id": "getting-started-keep-exploring",
@@ -41,8 +48,15 @@
       "id": "using-zana-using-zana",
       "guide": "Using Zana",
       "title": "Using Zana",
-      "text": "Once you've [installed the app and spawned your first\nagent](/docs/getting-started/), this guide covers the day-to-day surfaces — the\nones you'll live in as you scale from one session to a fleet.\n\nZCC uses a **three-column layout**: the **sidebar** (projects and global\nsurfaces) → a **list pane** (what's inside the selected surface) → the\n**main pane** (threads, terminals, and panels). Everything below is reachable\nfrom the sidebar.\n\n---",
+      "text": "Once you've [installed the app and spawned your first\nagent](/docs/getting-started/), this guide covers the day-to-day surfaces — the\nones you'll live in as you scale from one session to a fleet.\n\nZCC uses a **three-column layout**: the **sidebar** (projects and global\nsurfaces) → a **list pane** (what's inside the selected surface) → the\n**main pane** (threads, terminals, and panels). Everything below is reachable\nfrom the sidebar.\n\nIn the **Machines** sidebar, open **Organize projects** and turn on **Hide empty\nprojects** to hide projects with no visible threads or CLI agents. Zana remembers\nyour choice and keeps machine headings, Default Project, and your selected\nproject visible.",
       "url": "https://github.com/salesforce/zana/blob/v2.7.0/docs/using-zana.md"
+    },
+    {
+      "id": "using-zana-custom-views",
+      "guide": "Using Zana",
+      "title": "Custom views",
+      "text": "Turn on **Settings → Experimental → Custom views** to choose a view from the\ntop bar. In **Customize view**, choose which pages, bots, and project sections\nappear in your sidebar. You can also choose which pages appear in Basic.\n\nTo build a personal page, open **Customize with AI** and describe what you\nneed. For example, ask “Build a launch checklist with a completion counter.”\nSelect **Build page**, try it in the preview, then choose **Add to** your view\nor **Make Basic home**. Select **Save view** to keep that placement. Open the\nsame page and use **Customize with AI** again to request an edit.\n\nTurning off Custom views restores standard navigation and keeps your saved views.\n\n---",
+      "url": "https://github.com/salesforce/zana/blob/v2.7.0/docs/using-zana.md#custom-views"
     },
     {
       "id": "using-zana-new-chat",
@@ -57,6 +71,13 @@
       "title": "Agents",
       "text": "The **Agents board** is the home base for orchestration: every running session\nacross every project, grouped by status — *needs you*, *working*, *idle*,\n*done*. It's the answer to \"which of my agents is stuck?\" without tabbing\nthrough terminals.\n\nFrom the board you can:\n\n- **Jump to** any session's terminal in one click.\n- **Star** an agent to pin it — starred agents are never reclaimed by\n  auto-close-idle.\n- **Close** a session when its work is done.\n\nA **CLI Agent** tab is a real harness PTY, so the native Claude Code, Cursor,\nOpenCode, Codex, or Pi workflow remains available inside Zana. **Threads** are\nthe default conversation surface from New Chat.",
       "url": "https://github.com/salesforce/zana/blob/v2.7.0/docs/using-zana.md#agents"
+    },
+    {
+      "id": "using-zana-open-threads-in-a-split",
+      "guide": "Using Zana",
+      "title": "Open threads in a split",
+      "text": "Right-click a thread card and choose **Open in split…**. The mini-map shows\nthe current pane layout. Hover or focus an edge to preview the destination,\nthen choose it to place the thread. You can also choose an empty pane. With a\ncard focused, press Shift+F10 to open its menu.\n\nWhen the board shares the workspace with another pane, clicking a thread\ncard opens the conversation in a centered modal. Press Escape or close the\nmodal to return to the same card, filter, and scroll position.",
+      "url": "https://github.com/salesforce/zana/blob/v2.7.0/docs/using-zana.md#open-threads-in-a-split"
     },
     {
       "id": "using-zana-environments",
@@ -99,6 +120,13 @@
       "title": "Plugins for tickets and more",
       "text": "Core does not ship a project ticket board. The Agents board is about *session\nstate*, not sprints. Install workflow plugins from the **Plugins** hub (for\nexample **tasks**, or a GUS/Tickets plugin) when you want a persistent work\nlist that agents can claim. Browse official and community catalogs from\n**Plugins → Browse**. See the [Plugins overview](/docs/extensions/).\n\n---",
       "url": "https://github.com/salesforce/zana/blob/v2.7.0/docs/using-zana.md#plugins-for-tickets-and-more"
+    },
+    {
+      "id": "using-zana-zana-helper",
+      "guide": "Using Zana",
+      "title": "Zana Helper",
+      "text": "Open **Zana Helper** from the Bots panel and choose **Chat** for help using Zana or feedback on a prompt. It uses the provider selected for the conversation. If you already created a bot named Zana Helper, look for the built-in bot with a **(built-in)** suffix.\n\nIn Helper’s **Library**, choose **Browse Zana guides** to search offline. To control guide downloads, open **Settings → Plugins → Bots → Configuration** and adjust **Download Zana guide updates**. Newer compatible guides are downloaded in the background.",
+      "url": "https://github.com/salesforce/zana/blob/v2.7.0/docs/using-zana.md#zana-helper"
     },
     {
       "id": "using-zana-scheduler",
@@ -153,7 +181,7 @@
       "id": "bots-bots",
       "guide": "Bots",
       "title": "Bots",
-      "text": "Give an agent a name, a personality and a schedule. A bot is one persistent thread that anyone can talk to: you, other threads, or the CLI.\n\nTurn on **Bots** in **Settings → Experimental** to get started. New installations start with Bots off. You can turn it off again and return to your bots and routines later.",
+      "text": "Give an agent a name, a personality and a schedule. A bot is one persistent thread that anyone can talk to: you, other threads, or the CLI.\n\nBots are always available. In the sidebar’s **Bots** section, choose **New bot** to create your first bot.",
       "url": "https://github.com/salesforce/zana/blob/v2.7.0/plugins/bots/PLUGIN_OVERVIEW.md"
     },
     {
@@ -181,7 +209,7 @@
       "id": "bots-how-it-works",
       "guide": "Bots",
       "title": "How it works",
-      "text": "Bots are global. The project you set only decides where the bot's threads run. If you don't set one, the Default Project is used. Each bot runs with **full** permissions, including its background jobs.\n\nClick a bot in the Basic sidebar to open its main thread. The first click creates an empty chat. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.",
+      "text": "In a bot's **Settings → Project and access**, choose **Machine** when the Project has a checkout on more than one enrolled machine. The selected machine runs its chat, background jobs, and AI routines. If it goes offline, try again when it reconnects. Changing the machine of an idle bot opens a new chat and keeps the earlier chat in history.\n\nBots are global. The project you set only decides where the bot's threads run. If you don't set one, the Default Project is used. Each bot runs with **full** permissions, including its background jobs.\n\nClick a bot in the Basic sidebar to open its main thread. The first click creates an empty chat. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.",
       "url": "https://github.com/salesforce/zana/blob/v2.7.0/plugins/bots/PLUGIN_OVERVIEW.md#how-it-works"
     },
     {

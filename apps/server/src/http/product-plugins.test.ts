@@ -19,7 +19,7 @@ import {
 import { createInboxStore } from '../services/inbox/inbox-store.js';
 import { createProjectStore } from '../project-store.js';
 import { startProductServer, type ProductServer } from './product-server.js';
-import { getThreadProvider, registerThreadProvider } from '../services/threads/thread-provider-catalog.js';
+import { getThreadProvider, holdThreadProviderStartup, registerThreadProvider } from '../services/threads/thread-provider-catalog.js';
 import { buildPluginHost } from '@zana-ai/zcc-plugin-build';
 import { HostUnavailableError } from './host-hub.js';
 import { openDatabase, upsertHost } from '@zana-ai/zcc-db';
@@ -117,6 +117,27 @@ describe('attachProductPluginService', () => {
 
     await startAttachedProductPluginService(server.ctx, plugins);
     expect(getThreadProvider('acp-opencode')?.displayName).toBe('OpenCode');
+  });
+
+  it('serves the initial app catalogue after activation and notifies open windows', async () => {
+    const bundled = tempDir();
+    writeAppPlugin(join(bundled, 'notes'));
+    server = await startProductServer({ dataDir: tempDir(), origins: { serverPort: 0, devAppPort: 5173 } });
+    const release = holdThreadProviderStartup();
+    const { ctx, url } = server;
+    const changed = vi.fn();
+    const off = ctx.hub.subscribe('plugin-apps:changed', changed);
+    // A second response on this same loopback server proves it handled requests while the list was pending.
+    let listed = false;
+    const first = fetch(url + 'api/v1/plugin-apps').then(async res => { listed = true; return res.json(); });
+    try {
+      await fetch(url + 'api/v1/health');
+      expect(listed).toBe(false);
+      await attachProductPluginService(ctx, { bundledRoot: bundled });
+      await ctx.plugins!.install(join(bundled, 'notes'));
+    } finally { release(); off(); }
+    expect(changed).toHaveBeenCalledWith(null);
+    expect((await first).apps).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'notes', status: 'running' })]));
   });
 
   it('does not register providers when shutdown cancels activation', async () => {
@@ -235,6 +256,27 @@ describe('listen.ts', () => {
 });
 
 describe('product plugin sdk confinement', () => {
+  it('lists only registered execution machines for each project, with the current connection state', async () => {
+    server = await startProductServer({ dataDir: tempDir(), origins: { serverPort: 0, devAppPort: 5173 } });
+    const { upsertHost } = await import('@zana-ai/zcc-db');
+    const db = server.ctx.db;
+    const primary = upsertHost(db, { name: 'Primary', hostKeyHash: 'primary', isPrimary: true });
+    const remote = upsertHost(db, { name: 'Docker', hostKeyHash: 'docker', isPrimary: false });
+    const unrelated = upsertHost(db, { name: 'Unrelated', hostKeyHash: 'unrelated', isPrimary: false });
+    const sources = [{ id: 'remote-source', path: '/remote', hostId: remote.id, createdAt: 1 }];
+    const projects = { list: () => [
+      { id: 'shared', name: 'Shared', path: '/primary', sources },
+      { id: 'bound', name: 'Bound SSH', path: '/local', remote: { host: 'docker', remotePath: '/remote' }, hostId: remote.id, sources: [{ id: 'wrong', path: '/wrong', hostId: unrelated.id }] },
+      { id: 'unbound', name: 'Unbound SSH', path: '/local', remote: { host: 'docker' }, sources }
+    ] } as any;
+    const hostHub = { connectedHostIds: () => [primary.id] } as typeof server.ctx.hostHub;
+    expect(productListProjects({ projects, db, hostHub }).map(row => row.executionMachines)).toEqual([
+      [{ id: primary.id, name: 'Primary', connected: true, isDefault: true }, { id: remote.id, name: 'Docker', connected: false, isDefault: false }],
+      [{ id: remote.id, name: 'Docker', connected: false, isDefault: true }],
+      []
+    ]);
+  });
+
   it('marks SSH and secondary-host projects unavailable to local SDK execution', () => {
     const projects = { list: () => [
       { id: 'local', name: 'Local', path: '/tmp/local', local: true },
@@ -304,6 +346,10 @@ describe('product plugin sdk confinement', () => {
     const { entries } = await inbox.read({ projectId: project.id });
     expect(entries[0]?.comments).toBe('PR turned green');
     expect(entries[0]?.extensionSource).toEqual({ extensionId: 'pr-monitor' });
+    expect(entries[0]?.offerAgentFix).toBeUndefined();
+    await productPushInbox(ctx, { pluginId: 'pr-monitor', projectId: project.id, comments: 'Checks failed', offerAgentFix: true });
+    const result = await inbox.read({ projectId: project.id });
+    expect(result.entries[0]).toMatchObject({ comments: 'Checks failed', offerAgentFix: true, extensionSource: { extensionId: 'pr-monitor' } });
   });
 
   it('resolves the bundled plugins root from dataDir unless overridden', () => {

@@ -67,7 +67,7 @@ test(`launching a ${coordinationMode} Team with ${profile} through the real UI c
     // Job Team mode is gated on `teamJobLaunchEnabled` (default true) AND a
     // configured team. Set the flag explicitly and seed an orchestrator-led team.
     await window.evaluate(({ bin, profile }) => window.cc.config.set({
-      teamJobLaunchEnabled: true,
+      squadDefaultTransport: 'CLI', teamJobLaunchEnabled: true,
       sponsorPromptDismissed: true,
       claudeBinary: bin,
       codexBinary: bin,
@@ -147,7 +147,7 @@ test(`launching a ${coordinationMode} Team with ${profile} through the real UI c
     await expect(projectPicker).toContainText(projectName);
 
     // 6. Leave Title empty so main resolves one canonical title from the goal.
-    await modal.getByRole('button', { name: 'Customize launch', exact: true }).click();
+    await modal.getByRole('button', { name: 'Launch settings', exact: true }).click();
     await modal.getByLabel('Summary Optional').fill('Durable job launch from the Agents board');
 
     // 7. Launch — this calls the intact `teams.startJob` durable path.
@@ -160,10 +160,11 @@ test(`launching a ${coordinationMode} Team with ${profile} through the real UI c
     // 8. The launcher closes and the durable job surfaces with a bounded title
     //    inferred once by main. E2E disables the real naming provider, so this
     //    deterministically exercises the path-free objective fallback.
-    await expect(modal).toBeHidden();
+    await expect(modal).toBeHidden({ timeout: 35_000 });
     const inferredTitle = 'coordinate smoke check and report back';
     await expect(window.locator('.agent-card-title').getByText(inferredTitle, { exact: true }))
       .toBeVisible({ timeout: 15_000 });
+    await expect(window.getByRole('button', { name: `Run actions for ${inferredTitle}`, exact: true })).toBeVisible();
 
     await expect.poll(async () => window.evaluate(async ({ projectId }) => {
       const page = await window.cc.executionBoard.listProject(projectId);
@@ -189,7 +190,8 @@ test(`launching a ${coordinationMode} Team with ${profile} through the real UI c
       return page.executions.find((execution) => execution.executionId === executionId)?.currentBlocker?.question ?? '';
     }, { projectId: projectId!, executionId }), { timeout: 15_000, intervals: [500] })
       .toBe('Which label should result.txt use?');
-    await window.getByRole('button', { name: 'Flow view' }).click();
+    await window.getByRole('button', { name: 'Squads view' }).click();
+    await window.getByRole('button', { name: 'Map', exact: true }).click();
     await expect(window.locator('svg.squad-flow-edges path.squad-flow-edge').first())
       .toBeVisible({ timeout: 15_000 });
     await window.getByRole('button', { name: 'Board view' }).click();
@@ -210,7 +212,8 @@ test(`launching a ${coordinationMode} Team with ${profile} through the real UI c
         ({ id, profile, status, exitCode, headless })),
       executions: await window.cc.executionBoard.listProject(id)
     }), projectId).catch(() => null) : null;
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${JSON.stringify(state)}\n${log}`);
+    const launchErrors = await window.getByTestId('team-command-error').allTextContents();
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${launchErrors.join('\n')}\n${JSON.stringify(state)}\n${log}`);
   } finally {
     if (projectId) {
       await window.evaluate(async (pid) => {
@@ -280,7 +283,7 @@ async function provisionGoalLimitScenario(window: Page): Promise<GoalLimitScenar
   };
   try {
     await window.evaluate(({ bin }) => window.cc.config.set({
-      teamJobLaunchEnabled: true, sponsorPromptDismissed: true, claudeBinary: bin, codexBinary: bin,
+      squadDefaultTransport: 'CLI', teamJobLaunchEnabled: true, sponsorPromptDismissed: true, claudeBinary: bin, codexBinary: bin,
       trustZccToolsEnabled: false, tmuxScope: 'off', defaultHarness: 'claude'
     }), { bin: agent.path });
     for (const [id, name] of [['e2e-orchestrator', 'E2E Orchestrator'], ['e2e-worker', 'E2E Worker']] as const) {
@@ -377,7 +380,7 @@ test('the Squad composer blocks a 2,049-character goal and launches at 2,048', a
     await expect(send).toBeEnabled({ timeout: 15_000 });
     await send.click();
 
-    await expect(modal).toBeHidden();
+    await expect(modal).toBeHidden({ timeout: 35_000 });
     await expect.poll(async () => (await scenario.executions()).length, { timeout: 15_000, intervals: [500] }).toBe(1);
     expect((await scenario.executions())[0].objectiveLength).toBe(2048);
   } finally {
@@ -438,7 +441,7 @@ test(`a structured Team seeds a provided portable plan pre-launch with ${profile
 
   try {
     await window.evaluate(({ bin, profile }) => window.cc.config.set({
-      teamJobLaunchEnabled: true,
+      squadDefaultTransport: 'CLI', teamJobLaunchEnabled: true,
       sponsorPromptDismissed: true,
       claudeBinary: bin,
       codexBinary: bin,

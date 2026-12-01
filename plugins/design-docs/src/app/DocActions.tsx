@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { useZccNavigate } from '@zana-ai/zcc-plugin-sdk/app';
 import { Archive, ArchiveRestore, Copy, Download, FolderInput, FolderOpen, GitFork, Hash, Link2, PanelTop, PanelTopClose, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
@@ -45,14 +46,8 @@ function MoveDialog({
     >
       <label className="dd-field">
         <span className="dd-field-label">Project</span>
-        <select className="dd-input dd-select" value={target} onChange={(event) => setTarget(event.target.value)}>
-          <option value="">Global — every project's agents can see it</option>
-          {projects.map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.name}
-            </option>
-          ))}
-        </select>
+        <PopoverPicklist ariaLabel="Project" className="dd-input dd-select" value={target}
+          options={[{ value: '', label: "Global — every project's agents can see it" }, ...projects.map(project => ({ value: project.id, label: project.name }))]} onChange={setTarget} />
       </label>
       <p className="dd-muted dd-field-help">Agents are told about the docs of the project they run in, plus global docs.</p>
     </Dialog>
@@ -100,14 +95,8 @@ export function AlternativeDialog({
       {docs.data ? (
         <label className="dd-field">
           <span className="dd-field-label">“{doc.title}” is an alternative to</span>
-          <select className="dd-input dd-select" value={target} disabled={ownAlternatives > 0} onChange={(event) => setTarget(event.target.value)}>
-            <option value="">Nothing: a doc of its own</option>
-            {candidates.map((other) => (
-              <option key={other.id} value={other.id}>
-                {other.title}
-              </option>
-            ))}
-          </select>
+          <PopoverPicklist ariaLabel={`“${doc.title}” is an alternative to`} className="dd-input dd-select" value={target}
+            options={[{ value: '', label: 'Nothing: a doc of its own' }, ...candidates.map(other => ({ value: other.id, label: other.title }))]} onChange={setTarget} disabled={ownAlternatives > 0} />
         </label>
       ) : (
         <Spinner label="Loading design docs" />

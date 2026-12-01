@@ -17,14 +17,30 @@
  */
 
 import type { InboxEntry } from '@zana-ai/zcc-domain/product';
-import { useUi, useInboxRead, useInboxSelection } from '../store.js';
+import { useData, useUi, useInboxRead, useInboxSelection } from '../store.js';
 import { getMergedModule } from '../modules/index.js';
+import { getInboxRoutePath, getThreadRoutePath } from './route-paths.js';
+import { getScopedProjectId } from './windowScope.js';
+import { originRecord, rememberRecordNavigation } from './record-conversations.js';
+import { hrefForPluginNavPanel } from '../plugins/plugin-nav-href.js';
+import { listNavPanels } from '../plugins/plugin-slots.js';
+import { pluginWorkModes } from './work-mode.js';
+import { openProfileLocation, profileCatalogue, profileForAttention } from './view-profiles.js';
+
+/** Resolve against locally owned tabs, never against profile names supplied in a notification. */
+export function notificationProfile(entry: InboxEntry, lookup = profileForAttention) {
+  const { threadId } = entry.origin ?? {};
+  if (threadId) return lookup(`thread:${threadId}`, entry.projectId);
+  if (entry.sessionId) return lookup(`agent:${entry.sessionId}`, entry.projectId);
+  return lookup('', entry.projectId);
+}
 
 /** Land on the default Inbox detail view for `entry`, marking it read. */
 function focusInboxEntryDefault(entry: InboxEntry): void {
   const ui = useUi.getState();
+  const profile = useData.getState().customViewsEnabled && !getScopedProjectId() && !ui.focusedProjectId && notificationProfile(entry);
   ui.selectProject(entry.projectId);
-  ui.setNav('inbox');
+  if (!profile || !openProfileLocation(profile.id, getInboxRoutePath())) ui.setNav('inbox');
   useInboxSelection.getState().select(entry.id);
   useInboxRead.getState().markRead(entry.id);
 }
@@ -33,9 +49,33 @@ function focusInboxEntryDefault(entry: InboxEntry): void {
  * Resolve and apply the click destination for a notification tied to `entry`.
  * Always marks the entry read. Safe to call for any entry, targeted or not.
  */
+let notificationSequence = 0;
 export function focusInboxEntry(entry: InboxEntry): void {
+  const sequence = ++notificationSequence;
   const targetModuleId = entry.target?.moduleId;
   if (!targetModuleId) {
+    const id = entry.origin?.threadId;
+    if (id && useData.getState().customViewsEnabled && !getScopedProjectId() && !useUi.getState().focusedProjectId) {
+      const location = window.location?.href;
+      void originRecord(id).then(page => {
+        if (sequence !== notificationSequence || location !== window.location?.href) return;
+        const profile = useData.getState().customViewsEnabled && notificationProfile(entry);
+        if (page?.page?.mention && page.view && page.projectId === entry.projectId && profile) {
+          const panels = listNavPanels();
+          const panel = panels.find(row => row.pluginId === page.pluginId && (row.path ?? row.id) === page.panel);
+          const owner = profileCatalogue(pluginWorkModes(panels)).find(row => row.id === profile.id);
+          const inProfile = !!panel && owner?.provider === page.pluginId + '/' + panel.id;
+          const href = inProfile ? hrefForPluginNavPanel(page.pluginId, page.panel, page.view) : getThreadRoutePath(id, entry.projectId);
+          if (openProfileLocation(profile.id, href)) {
+            if (inProfile) rememberRecordNavigation(id, page, profile.id);
+            useInboxRead.getState().markRead(entry.id);
+            return;
+          }
+        }
+        focusInboxEntryDefault(entry);
+      }).catch(() => { if (sequence === notificationSequence && location === window.location?.href) focusInboxEntryDefault(entry); });
+      return;
+    }
     focusInboxEntryDefault(entry);
     return;
   }

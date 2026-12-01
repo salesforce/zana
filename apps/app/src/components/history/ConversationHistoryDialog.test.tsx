@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 const mocks = vi.hoisted(() => ({
@@ -60,7 +61,7 @@ it('opens global and project history from the shared store and closes accessibly
   render(<ConversationHistoryDialog />); expect(screen.queryByRole('dialog')).toBeNull();
   useConversationHistory.getState().open('p');
   await screen.findByRole('dialog', { name: 'Conversation history' });
-  expect((screen.getByLabelText('History project') as HTMLSelectElement).value).toBe('p');
+  expect(screen.getByRole('button', { name: 'History project' }).textContent).toBe('My project');
   fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
@@ -84,15 +85,15 @@ it('filters, searches and paginates history and ignores a stale response', async
   render(<HistoryBrowser initialTab="threads" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
   await screen.findByText('Older work'); expect(screen.getByText('Saved work')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Thread history status'), { target: { value: 'archived' } });
-  fireEvent.change(screen.getByLabelText('History project'), { target: { value: 'other' } });
+  choosePicklistValue(screen.getByLabelText('Thread history status'), 'archived');
+  choosePicklistValue(screen.getByLabelText('History project'), 'other');
   fireEvent.change(screen.getByLabelText('Search conversation history'), { target: { value: 'needle' } });
   await waitFor(() => expect(mocks.history).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 'other', query: 'needle' })));
   let resolve!: (value: unknown) => void;
   mocks.history.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
   fireEvent.click(screen.getByRole('button', { name: 'Refresh history' }));
   mocks.history.mockResolvedValue({ rows: [] });
-  fireEvent.change(screen.getByLabelText('Thread history status'), { target: { value: 'active' } });
+  choosePicklistValue(screen.getByLabelText('Thread history status'), 'active');
   await screen.findByText('No conversations match these filters.');
   resolve({ rows: [thread] });
   await waitFor(() => expect(screen.queryByText('Saved work')).toBeNull());
@@ -219,7 +220,7 @@ it('ignores stale thread previews, clears selection on filtering, and allows ret
   fireEvent.click(screen.getByRole('button', { name: /^Second thread/ }));
   await screen.findByText('No text messages were saved in this conversation.');
   await screen.findByText(/This preview is shortened/);
-  fireEvent.change(screen.getByLabelText('Thread history status'), { target: { value: 'archived' } });
+  choosePicklistValue(screen.getByLabelText('Thread history status'), 'archived');
   expect(screen.getByRole('region', { name: 'Saved conversation' }).textContent).toContain('Select a conversation');
 });
 

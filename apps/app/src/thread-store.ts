@@ -5,6 +5,12 @@ import { product } from './lib/product-client.js';
 import type { ThreadActivityState } from '@zana-ai/zcc-domain/thread-runtime';
 import { getRemovalStamp, markThreadsLive, markThreadsRemoved } from './lib/removed-routes.js';
 
+export interface ThreadLaunchParent {
+  id: string;
+  projectId: string;
+  title: string | null;
+}
+
 export interface ThreadListItem {
   id: string;
   projectId: string;
@@ -21,9 +27,11 @@ export interface ThreadListItem {
   /** Hidden threads (side-panel assistants, side-chat forks) never join the roster. */
   visibility?: 'visible' | 'hidden';
   parentThreadId?: string | null;
+  launchParent?: ThreadLaunchParent | null;
   /** Creating plugin/host origin; Modern squad members carry the host-reserved squad origin. */
   originPluginId?: string | null;
   hasPendingInteraction?: boolean;
+  hasPendingPeerReview?: boolean;
   lastReadSeq?: number | null;
   maxSeq?: number;
   updatedAt?: number;
@@ -125,8 +133,10 @@ export function mergeThreadRoster(
   if (index < 0) return [withUnreadFields(thread), ...threads];
   const previous = threads[index]!;
   const merged = withUnreadFields(thread, previous);
-  if (shallow({ ...previous, activity: undefined, runtime: undefined }, { ...merged, activity: undefined, runtime: undefined })
-    && shallow(previous.activity, merged.activity) && shallow(previous.runtime, merged.runtime)) return threads;
+  if (shallow({ ...previous, activity: undefined, runtime: undefined, launchParent: undefined },
+    { ...merged, activity: undefined, runtime: undefined, launchParent: undefined })
+    && shallow(previous.activity, merged.activity) && shallow(previous.runtime, merged.runtime)
+    && shallow(previous.launchParent, merged.launchParent)) return threads;
   const next = threads.slice();
   next[index] = merged;
   return next;

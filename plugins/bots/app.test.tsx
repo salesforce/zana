@@ -25,7 +25,8 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
   }
 }));
 
-import { BasicBots, BotAvatar, BotsPanel, BotThreadIcon, BotThreadProfile, BotThreadTitle, botState, cronFor } from './app.tsx';
+import { AdvancedBots, BasicBots, BotAvatar, BotActivityPanel, BotsPanel, BotThreadIcon, BotThreadProfile, BotThreadTitle, botState, cronFor } from './app.tsx';
+import { profileDirectory } from './src/profile-directory.js';
 import { HELPER_ID } from './src/helper/shared.js';
 
 const memoryRpc = vi.fn<(...args: unknown[]) => Promise<unknown>>();
@@ -52,14 +53,202 @@ beforeEach(() => {
   state.guideRefresh = undefined;
   state.navigate.openPanelAgent = vi.fn(() => true);
 });
-afterEach(() => { cleanup(); state.rpc.call.mockReset(); state.navigate.toThread.mockReset(); });
+afterEach(() => { cleanup(); state.rpc.call.mockReset(); state.navigate.toThread.mockReset(); state.navigate.toPluginPanel.mockReset(); });
 
 it('registers the Bots nav panel', () => {
   expect(state.registered).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: 'bots', title: 'Bots', icon: 'Bot' }),
+    expect.objectContaining({ id: 'bots', title: 'Bots', icon: 'Bot', experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel }),
     { id: 'threads', title: 'Bots', icon: 'Bot' },
     expect.objectContaining({ id: 'profile', experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile })
   ]));
+});
+
+it('routes profile bot discovery, opening and record conversations to the contributing plugin', async () => {
+  const pluginId = 'team-bots';
+  const bot = 'scout';
+  const page = { pluginId: 'crm', panel: 'accounts', page: { title: 'Northwind' } };
+  const send = { prompt: 'Prepare for the call', requestId: 'request-1' };
+  memoryRpc.mockResolvedValueOnce([scout]).mockResolvedValueOnce('bot-thread')
+    .mockResolvedValueOnce(null).mockResolvedValueOnce('record-thread');
+  await expect(profileDirectory.list(pluginId)).resolves.toEqual([scout]);
+  await expect(profileDirectory.open(pluginId, bot)).resolves.toBe('bot-thread');
+  await expect(profileDirectory.recordThread!(pluginId, bot, page)).resolves.toBeNull();
+  await expect(profileDirectory.recordThread!(pluginId, bot, page, send)).resolves.toBe('record-thread');
+  expect(memoryRpc.mock.calls).toEqual([
+    [pluginId, 'profileDirectory'],
+    [pluginId, 'openProfileBot', { bot }],
+    [pluginId, 'recordThread', { bot, page, send: undefined }],
+    [pluginId, 'recordThread', { bot, page, send }],
+  ]);
+});
+
+it('shows working and recent rows, links to threads or the bot profile, and recovers after a failed refresh', async () => {
+  const recent = [{ id: 'run', bot: scout, title: 'Morning digest', kind: 'routine', state: 'failed', at: 123 }];
+  const working = [{ id: 'job', bot: scout, title: 'Review documents', kind: 'job', state: 'working', threadId: 'job', at: 456 }];
+  const activity = vi.fn()
+    .mockResolvedValueOnce({ hasBots: true, workingCount: 7, working, recent })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ hasBots: true, workingCount: 0, working: [], recent: [] });
+  route({ activity });
+  const onNavigate = vi.fn();
+  const onWorkingCountChange = vi.fn();
+  render(<BotActivityPanel projectId="p1" onNavigate={onNavigate} onWorkingCountChange={onWorkingCountChange} />);
+  expect(screen.getByText('Loading bot activity…')).toBeTruthy();
+  expect(await screen.findByRole('region', { name: 'Working now' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Recent activity' })).toBeTruthy();
+  await waitFor(() => expect(onWorkingCountChange).toHaveBeenLastCalledWith(7));
+  expect(activity).toHaveBeenCalledWith({ projectId: 'p1' });
+  fireEvent.click(screen.getByRole('button', { name: /Scout Review documents Working/ }));
+  expect(state.navigate.toThread).toHaveBeenCalledWith('job');
+  fireEvent.click(screen.getByRole('button', { name: /Morning digest Scout · Failed/ }));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'scout' });
+  fireEvent.click(screen.getByRole('button', { name: /View all bots/ }));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', undefined);
+  expect(onNavigate).toHaveBeenCalledTimes(3);
+  state.realtime.at(-1)?.();
+  expect(await screen.findByText('Bot activity is unavailable.')).toBeTruthy();
+  await waitFor(() => expect(onWorkingCountChange).toHaveBeenLastCalledWith(0));
+  state.realtime.at(-1)?.();
+  expect(await screen.findByText('No recent bot activity.')).toBeTruthy();
+});
+
+it('shows five bots at a time in the Advanced sidebar and preserves the thread and panel destinations', async () => {
+  const bots = Array.from({ length: 12 }, (_, index) => ({ ...scout, id: `bot-${index}`, name: `Bot ${index + 1}`,
+    mainThreadId: `thread-${index}`, pinnedAt: index === 11 ? 10 : undefined }));
+  route({ list: () => bots, openThread: () => ({ threadId: 'thread-4' }) });
+  const openThread = vi.fn();
+  render(<AdvancedBots activeThreadId="thread-11" openThread={openThread} panelLink={<a href="/plugins/bots/bots">Open Bots panel</a>} />);
+  const section = within(screen.getByRole('region', { name: 'Bots' }));
+  const pinned = await section.findByRole('button', { name: 'Bot 12 Idle · Thread' });
+  expect(pinned.getAttribute('aria-current')).toBe('true');
+  const organize = section.getByRole('button', { name: 'Organize bots' });
+  fireEvent.click(organize);
+  const menu = section.getByRole('dialog', { name: 'Organize bots' });
+  expect(within(menu).getByRole('link', { name: 'Open Bots panel' }).getAttribute('href')).toBe('/plugins/bots/bots');
+  fireEvent.keyDown(menu, { key: 'Escape' });
+  expect(section.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(organize);
+  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
+  fireEvent.click(section.getByRole('button', { name: 'Show more 7 left' }));
+  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(10);
+  const firstNew = section.getByRole('button', { name: 'Bot 5 Idle · Thread' });
+  expect(document.activeElement).toBe(firstNew);
+  fireEvent.click(firstNew);
+  await waitFor(() => expect(openThread).toHaveBeenCalledWith('thread-4'));
+  fireEvent.click(section.getByRole('button', { name: 'Show more 2 left' }));
+  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(12);
+  expect(section.queryByRole('button', { name: /Show more/ })).toBeNull();
+  fireEvent.click(section.getByRole('button', { name: 'Show fewer' }));
+  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
+  expect(document.activeElement).toBe(section.getByRole('button', { name: 'Show more 7 left' }));
+  const heading = section.getByRole('button', { name: 'Bots', exact: true });
+  fireEvent.click(heading);
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
+  expect(section.queryByRole('button', { name: 'Show more 7 left' })).toBeNull();
+  fireEvent.click(heading);
+  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
+});
+
+it('organizes the bot roster, reloads it and creates a bot from the sidebar', async () => {
+  const pinned = { ...scout, pinnedAt: 10 };
+  let rows = [fresh, pinned];
+  const openThread = vi.fn();
+  route({ list: () => rows, create: args => {
+    rows = [...rows, { ...fresh, id: 'new', name: args.name }];
+    return { id: 'new' };
+  } });
+  render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
+  const section = within(screen.getByRole('region', { name: 'Bots' }));
+  await section.findByRole('button', { name: 'Fresh Not started · Thread' });
+  const option = (name: string) => {
+    fireEvent.click(section.getByRole('button', { name: 'Organize bots' }));
+    fireEvent.click(within(section.getByRole('dialog', { name: 'Organize bots' })).getByRole('button', { name }));
+  };
+  option('Pinned only');
+  expect(section.queryByRole('button', { name: 'Fresh Not started · Thread' })).toBeNull();
+  expect(section.getByRole('button', { name: 'Scout Idle · Thread' })).toBeTruthy();
+  option('All bots');
+  option('Alphabetical');
+  expect(section.getAllByRole('button', { name: /· Thread/ })[0].textContent).toContain('Fresh');
+  rows = [{ ...fresh, id: 'added', name: 'Analyst' }, ...rows];
+  fireEvent.click(section.getByRole('button', { name: 'Reload bot list' }));
+  await section.findByRole('button', { name: 'Analyst Not started · Thread' });
+  const add = section.getByRole('button', { name: 'New bot' });
+  add.focus();
+  fireEvent.click(add);
+  fireEvent.click(within(section.getByRole('dialog', { name: 'New bot' })).getByRole('button', { name: 'Cancel' }));
+  expect(document.activeElement).toBe(add);
+  fireEvent.click(add);
+  const form = within(section.getByRole('dialog', { name: 'New bot' }));
+  fireEvent.change(form.getByRole('textbox', { name: 'Name' }), { target: { value: 'New analyst' } });
+  fireEvent.click(form.getByRole('button', { name: 'Create bot' }));
+  await section.findByRole('button', { name: 'New analyst Not started · Thread' });
+  expect(openThread).not.toHaveBeenCalled();
+});
+
+it('opens the bot row menu, pins the bot and opens its chat or profile', async () => {
+  let pinnedAt: number | undefined;
+  const openThread = vi.fn();
+  route({ list: () => [scout, { ...fresh, pinnedAt }], openThread: () => ({ threadId: 'fresh-thread' }), update: ({ patch }) => {
+    pinnedAt = patch.pinned ? 10 : undefined;
+  } });
+  render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
+  const row = await screen.findByRole('button', { name: 'Fresh Not started · Thread' });
+  const actions = screen.getByRole('button', { name: 'Actions for Fresh' });
+  const menu = () => screen.getByRole('dialog', { name: 'Actions for Fresh' });
+  const choose = (name: string) => fireEvent.click(within(menu()).getByRole('button', { name }));
+
+  fireEvent.contextMenu(row);
+  expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' }));
+  fireEvent.keyDown(menu(), { key: 'Escape' });
+  expect(document.activeElement).toBe(actions);
+  fireEvent.click(actions);
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Bots', exact: true }));
+  expect(screen.queryByRole('dialog', { name: 'Actions for Fresh' })).toBeNull();
+
+  fireEvent.click(actions);
+  choose('Pin bot');
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[0]).toBe(row));
+  expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'fresh', patch: { pinned: true } });
+  fireEvent.click(actions);
+  choose('Unpin bot');
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[1]).toBe(row));
+
+  fireEvent.click(actions);
+  choose('Open bot profile');
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'fresh' });
+  expect(openThread).not.toHaveBeenCalled();
+  fireEvent.click(actions);
+  choose('Open chat');
+  await waitFor(() => expect(openThread).toHaveBeenCalledWith('fresh-thread'));
+});
+
+it('shows a pin failure by the bot row and selects the profile named by the panel route', async () => {
+  route({ list: () => [scout, fresh], update: () => { throw new Error('Could not pin bot'); } });
+  const rail = render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Fresh' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pin bot' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Could not pin bot');
+  rail.unmount();
+
+  const panel = render(<BotsPanel subPath="fresh" />);
+  expect(await screen.findByRole('heading', { name: 'Fresh' })).toBeTruthy();
+  panel.rerender(<BotsPanel subPath="scout" />);
+  expect(await screen.findByRole('heading', { name: 'Scout' })).toBeTruthy();
+});
+
+it('recovers from a sidebar list failure and reports a failed open', async () => {
+  let retry = false;
+  route({ list: () => { if (!retry) throw new Error('offline'); return [fresh]; },
+    openThread: () => { throw new Error('Thread unavailable'); } });
+  const openThread = vi.fn();
+  render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
+  await screen.findByRole('alert');
+  retry = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Fresh Not started · Thread' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Thread unavailable');
+  expect(openThread).not.toHaveBeenCalled();
 });
 
 it('derives bot state and routine crons', () => {
@@ -92,6 +281,32 @@ it('shows the create form when there are no bots and creates one with a color', 
   fireEvent.click(screen.getByText('Create bot'));
   await screen.findByText(/Ada has no thread yet/);
   expect(state.rpc.call).toHaveBeenCalledWith('create', { name: 'Ada', color: '#a855f7', personality: 'Be **concise**.' });
+});
+
+it('creates a prefilled starter and saves record actions on an existing custom bot', async () => {
+  let bots: unknown[] = [];
+  route({list: () => bots, create: args => {
+    bots = [{...fresh, id:'triage', name:args.name}];
+    return {id:'triage'};
+  }, update: () => ({})});
+  render(<BotsPanel />);
+  const templates = await screen.findByRole('button', { name: 'Start from template' });
+  fireEvent.click(templates);
+  fireEvent.click(screen.getByRole('option', { name: 'Meeting Prep' }));
+  fireEvent.click(templates);
+  fireEvent.click(screen.getByRole('option', { name: 'Custom bot' }));
+  expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('');
+  fireEvent.keyDown(templates, { key: 'ArrowDown' });
+  const search = screen.getByRole('textbox', { name: 'Search templates' });
+  fireEvent.change(search, { target: { value: 'triage' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('Case Triage');
+  fireEvent.click(screen.getByRole('button',{name:'Create bot'}));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({templateKey:'case-triage', name:'Case Triage'})));
+  fireEvent.click(await screen.findByRole('tab',{name:'Settings'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:'Opportunity'}));
+  fireEvent.click(screen.getByRole('button',{name:'Save', exact:true}));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {bot:'triage', patch:{recordKinds:['salesforce/Opportunity']}}));
 });
 
 it('reports create and list errors', async () => {
@@ -386,7 +601,7 @@ it('picks provider, model and project from the host catalog', async () => {
   expect(screen.getByRole('button', {name: 'Project'}).textContent).toBe('Default Project');
   fireEvent.click(provider);
   fireEvent.click(screen.getByRole('option', { name: 'Claude Code' }));
-  await waitFor(() => expect(catalog).toHaveBeenCalledWith({ providerId: 'claude-code' }));
+  await waitFor(() => expect(catalog).toHaveBeenCalledWith({ providerId: 'claude-code', projectId: 'p1', hostId: '' }));
   fireEvent.click(screen.getByRole('button', {name:'Model'}));
   fireEvent.click(await screen.findByRole('option', {name:'sonnet'}));
   fireEvent.click(screen.getByRole('button', {name: 'Project'}));
@@ -412,6 +627,30 @@ it('shows model load errors from the catalog', async () => {
   await screen.findByText('Models unavailable: auth_required');
   expect(screen.getByLabelText('Model').textContent).toBe('Default');
   expect(screen.getByLabelText('Project').textContent).toContain('p1 (unavailable)');
+});
+
+it('shows the pinned machine when offline and clears the pin when changing projects', async () => {
+  const primary = { id: 'primary', name: 'This Mac', connected: true, isDefault: true };
+  const docker = { id: 'docker', name: 'Docker Linux', connected: false, isDefault: false };
+  const projects = [{ id: 'p1', name: 'Shared Project' }, { id: 'p2', name: 'Other Project' }];
+  route({
+    list: () => [{ ...scout, hostId: 'docker' }],
+    machines: ({ projectId }) => projectId === 'p1' ? [primary, docker] : [primary],
+    catalog: () => ({ projects, providers: [], models: [], modelError: null }),
+    update: () => scout
+  });
+  render(<BotsPanel />);
+  expect((await screen.findByText(/Shared Project · Docker Linux · Offline/)).textContent).toContain('Offline');
+  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  const machine = await screen.findByRole('button', { name: 'Machine' });
+  expect(machine.textContent).toBe('Docker Linux · Offline');
+  fireEvent.click(machine);
+  expect(screen.getByRole('option', { name: 'Project default · This Mac' })).toBeTruthy();
+  fireEvent.keyDown(machine, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Other Project' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { projectId: 'p2', hostId: '' } }));
 });
 
 it('accepts a custom model ID when the catalog is unavailable', async () => {
@@ -603,7 +842,12 @@ it('shows five bots, puts the newest pins first, and searches beyond the collaps
   const names = () => Array.from(view.container.querySelectorAll('.bt-basic-row .bt-name'), node => node.textContent);
   const more = await screen.findByRole('button', { name: 'Show more' });
   expect(names()).toEqual(['Bot 6', 'Bot 5', 'Bot 0', 'Bot 1', 'Bot 2']);
-  expect(screen.getByRole('button', { name: 'Unpin Bot 6' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Bot 6', exact: true }).querySelector('.bt-basic-pinned')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Bot 6' }));
+  expect(within(screen.getByRole('dialog', { name: 'Actions for Bot 6' })).getByRole('button', { name: 'Unpin bot' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Bots', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Bots', exact: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
   fireEvent.click(more);
   expect(names()).toHaveLength(7);
   fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
@@ -618,16 +862,73 @@ it('shows five bots, puts the newest pins first, and searches beyond the collaps
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
 });
 
+it('starts compact Bots collapsed, keeps New bot accessible, and reveals search matches', async () => {
+  route({ list: () => [scout] });
+  const props = { compact: true, searchQuery: '', activeThreadId: null, projectIds: ['p1'], openThread: vi.fn(), registerThreads: vi.fn() };
+  const view = render(<BasicBots {...props} />);
+  const toggle = await screen.findByRole('button', { name: 'Bots', exact: true });
+  const bot = () => screen.queryByRole('button', { name: 'Scout', exact: true });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByRole('button', { name: 'New bot' })).toBeTruthy();
+  expect(bot()).toBeNull();
+  view.rerender(<BasicBots {...props} searchQuery="scout" />);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(bot()).toBeTruthy();
+  view.rerender(<BasicBots {...props} />);
+  expect(bot()).toBeNull();
+  fireEvent.click(toggle);
+  expect(bot()).toBeTruthy();
+  fireEvent.click(toggle);
+  expect(bot()).toBeNull();
+});
+
 it('reports failed pin updates without opening a chat or changing the pin', async () => {
-  route({ list: () => [scout], update: () => { throw Error('Cannot save pin'); } });
+  route({ list: () => [scout], update: () => { throw Error('Cannot save pin'); }, openThread: () => ({ threadId: 't1' }) });
   const props = { searchQuery: '', activeThreadId: null, projectIds: ['p1'], openThread: vi.fn(), registerThreads: vi.fn() };
   render(<BasicBots {...props} />);
-  const pin = await screen.findByRole('button', { name: 'Pin Scout' });
-  fireEvent.click(pin);
+  const actions = await screen.findByRole('button', { name: 'Actions for Scout' });
+  const menu = () => screen.getByRole('dialog', { name: 'Actions for Scout' });
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Scout', exact: true }));
+  expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' }));
+  fireEvent.keyDown(menu(), { key: 'Escape' });
+  expect(document.activeElement).toBe(actions);
+  expect(actions.getAttribute('aria-expanded')).toBe('false');
+
+  fireEvent.click(actions);
+  fireEvent.click(within(menu()).getByRole('button', { name: 'Pin bot' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Cannot save pin');
   expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { pinned: true } });
-  expect(pin.getAttribute('aria-pressed')).toBe('false');
+  expect(actions.getAttribute('aria-expanded')).toBe('false');
   expect(props.openThread).not.toHaveBeenCalled();
+  fireEvent.click(actions);
+  expect(within(menu()).getByRole('button', { name: 'Pin bot' })).toBeTruthy();
+  fireEvent.click(within(menu()).getByRole('button', { name: 'Open chat' }));
+  await waitFor(() => expect(props.openThread).toHaveBeenCalledWith('t1'));
+});
+
+it('pins and unpins a bot from its Basic row menu', async () => {
+  let pinnedAt: number | undefined;
+  route({ list: () => [fresh, { ...scout, pinnedAt }], update: ({ patch }) => {
+    pinnedAt = patch.pinned ? 10 : undefined;
+  } });
+  const openThread = vi.fn();
+  render(<BasicBots searchQuery="" activeThreadId="t1" projectIds={['p1']} openThread={openThread} registerThreads={vi.fn()} />);
+  const actions = await screen.findByRole('button', { name: 'Actions for Scout' });
+  const row = screen.getByRole('button', { name: 'Scout', exact: true });
+  const rows = () => screen.getByRole('region', { name: 'Bots' }).querySelectorAll('.bt-basic-row');
+  const choose = (name: string) => {
+    fireEvent.click(actions);
+    const menu = screen.getByRole('dialog', { name: 'Actions for Scout' });
+    fireEvent.click(within(menu).getByRole('button', { name }));
+  };
+  choose('Pin bot');
+  await waitFor(() => expect(rows()[0]).toBe(row));
+  expect(row.querySelector('.bt-basic-pinned')).toBeTruthy();
+  choose('Unpin bot');
+  await waitFor(() => expect(rows()[1]).toBe(row));
+  expect(row.querySelector('.bt-basic-pinned')).toBeNull();
+  expect(row.getAttribute('aria-current')).toBe('page');
+  expect(openThread).not.toHaveBeenCalled();
 });
 
 

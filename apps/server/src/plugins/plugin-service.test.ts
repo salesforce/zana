@@ -151,7 +151,7 @@ describe('PluginService', () => {
     const snapshot = service.snapshot()[0]!;
     expect(toPluginAppSnapshot(snapshot)).toMatchObject({ enabled: false, collection: 'coding-agents' });
     expect(toPluginAppSnapshot(snapshot)).not.toHaveProperty('experimental');
-    expect(toPluginAppSnapshot({ ...snapshot, id: 'bots', enabled: false })).toHaveProperty('experimental', true);
+    expect(toPluginAppSnapshot(snapshot)).not.toHaveProperty('alwaysEnabled');
     expect(toPluginAppSnapshot(snapshot)).not.toHaveProperty('extra');
     expect(toPluginAppSnapshot({ ...snapshot, extra: { ptyHarness: true } })).toHaveProperty('collection', 'coding-agents');
     expect(toPluginAppSnapshot({ ...snapshot, extra: { threadProvider: false, ptyHarness: 'true' } })).not.toHaveProperty('collection');
@@ -1287,6 +1287,7 @@ describe('PluginService', () => {
         bundledRoot: root(),
         fetchJson: async (url) => {
           fetched.push(url);
+          if (url.endsWith('/view-profiles.json') || url.endsWith('/profile-bot-suggestions.json')) return { schemaVersion: 1, profiles: [] };
           if (url.endsWith('/packs.json')) return { schemaVersion: 1, packs: [] };
           return {
             schemaVersion: 1,
@@ -1299,7 +1300,9 @@ describe('PluginService', () => {
       await service.start();
       expect(fetched).toEqual([
         DEFAULT_OFFICIAL_MARKETPLACE_URL,
-        new URL('packs.json', DEFAULT_OFFICIAL_MARKETPLACE_URL).toString()
+        new URL('packs.json', DEFAULT_OFFICIAL_MARKETPLACE_URL).toString(),
+        new URL('view-profiles.json', DEFAULT_OFFICIAL_MARKETPLACE_URL).toString(),
+        new URL('profile-bot-suggestions.json', DEFAULT_OFFICIAL_MARKETPLACE_URL).toString()
       ]);
       const catalogs = service.listMarketplaces();
       expect(catalogs).toHaveLength(1);

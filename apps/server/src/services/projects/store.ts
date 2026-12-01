@@ -1,10 +1,11 @@
 import { sanitizeStoredTrustedPreviewFolders } from '../config/trusted-preview-folders.js';
 import { normalizeAgentSoundVolume, normalizeNotificationSoundProvider } from '@zana-ai/zcc-domain/product';
 import { isAgentsViewId, PROJECT_EXPANDED_CAP } from '@zana-ai/zcc-domain/product';
+import { isGlobalSquadTransport, isLaunchMode } from '@zana-ai/zcc-domain/squad-transport';
 import { parseOnboardingProgress } from '@zana-ai/zcc-domain/onboarding';
 import { projectConfigCompatibility } from '@zana-ai/zcc-domain/harness-config-compatibility';
 import { normalizeThreadProviderDefault, threadProviderIdForHarnessFamily } from '@zana-ai/zcc-domain/launch-provider';
-import { isNotificationLevel, isOwnNotificationLevel, isProjectIcon } from '@zana-ai/zcc-domain';
+import { parseViewProfilePreferences, isNotificationLevel, isOwnNotificationLevel, isProjectIcon } from '@zana-ai/zcc-domain';
 import { app } from 'electron';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, renameSync, rmSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
@@ -960,6 +961,11 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   if (typeof input.hideSchedulelessProjects === 'boolean') {
     normalized.hideSchedulelessProjects = input.hideSchedulelessProjects;
   }
+  if (typeof input.customViewsEnabled === 'boolean') normalized.customViewsEnabled = input.customViewsEnabled;
+  if (input.viewProfilePreferences !== undefined) {
+    const preferences = parseViewProfilePreferences(input.viewProfilePreferences);
+    if (preferences) normalized.viewProfilePreferences = preferences;
+  }
   const normalizeNavOrder = (value: unknown): string[] | undefined => {
     if (!Array.isArray(value)) return undefined;
     const ids = value
@@ -1174,6 +1180,7 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   if (typeof input.dockableThreadToolsEnabled === 'boolean') {
     normalized.dockableThreadToolsEnabled = input.dockableThreadToolsEnabled;
   }
+  if (typeof input.glassModeEnabled === 'boolean') normalized.glassModeEnabled = input.glassModeEnabled;
   if (typeof input.classicSessionViewEnabled === 'boolean') {
     normalized.classicSessionViewEnabled = input.classicSessionViewEnabled;
   }
@@ -1300,6 +1307,15 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   }
   if (typeof input.squadUnitCheckpointsEnabled === 'boolean') {
     normalized.squadUnitCheckpointsEnabled = input.squadUnitCheckpointsEnabled;
+  }
+  if (isGlobalSquadTransport(input.squadDefaultTransport)) {
+    normalized.squadDefaultTransport = input.squadDefaultTransport;
+  }
+  if (isLaunchMode(input.composerDefaultLaunchMode)) {
+    normalized.composerDefaultLaunchMode = input.composerDefaultLaunchMode;
+  }
+  if (input.composerLastTransportMode === 'agent' || input.composerLastTransportMode === 'thread') {
+    normalized.composerLastTransportMode = input.composerLastTransportMode;
   }
   if (typeof input.composerShowCliAgent === 'boolean') {
     normalized.composerShowCliAgent = input.composerShowCliAgent;
@@ -1686,7 +1702,12 @@ export const store = {
     trustDirInClaudeConfig(placeholder);
     return project;
   },
-  addProject(path: string): Project {
+  /**
+   * `touch: false` leaves an existing row's `lastActiveAt` alone, so a call
+   * that changes nothing else does not rewrite projects.json (every rewrite is
+   * a chance for a Windows rename lock; see ensureQuickAgentProject).
+   */
+  addProject(path: string, { touch = true }: { touch?: boolean } = {}): Project {
     const stat = statSync(path);
     if (!stat.isDirectory()) throw new Error('not a directory');
     const projects = this.listProjects();
@@ -1703,12 +1724,14 @@ export const store = {
       !ext && isGeneratedScratchFolder(path) ? deriveNameFromGitOrigin(path) : null;
     const existing = projects.find((p) => p.path === path);
     if (existing) {
-      existing.lastActiveAt = Date.now();
+      let changed = touch;
+      if (touch) existing.lastActiveAt = Date.now();
       // Heal a plain row that turns out to be an extension source (e.g. added
       // as a plain project before its manifest existed, or added by hand).
       if (ext && existing.category !== EXTENSION_PROJECT_CATEGORY) {
         existing.category = EXTENSION_PROJECT_CATEGORY;
         existing.name = `Ext: ${ext.title}`.slice(0, 256);
+        changed = true;
       } else if (
         scratchDerivedName &&
         !existing.category &&
@@ -1718,8 +1741,9 @@ export const store = {
         // (i.e. nobody has renamed it since) — a first addProject call can run
         // before the clone lands, then register_project fires again after.
         existing.name = scratchDerivedName;
+        changed = true;
       }
-      writeProjects(projects);
+      if (changed) writeProjects(projects);
       return existing;
     }
     const displayName = ext
@@ -1811,7 +1835,8 @@ export const store = {
    */
   ensureQuickAgentProject(): Project {
     const anchor = this.ensureScratchRoot();
-    const project = this.addProject(anchor);
+    // No touch: opening a dialog must not rewrite projects.json for a bare timestamp.
+    const project = this.addProject(anchor, { touch: false });
     const needsQuickAgent = !project.quickAgent;
     const needsDisplayName =
       project.name === SCRATCH_DIR_NAME

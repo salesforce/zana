@@ -26,7 +26,7 @@ it('binds one SSH connection provider to its plugin generation and aborts it on 
   try {
     expect(() => handle.api.sshConnections.register({} as never)).toThrow('Invalid');
     handle.api.sshConnections.register(provider);
-    expect(handle.sshConnection.provider).toBe(provider);
+    await expect(handle.sshConnection.provider!.prepare({ host: 'managed' }, handle.sshConnection.lifetime)).resolves.toEqual({ status: 'ready' });
     expect(() => handle.api.sshConnections.register(provider)).toThrow('already registered');
     await handle.dispose(); expect(handle.sshConnection.lifetime.aborted).toBe(true);
     expect(() => handle.api.sshConnections.register(provider)).toThrow('stale');
@@ -41,6 +41,18 @@ it('reports declaration metadata without touching saved values', async () => {
     handle.api.settings.define({ token: { type: 'string', label: 'Token', secret: true } });
     expect(handle.hasSettings).toBe(true);
     handle.api.settings.define({}); expect(handle.hasSettings).toBe(false);
+  } finally { await handle.dispose(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('lets an earlier settings handle read its stored value after the plugin redefines to nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plugin-settings-legacy-'));
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ legacy: true }));
+  const handle = createPluginApi('sample', dir);
+  try {
+    const legacy = handle.api.settings.define({ legacy: { type: 'boolean', label: 'Legacy', default: false } });
+    handle.api.settings.define({});
+    expect(handle.hasSettings).toBe(false);
+    await expect(legacy.get()).resolves.toEqual({ legacy: true });
   } finally { await handle.dispose(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -706,6 +718,8 @@ describe('plugin CLI, HTTP, events, and sdk', () => {
         id: 'inb-1'
       });
       expect(pushInbox).toHaveBeenCalledWith({ pluginId: 'demo', projectId: 'p1', comments: 'hello' });
+      await handle.api.sdk.inbox.push({ projectId: 'p1', comments: 'Checks failed', offerAgentFix: true });
+      expect(pushInbox).toHaveBeenLastCalledWith({ pluginId: 'demo', projectId: 'p1', comments: 'Checks failed', offerAgentFix: true });
       await expect(handle.api.sdk.projects.list()).resolves.toEqual([
         { id: 'p1', name: 'Alpha', path: '/tmp/a' }
       ]);

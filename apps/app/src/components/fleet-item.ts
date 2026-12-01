@@ -14,7 +14,7 @@ import {
 } from '@zana-ai/zcc-domain/launch-provider';
 import type { AgentCard, LaneKey } from './AgentBoard.js';
 import type { ThreadListItem } from '../thread-store.js';
-import { threadStatusToAgentState } from './thread/thread-timeline-model.js';
+import { threadAgentState, type ThreadAgentStateInput } from './thread/thread-timeline-model.js';
 
 export type FleetKind = 'agent' | 'thread' | 'schedule';
 
@@ -85,7 +85,7 @@ export function threadFleetItem(
   return {
     kind: 'thread',
     id: thread.id,
-    state: threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity),
+    state: threadAgentState(thread),
     title: threadTitle(thread),
     projectId: thread.projectId,
     projectName: project?.name ?? 'Unknown',
@@ -168,7 +168,7 @@ export function compareScheduleFleet(
 export function threadIsLiveForRail(thread: ThreadListItem): boolean {
   if (!isVisibleThread(thread)) return false;
   if (thread.status === 'error') return true;
-  const state = threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity);
+  const state = threadAgentState(thread);
   return state === 'working' || state === 'blocked';
 }
 
@@ -194,11 +194,11 @@ export function railThreadsForProject(threads: ThreadListItem[]): ThreadListItem
 export type ThreadRailStatus = 'Needs you' | 'Working' | 'Idle' | 'Error';
 
 export function threadRailStatus(
-  thread: Pick<ThreadListItem, 'status' | 'hasPendingInteraction' | 'activity'>
+  thread: ThreadAgentStateInput
 ): ThreadRailStatus {
-  if (thread.status === 'error') return 'Error';
-  const state = threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity);
+  const state = threadAgentState(thread);
   if (state === 'blocked') return 'Needs you';
+  if (thread.status === 'error') return 'Error';
   if (state === 'working') return 'Working';
   return 'Idle';
 }
@@ -219,7 +219,7 @@ export function agentRowStateClass(state: AgentState, exited: boolean): string |
 }
 
 export function threadRailDetail(
-  thread: Pick<ThreadListItem, 'status' | 'hasPendingInteraction' | 'activity'>
+  thread: ThreadAgentStateInput
 ): string {
   const status = threadRailStatus(thread);
   if (

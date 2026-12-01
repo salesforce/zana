@@ -109,7 +109,7 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   await expect(strip.getByRole('tab', { name: /Navigation experiment/ })).toContainText('Interface');
   await expect(strip.getByRole('tab', { name: /Landing page/ })).toContainText('Website');
   const firstTab = strip.getByRole('tab', { name: /Navigation experiment/ });
-  await expect(firstTab.getByRole('img', { name: 'Working' }).locator('svg.lucide-loader-circle')).toBeVisible();
+  await expect(firstTab.getByRole('img', { name: 'Working' })).toBeVisible();
   await expect(strip.locator('.titlebar-thread-context i, .titlebar-thread-unread')).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(firstTab.locator('.titlebar-thread-status svg')).toHaveCSS('animation-name', 'none');
@@ -146,7 +146,7 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
     const geometry = await page.evaluate(() => {
       const tabs = document.querySelector('.titlebar-threads')!.getBoundingClientRect();
       const history = document.querySelector('.sidebar-trigger-overlay')?.getBoundingClientRect();
-      const help = document.querySelector('.titlebar-help')!.getBoundingClientRect();
+      const help = document.querySelector('.titlebar-controls')!.getBoundingClientRect();
       return { left: tabs.left, right: tabs.right, historyRight: history?.right ?? 0, helpLeft: help.left };
     });
     expect(geometry.left).toBeGreaterThanOrEqual(geometry.historyRight);

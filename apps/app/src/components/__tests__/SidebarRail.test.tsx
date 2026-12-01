@@ -90,9 +90,32 @@ function renderRail(node: ReactElement) {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('SidebarRail', () => {
+  it('renders a contributed collection in the expanded rail and keeps its destination in the icon rail', () => {
+    const destinations: SidebarRailItem[] = [{ kind: 'row', id: 'sample', label: 'Sample', icon: null,
+      to: '/sample', testId: 'nav-sample', active: false, expandedSection: <AgentsSectionStub /> }];
+    const rail = (railVariant: 'expanded' | 'rail') => renderRail(<SidebarRail className="sidebar" navAriaLabel="Nav"
+      storageKey="zcc.testSidebarNavOrder" pinnedIds={[]} items={destinations} railVariant={railVariant} />);
+    expect(rail('expanded')).toContain('data-sortable-sidebar-section-id="sample"');
+    expect(rail('expanded')).toContain('sidebar-nav--with-collection');
+    expect(rail('expanded')).not.toContain('data-testid="nav-sample"');
+    expect(rail('rail')).toContain('data-testid="nav-sample"');
+    expect(rail('rail')).not.toContain('sidebar-nav--with-collection');
+  });
+
+  it('places New Window immediately after Settings in the Advanced desktop sidebar', () => {
+    vi.stubGlobal('cc', {});
+    render(<MemoryRouter>
+      <SidebarRail className="sidebar" navAriaLabel="Nav" storageKey="advanced-test" pinnedIds={[]} items={items} />
+    </MemoryRouter>);
+
+    expect(screen.getByRole('link', { name: 'Settings' }).nextElementSibling)
+      .toBe(screen.getByRole('button', { name: 'New Window' }));
+  });
+
   it('uses touch navigation inside a mobile drawer without desktop drag or resize controls', () => {
     h.state.sidebarCollapsed = false;
     const markup = renderRail(
@@ -146,7 +169,7 @@ describe('SidebarRail', () => {
     expect(markup).toContain('href="/settings"');
     expect(markup).toContain('class="sidebar-resizer"');
     expect(markup).toContain('aria-orientation="vertical"');
-    expect(markup).toContain('>Settings<');
+    expect(markup).not.toContain('>Settings<');
   });
 
   it('uses an explicit Settings route when a scoped rail provides one', () => {

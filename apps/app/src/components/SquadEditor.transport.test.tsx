@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Team } from '@zana-ai/zcc-domain/product';
@@ -13,6 +14,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const team: Team = {
   id: 'user:s1',
+  transport: 'CLI',
   name: 'Squad',
   orchestratorPersonaId: 'p-orch',
   slots: [{ personaId: 'p-orch', quantity: 1 }],
@@ -23,10 +25,10 @@ it('saves the transport chosen in the selector', async () => {
   mocks.save.mockResolvedValue({ ok: true, value: { ...team, transport: 'MODERN' } });
   const onClose = vi.fn();
   render(<SquadEditor team={team} mode="edit" onClose={onClose} />);
-  const select = screen.getByLabelText('Squad transport') as HTMLSelectElement;
-  expect(select.value).toBe('CLI');
-  fireEvent.change(select, { target: { value: 'MODERN' } });
-  expect(select.value).toBe('MODERN');
+  const select = screen.getByLabelText('Squad launch mode');
+  expect(select.textContent).toBe('CLI Agent');
+  choosePicklistValue(select, 'MODERN');
+  expect(select.textContent).toBe('Modern');
   fireEvent.click(screen.getByRole('button', { name: /^save/i }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ transport: 'MODERN' })));
 });
@@ -39,4 +41,26 @@ it('labels the squad detail header with the transport pill its members carry', (
   const chip = modern.container.querySelector('.modal-header .fleet-kind-chip');
   expect(chip?.getAttribute('data-kind')).toBe('thread');
   expect(chip?.textContent).toBe('Modern');
+});
+
+it('saves a Use default Squad without a transport and shows what it resolves to', async () => {
+  const { transport: _pinned, ...useDefault } = team;
+  mocks.save.mockResolvedValue({ ok: true, value: useDefault });
+  render(<SquadEditor team={useDefault} mode="edit" onClose={vi.fn()} />);
+  const select = screen.getByLabelText('Squad launch mode');
+  expect(select.textContent).toBe('Use default (Modern)');
+  choosePicklistValue(select, 'CLI');
+  choosePicklistValue(select, 'DEFAULT');
+  fireEvent.change(screen.getByLabelText(/^name/i), { target: { value: 'Renamed' } });
+  fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalled());
+  expect(mocks.save.mock.calls[0]![0]).not.toHaveProperty('transport');
+});
+
+it('saves Follow caller as CALLER', async () => {
+  mocks.save.mockResolvedValue({ ok: true, value: { ...team, transport: 'CALLER' } });
+  render(<SquadEditor team={team} mode="edit" onClose={vi.fn()} />);
+  choosePicklistValue(screen.getByLabelText('Squad launch mode'), 'CALLER');
+  fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ transport: 'CALLER' })));
 });

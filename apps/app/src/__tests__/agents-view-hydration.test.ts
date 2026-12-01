@@ -18,6 +18,20 @@ vi.mock('../lib/product-client.js', () => ({ product: new Proxy({}, { get: (_tar
 import { useData, useUi } from '../store.js';
 afterEach(() => vi.restoreAllMocks());
 
+it.each([true, false])('restores terminal sessions only in the primary window (secondary=%s)', async secondary => {
+  const original = useData.getState().restoreSessions;
+  const restoreSessions = vi.fn(async () => {});
+  vi.stubGlobal('cc', { windows: { secondary } });
+  useData.setState({ restoreSessions });
+  try {
+    await useData.getState().init();
+    expect(restoreSessions).toHaveBeenCalledTimes(secondary ? 0 : 1);
+  } finally {
+    useData.setState({ restoreSessions: original });
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(['board', 'list', 'flow', 'plugin:city/world', 'invalid', undefined])('hydrates only valid saved Agents views: %s', async preferred => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   config.value = { agentsBoardView: preferred, walkthroughCompleted: true, setupDismissed: true };
@@ -51,6 +65,19 @@ it.each([undefined, true, false])('hydrates dockable thread tools with default e
   expect(useData.getState().dockableThreadToolsEnabled).toBe(true);
   useData.getState().setDockableThreadToolsEnabled(false);
   expect(useData.getState().dockableThreadToolsEnabled).toBe(false);
+});
+
+it.each(['glassModeEnabled', 'customViewsEnabled'] as const)('defaults %s to off and mirrors config changes from other windows', async key => {
+  config.value = { walkthroughCompleted: true, setupDismissed: true };
+  await useData.getState().init();
+  expect(useData.getState()[key]).toBe(false);
+  config.changed?.({ ...config.value, [key]: true });
+  expect(useData.getState()[key]).toBe(true);
+  config.changed?.({ ...config.value, [key]: false });
+  expect(useData.getState()[key]).toBe(false);
+  config.value = { ...config.value, [key]: true };
+  await useData.getState().init();
+  expect(useData.getState()[key]).toBe(true);
 });
 it('hydrates and live-syncs projectExpanded and collapsedSections from config', async () => {
   config.value = {

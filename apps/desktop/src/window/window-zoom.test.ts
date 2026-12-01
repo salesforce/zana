@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { MenuItemConstructorOptions } from 'electron';
 import {
   DEFAULT_RENDERER_ZOOM_FACTOR,
+  bindWheelZoom,
   MAX_RENDERER_ZOOM_FACTOR,
   MIN_RENDERER_ZOOM_FACTOR,
+  WHEEL_ZOOM_COALESCE_MS,
   steppedZoomLevel,
   zoomFactorFromLevel,
   zoomLevelFromFactor,
   zoomMenuItems,
+  type WheelZoomSource,
   type ZoomTarget,
   type ZoomWindow
 } from './window-zoom.js';
@@ -121,5 +124,72 @@ describe('zoomMenuItems on macOS', () => {
     expect(items.map((item) => item.role ?? item.label)).toEqual(['Reset Zoom', 'zoomIn', 'zoomOut']);
     press(items[0]);
     expect(calls).toEqual([`factor:${DEFAULT_RENDERER_ZOOM_FACTOR}`]);
+  });
+});
+
+describe('bindWheelZoom', () => {
+  function wheelSource(factor = DEFAULT_RENDERER_ZOOM_FACTOR, options: { destroyed?: boolean; platform?: NodeJS.Platform } = {}) {
+    const { target, factor: current } = fakeTarget(factor);
+    let clock = 1_000;
+    let listener: ((event: unknown, direction: 'in' | 'out') => void) | undefined;
+    const source: WheelZoomSource = {
+      ...target.webContents,
+      isDestroyed: () => options.destroyed ?? false,
+      on: (_event, fn) => {
+        listener = fn;
+        return source;
+      }
+    };
+    bindWheelZoom(source, { platform: options.platform ?? 'win32', now: () => clock });
+    return {
+      wheel: (direction: 'in' | 'out', advanceMs = WHEEL_ZOOM_COALESCE_MS) => {
+        clock += advanceMs;
+        listener?.({}, direction);
+      },
+      current,
+      subscribed: () => listener !== undefined
+    };
+  }
+
+  it('steps one menu step per notch, in and out', () => {
+    const { wheel, current } = wheelSource();
+    wheel('in');
+    expect(current()).toBeCloseTo(DEFAULT_RENDERER_ZOOM_FACTOR * 1.2 ** 0.5, 4);
+    wheel('out');
+    expect(current()).toBeCloseTo(DEFAULT_RENDERER_ZOOM_FACTOR, 4);
+  });
+
+  it('coalesces a burst of reports into one step, then steps again after the window', () => {
+    const { wheel, current } = wheelSource();
+    wheel('in');
+    for (let i = 0; i < 5; i++) wheel('in', 10);
+    expect(current()).toBeCloseTo(DEFAULT_RENDERER_ZOOM_FACTOR * 1.2 ** 0.5, 4);
+    wheel('in');
+    expect(current()).toBeCloseTo(DEFAULT_RENDERER_ZOOM_FACTOR * 1.2, 4);
+  });
+
+  it('stops at the zoom range limits', () => {
+    const top = wheelSource(MAX_RENDERER_ZOOM_FACTOR);
+    top.wheel('in');
+    expect(top.current()).toBeCloseTo(MAX_RENDERER_ZOOM_FACTOR, 4);
+    const bottom = wheelSource(MIN_RENDERER_ZOOM_FACTOR);
+    bottom.wheel('out');
+    expect(bottom.current()).toBeCloseTo(MIN_RENDERER_ZOOM_FACTOR, 4);
+  });
+
+  it('ignores a request after the window is destroyed', () => {
+    const { wheel, current } = wheelSource(DEFAULT_RENDERER_ZOOM_FACTOR, { destroyed: true });
+    wheel('in');
+    expect(current()).toBeCloseTo(DEFAULT_RENDERER_ZOOM_FACTOR, 4);
+  });
+
+  it('keeps macOS on main: no listener, no wheel zoom', () => {
+    const { subscribed, current } = wheelSource(DEFAULT_RENDERER_ZOOM_FACTOR, { platform: 'darwin' });
+    expect(subscribed()).toBe(false);
+    expect(current()).toBeCloseTo(DEFAULT_RENDERER_ZOOM_FACTOR, 4);
+  });
+
+  it('binds on Linux like Windows', () => {
+    expect(wheelSource(DEFAULT_RENDERER_ZOOM_FACTOR, { platform: 'linux' }).subscribed()).toBe(true);
   });
 });

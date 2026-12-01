@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { atomicDurableWrite, createSerializedTransactionQueue } from '../durable-store.js';
 import { parseMarketplaceIndex, marketplaceInstallSpec, type MarketplaceIndex, type MarketplaceEntry } from './marketplace.js';
 import { defaultFetchJson } from './plugin-process.js';
-import { pluginPackIndexSchema, type PluginPackIndex } from '@zana-ai/zcc-domain';
+import { pluginPackIndexSchema, profileBotSuggestionsSchema, type ProfileBotSuggestions, viewProfileCatalogSchema, type ViewProfileCatalog, type PluginPackIndex } from '@zana-ai/zcc-domain';
 import {
   marketplaceSourceDisplay,
   marketplaceSourceKey,
@@ -28,6 +28,9 @@ export interface MarketplaceCatalogRow {
   cachedIndex: MarketplaceIndex | null;
   /** Optional packs.json cache, separate from the backwards-compatible index. */
   cachedPacks?: PluginPackIndex | null;
+  cachedViewProfiles?: ViewProfileCatalog | null;
+  cachedProfileBotSuggestions?: ProfileBotSuggestions | null;
+  viewProfilesError?: string | null;
   packsError?: string | null;
   /** @deprecated Use `source`. Kept so v1 HTTPS rows still round-trip. */
   url?: string;
@@ -55,11 +58,22 @@ export interface MarketplaceRefresh {
 
 export interface MarketplacePackCache {
   packs?: PluginPackIndex | null;
+  viewProfiles?: ViewProfileCatalog | null;
+  profileBotSuggestions?: ProfileBotSuggestions | null;
+  viewProfilesError?: string | null;
   packsError?: string | null;
 }
 
-function packCacheFields(cache: MarketplacePackCache | undefined, existing?: MarketplaceCatalogRow) {
+function sidecarCacheFields(cache: MarketplacePackCache | undefined, existing?: MarketplaceCatalogRow) {
+  const profiles = cache?.viewProfilesError
+    ? existing?.cachedViewProfiles ?? null
+    : cache?.viewProfiles === undefined ? existing?.cachedViewProfiles : cache.viewProfiles;
+  const suggestions = cache?.profileBotSuggestions === undefined ? existing?.cachedProfileBotSuggestions : cache.profileBotSuggestions;
   return {
+    ...(suggestions !== undefined ? { cachedProfileBotSuggestions: suggestions } : {}),
+    ...(profiles !== undefined ? { cachedViewProfiles: profiles } : {}),
+    ...(cache?.viewProfilesError !== undefined ? { viewProfilesError: cache.viewProfilesError }
+      : existing?.viewProfilesError ? { viewProfilesError: existing.viewProfilesError } : {}),
     ...(cache?.packs !== undefined ? { cachedPacks: cache.packs } : existing?.cachedPacks !== undefined ? { cachedPacks: existing.cachedPacks } : {}),
     ...(cache?.packsError !== undefined ? { packsError: cache.packsError } : existing?.packsError !== undefined ? { packsError: existing.packsError } : {})
   };
@@ -81,7 +95,10 @@ export function toPublicMarketplaceCatalog(row: MarketplaceCatalogRow) {
     lastRefreshAt: row.lastRefreshAt,
     lastAttemptAt: row.lastAttemptAt,
     lastError: row.lastError,
-    official: row.official
+    official: row.official,
+    ...(row.cachedProfileBotSuggestions ? { profileBotSuggestions: row.cachedProfileBotSuggestions } : {}),
+    ...(row.cachedViewProfiles ? { viewProfiles: row.cachedViewProfiles } : {}),
+    ...(row.viewProfilesError ? { viewProfilesError: row.viewProfilesError } : {})
   };
 }
 
@@ -118,6 +135,8 @@ function migrateCatalog(raw: Record<string, unknown>): MarketplaceCatalogRow | n
   } catch {
     // A bad cache must not prevent its source row from being migrated.
   }
+  const profiles = raw.cachedViewProfiles === undefined ? undefined : viewProfileCatalogSchema.safeParse(raw.cachedViewProfiles);
+  const suggestions = raw.cachedProfileBotSuggestions === undefined ? undefined : profileBotSuggestionsSchema.safeParse(raw.cachedProfileBotSuggestions);
   const packs = raw.cachedPacks === undefined ? undefined : pluginPackIndexSchema.safeParse(raw.cachedPacks);
   const canonicalSource = storedSource(parsedSource);
   return {
@@ -134,6 +153,9 @@ function migrateCatalog(raw: Record<string, unknown>): MarketplaceCatalogRow | n
     lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
     official: raw.official === true,
     cachedIndex,
+    ...(suggestions ? { cachedProfileBotSuggestions: suggestions.success ? suggestions.data : null } : {}),
+    ...(profiles ? { cachedViewProfiles: profiles.success ? profiles.data : null } : {}),
+    ...(raw.viewProfilesError !== undefined ? { viewProfilesError: raw.viewProfilesError ? 'Unable to read a valid view-profiles.json sidecar' : null } : {}),
     ...(packs ? { cachedPacks: packs.success ? packs.data : null } : {}),
     ...(raw.packsError !== undefined ? { packsError: typeof raw.packsError === 'string' ? raw.packsError : null } : {}),
     url: parsedSource.kind === 'https' ? canonicalSource : undefined
@@ -289,7 +311,7 @@ export function createMarketplaceStore(opts: { file: string }): MarketplaceStore
           lastError: null,
           official: extra?.official === true,
           cachedIndex: index,
-          ...packCacheFields(extra, existing),
+          ...sidecarCacheFields(extra, existing),
           url: parsed.kind === 'https' ? display : undefined
         };
         const next = { ...document, catalogs: upsert(document, row), migrationNeeded: false };
@@ -326,7 +348,7 @@ export function createMarketplaceStore(opts: { file: string }): MarketplaceStore
               lastError: null,
               official: existing.official,
               cachedIndex: index,
-              ...packCacheFields(packs, existing),
+              ...sidecarCacheFields(packs, existing),
               url: parsed.kind === 'https' ? marketplaceSourceDisplay(parsed) : undefined
             };
             const next = { ...document, catalogs: upsert(document, row), migrationNeeded: false };

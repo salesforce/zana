@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import React, { useEffect, useRef, useState } from 'react';
 import { definePluginApp, useComposer, useRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import type { SavedPrompt } from './server.js';
@@ -392,10 +393,19 @@ function PromptDialog({
           </div>
         </div>
         <div className="pl-toolbar">
-          <select className="pl-select" aria-label="Prompt scope" value={scope} onChange={e => setScope(e.target.value)}>
-            <option value="starred">Starred</option>{threadId && <option value="thread">Thread</option>}
-            {(projectId || threadId) && <option value="project">Project</option>}<option value="all">All</option>
-          </select>
+          <PopoverPicklist
+            ariaLabel="Prompt scope"
+            className="pl-select"
+            value={scope}
+            onChange={next => setScope(next)}
+            searchable={false}
+            options={[
+              { value: 'starred', label: 'Starred' },
+              ...(threadId ? [{ value: 'thread', label: 'Thread' }] : []),
+              ...(projectId || threadId ? [{ value: 'project', label: 'Project' }] : []),
+              { value: 'all', label: 'All' }
+            ]}
+          />
           <div className="pl-search-wrap">
             <svg className="pl-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8" />

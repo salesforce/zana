@@ -1,16 +1,16 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScheduledTask } from '@zana-ai/zcc-domain/product';
 
 vi.mock('../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => false }));
-vi.mock('../lib/product-client.js', () => ({ product: { terminals: {}, threads: {} } }));
+vi.mock('../lib/product-client.js', () => ({ product: { terminals: {}, threads: { notificationLevel: () => new Promise(() => {}) } } }));
 vi.mock('../lib/gitInfo.js', () => ({ useSessionGit: () => null }));
 
 import { AgentBoardLanes } from './AgentBoard.js';
-import { scheduleFleetItem } from './fleet-item.js';
+import { scheduleFleetItem, threadFleetItem } from './fleet-item.js';
 import { useData } from '../store.js';
 
 const sched = (enabled: boolean, nextRunAt?: string) => scheduleFleetItem(
@@ -41,4 +41,27 @@ describe('AgentBoard schedule card', () => {
     const card = screen.getByText('Nightly digest').closest('.agent-card') as HTMLElement;
     expect(card.querySelector('.agent-card-badge')).toBeNull();
   });
+});
+
+it('opens a thread card on click and restores its focus after a keyboard context menu', () => {
+  const item = threadFleetItem({
+    id: 'thread-id', projectId: 'p', hostId: 'host', environmentId: null,
+    providerId: 'codex', status: 'idle', title: 'Board conversation', createdAt: 1,
+    cwd: null, branchName: null, isWorktree: false
+  }, { name: 'proj' });
+  const inspect = vi.fn();
+  render(<MemoryRouter><AgentBoardLanes cards={[item]} onInspect={inspect} /></MemoryRouter>);
+  const card = screen.getByRole('button', { name: /Board conversation/ });
+  fireEvent.click(card);
+  expect(inspect).toHaveBeenCalledWith(item);
+  expect(document.activeElement).toBe(card);
+  fireEvent.keyDown(card, { key: 'Tab' });
+  expect(screen.queryByTestId('thread-context-menu')).toBeNull();
+  fireEvent.keyDown(card, { key: 'F10', shiftKey: true });
+  expect(screen.getByTestId('thread-context-menu')).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByTestId('thread-context-menu')).toBeNull();
+  expect(document.activeElement).toBe(card);
+  fireEvent.contextMenu(card, { clientX: 35, clientY: 45 });
+  expect(screen.getByTestId('thread-context-menu')).toBeTruthy();
 });

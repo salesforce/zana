@@ -32,7 +32,8 @@ describe('AgentsBoard', () => {
     expect(board).toContain('No agents yet');
     expect(board).toContain('setLauncherOpen(true)');
     expect(board).toContain('data-testid="agents-board-new-thread"');
-    expect(board).toContain('{showToolbar && (');
+    expect(board).toContain('{showToolbar && !showMobileBoard && !selectedExecution && (');
+    expect(board).toContain('mobileSearch={showMobileBoard ? searchAgents : undefined}');
     expect(board).toContain('const showToolbar = fleet.length > 0 || executions.length > 0 || !includeScheduled');
     expect(board).toContain('<ScheduledColumnToggle />');
 
@@ -58,7 +59,7 @@ describe('AgentsBoard', () => {
     expect(board).toContain('threadFleetItem');
     expect(board).toContain('fleetAgentCards(visibleFleet)');
     expect(board).toContain('item.kind === \'thread\'');
-    expect(board).toContain('inspectThread(item.id, item.projectId, navigate)');
+    expect(board).toContain('openThread(item.id, item.projectId)');
     expect(board).not.toContain('getThreadRoutePath');
     expect(board).toContain('threadIdFromPath');
     expect(board).toContain('setCloseIdleTarget(reclaimableAgents)');

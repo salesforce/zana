@@ -117,7 +117,7 @@ import {
 } from './squad-session-lifecycle.js';
 import { createSquadWorktreeRuntime, trustedSquadWorktreeRoot, isWithinSquadWorktreeBase, SQUAD_WORKTREE_ACTION } from './squad-worktree-runtime.js';
 import { createTriggeredSquadLauncher, goalSquadTrigger, scheduledSquadTrigger } from './triggered-squad.js';
-import { MAX_HANDOFF_FILE_BYTES, TeamPlanHandoff, authoredPlanRelPath, correctedPlanRelPath, correctionProseRelPath, createPlanTraceSink, cleanupHandoffFiles, handoffPromptPath, readAuthoredPlan, writeSourceMirror } from './team-plan-handoff.js';
+import { MAX_HANDOFF_FILE_BYTES, TeamPlanHandoff, authoredPlanRelPath, correctedPlanRelPath, correctionProseRelPath, createPlanTraceSink, createStallNotice, observeOrchestratorEdge, planHandoffDiagnostics, warnLog, cleanupHandoffFiles, handoffPromptPath, readAuthoredPlan, writeSourceMirror } from './team-plan-handoff.js';
 import { PlanCorrectionService } from './plan-correction/service.js';
 import { planCorrectionSubmitter } from './plan-correction/wiring.js';
 import { onOrchestratorIdle } from './coordinator-idle.js';
@@ -214,7 +214,7 @@ import { runHarnessRoutingMigration } from '@zana-ai/zcc-server/services/harness
 import { reconcileOpenCodeStartupRouting, selectOpenCodeProbeCwd } from '@zana-ai/zcc-server/services/harness-routing/opencode-startup-reconciler';
 import { MigrationRepairRequiredError } from '@zana-ai/zcc-server/services/harness-routing/journal';
 import { runStartupGate, type StartupState } from './startup-gate.js';
-import { DEFAULT_RENDERER_ZOOM_FACTOR, zoomMenuItems } from './window/window-zoom.js';
+import { DEFAULT_RENDERER_ZOOM_FACTOR, bindWheelZoom, zoomMenuItems } from './window/window-zoom.js';
 import { resolveLaunchSelection } from '@zana-ai/zcc-host-daemon/harness/launch-selection';
 import { resolveEffectiveHarnessDefault } from '@zana-ai/zcc-host-daemon/harness/effective-default';
 import { applyUnattendedScheduledLaunch, profilePostureOf } from '@zana-ai/zcc-host-daemon/harness/unattended-launch';
@@ -305,6 +305,7 @@ import { isRestfulAgentState, decayUnreliableAgentState, validateSquadExecutionT
 import type { TeamJobLaunchInput, TeamJobLaunchResponse } from '@zana-ai/zcc-domain/product';
 import { parseLaunchSection } from '@zana-ai/zcc-server/services/execution/portable-plan';
 import type { ConversationHistorySnapshot } from '@zana-ai/zcc-domain/product';
+import { TransportPins, pinTeamTransport, resolveTeamTransport, toPinned, type PinnedTransport } from './squad-transport-pin.js';
 import type { CancelTeamLaunchResult, LaunchTeamResult, TeamLaunchAuthorizationInputSlot, TeamLaunchAuthorizationResult, TeamLaunchRequestInput, TeamFailedWorkerSlot, TeamLaunchedWorker } from '@zana-ai/zcc-domain/product';
 import type { SubagentChild } from '@zana-ai/zcc-domain/product';
 import type { FeedEvent, FeedEventInput, FeedDigestResult } from '@zana-ai/zcc-domain/product';
@@ -329,9 +330,10 @@ import {
   writeThreadViewBounds
 } from './window/thread-view-windows.js';
 import { createThreadViewHost } from './window/thread-view-host.js';
-import { findUnscopedWindow, isUnscopedRegistration } from './window/main-window-registry.js';
+import { findUnscopedWindow, isUnscopedRegistration, leaveProjectWindow } from './window/main-window-registry.js';
 import { createWindowsTitleBarOverlays } from './window/titlebar-overlay.js';
 import { resolveThemeSetting, windowThemeOptions } from './window/window-theme.js';
+import { bindWorkspaceVibrancy, supportsMacosWorkspaceVibrancy } from './window/macos-workspace-vibrancy.js';
 import { registerPluginViewIpc, registerThreadViewIpc } from './ipc/windows.js';
 import { showApprovalSheet } from './window/approval-sheet.js';
 import { startPeerUsePrompts } from './ipc/peer-use-prompts.js';
@@ -372,7 +374,7 @@ import { canAuthorAndRegisterPlan, planAuthoringTransportOf, resolveLaunchApprov
 import { buildPlanFindings, hardFindingCounts, planBindings } from '@zana-ai/zcc-server/services/launch/plan-findings';
 import { createSquadProposalStore } from './squad-proposals/store.js';
 import { createStagingStore, SQUAD_STAGING_DIR_NAME, SQUAD_STAGING_PARENT_DIR_NAME } from './squad-proposals/staging.js';
-import { createSquadProposalService, SQUAD_LAUNCH_PROPOSAL_ACTION, SquadPreviewAdmissionError, type SquadProposalServiceDeps } from './squad-proposals/service.js';
+import { createSquadProposalService, SQUAD_LAUNCH_PROPOSAL_ACTION, SquadPreviewAdmissionError, SquadPreviewFixableError, type SquadProposalServiceDeps } from './squad-proposals/service.js';
 import { createSquadProposalNotifier } from './squad-proposals/notifier.js';
 import { goalMentionPaths } from './squad-proposals/sources.js';
 import { parseSshConfig } from '@zana-ai/zcc-server/services/projects/ssh-config';
@@ -419,7 +421,7 @@ import { ContentScreen, type ContentScreenEvent, buildWarningText } from './wind
 import { HeartbeatService } from '@zana-ai/zcc-server/services/followups/heartbeat';
 import { apiErrorProducerLookup, createApiErrorDispatchCtx, createApiErrorResume } from './api-error-resume-wiring.js';
 import { createWorkerApiErrorRecovery, routeApiErrorStop, workerApiErrorRecoveryEnabled } from './worker-api-error-recovery-wiring.js';
-import { armQuietCheck, disarm, dispatchApiErrorStop, forgetSession as forgetApiErrorDispatch, touch as touchApiErrorDispatch, type DispatchCtx } from './api-error-dispatch.js';
+import { armOnBusyEdge, armQuietCheck, disarm, dispatchApiErrorStop, forgetSession as forgetApiErrorDispatch, touch as touchApiErrorDispatch, type DispatchCtx } from './api-error-dispatch.js';
 import { createWrapUpClose } from './wrap-up-close-wiring.js';
 import { LocalExtensionWatcher } from '@zana-ai/zcc-server/services/extensions/local-extension-watcher';
 import { AutonomousRunSupervisor, AUTONOMOUS_DEFAULTS } from '@zana-ai/zcc-server/services/agents/autonomous-run-supervisor';
@@ -963,8 +965,8 @@ function setActiveProjectSkillsWatcher(
 
 /**
  * Live app windows. Replaces the old single `win` so the app can open several
- * windows at once — a "main" window (no scoped project) plus any number of
- * per-project windows opened on demand (see `windows:openProject`). The optional
+ * windows at once — the primary window and independent windows that can start
+ * in the global shell or in a project. The optional
  * `projectId` is the project a window is locked to; `undefined` is the full,
  * unscoped shell. Entries are added in `createWindow` and removed on `closed`,
  * so the map only ever holds live, non-destroyed windows.
@@ -985,7 +987,17 @@ function setActiveProjectSkillsWatcher(
  * A thread view window (`threadView`) shows one thread and its side panel. A
  * thread may have no project, so it is never the unscoped main window either.
  */
-const windows = new Map<number, { win: BrowserWindow; projectId?: string; view?: PluginViewTarget; threadView?: ThreadViewTarget }>();
+const windows = new Map<number, {
+  win: BrowserWindow;
+  projectId?: string;
+  view?: PluginViewTarget;
+  threadView?: ThreadViewTarget;
+  secondary: boolean;
+  refreshGlass?: () => void;
+}>();
+function refreshWorkspaceVibrancy(): void {
+  for (const entry of windows.values()) entry.refreshGlass?.();
+}
 // Windows caption buttons (minimize / maximize / close) follow the effective
 // theme: new windows take `current()`, open ones are re-coloured on a Theme
 // setting change (ipc/config.ts) and on OS appearance changes (`bind()`).
@@ -1440,7 +1452,16 @@ const agentStatus = new AgentStatusTracker();
 const outputActivity = new OutputActivityMonitor({
   sink: agentStatus,
   setTimer: (fn, ms) => setTimeout(fn, ms),
-  clearTimer: (handle) => clearTimeout(handle)
+  clearTimer: (handle) => clearTimeout(handle),
+  // Harnesses with a body-less API-error producer and no turn-start hook are armed from the busy edge.
+  // Hook harnesses (Claude, Codex) keep arming from their own UserPromptSubmit callback.
+  onBusyEdge: (sessionId) => {
+    armOnBusyEdge(
+      apiErrorDispatchCtx, sessionId, ptys.getSession(sessionId),
+      (session) => providerFor(session.profile as LaunchProfileId).adapter.status,
+      transcriptRefForSession
+    );
+  }
 });
 /**
  * Screen-scan blocked detector (LAS-07 — the "needs-you" slice for non-Claude
@@ -1777,6 +1798,7 @@ function transcriptRefForSession(session: TerminalSession) {
     claudeSessionId: session.claudeSessionId,
     codexSessionId: session.codexSessionId,
     openCodeSessionId: session.openCodeSessionId,
+    nativeConversationId: session.nativeConversationId,
     createdAt: session.createdAt,
     ...(remote ? { remote } : {})
   };
@@ -3835,7 +3857,7 @@ export async function resolveSquadLaunchOptions(projectId: string, request: Pick
   const preview = pendingSquadPreview(request.launchRequestId);
   if (preview) {
     const project = store.listProjects().find(project => project.id === projectId)!;
-    if ((await resolveSquadLocationPreview(project, preview.launchOptions, resolved)).fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed before claim');
+    if ((await resolveSquadLaunchLocation(project, preview.launchOptions, resolved)).fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed before claim');
   }
   return resolved;
 }
@@ -3924,6 +3946,30 @@ async function claimSquadComposerPreview(
   return entry.preview;
 }
 
+/** Plain-text reason a project checkout cannot take worktree, push or check settings, with the fix. `needs` lists the refused settings. */
+export function notEligibleMessage(needs: string[], quickAgent: boolean, detached: boolean, isRepo: boolean): string {
+  const cause = quickAgent ? 'this is a quick-agent project'
+    : !isRepo ? 'this folder is not a git repository'
+      : detached ? 'this repository is on a detached HEAD'
+        : 'this repository has no checked-out branch';
+  const fix = quickAgent ? 'use a regular project' : !isRepo ? 'run git init and make a first commit (a project whose repository is in a subfolder needs that folder added as the project)' : 'check out a branch';
+  const many = needs.length > 1;
+  const list = many ? `${needs.slice(0, -1).join(', ')} and ${needs[needs.length - 1]}` : needs[0]!;
+  return `${list[0]!.toUpperCase()}${list.slice(1)} ${many ? 'need' : 'needs'} a checked-out branch, but ${cause}. Turn ${many ? 'them' : 'it'} off for this launch, or ${fix}.`;
+}
+
+/**
+ * Launch-time callers (claim, prepare, validate) keep the bare TARGET_UNAVAILABLE code the server maps to a
+ * launch error code; only the composer preview shows the long fix text.
+ */
+async function resolveSquadLaunchLocation(...args: Parameters<typeof resolveSquadLocationPreview>): Promise<SquadLaunchPreview> {
+  try { return await resolveSquadLocationPreview(...args); }
+  catch (error) {
+    if (error instanceof SquadPreviewFixableError) throw new Error('TARGET_UNAVAILABLE');
+    throw error;
+  }
+}
+
 async function resolveSquadLocationPreview(project: Project, launchOptions: LaunchOptions, resolvedLaunch: Awaited<ReturnType<typeof resolveSquadLaunchOptions>>): Promise<SquadLaunchPreview> {
   let location: SquadLaunchLocation;
   let path: string | undefined;
@@ -3951,16 +3997,26 @@ async function resolveSquadLocationPreview(project: Project, launchOptions: Laun
   } else {
     const root = await realpath(project.path);
     const status = await getGitStatus(root);
-    const eligible = !project.quickAgent && await isGitRepo(root) && !!status?.branch && !status.detached;
-    if (!eligible && (launchOptions.worktree === true || resolvedLaunch.worktree.source === 'plan' && resolvedLaunch.worktree.value || resolvedLaunch.push.value || resolvedLaunch.checks.value.length)) throw new Error('TARGET_UNAVAILABLE');
+    const isRepo = await isGitRepo(root);
+    const eligible = !project.quickAgent && isRepo && !!status?.branch && !status.detached;
+    if (!eligible) {
+      const needs = [
+        launchOptions.worktree === true || resolvedLaunch.worktree.source === 'plan' && resolvedLaunch.worktree.value ? 'worktree isolation' : '',
+        resolvedLaunch.push.value ? 'push' : '',
+        resolvedLaunch.checks.value.length ? 'named checks' : ''
+      ].filter(Boolean);
+      if (needs.length) throw new SquadPreviewFixableError(notEligibleMessage(needs, project.quickAgent === true, status?.detached === true, isRepo));
+    }
     location = resolvedLaunch.worktree.value && eligible
       ? { kind: 'new-worktree', projectId: project.id, baseBranch: status!.branch!, isolationSource: resolvedLaunch.worktree.source }
       : { kind: 'project-root', projectId: project.id };
     if (location.kind === 'project-root') { path = root; branch = status?.detached ? undefined : status?.branch ?? undefined; }
   }
   const checkout = path ?? await realpath(project.path);
-  head = (await listWorktrees(checkout)).find(entry => entry.path === checkout)?.head ?? undefined;
-  if (location.kind === 'new-worktree' && !head) throw new Error('TARGET_UNAVAILABLE');
+  // A repository with no commit reports an all-zero HEAD; it is not a commit to branch from.
+  const reportedHead = (await listWorktrees(checkout)).find(entry => entry.path === checkout)?.head;
+  head = reportedHead && !/^0+$/.test(reportedHead) ? reportedHead : undefined;
+  if (location.kind === 'new-worktree' && !head) throw new SquadPreviewFixableError('Worktree isolation needs a commit to branch from, and this repository has none yet. Make an initial commit or turn worktree isolation off.');
   const projection = { launchOptions, resolvedLaunch, location, ...(path ? { path, ...(branch ? { branch } : {}) } : {}), ...(head ? { head } : {}) };
   return squadLaunchPreviewSchema.parse({ ...projection, fingerprint: createHash('sha256').update(JSON.stringify(projection)).digest('hex') });
 }
@@ -4082,14 +4138,31 @@ function showMainWindow() {
   win.focus();
 }
 
-async function ensureMainWindowReady(): Promise<boolean> {
+async function readyMainWindow(): Promise<BrowserWindow | null> {
   let win = unscopedWindow();
   if (!win) {
     createWindow(undefined, startupState.mode === 'repair-required');
     win = unscopedWindow();
   }
-  if (!win || win.webContents.isDestroyed()) return false;
-  return rendererReadiness.wait(win.id, MAIN_RENDERER_READY_TIMEOUT_MS);
+  if (!win || win.webContents.isDestroyed()) return null;
+  const ready = await rendererReadiness.wait(win.id, MAIN_RENDERER_READY_TIMEOUT_MS);
+  return ready && !win.isDestroyed() && !win.webContents.isDestroyed() ? win : null;
+}
+
+async function ensureMainWindowReady(): Promise<boolean> {
+  return (await readyMainWindow()) !== null;
+}
+
+async function sendToMainWindow(channel: string, ...args: unknown[]): Promise<boolean> {
+  try {
+    const win = await readyMainWindow();
+    if (!win) return false;
+    win.webContents.send(channel, ...args);
+    return true;
+  } catch (error) {
+    logMainError(`sendToMainWindow ${channel}`, error);
+    return false;
+  }
 }
 
 /**
@@ -4118,13 +4191,19 @@ function openProjectWindow(projectId: string) {
   createWindow(projectId);
 }
 
+function openNewWindow(projectId?: unknown): boolean {
+  if (projectId !== undefined && (typeof projectId !== 'string' || !store.listProjects().some(p => p.id === projectId))) return false;
+  createWindow(projectId, false, { secondary: true });
+  return true;
+}
+
 /* v8 ignore next -- wiring to Electron windows; createPluginViewHost is unit-tested and the windows are covered by built-Electron E2E */
 const pluginViewCloseGuard = createPluginViewCloseGuard();
 const pluginViews = createPluginViewHost({
   windows,
   listApps: () => runtimeSupervisor ? runtimeSupervisor.listPluginApps() : listPluginAppsFromProductServer(),
   projectIds: () => store.listProjects().map((project) => project.id),
-  createWindow: (view) => createWindow(view.projectId, false, view),
+  createWindow: (view) => createWindow(view.projectId, false, { view }),
   ensureMainWindowReady,
   mainWindow: unscopedWindow,
   showMainWindow,
@@ -4137,18 +4216,10 @@ const pluginViews = createPluginViewHost({
 const threadViews = createThreadViewHost({
   windows,
   projectIds: () => store.listProjects().map((project) => project.id),
-  createWindow: (target) => createWindow(target.projectId, false, undefined, target),
+  createWindow: (target) => createWindow(target.projectId, false, { threadView: target }),
   sendToMainWindow: (channel, args) => {
-    void ensureMainWindowReady().then((ready) => {
-      const win = unscopedWindow();
-      if (!ready || !win || win.webContents.isDestroyed()) return;
-      try {
-        win.webContents.send(channel, ...args);
-      } catch (err) {
-        logMainError(`sendToMainWindow ${channel}`, err);
-        return;
-      }
-      showMainWindow();
+    void sendToMainWindow(channel, ...args).then(sent => {
+      if (sent) showMainWindow();
     });
   },
   broadcast: safeSend,
@@ -4194,7 +4265,7 @@ function handleLoudInboxEntry(entry: InboxEntry) {
     });
     notification.on('click', () => {
       showMainWindow();
-      safeSend('app:focusInboxEntry', entry.id, entry.projectId);
+      void sendToMainWindow('app:focusInboxEntry', entry.id, entry.projectId);
     });
     notification.show();
   } catch (err) {
@@ -5924,11 +5995,14 @@ export function slotMcpAllowlistFact(
 /** Resolve Team slot route facts in main before durable execution is claimed. */
 async function resolveTeamModelSnapshots(
   projectId: string,
-  request: { teamId: string; slots: readonly { initialTask: string }[] }
+  request: { teamId: string; slots: readonly { initialTask: string }[]; launchRequestId?: string }
 ): Promise<ResolvedModelSnapshotV1[]> {
   const project = store.listProjects().find((candidate) => candidate.id === projectId);
-  const team = teams.list().find((candidate) => candidate.id === request.teamId);
-  if (!project || !team) throw new Error('team or project not found');
+  const rawTeam = teams.list().find((candidate) => candidate.id === request.teamId);
+  if (!project || !rawTeam) throw new Error('team or project not found');
+  const pinnedModels = pinTransportForLaunch(rawTeam, project, request.launchRequestId);
+  if (!pinnedModels.ok) throw new Error(pinnedModels.message);
+  const team = pinnedModels.team;
   const hostProblem = teamHostProblem(project, localHostId());
   if (hostProblem) throw new Error(hostProblem);
   const slots = expandTeamSlots(team);
@@ -5988,6 +6062,51 @@ function modernSnapshotIdentityOk(
   }) !== undefined;
 }
 
+const transportPins = new TransportPins();
+
+/**
+ * Resolve the Squad transport once per launch request and reuse it for every
+ * later read (authorize, launch, model snapshots, digest recheck). The renderer
+ * is not trusted; the caller kind comes from the pin set by main.
+ */
+function pinTransportForLaunch<T extends { transport?: SquadTransport | 'CALLER' }>(
+  team: T,
+  project: { remote?: unknown },
+  launchRequestId: string | undefined
+): { ok: true; team: T & { transport: SquadTransport }; pin: PinnedTransport } | { ok: false; message: string } {
+  let pin = transportPins.get(launchRequestId);
+  if (!pin) {
+    const resolution = resolveTeamTransport({ team, config: store.getConfig(), project, source: 'agent' });
+    if (!resolution.ok) return { ok: false, message: resolution.refusal };
+    pin = toPinned(resolution)!;
+    if (launchRequestId) transportPins.set(launchRequestId, pin);
+  }
+  return { ok: true, team: pinTeamTransport(team, pin), pin };
+}
+
+/** Caller transport for a launch principal: a live PTY is CLI, a live conversation thread is Modern. */
+async function callerTransportOf(principalId: string, projectId: string): Promise<SquadTransport | undefined> {
+  const proposer = await lookupProposer(principalId, projectId);
+  if (!proposer) return undefined;
+  return proposer.kind === 'pty' ? 'CLI' : 'MODERN';
+}
+
+/** Resolves and pins the transport with the caller known, then authorizes. */
+async function authorizeTeamLaunchForCaller(
+  ...args: Parameters<typeof authorizeTeamLaunch>
+): Promise<Result<TeamLaunchAuthorizationResult>> {
+  const [callerPrincipalId, teamId, projectId, launchRequestId] = args;
+  const team = teams.list().find((candidate) => candidate.id === teamId);
+  const project = store.listProjects().find((candidate) => candidate.id === projectId);
+  if (team && project && launchRequestId.trim() && !transportPins.get(launchRequestId)) {
+    const callerTransport = await callerTransportOf(callerPrincipalId, projectId);
+    const resolution = resolveTeamTransport({ team, config: store.getConfig(), project, callerTransport, source: 'agent' });
+    if (!resolution.ok) return { ok: false, code: 'TRANSPORT_UNAVAILABLE', message: resolution.refusal };
+    transportPins.set(launchRequestId, toPinned(resolution)!);
+  }
+  return authorizeTeamLaunch(...args);
+}
+
 export function authorizeTeamLaunch(
   callerPrincipalId: string,
   teamId: string,
@@ -6006,12 +6125,15 @@ export function authorizeTeamLaunch(
     }
   }
   if (!callerPrincipalId.trim() || !launchRequestId.trim()) return { ok: false, code: 'DENIED', message: 'missing caller principal or launch request id' };
-  const team = teams.list().find((candidate) => candidate.id === teamId);
-  if (!team) return { ok: false, code: 'NOT_FOUND', message: `team not found: ${teamId}` };
+  const rawTeam = teams.list().find((candidate) => candidate.id === teamId);
+  if (!rawTeam) return { ok: false, code: 'NOT_FOUND', message: `team not found: ${teamId}` };
   const project = store.listProjects().find((candidate) => candidate.id === projectId);
   if (!project) return { ok: false, code: 'NOT_FOUND', message: 'project not found' };
   const hostProblem = teamHostProblem(project, localHostId());
   if (hostProblem) return { ok: false, code: 'HOST_UNSUPPORTED', message: hostProblem };
+  const pinned = pinTransportForLaunch(rawTeam, project, launchRequestId);
+  if (!pinned.ok) return { ok: false, code: 'TRANSPORT_UNAVAILABLE', message: pinned.message };
+  const team = pinned.team;
   const autonomous = coordinationMode === 'autonomous-team'
     || (coordinationMode === 'freeform' && store.getConfig().teamLaunchEnabled === true);
   const personaSnapshot = personas.list();
@@ -6122,6 +6244,7 @@ export function authorizeTeamLaunch(
       projectId: project.id,
       slots: authorized,
       admissionDigest,
+      resolvedTransport: pinned.pin,
       context: {
         version: 1,
         principalId: principalRef.id,
@@ -6304,9 +6427,9 @@ export async function launchTeam(
   projectId?: string,
   opts?: { goal?: string; callerPrincipalId?: string; onComplete?: 'leave' | 'merge' | 'delete' } | TeamLaunchRequestInput
 ): Promise<Result<LaunchTeamResult>> {
-  const team = teams.list().find((t) => t.id === teamId);
-  if (!team) return { ok: false, code: 'NOT_FOUND', message: `team not found: ${teamId}` };
-  const targetProjectId = projectId ?? team.defaultProjectId;
+  const rawTeam = teams.list().find((t) => t.id === teamId);
+  if (!rawTeam) return { ok: false, code: 'NOT_FOUND', message: `team not found: ${teamId}` };
+  const targetProjectId = projectId ?? rawTeam.defaultProjectId;
   if (!targetProjectId) {
     return { ok: false, code: 'INVALID', message: 'no projectId and team has no defaultProjectId' };
   }
@@ -6314,6 +6437,9 @@ export async function launchTeam(
   if (!project) return { ok: false, code: 'NOT_FOUND', message: 'project not found' };
   const hostProblem = teamHostProblem(project, localHostId());
   if (hostProblem) return { ok: false, code: 'HOST_UNSUPPORTED', message: hostProblem };
+  const pinnedLaunch = pinTransportForLaunch(rawTeam, project, opts && 'launchRequestId' in opts ? opts.launchRequestId : undefined);
+  if (!pinnedLaunch.ok) return { ok: false, code: 'TRANSPORT_UNAVAILABLE', message: pinnedLaunch.message };
+  const team = pinnedLaunch.team;
   const currentConfig = store.getConfig();
 
   const personaSnapshot = personas.list();
@@ -6762,7 +6888,7 @@ export async function launchTeam(
         if (!authorization) return { ok: false, code: 'DENIED', message: 'unknown authorization' };
         const currentProject = store.listProjects().find(candidate => candidate.id === targetProjectId);
         if (!currentProject || projectIdentityDigest(currentProject) !== authorization.binding.projectIdentityDigest
-          || launchDigest({ team: teams.list().find(candidate => candidate.id === team.id), personas: personas.list() }) !== authorization.binding.storeRevision) {
+          || launchDigest({ team: ((fresh) => fresh && pinTeamTransport(fresh, { transport: team.transport, source: 'squad' }))(teams.list().find(candidate => candidate.id === team.id)), personas: personas.list() }) !== authorization.binding.storeRevision) {
           throw new Error('Modern launch context changed after authorization');
         }
         if (launchDeadlineAt !== undefined && launchDeadlineAt <= Date.now()) throw new Error('team launch deadline elapsed before create');
@@ -7457,6 +7583,10 @@ const squadProposalServiceDeps: SquadProposalServiceDeps = {
   teams: { get: (id) => teams.list().find((team) => team.id === id) },
   personas: { get: (id) => personas.list().find((persona) => persona.id === id) },
   teamHostProblem: (project) => teamHostProblem(project as Project, localHostId()),
+  resolveTransport: (team, project, callerTransport) => {
+    const r = resolveTeamTransport({ team, config: store.getConfig(), project, callerTransport, source: 'agent' });
+    return r.ok ? toPinned(r)! : { refusal: r.refusal };
+  },
   expandTeamSlots,
   resolveSquadPlan: (planSource, texts) => resolveSquadPlan(planSource, texts),
   canonicalPlanText: (workUnits, options) => renderCanonicalPlan(workUnits as PortablePlanWorkUnitInput[], options),
@@ -7580,11 +7710,12 @@ export async function handleSquadTerminalWithReport(
   }
 }
 
-export function canInferPlanForTeam(team: { orchestratorPersonaId?: string; transport?: SquadTransport }): boolean {
+export function canInferPlanForTeam(team: { orchestratorPersonaId?: string; transport?: SquadTransport | 'CALLER' }): boolean {
   const orchestrator = team.orchestratorPersonaId
     ? personas.list().find((persona) => persona.id === team.orchestratorPersonaId)
     : undefined;
-  return !!orchestrator && canAuthorAndRegisterPlan(orchestrator, { transport: planAuthoringTransportOf(team.transport) });
+  const resolved = resolveTeamTransport({ team: team as Team, config: store.getConfig(), project: undefined, source: 'agent' });
+  return !!orchestrator && canAuthorAndRegisterPlan(orchestrator, { transport: planAuthoringTransportOf(resolved.ok ? resolved.transport : 'CLI') });
 }
 
 /** `list_teams` MCP output: the summary plus whether the orchestrator can write a plan. */
@@ -7713,7 +7844,7 @@ const squadExecutionService = new SquadExecutionService({
   inbox: inboxStore,
   triggerDeliveryDrain: (sessionId) => executionDeliveryDrain.forceCheck(sessionId),
   logError: (message, error) => logMainError(message, error),
-  authorizeTeamLaunch,
+  authorizeTeamLaunch: authorizeTeamLaunchForCaller,
   launchTeam,
   getTeamLaunch: async (callerPrincipalId, launchRequestId) => {
     const result = await getTeamLaunch(callerPrincipalId, launchRequestId);
@@ -7803,7 +7934,7 @@ const squadExecutionService = new SquadExecutionService({
     const preview = pendingSquadPreview(record.teamLaunchRequestId);
     const project = store.listProjects().find(project => project.id === record.projectId);
     if (preview && !project) throw new Error('TARGET_UNAVAILABLE');
-    if (preview && project && (await resolveSquadLocationPreview(project, preview.launchOptions, record.resolvedLaunch)).fingerprint !== preview.fingerprint) throw new Error('Launch target changed before preparation');
+    if (preview && project && (await resolveSquadLaunchLocation(project, preview.launchOptions, record.resolvedLaunch)).fingerprint !== preview.fingerprint) throw new Error('Launch target changed before preparation');
     const reviewedBase = record.squadWorktree
       ? undefined
       : record.reviewedSquadWorktreeBase ?? (preview?.location.kind === 'new-worktree'
@@ -7911,6 +8042,11 @@ const squadExecutionService = new SquadExecutionService({
     const project = store.listProjects().find((candidate) => candidate.id === projectId);
     const team = teams.list().find((candidate) => candidate.id === request.teamId);
     const config = store.getConfig();
+    // Read-only: admission must not pin before the caller is known.
+    const admissionTransport = team && project
+      ? (transportPins.get(request.launchRequestId)?.transport
+        ?? (() => { const r = resolveTeamTransport({ team, config, project, source: 'agent' }); return r.ok ? r.transport : 'CLI'; })())
+      : undefined;
     const projectSettings = project ? await getAuthoritativeProjectSettings(projectId) : undefined;
     const personaSnapshot = personas.list();
     const personaIds = [...new Set([...(team?.slots.map((slot) => slot.personaId) ?? []), ...(team?.orchestratorPersonaId ? [team.orchestratorPersonaId] : [])])].sort();
@@ -7996,7 +8132,7 @@ const squadExecutionService = new SquadExecutionService({
       })()),
       ...slotSkillAllowlistFact(team, personaSnapshot, model.personaId, model.slotId),
       ...slotMcpAllowlistFact(team, personaSnapshot, model.personaId, model.slotId,
-        { provider: model.provider, remoteCli: team?.transport !== 'MODERN' && !!project?.remote })
+        { provider: model.provider, remoteCli: admissionTransport !== 'MODERN' && !!project?.remote })
     }));
     const workerRoutes = slotRoutes.filter((slot) => !isOrchestratorSlotId(slot.slotId));
     // Advisory mode passes an explicit false so ROUTE_ELIGIBILITY stays non-required;
@@ -8073,6 +8209,7 @@ teamPlanHandoff = new TeamPlanHandoff({
     return result.ok ? { ok: true } : { ok: false, message: result.message };
   },
   nudge: (sessionId, text) => ptys.reply(sessionId, text),
+  reportStalled: createStallNotice(inboxStore.append.bind(inboxStore), logMainError),
   cleanup: (projectRoot, executionId) => cleanupHandoffFiles(projectRoot, executionId),
   logError: (message, error) => logMainError(message, error),
   logInfo: logMainInfo,
@@ -8081,8 +8218,12 @@ teamPlanHandoff = new TeamPlanHandoff({
       const record = await executionStore.getInProject(projectId, executionId);
       return record ? { attempt: record.attempt, stateVersion: record.stateVersion } : undefined;
     },
-    log: logMainInfo
-  })
+    // DIAGNOSTIC: warn level so the read/register/nudge trace lands in desktop.log.
+    log: warnLog
+  }),
+  diagnose: planHandoffDiagnostics(warnLog),
+  requireTurnStart: true,
+  timedRecheck: { intervalMs: 15_000, windowMs: 270_000 }
 });
 const apiErrorDispatchCtx: DispatchCtx = createApiErrorDispatchCtx({
   ptys,
@@ -8221,6 +8362,13 @@ export async function startTeamJobFromUi(
   }
   const targetCheck = validateSquadExecutionTarget(parsedOptions.data);
   if (!targetCheck.ok) return { ok: false, code: 'INVALID', message: targetCheck.message };
+  // The New Agent picker is a UI-window hint: validated here, ignored for a pinned Squad, and resolved once for the run.
+  const launchModePick = sourceContext && (input.launchModePick === 'CLI' || input.launchModePick === 'MODERN') ? input.launchModePick : undefined;
+  const uiResolution = sourceContext && input.proposalId === undefined
+    ? resolveTeamTransport({ team, config: store.getConfig(), project, source: 'ui', ...(launchModePick ? { pick: launchModePick } : {}) })
+    : undefined;
+  if (uiResolution && !uiResolution.ok) return { ok: false, code: 'TRANSPORT_UNAVAILABLE', message: uiResolution.refusal };
+  const uiTransportPin = uiResolution?.ok ? toPinned(uiResolution) : undefined;
   const proposed = input.proposalId !== undefined;
   // A proposed launch is bound to its stored proposal and must come from a trusted window.
   if (proposed && !sourceContext) {
@@ -8252,6 +8400,7 @@ export async function startTeamJobFromUi(
     completionInboxNotice: true,
     sourceCapabilityIds, goalSources: discoveredGoalSources, reviewedSourcePaths,
     launchOptions: proposal?.launchOptions ?? parsedOptions.data,
+    ...((proposal?.resolvedTransport ?? uiTransportPin) ? { transportPin: (proposal?.resolvedTransport ?? uiTransportPin)! } : {}),
     launchPreview: proposal?.launchPreview ?? composerPreview
   }, {
     sources,
@@ -8269,22 +8418,23 @@ export async function startTeamJobFromUi(
   })), sourceCapabilityIds, renewal.reissue, logMainError, renewal.discardRetired);
 }
 
-const proposalLaunchDeps: ProposalLaunchDeps<NonNullable<ExecutionRecord['proposal']> & { launchOptions?: LaunchOptions; launchPreview?: SquadLaunchPreview }> = {
+const proposalLaunchDeps: ProposalLaunchDeps<NonNullable<ExecutionRecord['proposal']> & { launchOptions?: LaunchOptions; launchPreview?: SquadLaunchPreview; resolvedTransport?: PinnedTransport }> = {
   beginLaunch: async (proposalId, projectId) => {
     const result = await squadProposalService.beginLaunch(proposalId, projectId);
-    return result.ok ? { ...result, value: { ...result.value, proposal: { ...result.value.proposal, launchOptions: result.value.launchOptions, launchPreview: result.value.launchPreview } } } : result;
+    return result.ok ? { ...result, value: { ...result.value, proposal: { ...result.value.proposal, launchOptions: result.value.launchOptions, launchPreview: result.value.launchPreview, resolvedTransport: result.value.resolvedTransport as PinnedTransport | undefined } } } : result;
   },
   markLaunched: (proposalId, executionId) => squadProposalService.markLaunched(proposalId, executionId),
   releaseLaunch: (proposalId) => squadProposalService.releaseLaunch(proposalId),
   logError: (context, error) => logMainError(context, error)
 };
 
-const squadLaunchDeps: SquadLaunchDeps = {
+export const squadLaunchDeps: SquadLaunchDeps = {
   snapshotSources: createSquadSourceSnapshotter(executionSources),
   removeSnapshot: (contentRef) => executionSources.removeSnapshot(contentRef),
   realpath: (path) => realpath(path),
   sourceBases: () => squadSourceBases(),
   newLaunchRequestId: () => `ui:${randomUUID()}`,
+  pinLaunchTransport: (launchRequestId, pin) => transportPins.set(launchRequestId, pin as PinnedTransport),
   inboxStore,
   planCorrectionLaunchBinding,
   canInferPlanForTeam: (teamId) => { const team = teams.list().find((candidate) => candidate.id === teamId); return !!team && canInferPlanForTeam(team); },
@@ -8304,7 +8454,7 @@ const squadLaunchDeps: SquadLaunchDeps = {
     const project = store.listProjects().find(project => project.id === projectId);
     if (!project) throw new Error('TARGET_UNAVAILABLE');
     const resolved = await resolveSquadLaunchOptions(projectId, request);
-    const current = await resolveSquadLocationPreview(project, preview.launchOptions, resolved);
+    const current = await resolveSquadLaunchLocation(project, preview.launchOptions, resolved);
     if (current.fingerprint !== preview.fingerprint) throw new Error('Launch settings or target changed. Prepare the launch again.');
     if (request.launchRequestId) retainPendingSquadPreview(request.launchRequestId, preview);
   },
@@ -8440,21 +8590,25 @@ export async function runReviewedScheduledTeamNow(scheduleId: string, previewTok
  * out across.
  */
 /* v8 ignore next -- window construction runs only at the built-Electron boundary */
-function createWindow(projectId?: string, repairOnly = false, view?: PluginViewTarget, threadView?: ThreadViewTarget) {
+function createWindow(projectId?: string, repairOnly = false, options: {
+  view?: PluginViewTarget; threadView?: ThreadViewTarget; secondary?: boolean
+} = {}) {
+  const { view, threadView } = options;
+  const secondary = options.secondary ?? Boolean(projectId || threadView);
   // Capture the window the user invoked from BEFORE creating the new one, so a
   // scoped window cascades off its actual opener (not whatever `mainWindow()`
   // would pick, and never off itself once it's in the map).
   const opener = BrowserWindow.getFocusedWindow();
-  // Only the unscoped main window restores/persists saved bounds. Scoped
+  // Only the primary window restores/persists saved bounds. Additional
   // windows open at the default size, cascaded so stacked ones don't perfectly
   // overlap — per-project bounds persistence is a deliberate later step.
   const config = store.getConfig();
   // A thread view window may have no project, so it is checked on its own.
-  const scoped = !!projectId || repairOnly || !!threadView;
-  const saved = scoped ? undefined : config.windowBounds;
+  const useMainBounds = !secondary && !repairOnly;
+  const saved = useMainBounds ? config.windowBounds : undefined;
   const restored = restoreWindowState(
     saved,
-    scoped ? undefined : config.windowMaximized,
+    useMainBounds ? config.windowMaximized : undefined,
     screen.getAllDisplays(),
     screen.getPrimaryDisplay()
   );
@@ -8488,13 +8642,13 @@ function createWindow(projectId?: string, repairOnly = false, view?: PluginViewT
     ...(viewGeometry
       ? viewGeometry.options
       : {
-          width: scoped ? 1400 : restored.bounds.width,
-          height: scoped ? 900 : restored.bounds.height,
-          x: scoped ? undefined : restored.bounds.x,
-          y: scoped ? undefined : restored.bounds.y,
-          minWidth: scoped ? 900 : restored.minWidth,
+          width: useMainBounds ? restored.bounds.width : 1400,
+          height: useMainBounds ? restored.bounds.height : 900,
+          x: useMainBounds ? restored.bounds.x : undefined,
+          y: useMainBounds ? restored.bounds.y : undefined,
+          minWidth: useMainBounds ? restored.minWidth : 900,
           /* v8 ignore next -- window geometry is covered by built-Electron E2E */
-          minHeight: scoped ? 600 : restored.minHeight
+          minHeight: useMainBounds ? restored.minHeight : 600
         }),
     title: 'Zana',
     icon: productIconImage(),
@@ -8532,11 +8686,19 @@ function createWindow(projectId?: string, repairOnly = false, view?: PluginViewT
       // tokens it CAN read (process.argv): the theme it seeds before first
       // paint, and the e2e flag. The e2e flag is only present when the tap is
       // enabled; it gates the window.__zccTest bridge in preload.
-      additionalArguments: [windowTheme.themeArg, ...(E2E_TAP_ENABLED ? ['--zcc-e2e'] : [])]
+      additionalArguments: [windowTheme.themeArg, ...(secondary ? ['--zcc-secondary-window'] : []), ...(E2E_TAP_ENABLED ? ['--zcc-e2e'] : [])]
     }
   });
 
-  windows.set(win.id, { win, projectId, view, threadView });
+  const refreshGlass = supportsMacosWorkspaceVibrancy(process.platform, !!view || !!threadView)
+    ? bindWorkspaceVibrancy(win, {
+        repairing: () => repairOnly && startupState.mode === 'repair-required',
+        enabled: () => store.getConfig().glassModeEnabled === true,
+        opaqueBackground: () => windowThemeOptions(resolveTheme, logMainError).backgroundColor
+      })
+    : undefined;
+  windows.set(win.id, { win, projectId, view, threadView, secondary, refreshGlass });
+  bindWheelZoom(win.webContents);
   if (view) {
     bindPluginViewCloseLifecycle(win, pluginViewCloseGuard, () => windowShutdownStarted);
     pluginViews.broadcast();
@@ -8592,6 +8754,7 @@ function createWindow(projectId?: string, repairOnly = false, view?: PluginViewT
     rendererReadiness.remove(win.id);
     pluginViewCloseGuard.forget(win.id);
     windows.delete(win.id);
+    titleBarOverlays.forgetWindow(win.id);
     boundsControllers.delete(win.id);
     if (view) pluginViews.broadcast();
     if (threadView) threadViews.broadcast();
@@ -8599,7 +8762,7 @@ function createWindow(projectId?: string, repairOnly = false, view?: PluginViewT
 
   // A scoped window opens slightly offset from its opener so a freshly-opened
   // project window isn't hidden exactly behind the window it was opened from.
-  if (projectId && !view && !threadView && opener && opener !== win && !opener.isDestroyed()) {
+  if (secondary && !view && !threadView && opener && opener !== win && !opener.isDestroyed()) {
     const b = opener.getBounds();
     win.setBounds({ x: b.x + 36, y: b.y + 36, width: b.width, height: b.height });
   }
@@ -8626,7 +8789,7 @@ function createWindow(projectId?: string, repairOnly = false, view?: PluginViewT
   // The unscoped main window owns the saved bounds; a plugin view window keeps
   // its own entry in a capped record, and thread view windows share one entry.
   // Project windows open at the default size.
-  if (!scoped || viewKey || threadView) {
+  if (useMainBounds || viewKey || threadView) {
     const controller = threadView
       ? createBoundsStateController({
           win,
@@ -8719,7 +8882,7 @@ function createWindow(projectId?: string, repairOnly = false, view?: PluginViewT
     });
   }
 
-  if (!scoped) {
+  if (useMainBounds) {
     // macOS can reapply native zoom state after BrowserWindow construction on a
     // process relaunch, overriding explicit constructor bounds. Reassert normal
     // state once native window restoration has finished.
@@ -8780,6 +8943,7 @@ function wireBridgeListeners() {
     safeSend(IPC.terminals.onExit, sessionId, code);
     ptyLifecycle.exited(sessionId, code, signal);
     squadProposalNotifier.forget(sessionId);
+    teamPlanHandoff.forgetSession(sessionId);
     const ledgerEntryId = launchLedgerEntriesBySession.get(sessionId);
     launchLedgerEntriesBySession.delete(sessionId);
     const authorizationId = launchAuthorizationBySession.get(sessionId);
@@ -9030,6 +9194,8 @@ function wireBridgeListeners() {
       agentSounds.observe(`cli:${sessionId}`, displayAgentState(sessionId, state));
     } else agentSounds.remove(`cli:${sessionId}`);
     if (session) captureNativeRecoverySnapshot(session);
+    // DIAGNOSTIC: one warn line per orchestrator status edge, so a missing idle edge is visible in desktop.log.
+    observeOrchestratorEdge(teamPlanHandoff, warnLog, sessionId, state, seq, session?.cohort);
     if (state === 'idle' && session) {
       onOrchestratorIdle({
         drainCoordinatorWake: (projectId, executionId, id) => squadExecutionService.drainCoordinatorWake(projectId, executionId, id),
@@ -9292,6 +9458,8 @@ function registerIpc() {
   });
   registerAgentSoundIpc({ handle: safeHandleFromWindow, files: agentSoundFiles,
     volume: () => store.getConfig().agentSoundVolume, showOpenDialog: (win, options) => dialog.showOpenDialog(win, options) });
+  /* v8 ignore next -- registered at built-Electron boot; titleBarOverlays.setModalOpen is unit-tested and the IPC round trip is covered by e2e/windows-titlebar-overlay-theme.spec.ts */
+  safeHandleFromWindow<[unknown, unknown?], void>(IPC.app.setModalOpen, (win, open: unknown, alpha?: unknown) => titleBarOverlays.setModalOpen(win.id, open === true, alpha), () => undefined);
   safeHandleFromWindow(IPC.uiSend, sendQueuedMessageNow, err => { throw err; });
   // Plugin buttons with no thread (release actions) get a sheet main draws and signs.
   /* v8 ignore next -- registered at built-Electron boot; createPluginApprovalHandler is unit-tested */
@@ -9399,6 +9567,8 @@ function registerIpc() {
     get offLoudInboxAppended() { return offLoudInboxAppended; },
     set offLoudInboxAppended(value) { offLoudInboxAppended = value; },
     get openProjectWindow() { return openProjectWindow; },
+    get openNewWindow() { return openNewWindow; },
+    leaveProjectWindow: (win, destination) => leaveProjectWindow(windows.get(win.id), destination, rendererUrl()),
     get overseerAudit() { return overseerAudit; },
     get apiErrorResume() { return apiErrorResume; },
     get squadWorkerRestarter() { return squadWorkerRestarter; },
@@ -9416,6 +9586,7 @@ function registerIpc() {
     get quickPrompts() { return quickPrompts; },
     get readLiveSessionStats() { return readLiveSessionStats; },
     get refreshTitleBarOverlays() { return titleBarOverlays.refresh; },
+    refreshWorkspaceVibrancy,
     get registerExtensionProject() { return registerExtensionProject; },
     get reportTeamTask() { return reportTeamTask; },
     get resolveTheme() { return resolveTheme; },
@@ -9437,6 +9608,7 @@ function registerIpc() {
     get scheduler() { return scheduler; },
     get setActiveProjectSkillsWatcher() { return setActiveProjectSkillsWatcher; },
     get showMainWindow() { return showMainWindow; },
+    sendToMainWindow,
     get skillBundles() { return skillBundles; },
     get squadExecutionService() { return squadExecutionService; },
     get squadWorktreeAction() { return squadWorktreeRuntime.squadWorktreeAction; },
@@ -9497,7 +9669,11 @@ function buildAppMenu() {
       label: 'File',
       submenu: [
         {
-          label: 'New Claude Tab',
+          label: 'New Window',
+          click: () => openNewWindow()
+        },
+        {
+          label: 'New Tab',
           accelerator: 'CmdOrCtrl+T',
           // Hint only; shortcuts.ts owns the keystroke (see Settings… above).
           registerAccelerator: false,
@@ -10057,7 +10233,7 @@ async function bootstrapNormal() {
       isEnabled: companionEnabled,
       showMainWindow,
       e2e: E2E_LAUNCH,
-      sendToApp: safeSend,
+      sendToApp: sendToMainWindow,
       preloadPath: join(__dirname, '../preload/index.js'),
       logger: logMainError
     });
@@ -10071,9 +10247,9 @@ async function bootstrapNormal() {
       showWindow: showMainWindow,
       focusSession: (sessionId, projectId) => {
         showMainWindow();
-        safeSend('app:focusSession', sessionId, projectId);
+        void sendToMainWindow('app:focusSession', sessionId, projectId);
       },
-      openScheduler: (taskId) => safeSend('app:openScheduler', taskId),
+      openScheduler: (taskId) => void sendToMainWindow('app:openScheduler', taskId),
       popover: menubar,
       popoverEnabled: menubarPopoverEnabled,
       commandCenter: { enabled: companionEnabled, enter: companionHost.enter },
@@ -10742,7 +10918,7 @@ async function bootstrapNormal() {
     // flag, read at boot (toggling takes effect on next launch), mirroring the
     // `closeIdlePeersEnabled` pattern. main authorizes the whole launch.
     launchTeam: store.getConfig().teamLaunchEnabled ? launchTeam : undefined,
-    authorizeTeamLaunch: store.getConfig().teamLaunchEnabled ? authorizeTeamLaunch : undefined,
+    authorizeTeamLaunch: store.getConfig().teamLaunchEnabled ? authorizeTeamLaunchForCaller : undefined,
     evaluateTeamAdmission: store.getConfig().teamLaunchEnabled ? async ({ projectId, teamId, slots, policy }) => {
       const result = await squadExecutionService.dryRun(projectId, {
         version: 1, teamId, launchRequestId: `admission:${randomUUID()}`, slots,

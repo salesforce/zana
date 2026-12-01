@@ -1,9 +1,10 @@
 import { PlanReviewDisclosure, planHasMustFix, type PlanRecheck } from './PlanReviewDisclosure.js';
+import { PrecedenceStrip } from './PrecedenceStrip.js';
 import { product } from '../lib/product-client.js';
 import { SquadLaunchPolicyFields, SquadResolvedLaunchDetails } from './SquadLaunchSettings.js';
 import { launchOptionsSchema, type LaunchOptions, type ExecutionResolvedLaunchV1 } from '@zana-ai/zcc-domain/launch-options';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, FileText, Folder, Paperclip, Users, X } from 'lucide-react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowUp, ChevronDown, FileText, Paperclip, Users, X } from 'lucide-react';
 import type { ExecutionSourceCapabilityView, Project, TeamAvailabilityUnknown, TeamCoordinationMode, TeamRequirementFailure } from '@zana-ai/zcc-domain/product';
 import {
   CommandComposer,
@@ -28,6 +29,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { posixQuote } from '../lib/quote.js';
 import { attachmentName } from '../lib/attachments.js';
 import { persistComposerImages } from '../lib/prompt-attachments.js';
+import { launchBranchLabel } from '../lib/launch-location-label.js';
 import { ComposerProjectPicker } from './ComposerProjectPicker.js';
 import { composerProjectOptions, preferredComposerProjectId, resolveComposerProjectId, type ComposerProjectSelectionProps } from './composer-project-default.js';
 import { PluginComposerChrome } from '../plugins/PluginComposerChrome.js';
@@ -36,6 +38,8 @@ import { useComposerPromptField } from './composer/use-composer-prompt-field.js'
 import { useComposerSession, useComposerSetting } from './composer/ComposerDraft.js';
 import { applyRenewedSources } from './team-composer-sources.js';
 import { PopoverPicklist } from './ui/PopoverPicklist.js';
+import { resolveSquadTransportView, SQUAD_TRANSPORT_SOURCE_TEXT, useSquadTransportConfig } from '../lib/squad-transport.js';
+import { SQUAD_TRANSPORT_LABELS } from '@zana-ai/zcc-domain/squad-transport';
 import { squadPicklistOption } from './SquadTransportChip.js';
 import { defaultAutonomousTeamId } from './autonomous-team-composer.js';
 import {
@@ -43,9 +47,8 @@ import {
   composerDropProjectRoot,
   stageRemoteComposerAttachments
 } from './legacy-agent-home.js';
-import { NO_TARGET, squadTargetOptions, squadTargetSelector } from './team-composer-target.js';
+import { NEW_WORKTREE, NO_TARGET, squadTargetOptions, squadTargetSelector } from './team-composer-target.js';
 import type { Worktree } from '@zana-ai/zcc-domain/product';
-import { platformShortcut } from '../lib/platformShortcut.js';
 import { sortCatalogueByName } from '../lib/catalogue-sort.js';
 import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 
@@ -53,6 +56,8 @@ import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 type ComposerSource = ExecutionSourceCapabilityView & { path?: string; outsideProject?: boolean; attachment?: true };
 type PreviewSnapshot = { resolved?: ExecutionResolvedLaunchV1; preview?: SquadLaunchPrefill['launchPreview'] };
 const previewSnapshot = (value: PreviewSnapshot | undefined) => JSON.stringify({ resolved: value?.resolved, location: value?.preview?.location, path: value?.preview?.path, branch: value?.preview?.branch, head: value?.preview?.head });
+
+const LAUNCH_PICK_KEY = 'squad.launchModePick';
 
 /** One durable Team launch surface for inferred and user-provided plans. */
 export function TeamComposer({
@@ -111,8 +116,8 @@ export function TeamComposer({
   const [launching, setLaunching] = useState(false);
   const [targetValue, setTargetValue] = useState(NO_TARGET);
   const [launchOptions, setLaunchOptions] = useState<LaunchOptions>(() => prefill?.launchOptions ?? {});
-  const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [launchSettingsOpen, setLaunchSettingsOpen] = useState(false);
+  const launchSettingsId = useId();
   const [previewGeneration, setPreviewGeneration] = useState(0);
   const [previewState, setPreviewState] = useState<{ key: string; generation: number; resolved?: ExecutionResolvedLaunchV1; preview?: SquadLaunchPrefill['launchPreview']; error?: string }>();
   const launchBusyRef = useRef(false);
@@ -129,18 +134,38 @@ export function TeamComposer({
   const project = pinnedProject ?? launchProjects.find((candidate) => candidate.id === projectId);
   const sortedTeams = useMemo(() => sortCatalogueByName(teams), [teams]);
   const selectedTeam = teams.find((team) => team.id === teamId);
+  // New Agent launch picker: renderer-only remembered choice. Main re-resolves and authorizes at launch.
+  const transportConfig = useSquadTransportConfig();
+  const [launchPickRaw, setLaunchPickRaw] = useState<string>(() => {
+    try { return window.localStorage.getItem(LAUNCH_PICK_KEY) ?? 'default'; } catch { return 'default'; }
+  });
+  const squadPinned = selectedTeam?.transport === 'CLI' || selectedTeam?.transport === 'MODERN';
+  const launchPick: 'CLI' | 'MODERN' | undefined = !squadPinned && (launchPickRaw === 'CLI' || launchPickRaw === 'MODERN') ? launchPickRaw : undefined;
+  const transportView = resolveSquadTransportView(selectedTeam, transportConfig, { remote: Boolean(project?.remote), ...(launchPick ? { pick: launchPick } : {}) });
+  /** What the Squad resolves to with no launch-dialog pick: the picker's own default row. */
+  const noPickView = launchPick ? resolveSquadTransportView(selectedTeam, transportConfig, { remote: Boolean(project?.remote) }) : transportView;
+  const setLaunchPick = (value: string) => {
+    setLaunchPickRaw(value);
+    try { window.localStorage.setItem(LAUNCH_PICK_KEY, value); } catch { /* storage unavailable */ }
+  };
   const target = squadTargetSelector(targetValue);
-  const { target: _storedTarget, ...policyOptions } = launchOptions;
-  const effectiveOptions = reviewedBound ? prefill?.launchOptions ?? prefill?.launchPreview?.launchOptions ?? {} : { ...policyOptions, ...(target ? { target } : {}) };
-  const overrideCount = Object.keys(effectiveOptions).filter((key) => key !== 'target' && effectiveOptions[key as keyof LaunchOptions] !== undefined).length;
+  const { target: _storedTarget, worktree: _storedWorktree, ...policyOptions } = launchOptions;
+  const effectiveOptions: LaunchOptions = reviewedBound ? prefill?.launchOptions ?? prefill?.launchPreview?.launchOptions ?? {} : {
+    ...policyOptions,
+    ...(target ? { target, onComplete: 'leave' } : targetValue === NEW_WORKTREE ? { worktree: true } : {})
+  };
+  const overrideCount = Object.entries(policyOptions).filter(([key, value]) => value !== undefined && (key !== 'onComplete' || !target)).length;
   const optionsValid = launchOptionsSchema.safeParse(effectiveOptions);
 
-  // The picker needs at least one linked worktree beyond Default + Project root. Existing worktrees are offered by branch only for local Projects; main re-resolves the selector at launch.
+  // Existing worktrees are offered by branch only for local Projects. Main resolves the selector.
   const projectPath = project?.path;
   const projectIsRemote = Boolean(project?.remote);
   useEffect(() => {
-    const reviewedTarget = projectId === prefill?.projectId ? (prefill.launchOptions ?? prefill.launchPreview?.launchOptions)?.target : undefined;
-    setTargetValue(reviewedTarget?.kind === 'worktree' ? `worktree:${reviewedTarget.branch}` : reviewedTarget?.kind === 'project-root' ? 'project-root' : NO_TARGET);
+    const reviewedOptions = projectId === prefill?.projectId ? prefill.launchOptions ?? prefill.launchPreview?.launchOptions : undefined;
+    const reviewedTarget = reviewedOptions?.target;
+    setTargetValue(reviewedTarget?.kind === 'worktree' ? `worktree:${reviewedTarget.branch}`
+      : reviewedTarget?.kind === 'project-root' ? 'project-root'
+        : reviewedOptions?.worktree === true ? NEW_WORKTREE : NO_TARGET);
     setWorktrees([]);
     if (!projectPath || projectIsRemote) return;
     let cancelled = false;
@@ -149,11 +174,10 @@ export function TeamComposer({
       () => undefined
     );
     return () => { cancelled = true; };
-  }, [projectPath, projectIsRemote]);
-  const targetOptions = useMemo(() => squadTargetOptions(worktrees), [worktrees]);
+  }, [projectId, projectPath, projectIsRemote, prefill]);
 
   const field = useComposerPromptField({
-    placeholder: platformShortcut('Describe the GOAL for the squad to reach (⌘↵ to launch). Attach or drop supporting files.'),
+    placeholder: 'What should this Squad accomplish?',
     testId: 'team-command-input',
     ariaLabel: 'Goal for the squad',
     projectId,
@@ -180,6 +204,19 @@ export function TeamComposer({
   activeInputRef.current = { stagingKey, previewKey };
   const currentPreview = previewState?.key === previewKey ? previewState : undefined;
   const resolved = currentPreview?.resolved;
+  const launchPreview = currentPreview?.preview ?? (reviewedBound ? prefill?.launchPreview : undefined);
+  const previewLocation = launchPreview?.location;
+  const launchPreviewError = optionsValid.success ? currentPreview?.error : 'Invalid launch options or incompatible target.';
+  const projectBranch = worktrees.find((tree) => tree.path === projectPath)?.branch
+    ?? (previewLocation?.kind === 'new-worktree' ? previewLocation.baseBranch : previewLocation?.kind === 'project-root' ? launchPreview?.branch : undefined);
+  const inheritedLocation = targetValue === NO_TARGET && previewLocation
+    ? previewLocation.kind === 'new-worktree' ? `New worktree from ${previewLocation.baseBranch}`
+      : launchPreview?.branch ? `Project · ${launchPreview.branch}` : 'Project checkout'
+    : undefined;
+  const targetOptions = squadTargetOptions(worktrees, projectBranch, inheritedLocation);
+  if (reviewedBound && target?.kind === 'worktree' && !targetOptions.some((option) => option.value === targetValue)) {
+    targetOptions.push({ value: targetValue, label: `Worktree · ${target.branch}` });
+  }
   const previewReady = currentPreview?.generation === previewGeneration && Boolean(resolved) && !currentPreview?.error;
   useEffect(() => {
     if (previewState?.key === previewKey && previewState.generation === previewGeneration) return;
@@ -399,6 +436,7 @@ export function TeamComposer({
         coordinationMode,
         ...(prefill?.projectId === project.id ? { proposalId: prefill.proposalId } : {}),
         ...effectiveOptions,
+        ...(!reviewedBound && launchPick ? { launchModePick: launchPick } : {}),
         ...(!reviewedBound && launchPreview && 'previewToken' in launchPreview && typeof launchPreview.previewToken === 'string'
           ? { previewToken: launchPreview.previewToken } : {}),
         ...(title.trim() ? { title: title.trim() } : {}),
@@ -609,19 +647,21 @@ export function TeamComposer({
                     }}
                   />
                 </div>
-                {!projectIsRemote && targetOptions.length > 2 ? (
-                  <div className="thread-command-chip">
-                    <PopoverPicklist
-                      id="team-target"
-                      value={targetValue}
-                      ariaLabel="Squad target"
-                      searchable={targetOptions.length > 6}
-                      options={targetOptions}
-                      disabled={reviewedBound}
-                      onChange={(value) => { if (!reviewedBound) setTargetValue(value); }}
-                    />
-                  </div>
-                ) : null}
+                <div className="thread-command-chip" data-testid="team-launch-mode-chip" title={`${SQUAD_TRANSPORT_SOURCE_TEXT[transportView.source]}${transportView.fallbackReason ? ` — ${transportView.fallbackReason}` : ''}`}>
+                  <PopoverPicklist
+                    id="team-launch-mode"
+                    value={squadPinned ? 'default' : launchPickRaw === 'CLI' || launchPickRaw === 'MODERN' ? launchPickRaw : 'default'}
+                    ariaLabel="Squad launch mode"
+                    searchable={false}
+                    disabled={reviewedBound || squadPinned}
+                    options={[
+                      { value: 'default', label: `${squadPinned ? 'Pinned' : 'Default'}: ${noPickView.label}` },
+                      { value: 'CLI', label: SQUAD_TRANSPORT_LABELS.CLI },
+                      { value: 'MODERN', label: projectIsRemote ? `${SQUAD_TRANSPORT_LABELS.MODERN} (needs a local Project)` : SQUAD_TRANSPORT_LABELS.MODERN }
+                    ]}
+                    onChange={(value) => { if (!reviewedBound && !squadPinned) setLaunchPick(value); }}
+                  />
+                </div>
               </div>
               <div className="thread-command-footer-end">
                 <span className="composer-control-tooltip" data-tooltip={field.canAttach ? 'Attach files' : 'Attachments are unavailable while sending'}>
@@ -686,73 +726,76 @@ export function TeamComposer({
           ))}
         </ul>
       ) : null}
-      <div className="launch-job-details" role="group" aria-label="Squad details">
-        {reviewedBound ? <p role="note">Reviewed launch policies and target are fixed. Prepare a new proposal to change them.</p> : null}
-        <div aria-label="Effective launch settings" role="status">
-          {currentPreview?.preview ? <p>Location: {currentPreview.preview.location.kind === 'new-worktree'
-            ? `New worktree from ${currentPreview.preview.location.baseBranch} — isolation: ${currentPreview.preview.location.isolationSource}; path assigned at launch`
-            : `${currentPreview.preview.branch} — ${currentPreview.preview.path}${currentPreview.preview.location.kind === 'worktree' ? ' (user-owned)' : ' (Project)'}`}</p> : null}
-          {resolved?.push.value ? <p>Push allowed ({resolved.push.source})</p> : null}
-          {resolved && resolved.onComplete.value !== 'leave' ? <p>{resolved.onComplete.value === 'merge' ? 'Merge' : 'Delete'} on completion ({resolved.onComplete.source})</p> : null}
-          {!resolved ? <p>{!optionsValid.success ? 'Invalid launch options or incompatible target.' : currentPreview?.error ?? 'Validating launch plan, sources, and target…'}</p> : null}
-        </div>
-        <div className="squad-launch-actions">
-          <button type="button" className="launch-advanced-toggle launch-disclosure-button" aria-expanded={customizeOpen} aria-controls="squad-customize-launch" onClick={() => { setCustomizeOpen((open) => !open); setReviewOpen(false); }}>
-            Customize launch
-            {!reviewedBound && overrideCount > 0 ? <span className="launch-advanced-badge">{overrideCount}</span> : null}
-          </button>
-          <button type="button" className="launch-advanced-toggle launch-disclosure-button" aria-expanded={reviewOpen} onClick={() => { setReviewOpen((open) => !open); setCustomizeOpen(false); }}>Review settings</button>
-        </div>
-        {reviewOpen ? <div className="launch-advanced launch-advanced-card squad-launch-review" aria-label="Reviewed launch settings">
-          {resolved ? <SquadResolvedLaunchDetails resolved={resolved} projectId={projectId || undefined} /> : <p>Launch settings are not available yet.</p>}
-        </div> : null}
-        {customizeOpen ? <div id="squad-customize-launch" className="launch-advanced launch-advanced-card">
-        {!reviewedBound ? <SquadLaunchPolicyFields value={effectiveOptions} onChange={setLaunchOptions} disabled={launching} includeCheckout={false} /> : null}
-        <label className="workflow-arg-field squad-launch-detail-field" htmlFor="team-title">
-          <span>Title <span className="launch-optional">Optional</span></span>
-          <input
-            id="team-title"
-            type="text"
-            maxLength={256}
-            value={title}
-            placeholder="Defaults from goal"
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        </label>
-        <label className="workflow-arg-field squad-launch-detail-field" htmlFor="team-summary">
-          <span>
-            Summary <span className="launch-optional">Optional</span>
-            {summaryView.show ? (
-              <span className={`team-composer-limit${summaryView.over ? ' is-over' : ''}`} data-testid="team-summary-count">{summaryView.label}</span>
-            ) : null}
-          </span>
-          <textarea
-            id="team-summary"
-            rows={3}
-            maxLength={SQUAD_SUMMARY_MAX_CHARS}
-            value={summary}
-            placeholder="Add context for this squad"
-            onChange={(event) => setSummary(event.target.value)}
-          />
-        </label>
-        </div> : null}
-      </div>
-      <div className="thread-command-composer-meta">
+      <div className="thread-command-composer-meta squad-launch-meta">
         <div className="thread-command-composer-meta-start">
-          <div className="thread-command-chip">
-            <Folder size={14} aria-hidden="true" />
-            <ComposerProjectPicker
-              projects={projects}
-              value={projectId}
-              onChange={setProjectId}
-              disabled={Boolean(pinnedProject) || reviewedBound}
-              title={pinnedProject ? 'Workspace is locked to this project' : undefined}
-            />
-          </div>
+          <ComposerProjectPicker
+            projects={projects}
+            value={projectId}
+            onChange={setProjectId}
+            disabled={Boolean(pinnedProject) || reviewedBound}
+            title={pinnedProject ? 'Project locked to this launcher' : undefined}
+          />
+          {project && !projectIsRemote && (
+            <div className="thread-command-chip squad-launch-checkout">
+              <PopoverPicklist
+                id="team-target"
+                value={targetValue}
+                ariaLabel="Squad target"
+                searchable={targetOptions.length > 6}
+                searchPlaceholder="Search checkouts…"
+                options={targetOptions}
+                disabled={reviewedBound || launching}
+                onChange={setTargetValue}
+              />
+            </div>
+          )}
         </div>
-        {goalView.show ? (
-          <span className={`team-composer-limit${goalView.over ? ' is-over' : ''}`} data-testid="team-goal-count">{goalView.label}</span>
-        ) : null}
+        <div className="thread-command-composer-meta-end">
+          {goalView.show && <span className={`team-composer-limit${goalView.over ? ' is-over' : ''}`} data-testid="team-goal-count">{goalView.label}</span>}
+          <button type="button" className="launch-advanced-toggle squad-launch-settings-toggle" aria-expanded={launchSettingsOpen} aria-controls={launchSettingsId} onClick={() => setLaunchSettingsOpen((open) => !open)}>
+            Launch settings
+            {!reviewedBound && overrideCount > 0 && <span className="launch-advanced-badge">{overrideCount}</span>}
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+      {selectedTeam && (launchPick === 'MODERN' && projectIsRemote ? <p className="team-launch-mode-note" role="alert" data-testid="team-launch-mode-note">Modern Squads need a local Project</p> : transportView.fallbackReason ? <p className="team-launch-mode-note" data-testid="team-launch-mode-note">{transportView.fallbackReason}</p> : null)}
+      {resolved && (resolved.push.value || resolved.onComplete.value !== 'leave') && (
+        <div className="squad-launch-notice" aria-label="Launch policy notices" role="status">
+          {resolved.push.value && <span>Push allowed ({resolved.push.source})</span>}
+          {resolved.onComplete.value !== 'leave' && <span>{resolved.onComplete.value === 'merge' ? 'Merge' : 'Delete'} on completion ({resolved.onComplete.source})</span>}
+        </div>
+      )}
+      {launchPreviewError && <p className="team-composer-limit-message" role="alert">{launchPreviewError}</p>}
+      <div id={launchSettingsId} hidden={!launchSettingsOpen}>
+        {launchSettingsOpen && (
+          <section className="launch-job-details launch-advanced launch-advanced-card" aria-label="Squad launch settings">
+            {reviewedBound && <p role="note">Reviewed launch policies and target are fixed. Prepare a new proposal to change them.</p>}
+            {!reviewedBound && <SquadLaunchPolicyFields value={launchOptions} onChange={setLaunchOptions} disabled={launching} composer checkoutOwned={Boolean(target)} />}
+            <label className="workflow-arg-field squad-launch-detail-field" htmlFor="team-title">
+              <span>Title <span className="launch-optional">Optional</span></span>
+              <input id="team-title" type="text" maxLength={256} value={title} placeholder="Defaults from goal" onChange={(event) => setTitle(event.target.value)} />
+            </label>
+            <label className="workflow-arg-field squad-launch-detail-field" htmlFor="team-summary">
+              <span>
+                Summary <span className="launch-optional">Optional</span>
+                {summaryView.show && <span className={`team-composer-limit${summaryView.over ? ' is-over' : ''}`} data-testid="team-summary-count">{summaryView.label}</span>}
+              </span>
+              <textarea id="team-summary" rows={3} maxLength={SQUAD_SUMMARY_MAX_CHARS} value={summary} placeholder="Add context for this squad" onChange={(event) => setSummary(event.target.value)} />
+            </label>
+            <div className="squad-launch-effective team-launch-settings-status" aria-label="Effective launch settings">
+              <h4>Effective settings</h4>
+              {previewLocation && <p>Location: {previewLocation.kind === 'new-worktree'
+                ? `New worktree from ${previewLocation.baseBranch} · Path assigned at launch`
+                : `${launchBranchLabel(launchPreview?.branch)} · ${launchPreview?.path ?? projectPath}`}</p>}
+              <div aria-label="Reviewed launch settings">
+                {resolved ? <SquadResolvedLaunchDetails resolved={resolved} projectId={projectId || undefined} />
+                  : <p>{launchPreviewError ?? 'Resolving launch location and settings…'}</p>}
+              </div>
+              {!reviewedBound && <PrecedenceStrip settingKey="launch.options" />}
+            </div>
+          </section>
+        )}
       </div>
     </div>
     </PluginComposerChrome>

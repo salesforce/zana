@@ -1,9 +1,10 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { connect } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { authorizeRequest, dispatchOp, startControlPlane, type ControlPlaneDeps, type ControlPlaneHandle } from './control-plane.js';
+import { PLUGIN_APPROVAL_TTL_MS } from '@zana-ai/zcc-server/http/plugin-approval-proof';
+import { authorizeRequest, boundedApprovalTimerMs, dispatchOp, startControlPlane, type ControlPlaneDeps, type ControlPlaneHandle } from './control-plane.js';
 
 const auth = { token: 'token', nonce: 'nonce' };
 const args = { pluginId: 'approval-probe', projectId: 'p-1', threadId: 't-1', invocationId: 'i-1',
@@ -58,6 +59,28 @@ it('extends authenticated approval beyond default 10 seconds, but not beyond req
   socket.destroy();
 });
 
+it('lets authenticated desktop-backed view suggestions run beyond the default deadline', async () => {
+  dir = mkdtempSync(join(tmpdir(), 'zcc-view-control-'));
+  const invoke = vi.fn(() => new Promise(() => {}));
+  handle = await startControlPlane({ socketPath: join(dir, 'control.sock'), tokenPath: join(dir, 'control.token'),
+    verifyProductServerCredential: value => value === 'product-secret', invokeSharedProduct: invoke } as unknown as ControlPlaneDeps);
+  const token = JSON.parse(readFileSync(join(dir, 'control.token'), 'utf8'));
+  const socket = connect(token.socket);
+  try {
+    await new Promise<void>(resolve => socket.once('connect', resolve));
+    vi.useFakeTimers();
+    let response: unknown;
+    socket.on('data', chunk => { response = JSON.parse(String(chunk)); });
+    const payload = { method: 'llmPrompts.customizeView', args: [{}] };
+    socket.write(JSON.stringify({ ...token, callerCredential: 'product-secret', op: 'product.invoke', args: payload }) + '\n');
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect(response).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(response).toMatchObject({ code: 'TIMEOUT', message: 'View suggestion timed out' }));
+  } finally { socket.destroy(); }
+});
+
 it('keeps unrelated authenticated product operations on the default deadline', async () => {
   dir = mkdtempSync(join(tmpdir(), 'zcc-approval-control-'));
   const invoke = vi.fn(() => new Promise(() => {}));
@@ -75,4 +98,19 @@ it('keeps unrelated authenticated product operations on the default deadline', a
     await vi.advanceTimersByTimeAsync(10001);
     await vi.waitFor(() => expect(response).toEqual({ ok: false, code: 'TIMEOUT', message: 'request timed out' }));
   } finally { socket.destroy(); }
+});
+
+describe('boundedApprovalTimerMs', () => {
+  it.each([
+    [undefined, PLUGIN_APPROVAL_TTL_MS],
+    [Number.NaN, PLUGIN_APPROVAL_TTL_MS],
+    [Number.POSITIVE_INFINITY, PLUGIN_APPROVAL_TTL_MS],
+    [2 ** 31 * 10, PLUGIN_APPROVAL_TTL_MS],
+    [0, 1],
+    [-5, 1],
+    [1500.9, 1500],
+    [PLUGIN_APPROVAL_TTL_MS, PLUGIN_APPROVAL_TTL_MS],
+  ])('maps %s to %s', (requested, expected) => {
+    expect(boundedApprovalTimerMs(requested)).toBe(expected);
+  });
 });

@@ -4,10 +4,18 @@ import { useEffect, useLayoutEffect } from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
+const attention = vi.hoisted(() => vi.fn());
+vi.mock('../../lib/view-profiles.js', () => ({ rememberProfileAttention: attention }));
+vi.mock('../../thread-store.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../thread-store.js')>(),
+  useThreads: Object.assign(vi.fn(), { getState: () => ({ threads: [{ id: 't-new', projectId: 'chosen-project' }] }) }),
+}));
+
 const desktop = vi.hoisted(() => ({
   api: null as object | null,
   compact: false
 }));
+const botPanels = vi.hoisted(() => [] as import('@zana-ai/zcc-plugin-sdk').PluginNavPanelRegistration[]);
 const emptyActions = vi.hoisted(() => [] as never[]);
 const pageActions = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
@@ -22,18 +30,20 @@ vi.mock('../../store.js', () => ({
   useData: (selector: (s: { projects: unknown[] }) => unknown) => selector({ projects: [] })
 }));
 vi.mock('../../plugins/plugin-slots.js', () => ({
+  listNavPanels: () => botPanels,
   listBrowserToolbarActions: () => emptyActions,
   subscribePluginSlots: () => () => undefined,
   listThreadPanelActions: () => pageActions,
   listNewThreadPanelActions: () => emptyActions
 }));
 vi.mock('../../components/thread/secondary-panel/PanelAgentTab.js', () => ({
-  PanelAgentTab: ({ threadId, draft, draftProjectId, projectId, pluginPanel, capturePageContext, onCreated, onOpenConversation }: {
+  PanelAgentTab: ({ threadId, draft, draftProjectId, projectId, pluginPanel, resourceLabel, capturePageContext, onCreated, onOpenConversation }: {
     threadId?: string;
     draft?: string;
     draftProjectId?: string;
     projectId?: string;
     pluginPanel?: { pluginId: string; panel: string; view?: string };
+    resourceLabel?: string;
     capturePageContext?: () => unknown;
     onCreated: (threadId: string) => void;
     onOpenConversation?: (conversation: { id: string; title: string | null; updatedAt: number }) => void;
@@ -47,6 +57,7 @@ vi.mock('../../components/thread/secondary-panel/PanelAgentTab.js', () => ({
           <button
             type="button"
             data-testid="agent-composer"
+            data-resource-label={resourceLabel}
             data-binding={`${pluginPanel?.pluginId}/${pluginPanel?.panel}/${pluginPanel?.view ?? '-'}`}
             data-draft={draft ?? ''}
             data-draft-project={draftProjectId ?? ''}
@@ -97,6 +108,7 @@ import { pluginPanelOwnerId, PluginPanelHostLayout } from './PluginPanelHostLayo
 import { parsePanelAgentTarget, requestPluginPanelAgent } from '../../plugins/plugin-panel-agent.js';
 import { requestPluginPageContext, requestPluginPanelScope, requestPluginPanelTool, usePluginPagePanel, usePluginPagePanelOpen, usePluginPagePublicationScope } from '../../plugins/plugin-page-panel.js';
 import { addClosableTab, loadSecondaryPanelState, persistSecondaryPanelState } from '../../components/thread/secondary-panel/threadSecondaryPanelState.js';
+import { ProfileBinding } from '../../components/work-modes/profile-binding.js';
 import { setBasicUiMode } from '../../lib/basic-ui.js';
 
 beforeEach(() => {
@@ -115,6 +127,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   pageActions.length = 0;
+  botPanels.length = 0;
 });
 
 const desktopApi = () => ({
@@ -224,16 +237,21 @@ describe('PluginPanelHostLayout', () => {
     desktop.api = null;
   });
 
-  it('opens an agent composer from the launcher and returns to its conversation', () => {
+  it.each([false, true])('opens a conversation and attributes it only to an active view (enabled=%s)', enabled => {
     desktop.api = desktopApi();
+    attention.mockClear();
     const view = render(
-      <PluginPanelHostLayout pluginId="pr-monitor" panelPath="panel">
-        <div>slot:pr</div>
-      </PluginPanelHostLayout>
+      <ProfileBinding.Provider value={enabled ? { provider: 'engineering', binding: { id: 'my-profile', showContext: true, setConnection: () => {} } } : undefined}>
+        <PluginPanelHostLayout pluginId="pr-monitor" panelPath="panel">
+          <div>slot:pr</div>
+        </PluginPanelHostLayout>
+      </ProfileBinding.Provider>
     );
     fireEvent.click(screen.getByTestId('plugin-panel-agent-show'));
     expect(screen.getByTestId('agent-composer').getAttribute('data-binding')).toBe('pr-monitor/panel/-');
     fireEvent.click(screen.getByTestId('agent-composer'));
+    if (enabled) expect(attention).toHaveBeenCalledWith('thread:t-new', 'chosen-project', 'my-profile');
+    else expect(attention).not.toHaveBeenCalled();
     expect(screen.getByTestId('agent-chat').textContent).toBe('t-new');
     fireEvent.click(screen.getByTestId('thread-secondary-hide'));
     fireEvent.click(screen.getByTestId('plugin-panel-agent-show'));
@@ -341,10 +359,11 @@ describe('PluginPanelHostLayout', () => {
     );
     let shown = false;
     act(() => {
-      shown = requestPluginPanelAgent({ pluginId: 'design-docs', draft: { prompt: 'Review dd_1', projectId: 'p1' }, title: 'Doc' });
+      shown = requestPluginPanelAgent({ pluginId: 'design-docs', draft: { prompt: 'Review dd_1', projectId: 'p1', view: 'dd_1' }, title: 'Doc' });
     });
     expect(shown).toBe(true);
     const composer = () => screen.getByTestId('agent-composer');
+    expect(composer().dataset.resourceLabel).toBe('Doc');
     expect(composer().getAttribute('data-draft')).toBe('Review dd_1');
     expect(composer().getAttribute('data-draft-project')).toBe('p1');
     // A second request re-seeds the same blank composer instead of stacking tabs.
@@ -412,7 +431,7 @@ describe('PluginPanelHostLayout', () => {
         <Page />
       </PluginPanelHostLayout>
     );
-    expect(JSON.parse(screen.getByTestId('page-panel').textContent!)).toEqual({ pluginId: 'salesforce', page: 'salesforce' });
+    expect(JSON.parse(screen.getByTestId('page-panel').textContent!)).toEqual({ pluginId: 'salesforce', page: 'salesforce', projectId: 'p1' });
     expect(requestPluginPanelTool('salesforce', { actionId: 'thread-only' })).toBe(false);
     expect(requestPluginPanelTool('gus', { actionId: 'gus-tool' })).toBe(false);
     expect(screen.queryByTestId('plugin-tool')).toBeNull();
@@ -907,4 +926,37 @@ describe('PluginPanelHostLayout', () => {
     expect(parsePanelAgentTarget({ draft: { prompt: 'p', view: '  ' } })).toEqual({ draft: 'p' });
     expect(parsePanelAgentTarget({ draft: { prompt: 'p', view: 'dd_1/a.md' } })).toEqual({ draft: 'p', view: 'dd_1/a.md' });
   });
+});
+
+it('publishes a stable record draft, starts the selected bot and reuses its existing tab', async () => {
+  desktop.api = desktopApi();
+  const recordThread = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('case-thread').mockResolvedValueOnce('case-thread');
+  botPanels.push({ id: 'helpers', pluginId: 'helpers', title: 'Helpers', experimental_profileBots: { recordThread } } as unknown as typeof botPanels[number]);
+  const bot = { contributorId: 'helpers', botId: 'local', recordKind: 'crm/Case', connectionLabel: 'Test org' };
+  function Record() {
+    const page = usePluginPagePanel()!;
+    const publication = usePluginPagePublicationScope();
+    useLayoutEffect(() => {
+      requestPluginPageContext('crm', { title: 'Original case', view: 'case-a', mention: { providerId: 'case', itemId: 'org-a/id' } }, page, publication);
+    }, [page, publication]);
+    return null;
+  }
+  render(<ProfileBinding.Provider value={{ provider: 'crm/support', binding: { id: 'service', showContext: true, setConnection: () => {},
+    pinnedBots: [{ contributorId: 'helpers', botId: 'local', name: 'Triage', projectId: 'project-a', recordKinds: ['crm/Case'] }] } }}>
+    <PluginPanelHostLayout pluginId="crm" panelPath="support" scopeId="project-a" subPath="case-a"><Record /></PluginPanelHostLayout>
+  </ProfileBinding.Provider>);
+  const draft = (view: string) => requestPluginPanelAgent({ pluginId: 'crm', title: 'Triage', draft: { prompt: 'Please triage', view, bot } });
+  act(() => { draft('case-b'); });
+  expect(screen.getByRole('alert').textContent).toContain('unavailable');
+  expect(recordThread).not.toHaveBeenCalled();
+  act(() => { draft('case-a'); });
+  await screen.findByRole('textbox', { name: 'Message about this record' });
+  expect(recordThread.mock.calls[0]![2]).toMatchObject({ pluginId: 'crm', panel: 'support', projectId: 'project-a', view: 'case-a',
+    page: { mention: { providerId: 'case', itemId: 'org-a/id' } } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  expect((await screen.findByTestId('agent-chat')).textContent).toBe('case-thread');
+  expect(attention).toHaveBeenCalledWith('thread:case-thread', 'project-a', 'service');
+  act(() => { draft('case-a'); });
+  expect((await screen.findByTestId('agent-chat')).textContent).toBe('case-thread');
+  expect(tabLabels().filter(label => label === 'Close Triage')).toHaveLength(1);
 });

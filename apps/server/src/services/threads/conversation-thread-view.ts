@@ -1,9 +1,12 @@
 import {
+  getConversationLaunchParent,
   getEnvironment,
   hasPendingInteractionForThread,
+  hasPendingPeerReviewForThread,
   maxConversationEventSequenceByThreadIds,
   nextConversationEventSequence,
-  type ConversationThreadRow
+  type ConversationThreadRow,
+  type ConversationLaunchParent
 } from '@zana-ai/zcc-db';
 import type { ThreadActivityState, ThreadRuntimeState } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ProductHttpContext } from '../../http/product-context.js';
@@ -23,6 +26,7 @@ export interface ConversationThreadView {
   title: string | null;
   providerThreadId: string | null;
   parentThreadId: string | null;
+  launchParent: ConversationLaunchParent | null;
   pinnedAt: number | null;
   pinOrder: number | null;
   archivedAt: number | null;
@@ -32,6 +36,7 @@ export interface ConversationThreadView {
   branchName: string | null;
   isWorktree: boolean;
   hasPendingInteraction: boolean;
+  hasPendingPeerReview?: boolean;
   lastReadSeq: number | null;
   maxSeq: number;
   activity: ThreadActivityState;
@@ -51,10 +56,13 @@ export function conversationThreadView(
   const activity = extras?.activity ?? threadActivityForConversation(ctx, thread, maxSeq);
   return {
     ...thread,
+    launchParent: getConversationLaunchParent(ctx.db, thread),
     cwd: environment?.path ?? null,
     branchName: environment?.branchName ?? null,
     isWorktree: environment?.isWorktree ?? false,
     hasPendingInteraction: hasPendingInteractionForThread(ctx.db, thread.id),
+    hasPendingPeerReview: thread.visibility === 'visible' && thread.archivedAt === null
+      && hasPendingPeerReviewForThread(ctx.db, thread.id),
     lastReadSeq,
     maxSeq,
     activity,

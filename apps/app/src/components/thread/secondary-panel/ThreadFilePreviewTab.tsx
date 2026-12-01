@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../ui/PopoverPicklist.js';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Code2, Copy, Eye, FileText } from 'lucide-react';
 import { product } from '../../../lib/product-client.js';
@@ -70,7 +71,7 @@ export function ThreadFilePreviewView({
   const retainScroll = useRetainedFilePreviewScroll();
   if (error && content === null) {
     const tooLarge = /exceeds the read cap|too.large/i.test(error);
-    if (tooLarge && !isHtmlPreviewPath(path)) return <FilePreviewFallback path={path} tooLarge reveal={reveal} />;
+    if (tooLarge && !isHtmlPreviewPath(path)) return <FilePreviewFallback path={path} threadId={threadId} projectId={projectId} storage={storage} tooLarge reveal={reveal} />;
     return (
       <div className="thread-file-preview-error" role="status">
         <FileText size={28} strokeWidth={1.5} aria-hidden />
@@ -84,7 +85,7 @@ export function ThreadFilePreviewView({
       </div>
     );
   }
-  if (binaryPreviewKind(path)) return <FilePreviewFallback path={path} reveal={reveal} />;
+  if (binaryPreviewKind(path)) return <FilePreviewFallback path={path} threadId={threadId} projectId={projectId} storage={storage} reveal={reveal} />;
   if (content === null) {
     return (
       <StencilLines
@@ -270,19 +271,16 @@ export function ThreadFilePreviewChrome({
         {!basic && matches.length > 0 ? (
           <label className="thread-file-open-with">
             <span className="thread-file-open-with-label">Open with</span>
-            <select
-              aria-label="Open with"
-              data-testid="thread-file-open-with"
+            <PopoverPicklist
+              ariaLabel="Open with"
+              triggerTestId="thread-file-open-with"
               value={selectedKey}
-              onChange={(event) => onSelect(event.target.value)}
-            >
-              <option value="host">Host preview</option>
-              {matches.map((row) => (
-                <option key={fileOpenerKey(row)} value={fileOpenerKey(row)}>
-                  {row.title}
-                </option>
-              ))}
-            </select>
+              onChange={next => onSelect(next)}
+              options={[
+                { value: 'host', label: 'Host preview' },
+                ...matches.map(row => ({ value: fileOpenerKey(row), label: row.title }))
+              ]}
+            />
           </label>
         ) : null}
       </div>

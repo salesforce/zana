@@ -1,6 +1,6 @@
 import { PluginAgentsView } from '@/plugins/PluginAgentsView';
 import { agentsViewKey, projectAgentsView, fleetKey, executionKey } from '@/plugins/agents-view-model';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bot, Moon, Plus, Puzzle, Search, X } from 'lucide-react';
 import type { ExecutionBoardProjection, Project, TerminalSession } from '@zana-ai/zcc-domain/product';
@@ -20,7 +20,8 @@ import {
 import { useThreads } from '@/thread-store';
 import { useEnsureThreads } from '@/hooks/useEnsureThreads';
 import { threadIdFromPath } from '@/lib/route-paths';
-import { inspectAgentSession, inspectThread } from '@/lib/inspect-session';
+import { inspectAgentSession, inspectRouteProjectId, inspectThread } from '@/lib/inspect-session';
+import { useOptionalPaneContext } from '@/views/thread-detail/PaneContext';
 import { AgentBoardLanes, isReclaimableIdle, type AgentCard } from '@/components/AgentBoard';
 import { modernMemberThreadId, withModernSquadMembers } from '@/lib/modern-squad-members';
 import { AgentViewToggle, PluginThreadToggles, ScheduledColumnToggle, useAgentsBoardView } from '@/components/AgentViewToggle';
@@ -115,6 +116,7 @@ function toCard(
 
 export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   const navigate = useNavigate();
+  const pane = useOptionalPaneContext();
   const isGlobal = scope.kind === 'global';
   const scopedProject = scope.kind === 'project' ? scope.project : undefined;
 
@@ -144,21 +146,47 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   // scoped to one project (with `before`-paginated Load more); in global scope
   // they're the flattened union across every project.
   const [executions, setExecutions] = useState<ExecutionBoardProjection[]>([]);
+  const executionRevision = useRef(0);
   const personas = usePersonas((s) => s.personas);
   const [hasMoreExecutions, setHasMoreExecutions] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [selectedExecution, setSelectedExecution] = useState<{ projectId: string; executionId: string } | null>(null);
 
+  const boardContentRef = useRef<HTMLDivElement>(null);
+  const detailsTriggerRef = useRef<HTMLElement | null>(null);
+  const openExecution = useCallback((projectId: string, executionId: string) => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && !active.closest('.execution-details, .agents-board-content[data-execution-open]')) {
+      detailsTriggerRef.current = active;
+    }
+    setSelectedExecution({ projectId, executionId });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (selectedExecution) {
+      boardContentRef.current?.focus({ preventScroll: true });
+    } else {
+      detailsTriggerRef.current?.focus({ preventScroll: true });
+      detailsTriggerRef.current = null;
+    }
+  }, [selectedExecution]);
+
   useEffect(() => {
     const pending = takePendingSquadDetailsTarget();
-    if (pending) setSelectedExecution(pending);
-    const openExecution = (event: Event) => {
+    if (pending) openExecution(pending.projectId, pending.executionId);
+    const onOpenExecution = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string; executionId?: string }>).detail;
-      if (detail?.projectId && detail.executionId) setSelectedExecution({ projectId: detail.projectId, executionId: detail.executionId });
+      if (detail?.projectId && detail.executionId) openExecution(detail.projectId, detail.executionId);
     };
-    window.addEventListener('zana:open-squad-details', openExecution);
-    return () => window.removeEventListener('zana:open-squad-details', openExecution);
-  }, []);
+    window.addEventListener('zana:open-squad-details', onOpenExecution);
+    return () => window.removeEventListener('zana:open-squad-details', onOpenExecution);
+  }, [openExecution]);
+
+  const handleRunClosed = (executionId: string) => {
+    executionRevision.current++;
+    setExecutions((current) => current.filter((execution) => execution.executionId !== executionId));
+    setSelectedExecution((current) => (current?.executionId === executionId ? null : current));
+  };
 
   const loadMoreExecutions = async () => {
     // Can be invoked while the board is in GLOBAL scope (no scoped project) —
@@ -166,9 +194,11 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     // a non-null assertion against an absent project.
     if (!scopedProject || loadingMore || !hasMoreExecutions || executions.length === 0) return;
     setLoadingMore(true);
+    const revision = executionRevision.current;
     try {
       const oldest = executions[executions.length - 1].createdAt;
       const next = await window.cc.executionBoard.listProject(scopedProject.id, oldest);
+      if (revision !== executionRevision.current) return;
       setExecutions((prev) => {
         const existing = new Set(prev.map((e) => e.executionId));
         const added = next.executions.filter((e) => !existing.has(e.executionId));
@@ -193,17 +223,18 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     const refresh = async () => {
       if (inFlight) return;
       inFlight = true;
+      const revision = executionRevision.current;
       try {
         if (scopedProject) {
           const next = await window.cc.executionBoard.listProject(scopedProject.id);
-          if (cancelled) return;
+          if (cancelled || revision !== executionRevision.current) return;
           setExecutions((prev) => mergeExecutionsPage(prev, next.executions));
           setHasMoreExecutions(next.hasMore);
         } else {
           const lists = await Promise.all(
             projects.map((project) => window.cc.executionBoard.listProject(project.id))
           );
-          if (!cancelled) setExecutions(lists.flatMap((list) => list.executions));
+          if (!cancelled && revision === executionRevision.current) setExecutions(lists.flatMap((list) => list.executions));
         }
       } catch (error) {
         console.error('[AgentsBoard] executionBoard.listProject refresh failed', error);
@@ -287,7 +318,8 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     return withModernSquadMembers(items, memberExecutions, personas);
   }, [cards, threads, projects, scopedProject, scheduledTasks, includeScheduled, executions, personas, threadToggles, shownPluginThreads]);
 
-  const q = isGlobal ? filter.trim().toLowerCase() : '';
+  const showSearch = (isGlobal && (boardView !== 'flow' || !!pluginView)) || (compact && boardView === 'board');
+  const q = showSearch ? filter.trim().toLowerCase() : '';
   const visibleFleet = q
     ? fleet.filter(
         (item) =>
@@ -310,10 +342,19 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   // Keep the toolbar (and this toggle) mounted after the user hides Scheduled
   // so they can turn the column back on even if that was the only fleet.
   const showToolbar = fleet.length > 0 || executions.length > 0 || !includeScheduled || pluginViews.length > 0;
+  const showMobileBoard = compact && boardView === 'board' && !pluginView && (fleet.length > 0 || executions.length > 0);
+
+  const openThread = (threadId: string, projectId: string | null) => {
+    if (boardView === 'board' && pane?.isSplitPane && !pane.isMaximized) {
+      useUi.getState().openThreadModal(threadId, { paneId: pane.paneId, projectId: inspectRouteProjectId(projectId) });
+      return;
+    }
+    inspectThread(threadId, projectId, navigate);
+  };
 
   const inspect = (item: FleetItem) => {
     if (item.kind === 'thread') {
-      inspectThread(item.id, item.projectId, navigate);
+      openThread(item.id, item.projectId);
       return;
     }
     if (item.kind === 'schedule') {
@@ -323,12 +364,12 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     // A nested Modern squad member opens its thread; its Job host opens details.
     const memberThreadId = modernMemberThreadId(item.card);
     if (memberThreadId) {
-      inspectThread(memberThreadId, item.projectId, navigate);
+      openThread(memberThreadId, item.projectId);
       return;
     }
     const executionId = item.card.session.cohort?.executionId;
     if (executionId) {
-      setSelectedExecution({ projectId: item.projectId, executionId });
+      openExecution(item.projectId, executionId);
       return;
     }
     inspectAgentSession(item.card.session.id, item.projectId, navigate);
@@ -411,41 +452,44 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
       <span className="agents-board-btn-label">New agent</span>
     </button>
   );
+  const searchAgents = showSearch && (
+    <div className="agents-board-filter">
+      <Search size={12} className="agents-board-filter-icon" aria-hidden="true" />
+      <input
+        type="text"
+        placeholder={isGlobal ? 'Filter by project or task…' : 'Filter by task…'}
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        aria-label="Filter agents"
+      />
+      {filter && (
+        <button type="button" className="agents-board-filter-clear" aria-label="Clear filter" onClick={() => setFilter('')}>
+          <X size={12} />
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div className={isGlobal ? 'agents-board agents-board--global panel-body--full' : 'agents-board'}>
       <MobilePageHeader title="Agents" primary={<button type="button" className="icon-btn" aria-label="New agent" data-testid="agents-board-new-thread" onClick={() => useUi.getState().setLauncherOpen(true)}><Plus size={20} /></button>}>{secondaryActions}</MobilePageHeader>
-      {showToolbar && (
+      {showToolbar && !showMobileBoard && !selectedExecution && (
         <div className="agents-board-toolbar">
           {!compact && secondaryActions}
-          {isGlobal && (
-            <div className="agents-board-filter">
-              <Search size={12} className="agents-board-filter-icon" aria-hidden="true" />
-              <input
-                type="text"
-                placeholder="Filter by project or task…"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                aria-label="Filter agents"
-              />
-              {filter && (
-                <button
-                  type="button"
-                  className="agents-board-filter-clear"
-                  aria-label="Clear filter"
-                  onClick={() => setFilter('')}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          )}
+          {searchAgents}
           {!compact && newAgent}
-
         </div>
       )}
 
-      <div className="agents-board-content">
+      <div
+        ref={boardContentRef}
+        className="agents-board-content"
+        data-execution-open={selectedExecution ? '' : undefined}
+        tabIndex={selectedExecution ? -1 : undefined}
+        onKeyDown={selectedExecution ? (event) => {
+          if (event.key === 'Escape' && !event.defaultPrevented) setSelectedExecution(null);
+        } : undefined}
+      >
       {selectedExecution && (
         <ExecutionJobDetails
           projectId={selectedExecution.projectId}
@@ -480,20 +524,21 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
             const item = fleet.find((item) => fleetKey(item) === key);
             if (item) { inspect(item); return; }
             const execution = scopedExecutions.find((e) => executionKey(e) === key);
-            if (execution) setSelectedExecution({ projectId: execution.projectId, executionId: execution.executionId });
+            if (execution) openExecution(execution.projectId, execution.executionId);
           }}
         />
       ) : boardView === 'flow' ? (
         <SquadFlowView
           projectId={scopedProject?.id}
-          onInspectExecution={(projectId, executionId) => setSelectedExecution({ projectId, executionId })}
+          onInspectExecution={openExecution}
+          onDismissExecution={handleRunClosed}
         />
       ) : boardView === 'list' ? (
         <AgentMonitor
           cards={visibleFleet}
           executions={executions}
           showProject={isGlobal}
-          onInspectExecution={(projectId, executionId) => setSelectedExecution({ projectId, executionId })}
+          onInspectExecution={openExecution}
         />
       ) : fleet.length === 0 && executions.length === 0 ? (
         <PaneEmptyState
@@ -518,7 +563,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
             </button>
           )}
         </PaneEmptyState>
-      ) : isGlobal && visibleFleet.length === 0 && visibleExecutions.length === 0 ? (
+      ) : !compact && isGlobal && visibleFleet.length === 0 && visibleExecutions.length === 0 ? (
         <div className="agents-board-empty">
           <Bot size={28} aria-hidden="true" />
           <h4>No matches</h4>
@@ -535,13 +580,11 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
           activeId={activeId}
           onInspect={inspect}
           showProject={isGlobal}
+          mobileSearch={showMobileBoard ? searchAgents : undefined}
           executions={executions}
           hasMoreExecutions={hasMoreExecutions}
           onLoadMoreExecutions={loadMoreExecutions}
-          onDismissExecution={(executionId) => {
-            setExecutions((current) => current.filter((execution) => execution.executionId !== executionId));
-            setSelectedExecution((current) => (current?.executionId === executionId ? null : current));
-          }}
+          onDismissExecution={handleRunClosed}
           onCloseLaneAgents={(cards) => {
             setCloseIdleForce(true);
             setCloseIdleTarget(cards);

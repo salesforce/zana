@@ -1,21 +1,23 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Kanban, KanbanColumn } from '@zana-ai/zcc-ui/kanban';
-import { Bot, AlertCircle, Zap, Moon, CheckCircle2, HelpCircle, CheckCheck, PauseCircle, Network, Crown, Users, Clock, Calendar, GitBranch, ShieldCheck, ShieldAlert, Boxes, Unplug } from 'lucide-react';
+import { Bot, AlertCircle, Zap, Moon, CheckCircle2, HelpCircle, CheckCheck, PauseCircle, Network, Crown, Users, Clock, Calendar, GitBranch, ShieldCheck, ShieldAlert, Boxes, Unplug, Ellipsis } from 'lucide-react';
 import type { AgentState, ExecutionBoardProjection, IdleResolution, IdleTriageResult, OverseerActivity, Persona, ScheduledTask, TerminalSession } from '@zana-ai/zcc-domain/product';
 import { scheduleSummary } from '@zana-ai/zcc-domain/schedule-spec';
 import { profileIcon, personaIcon } from '../lib/profileIcon.js';
 import { squadWorkerVisibility, squadWorkerVisibilityText } from '../lib/squad-worker-visibility.js';
 import { isRecentlyFinished, isRetainedWorkerExit } from '../lib/sessionBuckets.js';
 import { sortProjectsForDisplay, usePersonas, useData, useScheduler, useTeams, useUi } from '../store.js';
-import { agentSessionTransport, isModernSquadThread, squadTransportClass, squadTransportKind } from '../lib/squad-transport.js';
+import { MODERN_SQUAD_MEMBER_LABEL, agentSessionTransport, isModernSquadThread, modernSquadDescription, squadTransportClass, squadTransportKind, withModernSquadLabel } from '../lib/squad-transport.js';
 import { useSessionGit } from '../lib/gitInfo.js';
 import { useAgentCardActions, AgentCardMenu, clampMenuAnchor } from './agentCardActions.js';
 import { useThreadCardActions, ThreadCardMenu, openThreadMenu } from './threadCardActions.js';
 import { FavoriteStar } from './FavoriteStar.js';
 import { PromptModal } from './PromptModal.js';
+import { CloseSquadRunDialog } from './CloseSquadRunDialog.js';
 import { FleetKindChip } from './FleetKindChip.js';
 import { ThreadIdentityIcon } from './thread/ThreadIdentityIcon.js';
+import { ThreadParentLink } from './thread/ThreadParentLink.js';
 import { shortRunId } from '../lib/executionIdentity.js';
 import { boardDropAction, boardItemKey, canSwipeClose } from '../lib/agent-board-moves.js';
 import { agentBoardMoves, closeBoardItem, useAgentBoardMoves } from '../stores/agent-board-moves.js';
@@ -742,7 +744,8 @@ function SquadWorkers({
             className={`agent-squad-worker ${exited ? 'exited' : ''}${w.modernThreadId ? ' is-modern' : ''}`}
             onClick={() => onInspect(w)}
             onContextMenu={(e) => onContextMenu(e, w)}
-            title={`${slotLabel} · ${activity} · ${exited ? `ran ${dur}` : dur}`}
+            aria-description={modernSquadDescription(Boolean(w.modernThreadId))}
+            title={withModernSquadLabel(`${slotLabel} · ${activity} · ${exited ? `ran ${dur}` : dur}`, Boolean(w.modernThreadId))}
           >
             <span className={`tab-agent-dot agent-${exited ? 'done' : w.state}`} aria-hidden="true" />
             <span className="agent-squad-worker-label">{slotLabel}</span>
@@ -793,6 +796,7 @@ interface AgentBoardLanesProps {
   onInspect: (c: FleetItem) => void;
   /** Show a per-card project chip (the global, cross-project board). */
   showProject?: boolean;
+  mobileSearch?: ReactNode;
   executions?: ExecutionBoardProjection[];
   hasMoreExecutions?: boolean;
   onLoadMoreExecutions?: () => void;
@@ -806,7 +810,7 @@ interface AgentBoardLanesProps {
  * "running for X" timers. Caller computes `cards` behind a memo so a status
  * tick doesn't rebuild the world (render-storm guard).
  */
-export function AgentBoardLanes({ cards, activeId, onInspect, showProject, executions, hasMoreExecutions, onLoadMoreExecutions, onDismissExecution, onCloseLaneAgents }: AgentBoardLanesProps) {
+export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobileSearch, executions, hasMoreExecutions, onLoadMoreExecutions, onDismissExecution, onCloseLaneAgents }: AgentBoardLanesProps) {
   const compact = useCompactLayout();
   const hosts = useHosts();
   const personas = usePersonas((s) => s.personas);
@@ -829,7 +833,15 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
   // both layouts drive the same pty and expose the same menu.
   const { menu, setMenu, actions, rename, closeRename, submitRename } = useAgentCardActions();
   const { menu: threadMenu, setMenu: setThreadMenu } = useThreadCardActions();
-  const [executionMenu, setExecutionMenu] = useState<{ card: AgentCard; execution: ExecutionBoardProjection; x: number; y: number } | null>(null);
+  const [executionMenu, setExecutionMenu] = useState<{
+    card: AgentCard;
+    execution: ExecutionBoardProjection;
+    trigger: HTMLElement;
+    x: number;
+    y: number;
+  } | null>(null);
+  const executionMenuRef = useRef<HTMLDivElement>(null);
+  const [runToClose, setRunToClose] = useState<typeof executionMenu>(null);
   const [laneMenu, setLaneMenu] = useState<{ x: number; y: number; agents: AgentCard[] } | null>(null);
   const { done: pendingDone, busy: moving } = useAgentBoardMoves();
   const dragging = useRef<string | null>(null);
@@ -837,14 +849,25 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
 
   useEffect(() => {
     if (!executionMenu) return;
+    executionMenuRef.current?.querySelector('button')?.focus({ preventScroll: true });
     const close = () => setExecutionMenu(null);
-    window.addEventListener('mousedown', close);
+    const outside = (event: globalThis.MouseEvent) => {
+      const target = event.target as Node;
+      if (!executionMenuRef.current?.contains(target) && !executionMenu.trigger.contains(target)) close();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      close();
+      executionMenu.trigger.focus({ preventScroll: true });
+    };
+    window.addEventListener('mousedown', outside);
     window.addEventListener('blur', close);
-    window.addEventListener('keydown', close);
+    window.addEventListener('keydown', escape);
     return () => {
-      window.removeEventListener('mousedown', close);
+      window.removeEventListener('mousedown', outside);
       window.removeEventListener('blur', close);
-      window.removeEventListener('keydown', close);
+      window.removeEventListener('keydown', escape);
     };
   }, [executionMenu]);
 
@@ -1041,7 +1064,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
     const isOrchestrator = cohort?.role === 'orchestrator';
     // A live session is always a CLI agent; a Modern member card is Modern, and
     // a synthetic Job host borrows its squad's transport.
-    const transport = agentSessionTransport(t, teams, Boolean(c.isSyntheticExecutionHost), Boolean(c.modernThreadId));
+    const transport = agentSessionTransport(t, teams, Boolean(c.isSyntheticExecutionHost), Boolean(c.modernThreadId), execution?.resolvedTransport?.transport);
     const teamRunTooltip = execution
       ? [
           `Squad: ${execution.teamName ?? cohort?.teamName ?? 'Squad'}`,
@@ -1064,6 +1087,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
       schedule?.enabled && schedule.status?.nextRunAt
         ? Date.parse(schedule.status.nextRunAt) - now
         : null;
+    const cohortModern = Boolean(cohort) && transport === 'MODERN';
     const cardButton = (
       <button
         key={t.id}
@@ -1082,13 +1106,14 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
           // execution. Never expose terminal actions (Open/Delete/Restart) on a
           // Job card: they bypass Job lifecycle controls and obscure its identity.
           if (execution && isOrchestrator) {
-            setExecutionMenu({ card: c, execution, ...clampMenuAnchor(e) });
+            setExecutionMenu({ card: c, execution, trigger: e.currentTarget, ...clampMenuAnchor(e) });
             return;
           }
           setMenu({ card: c, ...clampMenuAnchor(e) });
         }}
         aria-current={active ? 'true' : undefined}
-        title={execution ? undefined : `${t.title} · ${subtitle}${showProject ? ` · ${c.projectName}` : ''}`}
+        aria-description={modernSquadDescription(cohortModern)}
+        title={execution ? (cohortModern ? MODERN_SQUAD_MEMBER_LABEL : undefined) : withModernSquadLabel(`${t.title} · ${subtitle}${showProject ? ` · ${c.projectName}` : ''}`, cohortModern)}
       >
         {laneKey === 'working' && (
           // Animated activity bar — the visible "alive" signal for a working
@@ -1146,6 +1171,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
             </span>
           )}
           {(!showProject || grouped) && !execution && <span className="agent-card-sub">{subtitle}</span>}
+          {compact && laneKey === 'blocked' && <span className="mobile-agent-attention">Needs you</span>}
           {/* Branch of the agent's cwd — surfaced so a glance tells you which
               branch/worktree each agent is on. Local git only (remote omits it),
               and only for a repo cwd; renders nothing otherwise. */}
@@ -1238,11 +1264,36 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
       </button>
     );
 
-    // Lifecycle controls belong in Squad details or the card context menu. The
-    // Kanban card is a compact status surface, never a button stack.
+    const hostCard = execution && isOrchestrator ? (
+      <div key={t.id} className="agent-run-card">
+        {cardButton}
+        <button
+          type="button"
+          className="icon-btn agent-run-actions"
+          aria-label={`Run actions for ${execution.jobTitle}`}
+          title="Run actions"
+          aria-expanded={executionMenu?.execution.executionId === execution.executionId}
+          onClick={(event) => {
+            setMenu(null);
+            setThreadMenu(null);
+            setLaneMenu(null);
+            const trigger = event.currentTarget;
+            const rect = trigger.getBoundingClientRect();
+            setExecutionMenu(executionMenu?.trigger === trigger ? null : {
+              card: c,
+              execution,
+              trigger,
+              ...clampMenuAnchor({ clientX: rect.left, clientY: rect.bottom + 4 })
+            });
+          }}
+        >
+          <Ellipsis size={16} aria-hidden="true" />
+        </button>
+      </div>
+    ) : cardButton;
     const failedWorkers = isOrchestrator ? execution?.failedWorkers ?? [] : [];
     if (nestedWorkers.length === 0 && failedWorkers.length === 0) {
-      if (!isRetainedWorkerExit(t, dismissedWorkerExits)) return cardButton;
+      if (!isRetainedWorkerExit(t, dismissedWorkerExits)) return hostCard;
       // A failed Squad worker stays until acknowledged; the dismiss control is a sibling, never nested in the card button.
       return (
         <div key={t.id} className="agent-card-retained">
@@ -1261,7 +1312,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
     }
     return (
       <div key={t.id} className="agent-squad">
-        {cardButton}
+        {hostCard}
         {nestedWorkers.length > 0 && <SquadWorkers workers={nestedWorkers} now={now} onInspect={(card) => onInspect(agentFleetItem(card))} onContextMenu={(e, card) => {
           setLaneMenu(null);
           if (card.modernThread) {
@@ -1294,7 +1345,12 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
     );
     const showProjectChip = threadCardShowsProject(Boolean(showProject), grouped);
     const unread = isUnreadThread(item.thread);
-    return (
+    const showThreadMenu = (event: Parameters<typeof openThreadMenu>[0]) => {
+      if (!openThreadMenu(event, item.thread, setThreadMenu)) return;
+      setMenu(null);
+      setLaneMenu(null);
+    };
+    const card = (
       <button
         key={item.id}
         type="button"
@@ -1302,14 +1358,15 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
         data-kind="thread"
         data-squad-transport={isModernSquadThread(item.thread) ? 'MODERN' : undefined}
         {...dragProps(item, laneKey)}
-        onClick={() => onInspect(item)}
-        onContextMenu={(e) => {
-          setMenu(null);
-          setLaneMenu(null);
-          openThreadMenu(e, item.thread, setThreadMenu);
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onInspect(item);
         }}
+        onContextMenu={showThreadMenu}
+        onKeyDown={showThreadMenu}
         aria-current={item.id === activeId ? 'true' : undefined}
-        title={`${item.title} · ${runtime}${showProjectChip ? ` · ${item.projectName}` : ''}`}
+        aria-description={modernSquadDescription(isModernSquadThread(item.thread))}
+        title={withModernSquadLabel(`${item.title} · ${runtime}${showProjectChip ? ` · ${item.projectName}` : ''}`, isModernSquadThread(item.thread))}
       >
         {laneKey === 'working' && (
           <span className="agent-card-activity" aria-hidden="true">
@@ -1334,9 +1391,17 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
             </span>
           )}
           {(!showProject || grouped) && <span className="agent-card-sub">{runtime}</span>}
+          {compact && laneKey === 'blocked' && <span className="mobile-agent-attention">Needs you</span>}
         </span>
       </button>
     );
+    const parent = item.thread.launchParent;
+    return parent ? (
+      <div key={item.id} className="agent-thread-card-with-parent">
+        {card}
+        <ThreadParentLink parent={parent} inCard />
+      </div>
+    ) : card;
   };
 
   const renderScheduleCard = (
@@ -1408,21 +1473,25 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
     );
   };
 
-  const renderLane = (key: string) => {
-    const lane = lanes.find((candidate) => candidate.key === key);
-    if (!lane) return null;
-    if (lane.cards.length === 0) return <div className="agents-lane-empty" aria-hidden="true" />;
-    if (!showProject) return lane.cards.map((item) => renderItem(item, lane.key));
-    return groupFleetByProject(lane.cards, projectOrder, projects, hosts).map((group) => (
+  const renderCards = (items: FleetItem[], laneFor: (item: FleetItem) => LaneKey) => {
+    if (items.length === 0) return <div className="agents-lane-empty" aria-hidden="true" />;
+    if (!showProject) return items.map((item) => renderItem(item, laneFor(item)));
+    return groupFleetByProject(items, projectOrder, projects, hosts).map((group) => (
       <div key={group.key} className="agents-lane-group">
         <div className="agents-lane-group-head" title={group.projectName}>
           <span className="agents-lane-group-dot" style={group.projectColor ? { background: group.projectColor } : undefined} aria-hidden="true" />
           <span className="agents-lane-group-name">{group.projectName}</span>
           <span className="agents-lane-group-count">{group.cards.length}</span>
         </div>
-        {group.cards.map((item) => renderItem(item, lane.key, true))}
+        {group.cards.map((item) => renderItem(item, laneFor(item), true))}
       </div>
     ));
+  };
+  const renderMobileLane = (key?: LaneKey) => {
+    const lane = lanes.find((candidate) => candidate.key === key);
+    if (lane) return renderCards(lane.cards, () => lane.key);
+    const membership = new Map<FleetItem, LaneKey>(lanes.flatMap(({ key, cards }) => cards.map((item) => [item, key] as const)));
+    return renderCards([...membership.keys()], (item) => membership.get(item)!);
   };
 
   return (
@@ -1430,7 +1499,8 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
       {compact ? (
         <MobileAgentBoard
           lanes={lanes.map((lane) => ({ key: lane.key, label: lane.label, count: lane.cards.length, icon: <lane.icon size={16} /> }))}
-          renderLane={renderLane}
+          search={mobileSearch}
+          renderLane={renderMobileLane}
         />
       ) : <Kanban label="Agents board. Drag agents to Idle to stop, or Done to close after one minute. Drag empty space to pan; two-finger scroll also pans.">
         {lanes.map((lane) => {
@@ -1474,7 +1544,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
                 });
               }}
             >
-              {renderLane(lane.key)}
+              {renderCards(lane.cards, () => lane.key)}
             </KanbanColumn>
           );
         })}
@@ -1487,9 +1557,16 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
       )}
       {executionMenu && (
         <div
+          ref={executionMenuRef}
           className="tab-context-menu"
+          role="group"
+          aria-label="Squad run actions"
           style={{ top: executionMenu.y, left: executionMenu.x }}
-          onMouseDown={(event) => event.stopPropagation()}
+          onBlur={(event) => {
+            if (event.relatedTarget && event.relatedTarget !== executionMenu.trigger && !event.currentTarget.contains(event.relatedTarget)) {
+              setExecutionMenu(null);
+            }
+          }}
         >
           <button onClick={() => { onInspect(agentFleetItem(executionMenu.card)); setExecutionMenu(null); }}>Inspect details</button>
           {executionMenu.execution.retainedWorktree?.disposition !== 'left' && executionMenu.execution.retainedWorktree && executionMenu.execution.stateVersion !== undefined && <>
@@ -1524,28 +1601,29 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, execu
               <div className="tab-context-sep" />
               <button
                 className="tab-context-danger"
-                onClick={async () => {
-                  const { execution } = executionMenu;
+                onClick={() => {
+                  setRunToClose(executionMenu);
                   setExecutionMenu(null);
-                  try {
-                    const result = await window.cc.executionBoard.dismiss(execution.projectId, execution.executionId);
-                    if (!result.ok) {
-                       useUi.getState().pushToast(`Squad run dismissal failed: ${result.message ?? result.code}`, 'error');
-                      return;
-                    }
-                    useData.getState().dismissTerminals(result.value.dismissedSessionIds);
-                    onDismissExecution?.(execution.executionId);
-                  } catch (err) {
-                    console.error(`[AgentBoard] ${execution.executionId} dismiss failed`, err);
-                     useUi.getState().pushToast(`Squad run dismissal failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-                  }
                 }}
               >
-                Dismiss
+                Close run and agents…
               </button>
             </>
           )}
         </div>
+      )}
+      {runToClose && (
+        <CloseSquadRunDialog
+          execution={runToClose.execution}
+          onCancel={() => {
+            runToClose.trigger.focus({ preventScroll: true });
+            setRunToClose(null);
+          }}
+          onClosed={() => {
+            onDismissExecution?.(runToClose.execution.executionId);
+            setRunToClose(null);
+          }}
+        />
       )}
       {laneMenu &&
         (typeof document === 'undefined'

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { useExclusivePopover } from './use-exclusive-popover.js';
@@ -132,6 +132,8 @@ export interface PopoverPicklistProps<T extends string> {
   triggerClassName?: string;
   /** Optional data-testid on the trigger button. */
   triggerTestId?: string;
+  /** Field validation, help text, and sizing supplied by the owning form. */
+  triggerProps?: Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-describedby' | 'aria-invalid' | 'style'>;
   /** Optional leading icon inside the trigger. */
   triggerIcon?: ReactNode;
   /** Minimum popover width in px; defaults to 200. */
@@ -218,6 +220,7 @@ export function PopoverPicklist<T extends string>({
   className = '',
   triggerClassName = 'launch-model-picker-trigger',
   triggerTestId,
+  triggerProps,
   triggerIcon,
   minWidth = 200,
   anchorToParent = false
@@ -244,7 +247,9 @@ export function PopoverPicklist<T extends string>({
 
   const optionId = (option: PopoverPicklistOption<T>) => `${menuId}-${option.value}`;
   const selectOption = (option: PopoverPicklistOption<T> | undefined) => {
-    if (!option || option.disabled) return;
+    if (!option || option.disabled || triggerRef.current?.matches(':disabled')) return;
+    // A choice can navigate or open another dialog. Let it manage focus from the field.
+    triggerRef.current?.focus({ preventScroll: true });
     onChange(option.value);
     setOpen(false);
   };
@@ -259,8 +264,9 @@ export function PopoverPicklist<T extends string>({
     });
   };
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement | HTMLInputElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
+    if (event.key === 'Tab') {
+      // Let the browser advance from the field, including inside a dialog's tab order.
+      triggerRef.current?.focus({ preventScroll: true });
       setOpen(false);
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -314,7 +320,13 @@ export function PopoverPicklist<T extends string>({
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      // Dialog libraries can dismiss on document capture, before React handlers run.
+      if (menuRef.current?.contains(event.target as Node)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      setOpen(false);
     };
     // Capture phase: a modal dialog (e.g. the New Agent launcher) stops
     // mousedown propagation on its own container to keep clicks inside it from
@@ -323,10 +335,10 @@ export function PopoverPicklist<T extends string>({
     // never see clicks made inside that modal. Capture fires top-down BEFORE bubble,
     // so it can't be blocked by a descendant's later stopPropagation call.
     document.addEventListener('mousedown', close, true);
-    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('mousedown', close, true);
-      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [open]);
 
@@ -337,7 +349,10 @@ export function PopoverPicklist<T extends string>({
       setActiveIndex(selectedIndex >= 0 ? selectedIndex : Math.max(0, firstEnabledIndex));
     } else {
       setQuery('');
-      if (wasOpenRef.current) triggerRef.current?.focus({ preventScroll: true });
+      const trigger = triggerRef.current;
+      if (wasOpenRef.current && trigger && trigger.ownerDocument.activeElement === trigger.ownerDocument.body) {
+        trigger.focus({ preventScroll: true });
+      }
     }
     wasOpenRef.current = open;
   }, [open, searchable, value]);
@@ -357,9 +372,11 @@ export function PopoverPicklist<T extends string>({
 
   useEffect(() => {
     if (!open || !activeOption || activeOption.sticky) return;
-    const node = menuRef.current?.querySelector(`[id="${CSS.escape(optionId(activeOption))}"]`);
-    const list = node?.closest<HTMLElement>('.launch-model-picker-options');
-    if (!node || !list) return;
+    const menu = menuRef.current;
+    const node = menu?.ownerDocument.getElementById(optionId(activeOption));
+    if (!node || !menu?.contains(node)) return;
+    const list = node.closest<HTMLElement>('.launch-model-picker-options');
+    if (!list) return;
     const option = node.getBoundingClientRect();
     const bounds = list.getBoundingClientRect();
     if (option.bottom > bounds.bottom) list.scrollTop += option.bottom - bounds.bottom;
@@ -369,6 +386,7 @@ export function PopoverPicklist<T extends string>({
   return (
     <>
       <button
+        {...triggerProps}
         ref={triggerRef}
         id={id}
         type="button"
@@ -464,7 +482,8 @@ export function PopoverPicklist<T extends string>({
             </div>
           )}
         </div>,
-        document.body
+        // Keep a nested menu within its dialog's focus and outside-click boundary.
+        triggerRef.current?.closest('dialog[open], [role="dialog"]') ?? document.body
       )}
     </>
   );

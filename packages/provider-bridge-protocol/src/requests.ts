@@ -67,7 +67,17 @@ const sessionConstructionFields = {
 };
 
 export const modelListParamsSchema = z
-  .object({ cwd: z.string().min(1).optional() })
+  .object({
+    cwd: z.string().min(1).optional(),
+    /**
+     * Background refresh. A bridge with a cheap list command must not start a
+     * provider session: it answers from that listing (flagged `detail: "basic"`)
+     * or fails so the caller keeps its previous catalog. A bridge without one
+     * may ignore `lazy` and return a full result; the host then stops
+     * requesting lazy for that provider.
+     */
+    lazy: z.boolean().optional(),
+  })
   .passthrough();
 
 export const threadStartParamsSchema = z
@@ -228,6 +238,8 @@ export const modelListResultSchema = z
   .object({
     models: z.array(availableModelSchema),
     selectedOnlyModels: z.array(availableModelSchema).default([]),
+    /** `basic`: ids only, no per-model reasoning or mode detail. */
+    detail: z.literal("basic").optional(),
     acpMode: z.object({
       currentValue: z.string().optional(),
       options: z.array(z.object({ value: z.string(), name: z.string().optional() })),

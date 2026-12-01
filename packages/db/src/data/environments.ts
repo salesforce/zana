@@ -142,13 +142,15 @@ export function findProjectEnvironmentByHostPath(
   db: ZccDatabase,
   projectId: string,
   hostId: string,
-  path: string
+  path: string,
+  requestedPath?: string
 ): EnvironmentRow | null {
+  // Before registration paths were canonicalized, rows could retain a symlinked spelling.
   const row = db.sqlite.prepare(
     `SELECT * FROM environments
-     WHERE project_id = ? AND host_id = ? AND path = ? AND status NOT IN ('destroyed')
-     LIMIT 1`
-  ).get(projectId, hostId, path) as EnvironmentSqlRow | undefined;
+     WHERE project_id = ? AND host_id = ? AND path IN (?, ?) AND status != 'destroyed'
+     ORDER BY CASE WHEN path = ? THEN 0 ELSE 1 END LIMIT 1`
+  ).get(projectId, hostId, path, requestedPath ?? path, path) as EnvironmentSqlRow | undefined;
   return row ? toEnvironment(row) : null;
 }
 

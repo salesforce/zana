@@ -35,12 +35,14 @@ import { listThreadProviders } from '../services/threads/thread-provider-catalog
 import type { ProductHttpContext } from './product-context.js';
 import { conversationThreadOutput } from '../plugins/thread-events.js';
 import { readHostFile } from './files-via-host.js';
-import type { PluginSdkProject, PluginSdkThreadSummary } from '@zana-ai/zcc-plugin-sdk/server';
+import type { PluginSdkInboxPushArgs, PluginSdkProject, PluginSdkThreadSummary } from '@zana-ai/zcc-plugin-sdk/server';
 import { resolvePluginDefaultExecutionOptions, overlayCustomModels } from '../services/threads/thread-execution-options.js';
 import { readLastThreadExecution } from '../services/threads/thread-last-execution.js';
 import { asControlResult, callControlAsProductServer } from './cli-agent-ops.js';
 import type { Persona, PersonaInput, TeamInput } from '@zana-ai/zcc-domain/product';
 import { isProjectColor } from '@zana-ai/zcc-domain/project-colors';
+import { projectSources } from '@zana-ai/zcc-domain/project';
+import { listPublicHosts } from '../services/hosts/host-public.js';
 import { harnessEffectiveDefault, harnessVerifyBundle } from './harness-via-rpc.js';
 import { listJsonFiles } from './disk-json.js';
 import {
@@ -56,11 +58,12 @@ import { ThreadCreateError } from './thread-create.js';
 import { resolveProjectHost } from './project-host.js';
 import { InteractionService } from '../services/interactions/interaction-service.js';
 import { startInteractionMaintenance } from '../services/interactions/interaction-maintenance.js';
+import { recordConversationInput } from './record-conversation.js';
 import { attributedPromptInput } from '../plugins/plugin-message-source.js';
 
 export async function productPushInbox(
   ctx: Pick<ProductHttpContext, 'projects' | 'inbox'>,
-  args: { pluginId: string; projectId: string; comments: string }
+  args: PluginSdkInboxPushArgs & { pluginId: string }
 ): Promise<{ id: string }> {
   const project = ctx.projects.list().find((row) => row.id === args.projectId);
   if (!project) throw new Error('unrecognized projectId');
@@ -68,16 +71,31 @@ export async function productPushInbox(
     projectId: args.projectId,
     projectLabel: project.name,
     comments: args.comments,
-    extensionSource: { extensionId: args.pluginId }
+    extensionSource: { extensionId: args.pluginId },
+    ...(args.offerAgentFix === true && { offerAgentFix: true })
   });
   return { id: entry.id };
 }
 
 export function productListProjects(
-  ctx: Pick<ProductHttpContext, 'projects'> & Partial<Pick<ProductHttpContext, 'db'>>
+  ctx: Pick<ProductHttpContext, 'projects'> & Partial<Pick<ProductHttpContext, 'db' | 'hostHub'>>
 ): PluginSdkProject[] {
   const localHostId = ctx.db ? getPrimaryHost(ctx.db)?.id : undefined;
-  return ctx.projects.list().map((row) => ({ id: row.id, name: row.name, path: row.path, local: !row.remote && (!row.hostId || row.hostId === localHostId), ...(row.icon ? { icon: row.icon } : {}), ...(isProjectColor(row.color) ? { color: row.color } : {}), ...(row.quickAgent === true ? { quickAgent: true } : {}) }));
+  const hosts = ctx.db && ctx.hostHub ? new Map(listPublicHosts(ctx.db, ctx.hostHub).map(host => [host.id, host])) : null;
+  return ctx.projects.list().map((row) => {
+    const defaultHostId = row.hostId ?? (row.remote ? undefined : localHostId);
+    const sourceIds = row.remote ? (defaultHostId ? [defaultHostId] : [])
+      : projectSources({ ...row, remote: undefined }, localHostId).map(source => source.hostId);
+    const executionMachines = hosts ? [...new Set(sourceIds)].flatMap(id => {
+      const host = hosts.get(id);
+      return host ? [{ id, name: host.name, connected: host.status === 'connected', isDefault: id === defaultHostId }] : [];
+    }) : undefined;
+    return {
+      id: row.id, name: row.name, path: row.path, local: !row.remote && (!row.hostId || row.hostId === localHostId),
+      ...(row.icon ? { icon: row.icon } : {}), ...(isProjectColor(row.color) ? { color: row.color } : {}),
+      ...(row.quickAgent === true ? { quickAgent: true } : {}), ...(executionMachines ? { executionMachines } : {})
+    };
+  });
 }
 
 /**
@@ -247,7 +265,10 @@ export function createAttachedProductPluginService(
       return interactions.resolve(interactionId, generation, 'cancelled');
     },
     onAgentCapabilitiesChanged: opts?.onAgentCapabilitiesChanged,
-    onAppsChanged: opts?.onAppsChanged,
+    onAppsChanged: apps => {
+      ctx.hub.emit('plugin-apps:changed', null);
+      return opts?.onAppsChanged?.(apps);
+    },
     getAppConfig: () => ctx.config.getConfig(),
     watchBuiltinPluginSources:
       opts?.watchBuiltinPluginSources ?? process.env.ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD === '1',
@@ -316,6 +337,7 @@ export function createAttachedProductPluginService(
         hostId: thread.hostId,
         providerId: thread.providerId,
         scope: provider?.models?.scope ?? 'workspace',
+        refresh: provider?.models?.refresh,
         bridgeLaunch: bridgeLaunchForProvider(thread.providerId, ctx.pluginHostArtifacts),
         ...(environment?.path ? { cwd: environment.path } : {}),
         ...(last.model ? { requiredModel: last.model } : {})
@@ -361,6 +383,7 @@ export function createAttachedProductPluginService(
         hostId: ctx.hostHub.resolveHostId(environment?.hostId ?? hostId),
         providerId,
         scope: provider?.models?.scope ?? 'workspace',
+        refresh: provider?.models?.refresh,
         bridgeLaunch: bridgeLaunchForProvider(providerId, ctx.pluginHostArtifacts),
         ...(environment?.path ? { cwd: environment.path } : {})
       });
@@ -421,6 +444,7 @@ export function createAttachedProductPluginService(
       hostId,
       serviceTier,
       pluginMetadata,
+      record,
       messageSource,
       agentContext
     }) => {
@@ -460,11 +484,13 @@ export function createAttachedProductPluginService(
       const planned = prompt && routing?.slashPlan ? slashPlanPromptInput(prompt) : null;
       let thread: Awaited<ReturnType<typeof createConversationFromRequest>>;
       try {
+        const firstInput = prompt ? (planned ? [planned.input] : attributedPromptInput(prompt, { agentContext })) : [];
         thread = await createConversationFromRequest(ctx, {
           projectId,
           providerId: resolved.providerId,
           input: prompt ? [planned?.text ?? prompt] : [],
-          promptInput: prompt ? (planned ? [planned.input] : attributedPromptInput(prompt, { agentContext })) : [],
+          promptInput: record ? await recordConversationInput(ctx, firstInput, record.binding.page, undefined, record.content) : firstInput,
+          ...(record && { recordBinding: record.binding }),
           ...(messageSource ? { messageSource } : {}),
           ...(deferFirstTurn ? { deferFirstTurn: routing?.slashPlan ? 'slash-plan' : true } : {}),
           title: title?.trim() || `Plugin: ${pluginId}`,
@@ -530,6 +556,7 @@ export async function startAttachedProductPluginService(
           hostId,
           providerId: provider.id,
           scope: 'host',
+          refresh: provider.models?.refresh,
           prewarm: true,
           bridgeLaunch: bridgeLaunchForProvider(provider.id, ctx.pluginHostArtifacts)
         }).catch(() => undefined);

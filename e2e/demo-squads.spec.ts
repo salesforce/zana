@@ -89,7 +89,8 @@ test('demo: define and launch a Squad', async ({ app }) => {
     await app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900));
     await page.evaluate((bin) => window.cc.config.set({
       teamJobLaunchEnabled: true, sponsorPromptDismissed: true, claudeBinary: bin, codexBinary: bin,
-      trustZccToolsEnabled: false, tmuxScope: 'off', defaultHarness: 'claude', opencodeBinary: undefined
+      trustZccToolsEnabled: false, tmuxScope: 'off', defaultHarness: 'claude', opencodeBinary: undefined,
+      squadDefaultTransport: 'CLI'
     }), agent.path);
     await page.evaluate(async (path) => {
       const added = await window.cc.projects.add(path);
@@ -248,7 +249,10 @@ test('demo: define and launch a Squad', async ({ app }) => {
     await expect(card).toBeVisible({ timeout: 30_000 });
     await beat(600);
     await caption('Flow view shows who is working and how work hands off');
-    await tap(page, page.getByRole('button', { name: 'Flow view' }));
+    await tap(page, page.getByRole('button', { name: 'Squads view' }));
+    const squads = page.getByRole('region', { name: 'Squads', exact: true });
+    await pick(page, squads.getByRole('button', { name: 'Project', exact: true }), 'Project', 'atlas-site');
+    await tap(page, squads.getByRole('button', { name: 'Map', exact: true }));
     await expect(page.locator('svg.squad-flow-edges path.squad-flow-edge').first()).toBeVisible({ timeout: 30_000 });
     await beat(2600);
     await tap(page, page.getByRole('button', { name: 'Board view' }));
@@ -263,6 +267,7 @@ test('demo: define and launch a Squad', async ({ app }) => {
       return '';
     }), { timeout: 60_000, intervals: [500] }).toContain('label');
     await tap(page, page.getByTestId('nav-inbox'));
+    await page.getByRole('button', { name: 'Split view', exact: true }).click();
     const pinned = page.locator('.inbox-questions-pinned');
     await expect(pinned.getByText('Needs your answer', { exact: true })).toBeVisible({ timeout: 15_000 });
     await tap(page, pinned.getByText(/Atlas/).first());

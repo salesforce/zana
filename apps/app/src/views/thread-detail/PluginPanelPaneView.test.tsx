@@ -1,3 +1,5 @@
+import { ProfileBinding } from '../../components/work-modes/profile-binding.js';
+import type { PluginNavPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -7,7 +9,7 @@ const slots = vi.hoisted(() => ({
     id: string;
     path?: string;
     generation: number;
-    component: (props: { pluginId: string; subPath: string }) => unknown;
+    component: (props: PluginNavPanelProps) => unknown;
   }>,
   modules: [] as Array<{ id: string; title: string; loadError?: string }>
 }));
@@ -53,6 +55,29 @@ describe('PluginPanelPaneView', () => {
     );
     expect(html).toContain('slot:tasks');
     expect(html).not.toContain('compiled-module');
+    slots.panels = [];
+  });
+
+  it('exposes profile bindings only to the selected provider page', () => {
+    slots.panels = [{ pluginId: 'records', id: 'queue', generation: 1,
+      component: ({viewProfile}) => <span>{viewProfile?.connectionId ?? 'unbound'}</span> }];
+    const html = (provider: string) => renderToStaticMarkup(<ProfileBinding.Provider value={{
+      provider, binding: { id: 'my-profile', connectionId: 'test-org', showContext: false, setConnection() {} }
+    }}><PluginPanelPaneView pluginId="records" panelPath="queue" subPath="today" /></ProfileBinding.Provider>);
+    expect(html('records/queue')).toContain('test-org');
+    expect(html('records/archive')).toContain('unbound');
+    slots.panels = [];
+  });
+
+  it('binds a borrowed page by contributor even when another panel belongs to the same plugin', () => {
+    const binding = { id: 'personal', connectionId: 'primary-org', showContext: true, setConnection() {} };
+    const contributors = new Map([['records/queue', { ...binding, connectionId: 'support-org' }]]);
+    const component = ({ viewProfile }: PluginNavPanelProps) => <span>{viewProfile?.connectionId ?? 'unbound'}</span>;
+    slots.panels = ['queue', 'archive'].map(id => ({ pluginId: 'records', id, generation: 1, component }));
+    const render = (id: string) => renderToStaticMarkup(<ProfileBinding.Provider value={{ provider: 'native/main', binding, contributors }}>
+      <PluginPanelPaneView pluginId="records" panelPath={id} subPath="today" /></ProfileBinding.Provider>);
+    expect(render('queue')).toContain('support-org');
+    expect(render('archive')).toContain('unbound');
     slots.panels = [];
   });
 

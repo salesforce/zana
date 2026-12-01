@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { UnassignedProjectsDialog } from './UnassignedProjects.js';
@@ -79,12 +80,12 @@ describe('UnassignedProjectsDialog', () => {
     expect(card.textContent).toContain('Alpha · Beta · +3');
     expect(dialog.textContent).not.toContain('far-1');
     expect(dialog.textContent).not.toMatch(/Workspace/);
-    const select = within(dialog).getByLabelText('Your Project for Sender App') as HTMLSelectElement;
-    expect(select.value).toBe('p1');
+    const select = within(dialog).getByLabelText('Your Project for Sender App');
+    expect(select.textContent).toBe('App');
     expect(within(dialog).getByText('Suggested · same name')).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'Map 5 docs to App' })).toBeTruthy();
     expect(calls).toEqual([]);
-    fireEvent.change(select, { target: { value: 'p2' } });
+    choosePicklistValue(select, 'p2');
     expect(within(dialog).queryByText(/Suggested/)).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Map 5 docs to Site' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
@@ -100,7 +101,7 @@ describe('UnassignedProjectsDialog', () => {
     render([{ ...item, docCount: 1, suggestion: null }], harness);
     expect(screen.getByText(/1 doc · from another computer/)).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Map docs' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText('Your Project for Sender App'), { target: { value: 'p2' } });
+    choosePicklistValue(screen.getByLabelText('Your Project for Sender App'), 'p2');
     expect(screen.getByRole('button', { name: 'Map 1 doc to Site' })).toBeTruthy();
   });
 
@@ -177,7 +178,8 @@ describe('UnassignedProjectsDialog', () => {
     let calls = 0;
     const { harness } = setup(async () => ({}), { projects: () => (calls += 1, calls === 1 ? [{ id: 'p1', name: 'App' }] : [{ id: 'p1', name: 'App' }, { id: 'p9', name: 'Brand new' }]) });
     harness.render(<UnassignedProjectsDialog unassigned={[{ ...item, suggestion: null }]} projects={[{ id: 'p1', name: 'App' }]} onClose={() => undefined} onChanged={() => undefined} />);
-    await waitFor(() => expect(screen.getByRole('option', { name: 'App' })).toBeTruthy());
+    fireEvent.click(await screen.findByRole('button', { name: 'Your Project for Sender App' }));
+    expect(await screen.findByRole('option', { name: 'App' })).toBeTruthy();
     fireEvent.focus(window);
     expect(await screen.findByRole('option', { name: 'Brand new' })).toBeTruthy();
   });
@@ -188,7 +190,7 @@ describe('UnassignedProjectsDialog', () => {
     });
     const onChanged = vi.fn();
     render([{ ...item, suggestion: null }], harness, onChanged);
-    fireEvent.change(screen.getByLabelText('Your Project for Sender App'), { target: { value: 'p1' } });
+    choosePicklistValue(screen.getByLabelText('Your Project for Sender App'), 'p1');
     fireEvent.click(screen.getByRole('button', { name: 'Map 2 docs to App' }));
     await waitFor(() => expect(harness.toasts.some((toast) => toast.kind === 'error' && toast.message.includes('nope'))).toBe(true));
     expect(onChanged).not.toHaveBeenCalled();
@@ -318,7 +320,7 @@ describe('hostile foreign project ids', () => {
     fireEvent.click(toggle);
     expect((await screen.findByRole('list', { name: 'Doc titles' })).textContent).toContain('Alpha');
     expect(loads).toEqual([id]);
-    fireEvent.change(screen.getByLabelText('Your Project for Sender App'), { target: { value: 'p2' } });
+    choosePicklistValue(screen.getByLabelText('Your Project for Sender App'), 'p2');
     fireEvent.click(screen.getByRole('button', { name: 'Map 2 docs to Site' }));
     await waitFor(() => expect(calls).toEqual([{ foreignProjectId: id, localProjectId: 'p2' }]));
   });
