@@ -431,6 +431,14 @@ describe("provider registry", () => {
       },
     });
 
+    expect(provider.buildCommandPlan({ type: "model/list", lazy: true })).toMatchObject({
+      method: "model/list",
+      params: { lazy: true },
+    });
+    expect(
+      provider.buildCommandPlan({ type: "model/list" }),
+    ).not.toMatchObject({ params: { lazy: true } });
+
     const startPlan = provider.buildCommandPlan({
       type: "thread/start",
       threadId: "thread-1",

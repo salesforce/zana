@@ -147,6 +147,8 @@ export interface PluginProviderExtensionKindDeclaration {
   state?: StandardSchemaV1;
 }
 export type PluginProviderModelCatalogScope = "host" | "workspace";
+/** How often the host refreshes a provider's model catalog. */
+export type PluginProviderModelRefresh = "default" | "infrequent";
 export interface PluginProviderFallbackModel {
   id: string;
   /** Picker display name ("Opus 5 (1M)"). */
@@ -216,6 +218,8 @@ export interface PluginProviderDeclaration {
   models?: {
     fallback?: readonly PluginProviderFallbackModel[];
     scope?: PluginProviderModelCatalogScope;
+    /** `"infrequent"`: one model probe is expensive (e.g. creates a provider-side session); the host refreshes it about hourly. */
+    refresh?: PluginProviderModelRefresh;
   };
   env?: { passthrough: readonly string[] };
   experimental_nativeSkillRoots?: PluginProviderNativeRoots;

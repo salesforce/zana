@@ -321,6 +321,7 @@ export function createProductHttpContext(
             hostId,
             providerId: provider.id,
             scope: 'host',
+            refresh: provider.models?.refresh,
             prewarm: true,
             bridgeLaunch: bridgeLaunchForProvider(provider.id, ctx.pluginHostArtifacts)
           }).catch(() => undefined);

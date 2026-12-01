@@ -35,6 +35,12 @@ const acpBridgeAgentCommandSchema = z.object({
   args: z.array(z.string()),
   cwd: z.string().min(1).optional(),
   envVars: z.record(z.string(), z.string()).optional(),
+  sessionCleanup: z
+    .object({ command: z.string().min(1), args: z.array(z.string()) })
+    .optional(),
+  discoveryListCommand: z
+    .object({ command: z.string().min(1), args: z.array(z.string()) })
+    .optional(),
 });
 export type AcpBridgeAgentCommand = z.infer<typeof acpBridgeAgentCommandSchema>;
 

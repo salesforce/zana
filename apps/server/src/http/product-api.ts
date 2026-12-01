@@ -4038,6 +4038,7 @@ export async function handleProductHttp(
               hostId,
               providerId,
               scope: provider?.models?.scope ?? 'workspace',
+              refresh: provider?.models?.refresh,
               bridgeLaunch: bridgeLaunchForProvider(providerId, ctx.pluginHostArtifacts),
               ...(scope.cwd ? { cwd: scope.cwd } : {}),
               forceRefresh

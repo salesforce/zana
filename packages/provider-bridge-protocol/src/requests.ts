@@ -67,7 +67,15 @@ const sessionConstructionFields = {
 };
 
 export const modelListParamsSchema = z
-  .object({ cwd: z.string().min(1).optional() })
+  .object({
+    cwd: z.string().min(1).optional(),
+    /**
+     * Background refresh: the bridge must not start a provider session. It may
+     * answer from a cheap listing (flagged `detail: "basic"`) or fail so the
+     * caller keeps its previous catalog.
+     */
+    lazy: z.boolean().optional(),
+  })
   .passthrough();
 
 export const threadStartParamsSchema = z
@@ -228,6 +236,8 @@ export const modelListResultSchema = z
   .object({
     models: z.array(availableModelSchema),
     selectedOnlyModels: z.array(availableModelSchema).default([]),
+    /** `basic`: ids only, no per-model reasoning or mode detail. */
+    detail: z.literal("basic").optional(),
     acpMode: z.object({
       currentValue: z.string().optional(),
       options: z.array(z.object({ value: z.string(), name: z.string().optional() })),

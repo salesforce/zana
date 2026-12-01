@@ -1337,7 +1337,7 @@ describe('agent runtime thread adapter', () => {
       createRuntime: options => {
         const runtime = createAgentRuntimeWithAdapters({ ...options, adapterFactory: () => createFakeAdapter({ scriptPath: fakeProviderScriptPath }) });
         vi.spyOn(runtime, 'providerHealth').mockImplementation(async input => { captured.push(input); return { supported: false }; });
-        vi.spyOn(runtime, 'listModels').mockImplementation(async input => { captured.push(input); return { models: [], selectedOnlyModels: [] }; });
+        vi.spyOn(runtime, 'listModels').mockImplementation(async input => { captured.push(input); return { models: [], selectedOnlyModels: [], ...(input.lazy ? { detail: 'basic' as const } : {}) }; });
         vi.spyOn(runtime, 'startThread').mockImplementation(async input => { captured.push(input); return { providerThreadId: 'provider-thread' }; });
         vi.spyOn(runtime, 'resumeThread').mockImplementation(async input => { captured.push(input); return { providerThreadId: 'provider-resumed' }; });
         return runtime;
@@ -1346,6 +1346,10 @@ describe('agent runtime thread adapter', () => {
     try {
       await adapter.providerHealth({ providerId: 'acp-opencode', bridgeLaunch, cwd });
       await adapter.listModels({ providerId: 'acp-opencode', bridgeLaunch, cwd });
+      expect(captured.at(-1)).not.toHaveProperty('lazy');
+      const lazyListed = await adapter.listModels({ providerId: 'acp-opencode', bridgeLaunch, cwd, lazy: true });
+      expect(captured.pop()).toMatchObject({ lazy: true });
+      expect(lazyListed.detail).toBe('basic');
       await adapter.startWork({ providerId: 'acp-opencode', bridgeLaunch, cwd, threadId: 'thread-one', environmentId: 'env-one', projectId: 'project', input: [] });
       await adapter.resumeWork({ providerId: 'acp-opencode', bridgeLaunch, cwd, threadId: 'thread-two', environmentId: 'env-one', projectId: 'project', providerThreadId: 'provider-thread' });
       expect(captured).toHaveLength(4);

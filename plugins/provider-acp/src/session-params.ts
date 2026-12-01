@@ -56,6 +56,17 @@ export interface AcpAgentCommandParam {
   args: string[];
   cwd?: string;
   envVars?: Record<string, string>;
+  /**
+   * Deletes a throwaway discovery session from the agent's store; the literal
+   * arg token `{sessionId}` is substituted. Set only on the discovery `agent`.
+   */
+  sessionCleanup?: { command: string; args: string[] };
+  /**
+   * Cheap CLI that prints one model id per line. A lazy (background) refresh
+   * runs it instead of starting a discovery session. Set only on the
+   * discovery `agent`.
+   */
+  discoveryListCommand?: { command: string; args: string[] };
 }
 
 /** What the bridge needs to discover an agent's models. */
@@ -88,6 +99,11 @@ export interface AcpModelListParams {
   parameterizedModelPicker: boolean;
   reasoningCli?: AcpAgentReasoningCli;
   nativeReasoning?: AcpAgentNativeReasoning;
+  /**
+   * Background refresh: never start a discovery session. Answered from the
+   * agent's `discoveryListCommand` (basic models) or an error.
+   */
+  lazy?: boolean;
 }
 
 /**
@@ -226,10 +242,27 @@ function buildAcpModelDiscoveryAgentCommand(
     args: [...profile.agentCommand.args],
     ...(profile.cwd !== undefined ? { cwd: profile.cwd } : {}),
     ...(profile.env !== undefined ? { envVars: profile.env } : {}),
+    ...(profile.discoverySessionCleanup !== undefined
+      ? {
+          sessionCleanup: {
+            command: profile.discoverySessionCleanup.command,
+            args: [...profile.discoverySessionCleanup.args],
+          },
+        }
+      : {}),
+    ...(profile.discoveryListCommand !== undefined
+      ? {
+          discoveryListCommand: {
+            command: profile.discoveryListCommand.command,
+            args: [...profile.discoveryListCommand.args],
+          },
+        }
+      : {}),
   };
 }
 
 interface AcpModelListOptions {
+  lazy?: boolean;
   parameterizedModelPicker: boolean;
   primaryModels?: readonly string[];
   reasoningProbePriorityModelIds: readonly string[];
@@ -255,6 +288,7 @@ export function buildAcpModelListParams(
       primaryModels,
       reasoningProbePriorityModelIds,
       parameterizedModelPicker: options.parameterizedModelPicker,
+      ...(options.lazy === true ? { lazy: true } : {}),
     };
   }
   const listCommand = buildAcpModelListCommand(profile);
@@ -265,6 +299,7 @@ export function buildAcpModelListParams(
     primaryModels,
     reasoningProbePriorityModelIds,
     parameterizedModelPicker: options.parameterizedModelPicker,
+    ...(options.lazy === true ? { lazy: true } : {}),
     ...(profile.reasoningCli !== undefined
       ? { reasoningCli: profile.reasoningCli }
       : {}),

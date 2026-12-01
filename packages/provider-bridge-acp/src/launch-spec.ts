@@ -52,6 +52,20 @@ export const acpLaunchSpecSchema = z
     nativeReasoning: acpNativeReasoningSchema.optional(),
     nativeSkillRoots: acpNativeSkillRootsSchema.optional(),
     permissionCli: acpPermissionCliSchema.optional(),
+    discoverySessionCleanup: z
+      .object({
+        command: z.string().min(1),
+        args: z.array(z.string()),
+      })
+      .strict()
+      .optional(),
+    discoveryListCommand: z
+      .object({
+        command: z.string().min(1),
+        args: z.array(z.string()),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type AcpLaunchSpec = z.infer<typeof acpLaunchSpecSchema>;
@@ -68,6 +82,8 @@ export function normalizeAcpLaunchSpec(spec: AcpLaunchSpec): AcpLaunchSpec {
     nativeReasoning,
     nativeSkillRoots,
     permissionCli,
+    discoverySessionCleanup,
+    discoveryListCommand,
   } = spec;
   const permissionCliHasMode =
     permissionCli?.full !== undefined ||
@@ -88,5 +104,9 @@ export function normalizeAcpLaunchSpec(spec: AcpLaunchSpec): AcpLaunchSpec {
     ...(permissionCli !== undefined && permissionCliHasMode
       ? { permissionCli }
       : {}),
+    ...(discoverySessionCleanup !== undefined
+      ? { discoverySessionCleanup }
+      : {}),
+    ...(discoveryListCommand !== undefined ? { discoveryListCommand } : {}),
   };
 }

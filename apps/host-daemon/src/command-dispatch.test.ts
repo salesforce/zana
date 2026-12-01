@@ -1334,6 +1334,36 @@ describe('host command dispatch', () => {
     expect(listed).toMatchObject({ models: [{ displayName: 'Live Model' }] });
   });
 
+  it('passes the lazy flag to the runtime only when set', async () => {
+    const seen: Array<{ lazy?: boolean }> = [];
+    const runtime = createCommandRuntime({
+      verifyProviders: async () => installedClaude,
+      listModels: async (input) => {
+        seen.push({ ...(input.lazy === undefined ? {} : { lazy: input.lazy }) });
+        return { models: [], selectedOnlyModels: [], detail: 'basic' };
+      }
+    });
+    const base = {
+      type: 'provider.list_models' as const,
+      providerId: 'codex',
+      bridgeLaunch: {
+        pluginId: 'provider-codex',
+        source: { kind: 'daemon-bundled' as const, id: 'codex' },
+        capabilities: {
+          supportsServiceTier: true,
+          permissionModes: ['full'],
+          supportsThreadArchive: false,
+          supportsThreadRename: true,
+          fork: 'checkpoint' as const
+        }
+      }
+    };
+    const lazyResult = await dispatchHostCommand(runtime, { ...base, lazy: true });
+    await dispatchHostCommand(runtime, base);
+    expect(seen).toEqual([{ lazy: true }, {}]);
+    expect(lazyResult).toMatchObject({ detail: 'basic' });
+  });
+
   it('reports provider health through the injected runtime', async () => {
     const seen: Array<{ providerId: string }> = [];
     const runtime = createCommandRuntime({

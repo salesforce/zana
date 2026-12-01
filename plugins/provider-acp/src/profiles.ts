@@ -18,6 +18,12 @@ export type AcpAgentNativeReasoning = NonNullable<
 export type AcpAgentPermissionCli = NonNullable<
   HostDaemonAcpLaunchSpec["permissionCli"]
 >;
+export type AcpAgentDiscoveryListCommand = NonNullable<
+  HostDaemonAcpLaunchSpec["discoveryListCommand"]
+>;
+export type AcpAgentDiscoverySessionCleanup = NonNullable<
+  HostDaemonAcpLaunchSpec["discoverySessionCleanup"]
+>;
 
 /**
  * Launch profile for a built-in ACP (Agent Client Protocol) provider. The
@@ -34,6 +40,8 @@ export interface AcpAgentProfile {
   reasoningCli?: AcpAgentReasoningCli;
   nativeReasoning?: AcpAgentNativeReasoning;
   permissionCli?: AcpAgentPermissionCli;
+  discoverySessionCleanup?: AcpAgentDiscoverySessionCleanup;
+  discoveryListCommand?: AcpAgentDiscoveryListCommand;
 }
 
 export function acpProfileFromLaunchSpec(

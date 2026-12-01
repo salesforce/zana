@@ -64,6 +64,7 @@ function acpModeReader(
       hostId: ctx.hostHub.resolveHostId(hostId ?? project?.hostId),
       providerId,
       scope: provider?.models?.scope ?? 'workspace',
+      refresh: provider?.models?.refresh,
       bridgeLaunch: bridgeLaunchForProvider(providerId, ctx.pluginHostArtifacts),
       ...(project?.path && !project.remote ? { cwd: project.path } : {})
     });
