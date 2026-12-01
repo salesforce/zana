@@ -39,6 +39,7 @@ interface SeatRecord {
   files: Record<string, string>;
   modes: Record<string, string>;
   persona: string | null;
+  grokHome?: string;
   tools: string[];
   calls: Array<{ tool_name: string; verdict: { permission: string; user_message?: string } }>;
 }
@@ -398,3 +399,39 @@ async function expectNoClipping(page: Page, locator: ReturnType<Page['locator']>
   const clipped = await locator.evaluate((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
   expect(clipped, 'text is clipped by its own box').toBe(false);
 }
+
+test('UX-12 cursor-agent on the Grok Build engine gets a per-seat Grok home, persona on --rules and the same gate', async ({ app }, testInfo) => {
+  const { window: page, home } = app;
+  const fixture = await setup(page, home, [
+    { tool_name: 'run_terminal_command', tool_input: { command: 'FOO=1 git push origin main' } },
+    { tool_name: 'run_terminal_command', tool_input: { command: 'ls' } },
+    { tool_name: 'write', tool_input: { file_path: 'x.txt', content: 'x' } }
+  ]);
+  writeFileSync(join(fixture.logDir, 'engine'), 'grok');
+  // The seat links the signed-in Grok login; the app's isolated HOME stands in for the user's.
+  mkdirSync(join(home, '.grok'), { recursive: true });
+  writeFileSync(join(home, '.grok', 'auth.json'), JSON.stringify({ 'cursor::session': { expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString() } }));
+  await savePersonas(page, [persona('ux12', 'Seat Twelve', { appendSystemPrompt: 'You are SEAT-TWELVE-TAG.', deniedTools: ['Bash(git push:*)', 'Write'] })]);
+  await saveTeam(page, 'ux12-team', 'UX12 Squad', 'ux12', []);
+  const result = await page.evaluate(([team, project]) => window.cc.teams.launch(team!, project!), ['ux12-team', fixture.projectId]);
+  expect((result as { ok: boolean }).ok, JSON.stringify(result)).toBe(true);
+  const [seat] = await waitForSeats(fixture, 1);
+  expect(seat!.argv).toContain('--rules');
+  expect(seat!.argv).toContain('--plugin-dir');
+  expect(seat!.argv).toContain('--trust');
+  expect(seat!.argv.join(' ')).not.toMatch(SECRET_URL_SEGMENT);
+  expect(seat!.persona).toBe('You are SEAT-TWELVE-TAG.');
+  expect(seat!.grokHome).toMatch(/zcc-seat-[^/]+\/grok-home$/);
+  expect(seat!.files['@grok-home/config.toml']).toMatch(/^\[mcp_servers\.zcc-inbox\]\nurl = "http:\/\/127\.0\.0\.1:\d+\/mcp\//);
+  expect(seat!.modes['@grok-home/auth.json']).toBe('symlink');
+  expect(seat!.files['.claude-plugin/plugin.json']).toBeTruthy();
+  expect(seat!.files['mcp.json']).toBeUndefined();
+  expect(seat!.calls.map((c) => c.verdict.permission === 'deny')).toEqual([true, false, true]);
+  expect(seat!.calls[0]!.verdict.user_message).toContain('persona denies Bash(git push:*)');
+  expect(seat!.calls[2]!.verdict.user_message).toContain('persona denies Write');
+  const [session] = await page.evaluate(async (id) => window.cc.terminals.list(id), fixture.projectId);
+  await expect.poll(() => page.evaluate((id) => window.cc.terminals.backlog(id), session!.id)).toContain('DENIED run_terminal_command: persona denies Bash(git push:*)');
+  const backlog = await page.evaluate((id) => window.cc.terminals.backlog(id), session!.id);
+  expect(backlog).not.toMatch(SECRET_URL_SEGMENT);
+  await shot(page, testInfo, 'ux-12-grok-engine-seat');
+});

@@ -272,6 +272,8 @@ export interface SquadSeatCapability {
 /** What a harness that delivers a seat through a per-session plugin directory needs to build it. */
 export interface SeatPluginInput {
   readonly profile: LaunchProfileId;
+  /** App config of the launch, so a provider can probe the binary it will actually run (for example a configured path). */
+  readonly config?: AppConfig;
   /** Where the gate hook posts each pending tool call; absent when no gate is wanted for this seat. */
   readonly nativeToolUrl?: string;
   /** The zcc-inbox MCP URL, credential included (the credential is the last path segment). */
@@ -646,7 +648,7 @@ export interface LaunchProvider {
    */
   seatPlugin?(input: SeatPluginInput): SeatPluginBundle | null;
   /** Why the installed CLI cannot carry a seat even though the harness supports it (wrong engine behind the binary name), or undefined. Local launches only; remote uses `seatRemoteRequirements`. */
-  seatLocalRefusal?(): string | undefined;
+  seatLocalRefusal?(input?: SeatPluginInput): string | undefined;
 
   /** What a remote host needs for this harness's seat plugin; required alongside `squadSeat.remoteGate`. */
   seatRemoteRequirements?(): SeatRemoteRequirements;

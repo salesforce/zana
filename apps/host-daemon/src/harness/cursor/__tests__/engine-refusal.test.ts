@@ -52,6 +52,20 @@ describe('engine-aware seat plugin', () => {
   });
 });
 
+describe('the binary that is probed', () => {
+  class Recording extends CursorProvider {
+    probed: Array<string | undefined> = [];
+    protected override cursorVersionOutput(binary?: string): string | undefined { this.probed.push(binary); return 'grok 2.0.6'; }
+  }
+  it('is the configured cursorBinary, and the PATH default without a config', () => {
+    const provider = new Recording();
+    provider.seatLocalRefusal({ ...seatInput, config: { cursorBinary: '/opt/cursor/cursor-agent' } as never });
+    provider.seatPlugin({ ...seatInput, config: { cursorBinary: '/opt/cursor/cursor-agent' } as never });
+    provider.seatLocalRefusal(seatInput);
+    expect(provider.probed).toEqual(['/opt/cursor/cursor-agent', '/opt/cursor/cursor-agent', undefined]);
+  });
+});
+
 describe('remote engine check', () => {
   const authCheck = new CursorProvider().seatRemoteRequirements().authCheck!;
   const run = (versionLine: string) => {

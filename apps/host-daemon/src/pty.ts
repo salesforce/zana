@@ -1078,7 +1078,7 @@ export class PtyManager extends EventEmitter {
     if (!input.mcpUrl) {
       throw new Error("Squad seat contract can't be delivered: the MCP server is not available yet. Retry once it is up.");
     }
-    const engineRefusal = provider.seatLocalRefusal?.();
+    const engineRefusal = provider.seatLocalRefusal?.(input);
     if (engineRefusal) throw new Error(`Squad seat contract can't be delivered: ${engineRefusal}`);
     const bundle = provider.seatPlugin?.(input);
     if (!bundle || !seat.root) throw new Error("Squad seat contract can't be delivered: the seat plugin could not be prepared for this harness.");
@@ -1934,6 +1934,7 @@ export class PtyManager extends EventEmitter {
     const seatPluginInstall = seat && provider.seatPlugin
       ? this.installSeatPlugin(seat, provider, {
           profile: effectiveProfile,
+          config: opts.config,
           ...(nativeToolGateRequired && providerHookUrls.nativeTool ? { nativeToolUrl: providerHookUrls.nativeTool } : {}),
           ...(mcpServerUrl ? { mcpUrl: mcpServerUrl } : {}),
           ...(seat.instructionsText.length > 0 ? { personaText: seat.instructionsText } : {})

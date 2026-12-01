@@ -297,25 +297,26 @@ export class CursorProvider extends BaseLaunchProvider {
   /** Seat plugin (#804): MCP server, persona hook and gate in one per-session directory. */
   seatPlugin(input: SeatPluginInput): SeatPluginBundle | null {
     // A remote seat always gets the legacy plugin: the remote install refuses any other engine.
-    if (!input.remote && this.localEngine() === 'grok') return grokSeatPlugin(input);
+    if (!input.remote && this.localEngine(input) === 'grok') return grokSeatPlugin(input);
     return cursorSeatPlugin(input);
   }
 
   /** `cursor-agent --version` output, or undefined when it cannot run. Overridable in tests. */
-  protected cursorVersionOutput(): string | undefined {
+  protected cursorVersionOutput(binary = 'cursor-agent'): string | undefined {
     try {
-      return execFileSync('cursor-agent', ['--version'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
+      return execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
     } catch { return undefined; }
   }
 
-  private localEngine(): 'legacy' | 'grok' | 'unknown' | undefined {
-    const out = this.cursorVersionOutput();
+  private localEngine(input?: SeatPluginInput): 'legacy' | 'grok' | 'unknown' | undefined {
+    // Probe the binary the launch will run: a configured `cursorBinary` can be a different install than the PATH one.
+    const out = this.cursorVersionOutput(input?.config ? cursorBinary(input.config) : undefined);
     return out === undefined ? undefined : cursorEngineOf(out);
   }
 
   /** Refuse a local seat when the engine behind `cursor-agent` is unknown (#804). */
-  seatLocalRefusal(): string | undefined {
-    const out = this.cursorVersionOutput();
+  seatLocalRefusal(input?: SeatPluginInput): string | undefined {
+    const out = this.cursorVersionOutput(input?.config ? cursorBinary(input.config) : undefined);
     return out === undefined ? undefined : cursorEngineRefusal(out);
   }
 
