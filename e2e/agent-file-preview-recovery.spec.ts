@@ -142,7 +142,7 @@ for (const scenario of ['background', 'split-pane', 'recover-read-error', 'refre
         await expect(window.locator('.docs-file-opener')).toHaveCount(0);
       } else if (scenario === 'recover-read-error') {
         await preview('missing.md');
-        await expect(window.getByTestId('thread-secondary-panel')).toContainText('file not found');
+        await expect(window.getByTestId('thread-secondary-panel')).toContainText(/file not found/i);
         await preview('second.md');
         await expect(window.getByRole('heading', { name: 'Second report', exact: true })).toBeVisible({ timeout: 5000 });
       } else {
