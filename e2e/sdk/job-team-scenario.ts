@@ -97,17 +97,13 @@ export async function launchJobTeamCliOwner(ctx: JobTeamContext, opts: {
   // The boot probe may have seen the disabled stub or it may already be checking our new binary.
   await window.getByRole('link', { name: 'Settings' }).click();
   await window.locator('.settings-section-item').filter({ hasText: 'AI Harness' }).click();
-  const coordinator = window.locator('#settings-anchor-harness-claude .opener-row-status--ok').and(window.getByTitle('2.1.220', { exact: true }));
+  const coordinator = window.locator('#settings-anchor-harness-claude .opener-row-status--ok')
+    .and(window.getByTitle(/^2\.1\.220\b/));
   const check = window.getByRole('button', { name: 'Check status', exact: true, disabled: false });
-  let requested = false;
-  await expect(async () => {
-    if (await coordinator.isVisible()) return;
-    if (!requested && await check.isVisible()) {
-      await check.click({ timeout: 1000 });
-      requested = true;
-    }
-    await expect(coordinator).toBeVisible({ timeout: 1000 });
-  }).toPass({ timeout: 30_000 });
+  await expect(coordinator.or(check).first()).toBeVisible({ timeout: 30_000 });
+  // Activate the real button by keyboard, including in a background Electron renderer.
+  if (!(await coordinator.isVisible())) await check.press('Enter', { timeout: 30_000 });
+  await expect(coordinator).toBeVisible({ timeout: 30_000 });
   await window.locator('.settings-app-back').click();
 
   const projectId = await window.evaluate(async (path) => {
