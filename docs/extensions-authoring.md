@@ -74,16 +74,19 @@ answers. `scope` (`"host"` or `"workspace"`) sets how far one answer travels.
 
 For `"infrequent"` providers the host also avoids the expensive probe on
 background refreshes. `model/list` carries an optional `lazy: true`; the
-bridge must then not start a provider session. It may list ids from a cheap
-CLI and answer with `detail: "basic"` (the ACP provider does this through the
-launch spec's `discoveryListCommand`), or fail so the host keeps its last
-catalog. The host sends `lazy` only when a previous good catalog exists for
+bridge should then avoid starting a provider session. It may list ids from a
+cheap CLI and answer with `detail: "basic"` (the ACP provider does this through
+the launch spec's `discoveryListCommand`), or fail so the host keeps its last
+catalog. A bridge without a cheap list command may ignore `lazy` and return a
+full result; the host then stops requesting `lazy` for that provider (until
+the host restarts). The host sends `lazy` only when a previous good catalog exists for
 the same launch; it merges a basic answer into that catalog, keeping the
 richer rows (reasoning levels, modes) for ids that still exist, adding new
 ids as basic rows and dropping ids that disappeared. First loads, forced
 refreshes and launch changes use the full probe. A failed lazy refresh keeps
 the last catalog and the next retry (after the 5 minute failure window) is
-lazy again, so a broken cheap listing never escalates to a session probe;
+lazy again, so a broken cheap listing never escalates to a session probe
+(for providers that honor `lazy`);
 retries after a failed full probe stay full.
 
 **Reload models** in Settings always runs the full probe, whatever `refresh` says. An

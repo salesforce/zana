@@ -148,6 +148,13 @@ export type HostDaemonInjectedSkillSource = z.infer<
   typeof hostDaemonInjectedSkillSourceSchema
 >;
 
+const cliCommandSchema = z
+  .object({
+    command: z.string().min(1),
+    args: z.array(z.string()),
+  })
+  .strict();
+
 export const hostDaemonAcpLaunchSpecSchema = z
   .object({
     displayName: z.string().min(1),
@@ -170,20 +177,8 @@ export const hostDaemonAcpLaunchSpecSchema = z
     nativeReasoning: acpNativeReasoningSchema.optional(),
     nativeSkillRoots: providerNativeSkillRootsSchema.optional(),
     permissionCli: acpPermissionCliSchema.optional(),
-    discoverySessionCleanup: z
-      .object({
-        command: z.string().min(1),
-        args: z.array(z.string()),
-      })
-      .strict()
-      .optional(),
-    discoveryListCommand: z
-      .object({
-        command: z.string().min(1),
-        args: z.array(z.string()),
-      })
-      .strict()
-      .optional(),
+    discoverySessionCleanup: cliCommandSchema.optional(),
+    discoveryListCommand: cliCommandSchema.optional(),
   })
   .strict();
 export type HostDaemonAcpLaunchSpec = z.infer<

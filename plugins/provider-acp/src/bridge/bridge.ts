@@ -3103,6 +3103,41 @@ function decodeAcpBridgeJsonRpcRequest(raw: unknown): DecodedAcpBridgeRequest {
   };
 }
 
+/**
+ * A lazy (background) refresh never starts a discovery session: it answers from
+ * the profile's cheap list CLI, or fails so the caller keeps its catalog.
+ * Returns true when it replied; false when the profile has no list CLI (or the
+ * request is not lazy) and the caller must run the full probe.
+ */
+async function respondWithLazyModelList(
+  id: string | number,
+  params: AcpModelListParams,
+): Promise<boolean> {
+  if (params.lazy !== true || !params.agent?.discoveryListCommand) {
+    return false;
+  }
+  const models = await loadLazyModels({
+    list: params.agent.discoveryListCommand,
+    cwd: params.agent.cwd ?? process.cwd(),
+    env: {
+      ...withoutBridgeRuntimeEnv(process.env),
+      ...(params.agent.envVars ?? {}),
+    },
+    timeoutMs: MODEL_LIST_TIMEOUT_MS,
+  });
+  sendResult(id, {
+    ...splitPrimaryModels(
+      applyConfiguredReasoningToModels(models, {
+        reasoningCli: params.reasoningCli,
+        nativeReasoning: params.nativeReasoning,
+      }),
+      params.primaryModels,
+    ),
+    detail: "basic",
+  });
+  return true;
+}
+
 async function handleModelList(
   id: string | number,
   params: AcpModelListParams,
@@ -3111,30 +3146,9 @@ async function handleModelList(
   // probes per-model `thought_level` (OpenCode variants). A Cursor-style list
   // CLI with a select flag never sets `agent`, so it still uses the catalog.
   // If the throwaway session fails, fall through to the list CLI when present.
-  // A lazy (background) refresh never starts that session: it answers from the
-  // profile's cheap list CLI, or fails so the caller keeps its catalog.
-  if (params.lazy === true && params.agent?.discoveryListCommand) {
-    const models = await loadLazyModels({
-      list: params.agent.discoveryListCommand,
-      cwd: params.agent.cwd ?? process.cwd(),
-      env: {
-        ...withoutBridgeRuntimeEnv(process.env),
-        ...(params.agent.envVars ?? {}),
-      },
-      timeoutMs: MODEL_LIST_TIMEOUT_MS,
-    });
-    sendResult(id, {
-      ...splitPrimaryModels(
-        applyConfiguredReasoningToModels(models, {
-          reasoningCli: params.reasoningCli,
-          nativeReasoning: params.nativeReasoning,
-        }),
-        params.primaryModels,
-      ),
-      detail: "basic",
-    });
-    return;
-  }
+  // A lazy (background) refresh never starts that session when the profile
+  // has a cheap list CLI; see respondWithLazyModelList.
+  if (await respondWithLazyModelList(id, params)) return;
   const sessionDiscoveredModels = params.agent
     ? await loadSessionDiscoveredModels(
         params.agent,

@@ -70,9 +70,11 @@ export const modelListParamsSchema = z
   .object({
     cwd: z.string().min(1).optional(),
     /**
-     * Background refresh: the bridge must not start a provider session. It may
-     * answer from a cheap listing (flagged `detail: "basic"`) or fail so the
-     * caller keeps its previous catalog.
+     * Background refresh. A bridge with a cheap list command must not start a
+     * provider session: it answers from that listing (flagged `detail: "basic"`)
+     * or fails so the caller keeps its previous catalog. A bridge without one
+     * may ignore `lazy` and return a full result; the host then stops
+     * requesting lazy for that provider.
      */
     lazy: z.boolean().optional(),
   })

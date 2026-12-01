@@ -276,6 +276,30 @@ describe('ProviderModelCatalogStore', () => {
       expect(lazyFlags(rpc)).toEqual([undefined, true, true, true, true]);
     });
 
+    it('stops requesting lazy once a lazy request returns a full result, and tags later failures as full', async () => {
+      const db = database(); databases.push(db);
+      let now = 1_000_000;
+      const rpc = vi.fn()
+        .mockResolvedValueOnce(full)
+        .mockResolvedValueOnce(full) // lazy requested, bridge ignored it
+        .mockResolvedValueOnce(full)
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce(full);
+      const store = new ProviderModelCatalogStore({ db, callHostOnlineRpc: rpc, now: () => now });
+      await store.read(request);
+      now += PROVIDER_MODEL_INFREQUENT_FRESH_MS;
+      await store.read(request); // lazy -> full result
+      now += PROVIDER_MODEL_INFREQUENT_FRESH_MS;
+      await store.read(request); // no lazy
+      now += PROVIDER_MODEL_INFREQUENT_FRESH_MS;
+      const failed = await store.read(request); // no lazy, fails
+      expect(failed.modelLoadError).not.toBeNull();
+      now += PROVIDER_MODEL_INFREQUENT_FAILURE_TTL_MS;
+      const recovered = await store.read(request); // still full
+      expect(lazyFlags(rpc)).toEqual([undefined, true, undefined, undefined, undefined]);
+      expect(recovered.modelLoadError).toBeNull();
+    });
+
     it('forced refresh after a lazy failure is a full probe', async () => {
       const db = database(); databases.push(db);
       let now = 1_000_000;

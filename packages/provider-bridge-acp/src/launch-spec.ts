@@ -30,6 +30,13 @@ const acpNativeSkillRootsSchema = z
     }
   });
 
+const cliCommandSchema = z
+  .object({
+    command: z.string().min(1),
+    args: z.array(z.string()),
+  })
+  .strict();
+
 export const acpLaunchSpecSchema = z
   .object({
     displayName: z.string().min(1),
@@ -52,20 +59,8 @@ export const acpLaunchSpecSchema = z
     nativeReasoning: acpNativeReasoningSchema.optional(),
     nativeSkillRoots: acpNativeSkillRootsSchema.optional(),
     permissionCli: acpPermissionCliSchema.optional(),
-    discoverySessionCleanup: z
-      .object({
-        command: z.string().min(1),
-        args: z.array(z.string()),
-      })
-      .strict()
-      .optional(),
-    discoveryListCommand: z
-      .object({
-        command: z.string().min(1),
-        args: z.array(z.string()),
-      })
-      .strict()
-      .optional(),
+    discoverySessionCleanup: cliCommandSchema.optional(),
+    discoveryListCommand: cliCommandSchema.optional(),
   })
   .strict();
 export type AcpLaunchSpec = z.infer<typeof acpLaunchSpecSchema>;

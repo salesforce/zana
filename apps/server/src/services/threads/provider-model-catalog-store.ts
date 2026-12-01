@@ -49,6 +49,8 @@ interface MemoryEntry extends ProviderListModelsResult {
   fetchedAt: number;
   lastUsedAt: number;
   failure?: { code: Exclude<ThreadModelLoadErrorCode, 'provider_unavailable'>; detail: string | null; at: number; lazy?: boolean };
+  /** In-memory only: the bridge answered a lazy request with a full result, so it cannot list cheaply. */
+  lazyUnsupported?: boolean;
 }
 
 interface ProviderModelCatalogStoreOptions {
@@ -159,9 +161,12 @@ export class ProviderModelCatalogStore {
     // full probe. A prior failure only forces the full probe when it came from
     // a full attempt; a failed lazy refresh keeps its good catalog and retries
     // lazily, so a broken CLI list cannot spawn a session probe every TTL.
+    // A bridge without a cheap list command ignores `lazy` and returns a full
+    // result; the entry is then marked lazyUnsupported and never asked again.
     const lazy = request.refresh === 'infrequent'
       && !request.forceRefresh
       && previous !== undefined
+      && previous.lazyUnsupported !== true
       && previous.fingerprint === fingerprint
       && (previous.failure === undefined || previous.failure.lazy === true);
     try {
@@ -188,7 +193,10 @@ export class ProviderModelCatalogStore {
         ...listed,
         fingerprint,
         fetchedAt: now,
-        lastUsedAt: now
+        lastUsedAt: now,
+        ...((lazy && detail !== 'basic') || (previous?.lazyUnsupported === true && previous.fingerprint === fingerprint)
+          ? { lazyUnsupported: true }
+          : {})
       };
       const changed = !previous
         || JSON.stringify([previous.models, previous.selectedOnlyModels, previous.acpMode])

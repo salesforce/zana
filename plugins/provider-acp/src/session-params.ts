@@ -100,8 +100,9 @@ export interface AcpModelListParams {
   reasoningCli?: AcpAgentReasoningCli;
   nativeReasoning?: AcpAgentNativeReasoning;
   /**
-   * Background refresh: never start a discovery session. Answered from the
-   * agent's `discoveryListCommand` (basic models) or an error.
+   * Background refresh: answered from the agent's `discoveryListCommand`
+   * (basic models, no discovery session). An agent without that command
+   * ignores `lazy` and returns a full result, so the host stops requesting it.
    */
   lazy?: boolean;
 }
