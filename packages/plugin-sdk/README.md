@@ -48,6 +48,33 @@ V1 slots: `navPanel`, `settingsSection`, `notificationSoundProvider`, `homepageS
 `experimental_projectMenuAction` (Organize / row overflow). Open **Plugin Guide**
 for the full surface map.
 
+### Views
+
+A standalone `navPanel` can supply a starter view. Use `placement: 'unlisted'`
+for a page entered through the desktop view switcher.
+
+```ts
+experimental_workMode: {
+  sidebar: RecordsTree,
+  destinations: [
+    { id: 'today', label: 'Today', icon: 'Calendar' },
+    { id: 'open', label: 'Open records', icon: 'List' },
+    { id: 'urgent', label: 'Urgent records', visible: false }
+  ],
+  listConnections: async pluginId => listAvailableConnections(pluginId),
+  destinationPath: (id, connectionId) => connectionId ? id + '~' + connectionId : id
+}
+```
+
+Users can add these pages and the collection tree to other views. Set `sidebarLabel` to the name of the collection (for example, “Accounts and opportunities”) so users can find it in the view editor. The host renders the destination list. The sidebar component renders its collection tree
+and receives `pluginId`, `subPath`, and `openPage(subPath?)`. Use `active` to highlight a selected item only while one of the contributor’s pages is open. Both page and sidebar receive
+`viewProfile` for the active view and the provider that contributed the page or tree. Read its `id`, `connectionId`, and `showContext`,
+and persist an explicitly chosen connection with `setConnection(id)`. Supply public opaque
+connection identifiers and verify record reads in the provider. Use the selected record's
+identity for pinned items and conversation drafts. Each personal copy has its own tabs,
+last destination and connection binding. A legacy provider that declares only `sidebar`
+continues to own its sidebar navigation. Set `supportsRecordContext: false` for a work mode that uses only project context. The view editor and its AI suggestions then omit the record-context setting.
+
 Background content scripts can observe generic agent activity without a page
 being open. Feature-detect the optional
 `context.experimental_observeAgents(listener)` and
@@ -219,3 +246,9 @@ host-scoped callback returns `PluginProviderUsageResult`; credentials stay on th
 execution host. Other plugins read it with
 `zcc.sdk.providers.usage({ providerId, hostId })`. Providers without a callback
 return `{ supported: false }`.
+
+### Personal pages in a view
+
+With **Settings → Experimental → Custom views** enabled, open **View → Customize view → Customize with AI**. Describe a page, select **Suggest changes**, and review its name before choosing **Build page**. A project-bound thread builds a local plugin. **Build thread** opens the conversation if the builder needs input.
+
+Try the working page in the editor. **Add to [view name]** adds the page to the sidebar. **Make Basic home** also makes it the landing page in Basic. Select **Save view** to keep the placement. To revise an existing page, choose it under **Your plugin pages** and describe the change in the same prompt. Its plugin and saved shortcuts keep the same identities.

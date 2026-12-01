@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "id": "forecast-review",
+      "version": "1.0.0",
+      "name": "Sales · Forecast Review",
+      "description": "Review the pipeline and prepare for account conversations.",
+      "provider": "salesforce/sales",
+      "home": "pipeline",
+      "destinations": [
+        {
+          "id": "pipeline",
+          "label": "Pipeline",
+          "visible": true
+        },
+        {
+          "id": "accounts",
+          "label": "Accounts",
+          "visible": true
+        },
+        {
+          "id": "app:inbox",
+          "label": "Inbox",
+          "visible": true
+        },
+        {
+          "id": "today",
+          "label": "Today",
+          "visible": false
+        },
+        {
+          "id": "app:scheduler",
+          "label": "Scheduler",
+          "visible": false
+        },
+        {
+          "id": "app:plugins",
+          "label": "Plugins",
+          "visible": false
+        }
+      ],
+      "showContext": true,
+      "requires": [
+        {
+          "pluginId": "salesforce",
+          "name": "Salesforce"
+        }
+      ]
+    },
+    {
+      "id": "escalation-desk",
+      "version": "1.0.0",
+      "name": "Support · Escalation Desk",
+      "description": "Triage escalated cases and prepare customer replies.",
+      "provider": "salesforce/support",
+      "home": "escalations",
+      "destinations": [
+        {
+          "id": "escalations",
+          "label": "Escalations",
+          "visible": true
+        },
+        {
+          "id": "queue",
+          "label": "My queue",
+          "visible": true
+        },
+        {
+          "id": "knowledge",
+          "label": "Knowledge",
+          "visible": true
+        },
+        {
+          "id": "app:inbox",
+          "label": "Inbox",
+          "visible": true
+        },
+        {
+          "id": "app:scheduler",
+          "label": "Scheduler",
+          "visible": false
+        },
+        {
+          "id": "app:plugins",
+          "label": "Plugins",
+          "visible": false
+        }
+      ],
+      "showContext": true,
+      "requires": [
+        {
+          "pluginId": "salesforce",
+          "name": "Salesforce"
+        }
+      ]
+    },
+    {
+      "id": "release-desk",
+      "version": "1.0.0",
+      "name": "Engineering · Release Desk",
+      "description": "Follow release agents, approvals, and scheduled work.",
+      "provider": "engineering",
+      "home": "app:agents",
+      "destinations": [
+        {
+          "id": "app:agents",
+          "label": "Agents",
+          "visible": true
+        },
+        {
+          "id": "app:inbox",
+          "label": "Inbox",
+          "visible": true
+        },
+        {
+          "id": "app:scheduler",
+          "label": "Scheduler",
+          "visible": true
+        },
+        {
+          "id": "collection:projects",
+          "label": "Machines and Projects",
+          "visible": true
+        },
+        {
+          "id": "app:history",
+          "label": "History",
+          "visible": false
+        },
+        {
+          "id": "app:plugins",
+          "label": "Plugins",
+          "visible": false
+        }
+      ],
+      "showContext": true,
+      "requires": []
+    }
+  ]
+}

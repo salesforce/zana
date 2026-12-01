@@ -251,7 +251,7 @@ test('demo: define and launch a Squad', async ({ app }) => {
     await caption('Flow view shows who is working and how work hands off');
     await tap(page, page.getByRole('button', { name: 'Squads view' }));
     const squads = page.getByRole('region', { name: 'Squads', exact: true });
-    await squads.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'atlas-site' });
+    await pick(page, squads.getByRole('button', { name: 'Project', exact: true }), 'Project', 'atlas-site');
     await tap(page, squads.getByRole('button', { name: 'Map', exact: true }));
     await expect(page.locator('svg.squad-flow-edges path.squad-flow-edge').first()).toBeVisible({ timeout: 30_000 });
     await beat(2600);

@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useState, useSyncExternalStore } from 'react';
 import { AlertCircle, Folder, Search, SlidersHorizontal, Star } from 'lucide-react';
 import type { MonitoredPr, PrRollupStatus } from '../../lib/types.js';
@@ -47,20 +48,16 @@ export function PrMobileToolbar({ query, onQuery, status, onStatus, statuses, ho
       footer={<footer className="prm-modal-footer"><button type="button" className="prm-btn prm-btn--primary" onClick={() => setFiltersOpen(false)}>Show {shownCount} pull request{shownCount === 1 ? '' : 's'}</button></footer>}>
       <div className="prm-modal-body prm-mobile-filters">
         <label className="prm-field">Status
-          <select aria-label="Status" className="prm-input" value={status} onChange={(event) => onStatus(event.target.value as typeof status)}>
-            <option value="all">All statuses</option>
-            {statuses.map(({ id, count }) => <option key={id} value={id}>{statusLabel(id)} ({count})</option>)}
-          </select>
+          <PopoverPicklist<'all' | PrRollupStatus> ariaLabel="Status" className="prm-input" value={status}
+            options={[{ value: 'all', label: 'All statuses' }, ...statuses.map(({ id, count }) => ({ value: id, label: `${statusLabel(id)} (${count})` }))]} onChange={onStatus} searchable={false} />
         </label>
         <label className="prm-field">Sort by
-          <select aria-label="Sort by" className="prm-input" value={sortField} onChange={(event) => onSort(event.target.value as SortField, sortDir)}>
-            {sortFields.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-          </select>
+          <PopoverPicklist ariaLabel="Sort by" className="prm-input" value={sortField}
+            options={sortFields.map(({ id, label }) => ({ value: id, label }))} onChange={value => onSort(value, sortDir)} searchable={false} />
         </label>
         <label className="prm-field">Order
-          <select aria-label="Order" className="prm-input" value={sortDir} disabled={sortField === 'favorites'} onChange={(event) => onSort(sortField, event.target.value as SortDir)}>
-            <option value="asc">Ascending</option><option value="desc">Descending</option>
-          </select>
+          <PopoverPicklist<SortDir> ariaLabel="Order" className="prm-input" value={sortDir}
+            options={[{ value: 'asc', label: 'Ascending' }, { value: 'desc', label: 'Descending' }]} onChange={value => onSort(sortField, value)} searchable={false} disabled={sortField === 'favorites'} />
         </label>
         <fieldset className="prm-mobile-hosts"><legend>Git hosts</legend>
           <button type="button" className="prm-btn" aria-pressed={hostScope.length === 0} onClick={() => onHostScope([])}>All hosts</button>

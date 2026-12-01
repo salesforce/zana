@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { createContext, useContext, useEffect, useMemo, useState, type AnchorHTMLAttributes } from 'react';
 import * as host from '@zana-ai/zcc-plugin-sdk/app';
 import type { PluginSdkApp } from '@zana-ai/zcc-plugin-sdk/app';
@@ -65,20 +66,59 @@ export function experimental_ProviderModelPicker({ value, onChange, className, r
     }
   }, [verified, model, reasoningLevel, serviceTier, value, onChange]);
   return <div className="flex flex-wrap gap-2">
-    <select className={className} aria-label="Provider" value={value.providerId} onChange={e => onChange({ ...value, providerId: e.target.value, model: '', serviceTier: undefined })}>
-      <option value="">Select provider</option>{data?.providers.map(p => <option key={p.id} value={p.id}>{p.displayName}</option>)}
-      {value.providerId && !data?.providers.some(p => p.id === value.providerId) && <option value={value.providerId}>{value.providerId}</option>}
-    </select>
-    <select className={className} aria-label="Model" value={model} disabled={!verified} onChange={e => onChange({ ...value, model: e.target.value })}>
-      <option value="">Select model</option>{models.map(m => <option key={m.id} value={m.model}>{m.model}</option>)}
-      {!verified && value.model && !models.some(m => m.model === value.model) && <option value={value.model}>{value.model}</option>}
-    </select>
-    <select className={className} aria-label="Reasoning level" value={reasoningLevel} disabled={!verified} onChange={e => onChange({ ...value, reasoningLevel: e.target.value as ExperimentalProviderModelPickerValue['reasoningLevel'] })}>
-      {[...new Set(verified && efforts.length ? efforts : [reasoningLevel])].map(level => <option key={level}>{level}</option>)}
-    </select>
-    {supportsServiceTier && <select className={className} aria-label="Service tier" value={value.serviceTier ?? ''} onChange={e => onChange({ ...value, serviceTier: e.target.value as 'default' | 'fast' || undefined })}>
-      <option value="">Provider default</option><option value="default">Default</option><option value="fast">Fast</option>
-    </select>}
+    <PopoverPicklist
+      ariaLabel="Provider"
+      className={className}
+      value={value.providerId}
+      onChange={next => onChange({ ...value, providerId: next, model: '', serviceTier: undefined })}
+      options={[
+        { value: '', label: 'Select provider' },
+        ...(data?.providers.map(p => ({ value: p.id, label: p.displayName })) ?? []),
+        ...(value.providerId && !data?.providers.some(p => p.id === value.providerId)
+          ? [{ value: value.providerId, label: value.providerId }]
+          : [])
+      ]}
+    />
+    <PopoverPicklist
+      ariaLabel="Model"
+      className={className}
+      value={model}
+      disabled={!verified}
+      onChange={next => onChange({ ...value, model: next })}
+      options={[
+        { value: '', label: 'Select model' },
+        ...models.map(m => ({ value: m.model, label: m.model })),
+        ...(!verified && value.model && !models.some(m => m.model === value.model)
+          ? [{ value: value.model, label: value.model }]
+          : [])
+      ]}
+    />
+    <PopoverPicklist
+      ariaLabel="Reasoning level"
+      searchable={false}
+      className={className}
+      value={reasoningLevel}
+      disabled={!verified}
+      onChange={next =>
+        onChange({ ...value, reasoningLevel: next as ExperimentalProviderModelPickerValue['reasoningLevel'] })
+      }
+      options={[...new Set(verified && efforts.length ? efforts : [reasoningLevel])].map(level => ({
+        value: level,
+        label: level
+      }))}
+    />
+    {supportsServiceTier && <PopoverPicklist
+        ariaLabel="Service tier"
+        className={className}
+        value={value.serviceTier ?? ''}
+        onChange={next => onChange({ ...value, serviceTier: (next as 'default' | 'fast') || undefined })}
+        searchable={false}
+        options={[
+          { value: '', label: 'Provider default' },
+          { value: 'default', label: 'Default' },
+          { value: 'fast', label: 'Fast' }
+        ]}
+      />}
     {(error || Boolean(data?.catalog?.modelLoadError)) && <span role="alert">{String(error ?? "Live model discovery unavailable; showing saved or fallback models.")}</span>}
   </div>;
 }
@@ -87,8 +127,18 @@ export function experimental_PermissionModePicker({ value, onChange, providerId,
 }) {
   const { data } = useExecutionCatalog();
   const allowed = data?.providers.find(p => p.id === providerId)?.capabilities?.permissionModes;
-  return <select aria-label="Permissions" className={className} value={value} onChange={e => onChange(e.target.value as typeof value)}>
-    {(['accept-edits', 'auto', 'full'] as const).map(mode => <option key={mode} value={mode} disabled={allowed?.length ? !allowed.includes(mode) : false}>
-      {{ 'accept-edits': 'Accept Edits', auto: 'Approve for me', full: 'Full Access' }[mode]}</option>)}
-  </select>;
+  return (
+    <PopoverPicklist
+      ariaLabel="Permissions"
+      className={className}
+      value={value}
+      onChange={onChange}
+      searchable={false}
+      options={(['accept-edits', 'auto', 'full'] as const).map(mode => ({
+        value: mode,
+        label: { 'accept-edits': 'Accept Edits', auto: 'Approve for me', full: 'Full Access' }[mode],
+        disabled: allowed?.length ? !allowed.includes(mode) : false
+      }))}
+    />
+  );
 }

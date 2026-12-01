@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 /**
  * "Pull PR" dialog (R-LIST-003) — import a specific pull request by picking its
  * repository and entering its number, without waiting for auto-discovery.
@@ -104,23 +105,10 @@ export function PullPrModal({ host, onClose, onPulled }: Props) {
                 No connected repositories. Connect one in Settings first.
               </span>
             ) : (
-              <select
-                className="prm-input prm-input--select"
-                value={repoKey}
-                onChange={(e) => setRepoKey(e.target.value)}
-                disabled={pulling || !reposLoaded}
-                aria-label="Repository"
-              >
-                {!reposLoaded && <option>Loading…</option>}
-                {repos.map((r) => {
-                  const key = `${r.host}|${r.owner}/${r.repo}`;
-                  return (
-                    <option key={key} value={key}>
-                      {r.owner}/{r.repo} ({r.shortHost})
-                    </option>
-                  );
-                })}
-              </select>
+              <PopoverPicklist ariaLabel="Repository" className="prm-input prm-input--select" value={repoKey}
+                options={repos.map(repo => ({
+                  value: `${repo.host}|${repo.owner}/${repo.repo}`, label: `${repo.owner}/${repo.repo} (${repo.shortHost})`
+                }))} onChange={setRepoKey} disabled={pulling || !reposLoaded} placeholder={reposLoaded ? "Choose a repository" : "Loading…"} />
             )}
           </label>
 

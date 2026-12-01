@@ -87,10 +87,12 @@ export function MobileNavDrawer({
     const focusable = () =>
       [
         ...(panel?.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), a[href], input:not(:disabled), [tabindex="0"]'
+          'button:not(:disabled), a[href], input:not(:disabled), details > summary, [tabindex="0"]'
         ) ?? [])
       ].filter((el) => {
         if (el.closest('[hidden]')) return false;
+        const closedMenu = el.closest('details:not([open])');
+        if (closedMenu && !closedMenu.querySelector('summary')?.contains(el)) return false;
         // Mobile also hides desktop-only controls through CSS. Exclude their
         // ancestors too so tabbing wraps to an actually visible destination.
         for (let node: HTMLElement | null = el; node && node !== panel; node = node.parentElement) {
@@ -102,6 +104,7 @@ export function MobileNavDrawer({
     (focusable()[0] ?? panel)?.focus();
     const keydown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if ((event.target as HTMLElement).closest('details[open]')) return;
         event.preventDefault();
         onClose();
       }

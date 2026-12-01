@@ -22,7 +22,7 @@ import {
   conversationThreadTitleIsPlaceholder,
   type ZccDatabase
 } from '@zana-ai/zcc-db';
-import { ClaudeCliProvider, LlmService, PromptRegistry } from '@zana-ai/zcc-llm';
+import { ClaudeCliProvider, createViewCustomizer, CUSTOMIZE_VIEW_PROMPT_ID, GeminiProvider, LlmService, OpenAiProvider, PromptRegistry } from '@zana-ai/zcc-llm';
 import { listJsonFiles, writeJsonFile } from './disk-json.js';
 import { CloseSummaryService, warnCloseSummary } from '../services/followups/close-summary.js';
 import { createProjectStore, type ProjectStore } from '../project-store.js';
@@ -140,6 +140,7 @@ export interface ProductHttpContext {
   /** `ui.requestInput` for PTY sessions, which have no thread row. */
   ptyInteractions: PtyInteractionStore;
   threadTitleNamer: ThreadTitleNamer;
+  customizeView: ReturnType<typeof createViewCustomizer>;
   closeSummary: CloseSummaryService;
   terminalSessions: Map<string, ProductTerminalRecord>;
   plugins?: PluginService;
@@ -671,6 +672,18 @@ export function createProductHttpContext(
     pendingInteractions,
     ptyInteractions,
     threadTitleNamer,
+    customizeView: createViewCustomizer(
+      () => promptRegistry.get(CUSTOMIZE_VIEW_PROMPT_ID),
+      (entry, vars) => {
+        // Standalone product servers use their own credentials. Desktop-backed clients
+        // route this operation through shared-product to the owning Electron instance.
+        if (entry.provider === 'openai') llmService.setProvider(new OpenAiProvider(() => process.env.OPENAI_API_KEY?.trim() || null));
+        else if (entry.provider === 'gemini') llmService.setProvider(new GeminiProvider(() => process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || null));
+        else llmService.setProvider(configuredClaudeProvider());
+        return llmService.run(entry, vars);
+      },
+      () => config.getConfig().customViewsEnabled === true
+    ),
     closeSummary,
     terminalSessions,
     pluginHostArtifacts: new PluginHostArtifactRegistry(),

@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { choosePicklistValue } from '../../../scripts/testing/picklist.js';
 import {
   cleanup,
   fireEvent,
@@ -123,10 +124,8 @@ it("validates and converts form fields, preserves defaults, and clears optional 
     target: { value: "Alice" },
   });
   fireEvent.change(screen.getByLabelText("Count"), { target: { value: "2" } });
-  fireEvent.change(screen.getByLabelText("Enabled"), {
-    target: { value: "false" },
-  });
-  fireEvent.change(screen.getByLabelText("Choice"), { target: { value: "1" } });
+  choosePicklistValue(screen.getByLabelText("Enabled"), "false");
+  choosePicklistValue(screen.getByLabelText("Choice"), "1");
   fireEvent.click(screen.getByLabelText("a"));
   fireEvent.click(screen.getByLabelText("b"));
   fireEvent.click(screen.getByLabelText("a"));

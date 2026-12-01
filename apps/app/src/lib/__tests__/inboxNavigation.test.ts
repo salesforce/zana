@@ -7,6 +7,12 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import type { InboxEntry } from '@zana-ai/zcc-domain/product';
 
+const profiles = vi.hoisted(() => ({
+  profileForAttention: vi.fn(() => ({ id: 'engineering', name: 'Engineering' })),
+  openProfileLocation: vi.fn(),
+}));
+vi.mock('../view-profiles.js', () => profiles);
+
 vi.mock('../product-client.js', () => ({
   product: {
     inbox: {
@@ -62,6 +68,7 @@ describe('focusInboxEntry', () => {
   }, 20_000);
 
   beforeEach(() => {
+    vi.clearAllMocks();
     const storage = new Map<string, string>();
     const localStorage = {
       getItem: (k: string) => storage.get(k) ?? null,
@@ -104,10 +111,36 @@ describe('focusInboxEntry', () => {
     const entry = makeEntry();
     focusInboxEntry(entry);
 
+    expect(profiles.profileForAttention).not.toHaveBeenCalled();
+    expect(profiles.openProfileLocation).not.toHaveBeenCalled();
     expect(useUi.getState().selectedProjectId).toBe('proj-1');
     expect(useUi.getState().nav).toBe('inbox');
     expect(useInboxSelection.getState().selectedEntryId).toBe('entry-1');
     expect(useInboxRead.getState().readIds['entry-1']).toBe(true);
+  });
+
+  it('opens the owning view for a notification when Custom views is enabled', async () => {
+    const { useData } = await import('../../store.js');
+    useData.setState({ customViewsEnabled: true });
+    const { focusInboxEntry } = await import('../inboxNavigation.js');
+    focusInboxEntry(makeEntry());
+    expect(profiles.openProfileLocation).toHaveBeenCalledWith('engineering', '/inbox');
+  });
+
+  it('uses host-stamped thread identity before the older session field', async () => {
+    const { notificationProfile } = await import('../inboxNavigation.js');
+    notificationProfile(makeEntry({ origin: { threadId: 't1' }, sessionId: 's1' }));
+    expect(profiles.profileForAttention).toHaveBeenCalledWith('thread:t1', 'proj-1');
+    notificationProfile(makeEntry({ sessionId: 's1' }));
+    expect(profiles.profileForAttention).toHaveBeenCalledWith('agent:s1', 'proj-1');
+  });
+
+  it('preserves the project-scoped notification destination', async () => {
+    const { useUi } = await import('../../store.js');
+    const { focusInboxEntry } = await import('../inboxNavigation.js');
+    useUi.setState({ focusedProjectId: 'proj-1' });
+    focusInboxEntry(makeEntry());
+    expect(profiles.openProfileLocation).not.toHaveBeenCalled();
   });
 
   it('with a target naming a projectTab module: enters project focus and sets the workspace mode to that module', async () => {

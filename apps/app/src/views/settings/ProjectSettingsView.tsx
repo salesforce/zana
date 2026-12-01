@@ -1307,20 +1307,45 @@ export function ProjectCodexSettings({
   return <>
     <div className="settings-btn-row"><button className="settings-btn" onClick={() => void load()}>Reload</button></div>
     <Field searchId="project.codex-model" label="Model" help="Project `.codex/config.toml` model override. Models come from Codex's account-visible catalog.">
-      <select value={settings.model ?? ''} onChange={(e) => void save({ model: e.target.value || undefined })}>
-        <option value="">Unset</option>
-        {modelOptions(descriptor, settings.model).map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
-      </select>
+      <PopoverPicklist
+        ariaLabel="Model"
+        value={settings.model ?? ''}
+        onChange={next => void save({ model: next || undefined })}
+        options={[
+          { value: '', label: 'Unset' },
+          ...modelOptions(descriptor, settings.model).map(model => ({ value: model.id, label: model.label }))
+        ]}
+      />
     </Field>
     <Field searchId="project.codex-approval" label="Approval policy">
-      <select value={settings.approvalPolicy ?? ''} onChange={(e) => void save({ approvalPolicy: (e.target.value || undefined) as CodexProjectSettings['approvalPolicy'] })}>
-        <option value="">Unset</option><option value="untrusted">Untrusted</option><option value="on-request">On request</option><option value="never">Never</option>
-      </select>
+      <PopoverPicklist
+        ariaLabel="Approval policy"
+        value={settings.approvalPolicy ?? ''}
+        onChange={next =>
+          void save({ approvalPolicy: (next || undefined) as CodexProjectSettings['approvalPolicy'] })
+        }
+        searchable={false}
+        options={[
+          { value: '', label: 'Unset' },
+          { value: 'untrusted', label: 'Untrusted' },
+          { value: 'on-request', label: 'On request' },
+          { value: 'never', label: 'Never' }
+        ]}
+      />
     </Field>
     <Field searchId="project.codex-sandbox-mode" label="Sandbox mode">
-      <select value={settings.sandboxMode ?? ''} onChange={(e) => void save({ sandboxMode: (e.target.value || undefined) as CodexProjectSettings['sandboxMode'] })}>
-        <option value="">Unset</option><option value="read-only">Read-only</option><option value="workspace-write">Workspace write</option><option value="danger-full-access">Danger full access</option>
-      </select>
+      <PopoverPicklist
+        ariaLabel="Sandbox mode"
+        value={settings.sandboxMode ?? ''}
+        onChange={next => void save({ sandboxMode: (next || undefined) as CodexProjectSettings['sandboxMode'] })}
+        searchable={false}
+        options={[
+          { value: '', label: 'Unset' },
+          { value: 'read-only', label: 'Read-only' },
+          { value: 'workspace-write', label: 'Workspace write' },
+          { value: 'danger-full-access', label: 'Danger full access' }
+        ]}
+      />
     </Field>
     {settings._unknown?.length ? <p className="settings-help">Other keys (read-only): {settings._unknown.join(', ')}</p> : null}
   </>;
@@ -1349,10 +1374,15 @@ export function ProjectOpenCodeSettings({
   const settings = result.settings;
   const modelField = ({ label, key, help, searchId }: { label: string; key: 'model' | 'smallModel'; help: string; searchId: string }) => (
     <Field label={label} help={help} searchId={searchId}>
-      <select value={settings[key] ?? ''} onChange={(e) => void save({ [key]: e.target.value || undefined })}>
-        <option value="">Unset</option>
-        {modelOptions(descriptor, settings[key]).map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
-      </select>
+      <PopoverPicklist
+        ariaLabel={label}
+        value={settings[key] ?? ''}
+        onChange={next => void save({ [key]: next || undefined })}
+        options={[
+          { value: '', label: 'Unset' },
+          ...modelOptions(descriptor, settings[key]).map(model => ({ value: model.id, label: model.label }))
+        ]}
+      />
     </Field>
   );
   return <>
@@ -1360,10 +1390,15 @@ export function ProjectOpenCodeSettings({
     {modelField({ label: 'Model', key: 'model', help: 'Project `opencode.json` model override.', searchId: 'project.opencode-model' })}
     {modelField({ label: 'Small model', key: 'smallModel', help: 'Model for lightweight OpenCode tasks.', searchId: 'project.opencode-small-model' })}
     <Field searchId="project.opencode-default-agent" label="Default agent" help="Primary agent used when no `--agent` is selected.">
-      <select value={settings.defaultAgent ?? ''} onChange={(e) => void save({ defaultAgent: e.target.value || undefined })}>
-        <option value="">Unset</option>
-        {roleOptions(descriptor, settings.defaultAgent).map((role) => <option key={role.id} value={role.id}>{role.label}</option>)}
-      </select>
+      <PopoverPicklist
+        ariaLabel="Default agent"
+        value={settings.defaultAgent ?? ''}
+        onChange={next => void save({ defaultAgent: next || undefined })}
+        options={[
+          { value: '', label: 'Unset' },
+          ...roleOptions(descriptor, settings.defaultAgent).map(role => ({ value: role.id, label: role.label }))
+        ]}
+      />
     </Field>
     {settings._unknown?.length ? <p className="settings-help">Other keys (read-only): {settings._unknown.join(', ')}</p> : null}
   </>;

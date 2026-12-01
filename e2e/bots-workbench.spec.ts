@@ -12,13 +12,18 @@ import { makeFakeAgentBinary } from './sdk/harness.js';
 const exec = promisify(execFile);
 const harness = makeFakeAgentBinary({ profile: 'claude', sequence: 'work-then-idle' });
 test.afterAll(() => harness.cleanup());
-test.use({ initialConfig: { sponsorPromptDismissed: true, claudeBinary: harness.path, defaultHarness: 'claude', defaultThreadProviderId: 'fake' }, launchEnv: { ZCC_FAKE_PROVIDER: '1', ZCC_E2E_PEER_BOOT_KEY_HEX: randomBytes(32).toString('hex') } });
+const initialConfig = { sponsorPromptDismissed: true, claudeBinary: harness.path, defaultHarness: 'claude', defaultThreadProviderId: 'fake' };
+test.use({ initialConfig, launchEnv: { ZCC_FAKE_PROVIDER: '1', ZCC_E2E_PEER_BOOT_KEY_HEX: randomBytes(32).toString('hex') } });
 
 async function route(page: Page, path: string) {
   await page.evaluate(path => {
     history.pushState({}, '', path);
     dispatchEvent(new PopStateEvent('popstate'));
   }, path);
+}
+
+function profileBotDirectory(page: Page) {
+  return page.getByRole('region', {name:'Pinned bots'}).getByRole('link', { name: 'All bots', exact:true });
 }
 
 function organizeBots(page: Page) {
@@ -30,8 +35,9 @@ async function openBotsPanel(page: Page) {
   await page.getByRole('link', { name: 'Open Bots panel' }).click();
 }
 
-test.beforeEach(async ({ app }) => {
-  await expect(organizeBots(app.window)).toBeVisible({ timeout: 45_000 });
+test.beforeEach(async ({ app, initialConfig }) => {
+  const directory = initialConfig.customViewsEnabled ? profileBotDirectory(app.window) : organizeBots(app.window);
+  await expect(directory).toBeVisible({ timeout: 45_000 });
 });
 
 test('Bots is available on a fresh install and cannot be disabled or uninstalled', async ({ app }) => {
@@ -280,7 +286,7 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   const run = (args: string[]) => exec(process.execPath, [cli, ...args], {
     cwd: home, timeout: 60_000, env: { ...process.env, HOME: home, ZCC_DATA_DIR: join(home, '.zcc'),
       ZCC_SERVER_URL: new URL(app.window.url()).origin, ZCC_SESSION_ID: undefined, ZCC_SESSION_TOKEN: undefined,
-      ZCC_THREAD_ID: undefined, BB_THREAD_ID: undefined,
+      ZCC_THREAD_ID: undefined, BB_THREAD_ID: undefined, ZCC_PROJECT_ID: undefined, BB_PROJECT_ID: undefined,
       ZCC_SKIP_PLUGIN_NPM: '1' }
   });
   const projectPath = join(home, 'bot-project');
@@ -422,7 +428,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
     data: { method: 'create', args: { name: 'Demo Coach', color: '#9675d1', projectId, providerId: 'fake' } }
   });
   expect(create.ok()).toBe(true);
-  await expect(page.locator('.home-panel > .aurora-grid')).toBeVisible();
+  await expect(organizeBots(page)).toBeVisible();
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
   const sidebar = page.getByTestId('basic-ui-sidebar');
   const row = sidebar.getByRole('button', { name: 'Demo Coach', exact: true });
@@ -456,7 +462,22 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const add = sidebar.getByRole('button', { name: /New bot/ });
   await add.click();
   const dialog = page.getByRole('dialog', { name: 'New bot' });
-  await expect(dialog.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  const nameInput = dialog.getByRole('textbox', { name: 'Name' });
+  await expect(nameInput).toBeFocused();
+  const templates = dialog.getByRole('button', { name: 'Start from template' });
+  await templates.click();
+  const searchTemplates = dialog.getByRole('textbox', { name: 'Search templates' });
+  await expect(searchTemplates).toBeFocused();
+  await searchTemplates.fill('case triage');
+  await searchTemplates.press('Enter');
+  await expect(nameInput).toHaveValue('Case Triage');
+  await expect(templates).toBeFocused();
+  await templates.press('ArrowDown');
+  await searchTemplates.press('Escape');
+  await expect(templates).toBeFocused();
+  await templates.press('ArrowDown');
+  await searchTemplates.press('Tab');
+  await expect(nameInput).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(add).toBeFocused();
@@ -708,4 +729,57 @@ test('the Bot activity tab shows live work and opens the routine result', async 
   await expect(panel).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
   await expect(page.getByTestId('thread-timeline').getByText('Review the supply list.', { exact: true })).toBeVisible();
+});
+
+test.describe('Custom views', () => {
+  test.use({ initialConfig: { ...initialConfig, customViewsEnabled: true } });
+
+  test('Engineering offers installed starter bots and links to the real directory', async ({ app }) => {
+    const page = app.window;
+    const section = page.getByRole('region', { name: 'Pinned bots' });
+    const rpc = async (method: string, args: unknown) => {
+      const reply = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href,{data:{method,args}});
+      expect(reply.ok(), await reply.text()).toBe(true);
+      return (await reply.json()).result;
+    };
+    await rpc('create',{name:'Release Scout impostor'});
+    await expect(section.getByRole('button', {name:'Choose pinned bots'})).toBeVisible();
+    await rpc('create',{templateKey:'release-scout', providerId:'fake'});
+    await expect(section.getByRole('button',{name:'Release Scout',exact:true})).toBeVisible();
+    await expect(section.getByText('Release Scout impostor')).toHaveCount(0);
+    await expect(page.getByTestId('sidebar-projects-heading')).toBeVisible();
+    await section.getByRole('button',{name:'Release Scout',exact:true}).click();
+    await expect(page).toHaveURL(/\/thread[s]?\//);
+    await profileBotDirectory(page).click();
+    const panel=page.locator('.bt-root');
+    await panel.getByRole('button',{name:/New bot/i}).click();
+    await panel.getByRole('button', { name: 'Start from template' }).click();
+    await page.getByRole('option', { name: 'Case Triage' }).click();
+    await expect(panel.getByRole('textbox',{name:'Name',exact:true})).toHaveValue('Case Triage');
+    await panel.getByRole('button',{name:'Create bot',exact:true}).click();
+    await expect(panel.getByRole('heading',{name:'Case Triage'})).toBeVisible();
+    await expect(section.getByText('Case Triage',{exact:true})).toHaveCount(0);
+  });
+
+  test('the profile editor saves explicit ordered pins and maintains keyboard access', async ({ app }) => {
+    const page = app.window;
+    const endpoint = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
+    for (const name of ['First Bot','Second Bot']) {
+      const res=await page.request.post(endpoint,{data:{method:'create',args:{name}}});
+      expect(res.ok()).toBe(true);
+    }
+    const rail=page.getByRole('region',{name:'Pinned bots'});
+    const edit=rail.getByRole('button',{name:'Edit pinned bots'});
+    await edit.focus();await page.keyboard.press('Enter');
+    const dialog=page.getByRole('dialog',{name:'Customize view'});
+    await expect(dialog.getByRole('searchbox',{name:'Find bots to pin'})).toBeFocused();
+    await dialog.getByRole('button',{name:'Pin First Bot',exact:true}).click();
+    await dialog.getByRole('button',{name:'Pin Second Bot',exact:true}).click();
+    await dialog.getByRole('button',{name:'Move Second Bot up'}).click();
+    await dialog.getByRole('button',{name:'Save view'}).click();
+    await expect(rail.locator('.profile-bot-link')).toHaveText(['Second Bot','First Bot']);
+    await edit.click();await dialog.getByRole('button',{name:'Unpin Second Bot'}).click();
+    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expect(rail.locator('.profile-bot-link')).toHaveText(['Second Bot','First Bot']);
+  });
 });

@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { definePluginApp, experimental_useSidebarThreads, type PluginAgentsViewProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { projectCity, cityBuildings, cityLayout, reconcileLots, labelPosition, STATUS_LABELS, nextRunLabel, type StatusFilter } from './model.js';
@@ -131,12 +132,29 @@ function CityView(props: PluginAgentsViewProps) {
   <style>{cityStyles}</style>
   <div className="city-toolbar">
    <h2>Your agents, a little more alive.</h2>
-   <select className="city-control city-project-select" aria-label="Find a project building" value={project?.id ?? ''} onChange={(e) => select(e.target.value)}>
-    <option value="" disabled>Find a project…</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.count} live{p.schedules.length ? ` · ${p.schedules.length} planned` : ''}</option>)}
-   </select>
-   <select className="city-control city-theme-select" aria-label="City theme" value={theme} onChange={(e) => { if (isCityTheme(e.target.value)) setTheme(e.target.value); }}>
-    {Object.entries(CITY_THEMES).map(([id, t]) => <option key={id} value={id}>{t.label}</option>)}
-   </select>
+   <PopoverPicklist
+     ariaLabel="Find a project building"
+     className="city-control city-project-select"
+     value={project?.id ?? ''}
+     onChange={next => select(next)}
+     options={[
+       { value: '', label: 'Find a project…', disabled: true },
+       ...projects.map(p => ({
+         value: p.id,
+         label: `${p.name} · ${p.count} live${p.schedules.length ? ` · ${p.schedules.length} planned` : ''}`
+       }))
+     ]}
+   />
+   <PopoverPicklist
+     ariaLabel="City theme"
+     searchable={false}
+     className="city-control city-theme-select"
+     value={theme}
+     onChange={next => {
+       if (isCityTheme(next)) setTheme(next);
+     }}
+     options={Object.entries(CITY_THEMES).map(([id, t]) => ({ value: id, label: t.label }))}
+   />
    <button type="button" className="city-control" onClick={() => setPaused(!paused)} aria-pressed={paused || reduced} disabled={reduced}>{reduced ? 'Reduced motion' : paused ? 'Resume motion' : 'Pause motion'}</button>
   </div>
   <div className="city-stats" aria-label="Agent status filters">
@@ -161,9 +179,20 @@ function CityView(props: PluginAgentsViewProps) {
      {(hoverItem || hoverFloor) && <div className="city-hover" aria-hidden="true">{hoverItem ? `${hoverItem.title} · ${'status' in hoverItem ? STATUS_LABELS[hoverItem.status] : 'Scheduled plan'}` : `Elevator → ${hoverFloor!.label}`}</div>}
      {!available && <div className="city-empty">The city illustration is unavailable. Use the project selector or status filters to explore your agents.</div>}
      {interior ? <div className="city-floorbar">
-       {interior.levels.length > 1 ? <label>{interior.building.form === 'tower' ? 'Take the elevator' : 'Explore the building'} <select className="city-control" aria-label="Building floor" value={interior.floor.id} onChange={(event) => { setFloor(Number(event.target.value)); setDeskPage(0); setFocusedKey(undefined); }}>
-         {interior.levels.map((f) => <option key={f.id} value={f.id}>{f.label}{f.count ? ` · ${f.count} agents` : ''}{f.planned ? ` · ${f.planned} planned` : ''}{f.needs ? ` · ${f.needs} need you` : ''}</option>)}
-       </select></label> : <span>Garage workshop · a little room to build</span>}
+       {interior.levels.length > 1 ? <label>{interior.building.form === 'tower' ? 'Take the elevator' : 'Explore the building'} <PopoverPicklist
+           ariaLabel="Building floor"
+           className="city-control"
+           value={String(interior.floor.id)}
+           onChange={next => {
+             setFloor(Number(next));
+             setDeskPage(0);
+             setFocusedKey(undefined);
+           }}
+           options={interior.levels.map(f => ({
+             value: String(f.id),
+             label: `${f.label}${f.count ? ` · ${f.count} agents` : ''}${f.planned ? ` · ${f.planned} planned` : ''}${f.needs ? ` · ${f.needs} need you` : ''}`
+           }))}
+         /></label> : <span>Garage workshop · a little room to build</span>}
        {interior.building.form === 'tower' && <button type="button" className="city-control" aria-label={`Take elevator to ${nextFloor!.label}`} onClick={() => select(`city-floor:${nextFloor!.id}`)}>Elevator ↑</button>}
        {interior.pages > 1 && <div className="city-desk-pages"><button type="button" className="city-control" aria-label="Previous workstations" disabled={interior.page === 0} onClick={() => setDeskPage(interior.page - 1)}>←</button><span>Workers {interior.page + 1} / {interior.pages}</span><button type="button" className="city-control" aria-label="Next workstations" disabled={interior.page === interior.pages - 1} onClick={() => setDeskPage(interior.page + 1)}>→</button></div>}
      </div> : <div className="city-mapfoot"><span>Buildings grow with their teams</span><span>{camera.zoom > 1 ? 'Drag to explore · Home to fit the city' : 'The whole city · zoom in to explore'}</span></div>}

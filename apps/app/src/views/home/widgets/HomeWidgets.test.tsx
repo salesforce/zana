@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue } from '../../../../../../scripts/testing/picklist.js';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -188,7 +189,12 @@ it('configures a personal count directly and previews it with the current data',
   fireEvent.click(button('Start from scratch'));
   expect((button('Pin to Home') as HTMLButtonElement).disabled).toBe(true);
   change('Widget name', 'Reading list');
-  change('Display', 'count');
+  choosePicklistValue(button('Source'), 'inbox');
+  expect(button('Display').textContent).toBe('List');
+  expect(screen.queryByLabelText('Content')).toBeNull();
+  choosePicklistValue(button('Source'), 'personal');
+  expect(button('Display').textContent).toBe('Text');
+  choosePicklistValue(button('Display'), 'count');
   change('Content', 'Book one\n\nBook two');
   expect(within(screen.getByRole('region', { name: 'Widget preview' })).getByText('2')).toBeTruthy();
   fireEvent.click(button('Pin to Home'));
@@ -209,14 +215,14 @@ it('reports empty sources, counts live data, and shows noninteractive previews',
   fireEvent.click(button('Edit Needs my attention'));
   const preview = screen.getByRole('region', { name: 'Widget preview' });
   expect((within(preview).getByRole('button', { name: 'Second update' }) as HTMLButtonElement).disabled).toBe(true);
-  change('Display', 'count');
+  choosePicklistValue(button('Display'), 'count');
   expect(within(preview).getByText('2')).toBeTruthy();
   fireEvent.click(button('Save changes'));
   fireEvent.click(button('Edit Resume work'));
   const threadPreview = screen.getByRole('region', { name: 'Widget preview' });
   expect(within(threadPreview).queryByRole('link')).toBeNull();
   expect(within(threadPreview).getByText('Untitled thread')).toBeTruthy();
-  change('Display', 'count');
+  choosePicklistValue(button('Display'), 'count');
   expect(within(threadPreview).getByText('1')).toBeTruthy();
   fireEvent.click(button('Save changes'));
 });

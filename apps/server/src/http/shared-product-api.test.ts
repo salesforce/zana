@@ -22,5 +22,10 @@ it('accepts only bounded owner product calls and preserves authority failures wi
     const failure = await call('POST', { method: 'config.set', args: [{ theme: 'dark' }] });
     expect(failure.status).toBe(503); expect(await failure.json()).toMatchObject({ ok: false, message: 'Authority offline' });
     expect(invoke).toHaveBeenCalledTimes(2);
+    const suggestion = { method: 'llmPrompts.customizeView', args: [{ request: 'Rename', view: '{}' }] };
+    invoke.mockResolvedValueOnce({ ok: true, value: { text: '{}' } });
+    expect((await call('POST', suggestion)).status).toBe(200);
+    expect(invoke).toHaveBeenCalledWith(dataDir, 'product.invoke', suggestion, 65_000);
+    expect((await call('POST', { method: 'llmPrompts.test', args: [] })).status).toBe(400);
   } finally { await server.close(); rmSync(dataDir, { recursive: true, force: true }); }
 });

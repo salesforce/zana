@@ -22,6 +22,7 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
 }));
 
 import { AdvancedBots, BasicBots, BotAvatar, BotActivityPanel, BotsPanel, BotThreadIcon, BotThreadProfile, BotThreadTitle, botState, cronFor } from './app.tsx';
+import { profileDirectory } from './src/profile-directory.js';
 
 const memoryRpc = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const scout = {
@@ -50,6 +51,25 @@ it('registers the Bots nav panel', () => {
     { id: 'threads', title: 'Bots', icon: 'Bot' },
     expect.objectContaining({ id: 'profile', experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile })
   ]));
+});
+
+it('routes profile bot discovery, opening and record conversations to the contributing plugin', async () => {
+  const pluginId = 'team-bots';
+  const bot = 'scout';
+  const page = { pluginId: 'crm', panel: 'accounts', page: { title: 'Northwind' } };
+  const send = { prompt: 'Prepare for the call', requestId: 'request-1' };
+  memoryRpc.mockResolvedValueOnce([scout]).mockResolvedValueOnce('bot-thread')
+    .mockResolvedValueOnce(null).mockResolvedValueOnce('record-thread');
+  await expect(profileDirectory.list(pluginId)).resolves.toEqual([scout]);
+  await expect(profileDirectory.open(pluginId, bot)).resolves.toBe('bot-thread');
+  await expect(profileDirectory.recordThread!(pluginId, bot, page)).resolves.toBeNull();
+  await expect(profileDirectory.recordThread!(pluginId, bot, page, send)).resolves.toBe('record-thread');
+  expect(memoryRpc.mock.calls).toEqual([
+    [pluginId, 'profileDirectory'],
+    [pluginId, 'openProfileBot', { bot }],
+    [pluginId, 'recordThread', { bot, page, send: undefined }],
+    [pluginId, 'recordThread', { bot, page, send }],
+  ]);
 });
 
 it('shows working and recent rows, links to threads or the bot profile, and recovers after a failed refresh', async () => {
@@ -251,6 +271,32 @@ it('shows the create form when there are no bots and creates one with a color', 
   fireEvent.click(screen.getByText('Create bot'));
   await screen.findByText(/Ada has no thread yet/);
   expect(state.rpc.call).toHaveBeenCalledWith('create', { name: 'Ada', color: '#a855f7', personality: 'Be **concise**.' });
+});
+
+it('creates a prefilled starter and saves record actions on an existing custom bot', async () => {
+  let bots: unknown[] = [];
+  route({list: () => bots, create: args => {
+    bots = [{...fresh, id:'triage', name:args.name}];
+    return {id:'triage'};
+  }, update: () => ({})});
+  render(<BotsPanel />);
+  const templates = await screen.findByRole('button', { name: 'Start from template' });
+  fireEvent.click(templates);
+  fireEvent.click(screen.getByRole('option', { name: 'Meeting Prep' }));
+  fireEvent.click(templates);
+  fireEvent.click(screen.getByRole('option', { name: 'Custom bot' }));
+  expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('');
+  fireEvent.keyDown(templates, { key: 'ArrowDown' });
+  const search = screen.getByRole('textbox', { name: 'Search templates' });
+  fireEvent.change(search, { target: { value: 'triage' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('Case Triage');
+  fireEvent.click(screen.getByRole('button',{name:'Create bot'}));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({templateKey:'case-triage', name:'Case Triage'})));
+  fireEvent.click(await screen.findByRole('tab',{name:'Settings'}));
+  fireEvent.click(await screen.findByRole('checkbox',{name:'Opportunity'}));
+  fireEvent.click(screen.getByRole('button',{name:'Save', exact:true}));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {bot:'triage', patch:{recordKinds:['salesforce/Opportunity']}}));
 });
 
 it('reports create and list errors', async () => {

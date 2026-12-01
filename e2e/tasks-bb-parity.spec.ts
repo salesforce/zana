@@ -1,3 +1,4 @@
+import { expectPicklistValue } from './fixtures/picklist.js';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -184,8 +185,8 @@ test('BB Tasks migrates, scopes CLI, delegates, and round-trips attachments in b
   await expect(win.getByText('Dispatched to Fixture worker', { exact: true })).toBeVisible();
   await win.getByTitle('Edit preset Fixture worker', { exact: true }).click();
   await expect(win.getByLabel('Model', { exact: true })).toBeEnabled();
-  await expect(win.getByLabel('Model', { exact: true })).toHaveValue('fake-model');
-  await expect(win.getByLabel('Service tier', { exact: true })).toHaveValue('fast');
+  await expectPicklistValue(win.getByLabel('Model', { exact: true }), 'fake-model');
+  await expectPicklistValue(win.getByLabel('Service tier', { exact: true }), 'fast');
   await win.getByRole('button', { name: 'Cancel', exact: true }).click();
   // Exercise the packaged CLI parser and plugin proxy, not only the plugin's run().
   const env = { ...process.env, HOME: home, ZCC_DATA_DIR: join(home, '.zcc'), ZCC_SERVER_URL: new URL(win.url()).origin,

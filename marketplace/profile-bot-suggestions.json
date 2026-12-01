@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "id": "forecast-review",
+      "version": "1.0.0",
+      "bots": [
+        {
+          "contributorId": "bots",
+          "templateKey": "meeting-prep",
+          "label": "Meeting Prep"
+        },
+        {
+          "contributorId": "bots",
+          "templateKey": "pipeline-review",
+          "label": "Pipeline Review"
+        }
+      ]
+    },
+    {
+      "id": "escalation-desk",
+      "version": "1.0.0",
+      "bots": [
+        {
+          "contributorId": "bots",
+          "templateKey": "case-triage",
+          "label": "Case Triage"
+        },
+        {
+          "contributorId": "bots",
+          "templateKey": "queue-analyst",
+          "label": "Queue Analyst"
+        }
+      ]
+    },
+    {
+      "id": "release-desk",
+      "version": "1.0.0",
+      "bots": [
+        {
+          "contributorId": "bots",
+          "templateKey": "release-scout",
+          "label": "Release Scout"
+        },
+        {
+          "contributorId": "bots",
+          "templateKey": "gus-pulse",
+          "label": "GUS Pulse"
+        }
+      ]
+    }
+  ]
+}

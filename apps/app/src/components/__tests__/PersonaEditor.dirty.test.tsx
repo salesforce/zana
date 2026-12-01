@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { choosePicklistValue, openPicklist } from '../../../../../scripts/testing/picklist.js';
 
-const mocks = vi.hoisted(() => ({ save: vi.fn(), remove: vi.fn(), descriptors: vi.fn() }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), remove: vi.fn(), descriptors: vi.fn(), agents: vi.fn() }));
 vi.mock('../../lib/product-client.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/product-client.js')>();
   return {
     ...actual,
     product: {
       ...actual.product,
-      harness: { ...actual.product.harness, descriptors: mocks.descriptors },
+      harness: { ...actual.product.harness, descriptors: mocks.descriptors, agentDescriptors: mocks.agents },
       personas: { ...actual.product.personas, save: mocks.save, delete: mocks.remove }
     }
   };
@@ -41,6 +42,42 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('PersonaEditor dirty draft protection', () => {
+  it('loads launchable project agents and lets the persona select or clear its native role', async () => {
+    mocks.descriptors.mockResolvedValue([{ id: 'opencode', label: 'OpenCode', targets: { roles: [{ id: 'catalogue', label: 'Catalogue' }], models: [] } }]);
+    let resolveAgents!: (value: unknown) => void;
+    mocks.agents.mockImplementationOnce(() => new Promise(resolve => { resolveAgents = resolve; }));
+    render(<PersonaEditor persona={{ ...persona, baseProfile: 'opencode' }} mode="edit" projectId="p1" onClose={vi.fn()} />);
+    const picker = await screen.findByRole('button', { name: 'Effective OpenCode agent' });
+    await waitFor(() => expect(picker).toHaveProperty('disabled', true));
+    expect(picker.textContent).toContain('Loading');
+    resolveAgents({status: 'success', descriptors: [
+      { id: 'review', label: 'Reviewer', directLaunchAllowed: true },
+      { id: 'hidden', label: 'Subagent', directLaunchAllowed: false }
+    ]});
+    await waitFor(() => expect(picker).toHaveProperty('disabled', false));
+    expect(openPicklist(picker).textContent).not.toContain('Subagent');
+    choosePicklistValue(picker, 'review');
+    expect(picker.textContent).toContain('Reviewer');
+    choosePicklistValue(picker, '');
+    expect(picker.textContent).toContain('Use harness default');
+    choosePicklistValue(picker, 'review');
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({
+      harnessRouting: {schemaVersion: 1, byAdapter: {opencode: expect.objectContaining({roleTargetId: 'review'})}}
+    })));
+  });
+
+  it('keeps a static native role editable when the pinned harness has role targets', async () => {
+    mocks.descriptors.mockResolvedValue([{ id: 'claude', label: 'Claude Code', targets: {roles: [{id: 'review', label: 'Reviewer'}], models: []} }]);
+    render(<PersonaEditor persona={{ ...persona, baseProfile: 'claude' }} mode="edit" projectId="p1" onClose={vi.fn()} />);
+    const field = await screen.findByLabelText('Native role');
+    fireEvent.change(field, {target: {value: 'review'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({
+      harnessRouting: {schemaVersion: 1, byAdapter: {claude: {roleTargetId: 'review'}}}
+    })));
+  });
+
   it('does not prompt after an edit is restored or descriptors load', async () => {
     let resolveDescriptors!: (value: []) => void;
     mocks.descriptors.mockReturnValue(new Promise((resolve) => { resolveDescriptors = resolve; }));

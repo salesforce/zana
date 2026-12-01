@@ -7,6 +7,7 @@ export interface PluginScaffoldFiles {
   kind: PluginStarterKind;
   zccVersion: string;
   pluginSdkVersion: string;
+  unlisted?: boolean;
 }
 
 function json(value: unknown): string {
@@ -251,7 +252,7 @@ function Panel() {
 
 export default definePluginApp((app) => {
   app.slots.navPanel({
-    id: 'main',
+    id: 'main',${opts.unlisted ? "\n    placement: 'unlisted'," : ''}
     title: ${JSON.stringify(opts.name)},
     icon: 'Puzzle',
     component: Panel
@@ -345,7 +346,7 @@ function TodosPanel() {
 
 export default definePluginApp((app) => {
   app.slots.navPanel({
-    id: 'main',
+    id: 'main',${opts.unlisted ? "\n    placement: 'unlisted'," : ''}
     title: ${JSON.stringify(opts.name)},
     icon: 'ListTodo',
     component: TodosPanel
@@ -359,7 +360,7 @@ function appJs(opts: PluginScaffoldFiles): string {
   __zccPluginApp: true,
   setup(app) {
     app.slots.navPanel({
-      id: 'main',
+      id: 'main',${opts.unlisted ? "\n      placement: 'unlisted'," : ''}
       title: ${JSON.stringify(opts.name)},
       icon: 'Puzzle',
       component: function Panel() {
@@ -519,6 +520,23 @@ export function pluginScaffoldFileMap(opts: PluginScaffoldFiles): Record<string,
     'CLAUDE.md': claudeMd(opts),
     'LIVE_TEST.md': liveTestMd(opts)
   };
+
+  if (opts.unlisted) {
+    // View pages are installed before their authoring thread starts. The CLI's
+    // default target may be a different desktop than the one that owns the view.
+    const guide = `# ${opts.name}
+
+The view editor installed this plugin and registered this source project. Edit the existing plugin here. Keep the plugin id \`${opts.id}\` and its \`main\` navigation panel with \`placement: 'unlisted'\` so the user can place it in their views.
+
+Use the explicit Zana URL and instance identifier supplied by the originating page builder. Verify the instance identifier at \`/api/v1/system/instance\`, then run \`zcc plugin reload ${opts.id}\` with \`ZCC_SERVER_URL\` set to that verified URL. The host compiles this path plugin's declared TypeScript renderer and loads its backend during reload.
+
+Use \`definePluginApp\` and the installed plugin SDK. Fill the panel slot, use the app theme, and make loading, setup, and empty states clear. Open the preview from the view editor and exercise the requested behavior after reloading.
+`;
+    files['AGENTS.md'] = guide;
+    files['CLAUDE.md'] = guide;
+    files['LIVE_TEST.md'] = guide;
+    files['README.md'] = guide;
+  }
 
   if (opts.kind === 'panel') {
     files['tsconfig.json'] = tsconfigJson(['server.ts', 'app.tsx']);

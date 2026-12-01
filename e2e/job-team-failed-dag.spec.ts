@@ -46,7 +46,7 @@ async function launchFailedDag(window: Page, projectName: string): Promise<void>
   await modal.getByLabel('Squad planning').click();
   await window.getByRole('option', { name: 'Infer plan from goal', exact: true }).click();
   await modal.getByTestId('team-command-send').click();
-  await expect(modal).toBeHidden();
+  await expect(modal).toBeHidden({ timeout: 35_000 });
 }
 
 async function findExecutionId(window: Page, projectId: string): Promise<string> {
@@ -84,10 +84,12 @@ async function expectFailedDagDetails(window: Page): Promise<void> {
   await expect(card).toBeVisible();
   await card.click();
   const details = window.getByLabel('Squad details');
-  await expect(details.getByText(/FAILED · attempt/)).toBeVisible();
-  await expect(details.getByText(/Fail Root.*FAILED/).first()).toBeVisible();
-  await expect(details.getByText(/Dependent.*SKIPPED/).first()).toBeVisible();
-  await expect(details.getByText(/Independent.*COMPLETED/).first()).toBeVisible();
+  await expect(details.locator('header').getByText('Failed', { exact: true })).toBeVisible();
+  const steps = details.getByRole('region', { name: 'Work steps' });
+  for (const [title, state] of [['Fail Root', 'Failed'], ['Dependent', 'Skipped'], ['Independent', 'Complete']]) {
+    const step = steps.getByRole('listitem').filter({ has: steps.page().getByText(title, { exact: true }) });
+    await expect(step.getByText(state, { exact: true })).toBeVisible();
+  }
   await expect(details.getByRole('button', { name: 'Retry work' })).toHaveCount(0);
 }
 

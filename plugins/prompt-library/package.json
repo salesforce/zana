@@ -11,6 +11,9 @@
   "scripts": {
     "build": "tsx ./build.ts"
   },
+  "dependencies": {
+    "@zana-ai/zcc-ui": "workspace:*"
+  },
   "zcc": {
     "name": "Prompt Library",
     "description": "Star and reuse prompts from thread, project, or all history.",

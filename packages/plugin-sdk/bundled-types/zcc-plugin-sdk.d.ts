@@ -11,6 +11,7 @@ declare module '@zana-ai/zcc-plugin-sdk' {
   export type { PluginSdk, PluginSdkInbox, PluginSdkInboxEntry, PluginSdkInboxSearchArgs, PluginSdkInboxSearchResult, PluginSdkInboxReport, PluginSdkAssistant } from '@zana-ai/zcc-plugin-sdk/server';
   export { PluginThreadInteractionError } from '@zana-ai/zcc-plugin-sdk/server';
   export type { PluginRelayedHumanActor, PluginThreadInteraction, PluginThreadInteractionErrorCode, PluginThreadInteractionResolution, PluginThreadInteractions } from '@zana-ai/zcc-plugin-sdk/server';
+  export type { PluginViewProfileBinding, PluginWorkModeRegistration, PluginWorkModeSidebarProps, PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk/app';
   export type { PluginNotificationSoundProviderRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
 
 /** A JSON-safe path segment reported by a Standard Schema validation issue. */
@@ -265,6 +266,13 @@ export interface PluginSdkAssistant {
 }
 
 export type PluginSdk = ZccPluginApi['sdk'];
+  export type PluginSdkRecordThreadArgs = Pick<Parameters<ZccPluginApi['sdk']['threads']['spawn']>[0],
+    'projectId' | 'hostId' | 'providerId' | 'model' | 'harness' | 'title'> & {
+    assistantId: string;
+    pluginMetadata?: { [key: string]: JsonValue };
+    page: Parameters<NonNullable<import('@zana-ai/zcc-plugin-sdk/app').PluginProfileBotDirectory['recordThread']>>[2];
+    send?: { prompt: string; requestId: string };
+  };
 export type PluginSdkInbox = PluginSdk['inbox'];
 
 export interface PluginSdkProjectMachine {
@@ -822,6 +830,7 @@ export interface PluginSdkProjectMachine {
       threads: {
         /** Detect support using sdk.capabilities.forThread and the thread-interactions descriptor. */
         readonly interactions: PluginThreadInteractions;
+        recordConversation?(args: PluginSdkRecordThreadArgs): Promise<string | null>;
         search(args: { query: string; archived?: boolean; limit?: number }): Promise<Array<NonNullable<Awaited<ReturnType<ZccPluginApi['sdk']['threads']['get']>>>>>;
         spawn(args: {
           projectId: string;
@@ -968,6 +977,70 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     title: string;
     openPanel(): void;
   }
+
+  export interface PluginProfileBot {
+    id: string;
+    name: string;
+    projectId: string;
+    color?: string;
+    /** Stable template identity within this contributor's namespace. */
+    templateKey?: string;
+    suggestedProfiles?: readonly string[];
+    recordKinds?: readonly string[];
+  }
+
+  export interface PluginProfileBotDirectory {
+    list(pluginId: string): Promise<readonly PluginProfileBot[]>;
+    open(pluginId: string, botId: string): Promise<string>;
+    changeChannel?: string;
+    /** Resolve an existing record thread, or send an explicit first message to it. */
+    recordThread?(pluginId: string, botId: string, page: { pluginId: string; panel: string; projectId?: string; view?: string; page?: ZccPageContext },
+      send?: { prompt: string; requestId: string }): Promise<string | null>;
+  }
+
+  export interface PluginViewProfileBinding {
+    /** Installed pins currently available for this profile. The host verifies record access on use. */
+    pinnedBots?: readonly { contributorId: string; botId: string; name: string; projectId: string; recordKinds?: readonly string[] }[];
+    id: string;
+    connectionId?: string;
+    showContext: boolean;
+    setConnection(id: string | undefined): void;
+  }
+  export interface PluginNavPanelProps {
+    pluginId: string;
+    subPath: string;
+    viewProfile?: PluginViewProfileBinding;
+  }
+  export interface PluginWorkModeSidebarProps extends PluginNavPanelProps {
+    active?: boolean;
+    openPage(subPath?: string): void;
+  }
+  export interface PluginWorkModeRegistration {
+    sidebar: import('react').ComponentType<PluginWorkModeSidebarProps>;
+    sidebarLabel?: string;
+    supportsRecordContext?: boolean;
+    destinations?: readonly { id: string; label: string; icon?: string; visible?: boolean }[];
+    destinationPath?(id: string, connectionId?: string): string;
+    destinationForPath?(subPath: string): string | readonly string[] | undefined;
+    listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
+  }
+  export interface PluginNavPanelRegistration {
+    id: string;
+    pluginId: string;
+    generation: number;
+    title: string;
+    icon: string;
+    path?: string;
+    placement?: 'sidebar' | 'extensions' | 'unlisted';
+    component: import('react').ComponentType<PluginNavPanelProps>;
+    headerContent?: import('react').ComponentType<PluginNavPanelProps>;
+    experimental_sidebarAccessory?: import('react').ComponentType;
+    experimental_basicSidebarSection?: import('react').ComponentType<BasicSidebarSectionProps>;
+    experimental_sidebarSection?: import('react').ComponentType<PluginSidebarSectionProps>;
+    experimental_activityPanel?: import('react').ComponentType<PluginActivityPanelProps>;
+    experimental_workMode?: PluginWorkModeRegistration;
+    experimental_profileBots?: PluginProfileBotDirectory;
+  }
   export interface BasicSidebarSectionProps {
     searchQuery: string;
     compact?: boolean;
@@ -1056,7 +1129,7 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   }
   export type ZccPanelAgentOptions =
     | { threadId: string; title?: string }
-    | { draft: { prompt: string; projectId?: string; view?: string; references?: readonly ContextReference[]; selection?: { version: 1; path: string; text: string; startLine?: number; endLine?: number } }; title?: string };
+    | { draft: { prompt: string; bot?: { contributorId: string; botId: string; recordKind: string; connectionLabel: string }; projectId?: string; view?: string; references?: readonly ContextReference[]; selection?: { version: 1; path: string; text: string; startLine?: number; endLine?: number } }; title?: string };
   export interface ZccPanelToolOptions {
     actionId: string;
     /** Tab label. Defaults to the action's title. */
@@ -1103,6 +1176,9 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     toCompose(options?: { initialPrompt?: string; focusPrompt?: boolean }): void;
     supportsContextReferences?: true;
     addThreadContext?(reference: ContextReference): boolean;
+  /** Conversations linked to the record currently published by this mounted plugin page. */
+  recordConversations?(view: string): Promise<readonly { id: string; title: string | null; projectId: string }[]>;
+  onRecordConversationsChanged?(listener: () => void): () => void;
     openPanelAgent(options: ZccPanelAgentOptions): boolean;
     /** Open one of this plugin's `threadPanelAction` tabs in this page's side panel. False when there is no side panel or the action does not match. */
     openPanelTool?(options: ZccPanelToolOptions): boolean;
@@ -1188,6 +1264,7 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   export function definePluginApp(
     setup: (app: {
       slots: Record<string, (registration: Record<string, unknown>) => void> & {
+        navPanel(registration: Omit<PluginNavPanelRegistration, 'generation' | 'pluginId'>): void;
         notificationSoundProvider(registration: PluginNotificationSoundProviderRegistration): void;
       };
       contentScripts: { register(registration: { id: string; mount(context: PluginContentScriptContext): void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)> }): void };

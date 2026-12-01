@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
@@ -51,7 +52,7 @@ test('A standalone Modern thread stays in Agents List and out of both Squad view
 
     const overview = window.getByRole('region', { name: 'Squads', exact: true });
     await expect(overview.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await overview.getByRole('combobox', { name: 'Project', exact: true }).selectOption(project.value.id);
+    await choosePicklistValue(overview.getByRole('button', { name: 'Project', exact: true }), project.value.id);
     await expect(overview.getByText('No Squad runs in this project', { exact: true })).toBeVisible();
     await expect(overview.getByText('Modern Flow E2E', { exact: true })).toBeHidden();
     await overview.getByRole('button', { name: 'Map', exact: true }).click();

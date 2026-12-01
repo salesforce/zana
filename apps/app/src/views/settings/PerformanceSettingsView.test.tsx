@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,7 +51,7 @@ describe('Performance Settings', () => {
   it('selects hosts, shows unavailable remote/browser metrics and no fake zeros', () => {
     state.resources = null; state.summary = null; renderView();
     expect(screen.getByText(/Remote resource metrics are not available yet/)).toBeDefined();
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'b' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Performance machine' }), 'b');
     expect(mocks.state).toHaveBeenLastCalledWith('b');
     expect(screen.getAllByText('Unavailable').length).toBeGreaterThan(2);
     cleanup(); mocks.desktop.mockReturnValue(false); renderView();

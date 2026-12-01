@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ api: vi.fn(), hosts: [] as any[] }));
@@ -25,7 +26,7 @@ it('saves only to the selected machine, masks input, clears successful drafts an
   expect(fixture.api).toHaveBeenLastCalledWith('/system/machines/local/environment', { method: 'PUT', body: JSON.stringify({ name: 'EXAMPLE_API_KEY', value: 'fake-sensitive-key', expectedRevision: 'r1' }) });
   expect(screen.getByLabelText('Value hidden')).toBeTruthy(); expect(screen.getByText('Saved on this machine')).toBeTruthy();
   fixture.api.mockResolvedValueOnce(result('remote'));
-  fireEvent.change(screen.getByLabelText('Environment machine'), { target: { value: 'remote' } });
+  choosePicklistValue(screen.getByLabelText('Environment machine'), 'remote');
   await waitFor(() => expect(fixture.api).toHaveBeenLastCalledWith('/system/machines/remote/environment', expect.objectContaining({ signal: expect.any(AbortSignal) })));
   expect((screen.getByLabelText('Environment variable name') as HTMLInputElement).value).toBe('');
 });
@@ -52,7 +53,7 @@ it('rejects reserved names and requires a reload after uncertain writes without 
 it('disables disconnected machines and aborts stale reads when changing machine', async () => {
   const stale = pending<any>(); fixture.api.mockReturnValueOnce(stale.promise).mockResolvedValueOnce(result('remote'));
   const view = render(<MachineEnvironmentSettings />); const oldSignal = fixture.api.mock.calls[0]?.[1].signal;
-  fireEvent.change(screen.getByLabelText('Environment machine'), { target: { value: 'remote' } }); await ready(); expect(oldSignal.aborted).toBe(true);
+  choosePicklistValue(screen.getByLabelText('Environment machine'), 'remote'); await ready(); expect(oldSignal.aborted).toBe(true);
   stale.resolve(result('local', [{ name: 'OLD_KEY', overriddenByEnvironment: false }])); await Promise.resolve(); expect(screen.queryByText('OLD_KEY')).toBeNull();
   fixture.hosts[1].status = 'disconnected'; view.rerender(<MachineEnvironmentSettings />); await screen.findByText(/Connect this machine/);
   expect((screen.getByText('Reload variables') as HTMLButtonElement).disabled).toBe(true);

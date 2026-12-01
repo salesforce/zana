@@ -1,9 +1,11 @@
 import { placePopoverMenu, PopoverPicklist, useExclusivePopover } from '@zana-ai/zcc-ui/popover-picklist';
 import { Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal, Pin, Plus, RefreshCw } from 'lucide-react';
+import { profileDirectory } from './src/profile-directory.js';
+import { profileTemplate, PROFILE_TEMPLATES, recordTypes, profileBot } from './src/profile-templates.js';
 import { VaultPanel } from './src/vault/VaultPanel.js';
 import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory } from './src/BotMemory.js';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, botMemoryTag, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
 import type { BotActivity, BotActivityRow } from './src/activity.js';
@@ -75,7 +77,8 @@ const CSS = `
 .bt-sw:disabled{cursor:progress;opacity:.7}
 .bt-personality-field.bt-field{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
 .bt-field{display:block;margin-top:10px;color:var(--text-muted);font-size:12px}
-.bt-field > :is(input,textarea,select){display:block;width:100%;margin-top:4px;font-size:13px}
+.bt-field > :is(input,textarea){display:block;width:100%;margin-top:4px;font-size:13px}
+.bt-field > .bt-picker{margin-top:4px}
 .bt-colors{display:flex;gap:6px}
 .bt-colors button{width:16px;height:16px;border-radius:50%;border:0;cursor:pointer;padding:0}
 .bt-colors button[aria-checked="true"]{box-shadow:0 0 0 2px var(--bg-panel),0 0 0 3.5px var(--text-primary)}
@@ -846,10 +849,12 @@ interface CreateBotProps { projectId?: string; onCancel(): void; onCreated(id: s
 
 function CreateBotDialog(props: CreateBotProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
     const opener = document.activeElement;
     dialog.showModal();
+    nameField.current?.focus();
     return () => {
       dialog.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
@@ -857,7 +862,7 @@ function CreateBotDialog(props: CreateBotProps) {
   }, []);
   return <dialog ref={ref} className="bt-basic-dialog" aria-label="New bot"
     onCancel={event => { event.preventDefault(); props.onCancel(); }}>
-    <div className="bt-root"><CreateBot {...props} canCancel /></div>
+    <div className="bt-root"><CreateBot {...props} nameField={nameField} canCancel /></div>
   </dialog>;
 }
 
@@ -868,8 +873,9 @@ function PersonalityEditor({ value, onChange, disabled }: {
     placeholder: 'Describe this bot’s role and how it should work.' }} />;
 }
 
-function CreateBot(props: CreateBotProps & { canCancel: boolean }) {
+function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: RefObject<HTMLInputElement | null> }) {
   const rpc = useRpc();
+  const [templateKey, setTemplateKey] = useState('');
   const [name, setName] = useState('');
   const [color, setColor] = useState<string>(BOT_COLORS[0]);
   const [personality, setPersonality] = useState('');
@@ -882,7 +888,7 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean }) {
     if (busy) return;
     setBusy(true);
     try {
-      const bot = (await rpc.call('create', { name, color, personality, ...(props.projectId && { projectId: props.projectId }) })) as { id: string };
+      const bot = (await rpc.call('create', { name, color, personality, ...(templateKey && { templateKey }), ...(props.projectId && { projectId: props.projectId }) })) as { id: string };
       props.onCreated(bot.id);
     } catch (err) {
       setError(message(err));
@@ -902,7 +908,21 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean }) {
         </div>
       </div>
       <div className="bt-chips"><span className="bt-chip is-warn" title="Bots run without asking for approval">Full access</span></div>
-      <label className="bt-field settings-field">Name<input value={name} onChange={edit(setName)} placeholder="Release Scout" /></label>
+      <div className="bt-field settings-field">Start from template
+        <PopoverPicklist ariaLabel="Start from template" className="bt-picker" value={templateKey}
+          searchPlaceholder="Search templates" options={[
+            { value: '', label: 'Custom bot' },
+            ...Object.entries(PROFILE_TEMPLATES).map(([value, template]) => ({ value, label: template.name }))
+          ]} onChange={key => {
+            const template = profileTemplate(key);
+            setTemplateKey(key);
+            setName(template?.name ?? '');
+            setPersonality(template?.personality ?? '');
+            setColor(template?.color ?? BOT_COLORS[0]);
+            setError('');
+          }} />
+      </div>
+      <label className="bt-field settings-field">Name<input ref={props.nameField} value={name} onChange={edit(setName)} placeholder="Release Scout" /></label>
       <div className="bt-field settings-field">Color<div style={{ marginTop: 6 }}><ColorPicker value={color} onChange={setColor} large /></div></div>
       <div className="bt-field bt-personality-field">
         <span>Personality and role</span>
@@ -1392,10 +1412,10 @@ function withCurrent(options: Array<{ id: string; name: string }>, current: stri
   return current && !options.some((row) => row.id === current) ? [...options, { id: current, name: `${current} (unavailable)` }] : options;
 }
 
-type SettingsForm = { color: string; name: string; personality: string; projectId: string; hostId: string; providerId: string; model: string };
+type SettingsForm = { recordKinds: string; color: string; name: string; personality: string; projectId: string; hostId: string; providerId: string; model: string };
 
 function settingsOf(bot: BotView): SettingsForm {
-  return { color: bot.color ?? defaultBotColor(bot.id), name: bot.name, personality: bot.personality, projectId: bot.projectId, hostId: bot.hostId ?? '', providerId: bot.providerId ?? '', model: bot.model ?? '' };
+  return { recordKinds: profileBot(bot).recordKinds.join(','), color: bot.color ?? defaultBotColor(bot.id), name: bot.name, personality: bot.personality, projectId: bot.projectId, hostId: bot.hostId ?? '', providerId: bot.providerId ?? '', model: bot.model ?? '' };
 }
 
 function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void; visible: boolean }) {
@@ -1443,7 +1463,7 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (action.busy || changed.length === 0 || !form.name.trim()) return;
-    const patch = Object.fromEntries(changed.map((key) => [key, form[key]]));
+    const patch = Object.fromEntries(changed.map((key) => [key, key === 'recordKinds' ? form.recordKinds.split(',').filter(Boolean) : form[key]]));
     const runtime = changed.some((key) => key === 'providerId' || key === 'model' || key === 'projectId');
     const done = changed.includes('hostId') ? 'Machine settings saved.' : runtime
       ? 'Saved. Runtime settings apply when a new main thread is created.'
@@ -1475,6 +1495,11 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
               <span>Personality and role<span className="bt-sub">Applies from the next turn</span></span>
               {visible && <PersonalityEditor value={form.personality} disabled={action.busy} onChange={personality => update({ personality })} />}
             </div>
+          </Section>
+          <Section label="Record actions">
+            {recordTypes.map(kind => <label className="bt-row" key={kind}><input type="checkbox" checked={form.recordKinds.split(',').includes(kind)}
+              onChange={event => update({ recordKinds: recordTypes.filter(k => k === kind ? event.target.checked : form.recordKinds.split(',').includes(k)).join(',') })}/>
+              {kind.split('/')[1]}</label>)}
           </Section>
           <Section label="Provider and model">
             {catalog.error && <p role="alert" className="bt-empty-line bt-alert">Couldn&apos;t load providers: {catalog.error}</p>}
@@ -1637,5 +1662,5 @@ export default definePluginApp((app) => {
     experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile
   });
   app.slots.experimental_agentsBoardThreadToggle({ id: 'threads', title: 'Bots', icon: 'Bot' });
-  app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarSection: BasicBots, experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel });
+  app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarSection: BasicBots, experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel, experimental_profileBots: profileDirectory });
 });

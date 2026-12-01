@@ -1,3 +1,4 @@
+import { PopoverPicklist } from './ui/PopoverPicklist.js';
 import { boundedText, LargeTextPreview } from './LargeTextPreview.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ExecutionBoardSnapshot } from '@zana-ai/zcc-domain/product';
@@ -531,10 +532,12 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
             {execution.retainedWorktree.disposition === 'left' ? <p role="status">Worktree left by user. No further lifecycle action is pending.</p> : <>
               <p>Leave preserves this checkout. Delete requires confirmation and refuses a worktree with uncommitted changes or unmerged commits. Force delete removes it anyway and permanently discards that work.</p>
               {followUpRoster.length > 0 && <label className="execution-follow-up-persona">Follow-up persona{' '}
-                <select aria-label="Follow-up persona" value={followUpPersonaId} onChange={(event) => setFollowUpPersonaId(event.target.value)}>
-                  <option value="">Squad coordinator (default)</option>
-                  {followUpRoster.map((persona) => <option key={persona.id} value={persona.id}>{persona.name ?? persona.id}</option>)}
-                </select>
+                <PopoverPicklist ariaLabel="Follow-up persona" value={followUpPersonaId} onChange={setFollowUpPersonaId}
+                  options={[
+                    { value: '', label: 'Squad coordinator (default)' },
+                    ...followUpRoster.map(persona => ({ value: persona.id, label: persona.name ?? persona.id }))
+                  ]}
+                />
               </label>}
               <textarea aria-label="Follow-up agent instruction" value={followUpInstruction} onChange={(event) => setFollowUpInstruction(event.target.value)} placeholder="Describe the follow-up work…" rows={3} />
               <div className="execution-details-actions">
@@ -577,16 +580,18 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
                         <summary>Assignment actions</summary>
                         <div className="execution-details-actions">
                           {(assignment.state === 'FAILED' || assignment.state === 'BLOCKED') && <>
-                            <select aria-label={`Assignment for ${assignment.title}`} value={assignedSlotId} onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [assignment.workUnitId]: event.target.value }))}>
-                              <option value="">Unassigned</option>{work.rosterSlotIds.map((slotId) => <option key={slotId} value={slotId}>{slotId}</option>)}
-                            </select>
+                            <PopoverPicklist ariaLabel={`Assignment for ${assignment.title}`} value={assignedSlotId}
+                              onChange={next => setAssignmentDrafts(current => ({ ...current, [assignment.workUnitId]: next }))}
+                              options={[{ value: '', label: 'Unassigned' }, ...work.rosterSlotIds.map(id => ({ value: id, label: id }))]}
+                            />
                             <button className="btn" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.retryWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId, assignedSlotId || undefined))}>Retry work</button>
                           </>}
                           {assignment.state === 'CLAIMED' && <button className="btn" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.releaseWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId))}>Release work</button>}
                           {assignment.state === 'READY' && <>
-                            <select aria-label={`Assignment for ${assignment.title}`} value={assignedSlotId} onChange={(event) => setAssignmentDrafts((current) => ({ ...current, [assignment.workUnitId]: event.target.value }))}>
-                              {work.rosterSlotIds.map((slotId) => <option key={slotId} value={slotId}>{slotId}</option>)}
-                            </select>
+                            <PopoverPicklist ariaLabel={`Assignment for ${assignment.title}`} value={assignedSlotId}
+                              onChange={next => setAssignmentDrafts(current => ({ ...current, [assignment.workUnitId]: next }))}
+                              options={work.rosterSlotIds.map(id => ({ value: id, label: id }))}
+                            />
                             <button className="btn" type="button" disabled={busy || !assignedSlotId} onClick={() => void mutate(() => window.cc.executionBoard.reassignWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId, assignedSlotId))}>Reassign work</button>
                           </>}
                         </div>

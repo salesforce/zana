@@ -67,13 +67,11 @@ function LaunchPolicyChoice<T extends string>({ label, ariaLabel = label, value,
   disabled: boolean;
   composer: boolean;
 }) {
-  if (composer) return <div className="squad-launch-policy-choice">
+  const Field = composer ? 'div' : 'label';
+  return <Field className="squad-launch-policy-choice">
     <span>{label}</span>
     <PopoverPicklist ariaLabel={ariaLabel} value={value} options={options} onChange={onChange} disabled={disabled} searchable={false} />
-  </div>;
-  return <label><span>{label}</span><select aria-label={ariaLabel} value={value} onChange={(event) => onChange(event.target.value as T)} disabled={disabled}>
-    {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-  </select></label>;
+  </Field>;
 }
 
 export function SquadLaunchPolicyFields({ value, onChange, disabled, composer = false, checkoutOwned = false }: {
@@ -213,14 +211,37 @@ export function SquadLaunchSettings({ teamId, projectId, goal, coordinationMode,
     </div>
     {customizeOpen ? <div className="squad-launch-customize">
       <div className="precedence-divided"><PrecedenceStrip settingKey="launch.options" /></div>
-      <label><span>Checkout</span><select aria-label="Checkout" disabled={disabled} value={targetValue} onChange={(event) => {
-        const selected = event.target.value;
-        if (selected === '') change(updateOption(updateOption(value, 'target', undefined), 'worktree', undefined));
-        else if (selected === 'new-worktree') change({ ...updateOption(value, 'target', undefined), worktree: true });
-        else if (selected === 'project-root') change({ ...updateOption(value, 'target', { kind: 'project-root' }), worktree: false });
-        else if (selected === 'selected-checkout') change({ ...updateOption(value, 'target', undefined), worktree: false });
-        else change({ ...updateOption(value, 'target', { kind: 'worktree', branch: selected.slice('worktree:'.length) }), worktree: false });
-      }}><option value="">Inherit checkout</option><option value="new-worktree">Generated new worktree</option><option value="project-root">Project checkout</option><option value="selected-checkout">Selected checkout</option>{selectedBranch && !knownBranch ? <option value={`worktree:${selectedBranch}`}>{selectedBranch} (missing worktree)</option> : null}{worktrees.filter((tree) => !tree.isMain && tree.branch && !tree.detached && !tree.bare).map((tree) => <option key={tree.path} value={`worktree:${tree.branch}`}>{tree.branch} (existing worktree)</option>)}</select></label>
+      <label><span>Checkout</span><PopoverPicklist
+          ariaLabel="Checkout"
+          disabled={disabled}
+          value={targetValue}
+          onChange={selected => {
+            if (selected === '') change(updateOption(updateOption(value, 'target', undefined), 'worktree', undefined));
+            else if (selected === 'new-worktree')
+              change({ ...updateOption(value, 'target', undefined), worktree: true });
+            else if (selected === 'project-root')
+              change({ ...updateOption(value, 'target', { kind: 'project-root' }), worktree: false });
+            else if (selected === 'selected-checkout')
+              change({ ...updateOption(value, 'target', undefined), worktree: false });
+            else
+              change({
+                ...updateOption(value, 'target', { kind: 'worktree', branch: selected.slice('worktree:'.length) }),
+                worktree: false
+              });
+          }}
+          options={[
+            { value: '', label: 'Inherit checkout' },
+            { value: 'new-worktree', label: 'Generated new worktree' },
+            { value: 'project-root', label: 'Project checkout' },
+            { value: 'selected-checkout', label: 'Selected checkout' },
+            ...(selectedBranch && !knownBranch
+              ? [{ value: `worktree:${selectedBranch}`, label: `${selectedBranch} (missing worktree)` }]
+              : []),
+            ...worktrees
+              .filter(tree => !tree.isMain && tree.branch && !tree.detached && !tree.bare)
+              .map(tree => ({ value: `worktree:${tree.branch}`, label: `${tree.branch} (existing worktree)` }))
+          ]}
+        /></label>
       <p className="squad-launch-help">Existing branches resolve only from this registered Project. Main validates all checkout choices.</p>
       <PrecedenceStrip settingKey="launch.checkout" />
       <SquadLaunchPolicyFields value={value} onChange={change} disabled={disabled} />

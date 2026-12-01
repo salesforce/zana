@@ -123,10 +123,8 @@ describe('SquadEditor orchestrator toggle (edit form)', () => {
       <SquadEditor team={team} mode="edit" onClose={vi.fn()} />
     );
     expect(html).toContain('aria-label="Squad launch mode"');
-    expect(html).toContain('value="DEFAULT" selected=""');
+    expect(html).toContain('aria-haspopup="listbox"');
     expect(html).toContain('Use default (Modern)');
-    expect(html).toContain('>CLI Agent<');
-    expect(html).toContain('>Modern<');
   });
 });
 

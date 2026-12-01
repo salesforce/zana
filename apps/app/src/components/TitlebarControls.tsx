@@ -8,13 +8,14 @@ import './titlebar-controls.css';
 
 interface Props {
   basic: boolean;
+  currentPageAvailable?: boolean;
   discoveryEnabled: boolean;
   unread: number;
   favorites: number;
   notificationsOpen: boolean;
 }
 
-export function TitlebarControls({ basic, discoveryEnabled, unread, favorites, notificationsOpen }: Props) {
+export function TitlebarControls({ basic, currentPageAvailable, discoveryEnabled, unread, favorites, notificationsOpen }: Props) {
   const [open, setOpen] = useState(false);
   const [helpSlot, setHelpSlot] = useState<HTMLDivElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -68,7 +69,7 @@ export function TitlebarControls({ basic, discoveryEnabled, unread, favorites, n
       <div ref={setHelpSlot} />
       <div className="titlebar-control-divider" />
       <TitlebarThemeToggle onSelect={close} />
-      <div className="titlebar-control-view"><span>View</span><BasicUiModeSwitch onSelect={close} /></div>
+      <div className="titlebar-control-view"><span>View</span><BasicUiModeSwitch onSelect={close} currentPageAvailable={currentPageAvailable} /></div>
     </div>
     {!basic && <HelpMenu discoveryEnabled={discoveryEnabled && !open && !notificationsOpen}
       overflow={{ slot: helpSlot, anchor: more, onOpen: close }} />}

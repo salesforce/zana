@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../../components/ui/PopoverPicklist.js';
 import { useEffect, useState } from 'react';
 import type { Project } from '@zana-ai/zcc-domain/product';
 import type { ProjectSource } from '@zana-ai/zcc-domain/project';
@@ -54,10 +55,20 @@ export function ProjectSourcesSettings({ project, onSaved }: { project: Project;
     })}</ul>
     <div className="project-checkout-add">
       <Field label="Machine" searchId="project.checkout-machine">
-        <select aria-label="Checkout machine" value={hostId} onChange={event => setHostId(event.target.value)} disabled={busy || available.length === 0}>
-          <option value="">{available.length === 0 ? 'No other machines' : 'Choose a machine'}</option>
-          {available.map(host => <option key={host.id} value={host.id} disabled={host.status !== 'connected'}>{host.name}{host.status !== 'connected' ? ' (offline)' : ''}</option>)}
-        </select>
+        <PopoverPicklist
+          ariaLabel="Checkout machine"
+          value={hostId}
+          onChange={next => setHostId(next)}
+          disabled={busy || available.length === 0}
+          options={[
+            { value: '', label: available.length === 0 ? 'No other machines' : 'Choose a machine' },
+            ...available.map(host => ({
+              value: host.id,
+              label: `${host.name}${host.status !== 'connected' ? ' (offline)' : ''}`,
+              disabled: host.status !== 'connected'
+            }))
+          ]}
+        />
       </Field>
       <Field label="Existing folder" mono searchId="project.checkout-folder">
         <input aria-label="Checkout folder" value={path} onChange={event => setPath(event.target.value)} placeholder="/home/you/projects/my-project" disabled={busy} />

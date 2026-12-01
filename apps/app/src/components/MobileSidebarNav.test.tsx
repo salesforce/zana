@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import { MobileSidebarNav } from './MobileSidebarNav.js';
 import type { SidebarRailItem } from './SidebarRail.js';
-import { PROJECTS_SECTION_SORT_ID, PROJECT_SESSIONS_SECTION_SORT_ID } from './sidebarNavOrder.js';
+import { PROFILE_PROJECTS_ID, PROJECTS_SECTION_SORT_ID, PROJECT_SESSIONS_SECTION_SORT_ID } from './sidebarNavOrder.js';
 
 afterEach(cleanup);
 const row = (id: string, label: string): SidebarRailItem => ({ kind: 'row', id, label, icon: null, to: `/${id}`, testId: id, active: false });
@@ -38,6 +38,7 @@ it('searches labels and plugin identifiers, handles no matches, and returns focu
 
 it.each([
   [PROJECTS_SECTION_SORT_ID, 'Projects'],
+  [PROFILE_PROJECTS_ID, 'Projects'],
   [PROJECT_SESSIONS_SECTION_SORT_ID, 'Project agents']
 ])('opens %s separately and restores picker focus and search when returning', (id, label) => {
   render(<MobileSidebarNav items={[...items.filter(item => item.kind === 'row'), { ...projects, id }]} navAriaLabel="Nav" renderItem={renderItem} />);
@@ -59,4 +60,15 @@ it('handles an empty catalog and reacts to plugins arriving or disappearing', ()
   expect(screen.getByRole('button', { name: 'new-plugin' })).toBeTruthy();
   rerender(<MobileSidebarNav items={[]} navAriaLabel="Nav" renderItem={renderItem} />);
   expect(screen.queryByRole('button', { name: 'new-plugin' })).toBeNull();
+});
+
+it('searches and opens a named provider section from a mixed view', () => {
+  const records: SidebarRailItem = { kind: 'section', id: 'section:sample/sales', label: 'Accounts and deals',
+    icon: <span data-testid="sales-icon" />, node: <div /> };
+  render(<MobileSidebarNav items={[projects, records]} navAriaLabel="My desk" renderItem={renderItem} />);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'deal' } });
+  const button = screen.getByRole('button', { name: records.label });
+  expect(button.contains(screen.getByTestId('sales-icon'))).toBe(true);
+  fireEvent.click(button);
+  expect(screen.getByRole('button', { name: records.id })).toBeTruthy();
 });

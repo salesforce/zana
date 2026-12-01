@@ -58,6 +58,7 @@ import { ThreadCreateError } from './thread-create.js';
 import { resolveProjectHost } from './project-host.js';
 import { InteractionService } from '../services/interactions/interaction-service.js';
 import { startInteractionMaintenance } from '../services/interactions/interaction-maintenance.js';
+import { recordConversationInput } from './record-conversation.js';
 import { attributedPromptInput } from '../plugins/plugin-message-source.js';
 
 export async function productPushInbox(
@@ -264,7 +265,10 @@ export function createAttachedProductPluginService(
       return interactions.resolve(interactionId, generation, 'cancelled');
     },
     onAgentCapabilitiesChanged: opts?.onAgentCapabilitiesChanged,
-    onAppsChanged: opts?.onAppsChanged,
+    onAppsChanged: apps => {
+      ctx.hub.emit('plugin-apps:changed', null);
+      return opts?.onAppsChanged?.(apps);
+    },
     getAppConfig: () => ctx.config.getConfig(),
     watchBuiltinPluginSources:
       opts?.watchBuiltinPluginSources ?? process.env.ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD === '1',
@@ -438,6 +442,7 @@ export function createAttachedProductPluginService(
       hostId,
       serviceTier,
       pluginMetadata,
+      record,
       messageSource,
       agentContext
     }) => {
@@ -477,11 +482,13 @@ export function createAttachedProductPluginService(
       const planned = prompt && routing?.slashPlan ? slashPlanPromptInput(prompt) : null;
       let thread: Awaited<ReturnType<typeof createConversationFromRequest>>;
       try {
+        const firstInput = prompt ? (planned ? [planned.input] : attributedPromptInput(prompt, { agentContext })) : [];
         thread = await createConversationFromRequest(ctx, {
           projectId,
           providerId: resolved.providerId,
           input: prompt ? [planned?.text ?? prompt] : [],
-          promptInput: prompt ? (planned ? [planned.input] : attributedPromptInput(prompt, { agentContext })) : [],
+          promptInput: record ? await recordConversationInput(ctx, firstInput, record.binding.page, undefined, record.content) : firstInput,
+          ...(record && { recordBinding: record.binding }),
           ...(messageSource ? { messageSource } : {}),
           ...(deferFirstTurn ? { deferFirstTurn: routing?.slashPlan ? 'slash-plan' : true } : {}),
           title: title?.trim() || `Plugin: ${pluginId}`,

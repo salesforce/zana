@@ -9,7 +9,7 @@
     "zccPluginSdk": ">=0.1.0"
   },
   "scripts": {
-    "build": "node ../../packages/plugin-build/scripts/build-app.mjs .",
+    "build": "node --import tsx ../../packages/plugin-build/scripts/build-app.mjs .",
     "test": "vitest run --config vitest.config.ts",
     "typecheck": "tsc --noEmit"
   },
@@ -25,6 +25,7 @@
     "vitest": "^4.1.10"
   },
   "dependencies": {
+    "@zana-ai/zcc-ui": "workspace:*",
     "@zana-ai/zcc-plugin-sdk": "workspace:*",
     "zod": "^4.6.6"
   },

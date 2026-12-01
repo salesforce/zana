@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { openThreadToolLauncher } from './fixtures/thread-tool-panel.js';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -131,7 +132,7 @@ for (const scenario of ['background', 'split-pane', 'recover-read-error', 'refre
         await expect(window.getByRole('heading', { name: 'First report', exact: true })).toBeVisible();
         await expect(window.getByTestId('thread-file-preview-focus-line')).toHaveCount(0);
       } else if (scenario === 'opener-scope') {
-        await window.getByRole('combobox', { name: 'Open with' }).selectOption('host');
+        await choosePicklistValue(window.getByRole('button', { name: 'Open with' }), 'host');
         await expect(window.locator('.docs-file-opener')).toHaveCount(0);
         await preview('other.mdx');
         await expect(window.getByRole('heading', { name: 'Other format', exact: true })).toBeVisible();
@@ -141,7 +142,7 @@ for (const scenario of ['background', 'split-pane', 'recover-read-error', 'refre
         await expect(window.locator('.docs-file-opener')).toHaveCount(0);
       } else if (scenario === 'recover-read-error') {
         await preview('missing.md');
-        await expect(window.getByTestId('thread-secondary-panel')).toContainText('file not found');
+        await expect(window.getByTestId('thread-secondary-panel')).toContainText(/file not found/i);
         await preview('second.md');
         await expect(window.getByRole('heading', { name: 'Second report', exact: true })).toBeVisible({ timeout: 5000 });
       } else {

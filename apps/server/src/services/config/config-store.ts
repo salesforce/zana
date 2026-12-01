@@ -1,3 +1,4 @@
+import { parseViewProfilePreferences, mergeViewProfilePreferences } from '@zana-ai/zcc-domain';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname } from 'node:path';
@@ -254,6 +255,11 @@ export function createConfigStore(
         patch,
         normalizedPatch
       );
+      if (patch.viewProfilePreferences !== undefined) {
+        const preferences = parseViewProfilePreferences(patch.viewProfilePreferences);
+        if (!preferences) throw new Error('Invalid view settings.');
+        next.viewProfilePreferences = mergeViewProfilePreferences(current.viewProfilePreferences, preferences);
+      }
       const committed = deps.canonicalConfigForWrite(next);
       committed.threadCommunicationGeneration = (current.threadCommunicationGeneration ?? 0)
         + (current.threadCommunicationEnabled !== next.threadCommunicationEnabled ? 1 : 0);

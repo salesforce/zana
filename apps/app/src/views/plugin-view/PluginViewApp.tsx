@@ -8,12 +8,12 @@ import { Toaster } from '@/components/Toaster';
 import { PluginThemesHost } from '@/plugins/PluginThemesHost';
 import { PluginSlotBoundary } from '@/plugins/PluginSlotBoundary';
 import { PluginPanelHostLayout } from '@/views/thread-detail/PluginPanelHostLayout';
-import { initPluginApps, reconcilePluginApps } from '@/plugins/plugin-app-loader';
+import { initPluginApps } from '@/plugins/plugin-app-loader';
+import { watchPluginApps } from '@/plugins/watch-plugin-apps';
 import { listProjectTabs, subscribePluginSlots } from '@/plugins/plugin-slots';
 import { hrefForPluginProjectTab } from '@/plugins/plugin-nav-href';
 import { closePluginViewWindow, showInMainWindow } from '@/plugins/plugin-view-windows';
 import { useShellChromeState } from '@/hooks/useShellChromeState';
-import { product } from '@/lib/product-client';
 import type { PluginViewSurfaceTarget } from '@/lib/pluginViewSurface';
 import { usePluginWindowCloseState } from '@/plugins/plugin-window-close';
 import { usePluginViewTitle } from '@/plugins/plugin-view-title';
@@ -40,16 +40,11 @@ export function PluginViewApp({ target }: { target: PluginViewSurfaceTarget }) {
 
   useEffect(() => {
     let cancelled = false;
+    const off = watchPluginApps();
     void initPluginApps().finally(() => {
       if (!cancelled) setAppsReady(true);
     });
-    const off = product.pluginApps.onChanged((entries) => {
-      if (!cancelled) void reconcilePluginApps(entries);
-    });
-    return () => {
-      cancelled = true;
-      off();
-    };
+    return () => { cancelled = true; off(); };
   }, []);
 
   const state = resolvePluginViewState({

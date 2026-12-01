@@ -1345,7 +1345,11 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
-  plugins/agent-city: {}
+  plugins/agent-city:
+    dependencies:
+      '@zana-ai/zcc-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
 
   plugins/agent-sounds: {}
 
@@ -1594,7 +1598,11 @@ importers:
         specifier: ^19.2.4
         version: 19.3.0(react@19.3.0)
 
-  plugins/prompt-library: {}
+  plugins/prompt-library:
+    dependencies:
+      '@zana-ai/zcc-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
 
   plugins/provider-acp:
     dependencies:
@@ -1684,6 +1692,9 @@ importers:
       '@zana-ai/zcc-plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
+      '@zana-ai/zcc-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -1751,6 +1762,9 @@ importers:
       '@slack/web-api':
         specifier: ^7.16.0
         version: 7.19.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
+      '@zana-ai/zcc-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       marked:
         specifier: ^18.0.14
         version: 18.0.14
@@ -1800,6 +1814,9 @@ importers:
 
   plugins/storage-retention:
     dependencies:
+      '@zana-ai/zcc-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       zod:
         specifier: ^4.6.6
         version: 4.6.7
@@ -1897,6 +1914,9 @@ importers:
       '@tiptap/suggestion':
         specifier: ^2.27.2
         version: 2.27.3(@tiptap/core@2.27.3(@tiptap/pm@2.27.3))(@tiptap/pm@2.27.3)
+      '@zana-ai/zcc-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1

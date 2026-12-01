@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk';
 import { product } from '../lib/product-client.js';
 import { PluginDefinedSettings, PluginSettingsForm } from './PluginDefinedSettings.js';
@@ -87,6 +88,14 @@ describe('PluginSettingsForm', () => {
 });
 
 describe('PluginDefinedSettings', () => {
+  it('persists a selected catalogue option and shows the returned choice', async () => {
+    await renderSettings('workflow');
+    const picker = screen.getByRole('button', { name: 'Mode' });
+    choosePicklistValue(picker, 'slow');
+    await waitFor(() => expect(setSettings).toHaveBeenCalledWith('workflow', { mode: 'slow' }));
+    expect(picker.textContent).toContain('slow');
+  });
+
   beforeEach(() => {
     vi.mocked(product.pluginApps.getSettings).mockReset().mockResolvedValue(snap);
     setSettings.mockReset().mockImplementation(async (_pluginId, values) => ({

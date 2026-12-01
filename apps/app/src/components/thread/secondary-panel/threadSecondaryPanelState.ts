@@ -1,3 +1,4 @@
+import type { PanelBotDraft } from './RecordBotComposer.js';
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
 import { browserPreviewIdentity } from '@zana-ai/zcc-desktop-contract';
 import type { JsonValue } from '@zana-ai/zcc-domain/thread-runtime';
@@ -45,6 +46,7 @@ export interface ClosableSecondaryTab {
   /** Agent tab: the project the draft's composer starts on. */
   draftProjectId?: string;
   draftReferences?: ContextReference[];
+  draftBot?: PanelBotDraft;
   /** Agent tab: the view the draft is about, recorded on the thread it starts. */
   draftView?: string;
   /** Bumped whenever `draft` is replaced, so the composer re-seeds its text. */
@@ -259,7 +261,7 @@ export function persistSecondaryPanelState(ownerId: string, state: ThreadSeconda
   try {
     const persisted = {
       ...state,
-      tabs: state.tabs.map(({ draft: _draft, draftSelection: _selection, draftReferences: _references,
+      tabs: state.tabs.filter(tab => !tab.draftBot || tab.threadId).map(({ draftBot: _bot, draft: _draft, draftSelection: _selection, draftReferences: _references,
         draftProjectId: _project, draftView: _view, draftRevision: _revision, ...tab }) => tab)
     };
     localStorage.setItem(storageKeyForOwner(ownerId), JSON.stringify(persisted));
@@ -447,9 +449,9 @@ export function activateClosableTab(
  */
 export function openAgentDraft(
   state: ThreadSecondaryPanelState,
-  input: { title: string; draft: string; projectId?: string; view?: string; references?: ContextReference[]; selection?: EditorSelection }
+  input: { title: string; draft: string; bot?: PanelBotDraft; projectId?: string; view?: string; references?: ContextReference[]; selection?: EditorSelection }
 ): ThreadSecondaryPanelState {
-  const seeded = { draftReferences: input.references, draftSelection: input.selection, title: input.title, draft: input.draft, draftProjectId: input.projectId, draftView: input.view };
+  const seeded = { draftBot: input.bot, draftReferences: input.references, draftSelection: input.selection, title: input.title, draft: input.draft, draftProjectId: input.projectId, draftView: input.view };
   const blank = state.tabs.find((tab) => tab.kind === 'agent' && !tab.threadId);
   if (!blank) return addClosableTab(state, { kind: 'agent', ...seeded });
   return {

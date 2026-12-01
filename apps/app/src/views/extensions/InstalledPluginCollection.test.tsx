@@ -68,12 +68,14 @@ it('combines enabled/disabled, source and sorting filters', () => {
   expect(screen.getByRole('button', { name: 'Beta' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Delta' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull();
-  fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'Local folder' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by source' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Local folder', exact: true }));
   expect(screen.queryByRole('button', { name: 'Delta' })).toBeNull();
   fireEvent.click(status.getByRole('button', { name: 'Enabled', exact: true }));
   expect(screen.getByRole('status').textContent).toContain('No plugins match these filters');
   fireEvent.click(status.getByRole('button', { name: 'All', exact: true }));
-  fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'all' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by source' }));
+  fireEvent.click(screen.getByRole('option', { name: 'All sources', exact: true }));
   const sort = screen.getByRole('button', { name: 'Sort by name descending' });
   fireEvent.click(sort);
   expect(screen.getByRole('button', { name: 'Sort by name ascending' }).getAttribute('title')).toBe('Name Z–A');
@@ -106,7 +108,8 @@ it('explains empty installations, current plugins, and a single enabled plugin',
 
 it('recovers when a source disappears after uninstall', () => {
   const { rerender } = setup();
-  fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'Local folder' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by source' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Local folder', exact: true }));
   rerender(<InstalledPluginCollection rows={buildHubRows([], [], [plugin('Only')])} onOpen={vi.fn()} onBrowse={vi.fn()} />);
   expect(screen.getByRole('button', { name: 'Only' })).toBeTruthy();
 });
@@ -123,7 +126,8 @@ it('reviews unhealthy plugins without replacing descriptions, and clears the att
 
 it('filters by capabilities and recovers when the last matching plugin is removed', () => {
   const { rerender } = setup(buildHubRows([], [], [plugin('Skills', { skillNames: ['test'] }), plugin('Panel', { projectTab: {} })]));
-  fireEvent.change(screen.getByLabelText('Filter by capability'), { target: { value: 'Skills' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by capability' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Skills', exact: true }));
   expect(screen.queryByRole('button', { name: 'Panel' })).toBeNull();
   rerender(<InstalledPluginCollection rows={buildHubRows([], [], [plugin('Panel', { projectTab: {} })])} onOpen={vi.fn()} onBrowse={vi.fn()} />);
   expect(screen.getByRole('button', { name: 'Panel' })).toBeTruthy();

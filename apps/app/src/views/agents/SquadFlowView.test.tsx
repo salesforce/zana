@@ -2,6 +2,7 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { choosePicklistValue, openPicklist } from '../../../../../scripts/testing/picklist.js';
 import { join } from 'node:path';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ExecutionBoardProjection, SquadFlowGraph, SquadFlowNode } from '@zana-ai/zcc-domain/product';
@@ -714,6 +715,21 @@ function squadTerminal(id: string, title: string, executionId: string, role: 'wo
 }
 
 describe('Squads Overview and Map', () => {
+  it('filters runs by a secondary status with the Status picklist', async () => {
+    stores.data.projects = [{ id: 'p1', name: 'Release project' }];
+    mockRuns([
+      exampleRun({ executionId: 'failed', jobTitle: 'Verify build', state: 'FAILED' }),
+      exampleRun({ executionId: 'done', jobTitle: 'Publish notes', state: 'COMPLETED' })
+    ]);
+    render(<SquadFlowView projectId="p1" />);
+    const status = await screen.findByRole('button', { name: 'Status', exact: true });
+    choosePicklistValue(status, 'exited');
+    expect(screen.getByRole('region', { name: 'Verify build' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Publish notes' })).toBeNull();
+    choosePicklistValue(status, 'all');
+    expect(screen.getByRole('region', { name: 'Publish notes' })).toBeTruthy();
+  });
+
   it('filters Squad runs by status and text and ignores standalone agents', () => {
     stores.data.projects = [{ id: 'p1', name: 'Main project' }, { id: 'p2', name: 'Other project' }];
     stores.data.terminals = { p1: [squadTerminal('lead', 'Release lead', 'run', 'orchestrator')] };
@@ -732,7 +748,7 @@ describe('Squads Overview and Map', () => {
     expect(screen.getByRole('button', { name: /Release lead/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Map' }));
     expect(screen.getByRole('region', { name: 'Squad map' })).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: 'p2' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Project' }), 'p2');
     expect(screen.getByRole('status').textContent).toContain('No Squad runs in this project');
     expect(screen.queryByText('Draft follow-up')).toBeNull();
     expect(screen.getByRole('button', { name: 'Map' }).getAttribute('aria-pressed')).toBe('true');
@@ -751,8 +767,8 @@ describe('Squads Overview and Map', () => {
     ], dismiss);
     const inspect = vi.fn();
     const { container } = render(<SquadFlowView onInspectExecution={inspect} />);
-    const projectPicker = screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement;
-    expect(projectPicker.selectedOptions[0]?.textContent).toBe('All projects');
+    const projectPicker = screen.getByRole('button', { name: 'Project' });
+    expect(projectPicker.textContent).toBe('All projects');
     await screen.findByRole('button', { name: '1 Completed' });
     expect(screen.getByRole('button', { name: '2 All' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '1 Needs you' })).toBeTruthy();
@@ -775,16 +791,17 @@ describe('Squads Overview and Map', () => {
     expect(inspect).toHaveBeenLastCalledWith('p1', 'atlas');
     fireEvent.click(screen.getByRole('button', { name: 'Map' }));
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(2);
-    expect(screen.getByText(/Release templates · Publish notes/)).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Run' }), { target: { value: 'p2:release' } });
+    const runPicker = screen.getByRole('button', { name: 'Run' });
+    expect(within(openPicklist(runPicker)).getByRole('option', { name: /Release templates · Publish notes/ })).toBeTruthy();
+    choosePicklistValue(runPicker, 'p2:release');
     fireEvent.click(screen.getByRole('button', { name: 'Close run and agents for Publish notes' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(dismiss).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: 'p1' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Project' }), 'p1');
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(1);
     expect(screen.getByRole('button', { name: '1 All' })).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: '' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Project' }), '');
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(2);
   });
 
@@ -959,11 +976,11 @@ describe('Squads Overview and Map', () => {
     await screen.findByRole('button', { name: 'Close run and agents for Publish notes' });
     fireEvent.click(screen.getByRole('button', { name: 'Map' }));
     const map = within(screen.getByRole('region', { name: 'Squad map' }));
-    const picker = map.getByRole('combobox', { name: 'Run' });
+    const picker = map.getByRole('button', { name: 'Run' });
     expect(map.queryByRole('button', { name: 'Close run and agents for Publish notes' })).toBeNull();
-    fireEvent.change(picker, { target: { value: 'p1:draft' } });
+    choosePicklistValue(picker, 'p1:draft');
     expect(map.queryByRole('button', { name: /Close run and agents for/ })).toBeNull();
-    fireEvent.change(picker, { target: { value: 'p1:finished' } });
+    choosePicklistValue(picker, 'p1:finished');
     fireEvent.click(map.getByRole('button', { name: 'Close run and agents for Publish notes' }));
     expect(screen.getByRole('dialog', { name: 'Close run and agents?' }).textContent).toContain('Publish notes');
   });
@@ -989,8 +1006,8 @@ describe('Squads Overview and Map', () => {
     expect(container.querySelectorAll('.squad-flow-edge')).toHaveLength(1);
     expect(screen.queryByText('Standalone planner')).toBeNull();
     expect(screen.getByText('Agent message')).toBeTruthy();
-    const picker = screen.getByRole('combobox', { name: 'Run' });
-    fireEvent.change(picker, { target: { value: 'p1:release-notes' } });
+    const picker = screen.getByRole('button', { name: 'Run' });
+    choosePicklistValue(picker, 'p1:release-notes');
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(1);
     expect(container.querySelectorAll('.squad-flow-edge')).toHaveLength(1);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'writer' } });

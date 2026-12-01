@@ -1,4 +1,6 @@
 import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { WorkModeMenu, BasicViewShortcuts } from '../work-modes/WorkModes.js';
+import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, X } from 'lucide-react';
 import { ZanaIcon } from '../icons/ZanaIcon.js';
@@ -11,7 +13,7 @@ import { useThreads, type ThreadListItem } from '../../thread-store.js';
 import { useEnsureThreads } from '../../hooks/useEnsureThreads.js';
 import { useHosts, primaryHost } from '../../hooks/useHosts.js';
 import { getScopedProjectId } from '../../lib/windowScope.js';
-import { getNewThreadRoutePath, getRootRoutePath, getThreadRoutePath, threadIdFromPath } from '../../lib/route-paths.js';
+import { getNewThreadRoutePath, getRootRoutePath, getSettingsRoutePath, getThreadRoutePath, threadIdFromPath } from '../../lib/route-paths.js';
 import { isBasicUiRouteSupported, setBasicUiMode, useBasicUi, type BasicUiMode } from '../../lib/basic-ui.js';
 import { threadRailStatus } from '../fleet-item.js';
 import { isUnreadThread } from '../../lib/unread-threads.js';
@@ -33,29 +35,29 @@ function newChatPath(scopedProjectId: string | null) {
   return scopedProjectId ? getNewThreadRoutePath(scopedProjectId) : getRootRoutePath();
 }
 
-function useInterfaceView() {
+function useInterfaceView(currentPageAvailable?: boolean) {
   const basic = useBasicUi();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const view = basic ? 'basic' : 'advanced';
   function changeView(next: BasicUiMode) {
     if (next === view) return;
-    if (next === 'basic' && !isBasicUiRouteSupported(pathname)) navigate(newChatPath(getScopedProjectId()));
+    if (next === 'basic' && !(currentPageAvailable ?? isBasicUiRouteSupported(pathname))) navigate(newChatPath(getScopedProjectId()));
     setBasicUiMode(next);
   }
   return { view, changeView };
 }
 
-export function BasicUiModeSwitch({ onSelect }: { onSelect?: () => void }) {
-  const { view, changeView } = useInterfaceView();
+export function BasicUiModeSwitch({ onSelect, currentPageAvailable }: { onSelect?: () => void; currentPageAvailable?: boolean }) {
+  const { view, changeView } = useInterfaceView(currentPageAvailable);
   return <div className="basic-ui-mode-switch" role="group" aria-label="Interface view">
     <button type="button" data-testid="basic-ui-mode-basic" aria-label="Basic view" title="Basic view" aria-pressed={view === 'basic'} onClick={() => { changeView('basic'); onSelect?.(); }}>Basic</button>
     <button type="button" data-testid="basic-ui-mode-advanced" aria-label="Advanced view" title="Advanced view" aria-pressed={view === 'advanced'} onClick={() => { changeView('advanced'); onSelect?.(); }}>Advanced</button>
   </div>;
 }
 
-export function MobileInterfaceView({ onChange }: { onChange: () => void }) {
-  const { view, changeView } = useInterfaceView();
+export function MobileInterfaceView({ onChange, currentPageAvailable }: { onChange: () => void; currentPageAvailable?: boolean }) {
+  const { view, changeView } = useInterfaceView(currentPageAvailable);
   const [open, setOpen] = useState(false);
   const choose = (next: BasicUiMode) => {
     if (next === view) return;
@@ -106,7 +108,7 @@ function BasicConversationProjectGroup({ name, expanded, searching, onToggle, ch
 }
 
 /** Reuses the existing live roster; no second history or execution source. */
-export function BasicConversationSidebar({ hidden = false, onNavigate }: { hidden?: boolean; onNavigate(): void }) {
+export function BasicConversationSidebar({ hidden = false, compact = false, views, onNavigate }: { hidden?: boolean; compact?: boolean; views?: ProfileShell; onNavigate(): void }) {
   const dismissMobileNav = useMobileNavDismiss();
   const threads = useThreads(s => s.threads);
   const loading = useThreads(s => s.loading);
@@ -216,6 +218,7 @@ export function BasicConversationSidebar({ hidden = false, onNavigate }: { hidde
     </BasicConversationRowActions>;
   };
   return <aside id="basic-conversation-sidebar" className="sidebar basic-ui-sidebar" data-testid="basic-ui-sidebar" aria-label="Conversations" hidden={hidden}>
+    {views && !compact && <WorkModeMenu {...views} />}
     <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)} onClick={onNavigate}><Plus size={17} aria-hidden="true" />New chat</Link>
     <div className="basic-ui-chat-controls">
       <div className="basic-ui-chat-search list-filter">
@@ -229,7 +232,8 @@ export function BasicConversationSidebar({ hidden = false, onNavigate }: { hidde
       {dismissMobileNav && <BasicConversationMenu compact />}
     </div>
     <div className="basic-ui-conversations">
-      {panels.map(panel => {
+      {views && <BasicViewShortcuts key={views.profile.id} shell={views} hidden={searching} />}
+      {!views?.useProfileRail && panels.map(panel => {
         const Section = panel.experimental_basicSidebarSection;
         return Section && <PluginSlotBoundary key={`${panel.pluginId}:${panel.id}:${panel.generation}`}
           pluginId={panel.pluginId} generation={panel.generation}>
@@ -261,7 +265,8 @@ export function BasicConversationSidebar({ hidden = false, onNavigate }: { hidde
       </nav>
     </div>
     <SidebarFooterSlot />
-    <p className="basic-ui-sidebar-note">More tools are available in Advanced.</p>
+    {!scopedProjectId && <Link className="basic-ui-settings-link" to={getSettingsRoutePath('experimental', 'experimental-features')} onClick={onNavigate}>Experimental settings</Link>}
+    {!views && <p className="basic-ui-sidebar-note">More tools are available in Advanced.</p>}
     {!dismissMobileNav && <SidebarResizer />}
   </aside>;
 }

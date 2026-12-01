@@ -549,6 +549,17 @@ export function migrate(database: SqliteDatabase): void {
     )`,
     'CREATE INDEX IF NOT EXISTS peer_review_owner ON peer_review_messages(owner_thread_id, status, created_at)'
   ]);
+  if (!applied.has(41)) applyVersion(database, 41, [
+    `CREATE TABLE IF NOT EXISTS record_conversations (
+       thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+       record_key TEXT NOT NULL UNIQUE, resource_key TEXT NOT NULL, page_json TEXT NOT NULL, first_request_id TEXT NOT NULL
+     )`,
+    'CREATE INDEX IF NOT EXISTS record_conversations_resource ON record_conversations(resource_key)'
+  ]);
+
+  if (!applied.has(42)) applyVersion(database, 42,
+    hasColumn(database, 'record_conversations', 'first_dispatch_started') ? []
+      : ['ALTER TABLE record_conversations ADD COLUMN first_dispatch_started INTEGER NOT NULL DEFAULT 1']);
 }
 
 export { CREATE_TABLES_V1 as SCHEMA_STATEMENTS_V1 };

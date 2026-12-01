@@ -6,8 +6,9 @@
  * handlers the areas invoke (listOrgs / listRepos / getAuthor / getSettings).
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, cleanup as cleanupDom } from '@testing-library/react';
+import { choosePicklistValue, openPicklist } from '../../../../scripts/testing/picklist.js';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { render, within, screen, waitFor, fireEvent, cleanup as cleanupDom } from '@testing-library/react';
 import type { ModuleHost } from './host.js';
 import { SettingsView } from './SettingsView.js';
 import { DEFAULT_PR_MONITOR_SETTINGS, type PrMonitorSettings } from '../../lib/types.js';
@@ -43,6 +44,31 @@ describe('SettingsView grouped nav shell', () => {
     expect(Array.from(container.querySelectorAll('h2')).find((h) => h.textContent === 'Settings')).toBeFalsy();
     expect(container.querySelector('.prm-settings-nav')).toBeTruthy();
     expect(container.querySelector('.prm-settings-pane')).toBeTruthy();
+  });
+
+  it('adds a repository using the organization selected in the manual form', async () => {
+    const host = makeHost({
+      listRepos: { ok: true, repos: [] },
+      listOrgs: { ok: true, orgs: [
+        { host: 'github.com', login: 'engineering', shortHost: 'github' },
+        { host: 'git.example.org', login: 'partners', shortHost: 'enterprise' },
+      ] },
+      addRepository: { ok: true },
+    });
+    const call = vi.spyOn(host, 'call');
+    const settings: PrMonitorSettings = { ...DEFAULT_PR_MONITOR_SETTINGS, settingsActiveNav: 'repositories' };
+    render(<SettingsView settings={settings} onSave={() => {}} host={host} />);
+    cleanup = cleanupDom;
+    await screen.findByText(/No repositories connected yet/);
+    fireEvent.click(screen.getByRole('button', { name: 'Add repository manually' }));
+    const dialog = within(screen.getByRole('dialog'));
+    choosePicklistValue(dialog.getByLabelText('Organization'), 'git.example.org|partners');
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'partners/sample' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Add Repository' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(call).toHaveBeenCalledWith('addRepository', {
+      ref: 'partners/sample', host: 'git.example.org', orgLogin: 'partners',
+    });
   });
 
   it('renders all five nav rows under three group headers (R-SET-002/003)', () => {
@@ -583,8 +609,8 @@ describe('SettingsView — System area (R-SYS-*)', () => {
     cleanup = cleanupDom;
 
     expect(container.textContent).toContain('Auto-Sync Scheduling');
-    const select = container.querySelector('select.prm-input--select') as HTMLSelectElement;
-    const opts = Array.from(select.options).map((o) => o.textContent);
+    const select = within(container).getByRole('button', { name: 'Sync Interval' });
+    const opts = Array.from(openPicklist(select).querySelectorAll('[role="option"]')).map((o) => o.textContent);
     expect(opts).toEqual(['Every 15 minutes', 'Every 30 minutes', 'Every hour', 'Every 2 hours']);
   });
 
@@ -602,9 +628,8 @@ describe('SettingsView — System area (R-SYS-*)', () => {
     );
     cleanup = cleanupDom;
 
-    const select = container.querySelector('select.prm-input--select') as HTMLSelectElement;
-    select.value = '60';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const select = within(container).getByRole('button', { name: 'Sync Interval' });
+    choosePicklistValue(select, '60');
     expect(saved!.pollIntervalMinutes).toBe(60);
   });
 });
@@ -871,7 +896,7 @@ describe('SettingsView — Traceability coverage (fabricated citations)', () => 
     expect(container.textContent).toContain('Review-phase preset');
     expect(container.textContent).toContain('SFCI Gated Repo');
     expect(container.textContent).toContain('Ignore Snyk failures for build status');
-    const selects = container.querySelectorAll('.prm-modal-body select.prm-input--select');
+    const selects = container.querySelectorAll('.prm-modal-body button.prm-input--select');
     expect(selects.length).toBe(2);
     const checks = container.querySelectorAll<HTMLInputElement>('.prm-checkbox-row input[type="checkbox"]');
     expect(checks.length).toBe(2);

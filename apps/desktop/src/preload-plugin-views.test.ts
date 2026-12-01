@@ -20,6 +20,15 @@ async function api() {
   return electron.exposeInMainWorld.mock.calls.find(([name]) => name === 'cc')?.[1];
 }
 
+it('passes a view customization request to the host and returns its response', async () => {
+  const cc = await api();
+  const input = { request: 'Pin my inbox', view: '{}' };
+  const response = { ok: false, error: 'Custom views are disabled' };
+  electron.invoke.mockResolvedValueOnce(response);
+  await expect(cc.llmPrompts.customizeView(input)).resolves.toEqual(response);
+  expect(electron.invoke).toHaveBeenLastCalledWith(IPC.llmPrompts.customizeView, input);
+});
+
 it('opens, closes and lists plugin view windows through their IPC channels', async () => {
   const cc = await api();
   const target = { projectId: 'p1', pluginId: 'salesforce', tabId: 'studio' };

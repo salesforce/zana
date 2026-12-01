@@ -57,6 +57,17 @@ import { PROJECT_ICONS, defineRpcContract, type ProjectIcon, type PluginProvider
 import { PROJECT_ICONS as SERVER_ICONS, type ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
 import { definePluginApp, copyContextSelection, writeContextReference, contextReferencePrompt, useComposer, useZccNavigate, type PluginBrowserToolbarActionProps, type ContextReference, type PluginAgentsViewProps, type PluginFleetMember } from '@zana-ai/zcc-plugin-sdk/app';
+import type { PluginWorkModeRegistration, PluginViewProfileBinding, PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
+const records: PluginWorkModeRegistration = { sidebar: () => null, destinations: [{ id: 'queue', label: 'Queue', visible: false }],
+  listConnections: async () => [{ id: 'sample', label: 'Sample' }], destinationPath: (id, connection) => connection ? id + '/' + connection : id };
+definePluginApp(app => app.slots.navPanel({ id: 'cases', title: 'Cases', icon: 'Inbox', component: () => null, experimental_workMode: records }));
+const panelAdditions: Pick<PluginNavPanelRegistration, 'experimental_activityPanel' | 'experimental_workMode'> = {
+  experimental_activityPanel: () => null, experimental_workMode: records
+};
+declare const binding: PluginViewProfileBinding;
+binding.setConnection(undefined);
+// @ts-expect-error Connections must have stable string IDs.
+binding.setConnection(3);
 const reference: ContextReference = { version: 1, label: 'Log', text: 'copied snapshot', source: {kind: 'plugin', pluginId: 'builds', resourceId: '1'} };
 contextReferencePrompt(reference);
 const annotation: ContextReference = {version:1,label:'Intro',text:'snapshot',comment:'Shorten',source:{kind:'thread',threadId:'t',messageId:'m',sourceSeqEnd:1}};
@@ -96,6 +107,9 @@ const invalidLevel: PluginProviderReasoningLevel = 'made-up';
 const invalidRoots: PluginProviderDeclaration['experimental_nativeSkillRoots'] = { user: [{ recursive: true }] };
 const icon: ProjectIcon = PROJECT_ICONS[1];
 declare const zcc: ZccPluginApi;
+const recordId: string | null | undefined = await zcc.sdk.threads.recordConversation?.({
+  projectId: 'crm', assistantId: 'bot-instance', providerId: 'codex', page: { pluginId: 'crm', panel: 'cases', page: { title: 'Example case' } }
+});
 await zcc.sdk.projects.setIcon({ projectId: 'crm', icon });
 const saved: ProjectIcon | undefined = (await zcc.sdk.projects.list())[0]?.icon;
 createFakePluginHost({ setProjectIcon: async ({ icon }) => { const valid: ProjectIcon = icon; } });

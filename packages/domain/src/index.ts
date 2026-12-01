@@ -149,3 +149,6 @@ export * from './machine-pairing.js';
 export * from './remote-start-path.js';
 export { videoContentType, FILE_RANGE_MAX_BYTES } from './video-preview.js';
 export * from './notification-levels.js';
+
+export * from './view-profile-catalog.js';
+export * from './view-profile-preferences.js';

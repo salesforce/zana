@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
+import { choosePicklistValue } from './fixtures/picklist.js';
 
 test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPromptDismissed: true } });
 
@@ -44,6 +45,16 @@ test('Storage & retention installs disabled and scans thread storage through its
 
   const state = await call('state', null);
   expect(state.policy).toEqual({ archiveAfterDays: null, clearAfterDays: null, clearStorageOnArchive: false });
+
+  await window.goto(new URL('/extensions/pages/storage-retention/storage', window.url()).href);
+  const archive = window.getByRole('button', { name: 'Archive inactive threads', exact: true });
+  await expect(archive).toHaveText('Never');
+  await choosePicklistValue(archive, '30');
+  await expect(archive).toHaveText('After 30 days');
+  const review = window.getByRole('region', { name: 'Review retention change' });
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(archive).toHaveText('Never');
+  expect((await call('state', null)).policy).toEqual(state.policy);
 
   await call('scanHost', { hostId: setup.hostId });
   await expect.poll(async () => {

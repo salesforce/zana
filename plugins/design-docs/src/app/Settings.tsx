@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 /**
  * Design Docs settings inside the workbench: one header button opens a
  * two-pane view (grouped section rail + content) that replaces the doc list
@@ -328,9 +329,8 @@ export function AgentSettings() {
         {kind === 'project' && (projectList.length ? (
           <label className="dd-field dd-agent-project">
             <span className="dd-field-label">Project</span>
-            <select className="dd-input dd-select" aria-label="Project" value={selected} onChange={(event) => setProjectId(event.target.value)}>
-              {projectList.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
+            <PopoverPicklist ariaLabel="Project" className="dd-input dd-select" value={selected}
+              options={projectList.map(project => ({ value: project.id, label: project.name }))} onChange={setProjectId} />
           </label>
         ) : <p className="dd-muted dd-agent-help">No projects are registered.</p>)}
         {(scope || loadError) && (

@@ -1,3 +1,4 @@
+import { choosePicklistValue } from './fixtures/picklist.js';
 import { createServer } from 'node:net';
 import { chromium } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
@@ -71,7 +72,7 @@ test('Tasks mobile uses full-width list, projects, filters and details with a pr
       const filters = page.getByRole('dialog', { name: 'Task filters' });
       await filters.getByRole('checkbox', { name: 'In Progress', exact: true }).check();
       await filters.getByRole('checkbox', { name: 'Urgent', exact: true }).check();
-      await filters.getByRole('combobox', { name: 'Sort tasks' }).selectOption('priority');
+      await choosePicklistValue(filters.getByRole('button', { name: 'Sort tasks' }), 'priority');
       await expect.poll(async () => (await filters.boundingBox())!.y).toBe(0);
       expect((await filters.boundingBox())!.width).toBe(width);
       expect((await filters.boundingBox())!.height).toBe(844);

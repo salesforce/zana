@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue, openPicklist } from '../../../../scripts/testing/picklist.js';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { installTestPluginRuntime } from '@zana-ai/zcc-plugin-sdk/testing/app';
@@ -339,8 +340,9 @@ describe('group status, jobs and lifecycle', () => {
     expect(await screen.findByText(/No sync group/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Sponsors|reserved seats|introductions/i);
     expect((screen.getByRole('button', { name: 'Enable Database Sync' }) as HTMLButtonElement).disabled).toBe(true);
+    openPicklist(screen.getByRole('button', { name: 'Enrolled peer' }));
     expect(screen.getByRole('option', { name: 'Gone - offline' })).toHaveProperty('disabled', true);
-    fireEvent.change(screen.getByLabelText('Enrolled peer'), { target: { value: 'app-b' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Enrolled peer' }), 'app-b');
     fireEvent.click(screen.getByRole('button', { name: 'Enable Database Sync' }));
     await screen.findByText(/Setup pending/);
     expect(enable).toHaveBeenCalledExactlyOnceWith({ peerId: 'app-b' });
@@ -353,7 +355,7 @@ describe('group status, jobs and lifecycle', () => {
     await screen.findByText(/Allow Zana access to the keychain/);
     expect(screen.queryByText(/Automatic introductions are unavailable/)).toBeNull();
     expect(screen.queryByRole('option', { name: 'Laptop' })).toBeNull();
-    fireEvent.change(screen.getByLabelText('Enrolled peer'), { target: { value: 'app-y' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Enrolled peer' }), 'app-y');
     expect(screen.getByRole('button', { name: 'Enable Database Sync' })).toHaveProperty('disabled', true);
   });
 
@@ -364,7 +366,7 @@ describe('group status, jobs and lifecycle', () => {
 
   it('enabling failure is reported', async () => {
     mount({ groupStatus: async () => ({ ...EMPTY, enrolled: [{ id: 'app-y', name: 'Old', connected: true }] }), enablePeer: async () => { throw new Error('enable failed'); } });
-    fireEvent.change(await screen.findByLabelText('Enrolled peer'), { target: { value: 'app-y' } });
+    choosePicklistValue(await screen.findByRole('button', { name: 'Enrolled peer' }), 'app-y');
     fireEvent.click(screen.getByRole('button', { name: 'Enable Database Sync' }));
     expect((await screen.findByRole('alert')).textContent).toBe('enable failed');
   });

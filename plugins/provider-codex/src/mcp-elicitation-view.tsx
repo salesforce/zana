@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 // Adapted from BB's MCP elicitation contract under MIT; see docs/third-party/BB-LICENSE.
 import { useId, useRef, useState } from "react";
 import type { PluginPendingInteractionProps } from "@zana-ai/zcc-plugin-sdk/app";
@@ -53,44 +54,34 @@ export function CodexMcpField({
         {field.description}
       </p>
       {field.kind === "boolean" || field.kind === "enum" ? (
-        <select
+        <PopoverPicklist
+          ariaLabel={field.title}
+          searchable={field.kind === "enum" && field.options.length > 8}
           id={id}
           disabled={disabled}
-          aria-describedby={describedBy}
-          aria-invalid={!!error}
+          triggerProps={{ "aria-describedby": describedBy, "aria-invalid": !!error }}
           value={
             value === undefined
               ? ""
               : field.kind === "boolean"
                 ? String(value)
-                : String(
-                    field.options.findIndex((option) => option.value === value),
-                  )
+                : String(field.options.findIndex(option => option.value === value))
           }
-          onChange={(event) =>
+          onChange={next =>
             onChange(
-              event.target.value === ""
-                ? undefined
-                : field.kind === "boolean"
-                  ? event.target.value === "true"
-                  : field.options[Number(event.target.value)]!.value,
+              next === "" ? undefined : field.kind === "boolean" ? next === "true" : field.options[Number(next)]!.value
             )
           }
-        >
-          <option value="">Choose…</option>
-          {field.kind === "boolean" ? (
-            <>
-              <option value="true">Yes</option>
-              <option value="false">No</option>
-            </>
-          ) : (
-            field.options.map((option, index) => (
-              <option key={option.value} value={index}>
-                {option.label}
-              </option>
-            ))
-          )}
-        </select>
+          options={[
+            { value: "", label: "Choose…" },
+            ...(field.kind === "boolean"
+              ? [
+                  { value: "true", label: "Yes" },
+                  { value: "false", label: "No" }
+                ]
+              : field.options.map((option, index) => ({ value: String(index), label: option.label })))
+          ]}
+        />
       ) : field.kind === "multi_enum" ? (
         <fieldset
           id={id}

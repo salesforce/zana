@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
       icon: string;
       generation: number;
       component: () => null;
+      experimental_profileBots?: object;
       experimental_sidebarAccessory?: () => JSX.Element;
       experimental_sidebarSection?: (props: PluginSidebarSectionProps) => JSX.Element;
       placement?: 'sidebar' | 'extensions' | 'unlisted';
@@ -86,7 +87,7 @@ vi.mock('../../plugins/plugin-slots', () => ({
   listSidebarNavPanels: () => h.navPanels.filter((panel) => panel.placement !== 'extensions' && panel.placement !== 'unlisted')
 }));
 
-import { Sidebar } from '../Sidebar.js';
+import { Sidebar, useSidebarItems } from '../Sidebar.js';
 import { setCommandShortcutOverride } from '../../lib/keyboard-shortcut-settings.js';
 import { anchorTag, stubKeybindingStorage } from '../../__tests__/helpers/keybinding-storage.js';
 import { MobileNavDrawer } from '../MobileShellChrome.js';
@@ -486,4 +487,34 @@ describe('Sidebar shortcut tooltips', () => {
     expect(markup).toContain('title="Settings"');
     expect(markup).not.toContain('Settings (');
   });
+});
+
+it('opens threads from an imported collection in the active view', () => {
+  const collection = vi.fn(({ panelLink }: PluginSidebarSectionProps) => <div>{panelLink}</div>);
+  h.navPanels = [{ pluginId: 'sample', path: 'records', id: 'records', title: 'Accounts',
+    icon: 'Box', generation: 1, component: () => null, experimental_sidebarSection: collection }];
+  function BorrowedSection() {
+    const { items } = useSidebarItems('expanded', false, { id: 'sales-desk', ids: new Map([['sample/records', 'accounts']]) });
+    const row = items.find(item => item.id === 'sample/records');
+    return row?.kind === 'row' ? row.expandedSection : null;
+  }
+  try {
+    const html = renderToStaticMarkup(<MemoryRouter><BorrowedSection /></MemoryRouter>);
+    expect(html).toContain('data-sidebar-nav-id="accounts"');
+    collection.mock.calls.at(-1)![0].openThread('renewal');
+    expect(h.navigate).toHaveBeenCalledWith('/threads/renewal', { state: { viewProfileId: 'sales-desk' } });
+  } finally { h.navPanels = []; h.navigate.mockClear(); }
+});
+
+it('replaces a provider bot collection with the active view’s pinned section', () => {
+  const collection = vi.fn(() => <div>All provider bots</div>);
+  h.navPanels = [{ pluginId: 'directory', path: 'main', id: 'main', title: 'Bot directory', icon: 'Bot', generation: 1,
+    component: () => null, experimental_profileBots: {}, experimental_sidebarSection: collection }];
+  try {
+    const html = renderToStaticMarkup(<MemoryRouter><Sidebar profileBots={<section>Pinned for Sales</section>}
+      profileNavigation={{ order: [], hidden: [], save: vi.fn(), customize: vi.fn() }} /></MemoryRouter>);
+    expect(html).toContain('Pinned for Sales');
+    expect(html).toContain('Bot directory');
+    expect(collection).not.toHaveBeenCalled();
+  } finally { h.navPanels = []; }
 });

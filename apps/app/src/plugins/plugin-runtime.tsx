@@ -41,8 +41,9 @@ import { usePluginRuntimeContext } from './PluginSlotBoundary.js';
 import { openPluginThreadPanel } from './plugin-thread-panel.js';
 import { registerPluginWindowCloseHandler } from './plugin-window-close.js';
 import { claimPluginViewTitle, sanitizePluginViewTitle, type PluginViewTitleSlot } from './plugin-view-title.js';
+import { listRecordConversations, subscribeRecordConversations } from '../lib/record-conversations.js';
 import { requestPluginPanelAgent } from './plugin-panel-agent.js';
-import { requestPluginPageContext, requestPluginPanelScope, requestPluginPanelTool, usePluginPagePanel, usePluginPagePanelOpen, usePluginPagePublicationScope } from './plugin-page-panel.js';
+import { getPluginPageContext, getPluginPanelScope, requestPluginPageContext, requestPluginPanelScope, requestPluginPanelTool, usePluginPagePanel, usePluginPagePanelOpen, usePluginPagePublicationScope } from './plugin-page-panel.js';
 import { resolveThreadPanelOwnerId, useThreadPanelOwnerId } from './thread-panel-owner.js';
 import { subscribeProductEvent } from '../lib/product-ws.js';
 import { isPluginTabPinned, pinPluginTab, subscribePluginPins, unpinPluginTab, updatePluginPinnedItem } from './plugin-pinned-tabs.js';
@@ -257,6 +258,17 @@ function useZccNavigateImpl(): ZccNavigate {
         if (view || enclosing) return false;
         return addThreadContext(resolveThreadPanelOwnerId([panelOwnerId, route.threadId]), reference);
       },
+      async recordConversations(recordView) {
+        // A record child can mount before its parent's publication effect runs.
+        await Promise.resolve();
+        if (!sidePanel) return [];
+        const resource = getPluginPageContext(sidePanel, publicationScope);
+        if (!resource?.mention || resource.view !== recordView) return [];
+        const projectId = view?.projectId ?? sidePanel.projectId ?? getPluginPanelScope(sidePanel)?.projectId;
+        return listRecordConversations({ pluginId, panel: sidePanel.page, view: recordView, page: resource,
+          ...(projectId ? { projectId } : {}) });
+      },
+      onRecordConversationsChanged: subscribeRecordConversations,
       openPanelAgent(options) {
         return requestPluginPanelAgent({ ...options, pluginId }, sidePanel);
       },

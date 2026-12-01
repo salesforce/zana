@@ -63,6 +63,7 @@ import {
   TEAM_TITLE_MAX_CHARS
 } from '@zana-ai/zcc-domain/product';
 import type { CreateTerminalRequest } from '@zana-ai/zcc-domain/product';
+import { VIEW_AI_BRIDGE_TIMEOUT_MS } from '@zana-ai/zcc-domain/view-customization';
 import { parseProfile } from '@zana-ai/zcc-domain/launch-provider';
 import { scheduleSummary } from '@zana-ai/zcc-domain/schedule-spec';
 import { scheduleRunQuerySchema, scheduleRunRefsSchema } from '@zana-ai/zcc-server/services/scheduler/schedule-run-schemas';
@@ -1163,6 +1164,10 @@ async function handleConnection(
     if (['plugin.cli', 'plugin.install', 'plugin.update', 'plugin.outdated'].includes(authd.op)) {
       clearTimeout(timer);
       timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT', message: 'plugin command timed out' }), PLUGIN_CLI_TIMEOUT_MS);
+    }
+    if (authd.caller === 'product-server' && authd.op === 'product.invoke' && authd.args.method === 'llmPrompts.customizeView') {
+      clearTimeout(timer);
+      timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT', message: 'View suggestion timed out' }), VIEW_AI_BRIDGE_TIMEOUT_MS);
     }
     if (authd.op === 'plugin.toolApproval.request' && authd.caller === 'product-server') {
       const request = parsePluginToolApprovalRequest(authd.args);

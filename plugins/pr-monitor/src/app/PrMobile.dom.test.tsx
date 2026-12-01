@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -66,11 +67,11 @@ describe('mobile PR flow', () => {
     const trigger = screen.getByRole('button', { name: 'Filters' });
     trigger.focus();
     fireEvent.click(trigger);
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'failed' } });
-    fireEvent.change(screen.getByLabelText('Order'), { target: { value: 'desc' } });
-    expect((screen.getByLabelText('Order') as HTMLSelectElement).value).toBe('desc');
-    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'favorites' } });
-    expect((screen.getByLabelText('Order') as HTMLSelectElement).disabled).toBe(true);
+    choosePicklistValue(screen.getByLabelText('Status'), 'failed');
+    choosePicklistValue(screen.getByLabelText('Order'), 'desc');
+    expect(screen.getByLabelText('Order').textContent).toBe('Descending');
+    choosePicklistValue(screen.getByLabelText('Sort by'), 'favorites');
+    expect((screen.getByLabelText('Order') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText('github.com'));
     expect((screen.getByLabelText('github.com') as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByLabelText('github.com'));
@@ -130,7 +131,7 @@ describe('mobile PR flow', () => {
     expect(screen.getByText('No PRs match the current filter')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'failed' } });
+    choosePicklistValue(screen.getByLabelText('Status'), 'failed');
     expect(document.querySelectorAll('.prm-mobile-card')).toHaveLength(1);
     act(() => { compact = false; listeners.forEach((listener) => listener()); });
     expect(screen.queryByRole('dialog')).toBeNull();

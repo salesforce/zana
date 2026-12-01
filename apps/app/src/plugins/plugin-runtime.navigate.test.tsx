@@ -1,3 +1,7 @@
+import { listRecordConversations } from '../lib/record-conversations.js';
+vi.mock('../lib/record-conversations.js', async (original) => ({
+  ...await original<typeof import('../lib/record-conversations.js')>(), listRecordConversations: vi.fn(async () => [])
+}));
 import { registerThreadContextTarget } from './thread-context-target.js';
 import { ComposerApiContext, setActiveComposerApi } from './plugin-composer-api.js';
 import { ThreadPanelOwnerProvider } from './thread-panel-owner.js';
@@ -273,4 +277,29 @@ describe('navigate pin API', () => {
     owner.pinTab?.({ itemKey: 'b', title: 'B' });
     expect(changed).toHaveBeenCalledTimes(1);
   });
+});
+
+it('lists record threads through the enclosing page and its published resource and Project', async () => {
+  const page = { pluginId: 'notes', page: 'main', projectId: 'fixed' };
+  const wrap = (children: ReactNode) => <PluginPagePanelProvider page={page}>{children}</PluginPagePanelProvider>;
+  const { navigate } = renderRuntime('notes', wrap);
+  const published = { title: 'Report', view: 'report/1', mention: { providerId: 'reports', itemId: 'report-1' } };
+  navigate.setPageContext?.(published);
+  navigate.setPanelScope?.({ id: 'report-1', projectId: 'p1' });
+  vi.mocked(listRecordConversations).mockClear();
+  await expect(navigate.recordConversations?.('wrong')).resolves.toEqual([]);
+  await expect(renderRuntime('another-plugin', wrap).navigate.recordConversations?.('report/1')).resolves.toEqual([]);
+  expect(listRecordConversations).not.toHaveBeenCalled();
+  await navigate.recordConversations?.('report/1');
+  expect(listRecordConversations).toHaveBeenCalledWith({ pluginId: 'notes', panel: 'main', view: 'report/1', projectId: 'fixed', page: published });
+});
+
+it('validates bot requests and requires a record view', () => {
+  const bot = { contributorId: 'assistants', botId: 'local', recordKind: 'crm/Case', connectionLabel: 'Customer support' };
+  const draft = { prompt: 'Triage', bot, view: 'case-1' };
+  expect(parsePanelAgentTarget({ draft })).toEqual({ draft: 'Triage', bot, view: 'case-1' });
+  expect(parsePanelAgentTarget({ draft: { ...draft, view: undefined } })).toBeNull();
+  for (const invalid of [null, { ...bot, contributorId: ' ' }, { ...bot, connectionLabel: '\n' }]) {
+    expect(parsePanelAgentTarget({ draft: { ...draft, bot: invalid } })).toBeNull();
+  }
 });

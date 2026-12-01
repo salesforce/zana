@@ -36,14 +36,15 @@ test('global Squad launch mode persists, drives Use default, and composer picker
   await setGlobal(/^Modern/, 'MODERN', 'Launch mode: Modern');
 
   // (2) Squad editor reflects the global default.
-  const editorSelect = () => win.getByRole('dialog', { name: 'LM Default Squad' }).getByLabel('Squad launch mode');
+  const editorSelect = () => win.getByRole('dialog', { name: 'LM Default Squad' })
+    .getByRole('button', { name: 'Squad launch mode', exact: true });
   await win.getByRole('button', { name: 'Open LM Default Squad' }).click();
-  await expect(editorSelect().locator('option[value="DEFAULT"]')).toHaveText('Use default (Modern)');
+  await expect(editorSelect()).toHaveText('Use default (Modern)');
   await win.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await setGlobal(/^CLI Agent/, 'CLI', 'Launch mode: CLI Agent');
   await win.getByRole('button', { name: 'Open LM Default Squad' }).click();
-  await expect(editorSelect().locator('option[value="DEFAULT"]')).toHaveText('Use default (CLI Agent)');
+  await expect(editorSelect()).toHaveText('Use default (CLI Agent)');
   await win.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   // (3) Composer: picker enabled for a Use default Squad, disabled for a pinned one.

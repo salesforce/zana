@@ -14,6 +14,20 @@ projects** to hide projects with no visible threads or CLI agents. Zana remember
 your choice and keeps machine headings, Default Project, and your selected
 project visible.
 
+## Custom views
+
+Turn on **Settings → Experimental → Custom views** to choose a view from the
+top bar. In **Customize view**, choose which pages, bots, and project sections
+appear in your sidebar. You can also choose which pages appear in Basic.
+
+To build a personal page, open **Customize with AI** and describe what you
+need. For example, ask “Build a launch checklist with a completion counter.”
+Select **Build page**, try it in the preview, then choose **Add to** your view
+or **Make Basic home**. Select **Save view** to keep that placement. Open the
+same page and use **Customize with AI** again to request an edit.
+
+Turning off Custom views restores standard navigation and keeps your saved views.
+
 ---
 
 ## New Chat

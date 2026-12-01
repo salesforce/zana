@@ -1,0 +1,159 @@
+import { PopoverPicklist } from '../ui/PopoverPicklist.js';
+import { useEffect, useState } from 'react';
+import type { ProfileBotRef } from '@zana-ai/zcc-domain';
+import { resolveProfileBotPins, type ProfileBotDirectory } from '../../lib/profile-bots.js';
+import type { PageBuilder } from './use-view-page-build.js';
+import { ViewAiCustomization } from './ViewAiCustomization.js';
+import { ProfileBotPicker } from './ProfileBots.js';
+import { ProfileConnectionPicker } from './ProfileConnectionPicker.js';
+import { ProfileDestinationPicker } from './ProfileDestinationPicker.js';
+import { destinationLabels } from '../../lib/profile-destination-labels.js';
+import { Modal } from '../Modal.js';
+import { profileRevision, type ViewProfile } from '../../lib/view-profiles.js';
+import { layoutDestinations, type ProfileDestination } from '../../lib/profile-destinations.js';
+import type { PluginWorkMode } from '../../lib/work-mode.js';
+
+export interface ProfileLayoutDraft {
+  basicHome?: string;
+  home: string;
+  rows: ProfileDestination[];
+  pins: ProfileBotRef[] | undefined;
+  context: boolean;
+  connectionId?: string;
+  providerSettings?: ViewProfile['providerSettings'];
+}
+
+export function ProfileEditor({ initial, destinations, mode, modes = [], layoutSources = [], copyLayout, pageBuilder, routePageId, basic = false, duplicate, directory, focusPins, defaultId, onCancel, onDelete, onSave }: {
+  basic?: boolean;
+  pageBuilder?: PageBuilder;
+  routePageId?: string;
+  modes?: readonly PluginWorkMode[];
+  layoutSources?: readonly { id: string; name: string }[];
+  copyLayout?(id: string): ProfileLayoutDraft;
+  initial: ViewProfile; destinations: readonly ProfileDestination[]; mode?: PluginWorkMode; duplicate: boolean;
+  directory: ProfileBotDirectory; focusPins: boolean; defaultId: string; onCancel(): void; onDelete(): void; onSave(value: ViewProfile, makeDefault: boolean): void;
+}) {
+  const [base] = useState(() => profileRevision(initial.id));
+  const [pins, setPins] = useState<ProfileBotRef[] | undefined>(initial.pinnedBots);
+  const [remove, setRemove] = useState(false);
+  const [name, setName] = useState(duplicate ? initial.name.slice(0, 72) + ' copy' : initial.name);
+  const [basicHome, setBasicHome] = useState(initial.basicHome);
+  const [home, setHome] = useState(initial.home);
+  const [connection, setConnection] = useState(initial.connectionId ?? '');
+  const [context, setContext] = useState(initial.showContext);
+  const [rows, setRows] = useState([...destinations]);
+  useEffect(() => {
+    // Keep manual order and visibility while installed destinations change during an edit.
+    setRows(edited => {
+      const available = new Map(destinations.map(row => [row.id, row]));
+      const merged = edited.map(row => {
+        const updated = available.get(row.id);
+        if (!updated) return row.available ? { ...row, available: false, href: undefined } : row;
+        available.delete(row.id);
+        return updated === row ? row : { ...updated, visible: row.visible, basic: row.basic };
+      });
+      if (!available.size && merged.every((row, index) => row === edited[index])) return edited;
+      return [...merged, ...available.values()];
+    });
+  }, [destinations]);
+  const [makeDefault, setMakeDefault] = useState(!duplicate && initial.id === defaultId);
+  const [saveError, setSaveError] = useState('');
+  const [settings, setSettings] = useState(initial.providerSettings);
+  const [copiedFrom, setCopiedFrom] = useState('');
+  const [copyRevision, setCopyRevision] = useState(0);
+  const effectiveBasicHome = rows.find(row => row.id === basicHome && row.visible && row.basic)?.id;
+  const labels = destinationLabels(rows);
+  const visibleOwners = new Set(rows.filter(row => row.visible || row.id === home).map(row => row.owner?.key));
+  // Rows without an owner occur for host items and views saved before contributors were available.
+  const primaryUsed = visibleOwners.has(initial.provider) || (!rows.some(row => row.owner) && !!mode);
+  const foreignModes = modes.filter(item => item.key !== initial.provider && visibleOwners.has(item.key));
+  const recordModes = [...(primaryUsed && mode ? [mode] : []), ...foreignModes]
+    .filter(item => item.panel.experimental_workMode?.supportsRecordContext !== false);
+  // A generic AI request to change record context needs an unambiguous contributor.
+  const aiContextMode = recordModes.length === 1 ? recordModes[0] : undefined;
+  const aiContext = aiContextMode && aiContextMode.key !== initial.provider
+    ? (settings?.[aiContextMode.key]?.showContext ?? true) : context;
+
+  function updateSettings(key: string, change: { connectionId?: string; showContext?: boolean }) {
+    setSettings(current => ({ ...current, [key]: { ...current?.[key], ...change } }));
+  }
+  function applyCopy(source: string) {
+    if (!copyLayout) return;
+    try {
+      const layout = copyLayout(source);
+      setCopyRevision(value => value + 1);
+      setBasicHome(layout.basicHome); setHome(layout.home); setRows(layout.rows); setPins(layout.pins);
+      setContext(layout.context); setSettings(layout.providerSettings); setConnection(layout.connectionId ?? '');
+      setCopiedFrom(layoutSources.find(row => row.id === source)?.name ?? '');
+      setSaveError('');
+    } catch (error) { setSaveError(error instanceof Error ? error.message : 'Could not copy the layout.'); }
+  }
+  const title = duplicate ? 'Duplicate view' : 'Customize view';
+  return <Modal title={title} onClose={onCancel} className="profile-editor" footer={<>
+    <button className="btn" onClick={onCancel}>Cancel</button>
+    <button className="btn primary" disabled={!name.trim() || duplicate && pins === undefined && directory.loading} onClick={() => {
+      try {
+        if (!duplicate && profileRevision(initial.id) !== base) throw new Error('This view changed in another window. Close the editor and reopen it to use the latest settings.');
+        onSave({ ...initial, pinnedBots: duplicate ? resolveProfileBotPins({ ...initial, pinnedBots: pins }, directory) : pins, name: name.trim(), home, basicHome: effectiveBasicHome, connectionId: connection || undefined,
+          destinations: layoutDestinations(rows, home), showContext: context, providerSettings: settings }, makeDefault);
+      } catch (error) { setSaveError(error instanceof Error ? error.message : 'Could not save the view.'); }
+    }}>{duplicate ? 'Create view' : 'Save view'}</button></>}>
+    <div className="profile-fields profile-layout-fields">
+      <label>Name<input value={name} maxLength={80} onChange={event => setName(event.target.value)} /></label>
+      {copyLayout && layoutSources.length > 0 && <label>Copy layout from
+        <PopoverPicklist ariaLabel="Copy layout from" value="" placeholder="Choose a view…" searchable={layoutSources.length > 8}
+          onChange={applyCopy} options={layoutSources.map(row => ({ value: row.id, label: row.name }))} />
+      </label>}
+      {copiedFrom && <p className="profile-copy-status" role="status">Copied the layout from {copiedFrom}.</p>}
+      <label>Home
+        <PopoverPicklist ariaLabel="Home" value={home} onChange={setHome} searchable={rows.length > 12}
+          options={rows.filter(row => row.href && (row.available || row.id === home))
+            .map(row => ({ value: row.id, label: labels.get(row.id)! }))} />
+      </label>
+    </div>
+    <ViewAiCustomization key={copyRevision} authoring={pageBuilder && { id: (duplicate ? 'copy/' : '') + initial.id, api: pageBuilder, routePageId, basic, basicHome: effectiveBasicHome,
+      place(id, makeHome) {
+        setRows(items => items.map(row => row.id === id ? { ...row, visible: true, basic: makeHome || basic || row.basic } : row));
+        if (makeHome) setBasicHome(id);
+      },
+    }} draft={{ name, home, rows, pins, context: aiContext, contextProvider: aiContextMode?.key }} options={{ provider: initial.provider, directory, supportsRecordContext: !!aiContextMode }}
+      onApply={draft => {
+        setName(draft.name); setHome(draft.home); setRows(draft.rows); setPins(draft.pins); setSaveError('');
+        if (draft.contextProvider === initial.provider) setContext(draft.context);
+        else if (draft.contextProvider && draft.context !== (settings?.[draft.contextProvider]?.showContext ?? true))
+          updateSettings(draft.contextProvider, { showContext: draft.context });
+      }} />
+    <ProfileDestinationPicker key={copyRevision} rows={rows} home={home} labels={labels} onChange={setRows} basicHome={effectiveBasicHome} onBasicHome={setBasicHome} />
+    {(primaryUsed || connection) && <div className="profile-fields">
+      <ProfileConnectionPicker mode={mode} value={connection} label="Connection" onChange={setConnection} />
+    </div>}
+    {recordModes.some(item => item.key === initial.provider) &&
+      <label className="profile-toggle"><input type="checkbox" checked={context} onChange={event => setContext(event.target.checked)} />Show record context</label>}
+    {foreignModes.filter(item => item.panel.experimental_workMode?.listConnections || item.panel.experimental_workMode?.supportsRecordContext !== false)
+      .map(item => <fieldset key={item.key} className="profile-provider-settings">
+        <legend>{item.panel.title}</legend>
+        <div className="profile-fields">
+          <ProfileConnectionPicker mode={item} value={settings?.[item.key]?.connectionId ?? ''} label={item.panel.title + ' connection'}
+            onChange={id => updateSettings(item.key, { connectionId: id || undefined })} />
+        </div>
+        {item.panel.experimental_workMode?.supportsRecordContext !== false && <label className="profile-toggle">
+          <input type="checkbox" checked={settings?.[item.key]?.showContext ?? true}
+            onChange={event => updateSettings(item.key, { showContext: event.target.checked })} />
+          Show {item.panel.title} record context
+        </label>}
+      </fieldset>)}
+    {(directory.providers.length > 0 || pins !== undefined) && <ProfileBotPicker profile={initial} directory={directory} pins={pins} onChange={setPins} focus={focusPins} />}
+    <label className="profile-toggle"><input type="checkbox" checked={makeDefault}
+      disabled={!duplicate && initial.id === defaultId} onChange={event => setMakeDefault(event.target.checked)} />Default for new windows</label>
+    {!duplicate && initial.id.startsWith('local-') && <div className="profile-delete">
+      {remove ? <><p>Delete this view? Your threads and records will stay available.</p>
+        <button className="btn danger" onClick={() => {
+          if (profileRevision(initial.id) !== base) { setSaveError('This view changed. Reopen the editor before deleting it.'); return; }
+          try { onDelete(); } catch { setSaveError('The view could not be deleted.'); }
+        }}>Confirm delete</button>
+        <button className="btn" onClick={() => setRemove(false)}>Keep view</button></>
+        : <button className="btn" onClick={() => setRemove(true)}>Delete view</button>}
+    </div>}
+    {saveError && <p role="alert">{saveError}</p>}
+  </Modal>;
+}

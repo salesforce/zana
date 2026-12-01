@@ -1,4 +1,5 @@
 import {
+  bindRecordConversation, type RecordConversationBinding,
   getConversationThread,
   getThreadPluginMetadata,
   insertThreadPluginMetadata,
@@ -16,8 +17,9 @@ function warnCorruptPluginMetadata(threadId: string, pluginId: string, replaced:
 export function persistConversationPluginMetadataSeed(
   db: ZccDatabase,
   threadId: string,
-  input: { originPluginId?: string | null; pluginMetadata?: JsonObject }
+  input: { originPluginId?: string | null; pluginMetadata?: JsonObject; recordBinding?: RecordConversationBinding }
 ): void {
+  if (input.recordBinding) bindRecordConversation(db, threadId, input.recordBinding);
   if (input.pluginMetadata === undefined) return;
   const pluginId = input.originPluginId?.trim() ?? '';
   if (!pluginId) {

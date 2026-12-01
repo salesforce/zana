@@ -42,6 +42,8 @@ import {
   requireUniqueId,
 } from "./composer-customization-validation.js";
 
+import { validateProfileBotDirectory } from './profile-bot-directory.js';
+
 export type ExperimentalSidebarFooterCommandKind = "open" | "close" | "toggle";
 
 export interface ExperimentalSidebarFooterRuntimeSnapshot {
@@ -252,6 +254,7 @@ const NAV_PANEL_REGISTRATION_KEYS: ReadonlySet<string> = new Set(
     component: true,
     fixedTabs: true,
     experimental_sidebarAccessory: true,
+    experimental_profileBots: true,
     experimental_basicSidebarSection: true,
     experimental_sidebarSection: true,
     experimental_activityPanel: true,
@@ -440,6 +443,7 @@ export function collectPluginAppRegistrations(
         const id = requireSlotId(kind, registration?.id);
         requireUniqueId(kind, seenIds.navPanel, id);
         rejectStaleNavPanelKeys(kind, registration);
+        const directory = validateProfileBotDirectory(kind, registration.experimental_profileBots);
         const panelId = id;
         const path = requireNonEmptyString(kind, "path", registration.path);
         if (!PLUGIN_SLOT_ID_PATTERN.test(path)) {
@@ -549,6 +553,7 @@ export function collectPluginAppRegistrations(
           path,
           component: requireComponent(kind, registration.component),
           ...(fixedTabs.length > 0 ? { fixedTabs } : {}),
+          ...(directory ? { experimental_profileBots: directory } : {}),
           ...(registration.experimental_basicSidebarSection !== undefined
             ? { experimental_basicSidebarSection: registration.experimental_basicSidebarSection }
             : {}),

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { choosePicklistValue, openPicklist } from '../../../../scripts/testing/picklist.js';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { collectTestPluginApp } from '@zana-ai/zcc-plugin-sdk/testing/app';
@@ -451,7 +452,7 @@ describe('creating docs', () => {
     const harness = createHarness({ projects: [] });
     harness.render(<NavPanel pluginId="design-docs" subPath="" />);
     const dialog = await newDocDialog();
-    expect(within(dialog).getByRole('option', { name: 'Global (all projects)' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Project' }).textContent).toBe('Global (all projects)');
     fireEvent.change(within(dialog).getByPlaceholderText('e.g. Offline sync for the mobile app'), { target: { value: 'Shared glossary' } });
     fireEvent.change(within(dialog).getByPlaceholderText(/Describe the problem/), { target: { value: 'Terms' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create & draft with agent' }));
@@ -627,7 +628,7 @@ describe('doc list', () => {
 
     rightClick('Later');
     fireEvent.click(menuItem('Move to project…'));
-    fireEvent.change(within(screen.getByRole('dialog', { name: 'Move design doc' })).getByRole('combobox'), { target: { value: '' } });
+    choosePicklistValue(within(screen.getByRole('dialog', { name: 'Move design doc' })).getByRole('button', { name: 'Project' }), '');
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Move design doc' })).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(harness.store.get(extra.id).projectId).toBeNull());
 
@@ -879,7 +880,7 @@ describe('doc header', () => {
     const move = screen.getByRole('dialog', { name: 'Move design doc' });
     const moveButton = within(move).getByRole('button', { name: 'Move' }) as HTMLButtonElement;
     expect(moveButton.disabled).toBe(true);
-    fireEvent.change(within(move).getByRole('combobox'), { target: { value: '' } });
+    choosePicklistValue(within(move).getByRole('button', { name: 'Project' }), '');
     fireEvent.click(moveButton);
     await waitFor(() => expect(harness.store.get(doc.id).projectId).toBeNull());
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Move design doc' })).toBeNull());
@@ -1152,12 +1153,12 @@ describe('doc list sections', () => {
     rightClick('Unlocked package');
     fireEvent.click(menuItem('Alternative to…'));
     let dialog = screen.getByRole('dialog', { name: 'Alternative to…' });
-    const select = (await within(dialog).findByRole('combobox')) as HTMLSelectElement;
+    const select = (await within(dialog).findByRole('button', { name: /is an alternative to/ }));
     // Its project's docs and global ones only, never itself.
-    expect([...select.options].map((option) => option.textContent)).toEqual(['Nothing: a doc of its own', 'Trace API']);
+    expect(Array.from(openPicklist(select).querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual(['Nothing: a doc of its own', 'Trace API']);
     const save = within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
-    fireEvent.change(select, { target: { value: trace.id } });
+    choosePicklistValue(select, trace.id);
     fireEvent.click(save);
     await waitFor(() => expect(harness.store.summary(unlocked.id).alternativeTo).toBe(trace.id));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -1175,7 +1176,7 @@ describe('doc list sections', () => {
     expect(within(menuItem(/Alternative to/)).getByText('Linked')).toBeTruthy();
     fireEvent.click(menuItem(/Alternative to/));
     dialog = screen.getByRole('dialog', { name: 'Alternative to…' });
-    fireEvent.change(await within(dialog).findByRole('combobox'), { target: { value: '' } });
+    choosePicklistValue(await within(dialog).findByRole('button', { name: /is an alternative to/ }), '');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(harness.store.summary(unlocked.id).alternativeTo).toBeNull());
   });

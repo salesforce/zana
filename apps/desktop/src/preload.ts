@@ -1022,6 +1022,7 @@ const api: CcApi = {
     save: (entry) => ipcRenderer.invoke(IPC.llmPrompts.save, entry),
     delete: (id) => ipcRenderer.invoke(IPC.llmPrompts.delete, id),
     test: (id, vars) => ipcRenderer.invoke(IPC.llmPrompts.test, id, vars),
+    customizeView: (input) => ipcRenderer.invoke(IPC.llmPrompts.customizeView, input),
     revealDir: () => ipcRenderer.invoke(IPC.llmPrompts.revealDir),
     availableProviders: () => ipcRenderer.invoke(IPC.llmPrompts.availableProviders),
     onChanged: (cb) => {

@@ -1,3 +1,4 @@
+import { createAuthoredPage, getAuthoredPage, listAuthoredPages, startAuthoredPageBuild, PageBuildConflict } from './authored-view-pages.js';
 import { handleThreadPeerReviewApi } from './thread-peer-review-api.js';
 import { threadSenderAttribution, withSenderContext } from './thread-sender-source.js';
 import { desktopRpcDigest } from './ui-send-proof.js';
@@ -26,7 +27,8 @@ import { handlePeerControlApi } from '../services/peers/peer-control-api.js';
 import { handlePeerInstallerApi } from '../services/peers/peer-installer-api.js';
 import { projectSources } from '@zana-ai/zcc-domain/project';
 import { projectConfigCompatibility } from '@zana-ai/zcc-domain/harness-config-compatibility';
-import { getPrimaryHost, countConversationThreadsForQuit } from '@zana-ai/zcc-db';
+import { authorizedRecordPage, relatedRecordThreads } from './record-conversation.js';
+import { recordConversationPage, getPrimaryHost, countConversationThreadsForQuit } from '@zana-ai/zcc-db';
 import { handleProjectSourcesApi } from './project-sources-api.js';
 import { handleMachineProjectApi, validatedProjectPath } from './machine-project-api.js';
 import { handleNotificationsApi } from './notifications-api.js';
@@ -61,7 +63,7 @@ import type {
 } from '@zana-ai/zcc-domain/product';
 import { browserRequestProblem, headerValue } from './browser-request-guard.js';
 import { listJsonFiles, readJsonFile, writeJsonFile } from './disk-json.js';
-import { applyTrustedOriginCors, readJsonBody, sendBytes, sendJson, beginNdjson } from './json.js';
+import { applyTrustedOriginCors, beginSlowJson, readJsonBody, sendBytes, sendJson, beginNdjson } from './json.js';
 import {
   TEAM_GOAL_MAX_CHARS,
   TEAM_PLAN_TEXT_MAX_CHARS,
@@ -142,7 +144,7 @@ import { openThreadFilePreview, previewFileDepsFromContext } from '../services/t
 import { isSqliteBusy, retrySqliteTransaction } from '@zana-ai/zcc-db';
 import { openThreadTerminal, openThreadTerminalDepsFromContext } from '../services/threads/open-thread-terminal.js';
 import { createMenubarThreadSource, MENUBAR_THREAD_LIMIT } from '../services/threads/menubar-thread-source.js';
-import { listThreadProviders, bridgeLaunchForProvider, getThreadProvider } from '../services/threads/thread-provider-catalog.js';
+import { listThreadProviders, bridgeLaunchForProvider, getThreadProvider, waitForPluginStartup } from '../services/threads/thread-provider-catalog.js';
 import { resolveHarnessWorkspacePath } from '../services/threads/remote-tool-proxy.js';
 import { toRemoteStartPathHost } from '../services/hosts/host-public.js';
 import {
@@ -1428,6 +1430,23 @@ export async function handleProductHttp(
       return true;
     }
 
+    if (path === '/api/v1/views/customize' && method === 'POST') {
+      let input: unknown;
+      try {
+        input = await readJsonBody(request, 256 * 1024);
+      } catch (error) {
+        const oversized = error instanceof Error && error.message === 'request body too large';
+        sendJson(response, oversized ? 413 : 400, { error: oversized ? 'View request is too large' : 'Invalid view request' });
+        return true;
+      }
+      const reply = beginSlowJson(response);
+      try {
+        reply.send(await ctx.customizeView(input));
+      } finally {
+        reply.stop();
+      }
+      return true;
+    }
     if (path === '/api/v1/prompts/history' && method === 'GET') {
       const scope = requestUrl.searchParams.get('scope') ?? 'all';
       if (!['thread', 'project', 'all'].includes(scope)) { sendJson(response, 400, { error: 'invalid_scope' }); return true; }
@@ -1495,8 +1514,34 @@ export async function handleProductHttp(
       return true;
     }
 
+    const contextThread = routeParams(path, '/api/v1/threads/:id/record-context');
+    if ((method === 'GET' && contextThread) || (method === 'POST' && path === '/api/v1/record-conversations')) {
+      try {
+        if (contextThread) sendJson(response, 200, { ok: true, page: await authorizedRecordPage(ctx, contextThread.id!) });
+        else {
+          const body = await readJsonBody(request) as { page?: unknown };
+          sendJson(response, 200, { ok: true, threads: await relatedRecordThreads(ctx, body?.page) });
+        }
+      } catch (error) {
+        if (error instanceof ThreadCreateError) sendJson(response, error.status, { error: error.code, message: error.message });
+        else sendHostFailure(response, error);
+      }
+      return true;
+    }
+
     const threadReveal = routeParams(path, '/api/v1/threads/:id/open-as-thread');
     if (threadReveal && method === 'POST') {
+      if (recordConversationPage(ctx.db, threadReveal.id!)) {
+        try {
+          await authorizedRecordPage(ctx, threadReveal.id!);
+          const thread = getConversationThread(ctx.db, threadReveal.id!)!;
+          sendJson(response, 200, { thread: conversationThreadView(ctx, thread) });
+        } catch (error) {
+          if (error instanceof ThreadCreateError) sendJson(response, error.status, { error: error.code, message: error.message });
+          else sendHostFailure(response, error);
+        }
+        return true;
+      }
       const revealed = revealPluginPanelThread(ctx.db, threadReveal.id ?? '');
       if (!revealed.ok) {
         sendJson(response, revealed.status, { error: revealed.message });
@@ -2484,7 +2529,10 @@ export async function handleProductHttp(
         // An existing conversation can be opened beside another plugin's page;
         // its immutable creation origin does not own the current surrounding view.
         const sender = threadSenderAttribution(ctx.db, body.fromThreadId, 'messaged', target.id);
-        const input = await withPluginPageContext(ctx.plugins, withSenderContext(body.input ?? body.text, sender), body.pageContext, { projectId: target.projectId });
+        const attributedInput = withSenderContext(body.input ?? body.text, sender);
+        const record = target.originPluginId ? recordConversationPage(ctx.db, target.id) : undefined;
+        const input = record ? attributedInput
+          : await withPluginPageContext(ctx.plugins, attributedInput, body.pageContext, { projectId: target.projectId });
         const thread = await sendConversationTurn(ctx, id!, input, mode, {
           permissionMode: body.permissionMode === 'accept-edits' || body.permissionMode === 'auto' || body.permissionMode === 'full'
             ? body.permissionMode : undefined,
@@ -2492,7 +2540,7 @@ export async function handleProductHttp(
           reasoningLevel: parseReasoningLevel(body.reasoningLevel),
           serviceTier: typeof body.serviceTier === 'string' ? body.serviceTier : undefined,
           acpMode: typeof body.acpMode === 'string' ? body.acpMode : undefined
-        }, sender.messageSource ? { messageSource: sender.messageSource } : {});
+        }, { recordPageContext: body.pageContext, messageSource: sender.messageSource });
         sendJson(response, 200, { ok: true, thread: conversationThreadView(ctx, thread) });
       } catch (error) {
         if (error instanceof ThreadCreateError) {
@@ -3299,12 +3347,48 @@ export async function handleProductHttp(
       return true;
     }
 
+    const viewPage = routeParams(path, '/api/v1/view-pages/:id');
+    const buildViewPage = routeParams(path, '/api/v1/view-pages/:id/build');
+    if ((path === '/api/v1/view-pages' && (method === 'POST' || method === 'GET')) || (viewPage && method === 'GET') || (buildViewPage && method === 'POST')) {
+      if (!ctx.config.getConfig().customViewsEnabled) {
+        sendJson(response, 404, { error: 'Custom views are disabled.' });
+      } else if (method === 'POST' && (request.headers['x-zcc-caller-session-id'] !== undefined || request.headers['x-zcc-caller-credential'] !== undefined)) {
+        sendJson(response, 403, { code: 'FORBIDDEN_AGENT', message: 'Create personal pages from the view editor.' });
+      } else if (buildViewPage && method === 'POST') {
+        const body = await readJsonBody(request);
+        try {
+          sendJson(response, 200, await startAuthoredPageBuild(ctx, buildViewPage.id!, request.socket.localPort, body ?? {}));
+        } catch (error) {
+          sendJson(response, error instanceof PageBuildConflict ? 409 : 400, {
+            error: error instanceof Error ? error.message : 'Could not start the page builder.'
+          });
+        }
+      } else if (method === 'POST') {
+        const body = await readJsonBody(request) as { name?: unknown; requestId?: unknown } | null;
+        try { sendJson(response, 201, await createAuthoredPage(ctx, body?.name, body?.requestId)); }
+        catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : 'Could not create a page.' }); }
+      } else if (viewPage) {
+        const page = await getAuthoredPage(ctx, viewPage.id!);
+        const port = request.socket.localPort;
+        // The author runs on this host. Derive its loopback port from the
+        // accepted socket, never a caller-provided Host or forwarding header.
+        const builderTarget = port ? { port, instanceId: ctx.productInstanceId } : undefined;
+        sendJson(response, page ? 200 : 404, page ? { ...page, builderTarget } : { error: 'This authored page is unavailable.' });
+      } else {
+        sendJson(response, 200, { pages: await listAuthoredPages(ctx) });
+      }
+      return true;
+    }
+
     if (path === '/api/v1/plugins' && method === 'GET') {
       sendJson(response, 200, { plugins: ctx.plugins?.list() ?? [] });
       return true;
     }
 
     if (path === '/api/v1/plugin-apps' && method === 'GET') {
+      // A standalone renderer can connect before installed plugins contribute their pages.
+      // If activation outlasts the bounded wait, plugin-apps:changed delivers the update.
+      await waitForPluginStartup();
       const apps = typeof ctx.plugins?.snapshot === 'function'
         ? ctx.plugins.snapshot().map(toPluginAppSnapshot)
         : [];

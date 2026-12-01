@@ -87,6 +87,45 @@ describe('bots plugin', () => {
     await expect(harness.callRpc('activity', { projectId: 'proj-a' })).resolves.toMatchObject({ workingCount: 0 });
   });
 
+  it('offers only installed templates and keeps record conversations separate from main chats', async () => {
+    const { host, harness, configure, spawns, threads } = await load();
+    const create = (input: Record<string, unknown>) => harness.callRpc('create', { projectId: 'proj-a', ...input });
+    await expect(create({templateKey:'unknown'})).rejects.toThrow('template');
+    const local = await create({templateKey:'meeting-prep', providerId:'codex', model:'model-A'}) as any;
+    expect(local).toMatchObject({name:'Meeting Prep',templateKey:'meeting-prep',routines:[]});
+    const [bot] = await harness.callRpc('profileDirectory', {}) as any[];
+    expect(bot).toMatchObject({name:'Meeting Prep',suggestedProfiles:['salesforce/sales'],recordKinds:['salesforce/Account','salesforce/Opportunity']});
+    const page={pluginId:'salesforce',panel:'sales',page:{title:'Deal',mention:{providerId:'crm-record',itemId:'opportunity~org.user~1'}}};
+    const record=(extra:Record<string,unknown>={})=>harness.callRpc('recordThread',{bot:bot.id,page,...extra});
+    await expect(record()).rejects.toThrow('Update Zana');
+    const sdk=vi.fn().mockResolvedValue(null); host.zcc.sdk.threads.recordConversation=sdk;
+    await expect(record()).resolves.toBeNull();expect(spawns).toHaveLength(0);
+    await expect(record({page:{...page,page:{...page.page,mention:{providerId:'crm-record',itemId:'case~org.user~1'}}}})).rejects.toThrow('record type');
+    await expect(record({bot:'meeting-prep'})).rejects.toThrow('unavailable');
+    sdk.mockResolvedValue('record-thread');
+    await expect(record({send:{prompt:'Prepare a meeting',requestId:'1'}})).resolves.toBe('record-thread');
+    const tagged=sdk.mock.lastCall![0];expect(tagged).toMatchObject({projectId:'proj-a',providerId:'codex',model:'model-A',pluginMetadata:{botRole:'record',botId:local.id,botCreatedAt:local.createdAt}});
+    expect(configure('record-thread',tagged.pluginMetadata)).toMatchObject({tools:[],instructions:expect.stringContaining('selected customer record')});
+    expect(configure('other',{...tagged.pluginMetadata,botCreatedAt:-1}).instructions).toBeUndefined();
+    await expect(harness.callRpc('openProfileBot',{bot:bot.id})).resolves.toBe('t1');
+    threads.set('record-thread',{...threads.get('t1')!,id:'record-thread',archivedAt:123});await record();expect(threads.get('record-thread')?.archivedAt).toBeNull();
+    await harness.callRpc('update',{bot:local.id,patch:{name:'My prep',recordKinds:[]}});
+    const [renamed] = await harness.callRpc('profileDirectory',{}) as any[];expect(renamed.id).toBe(bot.id);expect(renamed.recordKinds).toEqual([]);
+    await expect(record()).rejects.toThrow('record type');
+    await expect(harness.callRpc('update',{bot:local.id,patch:{recordKinds:['other/Cat']}})).rejects.toThrow('record types');
+    await create({name:'My independent helper',recordKinds:['salesforce/Case']});
+    const [,custom]=await harness.callRpc('profileDirectory',{}) as any[];expect(custom.templateKey).toBeUndefined();expect(custom.recordKinds).toEqual(['salesforce/Case']);
+    await record({ bot: custom.id, page: { ...page, page: { ...page.page, mention: { providerId: 'crm-record', itemId: 'case~org.user~2' } } } });
+    const customInstructions = configure('record-thread', sdk.mock.lastCall![0].pluginMetadata).instructions;
+    expect(customInstructions).toContain('You are My independent helper');
+    expect(customInstructions).toContain('Use the bound record for facts');
+    expect(customInstructions).not.toContain('<<<personality');
+    await harness.callRpc('remove',{bot:local.id});
+    const replacement = await create({templateKey:'meeting-prep'}) as typeof local;
+    expect(replacement.id).toBe(local.id);
+    expect(replacement.instanceId).not.toBe(local.instanceId);
+    await expect(harness.callRpc('openProfileBot',{bot:bot.id})).rejects.toThrow('unavailable');
+  });
   it('pins all bot launches to the same registered machine and preserves the pin through disconnects', async () => {
     const machines = [
       { id: 'h', name: 'Primary', connected: true, isDefault: true },

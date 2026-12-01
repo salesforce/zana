@@ -11,6 +11,7 @@
  *  - three-way empty states                         AC-LIST-24.0/24.1/24.2
  */
 
+import { choosePicklistValue, openPicklist } from '../../../../scripts/testing/picklist.js';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { useState } from 'react';
 import { render, fireEvent, waitFor, within } from '@testing-library/react';
@@ -289,7 +290,7 @@ describe('PrTileList toolbar', () => {
   it('offers exactly the canonical sort fields', () => {
     const { container } = render(<PrTileList {...baseProps([makePr()])} />);
     cleanup = () => container.remove();
-    const opts = Array.from(container.querySelectorAll('.prm-sort-select option')).map((o) => o.textContent);
+    const opts = Array.from(openPicklist(container.querySelector<HTMLElement>('.prm-sort-select')!).querySelectorAll('[role="option"] .launch-model-picker-option-copy > span:first-child')).map(o => o.textContent);
     expect(opts).toEqual(['PR Updated', 'PR Created', 'Status', 'Status Updated', 'Favorites first']);
   });
 
@@ -299,7 +300,7 @@ describe('PrTileList toolbar', () => {
       <PrTileList {...baseProps([makePr()], { onSortChange: (f, d) => calls.push([f, d]) })} />
     );
     cleanup = () => container.remove();
-    fireEvent.change(container.querySelector('.prm-sort-select')!, { target: { value: 'created' } });
+    choosePicklistValue(container.querySelector<HTMLElement>('.prm-sort-select')!, 'created');
     fireEvent.click(container.querySelector('.prm-sort-dir')!);
     expect(calls).toContainEqual(['created', 'desc']);
     expect(calls).toContainEqual(['updated', 'asc']); // dir toggled from desc→asc

@@ -34,6 +34,7 @@ export type ProductEventType =
   | 'terminals:exit'
   | 'terminals:updated'
   | 'pty-interactions:changed'
+  | 'plugin-apps:changed'
   | 'plugin-signal';
 
 export interface ProductEvent {

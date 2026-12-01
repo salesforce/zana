@@ -289,8 +289,8 @@ describe('Map shortcut', () => {
     expect(within(card).getByText('Sender name').nextElementSibling?.textContent).toBe('Alpha Svc');
     expect(within(card).getByText('Tag').nextElementSibling?.textContent).toBe('al');
     expect(within(dialog).getByRole('region', { name: 'Project Beta Svc' }).className).not.toContain('dd-map-card-focus');
-    expect((within(card).getByRole('combobox') as HTMLSelectElement).value).toBe('p1'); // preselected, not applied
-    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole('combobox')));
+    expect((within(card).getByRole('button', { name: /Your Project for/ })).textContent).toBe('App'); // preselected, not applied
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole('button', { name: /Your Project for/ })));
     expect(writes()).toEqual([]);
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

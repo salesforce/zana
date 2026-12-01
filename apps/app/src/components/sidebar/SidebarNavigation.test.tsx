@@ -325,3 +325,28 @@ describe('Collapsed behavior setting', () => {
     expect((within(screen.getByRole('dialog', { name: 'Customize navigation' })).getByRole('radio', { name: /Expanded, Hidden/ }) as HTMLInputElement).checked).toBe(true);
   });
 });
+
+it('expands the compact rail directly into a visible borrowed section and preserves the associated view on links', () => {
+  function Actions() { return <button type="button">Open a record</button>; }
+  const items: SidebarRailItem[] = [
+    { kind: 'section', id: 'section:sample/records', label: 'Records', icon: <span />, node: <Actions /> },
+    { kind: 'section', id: 'collection:bots', label: 'Bots', icon: <span />, node: <div /> },
+    { kind: 'row', id: 'mode:sample/records/list', label: 'List', icon: <span />, to: '/list',
+      viewProfileId: 'desk', testId: 'view-list', active: false },
+  ];
+  function ProfileRail() {
+    const mode = useUi(state => state.sidebarMode);
+    const location = useLocation();
+    return <><SidebarRail className="sidebar" navAriaLabel="Desk" railVariant={mode === 'rail' ? 'rail' : 'expanded'}
+      storageKey="view-profile/desk" pinnedIds={[]} items={items}
+      profileNavigation={{ order: items.map(row => row.id), hidden: ['collection:bots'], customize: vi.fn(), save: vi.fn() }} />
+      <output aria-label="Selected view">{location.state?.viewProfileId}</output></>;
+  }
+  useUi.setState({ sidebarMode: 'rail' });
+  render(<MemoryRouter><ProfileRail /></MemoryRouter>);
+  expect(screen.queryByRole('button', { name: 'Bots' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Records' }));
+  expect(screen.getByRole('button', { name: 'Open a record' })).toBe(document.activeElement);
+  fireEvent.click(screen.getByTestId('view-list'));
+  expect(screen.getByLabelText('Selected view').textContent).toBe('desk');
+});

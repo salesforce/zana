@@ -1,6 +1,7 @@
 /**
  * @vitest-environment happy-dom
  */
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,38 +41,35 @@ vi.mock('../ImprovePromptButton.js', () => ({
   ImprovePromptButton: () => null
 }));
 
-vi.mock('../ui/PopoverPicklist.js', () => ({
-  PopoverPicklist: ({
-    id,
-    value,
-    onChange,
-    ariaLabel
-  }: {
-    id: string;
-    value: string;
-    onChange: (next: string) => void;
-    ariaLabel: string;
-  }) => (
-    <button
-      type="button"
-      id={id}
-      aria-label={ariaLabel}
-      onClick={() => onChange(
-        id === 'sched-run-as'
-          ? value === 'agent' ? 'team' : 'agent'
-          : id === 'sched-team'
-            ? 'team-1'
-            : id === 'sched-use-user-config'
-              ? value === 'inherit' ? 'user' : value === 'user' ? 'isolated' : 'inherit'
-            : id === 'sched-plan-source'
-              ? 'provided'
-              : value || 'p1'
-      )}
-    >
-      {value || ariaLabel}
-    </button>
-  )
-}));
+vi.mock('../ui/PopoverPicklist.js', async (importOriginal) => {
+  const { PopoverPicklist } = await importOriginal<typeof import('../ui/PopoverPicklist.js')>();
+  return {
+    PopoverPicklist: (props: React.ComponentProps<typeof PopoverPicklist>) => {
+      const { id, value, onChange, ariaLabel } = props;
+      if (!id) return <PopoverPicklist {...props} />;
+      return (
+        <button
+          type="button"
+          id={id}
+          aria-label={ariaLabel}
+          onClick={() => onChange(
+            id === 'sched-run-as'
+              ? value === 'agent' ? 'team' : 'agent'
+              : id === 'sched-team'
+                ? 'team-1'
+                : id === 'sched-use-user-config'
+                  ? value === 'inherit' ? 'user' : value === 'user' ? 'isolated' : 'inherit'
+                : id === 'sched-plan-source'
+                  ? 'provided'
+                  : value || 'p1'
+          )}
+        >
+          {value || ariaLabel}
+        </button>
+      );
+    }
+  };
+});
 
 import { ScheduleEditor } from './ScheduleEditor.js';
 
@@ -167,9 +165,9 @@ describe('ScheduleEditor', () => {
     render(<ScheduleEditor task={task as never} />);
     await vi.waitFor(() => expect(teamsPreview).toHaveBeenLastCalledWith(expect.objectContaining({ failurePolicyDefault: 'fail-run' })));
     fireEvent.click(screen.getByRole('button', { name: 'Customize launch' }));
-    fireEvent.change(screen.getByLabelText('Checkout'), { target: { value: 'selected-checkout' } });
-    fireEvent.change(screen.getByLabelText('Push'), { target: { value: 'false' } });
-    fireEvent.change(screen.getByLabelText('Named checks mode'), { target: { value: 'none' } });
+    choosePicklistValue(screen.getByLabelText('Checkout'), 'selected-checkout');
+    choosePicklistValue(screen.getByLabelText('Push'), 'false');
+    choosePicklistValue(screen.getByLabelText('Named checks mode'), 'none');
     await vi.waitFor(() => expect(teamsPreview).toHaveBeenLastCalledWith(expect.objectContaining({
       teamId: 'team-1', projectId: 'p1', coordinationMode: 'freeform', worktree: false, push: false,
       checks: [], failurePolicyDefault: 'fail-run'

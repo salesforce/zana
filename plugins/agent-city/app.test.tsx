@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { choosePicklistValue, openPicklist } from '../../scripts/testing/picklist.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { PluginAgentsViewProps } from '@zana-ai/zcc-plugin-sdk/app';
@@ -17,20 +18,20 @@ describe('Agent City interactions', () => {
   it('switches the city theme, restyles the map and keeps labels on the taller landmarks, saved per tab', () => {
     const props = data(6); props.members = props.members.map((m) => ({ ...m, live: true }));
     const view = render(<AgentCity {...props}/>);
-    const city = screen.getByTestId('agent-city'), picker = screen.getByLabelText('City theme') as HTMLSelectElement;
+    const city = screen.getByTestId('agent-city'), picker = screen.getByLabelText('City theme');
     expect(city.getAttribute('data-city-theme')).toBe('classic'); expect(canvasHooks.theme).toBe('classic');
-    expect([...picker.options].map((o) => o.textContent)).toEqual(['Green city', 'San Francisco', 'Zürich']);
+    expect([...openPicklist(picker).querySelectorAll('[role=option]')].map((o) => o.textContent)).toEqual(['Green city', 'San Francisco', 'Zürich']);
     const top = () => parseFloat(screen.getByRole('button', { name: /Project 0,/ }).style.top);
     const classic = top();
-    fireEvent.change(picker, { target: { value: 'sf' } });
+    choosePicklistValue(picker, 'sf');
     expect(city.getAttribute('data-city-theme')).toBe('sf'); expect(canvasHooks.theme).toBe('sf');
     expect(screen.getByText(/one city by the Bay/)).toBeTruthy(); expect(top()).not.toBe(classic);
-    fireEvent.change(picker, { target: { value: 'tokyo' } }); expect(city.getAttribute('data-city-theme')).toBe('sf');
-    fireEvent.change(picker, { target: { value: 'zh' } }); expect(screen.getByText(/one city on the lake/)).toBeTruthy();
+    expect(() => choosePicklistValue(picker, 'tokyo')).toThrow(/unavailable/); expect(city.getAttribute('data-city-theme')).toBe('sf');
+    choosePicklistValue(picker, 'zh'); expect(screen.getByText(/one city on the lake/)).toBeTruthy();
     view.unmount(); render(<AgentCity {...props}/>);
-    expect((screen.getByLabelText('City theme') as HTMLSelectElement).value).toBe('zh');
+    expect(screen.getByLabelText('City theme').textContent).toBe('Zürich');
     cleanup(); render(<AgentCity {...props} projectId="p0"/>);
-    expect((screen.getByLabelText('City theme') as HTMLSelectElement).value).toBe('classic');
+    expect(screen.getByLabelText('City theme').textContent).toBe('Green city');
   });
   it('keeps actual population, plots and an open interior stable through search, while filtering and highlighting matches', () => {
     const props = data(6); props.members = props.members.map((m) => ({ ...m, live: true })); props.schedules = []; props.executions = [];
@@ -57,20 +58,22 @@ describe('Agent City interactions', () => {
     render(<AgentCity {...props}/>);
     expect(document.querySelector('.city-attention-beacon')?.textContent).toBe('!');
     fireEvent.click(screen.getByRole('button', { name: /Project 0,/ }));
+    const floors = openPicklist(screen.getByLabelText('Building floor'));
     expect(screen.getByRole('option', { name: 'Floor 2 · 2 agents · 1 need you' })).toBeTruthy();
+    fireEvent.keyDown(floors, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: /Find next request/ }));
-    expect((screen.getByLabelText('Building floor') as HTMLSelectElement).value).toBe('2');
+    expect(screen.getByLabelText('Building floor').textContent).toMatch(/^Floor 2\b/);
     const worker = screen.getByRole('button', { name: 'Worker Agent 5, Needs you' });
     expect(worker.getAttribute('data-highlighted')).toBe('true'); expect(document.activeElement).toBe(worker);
-    fireEvent.click(screen.getByRole('button', { name: 'Take elevator to Floor 3' })); expect((screen.getByLabelText('Building floor') as HTMLSelectElement).value).toBe('3');
-    act(() => canvasHooks.select('city-floor:2')); expect((screen.getByLabelText('Building floor') as HTMLSelectElement).value).toBe('2');
-    act(() => canvasHooks.select('city-floor:99')); expect((screen.getByLabelText('Building floor') as HTMLSelectElement).value).toBe('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Take elevator to Floor 3' })); expect(screen.getByLabelText('Building floor').textContent).toMatch(/^Floor 3\b/);
+    act(() => canvasHooks.select('city-floor:2')); expect(screen.getByLabelText('Building floor').textContent).toMatch(/^Floor 2\b/);
+    act(() => canvasHooks.select('city-floor:99')); expect(screen.getByLabelText('Building floor').textContent).toMatch(/^Floor 2\b/);
     act(() => canvasHooks.hover('agent:5')); expect(screen.getByText('Agent 5 · Needs you')).toBeTruthy();
     act(() => canvasHooks.hover('city-floor:3')); expect(screen.getByText('Elevator → Floor 3')).toBeTruthy();
     act(() => canvasHooks.hover(undefined)); expect(screen.queryByText('Elevator → Floor 3')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Review requests · 1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Find worker Agent 5' })); expect((screen.getByLabelText('Building floor') as HTMLSelectElement).value).toBe('2');
-    fireEvent.click(screen.getByRole('button', { name: 'Find worker Agent 0' })); expect((screen.getByLabelText('Building floor') as HTMLSelectElement).value).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Find worker Agent 5' })); expect(screen.getByLabelText('Building floor').textContent).toMatch(/^Floor 2\b/);
+    fireEvent.click(screen.getByRole('button', { name: 'Find worker Agent 0' })); expect(screen.getByLabelText('Building floor').textContent).toMatch(/^Floor 1\b/);
     act(() => canvasHooks.select('agent:0')); expect(props.onInspect).toHaveBeenLastCalledWith('agent:0');
   });
   it('restores the interior, worker highlight, pause and camera after inspection, with separate global and project snapshots', () => {
@@ -83,7 +86,7 @@ describe('Agent City interactions', () => {
     props.onInspect = () => view.unmount(); view.rerender(<AgentCity {...props}/>);
     fireEvent.click(screen.getByRole('button', { name: 'Worker Agent 5, Working' }));
     view = render(<AgentCity {...props}/>);
-    expect((screen.getByLabelText('Building floor') as HTMLSelectElement).value).toBe('2');
+    expect(screen.getByLabelText('Building floor').textContent).toMatch(/^Floor 2\b/);
     expect(screen.getByRole('button', { name: 'Resume motion' })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Worker Agent 5, Working' }));
     fireEvent.click(screen.getByRole('button', { name: /Back to city/ })); expect(screen.getByLabelText('Map zoom level').textContent).toBe('125%');
@@ -98,10 +101,10 @@ describe('Agent City interactions', () => {
     fireEvent.change(screen.getByLabelText('Search this roster'), { target: { value: 'Agent 91' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find worker Agent 91' }));
     const worker = screen.getByRole('button', { name: 'Worker Agent 91, Working' });
-    const floor = (screen.getByLabelText('Building floor') as HTMLSelectElement).value, number = worker.querySelector('.city-desk-number')?.textContent;
+    const floor = screen.getByLabelText('Building floor').textContent, number = worker.querySelector('.city-desk-number')?.textContent;
     expect(screen.getByText(/Workers [23] \/ 3/)).toBeTruthy();
     rerender(<AgentCity {...props} members={[{ ...props.members[0], key: 'agent:!arrival', title: 'Arrival' }, ...props.members]}/>);
-    expect((screen.getByLabelText('Building floor') as HTMLSelectElement).value).toBe(floor);
+    expect(screen.getByLabelText('Building floor').textContent).toBe(floor);
     expect(screen.getByRole('button', { name: 'Worker Agent 91, Working' }).querySelector('.city-desk-number')?.textContent).toBe(number);
   });
   it('omits empty buildings and retains idle and scheduled-only projects with honest labels', () => {
@@ -167,13 +170,13 @@ describe('Agent City interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All 10' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close roster' }));
     expect(screen.queryByRole('complementary')).toBeNull();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Find a project building' }), { target: { value: 'p6' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Find a project building' }), 'p6');
     expect(screen.getAllByRole('heading', { name: 'Project 6' })).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Pause motion' }));
     expect(screen.getByRole('button', { name: 'Resume motion' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Resume motion' }));
     rerender(<AgentCity {...props} projects={[{ id: 'new', name: 'New arrival' }, ...props.projects]} members={[...props.members, { ...props.members[0], key: 'new', projectId: 'new' }]}/>);
-    expect(screen.getByRole('combobox', { name: 'Find a project building' }).querySelectorAll('option')).toHaveLength(12);
+    expect(openPicklist(screen.getByRole('button', { name: 'Find a project building' })).querySelectorAll('[role=option]')).toHaveLength(12);
     expect(screen.getAllByRole('heading', { name: 'Project 6' })).toHaveLength(2);
     rerender(<AgentCity {...props} projects={props.projects.slice(0, 1)}/>);
     expect(screen.getByRole('heading', { name: 'All agents' })).toBeTruthy();
@@ -202,12 +205,12 @@ describe('Agent City interactions', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /Back to city/ }));
     expect(screen.getByRole('group', { name: 'Agents on this floor' }).querySelectorAll('button')).toHaveLength(4);
     fireEvent.click(screen.getByRole('button', { name: 'Worker Agent 0, Needs you' })); expect(props.onInspect).toHaveBeenCalledWith('agent:0');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Building floor' }), { target: { value: '2' } });
+    choosePicklistValue(screen.getByRole('button', { name: 'Building floor' }), '2');
     expect(screen.getByRole('group', { name: 'Agents on this floor' }).querySelectorAll('button')).toHaveLength(3);
     fireEvent.click(screen.getByRole('button', { name: 'Worker Agent 5, Working' })); expect(props.onInspect).toHaveBeenLastCalledWith('agent:5');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Building floor' }), { target: { value: '0' } }); expect(screen.getByText(/Welcome in/)).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Building floor' }), { target: { value: '6' } }); expect(screen.getByText(/breathing room/)).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Building floor' }), { target: { value: '4' } }); expect(screen.getByText(/Ready for scheduled work/)).toBeTruthy();
+    choosePicklistValue(screen.getByRole('button', { name: 'Building floor' }), '0'); expect(screen.getByText(/Welcome in/)).toBeTruthy();
+    choosePicklistValue(screen.getByRole('button', { name: 'Building floor' }), '6'); expect(screen.getByText(/breathing room/)).toBeTruthy();
+    choosePicklistValue(screen.getByRole('button', { name: 'Building floor' }), '4'); expect(screen.getByText(/Ready for scheduled work/)).toBeTruthy();
     const hostDialog = document.createElement('div'); hostDialog.setAttribute('role', 'dialog'); document.body.append(hostDialog);
     fireEvent.keyDown(document, { key: 'Escape' }); expect(screen.getByLabelText('Building floor')).toBeTruthy(); hostDialog.remove();
     const prevented = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }); prevented.preventDefault(); document.dispatchEvent(prevented);
@@ -217,7 +220,7 @@ describe('Agent City interactions', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /Project 0,/ }));
     expect(screen.queryByRole('complementary')).toBeNull();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-    const selector = screen.getByLabelText('Find a project building'); selector.focus(); fireEvent.change(selector, { target: { value: 'p0' } });
+    const selector = screen.getByLabelText('Find a project building'); selector.focus(); choosePicklistValue(selector, 'p0');
     fireEvent.click(screen.getByRole('button', { name: /Back to city/ })); expect(document.activeElement).toBe(selector);
   });
   it('pages bounded workstation drawings and keeps a quiet floor useful when sessions disappear', () => {
@@ -227,7 +230,7 @@ describe('Agent City interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next workstations' }));
     expect(screen.getByText('Workers 2 / 3')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Previous workstations' })); expect(screen.getByText('Workers 1 / 3')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Building floor'), { target: { value: '8' } });
+    choosePicklistValue(screen.getByLabelText('Building floor'), '8');
     rerender(<AgentCity {...props} members={props.members.map((m) => ({ ...m, live: false }))}/>);
     expect(screen.queryByLabelText('Building floor')).toBeNull(); expect(screen.queryByRole('button', { name: /Project 0,/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Done pavilion/ }));

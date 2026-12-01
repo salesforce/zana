@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
+import type { ApplicationTabs } from './components/ApplicationTabs.js';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { useHelp } from './components/help/HelpProvider.js';
@@ -9,7 +11,7 @@ import type { ShellPlatform } from './lib/shellChrome.js';
 
 const fixtures = vi.hoisted(() => ({
   compact: false, unread: 0, drawer: vi.fn(),
-  nav: 'home',
+  nav: 'home', reconciled: true, pluginPanelPath: null as string | null,
   chrome: { surface: 'desktop' as AppSurface, platform: 'linux' as ShellPlatform },
   pluginChanged: null as null | ((entries: unknown[]) => void),
   navigateFromMain: null as null | ((path: string) => void),
@@ -41,11 +43,11 @@ vi.mock('./store.js', async importOriginal => ({ ...await importOriginal<object>
   useUnreadInboxCount: () => fixtures.unread, installInboxCrossWindowSync: () => () => {}
 }));
 vi.mock('./hooks/useRouteSync.js', () => ({ useRouteSync: () => {} }));
-vi.mock('./hooks/useRouteState.js', () => ({ useRouteState: () => ({ nav: fixtures.nav, focusedProjectId: null }) }));
+vi.mock('./hooks/useRouteState.js', () => ({ useRouteState: () => ({ nav: fixtures.nav, focusedProjectId: null, pluginPanelPath: fixtures.pluginPanelPath }) }));
 vi.mock('./hooks/useShellChromeState.js', () => ({ useShellChromeState: () => fixtures.chrome }));
 vi.mock('./hooks/useCompactLayout.js', () => ({ useCompactLayout: () => fixtures.compact }));
 vi.mock('./hooks/useAgentCards.js', () => ({ useFavoriteCount: () => 0 }));
-vi.mock('./lib/product-ws.js', () => ({ waitForProductWsOpen: async () => {}, subscribeProductReconnect: () => () => {} }));
+vi.mock('./lib/product-ws.js', () => ({ waitForProductWsOpen: async () => {}, subscribeProductWs: () => () => {}, subscribeProductReconnect: () => () => {} }));
 vi.mock('./shortcuts.js', () => ({ installShortcuts: () => () => {} }));
 vi.mock('./stores/agent-board-moves.js', () => ({ installAgentBoardMoves: () => () => {} }));
 vi.mock('./components/thread/secondary-panel/useThreadOpenFileSignal.js', () => ({ installThreadOpenFileSignals: () => () => {} }));
@@ -53,13 +55,17 @@ vi.mock('./components/thread/secondary-panel/useThreadOpenTerminalSignal.js', ()
 vi.mock('./components/ThreadModal.js', () => ({ ThreadModal: () => <div data-testid="thread-modal-shell" /> }));
 vi.mock('./modules/index.js', () => { const modules: never[] = []; return { useMergedModules: () => modules }; });
 vi.mock('./modules/loader.js', () => ({ initExtensionModules: async () => {}, reconcileExtensionModules: async () => {} }));
-vi.mock('./plugins/plugin-app-loader.js', () => ({ initPluginApps: async () => {}, reconcilePluginApps: fixtures.reconcilePlugins }));
+vi.mock('./plugins/plugin-app-loader.js', () => ({
+  initPluginApps: async () => {},
+  reconcilePluginApps: fixtures.reconcilePlugins,
+  usePluginAppModules: (select: (snapshot: { reconciled: boolean }) => unknown) => select({ reconciled: fixtures.reconciled })
+}));
 vi.mock('./components/MobileShellChrome.js', () => ({
   useMobileNavigation: () => ({ isCompact: fixtures.compact, drawerOpen: true, setDrawerOpen: fixtures.drawer }),
   MobileShellReporter: () => null,
-  MobileNavDrawer: ({ children, shortcuts, enabled }: any) => <>{children}{enabled ? shortcuts : null}</>
+  MobileNavDrawer: ({ children, shortcuts, headerStart, enabled }: any) => <>{children}{enabled && <>{headerStart}{shortcuts}</>}</>
 }));
-vi.mock('./components/Sidebar.js', () => ({ Sidebar: () => {
+vi.mock('./components/Sidebar.js', () => ({ useSidebarItems: () => ({ items: [], collapsed: false }), Sidebar: () => {
   const help = useHelp(), navigate = useNavigate(), location = useLocation();
   return <><button onClick={() => help.explore('sidebar')}>Explore project navigation</button>
     <output data-testid="location">{location.pathname + location.search}</output>
@@ -104,7 +110,7 @@ beforeAll(async () => {
   for (const [path, names] of Object.entries(emptyComponents)) {
     vi.doMock(path, () => Object.fromEntries(names.map(name => [name, ({ children }: any) => <>{children}</>])));
   }
-  vi.doMock('./components/ApplicationTabs.js', () => ({ ApplicationTabs: ({ project }: { project?: { name: string } | null }) => <div data-testid="thread-tabs-shell">{project?.name}</div> }));
+  vi.doMock('./components/ApplicationTabs.js', () => ({ ApplicationTabs: ({ project, profileId, profileHome, leading }: ComponentProps<typeof ApplicationTabs>) => <div data-testid="thread-tabs-shell" data-profile={profileId} data-home={profileHome}>{leading}{project?.name}</div> }));
   vi.doMock('./components/ShortcutsHelp.js', () => ({
     ShortcutsHelp: ({ ctrlVPasteEnabled }: { ctrlVPasteEnabled?: boolean }) => <div data-testid="shortcuts-help">{String(ctrlVPasteEnabled)}</div>
   }));
@@ -355,7 +361,7 @@ it('retries unavailable model catalogs on plugin changes and ignores late pushes
 it('native menu items reach the same store actions as their shortcuts', async () => {
   const actions = { toggleSettings: vi.fn(), toggleInbox: vi.fn(), setNav: vi.fn(), setPaletteOpen: vi.fn(), setShortcutsOpen: vi.fn() };
   const original = store.useUi.getState();
-  store.useUi.setState({ ...actions, selectedProjectId: null, nav: 'home', shortcutsOpen: false });
+  store.useUi.setState({ ...actions, selectedProjectId: null, nav: 'home', reconciled: true, pluginPanelPath: null as string | null, shortcutsOpen: false });
   const view = render(<MemoryRouter><App /></MemoryRouter>);
   try {
     act(() => {
@@ -542,5 +548,83 @@ it('renders the project-scoped rail in a project window and when a project is fo
     fixtures.nav = 'home';
     store.useData.setState({ projects: [] });
     store.useUi.setState({ sidebarMode: 'expanded', sidebarCollapsed: false, focusedProjectId: null });
+  }
+});
+
+it('switches the tab strip and sidebar to the selected view and opens setup for a missing contributor', async () => {
+  const previous = store.useData.getState();
+  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: true });
+  try {
+    const ui = render(<MemoryRouter initialEntries={['/agents']}><App /></MemoryRouter>);
+    const tabs = screen.getByTestId('thread-tabs-shell');
+    const picker = within(tabs).getByLabelText('View: Engineering');
+    fireEvent.click(picker);
+    fireEvent.click(within(tabs).getByRole('button', { name: 'Support', exact: true }));
+    await screen.findByRole('heading', { name: 'Set up Support' });
+    expect(tabs.getAttribute('data-profile')).toBe('salesforce/support');
+    expect(tabs.getAttribute('data-home')).toContain('profileSetup');
+    expect(screen.getByRole('navigation', { name: 'Support navigation' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Engineering' }));
+    expect(within(tabs).getByLabelText('View: Engineering')).toBeTruthy();
+    ui.unmount();
+  } finally { cleanup(); store.useData.setState(previous); }
+});
+
+it('offers customization from the compact view picker and closes navigation while editing', async () => {
+  const previous = store.useData.getState();
+  fixtures.compact = true;
+  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: false });
+  try {
+    render(<MemoryRouter><App /></MemoryRouter>);
+    fireEvent.click(screen.getByLabelText('View: Engineering'));
+    fireEvent.click(screen.getByRole('button', { name: 'Customize view', exact: true }));
+    const editor = await screen.findByRole('dialog', { name: 'Customize view' });
+    expect(fixtures.drawer).toHaveBeenCalledWith(false);
+    fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Customize view' })).toBeNull();
+  } finally { cleanup(); fixtures.compact = false; store.useData.setState(previous); }
+});
+
+it('keeps views accessible with no tabs and moves the picker into the Basic sidebar', () => {
+  const previous = store.useData.getState();
+  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: false });
+  try {
+    render(<MemoryRouter><App /></MemoryRouter>);
+    expect(screen.queryByTestId('thread-tabs-shell')).toBeNull();
+    expect(screen.getByLabelText('View: Engineering')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Basic view' }));
+    const sidebar = screen.getByTestId('basic-ui-sidebar');
+    fireEvent.click(within(sidebar).getByLabelText('View: Engineering'));
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'Customize view', exact: true }));
+    expect(screen.getByRole('dialog', { name: 'Customize view' })).toBeTruthy();
+  } finally {
+    cleanup();
+    setBasicUiMode('advanced');
+    store.useData.setState(previous);
+  }
+});
+
+it('holds an unresolved plugin deep link until bundle reconciliation and redirects when its contributor is absent', async () => {
+  const previous = store.useData.getState();
+  store.useData.setState({ customViewsEnabled: true });
+  const setNav = vi.spyOn(store.useUi.getState(), 'setNav').mockImplementation(() => {});
+  fixtures.nav = 'no-longer-installed';
+  fixtures.reconciled = false;
+  fixtures.pluginPanelPath = 'sample';
+  const app = () => <MemoryRouter initialEntries={['/plugins/no-longer-installed/sample']}><App /></MemoryRouter>;
+  try {
+    const ui = render(app());
+    expect(setNav).not.toHaveBeenCalledWith('home');
+    fixtures.reconciled = true;
+    ui.rerender(app());
+    await waitFor(() => expect(setNav).toHaveBeenCalledWith('home'));
+  } finally {
+    cleanup();
+    fixtures.reconciled = true;
+    fixtures.pluginPanelPath = null;
+    fixtures.nav = 'home';
+    store.useData.setState(previous);
+    setNav.mockRestore();
   }
 });

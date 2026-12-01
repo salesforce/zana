@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { useState } from "react";
 import { TasksMobileSheet } from "../../shell/mobile.js";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon.js";
@@ -28,7 +29,13 @@ export function MobileTaskFilters({ query, onQuery, filters, onChange, sort, onS
     <TasksMobileSheet title="Task filters" open={open} onClose={() => setOpen(false)}
       footer={<button type="button" onClick={() => setOpen(false)}>Show tasks</button>}>
       <div className="tasks-mobile-filters">
-        <label className="tasks-mobile-sort">Sort by<select aria-label="Sort tasks" value={sort} onChange={event => onSortChange(event.target.value as TaskSort)}>{TASK_SORTS.map(value => <option key={value} value={value}>{SORT_LABELS[value]}</option>)}</select></label>
+        <label className="tasks-mobile-sort">Sort by<PopoverPicklist
+            ariaLabel="Sort tasks"
+            searchable={false}
+            value={sort}
+            onChange={next => onSortChange(next as TaskSort)}
+            options={TASK_SORTS.map(value => ({ value, label: SORT_LABELS[value] }))}
+          /></label>
         {choices("Status", TASK_STATUSES, filters.statuses, value => STATUS_LABELS[value], statuses => onChange({ ...filters, statuses }))}
         {choices("Priority", TASK_PRIORITIES, filters.priorities, value => PRIORITY_LABELS[value], priorities => onChange({ ...filters, priorities }))}
         {(labelOptions.length > 0 || filters.labelNames.length > 0) && choices("Labels", [...new Set([...labelOptions.map(option => option.name), ...filters.labelNames])], filters.labelNames, value => value, labelNames => onChange({ ...filters, labelNames }))}

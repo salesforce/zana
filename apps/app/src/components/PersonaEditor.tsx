@@ -248,15 +248,17 @@ function PersonaHarnessRoutingFields({
           <label htmlFor="persona-role-target">{dynamicAgentsActive ? 'Effective OpenCode agent' : 'Native role'}</label>
           {dynamicAgentsActive ? (
             <div className="launch-opencode-role-control">
-              <select
+              <PopoverPicklist
+                ariaLabel="Effective OpenCode agent"
                 id="persona-role-target"
-                value={roleOptions.some((target) => target.id === routing.roleTargetId) ? routing.roleTargetId ?? '' : ''}
+                value={roleOptions.some(target => target.id === routing.roleTargetId) ? (routing.roleTargetId ?? '') : ''}
                 disabled={!projectId || agentDiscovery.status === 'loading' || agentDiscovery.status === 'failure'}
-                onChange={(event) => onChange({ roleTargetId: event.target.value || undefined })}
-              >
-                <option value="">{agentDiscovery.status === 'loading' ? 'Loading agents…' : 'Use harness default'}</option>
-                {roleOptions.map((target) => <option key={target.id} value={target.id}>{target.label}</option>)}
-              </select>
+                onChange={next => onChange({ roleTargetId: next || undefined })}
+                options={[
+                  { value: '', label: agentDiscovery.status === 'loading' ? 'Loading agents…' : 'Use harness default' },
+                  ...roleOptions.map(target => ({ value: target.id, label: target.label }))
+                ]}
+              />
               <button type="button" className="launch-advanced-toggle" onClick={refreshAgents} disabled={!projectId || agentDiscovery.status === 'loading'}>↻</button>
             </div>
           ) : (

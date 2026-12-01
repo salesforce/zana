@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { useState } from "react";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -35,8 +36,8 @@ describe("mobile task filters", () => {
       expect((checkbox as HTMLInputElement).checked).toBe(false);
       fireEvent.click(checkbox);
     }
-    fireEvent.change(within(sheet).getByLabelText("Sort tasks"), { target: { value: "priority" } });
-    expect((within(sheet).getByLabelText("Sort tasks") as HTMLSelectElement).value).toBe("priority");
+    choosePicklistValue(within(sheet).getByLabelText("Sort tasks"), "priority");
+    expect(within(sheet).getByLabelText("Sort tasks").textContent).toBe("Priority");
     fireEvent.click(within(sheet).getByRole("button", { name: "Show tasks" }));
     await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));

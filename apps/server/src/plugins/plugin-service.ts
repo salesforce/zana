@@ -456,7 +456,7 @@ export interface PluginServiceOptions {
   cancelInteraction?: (
     args: { pluginId: string } & import('@zana-ai/zcc-domain').InteractionAcknowledgement
   ) => Promise<import('@zana-ai/zcc-domain').InteractionContract>;
-  spawnThread?: (args: Omit<import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadSpawnArgs, 'source' | 'agentContext'> & { pluginId: string } & import('./plugin-message-source.js').PluginMessageAttribution) => Promise<{ id: string }>;
+  spawnThread?: (args: Omit<import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadSpawnArgs, 'source' | 'agentContext'> & { pluginId: string; record?: { binding: import('@zana-ai/zcc-db').RecordConversationBinding; content: string } } & import('./plugin-message-source.js').PluginMessageAttribution) => Promise<{ id: string }>;
   getThread?: (args: { pluginId: string; threadId: string }) => Promise<
     import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadSummary | null
   >;
@@ -2661,18 +2661,21 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         }
       }
       // Undefined means an older cache has never attempted sidecar discovery.
-      // Null records a completed attempt for a catalogue without packs.
-      if (existing.cachedPacks !== undefined) return;
+      // Null records a completed attempt for a catalogue without a sidecar.
+      if (existing.cachedPacks !== undefined && existing.cachedViewProfiles !== undefined && existing.cachedProfileBotSuggestions !== undefined) return;
     }
     try {
       const materialized = await materializeMarketplaceSource(parsed, fetchJson, {
         timeoutMs: DEFAULT_MARKETPLACE_SEED_TIMEOUT_MS,
         nonInteractive: true,
-        includePacks: true
+        includePacks: true,
+        includeViewProfiles: true
       });
-      // Discover packs on upgrade without silently replacing the cached plugin index.
+      // Discover optional sidecars on upgrade without silently replacing the cached plugin index.
       await marketplaces.add(existing?.source ?? display, existing?.cachedIndex ?? materialized.index, {
-        official: true, packs: materialized.packs, packsError: materialized.packsError
+        official: true, packs: materialized.packs, packsError: materialized.packsError,
+        viewProfiles: materialized.viewProfiles, viewProfilesError: materialized.viewProfilesError,
+        profileBotSuggestions: materialized.profileBotSuggestions
       });
       await emitAppsChanged();
     } catch {
@@ -3465,9 +3468,11 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     listMarketplaces: () => marketplaces.list(),
     async addMarketplace(source, extra) {
       const parsed = parseMarketplaceSource(source);
-      const materialized = await materializeMarketplaceSource(parsed, fetchJson, { includePacks: true });
+      const materialized = await materializeMarketplaceSource(parsed, fetchJson, { includePacks: true, includeViewProfiles: true });
       return marketplaces.add(marketplaceSourceDisplay(materialized.source), materialized.index, {
-        ...extra, packs: materialized.packs, packsError: materialized.packsError
+        ...extra, packs: materialized.packs, packsError: materialized.packsError,
+        viewProfiles: materialized.viewProfiles, viewProfilesError: materialized.viewProfilesError,
+        profileBotSuggestions: materialized.profileBotSuggestions
       });
     },
     async refreshMarketplace(source) {
@@ -3476,7 +3481,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       const refresh = marketplaces.beginRefresh(display);
       if (!refresh) throw new Error(`Unknown marketplace: ${display}`);
       try {
-        const materialized = await materializeMarketplaceSource(parsed, fetchJson, { includePacks: true });
+        const materialized = await materializeMarketplaceSource(parsed, fetchJson, { includePacks: true, includeViewProfiles: true });
         return await refresh.complete(materialized.index, materialized);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

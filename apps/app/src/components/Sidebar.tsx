@@ -2,7 +2,7 @@ import { fixedNavShortcutKey } from '../lib/keyboard-shortcut-settings.js';
 import { History } from 'lucide-react';
 import { useConversationHistory } from './history/history-store.js';
 import { navPanelListsInSidebar, type PluginNavPanelRegistration, type PluginSidebarSectionProps } from '@zana-ai/zcc-plugin-sdk';
-import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Blocks,
@@ -31,13 +31,14 @@ import { useAppSettingsRouteMemory } from '../hooks/useAppSettingsRouteMemory.js
 import { useRouteState } from '../hooks/useRouteState.js';
 import { ProjectsList } from './listpane/ProjectsList.js';
 import { useMobileNavDismiss } from './mobile-nav-context.js';
-import { PINNED_SIDEBAR_NAV_IDS, PROJECTS_SECTION_SORT_ID } from './sidebarNavOrder.js';
+import { defaultGlobalSidebarOrder, NATIVE_PINNED_BOTS_ID, PINNED_SIDEBAR_NAV_IDS, PROJECTS_SECTION_SORT_ID } from './sidebarNavOrder.js';
 import {
   GLOBAL_NAV_ORDER_KEY
 } from './sidebarSortable.js';
 import {
   SidebarCountBadge,
   SidebarRail,
+  type ProfileRailPreferences,
   type SidebarRailItem
 } from './SidebarRail.js';
 import { listNavPanels, subscribePluginSlots } from '../plugins/plugin-slots.js';
@@ -81,19 +82,25 @@ const NON_SPLITTABLE_NAV_IDS = new Set<string>([
   'goals'
 ]);
 
-function PluginSidebarSection({ panel, Section, active, to, id, ...sectionProps }: {
+function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, ...sectionProps }: {
   panel: PluginNavPanelRegistration;
   Section: NonNullable<PluginNavPanelRegistration['experimental_sidebarSection']>;
   active: boolean;
   to: string;
   id: string;
+  viewProfileId?: string;
 } & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate'>) {
   const { threadId } = useRouteState();
   const navigate = useNavigate();
   const label = `Open ${panel.title} panel`;
+  function openThread(id: string) {
+    const to = getThreadRoutePath(id);
+    if (viewProfileId) void navigate(to, { state: { viewProfileId } });
+    else void navigate(to);
+  }
   return <PluginSlotBoundary pluginId={panel.pluginId} generation={panel.generation}>
-    <Section {...sectionProps} activeThreadId={threadId} openThread={(id) => navigate(getThreadRoutePath(id))}
-      panelLink={<Link to={to}
+    <Section {...sectionProps} activeThreadId={threadId} openThread={openThread}
+      panelLink={<Link to={to} state={viewProfileId ? { viewProfileId } : undefined}
         aria-current={active ? 'page' : undefined}
         data-sidebar-nav-id={id} onClick={sectionProps.onNavigate}>
         {label}
@@ -101,7 +108,10 @@ function PluginSidebarSection({ panel, Section, active, to, id, ...sectionProps 
   </PluginSlotBoundary>;
 }
 
-export function Sidebar({ railVariant = 'expanded' }: { railVariant?: 'expanded' | 'rail' } = {}) {
+export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisible: boolean, profile?: {
+  id: string;
+  ids: ReadonlyMap<string, string>;
+}) {
   const route = useRouteState();
   const { nav, pluginPanelPath } = route;
   const savedCollapsed = useUi((s) => s.sidebarCollapsed);
@@ -122,9 +132,7 @@ export function Sidebar({ railVariant = 'expanded' }: { railVariant?: 'expanded'
     [navPanels]
   );
   const pluginPanels = useMemo(
-    () => navPanels.filter((panel) => navPanelListsInSidebar(panel.placement)).sort(
-      (a, b) => Number(!!a.experimental_sidebarSection) - Number(!!b.experimental_sidebarSection)
-    ),
+    () => navPanels.filter((panel) => navPanelListsInSidebar(panel.placement)),
     [navPanels]
   );
   const extraItems = useMemo(() => {
@@ -247,7 +255,7 @@ export function Sidebar({ railVariant = 'expanded' }: { railVariant?: 'expanded'
       const path = panel.path ?? panel.id;
       const Icon = resolveIcon(panel.icon);
       const Accessory = panel.experimental_sidebarAccessory;
-      const Section = panel.experimental_sidebarSection;
+      const Section = pinnedBotsVisible && panel.experimental_profileBots ? undefined : panel.experimental_sidebarSection;
       const id = `${panel.pluginId}/${path}`;
       const to = hrefForPluginNavPanel(panel.pluginId, path);
       const active = nav === panel.pluginId && (pluginPanelPath === path || pluginPanelPath === null);
@@ -260,7 +268,7 @@ export function Sidebar({ railVariant = 'expanded' }: { railVariant?: 'expanded'
         to,
         testId: `nav-${id}`,
         active,
-        expandedSection: Section ? <PluginSidebarSection key={panel.generation} panel={panel} Section={Section} active={active} to={to} id={id} /> : undefined,
+        expandedSection: Section ? <PluginSidebarSection key={panel.generation} panel={panel} Section={Section} active={active} to={to} id={profile?.ids.get(id) ?? id} viewProfileId={profile?.id} /> : undefined,
         title: collapsed || rail ? panel.title : undefined,
         badge: Accessory ? (
           <PluginSlotBoundary pluginId={panel.pluginId} generation={panel.generation}>
@@ -281,6 +289,14 @@ export function Sidebar({ railVariant = 'expanded' }: { railVariant?: 'expanded'
       node: <ProjectsList placement="sidebar" />
     }
   ];
+  const byId = new Map(items.map(item => [item.id, item]));
+  const order = defaultGlobalSidebarOrder(moduleNavItems.map(item => item.id), pluginPanels);
+  return { items: order.flatMap(id => byId.get(id) ?? []), collapsed };
+}
+
+export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBots }: { profileBots?: ReactElement; railVariant?: 'expanded' | 'rail'; profileNavigation?: ProfileRailPreferences } = {}) {
+  const { items, collapsed } = useSidebarItems(railVariant, !!profileBots);
+  if (profileBots) items.push({ kind: 'section', id: NATIVE_PINNED_BOTS_ID, label: 'Pinned bots', icon: <Bot size={16} />, node: profileBots });
 
   // The shell owns the single persistent toggle. Returning no rail removes the
   // navigation column while its fixed trigger stays available above the shell.
@@ -292,7 +308,9 @@ export function Sidebar({ railVariant = 'expanded' }: { railVariant?: 'expanded'
       data-sidebar="sidebar"
       navAriaLabel="Main navigation"
       storageKey={GLOBAL_NAV_ORDER_KEY}
-      pinnedIds={PINNED_SIDEBAR_NAV_IDS}
+      pinnedIds={profileNavigation ? [] : PINNED_SIDEBAR_NAV_IDS}
+      trailingIds={profileBots ? [NATIVE_PINNED_BOTS_ID] : []}
+      profileNavigation={profileNavigation}
       items={items}
       railVariant={railVariant}
     />

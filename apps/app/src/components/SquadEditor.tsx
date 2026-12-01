@@ -735,17 +735,19 @@ function TeamForm({
 
         <div className="scheduler-form-field">
           <label htmlFor="team-transport">Squad launch mode</label>
-          <select
+          <PopoverPicklist
+            ariaLabel="Squad launch mode"
             id="team-transport"
             value={transport}
-            onChange={(event) => setTransport(event.target.value as SquadTransport | 'CALLER' | 'DEFAULT')}
-            aria-label="Squad launch mode"
-          >
-            <option value="DEFAULT">{inheritOptionLabel(defaultView.label)}</option>
-            <option value="CALLER">Follow caller ({defaultView.label} otherwise)</option>
-            <option value="CLI">CLI Agent</option>
-            <option value="MODERN">Modern</option>
-          </select>
+            onChange={next => setTransport(next as SquadTransport | 'CALLER' | 'DEFAULT')}
+            searchable={false}
+            options={[
+              { value: 'DEFAULT', label: inheritOptionLabel(defaultView.label) },
+              { value: 'CALLER', label: `Follow caller (${defaultView.label} otherwise)` },
+              { value: 'CLI', label: 'CLI Agent' },
+              { value: 'MODERN', label: 'Modern' }
+            ]}
+          />
           <span className="settings-help">
             One launch mode applies to every worker and orchestrator. Use default follows the All Squads default in Settings &gt; Squads; Follow caller matches the session that launches it.
           </span>

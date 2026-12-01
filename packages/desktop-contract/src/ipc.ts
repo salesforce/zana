@@ -860,6 +860,7 @@ export const IPC = {
     save: 'llmPrompts:save',
     delete: 'llmPrompts:delete',
     test: 'llmPrompts:test',
+    customizeView: 'llmPrompts:customizeView',
     revealDir: 'llmPrompts:revealDir',
     availableProviders: 'llmPrompts:availableProviders',
     onChanged: 'llmPrompts:onChanged'

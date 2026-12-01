@@ -135,6 +135,23 @@ export default { createPortal, flushSync, __zccPluginApp: true, setup() {} };
     expect(js).not.toMatch(/from ["']react-dom["']/);
   });
 
+  it('prefers the plugin-owned picker and keeps fallback resolution scoped to its exact entry', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-picker-')); dirs.push(dir);
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'zcc-plugin-picklist', version: '1.0.0' }));
+    const ui = join(dir, 'node_modules/@zana-ai/zcc-ui');
+    mkdirSync(ui, { recursive: true });
+    writeFileSync(join(ui, 'package.json'), JSON.stringify({ name: '@zana-ai/zcc-ui', exports: { './popover-picklist': './picker.mjs' } }));
+    writeFileSync(join(ui, 'picker.mjs'), 'export const PopoverPicklist = "installed-local-picker";');
+    writeFileSync(join(dir, 'app.tsx'), "export { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';");
+    await buildPluginApp(dir, '1.0.0');
+    expect(readFileSync(join(dir, 'app.js'), 'utf8')).toContain('installed-local-picker');
+    rmSync(ui, { recursive: true });
+    await buildPluginApp(dir, '1.0.0');
+    expect(readFileSync(join(dir, 'app.js'), 'utf8')).toContain('__ZCC_HOST_REACT_DOM__');
+    writeFileSync(join(dir, 'app.tsx'), "export * from '@zana-ai/zcc-ui/missing';");
+    await expect(buildPluginApp(dir, '1.0.0')).rejects.toThrow(/could not resolve/i);
+  });
+
   it('inlines @zana-ai/zcc-plugin-sdk/app so the renderer can import() the bundle', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-sdk-app-'));
     dirs.push(dir);

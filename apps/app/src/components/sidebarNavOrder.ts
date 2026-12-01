@@ -1,4 +1,5 @@
 import { arrayMove } from '@dnd-kit/sortable';
+import { navPanelListsInSidebar, type PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 
 export const PINNED_SIDEBAR_NAV_IDS = ['home', 'inbox'] as const;
 
@@ -7,6 +8,21 @@ export const LEGACY_AGENTS_SECTION_ID = 'sidebar-section:agents';
 /** Pre-rename Projects section id; saved orders map this onto the new id. */
 export const LEGACY_WORKSPACES_SECTION_ID = 'sidebar-section:workspaces';
 export const PROJECTS_SECTION_SORT_ID = 'sidebar-section:projects';
+export const PROFILE_PROJECTS_ID = 'collection:projects';
+export const NATIVE_PINNED_BOTS_ID = 'profile-pinned-bots';
+
+/** Both the live rail and an unsaved Engineering view use this insertion order for new items. */
+export function defaultGlobalSidebarOrder(moduleIds: readonly string[], panels: readonly PluginNavPanelRegistration[]): string[] {
+  const pluginRows = panels.filter(panel => navPanelListsInSidebar(panel.placement)).sort(
+    (a, b) => Number(!!a.experimental_sidebarSection) - Number(!!b.experimental_sidebarSection)
+  );
+  return ['conversation-history', 'home', 'inbox', 'followups', 'suggestions', 'agents', 'scheduler', 'extensions',
+    ...moduleIds, ...pluginRows.map(panel => panel.pluginId + '/' + (panel.path ?? panel.id)), PROJECTS_SECTION_SORT_ID,
+    NATIVE_PINNED_BOTS_ID];
+}
+export function isProjectsSection(id: string): boolean {
+  return id === PROJECTS_SECTION_SORT_ID || id === PROFILE_PROJECTS_ID;
+}
 /** Bottom-of-rail Project session tree on the focused-project nav. Always last. */
 export const PROJECT_SESSIONS_SECTION_SORT_ID = 'sidebar-section:project-sessions';
 export const TRAILING_PROJECT_NAV_IDS = [PROJECT_SESSIONS_SECTION_SORT_ID] as const;

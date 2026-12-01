@@ -26,7 +26,7 @@ vi.mock('../../lib/resolveIcon', () => ({ resolveIcon: () => () => null }));
 vi.mock('../sidebar/RailProjects.js', () => ({ RailProjects: () => <div data-testid="rail-projects-stub" /> }));
 
 import { SidebarRail, type SidebarRailItem } from '../SidebarRail.js';
-import { PROJECTS_SECTION_SORT_ID, PROJECT_SESSIONS_SECTION_SORT_ID } from '../sidebarNavOrder.js';
+import { PROFILE_PROJECTS_ID, PROJECTS_SECTION_SORT_ID, PROJECT_SESSIONS_SECTION_SORT_ID } from '../sidebarNavOrder.js';
 
 const items: SidebarRailItem[] = [
   { kind: 'row', id: 'inbox', label: 'Inbox', icon: <span />, to: '/inbox', testId: 'nav-inbox', active: true },
@@ -67,5 +67,15 @@ describe('SidebarRail rail variant', () => {
     expect(markup).toContain('sessions-tree');
     expect(markup).toContain('class="sidebar-resizer"');
     expect(markup).not.toContain('<span>Settings</span>');
+  });
+
+  it.each(['expanded', 'rail'] as const)('honors a view’s tree visibility on the %s rail', railVariant => {
+    const tree: SidebarRailItem = { kind: 'section', id: PROFILE_PROJECTS_ID, node: <div>View projects tree</div> };
+    const sidebar = (hidden: string[]) => render(<SidebarRail className="sidebar" navAriaLabel="View navigation"
+      storageKey="view-profile/test" pinnedIds={[]} railVariant={railVariant} items={[tree]}
+      profileNavigation={{ order: [tree.id], hidden, customize: vi.fn(), save: vi.fn() }} />);
+    const marker = railVariant === 'rail' ? 'rail-projects-stub' : 'View projects tree';
+    expect(sidebar([])).toContain(marker);
+    expect(sidebar([tree.id])).not.toContain(marker);
   });
 });

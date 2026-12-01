@@ -411,18 +411,18 @@ describe('Basic conversation view menu', () => {
     data.threads = [thread('b', { title: 'Beta', updatedAt: 9 }), thread('a', { title: 'Alpha', updatedAt: 1 }),
       thread('bot', { title: 'Bot chat', originPluginId: 'bots', updatedAt: 5 })];
     sidebar();
-    const names = () => screen.getAllByRole('link').map(link => link.querySelector('.basic-ui-chat-name')?.textContent ?? link.textContent);
-    expect(names()).toEqual(['New chat', 'Beta', 'Bot chat', 'Alpha']);
+    const names = () => within(screen.getByRole('navigation', { name: 'Recent conversations' })).getAllByRole('link').map(link => link.querySelector('.basic-ui-chat-name')?.textContent);
+    expect(names()).toEqual(['Beta', 'Bot chat', 'Alpha']);
     open();
     expect(screen.getByRole('menu', { name: 'Conversation view options' })).toBeTruthy();
     pick('Sort by', 'Title');
-    expect(names()).toEqual(['New chat', 'Alpha', 'Beta', 'Bot chat']);
+    expect(names()).toEqual(['Alpha', 'Beta', 'Bot chat']);
     expect(screen.queryByTestId('basic-conversation-filter')).toBeNull();
     const toggle = screen.getByRole('menuitemcheckbox', { name: 'Automations' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(names()).toEqual(['New chat', 'Alpha', 'Beta']);
+    expect(names()).toEqual(['Alpha', 'Beta']);
     expect(screen.getByTestId('basic-conversation-filter').textContent).toBe('No automations');
     expect(screen.getByRole('button', { name: 'Conversation view options' }).className).toContain('is-filtered');
     pick('Last activity', 'Today');

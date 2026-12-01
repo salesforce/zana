@@ -1,3 +1,4 @@
+import { openRecordConversation } from '../http/record-conversation.js';
 import { pagedConversationPromptHistory } from '../services/threads/conversation-prompt-history.js';
 import { serializeSshPreparation } from './ssh-connection-providers.js';
 import { redactPromptText } from './admission-prompt.js';
@@ -322,7 +323,7 @@ export function createPluginApi(
     onNeedsConfiguration?: (message: string) => void;
     /** `zcc.status` calls: a message marks the plugin, `null` clears its mark. Falls back to `onNeedsConfiguration`. */
     onPluginStatus?: (message: string | null) => void;
-    spawnThread?: (args: Omit<PluginSdkThreadSpawnArgs, 'source' | 'agentContext'> & { pluginId: string } & PluginMessageAttribution) => Promise<{ id: string }>;
+    spawnThread?: (args: Omit<PluginSdkThreadSpawnArgs, 'source' | 'agentContext'> & { pluginId: string; record?: { binding: import('@zana-ai/zcc-db').RecordConversationBinding; content: string } } & PluginMessageAttribution) => Promise<{ id: string }>;
     getThread?: (args: { pluginId: string; threadId: string }) => Promise<PluginSdkThreadSummary | null>;
     listThreadEvents?: (args: {
       pluginId: string;
@@ -1303,6 +1304,15 @@ export function createPluginApi(
           resolve: async (args) => { assertLive(); return threadInteractions.resolve(args); }
         },
         messageSources: true,
+        recordConversation: async (args) => {
+          assertLive();
+          if (!options?.productContext || !options.spawnThread) throw new Error('Record conversations are unavailable.');
+          return openRecordConversation(options.productContext, pluginId, args, (binding, content) => options.spawnThread!({
+            pluginId, projectId: args.projectId, hostId: args.hostId, title: args.title, model: args.model,
+            providerId: args.providerId, harness: args.harness, prompt: args.send!.prompt, permissionMode: 'auto', visibility: 'visible',
+            ...(args.pluginMetadata && { pluginMetadata: validatePluginMetadata(args.pluginMetadata) }), record: { binding, content }
+          }));
+        },
         search: async (args) => {
           assertLive();
           if (!options?.productContext) throw new Error('zcc.sdk is not available in this runtime');

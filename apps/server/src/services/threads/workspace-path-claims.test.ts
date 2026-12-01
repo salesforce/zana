@@ -66,3 +66,22 @@ describe('workspace path claims', () => {
     })?.reason).toBe('live-thread');
   });
 });
+
+it('accepts a legacy managed alias only when it still identifies its own checkout', () => {
+  dir = mkdtempSync(join(tmpdir(), 'zcc-alias-claim-'));
+  db = openDatabase(join(dir, 'zcc.sqlite'));
+  const host = upsertHost(db, { name: 'host', hostKeyHash: 'h'.repeat(64) });
+  const claim = createEnvironment(db, {
+    projectId: 'p', hostId: host.id, path: '/alias', workspaceProvisionType: 'managed-worktree'
+  });
+  const input = {
+    dataDir: '/server', managedDataDirs: ['/actual'], checksOutBranch: false,
+    hostId: host.id, projectId: 'p', requestedPath: '/alias'
+  };
+  const path = '/actual/worktrees/' + claim.id + '/repo';
+  expect(unmanagedAttachRefusal(db, { ...input, path })).toBeNull();
+  expect(unmanagedAttachRefusal(db, { ...input, path: path.replace(claim.id, 'other') })?.reason).toBe('foreign-managed');
+  expect(unmanagedAttachRefusal(db, { ...input, path: path.replace('worktrees', 'personal-workspaces') })?.reason).toBe('foreign-managed');
+  db.sqlite.prepare("UPDATE environments SET managed = 0, workspace_provision_type = 'unmanaged' WHERE id = ?").run(claim.id);
+  expect(unmanagedAttachRefusal(db, { ...input, path })?.reason).toBe('foreign-managed');
+});

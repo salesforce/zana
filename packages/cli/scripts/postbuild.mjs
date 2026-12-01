@@ -71,6 +71,14 @@ await build({
   format: 'esm',
   target: 'es2022'
 });
+// Bundle the picker's icons and behavior. The plugin build supplies the host's
+// React, JSX runtime and portal implementation when it consumes this module.
+await build({
+  entryPoints: [join(distDir, '../../ui/src/popover-picklist.tsx')],
+  outfile: join(runtimeDir, 'popover-picklist.js'),
+  bundle: true, platform: 'browser', format: 'esm', target: 'es2022', jsx: 'automatic',
+  external: ['react', 'react-dom'], minify: true, legalComments: 'none'
+});
 copyFileSync(join(sdkRoot, 'bundled-types/zcc-plugin-sdk.d.ts'), join(runtimeDir, 'zcc-plugin-sdk.d.ts'));
 
 console.log(`[postbuild] wrote ${zccBare} (0755), build runtime, and SDK facade`);

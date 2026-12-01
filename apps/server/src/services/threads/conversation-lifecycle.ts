@@ -1,4 +1,5 @@
 import { assertPeerDispatch, getPeerReview, markPeerDelivered, quarantineLegacyPeerMessages } from './thread-peer-review.js';
+import { assertRecordPageMatches, authorizeRecord, recordConversationInput } from '../../http/record-conversation.js';
 import { authorizedServiceTier } from './provider-service-tier.js';
 import { normalizePortableAttachments } from '../projects/portable-attachments.js';
 import { attachmentPathResolverForHost } from '../projects/host-attachments.js';
@@ -6,6 +7,8 @@ import { assertPlanImplementationReady, assertPlanRevision } from './conversatio
 import { withConversationSend, withConversationSendCancellation, type ConversationSendLease } from './conversation-send-guard.js';
 import {
   archiveConversationThread,
+  recordConversationPage,
+  bindRecordFork,
   clearConversationSessionOpen,
   clearConversationSessionsOpenForHost,
   consumeDispatchAdmissionOverride,
@@ -137,7 +140,7 @@ export async function sendConversationTurn(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
+  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   return withConversationSend(ctx.db, threadId, lease => {
     if (options.senderThreadId) assertPeerDispatch(ctx, threadId, options.senderThreadId, options.peerReviewId, input);
@@ -164,7 +167,7 @@ async function sendConversationTurnWithLease(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
+  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) {
@@ -173,6 +176,10 @@ async function sendConversationTurnWithLease(
   let live = recoverConversationProviderThreadId(ctx.db, thread);
   if (options.planRevision !== undefined) assertPlanImplementationReady(ctx, live, options.planRevision);
   ensureConversationThreadIsWritable(live);
+  const record = thread.originPluginId ? recordConversationPage(ctx.db, threadId) : undefined;
+  if (record) assertRecordPageMatches(record, options.recordPageContext);
+  const recordContent = record ? await authorizeRecord(ctx, record) : undefined;
+  lease.assertCurrent();
   if (!options.skipAdmission) {
     const outcome = await admitDispatch(ctx, {
       threadId: live.id,
@@ -286,11 +293,13 @@ async function sendConversationTurnWithLease(
     ctx.hub.emit('threads:updated', conversationThreadView(ctx, live));
     return live;
   }
+  // Deferred messages retain only their user input. Every queue drain obtains fresh authorization and data.
+  const dispatchInput = record ? await recordConversationInput(ctx, input, record, undefined, recordContent) : input;
   let resolvedMode = resolveConversationSendMode(live, mode);
   ensureRuntimeCanAcceptActiveSend(ctx, live, resolvedMode);
   const resolvedInput = prependDeferredFirstTurnContext(
     await withResolvedPathMentionContext(
-      await withResolvedPluginMentionContext(ctx.plugins, input),
+      await withResolvedPluginMentionContext(ctx.plugins, dispatchInput),
       threadPathMentionReaders(ctx, live.id)
     ),
     resolveDeferredFirstTurnContext(ctx, live.id)
@@ -806,6 +815,8 @@ export async function forkConversation(
   if (!thread.environmentId) {
     throw new ThreadCreateError(409, 'environment_not_ready', 'thread has no environment');
   }
+  const record = thread.originPluginId ? recordConversationPage(ctx.db, thread.id) : undefined;
+  if (record) await authorizeRecord(ctx, record);
   // A fork starts a new line of work from the source thread. It cannot be held
   // for later, so a wait is a refusal and nothing is created.
   const refusal = admissionRefusal(await admitDispatch(ctx, {
@@ -823,19 +834,25 @@ export async function forkConversation(
     sourceProviderThreadId: thread.providerThreadId,
     sourceSeqEnd: options?.sourceSeqEnd
   });
-  const forked = createConversationThread(ctx.db, {
+  const environmentId = thread.environmentId;
+  const createFork = () => createConversationThread(ctx.db, {
     projectId: thread.projectId,
     hostId: thread.hostId,
-    environmentId: thread.environmentId,
+    environmentId,
     providerId: thread.providerId,
     title: options?.title
       ?? (thread.title ? `${thread.title} (fork)` : 'Forked thread'),
     status: 'idle',
     parentThreadId: thread.id,
     originKind: 'fork',
-    originPluginId: options?.originPluginId ?? null,
+    originPluginId: options?.originPluginId ?? (record ? thread.originPluginId : null),
     visibility: options?.visibility ?? 'visible'
   });
+  const forked = record ? ctx.db.transaction(() => {
+    const row = createFork();
+    bindRecordFork(ctx.db, thread.id, row.id);
+    return row;
+  }) : createFork();
   const copied = copyForkSourceHistory(ctx.db, {
     sourceThreadId: thread.id,
     targetThreadId: forked.id,

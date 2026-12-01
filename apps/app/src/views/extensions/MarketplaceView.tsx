@@ -18,6 +18,7 @@ import { DelayedStencilList } from '../../components/ui/Skeleton.js';
  * release comes back as a typed `NEEDS_CONSENT` failure we surface inline.
  */
 
+import { isViewCollection } from '../../lib/view-profiles.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -38,6 +39,7 @@ import { marketplaceCatalogNeedsAutoRefresh, type MarketplaceCatalogRow } from '
 import { PERMISSION_LABELS, pluginCapabilityLines } from '@/components/ExtensionConsent';
 import { InstallFromGitDialog } from '@/components/InstallFromGitDialog';
 import { Modal } from '@/components/Modal';
+import { PopoverPicklist } from '@/components/ui/PopoverPicklist';
 import { PromptModal } from '@/components/PromptModal';
 import {
   BrowseArchetypeCards,
@@ -50,9 +52,10 @@ import { filterMarketplaceEntries, type MarketplaceTag } from './marketplace-fil
 import { catalogCountLabel, catalogErrorText, catalogFreshnessDetail, catalogKindLabel } from './marketplace-catalogs.js';
 import { reportHubInstallFailure } from './hub-install.js';
 import { CatalogFreshnessPill } from './CatalogFreshnessPill.js';
-import { useUi } from '@/store';
+import { useData, useUi } from '@/store';
 import { PluginAuthorPage } from './PluginAuthorPage.js';
 import { PluginCatalogGrid } from './PluginCatalogCard.js';
+import { ProfileTemplates } from './ProfileTemplates.js';
 import { PluginPacksCollection } from './PluginPacksCollection.js';
 import {
   pluginCategoryFilterId,
@@ -74,6 +77,7 @@ export function MarketplaceView({
   toolbarExtra?: ReactNode;
 } = {}) {
   const navigate = useNavigate();
+  const customViewsEnabled = useData(s => s.customViewsEnabled);
   const [searchParams, setSearchParams] = useSearchParams();
   const creating = searchParams.get('view') === 'create';
   const authorKeyParam = searchParams.get('author');
@@ -533,6 +537,14 @@ export function MarketplaceView({
             </Modal> : null
   );
 
+  const browseProfiles = () => setSearchParams({ collection: 'views' });
+  if (customViewsEnabled && isViewCollection(searchParams)) return <>
+    <ProfileTemplates catalogs={catalogs ?? []} entries={entries ?? []} onBack={backToBrowse}
+      onManageSources={hasDesktopBridge() ? () => setCatalogsOpen(true) : undefined}
+      onOpenPlugin={(id, installed) => navigate(getPluginDetailRoutePath(id, installed ? { view: 'installed' } : undefined))} />
+    {catalogsDialog}
+  </>;
+
   if (!hasDesktopBridge()) return <section className="settings-section ext-market" data-testid="desktop-plugin-install-notice">
     <h3>Install plugins on the owner’s desktop</h3>
     <p>Open Zana on the computer that owns this instance to install plugins. Supported installed plugins are shared with all connected clients.</p>
@@ -563,6 +575,7 @@ export function MarketplaceView({
       <div className="ext-market-toolbar">
         <div className="settings-btn-row ext-market-toolbar-actions">
           {createSplit}
+          {customViewsEnabled && <button type="button" className="settings-btn" onClick={browseProfiles}>Views</button>}
           <button type="button" className="settings-btn" onClick={() => setCatalogsOpen(true)}>Catalog sources</button>
           {toolbarExtra}
         </div>
@@ -609,12 +622,13 @@ export function MarketplaceView({
                   </span>
                 </div>
                 <div className="settings-btn-row">
-                  <select className="ext-installed-publisher-filter" aria-label="Filter by marketplace" value={tag} onChange={(e) => setTag(e.target.value as MarketplaceTag | 'all')}>
-                    {MARKET_FILTERS.filter((filter) => filter.id !== 'update').map((filter) => <option key={filter.id} value={filter.id}>{filter.id === 'all' ? 'All marketplaces' : filter.label}</option>)}
-                  </select>
-                  <select className="ext-installed-publisher-filter" aria-label="Filter by availability" value={availability} onChange={(e) => setAvailability(e.target.value)}>
-                    <option value="all">All plugins</option><option value="available">Not installed</option><option value="installed">Installed</option>
-                  </select>
+                  <PopoverPicklist className="ext-installed-publisher-filter" ariaLabel="Filter by marketplace"
+                    value={tag} onChange={setTag} searchable={false} options={MARKET_FILTERS.filter(filter => filter.id !== 'update')
+                      .map(filter => ({ value: filter.id, label: filter.id === 'all' ? 'All marketplaces' : filter.label }))} />
+                  <PopoverPicklist className="ext-installed-publisher-filter" ariaLabel="Filter by availability"
+                    value={availability} onChange={setAvailability} searchable={false} options={[
+                      { value: 'all', label: 'All plugins' }, { value: 'available', label: 'Not installed' }, { value: 'installed', label: 'Installed' }
+                    ]} />
                   <button
                     type="button"
                     className={`settings-btn${sort === 'name' ? ' is-active' : ''}`}

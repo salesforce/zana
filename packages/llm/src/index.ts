@@ -1,3 +1,4 @@
+export { CUSTOMIZE_VIEW_PROMPT_ID, createViewCustomizer } from './customize-view.js';
 export { fillTemplate, LlmService } from './llm-service.js';
 export { WorkloadMemo, WORKLOAD_MEMO_SKIPPED, type WorkloadMemoCounters } from './workload-memo.js';
 export { redactTranscript } from './redact-transcript.js';

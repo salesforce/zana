@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { choosePicklistValue } from '../../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project, ScheduledTask, ScheduleRun } from '@zana-ai/zcc-domain/product';
@@ -29,7 +30,7 @@ function mount(tasks: ScheduledTask[], extra: Record<string, unknown> = {}) {
   render(<ProblemsPanel {...props} />);
   return props;
 }
-const sel = (name: string) => screen.getByRole('combobox', { name }) as HTMLSelectElement;
+const sel = (name: string) => screen.getByRole('button', { name });
 const rowCount = () => document.querySelectorAll('tbody tr').length;
 
 beforeEach(() => {
@@ -46,7 +47,7 @@ describe('ProblemsPanel', () => {
     const region = screen.getByRole('region', { name: 'Problems' });
     expect(region.className).toBe('problems-workbench');
     // Range narrows the view: an older open problem exists, so it isn't "healthy".
-    fireEvent.change(sel('Range'), { target: { value: '24h' } });
+    choosePicklistValue(sel('Range'), '24h');
     expect(screen.getByText('No runs match these filters.')).toBeTruthy();
     cleanup();
     mount([make('ok', [{ id: 'a', at: ago(HOUR), result: 'success' }])]);
@@ -78,7 +79,7 @@ describe('ProblemsPanel', () => {
 
   it('shows every open problem by default, including ones days old (matches the banner count)', () => {
     mount([make('Old', [failed('r1', { at: ago(5 * 24 * HOUR) })]), make('New', [failed('r2')])]);
-    expect(sel('Range').value).toBe('all');
+    expect(sel('Range').textContent).toBe('All time');
     expect(rowCount()).toBe(2);
   });
 
@@ -91,20 +92,20 @@ describe('ProblemsPanel', () => {
       make('Dismissed', [failed('d', { dismissedAt: ago(1000) })])
     ]);
     expect(rowCount()).toBe(3);
-    fireEvent.change(sel('Range'), { target: { value: '7d' } });
+    choosePicklistValue(sel('Range'), '7d');
     expect(rowCount()).toBe(3);
-    fireEvent.change(sel('Range'), { target: { value: '24h' } });
+    choosePicklistValue(sel('Range'), '24h');
     expect(rowCount()).toBe(2);
-    fireEvent.change(sel('Show'), { target: { value: 'problems' } });
+    choosePicklistValue(sel('Show'), 'problems');
     expect(rowCount()).toBe(3);
-    fireEvent.change(sel('Show'), { target: { value: 'all' } });
+    choosePicklistValue(sel('Show'), 'all');
     expect(rowCount()).toBe(4);
     fireEvent.click(within(screen.getByRole('group', { name: 'Outcome' })).getByRole('button', { name: 'Missed' }));
     expect(rowCount()).toBe(1);
     fireEvent.click(within(screen.getByRole('group', { name: 'Outcome' })).getByRole('button', { name: 'Missed' }));
-    fireEvent.change(sel('Project'), { target: { value: 'p2' } });
+    choosePicklistValue(sel('Project'), 'p2');
     expect(rowCount()).toBe(1);
-    fireEvent.change(sel('Project'), { target: { value: '' } });
+    choosePicklistValue(sel('Project'), '');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search schedules' }), { target: { value: 'ERR' } });
     expect(rowCount()).toBe(1);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search schedules' }), { target: { value: 'nothing' } });
@@ -177,7 +178,7 @@ describe('ProblemsPanel', () => {
       make('NoId', [{ at: ago(HOUR), result: 'error', reasonCode: 'exit-nonzero' }]),
       make('Closed', [failed('c', { dismissedAt: ago(10) })])
     ]);
-    fireEvent.change(sel('Show'), { target: { value: 'problems' } });
+    choosePicklistValue(sel('Show'), 'problems');
     expect(screen.queryByRole('button', { name: /Retry Overlap/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Retry NoId/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Dismiss NoId/ })).toBeNull();

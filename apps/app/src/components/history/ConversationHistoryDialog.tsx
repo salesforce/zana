@@ -1,3 +1,4 @@
+import { PopoverPicklist } from '../ui/PopoverPicklist.js';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ConversationHistorySnapshot, ConversationHistoryRow, ConversationTranscript, ThreadHistoryPage, ThreadHistoryRow } from '@zana-ai/zcc-domain/product';
@@ -35,10 +36,15 @@ export function HistoryBrowser({ initialProjectId, initialTab }: { initialProjec
         <button className="btn" aria-pressed={tab === 'cli'} onClick={() => setTab('cli')}>CLI Agents</button>
       </div>
       <label className="history-project-filter">Project
-        <select aria-label="History project" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-          <option value="">All projects</option>
-          {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-        </select>
+        <PopoverPicklist
+          ariaLabel="History project"
+          value={projectId}
+          onChange={next => setProjectId(next)}
+          options={[
+            { value: '', label: 'All projects' },
+            ...projects.map(project => ({ value: project.id, label: project.name }))
+          ]}
+        />
       </label>
       <input aria-label="Search conversation history" placeholder={tab === 'threads' ? 'Search titles and messages…' : 'Search conversation titles…'} value={draft} onChange={(e) => setDraft(e.target.value)} />
     </div>
@@ -84,9 +90,17 @@ function ThreadHistory({ projectId, query }: { projectId?: string; query: string
   }, [projectId, query, archived, refresh]);
   return <>
     <div className="history-toolbar history-controls">
-      <select aria-label="Thread history status" value={archived} onChange={(e) => setArchived(e.target.value as typeof archived)}>
-        <option value="all">All threads</option><option value="active">Unarchived</option><option value="archived">Archived</option>
-      </select>
+      <PopoverPicklist
+        ariaLabel="Thread history status"
+        value={archived}
+        onChange={next => setArchived(next as typeof archived)}
+        searchable={false}
+        options={[
+          { value: 'all', label: 'All threads' },
+          { value: 'active', label: 'Unarchived' },
+          { value: 'archived', label: 'Archived' }
+        ]}
+      />
       <button className="btn history-refresh" onClick={() => setRefresh((n) => n + 1)}>Refresh history</button>
     </div>
     {error && <p role="alert">{error}</p>}

@@ -115,7 +115,7 @@ describe('ThreadFilePreviewTab', () => {
     expect(html).toContain('high-level-architecture.md');
     expect(html).toContain('Open with');
     expect(html).toContain('Docs');
-    expect(html).toContain('Host preview');
+    expect(html).toContain('aria-haspopup="listbox"');
     expect(html).toContain('thread-file-preview-copy');
     expect(html).toContain('aria-label="Copy path"');
   });

@@ -4,7 +4,8 @@ import type { InboxEntry } from '@zana-ai/zcc-domain/product';
 import { useData, useInbox, useInboxRead, useUi, useInboxScopeProjectId } from '../store.js';
 import { classifyEntry, FEED_CATEGORIES, type FeedCategoryId } from '@zana-ai/zcc-domain/feed-categories';
 import { inboxPrimaryTitle, inboxSecondaryLine } from '../lib/inboxPresentation.js';
-import { focusInboxEntry } from '../lib/inboxNavigation.js';
+import { focusInboxEntry, notificationProfile } from '../lib/inboxNavigation.js';
+import { createAttentionProfileLookup } from '../lib/view-profiles.js';
 import { QuickAccessPanelContent } from './QuickAccessPanel.js';
 import { ZanaFairy } from './fairy/ZanaFairy.js';
 
@@ -61,6 +62,7 @@ export function NotificationsDrawer() {
   const entries = useInbox((s) => s.entries);
   const readIds = useInboxRead((s) => s.readIds);
   const projects = useData((s) => s.projects);
+  const customViewsEnabled = useData(s => s.customViewsEnabled);
   const scopeProjectId = useInboxScopeProjectId();
 
   const sections = useMemo(() => {
@@ -89,6 +91,7 @@ export function NotificationsDrawer() {
   }, [entries, readIds, scopeProjectId]);
 
   const total = sections.worthy.length;
+  const lookup = customViewsEnabled && !scopeProjectId && total ? createAttentionProfileLookup() : undefined;
 
   const goToInbox = () => {
     setOpen(false);
@@ -128,6 +131,7 @@ export function NotificationsDrawer() {
                 {section.entries.map((entry) => {
                   const project = projects.find((p) => p.id === entry.projectId);
                   const projectName = project?.name ?? entry.projectLabel ?? entry.projectId;
+                  const profile = lookup && notificationProfile(entry, lookup);
                   const title = inboxPrimaryTitle(entry);
                   const secondary = inboxSecondaryLine(entry);
                   return (
@@ -138,6 +142,7 @@ export function NotificationsDrawer() {
                         <span className="quick-access-row-title">{title}</span>
                         {secondary && <span className="quick-access-row-preview">{secondary}</span>}
                         <span className="quick-access-row-meta">
+                          {profile && <span>{profile.name}</span>}
                           <span className="quick-access-row-project">{projectName}</span>
                           <time dateTime={new Date(entry.ts).toISOString()} title={new Date(entry.ts).toLocaleString()}>
                             {new Date(entry.ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
