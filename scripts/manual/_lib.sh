@@ -54,7 +54,8 @@ require_spend() {
 
 new_scratch() {
   SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/zcc-seat-manual-XXXXXX")"
-  PROJECT="$SCRATCH/project"
+  # The Project name in the sidebar is this directory name, so name it after the script to be findable.
+  PROJECT="$SCRATCH/m804-$(basename "$0" .sh)"
   mkdir -p "$PROJECT" "$DEV_DATA/personas" "$DEV_DATA/teams"
   git -C "$PROJECT" init -q
   git -C "$PROJECT" -c user.email=manual@example.invalid -c user.name=manual commit -q --allow-empty -m "scratch"
