@@ -3,8 +3,9 @@
 # does not exist, launches a Squad with one Cursor seat, then restores the setting (also on Ctrl-C).
 # Logged-out is not scripted: it would log your real cursor-agent out. To try it, run `cursor-agent logout`
 # yourself, launch the Squad from the dev app, then `cursor-agent login` again.
-# Usage: scripts/manual/missing-cursor.sh [--yes-spend]
-usage() { sed -n '2,7p' "$0"; }
+# --hold leaves the binary missing (so you can read the messages in the app); the script prints the restore command.
+# Usage: scripts/manual/missing-cursor.sh [--yes-spend] [--hold]
+usage() { sed -n '2,8p' "$0"; }
 # shellcheck source=_lib.sh
 . "$(dirname "$0")/_lib.sh"
 parse_flags "$@"
@@ -24,8 +25,12 @@ EOT
 require_spend "points cursorBinary at a missing path in the dev app config (restored afterwards); no model spend expected"
 API="$ZCC_SERVER_URL/api/v1/config"
 set_binary() { curl -s -X PATCH "$API" -H 'content-type: application/json' -d "{\"cursorBinary\":\"$1\"}" >/dev/null; }
-trap 'set_binary ""; note "cursorBinary restored"' EXIT
+HOLD=0; for a in "$@"; do [ "$a" = "--hold" ] && HOLD=1; done
+if [ "$HOLD" -eq 0 ]; then trap 'set_binary ""; note "cursorBinary restored"' EXIT; fi
 set_binary "$SCRATCH/no-such-cursor-agent"
 note "cursorBinary now points to a missing file"
 launch_team missing "Run the plan" || true
 wait_execution 120 || true
+if [ "$HOLD" -eq 1 ]; then
+  echo "cursorBinary is still missing. Restore with: curl -s -X PATCH $API -H 'content-type: application/json' -d '{\"cursorBinary\":\"\"}'"
+fi

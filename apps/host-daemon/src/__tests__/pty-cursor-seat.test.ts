@@ -243,6 +243,11 @@ describe('Cursor Squad seat launch', () => {
       create(persona(), { resumeSessionId: 'old-session-id' });
       expect(spawns[0]!.args).toContain('old-session-id');
     });
+    it('refuses the seat, and starts nothing, when cursor-agent cannot run', () => {
+      versionProbe.mockReturnValue(undefined);
+      expect(() => create(persona())).toThrow(/Cursor seat cannot start: "cursor-agent" is missing or does not run.*Settings/);
+      expect(spawns).toHaveLength(0);
+    });
     it('refuses the spawn when the shared Grok login is missing', () => {
       versionProbe.mockReturnValue('grok 2.0.6\n');
       const prior = process.env.GROK_HOME;

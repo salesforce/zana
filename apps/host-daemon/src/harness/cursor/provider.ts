@@ -316,8 +316,11 @@ export class CursorProvider extends BaseLaunchProvider {
 
   /** Refuse a local seat when the engine behind `cursor-agent` is unknown (#804). */
   seatLocalRefusal(input?: SeatPluginInput): string | undefined {
-    const out = this.cursorVersionOutput(input?.config ? cursorBinary(input.config) : undefined);
-    return out === undefined ? undefined : cursorEngineRefusal(out);
+    const binary = input?.config ? cursorBinary(input.config) : 'cursor-agent';
+    const out = this.cursorVersionOutput(binary);
+    // A binary that cannot run is refused here: guessing an engine would deliver the wrong seat files and the seat would start without its tools and denies.
+    if (out === undefined) return `Cursor seat cannot start: "${binary}" is missing or does not run. Install cursor-agent, or set the Cursor binary path in Settings (#804).`;
+    return cursorEngineRefusal(out);
   }
 
   /** On Grok Build the seat's sessions live in its per-seat home, so a later launch cannot reopen them. */
