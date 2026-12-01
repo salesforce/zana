@@ -73,7 +73,7 @@ write_team() {
     const e = process.env;
     const workers = e.WORKERS.split(" ").filter(Boolean);
     const body = { id: e.TEAM_ID, name: e.TEAM_ID, description: "manual seat check", transport: "CLI",
-      orchestratorPersonaId: e.ORCH, slots: [{ personaId: e.ORCH }, ...workers.map((personaId) => ({ personaId, quantity: 1 }))] };
+      orchestratorPersonaId: e.ORCH, slots: [{ personaId: e.ORCH, quantity: 1 }, ...workers.map((personaId) => ({ personaId, quantity: 1 }))] };
     require("node:fs").writeFileSync(e.OUT, JSON.stringify(body, null, 2));'
 }
 
