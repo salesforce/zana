@@ -98,6 +98,30 @@ describe('server background Claude configuration', () => {
       const [url, init] = fetchProvider.mock.calls[0]!;
       expect(String(url)).toContain(provider === 'openai' ? 'api.openai.com/' : 'generativelanguage.googleapis.com/');
       expect(JSON.parse(String(init?.body))).not.toHaveProperty('tools');
+      fetchProvider.mockClear();
+      vi.stubEnv('OPENAI_API_KEY', '');
+      vi.stubEnv('GEMINI_API_KEY', '');
+      vi.stubEnv('GOOGLE_API_KEY', '');
+      const retry = () =>
+        server!.ctx.customizeView({
+          request: 'Rename',
+          view: JSON.stringify({
+            name: 'Desk',
+            home: null,
+            destinations: [],
+            bots: [],
+            canEditBots: false,
+            showContext: null
+          })
+        });
+      expect(await retry()).toMatchObject({ ok: false });
+      expect(fetchProvider).not.toHaveBeenCalled();
+      if (provider === 'gemini') {
+        vi.stubEnv('GOOGLE_API_KEY', 'fallback-test-key');
+        fetchProvider.mockResolvedValue(Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }));
+        expect(await retry()).toMatchObject({ ok: true, provider: 'gemini' });
+        expect(fetchProvider).toHaveBeenCalledTimes(1);
+      }
       expect(binaries).toEqual([]);
     } finally { fetchProvider.mockRestore(); vi.unstubAllEnvs(); }
   });

@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { desktopRpcDigest, signUiSend } from './ui-send-proof.js';
 import { signPeerToolRequest, PEER_TOOL_PATH, PEER_TOOL_PROOF_HEADER } from './peer-tool-proof.js';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { archiveConversationThread, createConversationThread, createEnvironment, insertThreadPluginMetadata, updateConversationThreadStatus, upsertHost, appendConversationThreadEvent } from '@zana-ai/zcc-db';
+import { bindRecordConversation, markRecordDispatchStarted, archiveConversationThread, createConversationThread, createEnvironment, insertThreadPluginMetadata, updateConversationThreadStatus, upsertHost, appendConversationThreadEvent } from '@zana-ai/zcc-db';
 import { turnScope } from '@zana-ai/zcc-domain/thread-runtime';
 import { EMPTY_THREAD_ACTIVITY } from '@zana-ai/zcc-thread-view';
 import { startProductServer, type ProductServer } from './product-server.js';
@@ -2353,6 +2354,72 @@ describe('product HTTP plugin thread metadata', () => {
 });
 
 describe('product HTTP plugin side-panel conversations', () => {
+  it('rechecks record access when listing, opening or sending to a record-bound conversation', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-record-http-'));
+    server = await startTestProductServer({ dataDir, origins: { serverPort: 0 } });
+    const project = await server.ctx.projects.add(dataDir);
+    const host = upsertHost(server.ctx.db, { name: 'Local', hostKeyHash: 'h'.repeat(64) });
+    const environment = createEnvironment(server.ctx.db, {
+      projectId: project.id,
+      hostId: host.id,
+      path: dataDir
+    });
+    const thread = createConversationThread(server.ctx.db, {
+      projectId: project.id,
+      hostId: host.id,
+      environmentId: environment.id,
+      providerId: 'codex',
+      title: 'Prepare account review',
+      originPluginId: 'assistant'
+    });
+    const mention = { providerId: 'records', itemId: 'sample-org/account-1' };
+    const page = {
+      pluginId: 'crm',
+      panel: 'sales',
+      projectId: project.id,
+      page: { title: 'Account', mention }
+    };
+    const resourceKey = createHash('sha256')
+      .update(JSON.stringify([page.pluginId, mention.providerId, mention.itemId]))
+      .digest('hex');
+    bindRecordConversation(server.ctx.db, thread.id, {
+      page,
+      key: 'default',
+      resourceKey,
+      firstRequestId: 'request-1'
+    });
+    markRecordDispatchStarted(server.ctx.db, thread.id);
+    const resolveMention = vi.fn().mockResolvedValue({ ok: true, context: 'Allowed account' });
+    server.ctx.plugins = { status: () => 'running', resolveMention, get: () => ({ name: 'CRM' }) } as never;
+    const threadUrl = server.url + 'api/v1/threads/' + thread.id;
+    const post = (url: string, body: unknown) =>
+      fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    const related = () => post(server!.url + 'api/v1/record-conversations', { page });
+    expect(await (await fetch(threadUrl + '/record-context')).json()).toEqual({ ok: true, page });
+    expect(await (await related()).json()).toMatchObject({
+      ok: true,
+      threads: [{ id: thread.id, title: 'Prepare account review' }]
+    });
+    expect(await (await post(threadUrl + '/open-as-thread', {})).json()).toMatchObject({
+      thread: { id: thread.id }
+    });
+    resolveMention.mockResolvedValue({ ok: false, error: 'Access revoked' });
+    expect((await fetch(threadUrl + '/record-context')).status).toBe(403);
+    expect((await related()).status).toBe(403);
+    expect((await post(threadUrl + '/open-as-thread', {})).status).toBe(403);
+    expect((await post(threadUrl + '/send', { input: 'Another question', pageContext: page })).status).toBe(
+      403
+    );
+    expect(resolveMention).toHaveBeenCalledWith({ pluginId: 'crm', itemId: 'records:sample-org/account-1' });
+    resolveMention.mockRejectedValue(Error('Source temporarily unavailable'));
+    expect((await related()).ok).toBe(false);
+    expect((await post(threadUrl + '/open-as-thread', {})).ok).toBe(false);
+  });
+
   it('lists a panel\'s conversations and opens one as a thread', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-panel-threads-http-'));
     server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });

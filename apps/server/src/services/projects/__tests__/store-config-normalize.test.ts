@@ -630,6 +630,24 @@ describe('normalizeConfig — catch-up summary flags', () => {
     expect(normalizeConfig({ customViewsEnabled: false }).customViewsEnabled).toBe(false);
   });
 
+  it('retains valid saved views and drops a malformed preferences payload', () => {
+    const view = {
+      name: 'Front desk',
+      provider: 'example/desk',
+      home: 'inbox',
+      showContext: false,
+      destinations: [{ id: 'inbox', visible: true, basic: true }]
+    };
+    const preferences = { defaultId: 'desk', entries: { desk: view } };
+    expect(normalizeConfig({ viewProfilePreferences: preferences }).viewProfilePreferences).toEqual(
+      preferences
+    );
+    // @ts-expect-error corrupt persisted data can reach normalization on upgrade
+    expect(
+      normalizeConfig({ viewProfilePreferences: { entries: ['bad'] } }).viewProfilePreferences
+    ).toBeUndefined();
+  });
+
   it('accepts only boolean threadTabsEnabled values', () => {
     expect(normalizeConfig({ threadTabsEnabled: true }).threadTabsEnabled).toBe(true);
     expect(normalizeConfig({ threadTabsEnabled: false }).threadTabsEnabled).toBe(false);

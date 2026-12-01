@@ -25,7 +25,7 @@ vi.mock('@zana-ai/zcc-db', async (original) => ({
 vi.mock('../plugins/plugin-service.js', () => ({
   createPluginService: (options: Record<string, unknown>) => {
     captured.options = options;
-    return { stop: () => {} };
+    return { stop: () => {}, status: () => 'running', get: () => ({name:'Records'}) };
   },
   defaultBundledRoot: () => '/bundled',
   toPluginAppSnapshot: () => ({})
@@ -84,6 +84,38 @@ describe('attached plugin service: threads.spawn provider resolution', () => {
   });
   afterEach(() => {
     captured.options = undefined;
+  });
+
+  it('passes the record binding and authorized first-turn snapshot into conversation creation', async () => {
+    const binding = {
+      key: 'bot-account',
+      resourceKey: 'account',
+      firstRequestId: 'req-1',
+      page: {
+        pluginId: 'records',
+        projectId: 'p1',
+        panel: 'sales',
+        page: { title: 'Customer', mention: { providerId: 'crm', itemId: '123' } }
+      }
+    };
+    const service = attach();
+    await service.spawnThread({
+      pluginId: 'helper',
+      projectId: 'p1',
+      providerId: 'codex',
+      prompt: 'Summarize the account',
+      record: { binding, content: 'Account balance from connected data' }
+    });
+    expect(lastRequest().recordBinding).toEqual(binding);
+    expect(lastRequest().promptInput).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ text: expect.stringContaining('Summarize the account') }),
+        expect.objectContaining({
+          visibility: 'agent-only',
+          text: expect.stringContaining('Account balance from connected data')
+        })
+      ])
+    );
   });
 
   it('spawns on the project default harness and applies a yolo profile as full permission', async () => {

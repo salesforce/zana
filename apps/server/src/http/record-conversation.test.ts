@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { bindRecordConversation, bindRecordFork, markRecordDispatchStarted, openDatabase, upsertHost, createEnvironment, createConversationThread, archiveConversationThread,
   type RecordConversationBinding, type ZccDatabase } from '@zana-ai/zcc-db';
+import { createPluginApi } from '../plugins/plugin-api.js';
 import { authorizedRecordPage, openRecordConversation, recordConversationInput, relatedRecordThreads } from './record-conversation.js';
 import type { PluginSdkRecordThreadArgs } from '@zana-ai/zcc-plugin-sdk/server';
 import { sendConversationTurn, forkConversation } from '../services/threads/conversation-lifecycle.js';
@@ -117,4 +118,40 @@ it('serializes concurrent creation and releases a failed first attempt',async()=
   const failures = Promise.all([expect(opening).rejects.toThrow('host restarted'), expect(joined).rejects.toThrow('host restarted')]);
   release(); await failures;
   await expect(open({send})).resolves.toBeTypeOf('string');
+});
+
+it('exposes an authorized record-bound bot conversation through the public plugin SDK', async () => {
+  const spawnThread = vi.fn<NonNullable<NonNullable<Parameters<typeof createPluginApi>[2]>['spawnThread']>>(
+    async (args) => {
+      expect(args).toMatchObject({
+        pluginId: 'helpers',
+        projectId: 'p',
+        hostId,
+        providerId: 'codex',
+        permissionMode: 'auto',
+        visibility: 'visible',
+        prompt: send.prompt
+      });
+      return spawn(args.record!.binding, args.record!.content);
+    }
+  );
+  const handle = createPluginApi('helpers', dir, { productContext: ctx, spawnThread });
+  const unavailable = createPluginApi('detached', dir);
+  try {
+    await expect(unavailable.api.sdk.threads.recordConversation(props())).rejects.toThrow('unavailable');
+    const args = { ...props(), providerId: 'codex', send };
+    await expect(handle.api.sdk.threads.recordConversation(args)).resolves.toBeTypeOf('string');
+    const second = { ...args, assistantId: 'another', pluginMetadata: { topic: 'Account review' } };
+    const result = await handle.api.sdk.threads.recordConversation(second);
+    expect(result).toBeTypeOf('string');
+    expect(spawnThread.mock.calls[1]![0].pluginMetadata).toEqual(second.pluginMetadata);
+    expect(spawnThread.mock.calls[1]![0].record?.content).toBe('Record field value');
+    await expect(handle.api.sdk.threads.recordConversation({ ...second, send: undefined })).resolves.toBe(
+      result
+    );
+    expect(spawnThread).toHaveBeenCalledTimes(2);
+  } finally {
+    await handle.dispose();
+    await unavailable.dispose();
+  }
 });

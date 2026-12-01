@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  createEnvironment, createThread, getConversationThread, getEnvironment, getThreadExecutionState, listConversationThreadEvents,
+  createEnvironment, createThread, findRecordConversation, findProjectEnvironmentByHostPath, abandonRecordPreparation, getConversationThread, getEnvironment, getThreadExecutionState, listConversationThreadEvents,
   listEnvironmentsByProject, openDatabase, upsertHost, type ZccDatabase
 } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../../http/product-context.js';
@@ -67,6 +67,54 @@ it('dispatches one builder run for simultaneous launches with the same caller-as
   expect(launches.filter(result => result.status === 'fulfilled')).toHaveLength(1);
   expect(getConversationThread(db, threadId)?.projectId).toBe('p');
   expect(commands.filter(command => command === 'thread.start')).toHaveLength(1);
+});
+
+it('resumes a record conversation after dispatch and adopts an unmanaged directory registered concurrently', async () => {
+  // Another database writer registers the path between preflight and the allocation transaction.
+  const original = db.transaction.bind(db);
+  const physical = realpathSync(dir);
+  provision = async () => ({ path: physical, isGitRepo: false, isWorktree: false });
+  vi.spyOn(db, 'transaction').mockImplementationOnce(<T,>(fn: () => T): T => {
+    createEnvironment(db, {
+      projectId: 'p',
+      hostId,
+      path: physical,
+      workspaceProvisionType: 'unmanaged',
+      status: 'ready'
+    });
+    return original(fn);
+  });
+  const binding = {
+    key: 'sales:123',
+    resourceKey: '123',
+    firstRequestId: 'first',
+    page: {
+      projectId: 'p',
+      pluginId: 'crm',
+      panel: 'sales',
+      page: { title: 'Acme', mention: { providerId: 'records', itemId: '123' } }
+    }
+  };
+  const thread = await createConversationFromRequest(ctx, {
+    id: threadId,
+    projectId: 'p',
+    providerId: 'test-provider',
+    input: ['Review this account'],
+    environment: { kind: 'unmanaged' },
+    originPluginId: 'crm',
+    recordBinding: binding
+  });
+  expect(findProjectEnvironmentByHostPath(db, 'p', hostId, physical)?.id).toBe(thread.environmentId);
+  expect(listEnvironmentsByProject(db, 'p', hostId)).toHaveLength(1);
+  expect(findRecordConversation(db, binding.key)).toEqual({
+    id: threadId,
+    firstRequestId: 'first',
+    started: 1
+  });
+  abandonRecordPreparation(db, threadId);
+  expect(getConversationThread(db, threadId)?.archivedAt).toBeNull();
+  expect(findRecordConversation(db, binding.key)?.id).toBe(threadId);
+  expect(commands.filter((type) => type === 'thread.start')).toHaveLength(1);
 });
 
 describe('prepared plugin conversations', () => {
