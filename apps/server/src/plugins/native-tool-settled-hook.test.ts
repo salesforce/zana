@@ -124,6 +124,12 @@ describe('createNativeToolSettledHook', () => {
     expect(b.sink).not.toHaveBeenCalled();
   });
 
+  it('keeps a Cursor tool_use_id with a line break (same rule as the pre-call hook, #804)', async () => {
+    const { sink, hook } = make();
+    await hook('p1', 'sess', body({ tool_use_id: 'call-1-0\nfc_2_0' }));
+    expect(sink).toHaveBeenCalledTimes(1);
+  });
+
   it('drops malformed identity fields and logs without the body', async () => {
     const log = vi.fn();
     const { sink, hook } = make({ log });
