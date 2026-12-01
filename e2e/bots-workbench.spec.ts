@@ -1,7 +1,7 @@
 import { moreControls, openNotifications, selectTitlebarControl } from './fixtures/titlebar-controls.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { Page } from '@playwright/test';
@@ -27,7 +27,7 @@ function profileBotDirectory(page: Page) {
 }
 
 function organizeBots(page: Page) {
-  return page.getByRole('button', { name: 'Organize bots' });
+  return page.getByRole('button', { name: 'Organize bots', exact: true });
 }
 
 async function openBotsPanel(page: Page) {
@@ -214,21 +214,22 @@ test('bot tabs share a centered content column at wide and narrow pane sizes', a
         await expect(empty).toHaveCSS('font-size', '12px');
       }
       expect(await pane.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const editorSection = name === 'Overview' ? panel.getByRole('region', { name: 'Routines', exact: true }) : section;
       if (name === 'Overview' && size === 'narrow') {
-        const run = (await section.getByRole('button', { name: 'Run now' }).boundingBox())!;
-        const toggle = (await section.getByRole('switch').boundingBox())!;
+        const run = (await editorSection.getByRole('button', { name: 'Run now' }).boundingBox())!;
+        const toggle = (await editorSection.getByRole('switch').boundingBox())!;
         expect(toggle.y + toggle.height / 2).toBeCloseTo(run.y + run.height / 2, 0);
         expect(toggle.x).toBeGreaterThan(run.x + run.width);
       }
       await captureElectronScreenshot(app.electron, page, testInfo.outputPath(name.toLowerCase() + '-' + size + '.png'), pane);
       if (name === 'Overview' || name === 'Vault') {
-        const add = section.getByRole('button', { name: name === 'Vault' ? 'New item' : 'Add routine', exact: true });
+        const add = editorSection.getByRole('button', { name: name === 'Vault' ? 'New item' : 'Add routine', exact: true });
         expect((await add.boundingBox())!.height).toBeCloseTo(28, 0);
         await add.click();
         if (name === 'Vault') await section.getByRole('button', { name: 'Login', exact: true }).click();
       }
       if (name !== 'Library') {
-        const field = section.getByRole('textbox', { name: name === 'Vault' ? 'Websites' : 'Name', exact: true });
+        const field = editorSection.getByRole('textbox', { name: name === 'Vault' ? 'Websites' : 'Name', exact: true });
         const box = (await field.boundingBox())!;
         const innerLeft = column.x + 17;
         if (size === 'narrow') expect(box.x).toBeCloseTo(innerLeft, 0);
@@ -239,7 +240,7 @@ test('bot tabs share a centered content column at wide and narrow pane sizes', a
           expect(box.width).toBeCloseTo(routineField!.width, 0);
           expect(box.height).toBeCloseTo(routineField!.height, 0);
         }
-        if (name !== 'Settings') await section.getByRole('button', { name: 'Cancel', exact: true }).click();
+        if (name !== 'Settings') await editorSection.getByRole('button', { name: 'Cancel', exact: true }).click();
       }
     }
   }
@@ -295,7 +296,6 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
     const response = await fetch('/api/v1/projects', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({path}) });
     return (await response.json()).project.id as string;
   }, projectPath);
-  await expect(organizeBots(app.window)).toBeVisible();
   await run(['bots','create','Release Scout','--color','#f97316','--personality','Watch release branches and flag risky merges.','--project',projectId]);
   await run(['bots','routine','add','release-scout','--name','Digest','--cron','0 9 * * 1-5','--prompt','Report changes']);
   // Bundled plugins finish starting independently during a cold launch.
@@ -649,6 +649,92 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const regularCard = cards.filter({ hasText: 'Ordinary conversation' });
   await expect(regularCard.locator('.agent-card-icon svg')).toBeVisible();
   await expect(regularCard.locator('.bt-av')).toHaveCount(0);
+});
+
+test('a bot creates a local topic from its profile, reopens it and delivers a reminder there', async ({ app, home }) => {
+  const page = app.window;
+  const endpoint = (path: string) => new URL(path, page.url()).href;
+  const rpc = async (method: string, args: Record<string, unknown>) => {
+    const response = await page.request.post(endpoint('/api/v1/plugin-apps/bots/rpc'), { data: { method, args } });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).value;
+  };
+  const path = join(home, 'topic-project');
+  mkdirSync(path);
+  const registered = await page.request.post(endpoint('/api/v1/projects'), { data: { path } });
+  const projectId = (await registered.json()).project.id;
+  const bot = 'Meeting assistant';
+  await rpc('create', { name: bot, projectId, providerId: 'fake' });
+  await openBotsPanel(page);
+  const section = page.getByRole('region', { name: 'Conversations', exact: true });
+  await section.getByRole('button', { name: 'New chat' }).click();
+  await section.getByLabel('Conversation title').fill('December meetings');
+  await section.getByRole('button', { name: 'Create chat' }).click();
+  await expect.poll(async () => (await rpc('topics', { bot })).length).toBe(1);
+  const [{ threadId }] = await rpc('topics', { bot });
+  const main = await rpc('openThread', { bot });
+  expect(threadId).not.toBe(main.threadId);
+  await rpc('addRoutine', { bot, topicThreadId: threadId, routine: {
+    name: 'Check notes', runAt: new Date(Date.now() + 86400000).toISOString(), kind: 'reminder', prompt: 'Bring the December notes.'
+  } });
+  expect(await rpc('runRoutine', { bot, routineId: 'check-notes' })).toMatchObject({ threadId });
+  await route(page, '/threads/' + threadId);
+  await expect(page.getByTestId('thread-timeline').getByText('Bring the December notes.', { exact: true })).toBeVisible();
+  await page.reload();
+  expect((await rpc('openTopic', { bot, threadId })).threadId).toBe(threadId);
+  await expect(page.getByTestId('thread-timeline').getByText('Bring the December notes.', { exact: true })).toHaveCount(1);
+});
+
+test('Library saves a reviewed reply and opens a file from the selected bot conversation', async ({ app, home }) => {
+  const page = app.window;
+  const endpoint = (path: string) => new URL('/api/v1/' + path, page.url()).href;
+  const rpc = async (method: string, args: Record<string, unknown>) => {
+    const response = await page.request.post(endpoint('plugin-apps/bots/rpc'), { data: { method, args } });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).value;
+  };
+  const path = join(home, 'library-project');
+  mkdirSync(path);
+  const registration = await page.request.post(endpoint('projects'), { data: { path } });
+  const projectId = (await registration.json()).project.id;
+  const bot = 'Library Bot';
+  await rpc('create', { name: bot, projectId, providerId: 'fake' });
+  await rpc('openThread', { bot });
+  const { threadId } = await rpc('createTopic', { bot, title: 'Briefing', requestId: randomUUID() });
+  const sent = await page.request.post(endpoint('threads/' + threadId + '/send'), { data: { input: 'Remember my meeting preference' } });
+  expect(sent.ok(), await sent.text()).toBe(true);
+  const thread = endpoint('threads/' + threadId);
+  await expect.poll(async () => (await (await page.request.get(thread)).json()).thread.providerThreadId).toBeTruthy();
+  await expect.poll(async () => (await (await page.request.get(thread)).json()).thread.status).toBe('idle');
+  const output = join(home, '.zcc', 'thread-storage', threadId, 'reports');
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, 'briefing.md'), '# Meeting briefing\n\nPrepared by the bot for this conversation.');
+
+  await openBotsPanel(page);
+  await page.getByRole('tab', { name: 'Library' }).click();
+  const library = page.getByRole('tabpanel', { name: 'Library' });
+  await library.getByLabel('Source conversation').selectOption(threadId);
+  await library.getByRole('button', { name: 'Remember last reply' }).click();
+  await expect(library.getByLabel('Details')).toHaveValue(/Remember my meeting preference/);
+  await library.getByLabel('Memory name').fill('meeting-preference');
+  await library.getByLabel('Summary').fill('Meeting preference');
+  await library.getByRole('button', { name: 'Save memory' }).click();
+  const note = library.locator('details').filter({ hasText: 'meeting-preference' });
+  await note.locator('summary').click();
+  await expect(note).toContainText('From Briefing');
+  await note.getByRole('button', { name: 'Correct' }).click();
+  await library.getByLabel('Summary').fill('My updated preference');
+  await library.getByRole('button', { name: 'Save memory' }).click();
+  await expect(note).toContainText('My updated preference');
+  if (!(await note.getByRole('button', { name: 'Forget', exact: true }).isVisible())) await note.locator('summary').click();
+  await note.getByRole('button', { name: 'Forget', exact: true }).click();
+  await note.getByRole('button', { name: 'Confirm forget' }).click();
+  await expect(note).toHaveCount(0);
+
+  await library.getByLabel('Files from').selectOption(threadId);
+  await library.getByRole('button', { name: 'reports/briefing.md' }).click();
+  await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
+  await expect(page.getByTestId('thread-file-preview')).toContainText('Prepared by the bot for this conversation.');
 });
 
 test('a ten-minute direct routine posts in the main chat without starting a provider turn', async ({ app, home }) => {

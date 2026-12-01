@@ -4,6 +4,7 @@ import type { PluginSdkThreadSummary } from '@zana-ai/zcc-plugin-sdk/server';
 import plugin from './server.js';
 import { BotService, minuteKey } from './src/service.js';
 import { BotStore } from './src/store.js';
+import type { BotRoutine } from './src/model.js';
 
 type Thread = PluginSdkThreadSummary;
 
@@ -70,6 +71,208 @@ async function load(extra: Record<string, unknown> = {}) {
 }
 
 describe('bots plugin', () => {
+  const local = { id: 'proj-a', name: 'Local', local: true, executionMachines: [{ id: 'h', name: 'This machine', connected: true, isDefault: true }] };
+  const topicRequest = '10db1c24-b1c4-4d38-adda-e3891bf96283';
+
+  function acceptedExecution(mode: string, model = 'selected-model') {
+    return [
+      { type: 'turn/started', payload: { scope: { turnId: 'current' } } },
+      { type: 'turn/input/accepted', payload: { scope: { turnId: 'current' }, clientRequestId: 'accepted' } },
+      { type: 'client/turn/requested', payload: { requestId: 'accepted', target: { kind: 'new-turn' }, execution: { permissionMode: mode, model } } }
+    ];
+  }
+
+  it('pins topic AI routine execution at creation and after restart, while empty topics can immediately schedule direct reminders', async () => {
+    let mode = '';
+    let model = 'scheduled-model';
+    let connected = true;
+    const events = vi.fn(async () => mode ? acceptedExecution(mode, model) : []);
+    const { harness, host, spawns, threads, call } = await load({
+      postThreadMessage: vi.fn(async () => undefined), listThreadEvents: events,
+      listProjects: async () => [{ ...local, executionMachines: [{ ...local.executionMachines[0], connected }] }]
+    });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
+    const { threadId } = await harness.callRpc('createTopic', { bot: 'scout', requestId: topicRequest }) as { threadId: string };
+    const input = { name: 'Brief', runAt: '2099-10-01T09:00:00Z', prompt: 'Read my calendar' };
+    const add = (routine: unknown) => harness.callRpc('addRoutine', { bot: 'scout', topicThreadId: threadId, routine });
+    await expect(add({ ...input, topicExecution: { permissionMode: 'full' } })).rejects.toThrow('Run a message');
+    await add({ ...input, kind: 'reminder', name: 'Alarm' });
+    const direct = await call('bot_routines', { action: 'list' }, threadId) as BotRoutine[];
+    expect(direct).toHaveLength(1);
+    expect(direct[0]).not.toHaveProperty('topicExecution');
+    mode = 'accept-edits';
+    await add(input);
+    mode = 'full';
+    model = 'later-model';
+    await call('bot_routines', { action: 'update', routine: 'brief', prompt: 'Updated calendar brief' }, threadId);
+    const store = new BotStore(host.zcc.storage.kv);
+    await store.warm();
+    const restarted = new BotService(host.zcc, store, () => true);
+    events.mockClear();
+    connected = false;
+    await expect(restarted.runRoutine('scout', 'brief')).rejects.toThrow('offline');
+    connected = true;
+    threads.get(threadId)!.providerId = 'other';
+    await expect(restarted.runRoutine('scout', 'brief')).rejects.toThrow('target has changed');
+    threads.get(threadId)!.providerId = 'codex';
+    await restarted.runRoutine('scout', 'brief');
+    expect(spawns.at(-1)).toMatchObject({ permissionMode: 'accept-edits', providerId: 'codex', model: 'scheduled-model', hostId: 'h', projectId: 'proj-a' });
+    expect(events).not.toHaveBeenCalled();
+  });
+
+  it('requires fresh authority for direct-to-AI conversion, reduces the grant on restricted edits and never infers Full for older schedules', async () => {
+    let mode = 'full';
+    const { harness, host, spawns } = await load({ listProjects: async () => [local], postThreadMessage: vi.fn(async () => undefined),
+      listThreadEvents: async () => mode ? acceptedExecution(mode) : [] });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
+    const { threadId } = await harness.callRpc('createTopic', { bot: 'scout', requestId: topicRequest }) as { threadId: string };
+    const store = new BotStore(host.zcc.storage.kv);
+    await store.warm();
+    const service = new BotService(host.zcc, store, () => true);
+    const routine = { name: 'Brief', cron: '0 9 * * *', prompt: 'Read the agenda' };
+    await store.addRoutine('scout', routine, threadId); // Persisted by a version without scope snapshots.
+    await expect(service.runRoutine('scout', 'brief')).rejects.toThrow('no saved execution permissions');
+    expect(spawns).toHaveLength(1);
+    await expect(service.updateRoutine('scout', 'brief', { name: 'Edited brief' }, threadId)).rejects.toThrow('older routine');
+    await service.updateRoutine('scout', 'brief', { enabled: false }, threadId);
+    await service.updateRoutine('scout', 'brief', { kind: 'reminder', prompt: 'Time for a break' }, threadId);
+    mode = '';
+    await expect(service.updateRoutine('scout', 'brief', { kind: 'agent', prompt: 'Prepare the agenda' }, threadId)).rejects.toThrow('Run a message');
+    mode = 'full';
+    let bot = await service.updateRoutine('scout', 'brief', { kind: 'agent', prompt: 'Prepare the agenda' }, threadId);
+    expect(bot.routines[0].topicExecution?.permissionMode).toBe('full');
+    mode = 'auto';
+    bot = await service.updateRoutine('scout', 'brief', { prompt: 'Check the meeting' }, threadId);
+    expect(bot.routines[0].topicExecution?.permissionMode).toBe('auto');
+    bot = await service.updateRoutine('scout', 'brief', { kind: 'reminder', prompt: 'Check in' }, threadId);
+    expect(bot.routines[0]).not.toHaveProperty('topicExecution');
+  });
+
+  it('offers a read-only job check to Home and topics, and enforces the originating conversation at invocation', async () => {
+    const { harness, threads, spawns, configure, call } = await load({ listProjects: async () => [local] });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
+    const home = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
+    const topic = await harness.callRpc('createTopic', { bot: 'scout', requestId: topicRequest, title: 'Reports' }) as { threadId: string };
+    const job = await call('bot_job_start', { prompt: 'Prepare slides' }, home.threadId) as { threadId: string };
+    for (const thread of threads.values()) thread.originPluginId = 'bots';
+    for (const [index, origin] of [home, topic].entries()) {
+      const profile = configure(origin.threadId, spawns[index]!.pluginMetadata as Record<string, unknown>);
+      expect(profile.tools).toContain('bot_job_status');
+      expect(profile.instructions).toContain('use bot_job_status once');
+    }
+    expect(configure(job.threadId).tools).not.toContain('bot_job_status');
+    await expect(call('bot_job_status', job, home.threadId)).resolves.toMatchObject({ nativeStatus: 'active', result: 'running', output: null });
+    for (const caller of [topic.threadId, job.threadId, 'unrelated']) {
+      await expect(call('bot_job_status', job, caller)).rejects.toThrow('belongs to this conversation');
+    }
+    await expect(call('bot_job_status', { threadId: home.threadId }, home.threadId)).rejects.toThrow('belongs to this conversation');
+  });
+
+  it('keeps Home and concurrent local topic opens independent, saves the persona snapshot and enforces membership', async () => {
+    const { harness, configure, call, spawns, threads } = await load({ listProjects: async () => [local] });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a', personality: 'Original personality' });
+    await harness.callRpc('create', { name: 'Owl', projectId: 'proj-a' });
+    const topic = { bot: 'scout', requestId: topicRequest, title: 'Meetings' };
+    const [first, replay] = await Promise.all([harness.callRpc('createTopic', topic), harness.callRpc('createTopic', topic)]);
+    expect(first).toEqual({ threadId: 't1' });
+    expect(replay).toEqual(first);
+    expect(spawns).toHaveLength(1);
+    expect(spawns[0]).toMatchObject({ hostId: 'h', title: 'Meetings', deferFirstTurn: true, visibility: 'visible' });
+    expect(spawns[0]).not.toHaveProperty('permissionMode');
+    const metadata = spawns[0].pluginMetadata as Record<string, unknown>;
+    expect(configure('t1', metadata).tools).toContain('bot_job_start');
+    await harness.callRpc('update', { bot: 'scout', patch: { personality: 'New personality' } });
+    expect(configure('t1', metadata).instructions).toContain('Original personality');
+    expect(configure('t1', metadata).instructions).not.toContain('New personality');
+    expect(configure('t1', { ...metadata, botInstanceId: 'other' }).instructions).toBeUndefined();
+    await expect(harness.callRpc('createTopic', { ...topic, title: 'Changed' })).rejects.toThrow('different topic');
+    await expect(harness.callRpc('openTopic', { bot: 'owl', threadId: 't1' })).rejects.toThrow('Unknown topic');
+    await expect(harness.callRpc('topics', { bot: 'scout' })).resolves.toMatchObject([{ threadId: 't1', title: 'Meetings' }]);
+    await expect(harness.callRpc('threadBot', { threadId: 't1' })).resolves.toMatchObject({ id: 'scout', topicTitle: 'Meetings' });
+    threads.get('t1')!.archivedAt = 5;
+    await harness.callRpc('openTopic', { bot: 'scout', threadId: 't1' });
+    expect(threads.get('t1')!.archivedAt).toBeNull();
+    await expect(call('bot_send', { bot: 'Scout', message: 'run this' }, 't1')).rejects.toThrow('itself');
+    await expect(call('bot_routines', { action: 'remove', bot: 'Owl', routine: 'x' }, 't1')).rejects.toThrow();
+    await harness.callRpc('addRoutine', { bot: 'scout', routine: { name: 'Home alarm', kind: 'reminder', prompt: 'Home', cron: '0 9 * * *' } });
+    await expect(call('bot_routines', { action: 'remove', routine: 'home-alarm' }, 't1')).rejects.toThrow();
+    const scheduled = await call('bot_routines', { action: 'add', name: 'Topic alarm', kind: 'reminder', prompt: 'Meetings',
+      runAt: '2099-12-01T09:00:00+01:00' }, 't1');
+    expect(scheduled).toMatchObject({ topicThreadId: 't1', runAt: Date.parse('2099-12-01T08:00:00Z') });
+    expect(await call('bot_routines', { action: 'list' }, 't1')).toMatchObject([{ name: 'Topic alarm' }]);
+    await expect(harness.callRpc('addRoutine', { bot: 'owl', topicThreadId: 't1', routine: {} })).rejects.toThrow('Unknown topic');
+    await expect(call('bot_create', { name: 'Another' }, 't1')).rejects.toThrow('Bots panel');
+    await expect(harness.callRpc('openThread', { bot: 'scout' })).resolves.toMatchObject({ threadId: 't2' });
+    const cli = (args: string[]) => harness.runCli(args, { threadId: undefined });
+    expect(JSON.parse((await cli(['topic', 'list', 'scout', '--json'])).stdout!)).toHaveLength(1);
+    expect(JSON.parse((await cli(['topic', 'open', 'scout', 't1', '--json'])).stdout!)).toEqual(first);
+    expect(JSON.parse((await cli(['topic', 'new', 'scout', '--name', 'Meetings', '--request-id', topicRequest, '--json'])).stdout!)).toEqual(first);
+    expect((await harness.runCli(['topic', 'new', 'scout'], { threadId: 't1' })).exitCode).toBe(1);
+    const deleted = threads.get('t1')!;
+    threads.delete('t1');
+    await harness.emitThreadEvent('thread.deleted', { thread: deleted });
+    await expect(harness.callRpc('topics', { bot: 'scout' })).resolves.toEqual([]);
+  });
+
+  it('rejects a nonlocal bot, a missing local checkout, an offline host, and malformed topic requests before spawning', async () => {
+    let project: Omit<typeof local, 'local'> & { local?: boolean } = local;
+    const { harness, spawns } = await load({ listProjects: async () => [project] });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
+    const create = (input: Record<string, unknown> = {}) => harness.callRpc('createTopic', { bot: 'scout', requestId: topicRequest, ...input });
+    await expect(create({ requestId: 'bad' })).rejects.toThrow('UUID');
+    for (const title of [1, ' ', 'x'.repeat(81), 'a\nb']) await expect(create({ title })).rejects.toThrow('topic title');
+    project = { ...local, local: false };
+    await expect(create()).rejects.toThrow('local Project');
+    project = { ...local, local: undefined };
+    await expect(create()).rejects.toThrow('Update Zana');
+    project = { ...local, executionMachines: [] };
+    await expect(create()).rejects.toThrow('local Project');
+    project = { ...local, executionMachines: [{ ...local.executionMachines[0]!, connected: false }] };
+    await expect(create()).rejects.toThrow('offline');
+    expect(spawns).toHaveLength(0);
+  });
+
+  it('resolves a lost topic acknowledgement against trusted native metadata and never resubmits an uncertain spawn', async () => {
+    const metadata = new Map<string, unknown>();
+    const list = vi.fn(async () => [{ id: 'old' }, { id: 'accepted' }]);
+    const spawn = vi.fn(async (args: { pluginMetadata: Record<string, unknown> }) => {
+      metadata.set('old', { ...args.pluginMetadata, botInstanceId: 'deleted-bot' });
+      metadata.set('accepted', args.pluginMetadata);
+      throw new Error('acknowledgement lost');
+    });
+    const { harness } = await load({ listProjects: async () => [local], listThreads: list, spawnThread: spawn,
+      getPluginMetadata: async ({ threadId }: { threadId: string }) => metadata.get(threadId) });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
+    const args = { bot: 'scout', requestId: topicRequest };
+    await expect(harness.callRpc('createTopic', args)).rejects.toThrow('acknowledgement');
+    list.mockResolvedValueOnce([{ id: 'old' }]);
+    await expect(harness.callRpc('createTopic', args)).rejects.toThrow('could not confirm');
+    await expect(harness.callRpc('topics', { bot: 'scout' })).resolves.toMatchObject([{ threadId: 'accepted' }]);
+    await expect(harness.callRpc('createTopic', args)).resolves.toEqual({ threadId: 'accepted' });
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes topic jobs back to the issuing local thread using its current provider, permissions and saved personality', async () => {
+    let mode = 'plan';
+    const { harness, spawns, call, configure } = await load({ listProjects: async () => [local],
+      listThreadEvents: async () => [
+        { type: 'client/turn/requested', payload: { requestId: 'queued', target: { kind: 'new-turn' }, execution: { permissionMode: 'full' } } },
+        { type: 'turn/input/accepted', payload: { clientRequestId: 'steer', scope: { turnId: 'turn-active' } } },
+        { type: 'client/turn/requested', payload: { requestId: 'steer', target: { kind: 'steer' }, execution: { permissionMode: 'full' } } },
+        { type: 'turn/started', payload: { scope: { turnId: 'turn-active' } } },
+        { type: 'turn/input/accepted', payload: { clientRequestId: 'original', scope: { turnId: 'turn-active' } } },
+        { type: 'client/turn/requested', payload: { requestId: 'original', target: { kind: 'new-turn' }, execution: { model: 'current-model', permissionMode: mode } } }
+      ],
+      getPluginMetadata: async () => spawns[0].pluginMetadata });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a', personality: 'Use receipts' });
+    await harness.callRpc('createTopic', { bot: 'scout', requestId: topicRequest });
+    await expect(call('bot_job_start', { prompt: 'Prepare the brief' }, 't1')).rejects.toThrow('permissions');
+    mode = 'accept-edits';
+    await call('bot_job_start', { prompt: 'Prepare the brief' }, 't1');
+    expect(spawns[1]).toMatchObject({ parentThreadId: 't1', providerId: 'codex', hostId: 'h', permissionMode: 'accept-edits', model: 'current-model', visibility: 'hidden' });
+    expect(configure('t2', spawns[1].pluginMetadata as Record<string, unknown>).instructions).toContain('Use receipts');
+  });
+
   it('reads scoped activity and broadcasts updates only for recognized archived bot threads', async () => {
     const { harness, threads } = await load();
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
@@ -255,7 +458,7 @@ describe('bots plugin', () => {
   it('registers tools, CLI, schedule and instructions', async () => {
     const { harness, instructions } = await load();
     expect(harness.agentTools.map((row) => row.name).sort()).toEqual(
-      ['bot_create', 'bot_job_start', 'bot_list', 'bot_reply', 'bot_routines', 'bot_send', 'bot_vault_list']
+      ['bot_create', 'bot_job_start', 'bot_job_status', 'bot_list', 'bot_reply', 'bot_routines', 'bot_send', 'bot_vault_list']
     );
     await expect(harness.callRpc('desktop.botConnection', { action: 'status', bot: 'scout' })).rejects.toThrow(/unknown rpc|has no rpc method/);
     expect(harness.schedules).toEqual([expect.objectContaining({ name: 'routines', cron: '* * * * *' })]);
@@ -268,7 +471,7 @@ describe('bots plugin', () => {
     const { harness, configure } = await load();
     await harness.callRpc('create', { name: 'Scout', personality: 'Terse.' });
     expect(configure('x').tools).toEqual(['bot_list', 'bot_send', 'bot_routines', 'bot_create']);
-    expect(configure('fresh', { botId: 'scout', botRole: 'main' }).tools).toHaveLength(7);
+    expect(configure('fresh', { botId: 'scout', botRole: 'main' }).tools).toHaveLength(8);
     expect(configure('fresh', { botId: 'scout', botRole: 'job' }).tools).toEqual(['bot_list']);
     expect(configure('fresh', { botId: 'scout', botRole: 'main' }).instructions).toContain('Terse.');
     expect(configure('fresh', { botId: 'scout', botRole: 'job' }).instructions).toContain('background job');
@@ -638,6 +841,28 @@ describe('zcc bots CLI', () => {
     await call('bot_job_start', { prompt: 'job one' }, 't1');
     expect((await harness.runCli(['show', 'scout'])).stdout).toContain('active · job one (t2)');
     expect((await harness.runCli(['list'])).stdout).toContain('thread t1');
+  });
+
+  it('checks a retained job through an existing conversation’s CLI with the native caller identity', async () => {
+    const { harness, threads, call } = await load();
+    await harness.callRpc('create', { name: 'Scout' });
+    const home = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
+    const job = await call('bot_job_start', { prompt: 'Create slides' }, home.threadId) as { threadId: string };
+    for (const thread of threads.values()) thread.originPluginId = 'bots';
+    const command = ['job', 'status', job.threadId, '--file', 'slides.pptx'];
+    const run = (argv: string[], threadId?: string) => harness.runCli(argv, { threadId });
+    const reply = await run([...command, '--json'], home.threadId);
+    expect(reply.exitCode).toBe(0);
+    expect(JSON.parse(reply.stdout)).toMatchObject({ nativeStatus: 'active', result: 'running',
+      expectedFiles: [{ path: 'slides.pptx', status: 'unverified' }] });
+    expect((await run(command, home.threadId)).stdout).toContain('slides.pptx · unverified');
+    expect((await run(command)).exitCode).toBe(1);
+    expect((await run(command, 'another-thread')).exitCode).toBe(1);
+    expect((await run(command, job.threadId)).exitCode).toBe(1);
+    expect((await run([...command, '--origin', home.threadId], 'another-thread')).stderr).toContain('unknown flag');
+    expect((await run([...command, home.threadId], 'another-thread')).stderr).toContain('Use zcc bots job status');
+    expect((await run(['job', 'status'], home.threadId)).exitCode).toBe(1);
+    expect((await run(['help'])).stdout).toContain('job status <child-thread-id>');
   });
 
   it('serves a provider/model/project catalog for the profile', async () => {

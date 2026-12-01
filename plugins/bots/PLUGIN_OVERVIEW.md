@@ -1,15 +1,15 @@
-Give an agent a name, a personality and a schedule. A bot is one persistent thread that anyone can talk to: you, other threads, or the CLI.
+Give your bot a name and a role. Choose a starter role or write your own. Other bots, threads and the CLI can message its **Home**. Use **New chat** to start a local topic with its own conversation history.
 
 Bots are always available. In the sidebar’s **Bots** section, choose **New bot** to create your first bot.
 
 ## What you get
 
-- A **Bots** panel. Create a bot, chat with it in its main thread, edit its routines, see its background jobs, and change its personality. Click the bot’s name at the top of its thread to open its profile, routines, library and settings beside the chat.
-- **Routines.** Price checks and fixed messages post a result directly in the main chat. They can run every ten minutes and use zero model calls. Choose an AI prompt for tasks that need reasoning. These run at most every fifteen minutes and queue while the bot is busy. All schedules use five-field cron in host local time and run while the host is running. Expand **Recent runs** on a routine to check delivery or see a failure.
-- **Background jobs.** For heavy work, the bot starts a hidden thread with `bot_job_start`. When the job finishes, its final answer is posted back to the bot, so the bot's thread stays readable.
-- **Memory.** Each bot saves and searches `zcc memory` with its own tag (`bot:<id>`).
-- **Agent tools** in every thread: `bot_list`, `bot_send`, `bot_create` and `bot_routines`. Bots also get `bot_reply` and `bot_job_start`.
-- **CLI:** `zcc bots list | show | create | update | delete | send | routine`.
+- **Conversations.** Open a bot’s profile to start or reopen a topic. A new topic uses the personality saved when you create it and the local provider’s permissions.
+- **Routines.** Schedule a one-time reminder with a date and time, or choose a recurring schedule and time zone. Routines created in a topic report back there. Fixed reminders and price checks use zero model calls and can recur every ten minutes. AI routines can recur every fifteen minutes and report new results. Expand **Recent runs** to check delivery. A missed one-time reminder runs when Zana is next running.
+- **Background jobs.** A bot can delegate independent work to a hidden thread. It returns its result to the conversation that requested it. A request ID lets the bot recover an existing job after a lost acknowledgement. Home and topics can check their own jobs with `bot_job_status`. An already-open conversation can use `zcc bots job status <child-thread-id> --file <relative-path> --json` to read the same result.
+- **Memory and files.** Open **Library** to review and correct memories, remember a completed reply, or open a file from its producing conversation. File browsing and reviewed memory use the matching desktop and Memory plugin versions.
+- **Connected accounts.** Ask for a calendar check, a Gmail search or a Slack lookup. The bot discovers tools through the integrations enabled on your machine. Each integration determines the accounts and actions it can access.
+- **Agent tools.** Use `bot_list`, `bot_send`, `bot_create` and `bot_routines`. Bots also have role-specific tools for jobs and replies.
 
 ## A ten-minute Bitcoin update
 
@@ -29,8 +29,14 @@ Save a login, card or contact and choose the bots that may use it. Select **All 
 
 ## How it works
 
-In a bot's **Settings → Project and access**, choose **Machine** when the Project has a checkout on more than one enrolled machine. The selected machine runs its chat, background jobs, and AI routines. If it goes offline, try again when it reconnects. Changing the machine of an idle bot opens a new chat and keeps the earlier chat in history.
+In a bot's **Settings → Project and access**, choose **Machine** when the Project has a checkout on more than one enrolled machine. The selected machine runs Home and the work started there. If it goes offline, try again when it reconnects. Changing the machine of an idle bot opens a new chat and keeps the earlier chat in history.
 
-Bots are global. The project you set only decides where the bot's threads run. If you don't set one, the Default Project is used. Each bot runs with **full** permissions, including its background jobs.
+A bot can be reached from any Project. Its Home uses its configured Project and machine, or the Default Project. Home and jobs started in Home run with **full** access. A personal topic runs on the local machine in a local Project. Its jobs inherit that topic’s provider and permissions.
+
+Start one turn in a new topic before scheduling AI work there. The saved routine keeps that turn’s execution permissions when the topic changes mode later. Fixed reminders can be created immediately. For recurring schedules with an explicit time zone, a time skipped by daylight saving is skipped for that day, and a repeated local time fires at its first occurrence.
+
+Home and each topic can check their own background assignments with `bot_job_status`. An empty completion notice triggers one check of the child’s actual state. The bot waits for a running child’s next notification. Where the host supports file listing, the check can verify exact deliverable paths in the child’s thread storage.
+
+In a conversation that was open before the tool became available, its shell exposes the same check through `zcc bots job status <child-thread-id> --file reports/brief.pdf --json`. The originating conversation supplies the caller identity automatically.
 
 Click a bot in the Basic sidebar to open its main thread. The first click creates an empty chat. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.

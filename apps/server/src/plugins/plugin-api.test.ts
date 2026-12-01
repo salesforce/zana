@@ -864,6 +864,11 @@ describe('plugin CLI, HTTP, events, and sdk', () => {
       });
       await handle.api.sdk.threads.postMessage!({ threadId: ' thr-1 ', text: ' hello ' });
       expect(postThreadMessage).toHaveBeenCalledWith({ threadId: 'thr-1', pluginId: 'demo', text: 'hello' });
+      await handle.api.sdk.threads.postMessageOnce!({ threadId: 'thr-1', text: 'hello', requestId: 'run-1' });
+      expect(postThreadMessage).toHaveBeenLastCalledWith({ threadId: 'thr-1', pluginId: 'demo', text: 'hello', requestId: 'run-1' });
+      for (const requestId of ['', 'key with spaces', 'x'.repeat(129)]) {
+        await expect(handle.api.sdk.threads.postMessageOnce!({ threadId: 'thr-1', text: 'hello', requestId })).rejects.toThrow('requestId');
+      }
       for (const args of [{ threadId: '', text: 'hi' }, { threadId: 'thr-1', text: ' ' }, { threadId: 'thr-1', text: 'x'.repeat(8001) }]) {
         await expect(handle.api.sdk.threads.postMessage!(args)).rejects.toThrow();
       }

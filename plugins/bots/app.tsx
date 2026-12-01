@@ -5,9 +5,11 @@ import { profileTemplate, PROFILE_TEMPLATES, recordTypes, profileBot } from './s
 import { VaultPanel } from './src/vault/VaultPanel.js';
 import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory } from './src/BotMemory.js';
+import { BotFiles } from './src/BotFiles.js';
+import { BotConversations } from './src/BotConversations.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
-import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, botMemoryTag, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
+import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
 import type { BotActivity, BotActivityRow } from './src/activity.js';
 import type { BotJobView, BotView } from './src/service.js';
 import type { PluginSdkProjectMachine } from '@zana-ai/zcc-plugin-sdk/server';
@@ -65,6 +67,9 @@ const CSS = `
 .bt-tabs button{border:0;background:transparent;padding:8px 0;cursor:pointer;color:var(--text-muted);border-bottom:2px solid transparent;margin-bottom:-1px}
 .bt-tabs button[aria-selected="true"]{color:var(--text-primary);border-bottom-color:var(--accent-blue);font-weight:500}
 .bt-grow{flex:1;min-width:0}
+.bt-conversation{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--border);padding:10px 16px;background:transparent;color:var(--text-primary);cursor:pointer}
+.bt-conversation:last-child{border-bottom:0}.bt-conversation:hover{background:var(--bg-hover)}
+.bt-conversation .bt-grow{overflow-wrap:anywhere}
 .bt-routine-actions{display:flex;align-items:center;gap:12px;max-width:100%}
 .bt-rowacts{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
 .bt-row.is-routine{flex-wrap:wrap}
@@ -146,7 +151,7 @@ const BODY: Record<BotShape, ReactNode> = {
  * Grok-style avatar: a colored body (shape picked per bot), eyes that blink and look around,
  * closed while the bot sleeps. `live` animates it always; otherwise it animates on list-row hover.
  */
-type BotIdentity = Pick<BotView, 'id' | 'name' | 'color'>;
+type BotIdentity = Pick<BotView, 'id' | 'name' | 'color'> & { topicTitle?: string };
 
 export function BotAvatar({ bot, size = 40, live = false }: { bot: BotIdentity | BotView; size?: number; live?: boolean }) {
   const state = 'mainThreadStatus' in bot ? botState(bot) : undefined;
@@ -246,24 +251,34 @@ function useBotList() {
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const seq = useRef(0);
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const refresh = useCallback(async () => {
+    clearTimeout(retry.current);
     const mine = ++seq.current;
-    try {
-      const rows = (await rpc.call('list')) as BotView[];
-      if (mine !== seq.current) return;
-      setBots(rows);
-      setError('');
-    } catch (err) {
-      if (mine === seq.current) setError(message(err));
-    } finally {
-      if (mine === seq.current) setLoaded(true);
+    async function load(attempt: number): Promise<void> {
+      try {
+        const rows = (await rpc.call('list')) as BotView[];
+        if (mine !== seq.current) return;
+        setBots(rows);
+        setError('');
+      } catch (err) {
+        if (mine !== seq.current) return;
+        const detail = message(err);
+        if (detail.includes('Plugin update in progress') && attempt < 8) {
+          retry.current = setTimeout(() => { void load(attempt + 1); }, Math.min(250 * 2 ** attempt, 4000));
+          return;
+        }
+        setError(detail);
+      }
+      setLoaded(true);
     }
+    await load(0);
   }, [rpc]);
 
   useEffect(() => {
     void refresh();
-    return () => { seq.current++; };
+    return () => { seq.current++; clearTimeout(retry.current); };
   }, [refresh]);
   useRealtime(CHANNEL, () => void refresh());
 
@@ -904,10 +919,10 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: Ref
         <BotAvatar bot={preview} size={64} live />
         <div className="bt-hero-text">
           <h2>Create a bot</h2>
-          <p>One persistent thread with a personality. Anyone can message it, routines post updates on a schedule, and it runs heavy work in hidden background jobs.</p>
+          <p>Give your bot a role. Message it in Home, or open a separate chat for a task.</p>
         </div>
       </div>
-      <div className="bt-chips"><span className="bt-chip is-warn" title="Bots run without asking for approval">Full access</span></div>
+      <div className="bt-chips"><span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats follow local provider permissions.">Full access in Home</span></div>
       <div className="bt-field settings-field">Start from template
         <PopoverPicklist ariaLabel="Start from template" className="bt-picker" value={templateKey}
           searchPlaceholder="Search templates" options={[
@@ -915,8 +930,9 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: Ref
             ...Object.entries(PROFILE_TEMPLATES).map(([value, template]) => ({ value, label: template.name }))
           ]} onChange={key => {
             const template = profileTemplate(key);
+            const previousTemplate = profileTemplate(templateKey);
+            if (!name.trim() || name === previousTemplate?.name) setName(template?.name ?? '');
             setTemplateKey(key);
-            setName(template?.name ?? '');
             setPersonality(template?.personality ?? '');
             setColor(template?.color ?? BOT_COLORS[0]);
             setError('');
@@ -1034,7 +1050,7 @@ export function BotThreadTitle({ threadId, title, openPanel }: PluginOwnedThread
   return <><style>{profileCss}</style>
     <button type="button" className="bt-thread-title" aria-label={`Open ${bot.name} profile`}
       title={`Open ${bot.name} profile`} onPointerDown={event => event.stopPropagation()} onClick={openPanel}>
-      <BotAvatar bot={bot} size={22} /><span>{bot.name}</span><ChevronDown size={13} aria-hidden="true" />
+      <BotAvatar bot={bot} size={22} /><span>{bot.name}{bot.topicTitle && ` · ${bot.topicTitle}`}</span><ChevronDown size={13} aria-hidden="true" />
     </button></>;
 }
 
@@ -1046,13 +1062,13 @@ function ThreadProfile({ threadId, active = true }: { threadId: string; active?:
   const { bot, error, refresh } = useThreadBot(threadId, true, active);
   return <div className="bt-root bt-profile"><style>{CSS + profileCss}</style><div className="bt-main">
     {error && <p role="alert" className="bt-empty-line">Couldn’t load the bot profile. <button type="button" className="bt-btn" onClick={() => void refresh()}>Retry</button></p>}
-    {bot ? <BotPage key={bot.id} bot={bot} profile active={active} onDeleted={() => void refresh()} />
+    {bot ? <BotPage key={bot.id} bot={bot} profile topicThreadId={bot.topics?.some(t => t.threadId === threadId) ? threadId : undefined} active={active} onDeleted={() => void refresh()} />
       : !error && <p role="status" className="bt-empty-line">{bot === undefined ? 'Loading profile…' : 'This conversation no longer belongs to a bot.'}</p>}
   </div></div>;
 }
 
-function BotPage({ bot, onDeleted, profile = false, active = true }: {
-  bot: BotView; onDeleted(): void; profile?: boolean; active?: boolean;
+function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId }: {
+  bot: BotView; onDeleted(): void; profile?: boolean; active?: boolean; topicThreadId?: string;
 }) {
   const tabsId = useId();
   const [tab, setTab] = useState<Tab>('details');
@@ -1078,7 +1094,7 @@ function BotPage({ bot, onDeleted, profile = false, active = true }: {
             <span className="bt-chip"><span className="bt-dot" data-state={state} />{STATE_LABEL[state]}
               {bot.activeJobs ? ` · ${bot.activeJobs} background job${bot.activeJobs === 1 ? '' : 's'}` : ''}</span>
           </div>
-          <span className="bt-meta">{projectName}{machineLabel && ` · ${machineLabel}`} · <span className="bt-chip is-warn" title="Bots run without asking for approval">Full access</span></span>
+          <span className="bt-meta">{projectName}{machineLabel && ` · ${machineLabel}`} · <span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats use the local provider’s permission settings.">{topicThreadId ? 'Topic permissions' : 'Full access in Home'}</span></span>
         </div>
         {!profile && <div className="bt-actions">
           {hasThread && (
@@ -1103,7 +1119,9 @@ function BotPage({ bot, onDeleted, profile = false, active = true }: {
       {/* Every panel stays mounted so unsaved edits and scroll survive a tab switch. */}
       <div role="tabpanel" id={`${tabsId}-panel-details`} aria-labelledby={`${tabsId}-tab-details`} hidden={tab !== 'details'}>
         {!profile && !hasThread && <StartConversation bot={bot} state={state} onStarted={(threadId) => openChat(bot, threadId)} />}
-        <Details bot={bot} jobs={jobs} openLibrary={() => setTab('library')} visible={active && tab === 'details'} />
+        <BotConversations key={bot.id} botId={bot.id} visible={active && tab === 'details'}
+          open={(threadId, title) => openChat({ name: title ? bot.name + ' · ' + title : bot.name }, threadId)} />
+        <Details bot={bot} jobs={jobs} topicThreadId={topicThreadId} openLibrary={() => setTab('library')} visible={active && tab === 'details'} />
         {profile && bot.personality && <Section label="Personality and role"><Markdown className="bt-inset bt-personality" content={bot.personality} /></Section>}
       </div>
       <div role="tabpanel" id={`${tabsId}-panel-library`} aria-labelledby={`${tabsId}-tab-library`} hidden={tab !== 'library'}>
@@ -1158,13 +1176,13 @@ function StartConversation({ bot, state, onStarted }: { bot: BotView; state: Bot
   );
 }
 
-function Details({ bot, jobs, openLibrary, visible }: {
-  bot: BotView; jobs: ReturnType<typeof useJobs>; openLibrary(): void; visible: boolean;
+function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
+  bot: BotView; jobs: ReturnType<typeof useJobs>; openLibrary(): void; visible: boolean; topicThreadId?: string;
 }) {
   const [adding, setAdding] = useState(false);
   const [nextRuns, setNextRuns] = useState<Record<string, number | null>>({});
   const rpc = useRpc();
-  const scheduleKey = JSON.stringify(bot.routines.map(r => [r.id, r.enabled, r.cron]));
+  const scheduleKey = JSON.stringify(bot.routines.map(r => [r.id, r.enabled, r.cron, r.timezone, r.runAt]));
   useEffect(() => {
     if (!visible || !bot.routines.length) return;
     let seq = 0;
@@ -1181,14 +1199,14 @@ function Details({ bot, jobs, openLibrary, visible }: {
   }, [rpc, bot.id, scheduleKey, visible]);
   const openChat = useOpenChat();
   const activity = [
-    ...bot.routines.filter(r => r.lastRunAt).map(r => ({ key: 'routine-' + r.id, name: r.name, at: r.lastRunAt!, detail: routineActivity(r.runs?.[0]?.status), threadId: bot.mainThreadId, title: bot.name })),
+    ...bot.routines.filter(r => r.lastRunAt).map(r => ({ key: 'routine-' + r.id, name: r.name, at: r.lastRunAt!, detail: routineActivity(r.runs?.[0]?.status), threadId: r.topicThreadId ?? bot.mainThreadId, title: bot.name })),
     ...(jobs.jobs ?? []).map(j => ({ key: 'job-' + j.threadId, name: j.title, at: j.startedAt, detail: j.archived ? 'Archived job' : 'Job · ' + j.status, threadId: j.threadId, title: j.title }))
   ].sort((a, b) => b.at - a.at).slice(0, 5);
   return <>
     <Section label="Routines" action={!adding && <button className="bt-btn is-sm" onClick={() => setAdding(true)}><Plus size={14} aria-hidden="true" />Add routine</button>}>
       {bot.routines.map(routine => <RoutineRow key={routine.id} bot={bot} routine={routine} nextRun={nextRuns[routine.id]} />)}
       {!adding && !bot.routines.length && <p className="bt-empty-line">No routines scheduled.</p>}
-      {adding && <RoutineForm bot={bot} onDone={() => setAdding(false)} />}
+      {adding && <RoutineForm bot={bot} topicThreadId={topicThreadId} onDone={() => setAdding(false)} />}
     </Section>
     <Section label="Recent activity" action={<button className="bt-btn is-ghost is-sm" onClick={openLibrary}>Open library →</button>}>
       {jobs.error && <p className="bt-empty-line">Couldn’t load job activity. {jobs.error}</p>}
@@ -1234,7 +1252,7 @@ function RoutineRow({ bot, routine, nextRun }: { bot: BotView; routine: BotRouti
         <span className="bt-row-title" id={labelId}>{routine.name}</span>
         <span className="bt-sub">{ROUTINE_KINDS[routine.kind ?? 'agent']} · {routine.kind && routine.kind !== 'agent' ? 'No AI' : 'Uses AI each run'}</span>
         <span className="bt-sub">
-          {describeCron(routine.cron)} · {routine.lastRunAt ? `last ${new Date(routine.lastRunAt).toLocaleString()}` : 'never run'}
+          {routine.runAt !== undefined ? 'Once · ' + new Date(routine.runAt).toLocaleString() : describeCron(routine.cron)}{routine.timezone && ' · ' + routine.timezone} · {routine.lastRunAt ? `last ${new Date(routine.lastRunAt).toLocaleString()}` : 'never run'}
         </span>
         {!!routine.runs?.length && <details className="bt-sub"><summary>Recent runs</summary>
           {routine.runs.map((run, index) => <div key={index}><time>{new Date(run.at).toLocaleString()}</time> · {
@@ -1267,8 +1285,8 @@ function RoutineRow({ bot, routine, nextRun }: { bot: BotView; routine: BotRouti
   );
 }
 
-type Frequency = 'ten' | 'weekdays' | 'daily' | 'weekly' | 'hourly' | 'custom';
-const FREQUENCIES: Array<[Frequency, string]> = [['ten', 'Every 10 minutes'], ['weekdays', 'Weekdays'], ['daily', 'Every day'], ['weekly', 'Weekly'], ['hourly', 'Hourly'], ['custom', 'Custom cron']];
+type Frequency = 'once' | 'ten' | 'weekdays' | 'daily' | 'weekly' | 'hourly' | 'custom';
+const FREQUENCIES: Array<[Frequency, string]> = [['once', 'Once'], ['ten', 'Every 10 minutes'], ['weekdays', 'Weekdays'], ['daily', 'Every day'], ['weekly', 'Weekly'], ['hourly', 'Hourly'], ['custom', 'Custom cron']];
 
 export function cronFor(freq: Frequency, time: string, day: string, custom: string, minuteOfHour = '0'): string {
   const [hour, minute] = /^\d{1,2}:\d{2}$/.test(time) ? time.split(':').map(Number) as [number, number] : [9, 0];
@@ -1283,14 +1301,21 @@ export function cronFor(freq: Frequency, time: string, day: string, custom: stri
   return custom.trim();
 }
 
-function RoutineForm({ bot, routine, onDone }: { bot: BotView; routine?: BotRoutine; onDone(): void }) {
+function RoutineForm({ bot, routine, onDone, topicThreadId }: { bot: BotView; routine?: BotRoutine; onDone(): void; topicThreadId?: string }) {
   const action = useAction(bot.id);
   const [name, setName] = useState(routine?.name ?? '');
   const [kind, setKind] = useState<RoutineKind>(routine?.kind ?? 'agent');
   const [asset, setAsset] = useState(routine?.asset ?? 'BTC');
   const [currencies, setCurrencies] = useState(routine?.currencies?.join(', ') ?? 'USD, CHF');
   const [prompt, setPrompt] = useState(routine?.prompt ?? '');
-  const [freq, setFreq] = useState<Frequency>(routine ? 'custom' : 'weekdays');
+  const [freq, setFreq] = useState<Frequency>(routine?.runAt !== undefined ? 'once' : routine ? 'custom' : 'weekdays');
+  const [timezone, setTimezone] = useState(routine?.timezone ?? '');
+  const [savedLocalTime] = useState(() => {
+    if (!routine?.runAt) return '';
+    const date = new Date(routine.runAt);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  });
+  const [once, setOnce] = useState(savedLocalTime);
   const [time, setTime] = useState('08:00');
   const [minute, setMinute] = useState('0');
   const [day, setDay] = useState('1');
@@ -1300,10 +1325,12 @@ function RoutineForm({ bot, routine, onDone }: { bot: BotView; routine?: BotRout
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const fields = kind === 'price' ? { kind, name, cron, asset, currencies: currencies.split(',').map(s => s.trim()) }
-      : { name, cron, prompt, ...(routine || kind !== 'agent' ? { kind } : {}) };
+    const schedule = freq === 'once' ? { runAt: new Date(routine?.runAt !== undefined && once === savedLocalTime ? routine.runAt : once).toISOString(), ...(routine?.timezone && { timezone: '' }) }
+      : { cron, ...(timezone || routine?.timezone ? { timezone: timezone.trim() } : {}) };
+    const fields = kind === 'price' ? { kind, name, ...schedule, asset, currencies: currencies.split(',').map(s => s.trim()) }
+      : { name, ...schedule, prompt, ...(routine || kind !== 'agent' ? { kind } : {}) };
     const saved = routine ? await action.run('updateRoutine', { routineId: routine.id, patch: fields })
-      : await action.run('addRoutine', { routine: fields });
+      : await action.run('addRoutine', { routine: fields, ...(topicThreadId && { topicThreadId }) });
     if (saved) onDone();
   };
 
@@ -1327,7 +1354,9 @@ function RoutineForm({ bot, routine, onDone }: { bot: BotView; routine?: BotRout
       {freq === 'hourly' && (
         <label className="bt-form-row">Minute past the hour<input type="number" min={0} max={59} value={minute} onChange={edit(setMinute)} /></label>
       )}
-      {freq !== 'ten' && freq !== 'custom' && freq !== 'hourly' && (
+      {freq === 'once' ? <label className="bt-form-row">Date and time ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input type="datetime-local" required value={once} onChange={edit(setOnce)} /></label>
+        : <label className="bt-form-row">Time zone<input value={timezone} placeholder="Host local time" onChange={edit(setTimezone)} /></label>}
+      {freq !== 'once' && freq !== 'ten' && freq !== 'custom' && freq !== 'hourly' && (
         <label className="bt-form-row">Around<input type="time" value={time} onChange={edit(setTime)} /></label>
       )}
       {freq === 'weekly' && (
@@ -1349,13 +1378,13 @@ function RoutineForm({ bot, routine, onDone }: { bot: BotView; routine?: BotRout
         <textarea rows={3} value={prompt} onChange={edit(setPrompt)}
           placeholder={kind === 'agent' ? 'Summarize what changed since yesterday.' : 'Time for a break.'} />
       </label>}
-      <p className="bt-empty-line">{describeCron(cron)} (host local time). {kind === 'agent'
-        ? `Uses AI each run. Minimum interval ${MIN_ROUTINE_INTERVAL_MINUTES} minutes.`
-        : `Posts directly to main chat · No AI. Minimum interval ${DIRECT_INTERVAL_MINUTES} minutes.`}</p>
+      <p className="bt-empty-line">{freq === 'once' ? 'Runs once.' : describeCron(cron) + ' (' + (timezone.trim() || 'host local time') + ').'} {kind === 'agent'
+        ? (freq === 'once' ? 'Uses AI for this run.' : `Uses AI each run. Minimum interval ${MIN_ROUTINE_INTERVAL_MINUTES} minutes.`)
+        : `Posts directly to ${topicThreadId || routine?.topicThreadId ? 'this topic' : 'main chat'} · No AI.`}{kind !== 'agent' && freq !== 'once' && ` Minimum interval ${DIRECT_INTERVAL_MINUTES} minutes.`}</p>
       {action.feedback}
       <div className="bt-form-footer">
         <button type="button" className="bt-btn is-ghost" onClick={onDone}>Cancel</button>
-        <button type="submit" className="bt-btn is-primary" disabled={action.busy || !name.trim() || (kind === 'price' ? !asset.trim() || !currencies.trim() : !prompt.trim())}>{action.busy ? 'Saving…' : routine ? 'Save routine' : 'Add routine'}</button>
+        <button type="submit" className="bt-btn is-primary" disabled={action.busy || !name.trim() || (freq === 'once' && !Number.isFinite(Date.parse(once))) || (kind === 'price' ? !asset.trim() || !currencies.trim() : !prompt.trim())}>{action.busy ? 'Saving…' : routine ? 'Save routine' : 'Add routine'}</button>
       </div>
     </form>
   );
@@ -1543,7 +1572,6 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
                 emptyHint="No matching projects"
               />
             </div>
-            <div className="bt-form-row"><span className="bt-grow">Access</span><span className="bt-chip is-warn">Full · runs without asking</span></div>
             {(machineOptions.length > 0 || defaultMachine) && <div className="bt-form-row">
               <span className="bt-grow">Machine<span className="bt-sub">For chat, background jobs and AI routines</span></span>
               {machineOptions.length > 0 ? <PopoverPicklist ariaLabel="Machine" className="bt-picker" value={form.hostId}
@@ -1555,6 +1583,7 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
             {bot.mainThreadId && changed.includes('hostId') && <p className="bt-empty-line">
               Changing machines starts a new bot chat. The previous chat stays in history.
             </p>}
+            <div className="bt-form-row"><span className="bt-grow">Access</span><span className="bt-chip is-warn">Full · runs without asking</span></div>
           </Section>
         </fieldset>
       </form>
@@ -1631,7 +1660,6 @@ function useJobs(botId: string, active = true) {
 function Library({ bot, visible, jobsState }: { bot: BotView; visible: boolean; jobsState: ReturnType<typeof useJobs> }) {
   const openChat = useOpenChat();
   const { jobs, error } = jobsState;
-  const tag = botMemoryTag(bot);
   return (
     <>
       <Section label="Background jobs">
@@ -1648,8 +1676,11 @@ function Library({ bot, visible, jobsState }: { bot: BotView; visible: boolean; 
           </button>
         ))}
       </Section>
+      <Section label="Files">
+        {visible && <BotFiles key={bot.id + bot.createdAt} botId={bot.id} />}
+      </Section>
       <Section label="Memory">
-        {visible && <BotMemory key={bot.projectId} tag={tag} projectId={bot.projectId} />}
+        {visible && <BotMemory key={bot.id + bot.createdAt} botId={bot.id} />}
       </Section>
     </>
   );

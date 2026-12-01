@@ -20,6 +20,8 @@ import {
   writeScope
 } from './src/memory-store.js';
 
+import { registerProfileMemory } from './src/profile-memory.js';
+
 function jsonOutput(value) {
   return JSON.stringify(value, null, 2);
 }
@@ -47,6 +49,13 @@ export default function plugin(zcc) {
   const db = zcc.storage.database();
   db.migrate(MEMORY_SCHEMA);
   const store = new MemoryStore(db);
+  registerProfileMemory(zcc, store, db);
+  // A missing or older Bots plugin grants no access to a private collection.
+  function threadOwner(threadId) {
+    if (!threadId || !zcc.services) return null;
+    try { return zcc.services.use('bots').memoryOwnerForThread(threadId) ?? null; }
+    catch { return null; }
+  }
 
   zcc.rpc.method('listTagged', (input) => {
     const [tag] = validateTags([input?.tag ?? '']);
@@ -97,7 +106,7 @@ export default function plugin(zcc) {
     return { deleted: { id: memory.id, version: memory.version } };
   });
 
-  zcc.agents.contributeInstructions(({ projectId }) => renderCatalog(store, projectId));
+  zcc.agents.contributeInstructions(({ threadId, projectId }) => renderCatalog(store, projectId, threadOwner(threadId)?.key));
 
   zcc.cli.register({
     name: 'memory',
@@ -149,6 +158,7 @@ export default function plugin(zcc) {
         const args = parseArgv(rest);
         const wantsJson = args.flags.has('json');
         const projectId = resolveProjectId(args, ctx);
+        const owner = threadOwner(ctx.threadId);
         if (command === 'catalog' || command === 'list') {
           const scope = readScope(args);
           const limit = parseInteger('limit', option(args, 'limit'), {
@@ -156,7 +166,7 @@ export default function plugin(zcc) {
             min: 1,
             max: MAX_RESULT_LIMIT
           });
-          const result = store.list(scope, projectId, limit);
+          const result = store.list(scope, projectId, limit, owner?.key);
           return {
             exitCode: 0,
             stdout: wantsJson
@@ -179,7 +189,7 @@ export default function plugin(zcc) {
             min: 1,
             max: MAX_RESULT_LIMIT
           });
-          const memories = store.search(query, scope, projectId, limit);
+          const memories = store.search(query, scope, projectId, limit, owner?.key);
           return {
             exitCode: 0,
             stdout: wantsJson
@@ -195,7 +205,7 @@ export default function plugin(zcc) {
         if (command === 'get') {
           const idOrName = args.positionals[0];
           if (!idOrName) throw new CliError('get requires an id or name');
-          const memory = store.get(idOrName, readScope(args), projectId);
+          const memory = store.get(idOrName, readScope(args), projectId, true, owner?.key);
           if (!memory) {
             throw new CliError(`memory "${idOrName}" was not found in the current scope`);
           }
@@ -206,13 +216,21 @@ export default function plugin(zcc) {
         }
         if (command === 'add') {
           const scoped = writeScope(args, ctx);
+          const tags = validateTags(args.options.get('tag'));
+          const botTags = tags.filter(tag => tag.startsWith('bot:'));
+          if (owner && botTags.some(tag => tag !== owner.tag)) throw new CliError('Use this bot\'s own tag for its memory.');
+          if (botTags.length && !owner && ctx.threadId) {
+            const thread = await zcc.sdk.threads.get({ threadId: ctx.threadId });
+            if (!thread || thread.originPluginId === 'bots') throw new CliError('Cannot verify the bot that owns this memory.');
+          }
           const memory = store.add({
             ...scoped,
             name: requireOption(args, 'name'),
             summary: requireOption(args, 'summary'),
             details: requireOption(args, 'details'),
             kind: parseKind(option(args, 'kind')),
-            tags: args.options.get('tag') ?? [],
+            tags,
+            botOwnerKey: botTags.length ? owner?.key : undefined,
             importance: parseInteger('importance', option(args, 'importance'), {
               defaultValue: 50,
               min: 0,
@@ -265,7 +283,7 @@ export default function plugin(zcc) {
               sourceThreadId: ctx.threadId ?? null,
               writeReason: requireOption(args, 'reason')
             },
-            projectId
+            projectId, owner?.key
           );
           return {
             exitCode: 0,
@@ -285,7 +303,7 @@ export default function plugin(zcc) {
             }),
             requireOption(args, 'reason'),
             ctx.threadId ?? null,
-            projectId
+            projectId, owner?.key
           );
           return {
             exitCode: 0,
@@ -302,7 +320,7 @@ export default function plugin(zcc) {
             min: 1,
             max: MAX_RESULT_LIMIT
           });
-          const history = store.history(id, projectId, limit);
+          const history = store.history(id, projectId, limit, owner?.key);
           if (history.length === 0) throw new CliError(`memory history for "${id}" was not found`);
           return {
             exitCode: 0,

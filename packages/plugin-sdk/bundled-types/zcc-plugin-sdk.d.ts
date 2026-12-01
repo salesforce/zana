@@ -876,6 +876,12 @@ export interface PluginSdkProjectMachine {
             order?: 'asc' | 'desc';
           }): Promise<Array<{ seq: number; type: string; payload: unknown }>>;
         };
+        postMessage?(args: { threadId: string; text: string }): Promise<void>;
+        postMessageOnce?(args: { threadId: string; text: string; requestId: string }): Promise<void>;
+        storageFiles?: {
+          list(args: { threadId: string }): Promise<{ files: Array<{ path: string; name: string }>; truncated: boolean }>;
+          open(args: { threadId: string; path: string }): Promise<void>;
+        };
         send(args: {
           threadId: string;
           prompt: string;
