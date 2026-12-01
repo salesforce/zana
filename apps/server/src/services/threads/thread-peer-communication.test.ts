@@ -3,19 +3,19 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  openDatabase, upsertHost, createEnvironment, createConversationThread, appendConversationThreadEvent,
+  openDatabase, upsertHost, createEnvironment, createConversationThread, getConversationThread, appendConversationThreadEvent,
   listDeferredThreadMessages, pauseDeferredThreadMessagesForThread, resumeDeferredThreadMessagesForThread, createDeferredThreadMessage, type ZccDatabase
 } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { invokeThreadPeerTool, threadPeerCaller } from './thread-peer-communication.js';
 import { assertPeerDispatch, createPeerReview, getPeerReview, listPeerReviews, reviewPeerMessage, markPeerDelivered } from './thread-peer-review.js';
+import { conversationThreadViews } from './conversation-thread-view.js';
 import { invokeHostPeerTool, HOST_PEER_TOOLS } from './host-peer-tools.js';
 import { listThreadPeers, peerEvent, writePeerEvent, PEER_REGISTERED_EVENT, PEER_SENT_EVENT } from './thread-peer-directory.js';
 import { peerMessageText, peerMessageHops, peerToolSchemas, type PeerCaller } from '../agents/peer-tool-contract.js';
 
 const flush = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('./conversation-lifecycle.js', () => ({ flushHeldConversationSends: flush }));
-vi.mock('./conversation-thread-view.js', () => ({ conversationThreadView: (_ctx: unknown, thread: unknown) => thread }));
 
 let dir: string, db: ZccDatabase, ctx: ProductHttpContext, sender: string, target: string, remote: string;
 function add(projectId: string, title: string, visibility: 'visible' | 'hidden' = 'visible', status: 'idle' | 'active' = 'idle') {
@@ -29,11 +29,30 @@ function call(name: Parameters<typeof invokeThreadPeerTool>[2], input: unknown =
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'zcc-thread-peers-')); db = openDatabase(join(dir, 'db.sqlite'));
   sender = add('p1', 'Builder'); target = add('p1', 'Reviewer', 'visible', 'active'); remote = add('p2', 'Other project');
-  ctx = { db, dataDir: dir, config: { getConfig: () => ({}) }, hub: { emit: vi.fn() }, cliAgentOps: { peers: vi.fn(async () => []), sendPeer: vi.fn() } } as unknown as ProductHttpContext;
+  ctx = { db, dataDir: dir, config: { getConfig: () => ({}) }, hostHub: {}, hub: { emit: vi.fn() }, cliAgentOps: { peers: vi.fn(async () => []), sendPeer: vi.fn() } } as unknown as ProductHttpContext;
   flush.mockReset().mockResolvedValue(undefined);
 });
 
 describe('peer review authorization', () => {
+  it('flags a stopped recipient until the last peer review is decided', async () => {
+    const expectAttention = (pending: boolean) => {
+      expect(ctx.hub.emit).toHaveBeenLastCalledWith('threads:updated', expect.objectContaining({
+        id: target, hasPendingPeerReview: pending, hasPendingInteraction: false
+      }));
+    };
+    pauseDeferredThreadMessagesForThread(db, target);
+    const { id: first } = await call('agent_send', { to: target, message: 'First review' }) as { id: string };
+    const { id: second } = await call('agent_send', { to: target, message: 'Second review' }) as { id: string };
+    expectAttention(true);
+    expect(conversationThreadViews(ctx, [getConversationThread(db, target)!])[0].hasPendingPeerReview).toBe(true);
+    await expect(reviewPeerMessage(ctx, target, first, 1, 'deliver')).rejects.toThrow('Recipient stopped');
+    await reviewPeerMessage(ctx, target, first, 1, 'discard');
+    expectAttention(true);
+    resumeDeferredThreadMessagesForThread(db, target);
+    await reviewPeerMessage(ctx, target, second, 1, 'deliver');
+    expectAttention(false);
+    expect(listPeerReviews(ctx, target)[0].status).toBe('approved');
+  });
   it('blocks every cached native tool and authenticated CLI bridge when switched off', async () => {
     ctx.config.getConfig = () => ({ threadCommunicationEnabled: false }) as never;
     for (const [name, input] of [['list_agents', {}], ['find_agent', { handle: 'Reviewer' }], ['agent_inbox', {}],
@@ -50,6 +69,7 @@ describe('peer review authorization', () => {
     await reviewPeerMessage(ctx, target, id, 1, 'discard');
     await reviewPeerMessage(ctx, target, id, 1, 'discard');
     expect(listPeerReviews(ctx, target)).toEqual([]);
+    expect(ctx.hub.emit).toHaveBeenLastCalledWith('threads:updated', expect.objectContaining({ id: target, hasPendingPeerReview: false }));
     await expect(reviewPeerMessage(ctx, target, id, 2, 'deliver')).rejects.toThrow('changed');
     expect(flush).not.toHaveBeenCalled();
     expect(await call('agent_inbox', {}, target)).toEqual([]);

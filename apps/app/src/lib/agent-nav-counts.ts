@@ -1,12 +1,9 @@
 import type { AgentState, TerminalSession } from '@zana-ai/zcc-domain/product';
-import { threadStatusToAgentState } from '../components/thread/thread-timeline-model.js';
+import { threadAgentState, type ThreadAgentStateInput } from '../components/thread/thread-timeline-model.js';
 
-export interface AgentNavCountThread {
+export interface AgentNavCountThread extends ThreadAgentStateInput {
   projectId: string;
-  status: string;
   archivedAt?: number | null;
-  hasPendingInteraction?: boolean;
-  activity?: { activeBackgroundCommandCount?: number } | null;
 }
 
 function isLiveAgentProcess(session: Pick<TerminalSession, 'status'>): boolean {
@@ -52,7 +49,7 @@ export function agentNavCounts(input: {
   for (const thread of input.threads ?? []) {
     if (thread.archivedAt) continue;
     if (input.scopeProjectId && thread.projectId !== input.scopeProjectId) continue;
-    const state = threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity);
+    const state = threadAgentState(thread);
     if (state === 'blocked') {
       active += 1;
       blocked += 1;

@@ -126,7 +126,12 @@ exec cat > .peer-cli-input
     // Stop and ordinary user resume never approve a pending peer message.
     await request(`threads/${recipient}/send`, { input: 'delay:30000 stop this review', mode: 'auto' });
     await request(`threads/${recipient}/stop`, {}); await idle(recipient);
+    await window.getByTestId('nav-agents').click();
+    const reviewerCard = window.locator('.agent-card.is-thread').filter({ hasText: 'Reviewer' });
+    await expect(reviewerCard).toBeVisible();
+    await expect(reviewerCard).not.toHaveClass(/lane-blocked/);
     await sendTool(sender, 'agent_send', { to: recipient, message: 'Wait for the user to resume.' });
+    await expect(reviewerCard).toHaveClass(/lane-blocked/);
     await navigate(recipient);
     await expect(reviews.getByRole('button', { name: 'Deliver to thread' })).toBeDisabled();
     expect((await request(`threads/${recipient}/next-turn`)).items).toEqual([]);
@@ -148,6 +153,9 @@ exec cat > .peer-cli-input
     await sendTool(sender, 'agent_send', { to: recipient, message: 'Discard without starting a turn.' });
     await navigate(recipient); await reviews.getByRole('button', { name: 'Discard' }).click();
     await expect(reviews).toHaveCount(0);
+    await window.getByTestId('nav-agents').click();
+    await expect(reviewerCard).toBeVisible();
+    await expect(reviewerCard).not.toHaveClass(/lane-blocked/);
     expect(JSON.stringify(await request(`threads/${recipient}/events?limit=100`))).not.toContain('Discard without starting a turn.');
   } finally {
     if (sessionId) await window.evaluate(id => window.cc.terminals.close(id), sessionId).catch(() => undefined);

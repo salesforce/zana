@@ -18,7 +18,7 @@ import { ProviderIcon } from '@/components/thread/pickers/ProviderIcon';
 import { FleetKindChip } from '@/components/FleetKindChip';
 import { agentSessionTransport, modernSquadDescription, squadTransportClass, squadTransportKind, withModernSquadLabel } from '@/lib/squad-transport';
 import { isVisibleThread, threadFleetItem } from '@/components/fleet-item';
-import { threadStatusToAgentState } from '@/components/thread/thread-timeline-model';
+import { threadAgentState } from '@/components/thread/thread-timeline-model';
 import { useAgentCardActions, AgentCardMenu, clampMenuAnchor } from '@/components/agentCardActions';
 import { useThreadCardActions, ThreadCardMenu, openThreadMenu } from '@/components/threadCardActions';
 import { PromptModal } from '@/components/PromptModal';
@@ -490,7 +490,7 @@ export function AgentsListPane() {
       kind: 'thread',
       thread,
       projectName: nameById.get(thread.projectId) ?? 'Unknown',
-      state: threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity)
+      state: threadAgentState(thread)
     }));
     return [...agents, ...threadEntries];
   }, [live, unpinnedThreads, projects, exclusiveThreadList]);
@@ -513,7 +513,7 @@ export function AgentsListPane() {
     kind: 'thread' as const,
     thread,
     projectName: nameById.get(thread.projectId) ?? 'Unknown',
-    state: threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity)
+    state: threadAgentState(thread)
   }));
 
   const liveGroups: Array<{ key: string; label: string; entries: LiveEntry[] }> = [

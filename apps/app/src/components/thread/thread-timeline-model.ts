@@ -2,6 +2,13 @@ import type { AgentState } from '@zana-ai/zcc-domain/product';
 import type { ActiveThinking, ThreadTimelinePendingTodos } from '@zana-ai/zcc-domain/thread-runtime';
 import type { TimelineRow } from '@zana-ai/zcc-server-contract';
 
+export type ThreadAgentStateInput = {
+  status: string;
+  hasPendingInteraction?: boolean;
+  hasPendingPeerReview?: boolean;
+  activity?: { activeBackgroundCommandCount?: number } | null;
+};
+
 /** Live copy while a thread is busy and not streaming a thought. */
 export const THREAD_WORKING_PHRASES = [
   'Planning next move',
@@ -145,6 +152,11 @@ export function threadStatusToAgentState(
   if (isBusyThreadStatus(status)) return 'working';
   if ((activity?.activeBackgroundCommandCount ?? 0) > 0) return 'working';
   return 'idle';
+}
+
+export function threadAgentState(thread: ThreadAgentStateInput): AgentState {
+  if (thread.hasPendingPeerReview) return 'blocked';
+  return threadStatusToAgentState(thread.status, thread.hasPendingInteraction, thread.activity);
 }
 
 /** Visual tone for a thread status chip/dot. Errors keep the danger look without

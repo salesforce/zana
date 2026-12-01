@@ -171,6 +171,7 @@ vi.mock('@zana-ai/zcc-db', () => {
   })),
   addThreadPlanReference: vi.fn(),
   hasPendingInteractionForThread: vi.fn(() => false),
+  hasPendingPeerReviewForThread: vi.fn(() => false),
   countLiveThreadsForEnvironment: vi.fn(() => 1),
   countConversationThreadEvents: vi.fn(() => listConversationThreadEvents().length),
   conversationTimelineWindowStart: vi.fn(() => 1),

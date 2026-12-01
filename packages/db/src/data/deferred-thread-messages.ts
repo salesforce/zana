@@ -181,6 +181,12 @@ function recordQueueState(db: ZccDatabase, threadId: string, paused: boolean): v
   db.sqlite.prepare("DELETE FROM thread_events WHERE thread_id = ? AND type = 'client/queue/state' AND id <> ?").run(threadId, event.id);
 }
 
+export function hasPendingPeerReviewForThread(db: ZccDatabase, threadId: string): boolean {
+  return Boolean(db.sqlite.prepare(
+    "SELECT 1 FROM peer_review_messages WHERE owner_thread_id = ? AND status = 'pending' LIMIT 1"
+  ).get(threadId));
+}
+
 export function pauseDeferredThreadMessagesForThread(db: ZccDatabase, threadId: string): number {
   return db.transaction(() => {
     recordQueueState(db, threadId, true);

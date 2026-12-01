@@ -48,11 +48,12 @@ describe('agentNavCounts', () => {
       agentStateById: { a: 'working' },
       threads: [
         { projectId: 'p1', status: 'active', hasPendingInteraction: true },
+        { projectId: 'p1', status: 'idle', hasPendingPeerReview: true },
         { projectId: 'p1', status: 'active' },
         { projectId: 'p2', status: 'error' },
         { projectId: 'p1', status: 'active', hasPendingInteraction: true, archivedAt: 9 }
       ]
-    })).toEqual({ active: 3, blocked: 1 });
+    })).toEqual({ active: 4, blocked: 2 });
   });
 
   it('counts idle threads with leftover background commands as active', () => {

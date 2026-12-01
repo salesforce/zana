@@ -33,10 +33,10 @@ export function ThreadListEntry({
   const navigate = useNavigate();
   const modernSquad = isModernSquadThread(thread);
   const displayStatus = thread.runtime?.displayStatus ?? thread.status;
-  const waitingOnUser = displayStatus !== 'error' && Boolean(thread.hasPendingInteraction);
+  const waitingOnUser = thread.hasPendingPeerReview || (displayStatus !== 'error' && Boolean(thread.hasPendingInteraction));
   const working = showOngoingThreadWork(displayStatus, waitingOnUser);
   const workingPhrase = useThreadWorkingPhrase(working);
-  const tone = threadStatusTone(displayStatus, waitingOnUser);
+  const tone = thread.hasPendingPeerReview ? 'blocked' : threadStatusTone(displayStatus, waitingOnUser);
   const statusLabel = threadStatusLabel(displayStatus, waitingOnUser, null, workingPhrase);
   const routeProjectId = projectId ?? null;
   const listIndicator = resolveThreadListIndicator(threadListIndicatorState(thread));
