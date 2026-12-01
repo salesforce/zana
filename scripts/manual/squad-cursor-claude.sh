@@ -10,7 +10,8 @@ need git; need node; need cursor-agent; need claude
 new_scratch
 write_persona engineer cursor-yolo "You are ENGINEER-TAG. Create hello.txt containing hello, then report it via the inbox." '[]'
 write_persona reviewer claude "You are REVIEWER-TAG. Read the engineer's result, confirm hello.txt exists and says hello, then finish." '[]'
-write_team cursor-claude engineer reviewer
+write_persona lead cursor-yolo "You are LEAD-TAG, the coordinator. Give the engineering step to the ENGINEER-TAG seat and the review step to the REVIEWER-TAG seat; do not do the work yourself." '[]'
+write_team cursor-claude lead engineer reviewer
 register_project
 cat <<EOT
 
