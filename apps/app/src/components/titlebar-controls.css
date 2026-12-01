@@ -13,13 +13,25 @@
    while it is open and yield to modal dialogs and the command palette. */
 body:has(.host-install-drawer):not(:has([aria-modal='true'], .palette-backdrop)) .titlebar-controls { z-index: 111; }
 .app-shell .titlebar-controls > .titlebar-bell { position: relative; inset: auto; transform: none; width: 28px; height: 28px; }
+.titlebar-view-controls {
+  display: flex; align-items: center; gap: 4px; padding: 2px;
+  background: var(--bg-panel); border: 1px solid var(--border-strong);
+  border-radius: 7px; box-shadow: 0 1px 3px #0000000d;
+}
+.titlebar-overflow { position: relative; }
+.titlebar-overflow::before {
+  content: ''; position: absolute; left: -2px; top: 4px; bottom: 4px;
+  width: 1px; background: var(--border-strong); pointer-events: none;
+}
 .titlebar-more {
-  display: grid; place-items: center; width: 32px; height: 28px; padding: 0;
-  background: var(--bg-panel); color: var(--text-muted); border: 1px solid var(--border); border-radius: 7px; cursor: pointer;
+  width: var(--titlebar-segment-size); height: var(--titlebar-segment-size);
+  display: grid; place-items: center; padding: 0;
+  background: transparent; color: var(--text-muted); border: 0; border-radius: 4px; cursor: pointer;
 }
 .titlebar-more:hover, .titlebar-more[aria-expanded='true'] { color: var(--text-primary); background: var(--bg-hover); }
+.titlebar-more[aria-expanded='true'] > svg { transform: rotate(180deg); }
 .titlebar-more-panel {
-  position: absolute; top: calc(100% + 6px); right: 0; width: min(240px, calc(100vw - 20px));
+  position: absolute; top: calc(100% + 9px); right: 0; width: min(240px, calc(100vw - 20px));
   max-height: calc(100dvh - var(--titlebar-h) - 16px); overflow-y: auto; padding: 5px;
   color: var(--text-primary); background: var(--bg-panel); border: 1px solid var(--border-strong);
   border-radius: 9px; box-shadow: 0 8px 28px #0003; text-align: left;
@@ -34,13 +46,19 @@ body:has(.host-install-drawer):not(:has([aria-modal='true'], .palette-backdrop))
 .titlebar-more-panel svg { color: var(--text-muted); flex-shrink: 0; }
 .titlebar-control-count { margin-left: auto; color: var(--accent-blue); font-size: 11px; }
 .titlebar-control-divider { margin: 4px; border-top: 1px solid var(--border); }
-.titlebar-control-view { display: flex; align-items: center; justify-content: space-between; font-size: 12px; padding: 5px 9px; }
-.titlebar-control-view .basic-ui-mode-switch { position: static; transform: none; box-shadow: none; }
-.titlebar-control-view .basic-ui-mode-switch button { width: auto; padding: 2px 7px; font-size: 11px; }
 .titlebar-controls button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: -2px; }
-.app-shell .titlebar-controls > .help-menu { position: absolute; right: 0; top: 0; transform: none; width: 0; height: 100%; }
+.app-shell .titlebar-overflow > .help-menu { position: absolute; right: 0; top: 0; transform: none; width: 0; height: 100%; }
 .titlebar-controls .help-tutorial-discovery, .titlebar-controls .help-menu-popover { right: 0; }
-.titlebar-controls .help-discovery-pointer { right: 10px; }
-/* Reserve the mounted controls plus the trailing gutter and space before the tabs. */
-.titlebar:has(> .titlebar-controls) .titlebar-threads { right: calc(48px + var(--windows-caption-reserve, 0px)); }
-.titlebar:has(> .titlebar-controls > .titlebar-bell) .titlebar-threads { right: calc(81px + var(--windows-caption-reserve, 0px)); }
+.titlebar-controls .help-discovery-pointer { right: calc(var(--titlebar-segment-size) / 2 - 5px); }
+/* Reserve the segments, active label, frame and gutters before placing the tabs. */
+.titlebar:has(> .titlebar-controls) {
+  --titlebar-segment-size: 26px;
+  --titlebar-view-label-space: 0px;
+  --titlebar-controls-reserve: calc(3 * var(--titlebar-segment-size) + var(--titlebar-view-label-space) + 28px + var(--titlebar-bell-space, 0px) + var(--windows-caption-reserve, 0px));
+}
+@media (min-width: 840px) {
+  .titlebar:has(> .titlebar-controls) { --titlebar-view-label-space: 58px; }
+  .titlebar-view-controls button[aria-pressed='true'] .basic-ui-mode-label { display: inline; }
+}
+.titlebar:has(> .titlebar-controls > .titlebar-bell) { --titlebar-bell-space: 33px; }
+.titlebar:has(> .titlebar-controls) .titlebar-threads { right: var(--titlebar-controls-reserve); }

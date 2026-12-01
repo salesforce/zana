@@ -11,8 +11,23 @@
 .machine-project-name small { font-size: 10px; font-weight: 400; color: var(--text-muted); margin-left: auto; }
 .machine-project-status { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--text-muted); }
 .machine-project-status.online { background: var(--success, #28834a); }
+.sidebar-projects-header--single-machine { gap: 3px; padding-inline-start: 6px; }
+.sidebar-projects-header--single-machine .sidebar-projects-heading { flex: none; gap: 4px; }
+.sidebar-projects-header--single-machine .list-header-actions { flex: none; gap: 3px; }
+.machine-project-chip {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 110px;
+  margin-inline-start: auto; padding: 3px 5px; border: 1px solid var(--border);
+  border-radius: 5px; background: transparent; color: var(--text-muted); font-size: 11px; cursor: pointer;
+}
+.machine-project-chip:is(:hover, [aria-expanded='true']) { background: var(--sidebar-hover); color: var(--text-primary); }
+.machine-project-chip svg { flex: none; }
+.machine-project-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .machine-project-add { display: grid; place-items: center; width: 22px; height: 24px; padding: 0; border-radius: 4px; }
 .machine-project-add:hover { background: var(--bg-elevated); }
+.sidebar-projects-header--single-machine .machine-project-add {
+  height: 22px; border: 0; border-radius: 7px; background: var(--bg-elevated); color: var(--text-primary);
+}
+.sidebar-projects-header--single-machine .machine-project-add:hover { background: var(--bg-hover); }
 .machine-project-children { margin: 2px 0 5px 14px; border-left: 1px solid var(--border); padding-left: 4px; }
 .machine-project-add-child { display: flex; align-items: center; gap: 7px; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 7px 10px; font-size: 11px; }
 .machine-project-children .project-select { min-width: 0; }

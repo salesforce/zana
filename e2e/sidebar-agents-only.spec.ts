@@ -45,7 +45,7 @@ setInterval(() => {}, 1000);
   await expect(rail.getByTestId('project-thread-row')).toHaveCount(2);
   await captureElectronScreenshot(app.electron, window, testInfo.outputPath('sidebar-projects-view.png'), projectsSection);
 
-  const search = rail.getByRole('textbox', { name: 'Filter machines, projects or chats' });
+  const search = rail.getByRole('textbox', { name: 'Filter projects or chats' });
   await search.fill('AUTO-FORWARD');
   await expect(rail.getByTestId('project-thread-row')).toHaveCount(1);
   await expect(rail.getByTestId('project-thread-row')).toContainText('Check my auto-forward ticket');

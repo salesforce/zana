@@ -99,6 +99,48 @@ function renderList(placement: 'sidebar' | 'pane' = 'sidebar') {
   render(<MemoryRouter><ProjectsList placement={placement} /><LocationProbe /></MemoryRouter>);
 }
 
+it('moves the only machine into the header and restores groups when an offline machine is added', () => {
+  h.hosts = [{ id: 'laptop', name: 'Laptop', status: 'connected', isPrimary: true }] as typeof h.hosts;
+  h.collapsedSections = { 'sidebar:machine:local': true };
+  const { rerender } = render(<MemoryRouter><ProjectsList placement="sidebar" /></MemoryRouter>);
+  const chip = screen.getByRole('button', { name: /^Machine actions for .*online$/ });
+  const search = screen.getByRole('textbox', { name: 'Filter projects or chats' });
+  expect(screen.getByRole('button', { name: 'Collapse Projects section' })).toBeTruthy();
+  expect(document.querySelector('.machine-project-heading, .machine-project-children')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Open local-core' })).toBeTruthy();
+
+  fireEvent.change(search, { target: { value: 'missing' } });
+  expect(screen.getByRole('status').textContent).toContain('No projects or chats match');
+  expect(chip.isConnected).toBe(true);
+  fireEvent.change(search, { target: { value: '' } });
+
+  fireEvent.click(chip);
+  const actions = screen.getByRole('menu', { name: 'Machine actions' });
+  expect(within(actions).getByRole('menuitem', { name: 'View projects' })).toBe(document.activeElement);
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+  expect(within(actions).getByRole('menuitem', { name: 'Refresh projects' })).toBe(document.activeElement);
+  fireEvent.keyDown(document.activeElement!, { key: 'End' });
+  expect(within(actions).getByRole('menuitem', { name: 'Connect a machine' })).toBe(document.activeElement);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(document.activeElement).toBe(chip);
+  expect(chip.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(chip);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Connect a machine' }));
+  expect(h.openSetup).toHaveBeenLastCalledWith({ kind: 'machine' });
+
+  fireEvent.click(screen.getByRole('button', { name: /^Add project on / }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'New folder' }));
+  expect(h.openSetup).toHaveBeenLastCalledWith(expect.objectContaining({
+    kind: 'project', mode: 'create', group: expect.objectContaining({ hostId: 'laptop' })
+  }));
+  h.hosts = [...h.hosts, { id: 'remote', name: 'Devbox', status: 'disconnected' } as typeof h.hosts[number]];
+  rerender(<MemoryRouter><ProjectsList placement="sidebar" /></MemoryRouter>);
+  expect(chip.isConnected).toBe(false);
+  expect(screen.getByRole('button', { name: 'Collapse Machines section' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Expand This machine' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Devbox', exact: true })).toBeTruthy();
+});
+
 function chooseView(label: 'Projects' | 'Agents only') {
   fireEvent.click(screen.getByRole('button', { name: 'Organize projects' }));
   fireEvent.click(screen.getByRole('menuitemradio', { name: label }));
@@ -156,7 +198,7 @@ describe('ProjectsList agents-only view', () => {
     renderList();
     expect(screen.getByRole('button', { name: 'Open local-core' })).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Agents' })).toBeNull();
-    expect(screen.getByPlaceholderText('Filter machines, projects or chats')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Filter projects or chats')).toBeTruthy();
   });
 
   it('finds older chat titles in collapsed projects without changing the saved tree', () => {
@@ -168,7 +210,7 @@ describe('ProjectsList agents-only view', () => {
       { ...thread('archived', 'p2', 'Release archive', 3), archivedAt: 4 }
     ];
     renderList();
-    const input = screen.getByRole('textbox', { name: 'Filter machines, projects or chats' });
+    const input = screen.getByRole('textbox', { name: 'Filter projects or chats' });
     fireEvent.change(input, { target: { value: '  RELEASE  ' } });
     expect(screen.getByRole('button', { name: 'Release checklist' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open zana-builder' })).toBeNull();
@@ -299,7 +341,7 @@ describe('ProjectsList empty project filter', () => {
     expect(getProject('Default Project')).toBeTruthy();
     expect(getProject('empty-one')).toBeNull();
     expect(getProject('archived-only')).toBeNull();
-    expect(document.querySelector('.machine-project-name small')?.textContent).toBe('3');
+    expect(document.querySelectorAll('.sidebar-projects-body .project-item')).toHaveLength(3);
 
     getFilter().focus();
     fireEvent.keyDown(getFilter(), { key: 'Escape' });
@@ -313,7 +355,7 @@ describe('ProjectsList empty project filter', () => {
     expect(getOrganize().classList.contains('on')).toBe(false);
     expect(getProject('empty-one')).toBeTruthy();
     expect(getProject('archived-only')).toBeTruthy();
-    expect(document.querySelector('.machine-project-name small')?.textContent).toBe('5');
+    expect(document.querySelectorAll('.sidebar-projects-body .project-item')).toHaveLength(5);
   });
 
   it('keeps selected projects and machine actions available, and combines with search', () => {
@@ -478,7 +520,7 @@ it('uses the registered plugin title and default icon when a creator supplies no
   h.hosts = [{ id: 'local', name: 'Laptop', isPrimary: true, status: 'connected' }] as typeof h.hosts;
   h.creators = [{ id: 'new', pluginId: 'crm', generation: 1, title: 'CRM project', component: () => null, run: ctx => { ctx.openDialog(); } }];
   renderList();
-  fireEvent.click(within(document.querySelector('[data-machine-id="local"]') as HTMLElement).getByRole('button', { name: /^Add project on / }));
+  fireEvent.click(screen.getByRole('button', { name: /^Add project on / }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'CRM project' }));
   expect(h.openSetup).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'plugin', state: expect.objectContaining({ title: 'CRM project', params: null }) }));
 });

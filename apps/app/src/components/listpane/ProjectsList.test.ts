@@ -228,7 +228,7 @@ describe('sidebar workspace header menus', () => {
     expect(source).toContain('launchCreateProjectAction(action)');
     expect(source).toContain("openSetup({ kind: 'plugin'");
     const addMenu = source.slice(source.indexOf('<MachineProjectAddMenu'));
-    expect(addMenu).toContain('group.machine.primary ? createProjectActions.map');
+    expect(addMenu).toContain('machine.primary ? createProjectActions.map');
     expect(addMenu).toContain('launchCreateProjectAction(action)');
     const organizeBlock = source.slice(
       source.indexOf('aria-label="Organize projects"'),

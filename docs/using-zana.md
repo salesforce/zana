@@ -9,16 +9,35 @@ surfaces) → a **list pane** (what's inside the selected surface) → the
 **main pane** (threads, terminals, and panels). Everything below is reachable
 from the sidebar.
 
-In the **Machines** sidebar, open **Organize projects** and turn on **Hide empty
+The expanded desktop sidebar uses narrow gutters to give names more room.
+Drag its right edge to resize it.
+
+With one machine, the expanded desktop sidebar lists projects directly under
+**Projects**. Click the machine name in the header for its actions, or use **+**
+to add a project on that machine. With multiple machines, the sidebar groups
+projects by machine.
+
+In the sidebar, open **Organize projects** and turn on **Hide empty
 projects** to hide projects with no visible threads or CLI agents. Zana remembers
 your choice and keeps machine headings, Default Project, and your selected
 project visible.
+
+## Basic and Advanced
+
+Switch between **Basic** for conversations and **Advanced** for the full set of
+tools using the controls at the top right. Hover over either button or Tab to
+it to see the view name. On wider windows, the highlighted button also shows
+its name. The down arrow opens **More controls**, including notifications and
+appearance.
+
+In either view, a neutral highlight marks the conversation open in the sidebar.
 
 ## Custom views
 
 Turn on **Settings → Experimental → Custom views** to choose a view from the
 top bar. In **Customize view**, choose which pages, bots, and project sections
-appear in your sidebar. You can also choose which pages appear in Basic.
+appear in your sidebar. Use the move buttons there to reorder sections such as
+**Pinned bots**. You can also choose which pages appear in Basic.
 
 To build a personal page, open **Customize with AI** and describe what you
 need. For example, ask “Build a launch checklist with a completion counter.”

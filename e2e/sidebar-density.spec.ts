@@ -23,21 +23,47 @@ test('the expanded desktop sidebar fits more rows and keeps both lines of each t
 
   await win.getByTestId('nav-inbox').click();
   const sidebar = win.locator('.sidebar--global');
-  const filter = sidebar.getByRole('textbox', { name: 'Filter machines, projects or chats' });
+  const filter = sidebar.getByRole('textbox', { name: 'Filter projects or chats' });
   const project = sidebar.locator('.project-item').filter({ has: win.getByRole('button', { name: 'Open sidebar-density-project', exact: true }) });
   const thread = sidebar.getByRole('button', { name: 'Sidebar density sample', exact: true });
   await expect(win.locator('.app-shell')).toHaveAttribute('data-mobile', 'false');
   await expect(filter).toBeInViewport();
   await expect(thread).toBeInViewport();
   await expect(sidebar.getByTestId('nav-inbox')).toHaveCSS('min-height', '26px');
-  await expect(sidebar.locator('.machine-project-heading').first()).toHaveCSS('min-height', '28px');
+  await expect(sidebar.getByRole('button', { name: 'Collapse Projects section' })).toBeVisible();
+  const machine = sidebar.getByRole('button', { name: /^Machine actions for / });
+  await expect(machine).toBeVisible();
+  await expect(sidebar.locator('.machine-project-heading, .machine-project-children')).toHaveCount(0);
+  await machine.press('Enter');
+  const machineMenu = win.getByRole('menu', { name: 'Machine actions' });
+  await expect(machineMenu.getByRole('menuitem', { name: 'View projects' })).toBeFocused();
+  await win.keyboard.press('ArrowDown');
+  await expect(machineMenu.getByRole('menuitem', { name: 'Refresh projects' })).toBeFocused();
+  await win.keyboard.press('Escape');
+  await expect(machine).toBeFocused();
   await expect(project).toHaveCSS('min-height', '26px');
+
+  const gutters = await sidebar.evaluate((rail) => {
+    const shell = rail.closest('.app-shell')!.getBoundingClientRect();
+    const content = rail.querySelector('.sidebar-sections')!.getBoundingClientRect();
+    const resizer = rail.querySelector('.sidebar-resizer')!.getBoundingClientRect();
+    return {
+      left: content.left - shell.left,
+      right: resizer.right - content.right,
+      handleOverlapsContent: resizer.left < content.right
+    };
+  });
+  expect(gutters).toEqual({ left: 8, right: 8, handleOverlapsContent: false });
 
   const [projectBox, threadBox] = await Promise.all([project.boundingBox(), thread.boundingBox()]);
   expect(projectBox!.height).toBeLessThan(30);
   expect(Math.round(threadBox!.height)).toBe(31);
   await expect(thread.locator('.project-terminal-name')).toHaveText('Sidebar density sample');
   await expect(thread.locator('.project-terminal-detail')).toContainText('· Thread');
+  expect(await thread.evaluate((row) => {
+    const icon = row.querySelector('.tab-profile-icon')!.getBoundingClientRect();
+    return icon.left - row.getBoundingClientRect().left;
+  })).toBe(4);
   expect(await thread.evaluate((row) => {
     const bounds = row.getBoundingClientRect();
     const title = row.querySelector('.project-terminal-name')!.getBoundingClientRect();

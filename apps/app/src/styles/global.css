@@ -842,18 +842,16 @@ button.statusbar-update {
 }
 
 .titlebar-title {
-  /* Centered via the flex container; the bell is absolutely positioned so it
-     never shifts the title off-center. Long project names truncate instead of
-     colliding with traffic lights or the titlebar actions. */
+  /* Keep the title centered and truncate it before it reaches the controls. */
   display: block;
-  max-width: min(46vw, 420px);
+  max-width: min(46vw, 420px, calc(100% - 2 * var(--titlebar-controls-reserve, 0px)));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .app-shell[data-windows-caption='true'] .titlebar-title {
-  max-width: min(40vw, 360px);
+  max-width: min(40vw, 360px, calc(100% - 2 * var(--titlebar-controls-reserve, 0px)));
 }
 
 /* Single-project views: the centered name is the project actions trigger. */

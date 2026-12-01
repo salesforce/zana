@@ -41,7 +41,7 @@ test('machine menus open nonmodal setup pages and retain drafts across navigatio
   const page = app.window;
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  const local = page.locator('.machine-project-group').filter({ has: page.locator('.machine-project-name .lucide-laptop') });
+  const local = page.locator('.sidebar--global');
   await expect(local).toBeVisible();
   const add = local.getByRole('button', { name: /^Add project on / });
   await add.click();
@@ -54,7 +54,8 @@ test('machine menus open nonmodal setup pages and retain drafts across navigatio
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await create.getByRole('textbox', { name: 'Folder name' }).fill('new-api');
   await create.getByRole('textbox', { name: 'Parent folder', exact: true }).fill(home);
-  await page.getByRole('button', { name: 'Connect a machine', exact: true }).click();
+  await local.getByRole('button', { name: /^Machine actions for / }).click();
+  await page.getByRole('menuitem', { name: 'Connect a machine', exact: true }).click();
   const connect = page.getByRole('region', { name: 'Connect a machine', exact: true });
   await expect(connect).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);

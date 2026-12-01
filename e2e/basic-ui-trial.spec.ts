@@ -113,44 +113,93 @@ test('the New Window sidebar button is available only in Advanced view', async (
   await secondWindow.close();
 });
 
-test('desktop controls expand on demand and reserve room for native caption buttons', async ({ app }, testInfo) => {
+test('desktop view switch and dropdown share a frame clear of tabs and native captions', async ({ app }, testInfo) => {
   const page = app.window;
   await dismissConsentOverlays(page);
   const bell = page.locator('.titlebar-bell');
-  const more = moreControls(page);
+  const frame = page.locator('.titlebar-view-controls');
+  const more = frame.getByRole('button', { name: 'More controls' });
+  const switcher = frame.getByRole('group', { name: 'Interface view' });
+  const tabs = page.getByTestId('application-tabs');
+  const visibleTooltip = (button: Locator) => button.evaluate(node => {
+    const tip = getComputedStyle(node, '::after');
+    return tip.visibility === 'visible' && tip.opacity === '1' ? tip.content : null;
+  });
   for (const width of [1440, 640]) {
     await resize(app, width, 900);
+    await expect(switcher).toBeInViewport();
+    const frameWidth = (await frame.boundingBox())!.width;
     for (const mode of ['advanced', 'basic'] as const) {
-      await selectTitlebarControl(page, mode === 'basic' ? basic(page) : advanced(page));
+      const selected = mode === 'basic' ? basic(page) : advanced(page);
+      const other = mode === 'basic' ? advanced(page) : basic(page);
+      const label = mode === 'basic' ? 'Basic' : 'Advanced';
+      const otherLabel = mode === 'basic' ? 'Advanced' : 'Basic';
+      await page.mouse.move(0, 0);
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      await selected.press('Enter');
       await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', mode);
+      await expect(selected).toHaveAccessibleName(`${label} view`);
+      await expect(selected).toHaveAttribute('aria-pressed', 'true');
+      await expect(other).toHaveAttribute('aria-pressed', 'false');
+      await expect(selected).toBeFocused();
+      await expect.poll(() => visibleTooltip(selected)).toBe(JSON.stringify(`${label} view`));
+      await other.hover();
+      await expect.poll(() => visibleTooltip(other)).toBe(JSON.stringify(`${otherLabel} view`));
+      expect(await visibleTooltip(selected)).toBeNull();
+      await expect(other.locator('.basic-ui-mode-label')).toBeHidden();
+      const selectedLabel = selected.locator('.basic-ui-mode-label');
+      const switchBounds = (await switcher.boundingBox())!;
+      const selectedBounds = (await selected.boundingBox())!;
+      const moreBounds = (await more.boundingBox())!;
+      expect((await frame.boundingBox())!.width).toBeCloseTo(frameWidth, 1);
+      expect(switchBounds.x + switchBounds.width).toBeLessThan(moreBounds.x);
+      expect((await other.boundingBox())!.width).toBeCloseTo(moreBounds.width, 1);
+      expect(moreBounds.height).toBe(selectedBounds.height);
+      expect(moreBounds.y).toBe(selectedBounds.y);
+      if (width === 1440) {
+        await expect(selectedLabel).toBeVisible();
+        await expect(selectedLabel).toHaveText(label);
+        expect(selectedBounds.width).toBeGreaterThan(moreBounds.width);
+      } else {
+        await expect(selectedLabel).toBeHidden();
+        expect(selectedBounds.width).toBeCloseTo(moreBounds.width, 1);
+      }
       await expect(bell).toHaveCount(0);
-      await expect(more).toBeFocused();
       await more.press('Enter');
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
       const menu = page.getByRole('group', { name: 'Title bar controls' });
       await expect(menu.getByRole('button', { name: 'Notifications' })).toBeFocused();
-      await expect(menu.getByRole('group', { name: 'Interface view' })).toBeInViewport();
+      const menuBounds = (await menu.boundingBox())!;
+      expect(menuBounds.x + menuBounds.width).toBeCloseTo(moreBounds.x + moreBounds.width, 1);
+      await expect(menu.getByRole('group', { name: 'Interface view' })).toHaveCount(0);
       await expect(menu.getByRole('button', { name: /^Switch to .* mode/ })).toBeVisible();
       await expect(menu.getByRole('button', { name: 'Followed agents' })).toHaveCount(mode === 'advanced' ? 1 : 0);
-      const selected = menu.getByRole('button', { pressed: true });
       await more.hover();
       const selectionColor = await selected.evaluate(node => getComputedStyle(node).backgroundColor);
       await selected.hover();
       await expect(selected).toHaveCSS('background-color', selectionColor);
+      expect(await visibleTooltip(selected)).toBeNull();
       await captureTrialScreenshot(app, testInfo.outputPath(`more-controls-${mode}-${width}.png`));
       await page.keyboard.press('Escape');
       await expect(more).toBeFocused();
     }
   }
-  await openNotifications(page);
-  await expect(bell).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(bell).toHaveCount(0);
-  await expect(more).toBeFocused();
+  await advanced(page).click();
+  await expect(tabs).toBeVisible();
   await page.locator('.app-shell').evaluate(node => {
     node.setAttribute('data-windows-caption', 'true');
     (node as HTMLElement).style.setProperty('--windows-caption-reserve', '142px');
   });
-  expect(await more.evaluate(node => innerWidth - node.getBoundingClientRect().right)).toBeGreaterThanOrEqual(142);
+  expect(await frame.evaluate(node => innerWidth - node.getBoundingClientRect().right)).toBeGreaterThanOrEqual(142);
+  const tabsRight = () => tabs.evaluate(node => node.getBoundingClientRect().right);
+  const left = (control: Locator) => control.evaluate(node => node.getBoundingClientRect().left);
+  expect(await tabsRight()).toBeLessThan(await left(frame));
+  await openNotifications(page);
+  await expect(bell).toBeVisible();
+  expect(await tabsRight()).toBeLessThan(await left(bell));
+  await page.keyboard.press('Escape');
+  await expect(bell).toHaveCount(0);
+  await expect(more).toBeFocused();
 });
 
 test('theme shortcut persists across both views and search focus surrounds the rounded field', async ({ app }, testInfo) => {
@@ -553,6 +602,9 @@ test('Basic chooses a conversation layout from the three dots and remembers it a
   await expect(selected.locator('.basic-ui-chat-project')).toHaveText('Website');
   await selected.click();
   await expect(page).toHaveURL(new RegExp(`/threads/${website.ids[0]}$`));
+  await expect(selected).toHaveCSS('background-color', 'rgb(240, 243, 246)');
+  await expect(selected).toHaveCSS('border-top-left-radius', '4px');
+  await expect(selected.locator('..')).toHaveCSS('box-shadow', 'none');
   await openLayout();
   await expect(menu.getByRole('menuitemradio', { name: 'Quiet list' })).toHaveAttribute('aria-checked', 'true');
   await menu.getByRole('menuitemradio', { name: 'By project' }).click();
