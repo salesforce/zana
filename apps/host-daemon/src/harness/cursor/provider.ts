@@ -320,6 +320,11 @@ export class CursorProvider extends BaseLaunchProvider {
     return out === undefined ? undefined : cursorEngineRefusal(out);
   }
 
+  /** On Grok Build the seat's sessions live in its per-seat home, so a later launch cannot reopen them. */
+  seatSessionNotResumable(input?: SeatPluginInput): boolean {
+    return this.localEngine(input) === 'grok';
+  }
+
   /** A remote Cursor seat needs cursor-agent on the PATH and a logged-in account there (`status` reports a logged-out CLI). */
   seatRemoteRequirements(): SeatRemoteRequirements {
     return {

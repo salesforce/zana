@@ -650,6 +650,13 @@ export interface LaunchProvider {
   /** Why the installed CLI cannot carry a seat even though the harness supports it (wrong engine behind the binary name), or undefined. Local launches only; remote uses `seatRemoteRequirements`. */
   seatLocalRefusal?(input?: SeatPluginInput): string | undefined;
 
+  /**
+   * True when a local seat's native session cannot be reopened by a later launch, so a restore or respawn must
+   * start a fresh session instead of `--resume` (the persona and gate are re-sent on every launch). Grok Build
+   * keeps a seat's sessions in the seat's own home, which goes away with the seat (#804).
+   */
+  seatSessionNotResumable?(input?: SeatPluginInput): boolean;
+
   /** What a remote host needs for this harness's seat plugin; required alongside `squadSeat.remoteGate`. */
   seatRemoteRequirements?(): SeatRemoteRequirements;
 

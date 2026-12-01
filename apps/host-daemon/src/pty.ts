@@ -1470,6 +1470,11 @@ export class PtyManager extends EventEmitter {
     // mapping lives in the registry; PtyManager dispatches through the seam and
     // never names a provider in its launch logic).
     const provider = providerFor(effectiveProfile);
+    // A seat whose native sessions die with its seat root starts a fresh session; the persona and deny gate
+    // are re-sent on every launch, so nothing is lost but the chat history (#804).
+    if (opts.squadSeat && opts.resumeSessionId && provider.seatSessionNotResumable?.({ profile: effectiveProfile, config: opts.config })) {
+      opts = { ...opts, resumeSessionId: undefined };
+    }
     const caps = provider.capabilities(effectiveProfile);
     // Auto mode (Claude Code's native classifier-backed --permission-mode auto)
     // is the default for interactive claude launches. Resolve it up front: it

@@ -222,6 +222,27 @@ describe('Cursor Squad seat launch', () => {
         rmSync(realHome, { recursive: true, force: true });
       }
     });
+    it('starts a fresh session instead of --resume, because the seat home dies with the seat, and keeps the persona', () => {
+      versionProbe.mockReturnValue('grok 2.0.6\n');
+      const realHome = mkdtempSync(join(tmpdir(), 'grok-real-'));
+      writeFileSync(join(realHome, 'auth.json'), JSON.stringify({ 'cursor::session': { expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString() } }));
+      const prior = process.env.GROK_HOME;
+      process.env.GROK_HOME = realHome;
+      try {
+        create(persona(), { resumeSessionId: 'old-session-id' });
+        const call = spawns[0]!;
+        expect(call.args).not.toContain('--resume');
+        expect(call.args.join(' ')).not.toContain('old-session-id');
+        expect(flagValue(call.args, '--rules')).toBe(PERSONA_TEXT);
+      } finally {
+        if (prior === undefined) delete process.env.GROK_HOME; else process.env.GROK_HOME = prior;
+        rmSync(realHome, { recursive: true, force: true });
+      }
+    });
+    it('keeps --resume on the legacy engine, whose sessions survive the seat', () => {
+      create(persona(), { resumeSessionId: 'old-session-id' });
+      expect(spawns[0]!.args).toContain('old-session-id');
+    });
     it('refuses the spawn when the shared Grok login is missing', () => {
       versionProbe.mockReturnValue('grok 2.0.6\n');
       const prior = process.env.GROK_HOME;
