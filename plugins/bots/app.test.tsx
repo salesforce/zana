@@ -22,6 +22,7 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
 }));
 
 import { AdvancedBots, BasicBots, BotAvatar, BotActivityPanel, BotsPanel, BotThreadIcon, BotThreadProfile, BotThreadTitle, botState, cronFor } from './app.tsx';
+import { profileDirectory } from './src/profile-directory.js';
 
 const memoryRpc = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const scout = {
@@ -50,6 +51,25 @@ it('registers the Bots nav panel', () => {
     { id: 'threads', title: 'Bots', icon: 'Bot' },
     expect.objectContaining({ id: 'profile', experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile })
   ]));
+});
+
+it('routes profile bot discovery, opening and record conversations to the contributing plugin', async () => {
+  const pluginId = 'team-bots';
+  const bot = 'scout';
+  const page = { pluginId: 'crm', panel: 'accounts', page: { title: 'Northwind' } };
+  const send = { prompt: 'Prepare for the call', requestId: 'request-1' };
+  memoryRpc.mockResolvedValueOnce([scout]).mockResolvedValueOnce('bot-thread')
+    .mockResolvedValueOnce(null).mockResolvedValueOnce('record-thread');
+  await expect(profileDirectory.list(pluginId)).resolves.toEqual([scout]);
+  await expect(profileDirectory.open(pluginId, bot)).resolves.toBe('bot-thread');
+  await expect(profileDirectory.recordThread!(pluginId, bot, page)).resolves.toBeNull();
+  await expect(profileDirectory.recordThread!(pluginId, bot, page, send)).resolves.toBe('record-thread');
+  expect(memoryRpc.mock.calls).toEqual([
+    [pluginId, 'profileDirectory'],
+    [pluginId, 'openProfileBot', { bot }],
+    [pluginId, 'recordThread', { bot, page, send: undefined }],
+    [pluginId, 'recordThread', { bot, page, send }],
+  ]);
 });
 
 it('shows working and recent rows, links to threads or the bot profile, and recovers after a failed refresh', async () => {

@@ -115,6 +115,11 @@ describe('bots plugin', () => {
     await expect(harness.callRpc('update',{bot:local.id,patch:{recordKinds:['other/Cat']}})).rejects.toThrow('record types');
     await create({name:'My independent helper',recordKinds:['salesforce/Case']});
     const [,custom]=await harness.callRpc('profileDirectory',{}) as any[];expect(custom.templateKey).toBeUndefined();expect(custom.recordKinds).toEqual(['salesforce/Case']);
+    await record({ bot: custom.id, page: { ...page, page: { ...page.page, mention: { providerId: 'crm-record', itemId: 'case~org.user~2' } } } });
+    const customInstructions = configure('record-thread', sdk.mock.lastCall![0].pluginMetadata).instructions;
+    expect(customInstructions).toContain('You are My independent helper');
+    expect(customInstructions).toContain('Use the bound record for facts');
+    expect(customInstructions).not.toContain('<<<personality');
     await harness.callRpc('remove',{bot:local.id});
     const replacement = await create({templateKey:'meeting-prep'}) as typeof local;
     expect(replacement.id).toBe(local.id);

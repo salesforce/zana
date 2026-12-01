@@ -42,6 +42,11 @@ describe('registerPersonasIpc plugin contribution bridge', () => {
     expect(get).toHaveBeenCalledWith('builtin:customize-view');
     expect(run).toHaveBeenCalledTimes(2);
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o', disableTools: true }), vars);
+    const ordinary = { id: 'meeting-notes', provider: 'openai', model: 'gpt-4o' };
+    get.mockReturnValueOnce(ordinary);
+    settings.customViewsEnabled = false;
+    await expect(testChannel[1]({} as never, ordinary.id, { notes: 'Review' })).resolves.toMatchObject({ ok: true });
+    expect(run).toHaveBeenLastCalledWith(ordinary, { notes: 'Review' });
   });
 
   it('forwards a plugin persona/team contribution to the host-stamped registry, rejecting a missing pluginId', async () => {

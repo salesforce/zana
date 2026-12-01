@@ -7,7 +7,7 @@
  */
 
 import { choosePicklistValue, openPicklist } from '../../../../scripts/testing/picklist.js';
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, within, screen, waitFor, fireEvent, cleanup as cleanupDom } from '@testing-library/react';
 import type { ModuleHost } from './host.js';
 import { SettingsView } from './SettingsView.js';
@@ -44,6 +44,31 @@ describe('SettingsView grouped nav shell', () => {
     expect(Array.from(container.querySelectorAll('h2')).find((h) => h.textContent === 'Settings')).toBeFalsy();
     expect(container.querySelector('.prm-settings-nav')).toBeTruthy();
     expect(container.querySelector('.prm-settings-pane')).toBeTruthy();
+  });
+
+  it('adds a repository using the organization selected in the manual form', async () => {
+    const host = makeHost({
+      listRepos: { ok: true, repos: [] },
+      listOrgs: { ok: true, orgs: [
+        { host: 'github.com', login: 'engineering', shortHost: 'github' },
+        { host: 'git.example.org', login: 'partners', shortHost: 'enterprise' },
+      ] },
+      addRepository: { ok: true },
+    });
+    const call = vi.spyOn(host, 'call');
+    const settings: PrMonitorSettings = { ...DEFAULT_PR_MONITOR_SETTINGS, settingsActiveNav: 'repositories' };
+    render(<SettingsView settings={settings} onSave={() => {}} host={host} />);
+    cleanup = cleanupDom;
+    await screen.findByText(/No repositories connected yet/);
+    fireEvent.click(screen.getByRole('button', { name: 'Add repository manually' }));
+    const dialog = within(screen.getByRole('dialog'));
+    choosePicklistValue(dialog.getByLabelText('Organization'), 'git.example.org|partners');
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'partners/sample' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Add Repository' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(call).toHaveBeenCalledWith('addRepository', {
+      ref: 'partners/sample', host: 'git.example.org', orgLogin: 'partners',
+    });
   });
 
   it('renders all five nav rows under three group headers (R-SET-002/003)', () => {

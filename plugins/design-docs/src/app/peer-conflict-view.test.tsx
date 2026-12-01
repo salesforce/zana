@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { UI_USER } from '../server/rpc.js';
 import { DesignDocStore } from '../server/store.js';
 import { DesignDocSyncStore } from '../server/sync-store.js';
@@ -42,6 +43,23 @@ function fixture(overlap = false, extra: { twoFiles?: boolean; title?: boolean }
 }
 
 describe('peer conflict review', () => {
+  it('can select a different peer version when the first fork is no longer available', async () => {
+    const { doc, harness } = fixture();
+    const api = (globalThis as any).__ZCC_PLUGIN_RUNTIME__.useRpc();
+    const call = api.call.bind(api);
+    api.call = (method: string, args: unknown) => method === 'peerConflicts'
+      ? Promise.resolve({ remoteHeads: ['expired-head', 'remote-head'], nextCursor: null })
+      : call(method, args);
+    harness.render(<PeerConflictView docId={doc.id} onClose={() => {}} />);
+    await screen.findByRole('alert');
+    choosePicklistValue(screen.getByLabelText('Peer version'), 'remote-head');
+    await screen.findByRole('radio', { name: 'Merge changes' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(harness.rpcCalls).toContainEqual(expect.objectContaining({
+      method: 'peerConflictReview', input: { doc: doc.id, remoteHead: 'remote-head' }
+    }));
+  });
+
   it('explains failed projection resolution without discarding reviewed forks', async () => {
     const { doc, harness, sync } = fixture();
     harness.fail('resolvePeerConflict', 'resolution projection does not match candidate');

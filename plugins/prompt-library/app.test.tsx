@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { choosePicklistValue } from '../../scripts/testing/picklist.js';
 import React from 'react';
+import type { PluginComposerScope } from '@zana-ai/zcc-plugin-sdk/app';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {BookMarkedIcon, injectStyles, PromptLibrary, PROMPT_LIBRARY_STYLES, STYLE_TAG_ID} from './app.tsx';
-const mocks=vi.hoisted(()=>({call:vi.fn(),composer:{scope:{kind:'thread',threadId:'t'},experimental_replacePrompt:vi.fn(),setText:vi.fn(),focus:vi.fn()}}));
+const mocks=vi.hoisted(()=>({call:vi.fn(),composer:{scope:{kind:'thread',threadId:'t'} as PluginComposerScope,experimental_replacePrompt:vi.fn(),setText:vi.fn(),focus:vi.fn()}}));
 vi.mock('@zana-ai/zcc-plugin-sdk/app',()=>{const rpc={call:mocks.call};return ({definePluginApp:(setup:unknown)=>({setup}),useComposer:()=>mocks.composer,useRpc:()=>rpc});});
 const row={id:'p',createdAt:1,input:[{type:'text',text:'Remember @file',mentions:[]},{type:'localImage',path:'img.png',sourceProjectId:'p'}]};
 beforeEach(()=>{vi.clearAllMocks();mocks.call.mockResolvedValue({entries:[row],nextCursor:null});});afterEach(cleanup);
@@ -32,6 +33,21 @@ it('contains keyboard focus and keeps pagination failures visible',async()=>{
  expect(screen.getByText('Remember @file')).toBeTruthy();
 });
 const open=async()=>{render(<PromptLibrary/>);fireEvent.click(screen.getByRole('button',{name:'Prompt Library'}));await screen.findByText('Remember @file');};
+it('offers only global prompt scopes in a new chat without a project', async () => {
+  const previous = mocks.composer.scope;
+  mocks.composer.scope = { kind: 'new-thread', projectId: null };
+  try {
+    await open();
+    fireEvent.click(screen.getByLabelText('Prompt scope'));
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Starred', 'All']);
+    fireEvent.click(screen.getByRole('option', { name: 'All' }));
+    await waitFor(() => expect(mocks.call).toHaveBeenCalledWith('history', {
+      scope: 'all', projectId: null, threadId: undefined, query: ''
+    }));
+  } finally {
+    mocks.composer.scope = previous;
+  }
+});
 const deferred=()=>{let resolve!:(value:unknown)=>void;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};
 const typed=async(value:string,calls:number)=>{fireEvent.change(screen.getByLabelText('Search prompts'),{target:{value}});await waitFor(()=>expect(mocks.call).toHaveBeenCalledTimes(calls));};
 it('keeps the previous results on screen while the next search loads',async()=>{
