@@ -48,6 +48,11 @@ Turning off Custom views restores standard navigation and keeps your saved views
 The composer also picks the environment (Work locally, a new or existing
 worktree, or personal scratch). See [Environments](#environments).
 
+Thread messages automatically align each Markdown block with its text
+direction. Hebrew and English can appear in the same message, with list
+markers and quote borders on the corresponding side. Code blocks stay
+left-to-right.
+
 ---
 
 ## Agents
