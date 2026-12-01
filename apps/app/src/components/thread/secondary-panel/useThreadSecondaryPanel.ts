@@ -13,6 +13,9 @@ import {
   hasStoredSecondaryPanel,
   persistSecondaryPanel,
   restoreSecondaryPanel,
+  scaleSecondaryPanelWidth,
+  SECONDARY_PANEL_MODAL_OPEN_WIDTH_RATIO,
+  SECONDARY_PANEL_OPEN_WIDTH_RATIO,
   secondaryPanelStatesEqual,
   type ThreadSecondaryPanelState
 } from './threadSecondaryPanelState.js';
@@ -50,6 +53,7 @@ export function useSecondaryPanel(
     syncServer?: boolean;
     modal?: boolean;
     getContainerWidthPx?: () => number;
+    getContainerElement?: () => HTMLElement | null | undefined;
   }
 ) {
   const compact = useCompactLayout();
@@ -58,12 +62,14 @@ export function useSecondaryPanel(
   const layoutRef = useRef({
     compact,
     modal: options?.modal === true,
-    getContainerWidthPx: options?.getContainerWidthPx
+    getContainerWidthPx: options?.getContainerWidthPx,
+    getContainerElement: options?.getContainerElement
   });
   layoutRef.current = {
     compact,
     modal: options?.modal === true,
-    getContainerWidthPx: options?.getContainerWidthPx
+    getContainerWidthPx: options?.getContainerWidthPx,
+    getContainerElement: options?.getContainerElement
   };
   const ownerRef = useRef({ id: ownerId });
   if (ownerRef.current.id !== ownerId) ownerRef.current = { id: ownerId };
@@ -246,12 +252,74 @@ export function useSecondaryPanel(
     });
   }, [applyRemoteTabs, ownerId, syncServer]);
 
+  const lastContainerWidthRef = useRef(0);
+  const pendingOpenRatioRef = useRef<number | null>(null);
+  const [containerElement, setContainerElement] = useState<HTMLElement | null>(null);
+  // Track the mounted container element identity across delayed mounts and layout switches.
+  useEffect(() => {
+    const next = layoutRef.current.getContainerElement?.() ?? null;
+    setContainerElement((current) => (current === next ? current : next));
+  });
+
+  const syncWidthToContainer = useCallback((observedWidthPx?: number) => {
+    if (layoutRef.current.compact) return;
+    const rawWidth = observedWidthPx !== undefined && observedWidthPx > 0
+      ? observedWidthPx
+      : (layoutRef.current.getContainerWidthPx?.() ?? 0);
+    if (!(rawWidth > 0)) return;
+    const previousWidth = lastContainerWidthRef.current;
+    lastContainerWidthRef.current = rawWidth;
+    const pendingRatio = pendingOpenRatioRef.current;
+    pendingOpenRatioRef.current = null;
+    setState((current) => {
+      const target = pendingRatio !== null && current.isOpen && current.widthRatio === undefined
+        ? { ...current, widthRatio: pendingRatio }
+        : current;
+      return scaleSecondaryPanelWidth(target, rawWidth, previousWidth);
+    });
+  }, []);
+
+  useEffect(() => {
+    lastContainerWidthRef.current = layoutRef.current.getContainerWidthPx?.() ?? 0;
+    pendingOpenRatioRef.current = null;
+  }, [ownerId]);
+
+  useEffect(() => {
+    if (compact || !state.isOpen || state.isMaximized) return;
+    syncWidthToContainer();
+  }, [compact, containerElement, ownerId, state.isMaximized, state.isOpen, syncWidthToContainer]);
+
+  useEffect(() => {
+    const onWindowResize = () => syncWidthToContainer();
+    window.addEventListener('resize', onWindowResize);
+    return () => window.removeEventListener('resize', onWindowResize);
+  }, [syncWidthToContainer]);
+
+  useEffect(() => {
+    if (!containerElement || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entryWidth = entries[0]?.contentRect?.width;
+      const width = layoutRef.current.getContainerWidthPx?.() || entryWidth || 0;
+      syncWidthToContainer(width);
+    });
+    observer.observe(containerElement);
+    return () => observer.disconnect();
+  }, [containerElement, ownerId, syncWidthToContainer]);
+
   const update = useCallback((recipe: (current: ThreadSecondaryPanelState) => ThreadSecondaryPanelState) => {
     setState((current) => {
+      const containerWidthPx = layoutRef.current.getContainerWidthPx?.() ?? 0;
       const next = applySecondaryPanelOpenWidth(current, recipe(current), {
-        containerWidthPx: layoutRef.current.getContainerWidthPx?.() ?? 0,
+        containerWidthPx,
         modal: layoutRef.current.modal
       });
+      if (!current.isOpen && next.isOpen && !(containerWidthPx > 0) && next.widthRatio === undefined) {
+        pendingOpenRatioRef.current = layoutRef.current.modal
+          ? SECONDARY_PANEL_MODAL_OPEN_WIDTH_RATIO
+          : SECONDARY_PANEL_OPEN_WIDTH_RATIO;
+      } else if (!next.isOpen || next.widthRatio !== undefined) {
+        pendingOpenRatioRef.current = null;
+      }
       if (!secondaryPanelStatesEqual(current, next)) localVersionRef.current++;
       return next;
     });
@@ -300,7 +368,11 @@ export function useSecondaryPanel(
 
 export function useThreadSecondaryPanel(
   threadId: string | undefined,
-  options?: { modal?: boolean; getContainerWidthPx?: () => number }
+  options?: {
+    modal?: boolean;
+    getContainerWidthPx?: () => number;
+    getContainerElement?: () => HTMLElement | null | undefined;
+  }
 ) {
   return useSecondaryPanel(threadId, { syncServer: true, ...options });
 }

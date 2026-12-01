@@ -161,7 +161,8 @@ function PluginResourceSidePanel({
 }) {
   const basicUi = useBasicUi();
   const panel = useSecondaryPanel(ownerId, {
-    getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0
+    getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0,
+    getContainerElement: () => viewRef.current
   });
   const { isOpen, isMaximized, widthPx } = panel.state;
   useLayoutEffect(() => {

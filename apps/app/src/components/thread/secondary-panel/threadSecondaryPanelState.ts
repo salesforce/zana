@@ -7,6 +7,7 @@ export const SECONDARY_PANEL_STORAGE_PREFIX = 'zcc.secondaryPanel.';
 export const LEGACY_THREAD_STORAGE_PREFIX = 'zcc.thread.secondaryPanel.';
 export const SECONDARY_PANEL_DEFAULT_WIDTH_PX = 352;
 export const SECONDARY_PANEL_MIN_WIDTH_PX = 288;
+export const SECONDARY_PANEL_MIN_WIDTH_RATIO = 0.05;
 export const SECONDARY_PANEL_MAX_WIDTH_RATIO = 0.7;
 export const SECONDARY_PANEL_OPEN_WIDTH_RATIO = 0.5;
 export const SECONDARY_PANEL_MODAL_OPEN_WIDTH_RATIO = 0.33;
@@ -71,6 +72,7 @@ export interface ThreadSecondaryPanelState {
   isOpen: boolean;
   isMaximized: boolean;
   widthPx: number;
+  widthRatio?: number;
   activeId: string;
   tabs: ClosableSecondaryTab[];
 }
@@ -189,14 +191,22 @@ export function parseSecondaryPanelState(raw: unknown): ThreadSecondaryPanelStat
   });
   const activeId = typeof raw.activeId === 'string' ? raw.activeId : INFO_PIN_ID;
   const known = new Set<string>([INFO_PIN_ID, DIFF_PIN_ID, PLAN_PIN_ID, ...tabs.map((tab) => tab.id)]);
+  const widthRatio = typeof raw.widthRatio === 'number' && Number.isFinite(raw.widthRatio) && raw.widthRatio > 0
+    ? clampRatio(raw.widthRatio)
+    : undefined;
   return {
     version: 1,
     isOpen: raw.isOpen === true,
     isMaximized: raw.isMaximized === true,
     widthPx: clampWidth(typeof raw.widthPx === 'number' ? raw.widthPx : fallback.widthPx),
+    ...(widthRatio !== undefined ? { widthRatio } : {}),
     activeId: known.has(activeId) ? activeId : INFO_PIN_ID,
     tabs
   };
+}
+
+function clampRatio(ratio: number): number {
+  return Math.min(SECONDARY_PANEL_MAX_WIDTH_RATIO, Math.max(SECONDARY_PANEL_MIN_WIDTH_RATIO, ratio));
 }
 
 export function clampWidth(widthPx: number, containerWidthPx = 1200): number {
@@ -219,11 +229,27 @@ export function applySecondaryPanelOpenWidth(
 ): ThreadSecondaryPanelState {
   if (previous.isOpen || !next.isOpen) return next;
   if (!(layout.containerWidthPx > 0)) return next;
-  return setSecondaryPanelWidth(
-    next,
-    secondaryPanelOpenWidthPx(layout.containerWidthPx, layout.modal),
-    layout.containerWidthPx
+  const openRatio = layout.modal ? SECONDARY_PANEL_MODAL_OPEN_WIDTH_RATIO : SECONDARY_PANEL_OPEN_WIDTH_RATIO;
+  const targetRatio = next.widthRatio ?? openRatio;
+  const nextWidth = clampWidth(layout.containerWidthPx * targetRatio, layout.containerWidthPx);
+  if (next.widthPx === nextWidth && next.widthRatio === targetRatio) return next;
+  return { ...next, widthPx: nextWidth, widthRatio: targetRatio };
+}
+
+export function scaleSecondaryPanelWidth(
+  state: ThreadSecondaryPanelState,
+  containerWidthPx: number,
+  referenceContainerWidthPx?: number
+): ThreadSecondaryPanelState {
+  if (!state.isOpen || state.isMaximized || !(containerWidthPx > 0)) return state;
+  const ratio = state.widthRatio ?? (
+    referenceContainerWidthPx && referenceContainerWidthPx > 0
+      ? clampRatio(clampWidth(state.widthPx, referenceContainerWidthPx) / referenceContainerWidthPx)
+      : clampRatio(clampWidth(state.widthPx, containerWidthPx) / containerWidthPx)
   );
+  const nextWidth = clampWidth(containerWidthPx * ratio, containerWidthPx);
+  if (state.widthPx === nextWidth && state.widthRatio === ratio) return state;
+  return { ...state, widthPx: nextWidth, widthRatio: ratio };
 }
 
 function readStoredPanelRaw(ownerId: string): string | null {
@@ -346,8 +372,15 @@ export function setSecondaryPanelWidth(
   containerWidthPx?: number
 ): ThreadSecondaryPanelState {
   const nextWidth = clampWidth(widthPx, containerWidthPx);
-  if (state.widthPx === nextWidth) return state;
-  return { ...state, widthPx: nextWidth };
+  const nextRatio = containerWidthPx && containerWidthPx > 0
+    ? clampRatio(nextWidth / containerWidthPx)
+    : state.widthRatio;
+  if (state.widthPx === nextWidth && state.widthRatio === nextRatio) return state;
+  return {
+    ...state,
+    widthPx: nextWidth,
+    ...(nextRatio !== undefined ? { widthRatio: nextRatio } : {})
+  };
 }
 
 export function addClosableTab(

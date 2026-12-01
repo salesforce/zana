@@ -196,7 +196,8 @@ function DesktopAgentSessionView({
   const panel = useSecondaryPanel(panelOwnerId, {
     defaultOpen: !modal,
     modal,
-    getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0
+    getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0,
+    getContainerElement: () => viewRef.current
   });
   useInAppBrowserPanel(panelOwnerId, panel);
   useDesktopBrowserReveal({

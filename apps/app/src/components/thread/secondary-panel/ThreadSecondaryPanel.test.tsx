@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ThreadSecondaryPanel } from './ThreadSecondaryPanel.js';
-import { emptySecondaryPanelState, openNewTab, openSecondaryPanel, selectPinnedView } from './threadSecondaryPanelState.js';
+import { emptySecondaryPanelState, openNewTab, openSecondaryPanel, SECONDARY_PANEL_MAX_WIDTH_RATIO, selectPinnedView } from './threadSecondaryPanelState.js';
 
 const layout = vi.hoisted(() => ({ compact: false }));
 vi.mock('../../../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => layout.compact }));
@@ -430,5 +432,43 @@ describe('ThreadSecondaryPanel chrome', () => {
     );
     expect(html).toContain('Restore conversation');
     expect(html).toContain('is-maximized');
+  });
+
+  it('applies --thread-secondary-width from state and forwards drag resize measurements', () => {
+    const onResize = vi.fn();
+    const state = { ...openSecondaryPanel(emptySecondaryPanelState()), widthPx: 800, widthRatio: 0.5 };
+    const view = render(
+      <ThreadSecondaryPanel
+        state={state}
+        onSelectInfo={noop}
+        onSelectDiff={noop}
+        onNewTab={noop}
+        onCloseTab={noop}
+        onActivateTab={noop}
+        onToggleMaximized={noop}
+        onHide={noop}
+        onResize={onResize}
+      >
+        body
+      </ThreadSecondaryPanel>
+    );
+    const aside = view.getByTestId('thread-secondary-panel');
+    expect(aside.style.getPropertyValue('--thread-secondary-width')).toBe('800px');
+    expect(aside.style.getPropertyValue('--thread-secondary-max-width')).toBe(`${SECONDARY_PANEL_MAX_WIDTH_RATIO * 100}%`);
+
+    const globalCss = readFileSync(resolve(__dirname, '../../../styles/global.css'), 'utf8');
+    expect(globalCss).toContain(
+      `min(var(--thread-secondary-width, 22rem), var(--thread-secondary-max-width, ${SECONDARY_PANEL_MAX_WIDTH_RATIO * 100}%))`
+    );
+
+    Object.defineProperty(aside.parentElement!, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ right: 1600, width: 1600 })
+    });
+    const resizer = view.getByRole('separator', { name: 'Resize right panel' });
+    fireEvent.mouseDown(resizer, { button: 0 });
+    fireEvent.mouseMove(window, { clientX: 960, buttons: 1 });
+    fireEvent.mouseUp(window);
+    expect(onResize).toHaveBeenCalledWith(640, 1600);
   });
 });

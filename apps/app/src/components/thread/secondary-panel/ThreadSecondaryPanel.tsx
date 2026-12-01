@@ -4,6 +4,7 @@ import {
   activeClosableTab,
   activePinnedView,
   secondaryPanelShowsInspectorFooter,
+  SECONDARY_PANEL_MAX_WIDTH_RATIO,
   SECONDARY_PANEL_MIN_WIDTH_PX,
   type ThreadSecondaryPanelState
 } from './threadSecondaryPanelState.js';
@@ -213,7 +214,11 @@ export function ThreadSecondaryPanel({
         if (viewsOpen) toggleViews();
         else if ((event.target as Element).closest('.mobile-panel-header')) onHide();
       }}
-      style={{ ['--thread-secondary-width' as string]: `${Math.max(SECONDARY_PANEL_MIN_WIDTH_PX, state.widthPx)}px`, ...(dock?.side === 'bottom' ? { ['--thread-tool-bottom-height' as string]: `${dock.heightPx ?? 240}px` } : {}) }}
+      style={{
+        ['--thread-secondary-width' as string]: `${Math.max(SECONDARY_PANEL_MIN_WIDTH_PX, state.widthPx)}px`,
+        ['--thread-secondary-max-width' as string]: `${SECONDARY_PANEL_MAX_WIDTH_RATIO * 100}%`,
+        ...(dock?.side === 'bottom' ? { ['--thread-tool-bottom-height' as string]: `${dock.heightPx ?? 240}px` } : {})
+      }}
     >
       {!compact && !basicCompact && !state.isMaximized && dock?.side !== 'bottom' && <div
         className="thread-secondary-resizer"

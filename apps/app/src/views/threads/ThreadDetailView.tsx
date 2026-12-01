@@ -193,7 +193,8 @@ function ThreadDetailBody({
   const basicCompact = useBasicPanelLayout(viewRef, basic);
   const panel = useThreadSecondaryPanel(threadId, {
     modal,
-    getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0
+    getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0,
+    getContainerElement: () => viewRef.current
   });
   const wasBasicPanelOpen = useRef(false);
   useEffect(() => {

@@ -21,6 +21,7 @@
 .md-document-reading-pane[hidden], .md-document [hidden] { display:none !important; }
 .md-document .library-md-editor { overflow:visible; padding:20px 24px 100px; min-height:calc(100vh - 220px); }
 .md-document .library-md-editor-surface { outline:none; min-height:260px; max-width:840px; margin-inline:auto; }
+.thread-file-preview .md-document .library-md-editor-surface { max-width:none; }
 .md-document .library-md-editor-surface h1 { font-size:26px; }
 .md-document .library-md-editor-surface h2 { font-size:20px; }
 .md-document input[type=checkbox]:not(:disabled) { cursor:pointer; accent-color:var(--accent); }

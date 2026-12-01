@@ -18,6 +18,9 @@ import {
   persistSecondaryPanelState,
   restoreIfThread,
   restoreSecondaryPanel,
+  scaleSecondaryPanelWidth,
+  SECONDARY_PANEL_MAX_WIDTH_RATIO,
+  SECONDARY_PANEL_MIN_WIDTH_RATIO,
   secondaryPanelStatesEqual,
   selectPinnedView,
   setSecondaryPanelWidth,
@@ -590,4 +593,71 @@ it('retains a local preview refresh revision through restoration and ignores mal
   for (const previewRevision of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, '2', null]) {
     expect(parseSecondaryPanelState({ ...state, tabs: [{ ...state.tabs[0], previewRevision }] }).tabs[0]?.previewRevision).toBeUndefined();
   }
+});
+
+it('scales panel width proportionally across container resizes while preserving user ratio', () => {
+  const closed = emptySecondaryPanelState();
+  const opened = applySecondaryPanelOpenWidth(closed, { ...closed, isOpen: true }, {
+    containerWidthPx: 1200,
+    modal: false
+  });
+  expect(opened.widthPx).toBe(600);
+  expect(opened.widthRatio).toBe(0.5);
+
+  const grown = scaleSecondaryPanelWidth(opened, 1600, 1200);
+  expect(grown.widthPx).toBe(800);
+  expect(grown.widthRatio).toBe(0.5);
+
+  const shrunk = scaleSecondaryPanelWidth(grown, 400, 1600);
+  expect(shrunk.widthPx).toBe(288);
+  expect(shrunk.widthRatio).toBe(0.5);
+
+  const restored = scaleSecondaryPanelWidth(shrunk, 1600, 400);
+  expect(restored.widthPx).toBe(800);
+  expect(restored.widthRatio).toBe(0.5);
+
+  const manual = setSecondaryPanelWidth(restored, 480, 1200);
+  expect(manual.widthPx).toBe(480);
+  expect(manual.widthRatio).toBe(0.4);
+  expect(scaleSecondaryPanelWidth(manual, 1500, 1200).widthPx).toBe(600);
+
+  expect(scaleSecondaryPanelWidth({ ...opened, isOpen: false }, 1600, 1200)).toEqual({ ...opened, isOpen: false });
+  expect(scaleSecondaryPanelWidth({ ...opened, isMaximized: true }, 1600, 1200)).toEqual({ ...opened, isMaximized: true });
+  expect(scaleSecondaryPanelWidth(opened, 0, 1200)).toBe(opened);
+});
+
+it('loads legacy persisted state without widthRatio and initializes ratio on first container measurement', () => {
+  const legacy = parseSecondaryPanelState({
+    version: 1,
+    isOpen: true,
+    isMaximized: false,
+    widthPx: 600,
+    activeId: 'info',
+    tabs: []
+  });
+  expect(legacy.widthPx).toBe(600);
+  expect(legacy.widthRatio).toBeUndefined();
+
+  const initialized = scaleSecondaryPanelWidth(legacy, 1200);
+  expect(initialized.widthPx).toBe(600);
+  expect(initialized.widthRatio).toBe(0.5);
+  expect(scaleSecondaryPanelWidth(initialized, 1600, 1200).widthPx).toBe(800);
+});
+
+it('clamps persisted and manual widthRatio to min and max ratio bounds', () => {
+  const belowMin = parseSecondaryPanelState({
+    version: 1, isOpen: true, isMaximized: false, widthPx: 400, widthRatio: 0.01, activeId: 'info', tabs: []
+  });
+  expect(belowMin.widthRatio).toBe(SECONDARY_PANEL_MIN_WIDTH_RATIO);
+
+  const aboveMax = parseSecondaryPanelState({
+    version: 1, isOpen: true, isMaximized: false, widthPx: 400, widthRatio: 0.95, activeId: 'info', tabs: []
+  });
+  expect(aboveMax.widthRatio).toBe(SECONDARY_PANEL_MAX_WIDTH_RATIO);
+
+  const manualMin = setSecondaryPanelWidth(emptySecondaryPanelState(), 288, 10000);
+  expect(manualMin.widthRatio).toBe(SECONDARY_PANEL_MIN_WIDTH_RATIO);
+
+  const manualMax = setSecondaryPanelWidth(emptySecondaryPanelState(), 900, 1000);
+  expect(manualMax.widthRatio).toBe(SECONDARY_PANEL_MAX_WIDTH_RATIO);
 });

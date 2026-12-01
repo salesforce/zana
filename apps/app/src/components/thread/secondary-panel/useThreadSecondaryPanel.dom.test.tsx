@@ -403,3 +403,171 @@ it('drops a late close from the previous owner and closes a local view without a
   await act(async () => { pending.resolve(true); await closing; });
   expect(view.result.current.state.tabs).toEqual([]); expect(listTerminals).not.toHaveBeenCalled();
 });
+
+function createResizeObserverHarness(initialWidth = 1200) {
+  let containerWidth = initialWidth;
+  let observerCallback: ResizeObserverCallback | null = null;
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(cb: ResizeObserverCallback) { observerCallback = cb; }
+    observe = observe;
+    unobserve = vi.fn();
+    disconnect = disconnect;
+  });
+  return {
+    observe,
+    disconnect,
+    getWidth: () => containerWidth,
+    setWidth: (nextWidth: number) => { containerWidth = nextWidth; },
+    fireResize: (nextWidth: number) => {
+      containerWidth = nextWidth;
+      act(() => observerCallback?.([{ contentRect: { width: nextWidth } } as ResizeObserverEntry], {} as ResizeObserver));
+    }
+  };
+}
+
+it('scales width proportionally with ResizeObserver and preserves ratio across min-width clamping', async () => {
+  const harness = createResizeObserverHarness(1200);
+  const hostEl = document.createElement('div');
+  const view = renderHook(() => useThreadSecondaryPanel('thread-resize', {
+    getContainerWidthPx: harness.getWidth,
+    getContainerElement: () => hostEl
+  }));
+  await act(async () => {});
+  expect(harness.observe).toHaveBeenCalledWith(hostEl);
+
+  act(() => view.result.current.open());
+  expect(view.result.current.state.widthPx).toBe(600);
+
+  harness.fireResize(1600);
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  harness.fireResize(400);
+  expect(view.result.current.state.widthPx).toBe(288);
+
+  harness.fireResize(1600);
+  expect(view.result.current.state.widthPx).toBe(800);
+  view.unmount();
+  expect(harness.disconnect).toHaveBeenCalledOnce();
+  vi.unstubAllGlobals();
+});
+
+it('updates preferred ratio on manual resize, ignores maximize/zero-width, and skips compact/server sync', async () => {
+  const harness = createResizeObserverHarness(1200);
+  const hostEl = document.createElement('div');
+  const view = renderHook(() => useThreadSecondaryPanel('thread-manual', {
+    getContainerWidthPx: harness.getWidth,
+    getContainerElement: () => hostEl
+  }));
+  await act(async () => {});
+  act(() => view.result.current.open());
+
+  act(() => view.result.current.setWidth(480, 1200));
+  harness.fireResize(1500);
+  expect(view.result.current.state.widthPx).toBe(600);
+
+  act(() => view.result.current.toggleMaximized());
+  harness.fireResize(2000);
+  expect(view.result.current.state.isMaximized).toBe(true);
+  act(() => view.result.current.toggleMaximized());
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  harness.fireResize(0);
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  useCompactLayout.mockReturnValue(true);
+  view.rerender();
+  harness.fireResize(1000);
+  expect(view.result.current.state.isOpen).toBe(false);
+
+  await act(async () => vi.advanceTimersByTime(500));
+  expect(updateTabs).not.toHaveBeenCalled();
+  view.unmount();
+  vi.unstubAllGlobals();
+});
+
+it('initializes ratio after zero initial container width and reattaches on delayed mount, element replacement, and owner change', async () => {
+  const harness = createResizeObserverHarness(0);
+  let currentHost: HTMLElement | null = null;
+  persistSecondaryPanel('thread-legacy', { ...emptySecondaryPanelState(), isOpen: true, widthPx: 600 });
+
+  const view = renderHook(
+    ({ owner }) => useThreadSecondaryPanel(owner, {
+      getContainerWidthPx: harness.getWidth,
+      getContainerElement: () => currentHost
+    }),
+    { initialProps: { owner: 'thread-legacy' } }
+  );
+  await act(async () => {});
+  expect(harness.observe).not.toHaveBeenCalled();
+
+  // Delayed mount attaches observer to the newly mounted host.
+  const firstHost = document.createElement('div');
+  currentHost = firstHost;
+  view.rerender({ owner: 'thread-legacy' });
+  await act(async () => {});
+  expect(harness.observe).toHaveBeenCalledWith(firstHost);
+
+  harness.fireResize(1200);
+  expect(view.result.current.state.widthPx).toBe(600);
+  expect(view.result.current.state.widthRatio).toBe(0.5);
+
+  // Layout switch replaces the host element while owner stays unchanged.
+  const replacedHost = document.createElement('div');
+  currentHost = replacedHost;
+  view.rerender({ owner: 'thread-legacy' });
+  await act(async () => {});
+  expect(harness.disconnect).toHaveBeenCalledTimes(1);
+  expect(harness.observe).toHaveBeenLastCalledWith(replacedHost);
+
+  harness.fireResize(1600);
+  expect(view.result.current.state.widthPx).toBe(800);
+
+  // Owner change disconnects old observer and attaches a fresh one.
+  view.rerender({ owner: 'thread-next' });
+  await act(async () => {});
+  expect(harness.disconnect).toHaveBeenCalledTimes(2);
+  expect(harness.observe).toHaveBeenCalledTimes(3);
+  view.unmount();
+  vi.unstubAllGlobals();
+});
+
+it('falls back to window resize when ResizeObserver is unavailable', async () => {
+  vi.stubGlobal('ResizeObserver', undefined);
+  let fallbackWidth = 1000;
+  const view = renderHook(() => useThreadSecondaryPanel('thread-fallback', {
+    getContainerWidthPx: () => fallbackWidth
+  }));
+  await act(async () => {});
+  act(() => view.result.current.open());
+  expect(view.result.current.state.widthPx).toBe(500);
+  fallbackWidth = 1400;
+  act(() => window.dispatchEvent(new Event('resize')));
+  expect(view.result.current.state.widthPx).toBe(700);
+  view.unmount();
+  vi.unstubAllGlobals();
+});
+
+it('applies the default open ratio once a zero-width container receives its first measurement', async () => {
+  const harness = createResizeObserverHarness(0);
+  const hostEl = document.createElement('div');
+  const view = renderHook(() => useThreadSecondaryPanel('thread-open-zero', {
+    getContainerWidthPx: harness.getWidth,
+    getContainerElement: () => hostEl
+  }));
+  await act(async () => {});
+
+  act(() => view.result.current.open());
+  expect(view.result.current.state.isOpen).toBe(true);
+  expect(view.result.current.state.widthPx).toBe(352);
+
+  harness.fireResize(1200);
+  expect(view.result.current.state.widthPx).toBe(600);
+  expect(view.result.current.state.widthRatio).toBe(0.5);
+
+  harness.fireResize(1600);
+  expect(view.result.current.state.widthPx).toBe(800);
+  view.unmount();
+  vi.unstubAllGlobals();
+});

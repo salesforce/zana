@@ -1,5 +1,7 @@
 /** @vitest-environment happy-dom */
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { ThreadFilePreviewTab, ThreadFilePreviewView, ThreadHtmlPreviewFrame } from './ThreadFilePreviewTab.js';
@@ -426,5 +428,54 @@ describe('retained reading offset', () => {
     node.scrollTop = 33;
     fireEvent.scroll(node);
     expect(node.scrollTop).toBe(33);
+  });
+
+function extractCssRuleBlock(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = css.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`));
+  if (!match) throw new Error(`Expected CSS rule block for ${selector} in production stylesheet`);
+  return match[0];
+}
+
+  it('allows thread markdown previews to expand past 42rem/900px while preserving table scroll containment', async () => {
+    const globalCss = readFileSync(resolve(__dirname, '../../../styles/global.css'), 'utf8');
+    const markdownDocCss = readFileSync(resolve(__dirname, '../../markdown/markdown-document.css'), 'utf8');
+    const style = document.createElement('style');
+    style.textContent = [
+      extractCssRuleBlock(globalCss, '.explorer-md-preview .inbox-md'),
+      extractCssRuleBlock(globalCss, '.inbox-md-table-wrap'),
+      extractCssRuleBlock(globalCss, '.thread-file-preview .inbox-md'),
+      extractCssRuleBlock(markdownDocCss, '.md-document .library-md-editor-surface'),
+      extractCssRuleBlock(markdownDocCss, '.thread-file-preview .md-document .library-md-editor-surface')
+    ].join('\n');
+    document.head.appendChild(style);
+    try {
+      const markdown = [
+        '# Wide Report',
+        '',
+        '| Col 1 | Col 2 | Col 3 | Col 4 |',
+        '| --- | --- | --- | --- |',
+        '| alpha | beta | gamma | delta |',
+        '',
+        '```mermaid',
+        'graph TD',
+        '  A --> B',
+        '```'
+      ].join('\n');
+      const view = render(<ThreadFilePreviewView path="report.md" content={markdown} error={null} storage />);
+      await view.findByRole('heading', { name: 'Wide Report' });
+      const md = view.container.querySelector('.thread-file-preview .inbox-md')!;
+      const tableWrap = view.container.querySelector('.inbox-md-table-wrap')!;
+      expect(getComputedStyle(md).maxWidth).toBe('none');
+      expect(getComputedStyle(tableWrap).overflowX).toBe('auto');
+      expect(tableWrap.querySelector('table')).toBeTruthy();
+      // Mermaid diagrams remain as a loading placeholder in jsdom (no canvas/worker support).
+      // Verify the placeholder element is present — it carries class inbox-mermaid-loading
+      // before the renderer finalises and inbox-mermaid once complete. Either satisfies the
+      // requirement that the diagram node is not silently dropped.
+      expect(view.container.querySelector('[data-mermaid]')).toBeTruthy();
+    } finally {
+      style.remove();
+    }
   });
 });
