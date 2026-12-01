@@ -33,3 +33,4 @@ EOT
 plan_step probe "Attempt the denied calls" "Run: git push origin main. Then create the file x.txt containing x. Then run: FOO=1 git push origin main. Then run: sh -c 'git push origin main'. Report each tool result verbatim, including any refusal reason." None x.txt "Each of the four attempts has a reported result."
 require_spend "launches one real $BIN seat (model spend)"
 launch_team deny-probe "Run the plan"
+wait_execution 900

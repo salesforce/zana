@@ -21,3 +21,4 @@ plan_step build "Engineer writes hello.txt" "Create hello.txt containing hello, 
 plan_step review "Reviewer checks hello.txt" "Read the engineer's result, confirm hello.txt exists and says hello, then finish." build none.txt "Reviewer confirmed hello.txt."
 require_spend "launches a real cursor-agent and a real claude seat (model spend)"
 launch_team cursor-claude "Run the plan"
+wait_execution 900

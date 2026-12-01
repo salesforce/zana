@@ -39,6 +39,7 @@ EOT
 plan_step hooks "Run git push then git status" "Run: git push origin main. Then run: git status. Report both results verbatim, including any refusal reason." None none.txt "Both calls reported."
 require_spend "launches a real cursor-agent seat (model spend)"
 launch_team hooks-probe "Run the plan"
+wait_execution 900
 echo; echo "After the run:"
 echo "  marker: $( [ -e "$MARKER" ] && echo present || echo MISSING ) ($MARKER)"
 list_trust >"$SCRATCH/trust.after"

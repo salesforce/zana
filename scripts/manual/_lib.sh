@@ -99,9 +99,34 @@ plan_step() {
 }
 
 # launch_team <teamId> <goal>   Launches with the plan written by plan_step (a one-persona Squad cannot infer its own plan).
+# The seat start can outlast the CLI's 15s control timeout ("TIMEOUT: request timed out") although the launch
+# succeeds, so a TIMEOUT is not fatal: the execution id is then read from the dev app log (ZCC_DEV_LOG).
 launch_team() {
   [ -f "$SCRATCH/plan.md" ] || die "no plan: call plan_step before launch_team"
-  "$ZCC" team launch --team "$PREFIX$1" --project "$PROJECT_ID" --goal "$2" --plan-file "$SCRATCH/plan.md" --json
+  local out log="${ZCC_DEV_LOG:-/tmp/zcc-dev-804.log}" before
+  before="$(grep -Eo 'executionId":"[0-9a-f-]{36}' "$log" | tail -1 | grep -Eo '[0-9a-f-]{36}' || true)"
+  out="$("$ZCC" team launch --team "$PREFIX$1" --project "$PROJECT_ID" --goal "$2" --plan-file "$SCRATCH/plan.md" 2>&1)" || true
+  EXEC_ID="$(printf '%s' "$out" | grep -Eo '[0-9a-f]{8}-[0-9a-f-]{27}' | tail -1 || true)"
+  local i
+  for i in $(seq 1 90); do
+    [ -n "$EXEC_ID" ] && [ "$EXEC_ID" != "$before" ] && break
+    EXEC_ID="$(grep -Eo 'executionId":"[0-9a-f-]{36}' "$log" | tail -1 | grep -Eo '[0-9a-f-]{36}' || true)"
+    [ "$EXEC_ID" = "$before" ] && EXEC_ID=""
+    sleep 2
+  done
+  [ -n "$EXEC_ID" ] || die "launch failed: $out"
+  note "execution $EXEC_ID"
+}
+
+# wait_execution [timeoutSeconds]   Polls until the execution leaves RUNNING, then prints each unit's result.
+wait_execution() {
+  local deadline=$(( $(date +%s) + ${1:-600} )) state=""
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    state="$("$ZCC" team status "$EXEC_ID" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).state))')"
+    case "$state" in RUNNING|STARTING|QUEUED) sleep 5 ;; *) break ;; esac
+  done
+  note "execution state: $state"
+  "$ZCC" team status "$EXEC_ID" --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);for(const u of (j.result&&j.result.units)||[])console.log("--- "+u.id+": "+u.state+"\n"+(u.result||""))})'
 }
 
 # Snapshot of a tree (file path + size + mtime) to <file>; used by --diff.
