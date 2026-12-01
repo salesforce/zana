@@ -50,10 +50,13 @@ test('the expanded desktop sidebar fits more rows and keeps both lines of each t
     return {
       left: content.left - shell.left,
       right: resizer.right - content.right,
-      handleOverlapsContent: resizer.left < content.right
+      separation: resizer.left - content.right
     };
   });
-  expect(gutters).toEqual({ left: 8, right: 8, handleOverlapsContent: false });
+  // Electron can report fractional pixels at the desktop scale factor.
+  expect(gutters.left).toBeCloseTo(8, 1);
+  expect(gutters.right).toBeCloseTo(8, 1);
+  expect(gutters.separation).toBeGreaterThanOrEqual(-0.05);
 
   const [projectBox, threadBox] = await Promise.all([project.boundingBox(), thread.boundingBox()]);
   expect(projectBox!.height).toBeLessThan(30);
@@ -63,7 +66,7 @@ test('the expanded desktop sidebar fits more rows and keeps both lines of each t
   expect(await thread.evaluate((row) => {
     const icon = row.querySelector('.tab-profile-icon')!.getBoundingClientRect();
     return icon.left - row.getBoundingClientRect().left;
-  })).toBe(4);
+  })).toBeCloseTo(4, 1);
   expect(await thread.evaluate((row) => {
     const bounds = row.getBoundingClientRect();
     const title = row.querySelector('.project-terminal-name')!.getBoundingClientRect();
