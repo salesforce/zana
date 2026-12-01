@@ -3,11 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  appendConversationThreadEvent,
   createConversationThread,
   createEnvironment,
   listDeferredThreadMessages,
   openDatabase,
   setConversationProviderThreadId,
+  updateConversationThreadStatus,
   upsertHost,
   type ZccDatabase
 } from '@zana-ai/zcc-db';
@@ -448,6 +450,113 @@ describe('parent system message delivery', () => {
       }
     } as unknown as ProductHttpContext;
   }
+
+  function childDelivery() {
+    vi.useFakeTimers();
+    const database = openTestDb();
+    const host = upsertHost(database, { name: 'laptop', hostKeyHash: 'h'.repeat(64) });
+    const environment = createEnvironment(database, { projectId: 'proj-1', hostId: host.id, path: '/test' });
+    const common = { projectId: 'proj-1', hostId: host.id, environmentId: environment.id, providerId: 'fake', status: 'idle' as const };
+    const parent = createConversationThread(database, common);
+    const child = createConversationThread(database, { ...common, parentThreadId: parent.id });
+    const ctx = ctxFor(database, async () => ({}), host.id, parent.id);
+    return {
+      notify: () => notifyParentOfChildTurn(ctx, child),
+      status: (value: 'active' | 'idle' | 'error') => updateConversationThreadStatus(database, child.id, value),
+      event: (type: string, turnId: string, fields: Record<string, unknown> = {}, wrapped = false) => {
+        const event = { type, scope: { kind: 'turn', turnId }, ...fields };
+        appendConversationThreadEvent(database, { threadId: child.id, type, payload: wrapped ? { event } : event });
+      },
+      message: (id: string, text: string) => appendConversationThreadEvent(database, {
+        threadId: child.id, type: 'item/completed',
+        payload: { type: 'item/completed', scope: { kind: 'turn', turnId: id }, item: { type: 'agentMessage', text } }
+      }),
+      flush: async () => {
+        await vi.advanceTimersByTimeAsync(2001);
+        return listDeferredThreadMessages(database, parent.id).map(row => row.payload);
+      }
+    };
+  }
+
+  it('waits for the real root turn when a provider emits an empty cold-start completion before continuing', async () => {
+    const child = childDelivery();
+    child.event('turn/started', 'cold');
+    child.event('turn.completed', 'cold', { status: 'completed' });
+    child.notify();
+    await vi.advanceTimersByTimeAsync(688);
+    child.event('turn/started', 'real');
+    child.status('active');
+    expect(await child.flush()).toEqual([]);
+    child.message('real', 'The finished deck');
+    child.event('turn.completed', 'real', { status: 'completed' });
+    child.status('idle');
+    child.notify();
+    child.notify();
+    const messages = await child.flush();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain('The finished deck');
+    expect(messages[0]).not.toContain('No final output');
+  });
+
+  it('keeps an empty terminal result scoped to its turn, including when both completions fall in one batch', async () => {
+    const child = childDelivery();
+    child.event('turn/started', 'previous');
+    child.message('previous', 'Earlier result');
+    child.event('turn/completed', 'previous', { status: 'completed' });
+    child.notify();
+    child.event('turn/started', 'empty', {}, true);
+    child.event('turn/completed', 'empty', { status: 'completed' }, true);
+    child.notify();
+    const messages = await child.flush();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain('No final output was recorded.');
+    expect(messages[0]).not.toContain('Earlier result');
+  });
+
+  it('requires terminal evidence after a deferred creation, a pending new-turn request or a newer root start', async () => {
+    const child = childDelivery();
+    child.notify();
+    expect(await child.flush()).toEqual([]);
+    child.event('turn.completed', 'first', { status: 'completed' });
+    child.event('client/turn/requested', 'pending', { target: { kind: 'new-turn' } });
+    child.notify();
+    expect(await child.flush()).toEqual([]);
+    child.event('turn/started', 'new');
+    child.event('turn/completed', 'nested', { parentToolCallId: 'tool', status: 'completed' });
+    child.event('turn.completed', 'first', { status: 'completed' });
+    child.notify();
+    expect(await child.flush()).toEqual([]);
+    child.event('turn.completed', 'new', { status: 'failed' });
+    child.notify();
+    expect((await child.flush())[0]).toContain(' failed.');
+  });
+
+  it('preserves explicit interruptions and preflight failures without an assistant result', async () => {
+    const child = childDelivery();
+    child.event('system/thread/interrupted', 'manual');
+    child.notify();
+    expect((await child.flush())[0]).toContain('was interrupted.');
+    child.status('error');
+    child.notify();
+    expect((await child.flush())[1]).toContain(' failed.');
+  });
+
+  it('ignores a late nested completion whose start is outside the recent event window', async () => {
+    const child = childDelivery();
+    child.event('turn/started', 'root');
+    child.event('turn/started', 'nested', { parentToolCallId: 'tool' });
+    for (let i = 0; i < 205; i++) child.event('turn/started', `background-${i}`, { parentToolCallId: 'tool' });
+    child.message('root', 'Root result');
+    child.event('turn/completed', 'root', { status: 'completed' });
+    child.message('nested', 'Nested result');
+    child.event('turn/completed', 'nested', { status: 'completed' });
+    for (let i = 0; i < 205; i++) child.event('item/agentMessage/delta', 'nested');
+    child.notify();
+    const messages = await child.flush();
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain('Root result');
+    expect(messages[0]).not.toContain('Nested result');
+  });
 
   it('defers a parent system message when the parent has a pending interaction', async () => {
     const database = openTestDb();

@@ -1726,7 +1726,8 @@ async function handleTurnStart(
   });
 
   try {
-    if (isStandaloneBuiltinCompactCommand(input)) {
+    const compact = isStandaloneBuiltinCompactCommand(input);
+    if (compact) {
       await connection.request({
         method: "thread/compact/start",
         params: { threadId: codexThreadId },
@@ -1762,11 +1763,16 @@ async function handleTurnStart(
       });
     }
     sendResult(id, { threadId: params.threadId });
-    scheduleZeroWorkTurnSettlement({
-      clientRequestId: params.clientRequestId,
-      prepared,
-      session,
-    });
+    // Only these local commands can finish without provider events. Normal
+    // prompts must keep their queued follow-ups behind the real turn boundary.
+    const clear = input.length === 1 && input[0]?.type === "text" && input[0].text.trim() === "/clear";
+    if (compact || clear) {
+      scheduleZeroWorkTurnSettlement({
+        clientRequestId: params.clientRequestId,
+        prepared,
+        session,
+      });
+    }
   } catch (error) {
     prepared?.rollback();
     sendError(

@@ -78,6 +78,10 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   const machines = page.getByTestId('sidebar-projects-heading');
   await expect(machines).toBeVisible();
   await expect(rows).toHaveCount(5);
+  const avatar = rows.first().locator('.bt-av');
+  await expect(avatar).toBeVisible();
+  expect(Math.round((await avatar.boundingBox())!.width)).toBe(24);
+  expect(Math.round((await avatar.locator('svg').boundingBox())!.width)).toBe(24);
   const botsHeading = section.getByRole('button', { name: 'Bots', exact: true });
   const botsActions = section.locator('header .list-header-actions');
   const machineActions = machines.locator('xpath=..').locator('.list-header-actions');

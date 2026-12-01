@@ -61,12 +61,11 @@ const ZERO_WORK_PROMPT_TEXT = "/clear";
 /**
  * A prompt answered BEFORE any turn notification, whose real turn then arrives
  * late. Codex normally emits `turn/started` ahead of its `turn/start`
- * response; this inverts that order so the bridge's zero-work settlement has
- * to lose the race to the real turn (fabricating a turn from a late signal is
- * the ACP bug 0c2f4cc9a).
+ * response. A cold start can outlast the bridge's 250ms local-command grace
+ * period before the first provider notification arrives.
  */
 const LATE_TURN_START_PROMPT_TEXT = "/late-start";
-const LATE_TURN_START_DELAY_MS = 60;
+const LATE_TURN_START_DELAY_MS = 600;
 
 /** A prompt that stays open until the client sends turn/interrupt. */
 const INTERRUPTIBLE_PROMPT_TEXT = "/wait-for-interrupt";

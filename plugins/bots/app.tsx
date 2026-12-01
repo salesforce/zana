@@ -691,7 +691,7 @@ function AdvancedBotRow({ bot, current, opening, onOpen, onUpdate }: {
     }}>
       <button type="button" className={`project-terminal-row is-thread${current ? ' active' : ''}`}
         aria-current={current ? 'true' : undefined} title={bot.name} disabled={opening} onClick={onOpen}>
-        <span className="tab-profile-icon" aria-hidden="true"><BotAvatar bot={bot} size={14} live={current} /></span>
+        <BotAvatar bot={bot} size={24} live={current} />
         <span className="project-terminal-text">
           <span className="project-terminal-name">{bot.name}</span>
           <span className="project-terminal-detail">{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
