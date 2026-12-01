@@ -643,6 +643,8 @@ export interface LaunchProvider {
    * directory builds it here (#804). Returns null when it has nothing to deliver for the input.
    */
   seatPlugin?(input: SeatPluginInput): SeatPluginBundle | null;
+  /** Why the installed CLI cannot carry a seat even though the harness supports it (wrong engine behind the binary name), or undefined. Local launches only; remote uses `seatRemoteRequirements`. */
+  seatLocalRefusal?(): string | undefined;
 
   /** What a remote host needs for this harness's seat plugin; required alongside `squadSeat.remoteGate`. */
   seatRemoteRequirements?(): SeatRemoteRequirements;

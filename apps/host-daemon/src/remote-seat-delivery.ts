@@ -240,6 +240,7 @@ export function describeRemoteSeatFailure(
     case 'tar': return `${host} has no tar command, so the seat plugin cannot be installed there`;
     case 'binary': return `${binary} is not on the PATH of ${host}; install it there to run this seat`;
     case 'auth': return `${binary} on ${host} is logged out; log in to it on that host and relaunch the seat`;
+    case 'engine': return `${binary} on ${host} is not the legacy Cursor CLI (it ignores the seat plugin's tool gate), so a seat there could not enforce its persona denies`;
     case 'extract': return `the seat plugin could not be unpacked on ${host}`;
     default: break;
   }

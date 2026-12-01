@@ -29,6 +29,8 @@
  * dispatches through the interface.
  */
 
+import { execFileSync } from 'node:child_process';
+import { augmentPath } from '../../env.js';
 import type { AppConfig, LaunchProfileId } from '@zana-ai/zcc-domain/product';
 import type {
   HarnessAuthInjection,
@@ -141,6 +143,13 @@ const CURSOR_ADAPTER: TrustedHarnessAdapter = {
 /** The cursor-agent binary: the configured path, else the bare name on PATH. */
 function cursorBinary(config: AppConfig): string {
   return config.cursorBinary || 'cursor-agent';
+}
+
+/** Legacy cursor-agent prints a date version (`2026.12.01-abc`); Grok Build prints `grok 2.x`. Only the former can enforce seat denies. */
+export function cursorEngineRefusal(versionOutput: string): string | undefined {
+  const first = versionOutput.trim().split('\n')[0] ?? '';
+  if (/^\d{4}\.\d{1,2}\.\d{1,2}/.test(first)) return undefined;
+  return `cursor-agent here is "${first.slice(0, 60) || 'unknown'}", not the legacy Cursor CLI. This engine ignores the seat plugin's tool gate, so a Cursor seat cannot enforce its persona denies on it (#804).`;
 }
 
 export class CursorProvider extends BaseLaunchProvider {
@@ -281,11 +290,24 @@ export class CursorProvider extends BaseLaunchProvider {
     return cursorSeatPlugin(input);
   }
 
+  /**
+   * Refuse a seat when `cursor-agent` is not the legacy engine (#804). Grok Build now answers to that name; it
+   * ignores this plugin's hooks, so the deny gate would never fire and the seat would run unguarded.
+   */
+  seatLocalRefusal(): string | undefined {
+    let out: string;
+    try {
+      out = execFileSync('cursor-agent', ['--version'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
+    } catch { return undefined; }
+    return cursorEngineRefusal(out);
+  }
+
   /** A remote Cursor seat needs cursor-agent on the PATH and a logged-in account there (`status` reports a logged-out CLI). */
   seatRemoteRequirements(): SeatRemoteRequirements {
     return {
       binary: 'cursor-agent',
-      authCheck: 'if cursor-agent status </dev/null 2>&1 | grep -qi "not logged in"; then echo ZCC_SEAT_ERR=auth; exit 24; fi'
+      authCheck: 'case "$(cursor-agent --version </dev/null 2>&1 | head -n 1)" in [0-9][0-9][0-9][0-9].*) ;; *) echo ZCC_SEAT_ERR=engine; exit 25 ;; esac; ' +
+        'if cursor-agent status </dev/null 2>&1 | grep -qi "not logged in"; then echo ZCC_SEAT_ERR=auth; exit 24; fi'
     };
   }
 
