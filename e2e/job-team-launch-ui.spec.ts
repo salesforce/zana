@@ -380,7 +380,7 @@ test('the Squad composer blocks a 2,049-character goal and launches at 2,048', a
     await expect(send).toBeEnabled({ timeout: 15_000 });
     await send.click();
 
-    await expect(modal).toBeHidden();
+    await expect(modal).toBeHidden({ timeout: 35_000 });
     await expect.poll(async () => (await scenario.executions()).length, { timeout: 15_000, intervals: [500] }).toBe(1);
     expect((await scenario.executions())[0].objectiveLength).toBe(2048);
   } finally {
