@@ -14,3 +14,7 @@
 .editor-selection-convert { margin-top: 10px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-primary); background: var(--bg-base); cursor: pointer; }
 .context-reference-message > .inbox-md { display: contents; }
 .context-reference-message > .inbox-md > p:only-child { display: inline; }
+.context-reference-message:has(> .inbox-md:nth-child(1 of .inbox-md) > p:only-child:dir(rtl)) {
+  direction: rtl;
+  text-align: start;
+}
