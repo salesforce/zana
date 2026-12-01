@@ -1,3 +1,4 @@
+import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { choosePicklistValue, expectPicklistValue } from './fixtures/picklist.js';
 import { createServer } from 'node:net';
 import { chromium } from '@playwright/test';
@@ -174,7 +175,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
     await expect(city.locator('.city-label')).toHaveCount(plots.length);
     await expect.poll(frame).not.toBe(classicFrame);
     await expectBuildingsInsideMap();
-    await app.window.screenshot({ path: testInfo.outputPath(`city-theme-${value}.png`) });
+    await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath(`city-theme-${value}.png`));
   }
   await choosePicklistValue(themePicker, 'classic');
   await expect(city).toHaveAttribute('data-city-theme', 'classic');
@@ -186,7 +187,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   await expect(map).toHaveAttribute('data-desk-workers', '1');
   await expect(map).toHaveAttribute('data-idle-workers', '0');
   await expect(city.getByText('1 on this floor · 0 live agents in building · 1 planned')).toBeVisible();
-  await app.window.screenshot({ path: testInfo.outputPath('city-interior-planned.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('city-interior-planned.png'));
   await city.getByRole('button', { name: /Back to city/ }).click();
   await city.getByRole('button', { name: /city-neighbor-1, 5 live/ }).click();
   await expectPicklistValue(city.getByLabel('Building floor'), '1');
@@ -210,7 +211,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   await expectPicklistValue(city.getByLabel('Building floor'), '2');
   await expect(city.getByRole('button', { name: 'Worker Interior arrival, Needs you', exact: true })).toHaveAttribute('data-highlighted', 'true');
   await expect(map).toHaveAttribute('data-desk-workers', '1');
-  await app.window.screenshot({ path: testInfo.outputPath('city-interior-request.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('city-interior-request.png'));
   await choosePicklistValue(city.getByLabel('Building floor'), '1');
   await hostRequest('interactive-request/interrupt', { sessionId: newWorkerId, providerId: 'fake', threadIds: [newWorkerId], reason: 'City attention fixture complete' });
   await app.window.evaluate(async (id) => {
@@ -219,7 +220,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   }, newWorkerId);
   await expect(city.getByText('4 on this floor · 5 live agents in building')).toBeVisible();
   expect(await city.locator('.city-workstation strong').allTextContents()).toEqual(seatedNames);
-  await app.window.screenshot({ path: testInfo.outputPath('city-interior-tower.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('city-interior-tower.png'));
   await choosePicklistValue(city.getByLabel('Building floor'), '2');
   await expect(city.getByLabel('Agents on this floor').getByRole('button')).toHaveCount(1);
   const upperWorker = city.getByLabel('Agents on this floor').getByRole('button');
@@ -231,15 +232,15 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   await expect(city.getByLabel('Agents on this floor').getByRole('button')).toHaveAttribute('data-highlighted', 'true');
   await choosePicklistValue(city.getByLabel('Building floor'), '0');
   await expect(city.getByText(/Welcome in/)).toBeVisible();
-  await app.window.screenshot({ path: testInfo.outputPath('city-interior-lobby.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('city-interior-lobby.png'));
   await choosePicklistValue(city.getByLabel('Building floor'), '6');
   await expect(city.getByText(/breathing room/)).toBeVisible();
-  await app.window.screenshot({ path: testInfo.outputPath('city-interior-roof.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('city-interior-roof.png'));
   await city.getByRole('button', { name: /Back to city/ }).click();
   await city.getByRole('button', { name: /city-neighbor-2, 3 live/ }).click();
   await expectPicklistValue(city.getByLabel('Building floor'), '0');
   await expect(city.getByLabel('Agents on this floor').getByRole('button')).toHaveCount(3);
-  await app.window.screenshot({ path: testInfo.outputPath('city-interior-office.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('city-interior-office.png'));
   await app.window.keyboard.press('Escape');
   await expect(city.getByRole('button', { name: /city-neighbor-2, 3 live/ })).toBeFocused();
   await app.window.bringToFront();
@@ -275,7 +276,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   }, arrivalProjectId);
   await expect(city.getByRole('button', { name: /city-new-arrival, 1 live/ })).toBeInViewport();
   await expectBuildingsInsideMap();
-  await app.window.screenshot({ path: testInfo.outputPath('city-continuous.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('city-continuous.png'));
   await choosePicklistValue(city.getByLabel('Find a project building'), seed.projectId);
   await expect(city.locator('.city-member').filter({ hasText: 'City live agent' })).toBeVisible();
   await expect(city.getByRole('button', { name: /Worker City live agent,/ })).toBeVisible();
@@ -290,7 +291,7 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
     await app.window.waitForTimeout(250);
     return await frame() === pausedFrame;
   }).toBe(true);
-  await app.window.screenshot({ path: testInfo.outputPath('city-desktop.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('city-desktop.png'));
   const canvasBounds = (await city.locator('canvas').boundingBox())!;
   const [deskX, deskY] = interiorScreen(42, 198, 69, interiorLayout(canvasBounds.width, canvasBounds.height));
   await city.locator('canvas').click({ position: { x: deskX, y: deskY } });
@@ -395,6 +396,6 @@ test('Agent City adds the fourth Agents view, opens real work, reloads and falls
   await expect(guideCard.getByRole('button', { name: 'Copy for agent', exact: true })).toBeVisible();
   await guideCard.scrollIntoViewIfNeeded();
   await expect(guideCard.getByRole('button', { name: 'Copy for agent', exact: true })).toBeInViewport();
-  await app.window.screenshot({ path: testInfo.outputPath('agents-view-guide.png') });
+  await captureElectronScreenshot(app.electron, app.window, testInfo.outputPath('agents-view-guide.png'));
   expect(errors).toEqual([]);
 });
