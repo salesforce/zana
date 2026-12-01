@@ -21,6 +21,10 @@ import {
 } from "@zana-ai/zcc-provider-bridge-protocol/testing";
 import { PROVIDER_BRIDGE_PROTOCOL_VERSION } from "@zana-ai/zcc-provider-bridge-protocol";
 import { handleLine } from "./bridge.js";
+import {
+  resetDiscoverySessionCleanupsForTest,
+  stopDiscoverySessionCleanups,
+} from "./discovery-session-cleanup.js";
 import { ACP_BRIDGE_NO_ACTIVE_TURN_ERROR_CODE } from "../bridge-protocol.js";
 import { ACP_BRIDGE_MCP_SERVER_NAME } from "./tool-proxy-mcp.js";
 import * as cursorMaintenance from "./cursor-maintenance.js";
@@ -187,6 +191,8 @@ interface AgentLaunchArgs {
   /** `listArgs` the agent binary itself understands (see the fake agent). */
   modelListArgs?: string[];
   selectFlag?: string;
+  discoverySessionCleanup?: { command: string; args: string[] };
+  discoveryListCommand?: { command: string; args: string[] };
   primaryModels?: string[];
   reasoningProbePriorityModelIds?: string[];
   modelPickerPrimaryModels?: string[];
@@ -235,6 +241,12 @@ function acpLaunchSpec(args: AgentLaunchArgs): Record<string, unknown> {
             primaryModels: args.primaryModels ?? [],
           },
         }
+      : {}),
+    ...(args.discoverySessionCleanup
+      ? { discoverySessionCleanup: args.discoverySessionCleanup }
+      : {}),
+    ...(args.discoveryListCommand
+      ? { discoveryListCommand: args.discoveryListCommand }
       : {}),
     ...(args.reasoningCli ? { reasoningCli: args.reasoningCli } : {}),
     ...(args.nativeReasoning ? { nativeReasoning: args.nativeReasoning } : {}),
@@ -346,11 +358,16 @@ async function stopThread(providerThreadId: string): Promise<void> {
 /** Send a turn request in the canonical shape, keyed by provider session id. */
 /** Send `model/list` with the launch spec the bridge derives everything from. */
 function sendModelList(
-  args: AgentLaunchArgs & { modelLines?: string; cwd?: string } = {},
+  args: AgentLaunchArgs & {
+    modelLines?: string;
+    cwd?: string;
+    lazy?: boolean;
+  } = {},
 ): number {
-  const { modelLines, cwd, ...launch } = args;
+  const { modelLines, cwd, lazy, ...launch } = args;
   return sendRequest("model/list", {
     ...(cwd ? { cwd } : {}),
+    ...(lazy === true ? { lazy: true } : {}),
     providerOptions: {
       ...(launch.dialectId ? { acpDialect: launch.dialectId } : {}),
       ...(launch.parameterizedModelPicker === true
@@ -803,6 +820,217 @@ describe("acp bridge", () => {
         },
       ],
       selectedOnlyModels: [],
+    });
+  });
+
+  describe("lazy model list", () => {
+    const printIds = (ids: string): { command: string; args: string[] } => ({
+      command: process.execPath,
+      args: ["-e", `process.stdout.write(${JSON.stringify(ids)})`],
+    });
+
+    it("lists basic models from the discovery CLI without starting a session", async () => {
+      const requestLog = join(workspaceDir, "lazy-requests.log");
+      const modelListId = sendModelList({
+        lazy: true,
+        envVars: { FAKE_ACP_MODEL_CONFIG: "1", FAKE_ACP_REQUEST_LOG: requestLog },
+        discoveryListCommand: printIds("p/one\n\np/two\np/one\nnot a model\n"),
+      });
+      const response = await waitForResponse(modelListId);
+      expect(response.error).toBeUndefined();
+      const result = response.result as {
+        detail?: string;
+        models: Array<{ id: string; displayName: string; isDefault: boolean }>;
+      };
+      expect(result.detail).toBe("basic");
+      expect(result.models.map((model) => model.id)).toEqual(["p/one", "p/two"]);
+      expect(result.models.map((model) => model.displayName)).toEqual(["p/one", "p/two"]);
+      expect(result.models.map((model) => model.isDefault)).toEqual([true, false]);
+      // The fake agent logs every request it receives; it was never spawned.
+      expect(existsSync(requestLog)).toBe(false);
+    });
+
+    it("fails instead of opening a session when the discovery CLI fails", async () => {
+      const requestLog = join(workspaceDir, "lazy-fail-requests.log");
+      const modelListId = sendModelList({
+        lazy: true,
+        envVars: { FAKE_ACP_MODEL_CONFIG: "1", FAKE_ACP_REQUEST_LOG: requestLog },
+        discoveryListCommand: {
+          command: process.execPath,
+          args: ["-e", "process.exit(3)"],
+        },
+      });
+      const response = await waitForResponse(modelListId);
+      expect(response.error).toBeDefined();
+      expect(existsSync(requestLog)).toBe(false);
+    });
+
+    it("fails when the discovery CLI lists nothing or is missing", async () => {
+      const empty = sendModelList({
+        lazy: true,
+        envVars: { FAKE_ACP_MODEL_CONFIG: "1" },
+        discoveryListCommand: printIds("\n  \n"),
+      });
+      expect((await waitForResponse(empty)).error).toBeDefined();
+      const missing = sendModelList({
+        lazy: true,
+        envVars: { FAKE_ACP_MODEL_CONFIG: "1" },
+        discoveryListCommand: {
+          command: join(workspaceDir, "no-such-list-binary"),
+          args: [],
+        },
+      });
+      expect((await waitForResponse(missing)).error).toBeDefined();
+    });
+
+    it("does a full session discovery when lazy but the profile has no discovery CLI", async () => {
+      const modelListId = sendModelList({
+        lazy: true,
+        envVars: { FAKE_ACP_MODEL_CONFIG: "1" },
+      });
+      const response = await waitForResponse(modelListId);
+      expect(response.error).toBeUndefined();
+      const result = response.result as { detail?: string; models: unknown[] };
+      expect(result.detail).toBeUndefined();
+      expect(result.models.length).toBeGreaterThan(0);
+    });
+
+    it("runs the CLI only for lazy requests; a full request still opens a session", async () => {
+      const requestLog = join(workspaceDir, "full-requests.log");
+      const modelListId = sendModelList({
+        envVars: { FAKE_ACP_MODEL_CONFIG: "1", FAKE_ACP_REQUEST_LOG: requestLog },
+        discoveryListCommand: printIds("cli/only\n"),
+      });
+      const response = await waitForResponse(modelListId);
+      const result = response.result as { detail?: string; models: Array<{ id: string }> };
+      expect(result.detail).toBeUndefined();
+      expect(result.models.map((model) => model.id)).not.toContain("cli/only");
+      expect(readFileSync(requestLog, "utf8")).toContain("session/new");
+    });
+  });
+
+  describe("discovery session cleanup", () => {
+    // `node -e` leaves extra argv entries at process.argv[1..], so the script
+    // can log whatever the bridge substituted for `{sessionId}`.
+    const recordScript =
+      "require('fs').appendFileSync(process.argv[1], process.argv[2] + '\\n')";
+
+    async function readLines(path: string): Promise<string[]> {
+      return waitFor(() => {
+        try {
+          const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+          return lines.length > 0 ? lines : undefined;
+        } catch {
+          return undefined;
+        }
+      }, `cleanup log ${path}`);
+    }
+
+    it("closes the throwaway session and runs the cleanup command with the session id", async () => {
+      const cleanupLog = join(workspaceDir, "cleanup.log");
+      const requestLog = join(workspaceDir, "cleanup-requests.log");
+      const modelListId = sendModelList({
+        envVars: {
+          FAKE_ACP_MODEL_CONFIG: "1",
+          FAKE_ACP_REQUEST_LOG: requestLog,
+          CLEANUP_CASE: "invoked",
+        },
+        discoverySessionCleanup: {
+          command: process.execPath,
+          args: ["-e", recordScript, cleanupLog, "{sessionId}"],
+        },
+      });
+      expect((await waitForResponse(modelListId)).result).toMatchObject({
+        models: expect.any(Array),
+      });
+      const [line] = await readLines(cleanupLog);
+      expect(line).toMatch(/^fake-sess-\d+$/u);
+      const requests = readFileSync(requestLog, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((entry) => JSON.parse(entry) as { method?: string; params?: { sessionId?: string } });
+      const close = requests.find((entry) => entry.method === "session/close");
+      expect(close?.params?.sessionId).toBe(line);
+    });
+
+    it("does not run cleanup when the profile declares none", async () => {
+      const requestLog = join(workspaceDir, "no-cleanup-requests.log");
+      const modelListId = sendModelList({
+        envVars: {
+          FAKE_ACP_MODEL_CONFIG: "1",
+          FAKE_ACP_REQUEST_LOG: requestLog,
+          CLEANUP_CASE: "none",
+        },
+      });
+      await waitForResponse(modelListId);
+      // session/close is still attempted; no cleanup command exists to run.
+      await waitFor(
+        () =>
+          readFileSync(requestLog, "utf8").includes("session/close")
+            ? true
+            : undefined,
+        "session/close request",
+      );
+    });
+
+    it("still returns the catalog when the cleanup binary is missing", async () => {
+      const modelListId = sendModelList({
+        envVars: {
+          FAKE_ACP_MODEL_CONFIG: "1",
+          CLEANUP_CASE: "missing",
+        },
+        discoverySessionCleanup: {
+          command: join(workspaceDir, "no-such-cleanup-binary"),
+          args: ["{sessionId}"],
+        },
+      });
+      const response = await waitForResponse(modelListId);
+      expect(response.error).toBeUndefined();
+      const result = response.result as { models: Array<{ id: string }> };
+      expect(result.models.map((model) => model.id)).toEqual(
+        expect.arrayContaining(["fake/default"]),
+      );
+    });
+
+    it("returns the catalog without waiting for a hanging cleanup", async () => {
+      const pidFile = join(workspaceDir, "hang.pid");
+      const startedAt = Date.now();
+      const modelListId = sendModelList({
+        envVars: {
+          FAKE_ACP_MODEL_CONFIG: "1",
+          CLEANUP_CASE: "hang",
+        },
+        discoverySessionCleanup: {
+          command: process.execPath,
+          args: [
+            "-e",
+            "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 120000)",
+            pidFile,
+            "{sessionId}",
+          ],
+        },
+      });
+      const response = await waitForResponse(modelListId);
+      expect(response.error).toBeUndefined();
+      expect(Date.now() - startedAt).toBeLessThan(8_000);
+      const pid = Number(await waitFor(() => {
+        try {
+          return readFileSync(pidFile, "utf8") || undefined;
+        } catch {
+          return undefined;
+        }
+      }, "hanging cleanup pid"));
+      // The in-flight child is owned by the bridge; shutdown reaps it.
+      stopDiscoverySessionCleanups();
+      await waitFor(() => {
+        try {
+          process.kill(pid, 0);
+          return undefined;
+        } catch {
+          return true;
+        }
+      }, "hanging cleanup killed");
+      resetDiscoverySessionCleanupsForTest();
     });
   });
 

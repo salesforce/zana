@@ -450,6 +450,8 @@ export interface ListModelsArgs {
   acpLaunchSpec?: HostDaemonAcpLaunchSpec;
   bridgeLaunch?: AgentRuntimeBridgeLaunch;
   cwd?: string;
+  /** Background refresh: the bridge must not start a provider session. */
+  lazy?: boolean;
 }
 
 export interface ProviderHealthArgs {
@@ -502,6 +504,7 @@ export interface AgentRuntime {
   listModels(args: ListModelsArgs): Promise<{
     models: AvailableModel[];
     selectedOnlyModels: AvailableModel[];
+    detail?: "basic";
     acpMode?: { currentValue?: string; options: Array<{ value: string; name?: string }> };
   }>;
 

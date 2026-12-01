@@ -349,7 +349,8 @@ export const ProviderListModelsCommandSchema = z.object({
   type: z.literal('provider.list_models'),
   providerId: z.string().min(1),
   bridgeLaunch: HostBridgeLaunchSchema,
-  cwd: PathSchema.optional()
+  cwd: PathSchema.optional(),
+  lazy: z.boolean().optional()
 }).strict();
 export type ProviderListModelsCommand = z.infer<typeof ProviderListModelsCommandSchema>;
 
@@ -1272,6 +1273,7 @@ export type ProviderAgentDescriptorsResult = z.infer<typeof ProviderAgentDescrip
 export const ProviderListModelsResultSchema = z.object({
   models: z.array(availableModelSchema),
   selectedOnlyModels: z.array(availableModelSchema),
+  detail: z.literal('basic').optional(),
   acpMode: z.object({
     currentValue: z.string().optional(),
     options: z.array(z.object({ value: z.string(), name: z.string().optional() }))

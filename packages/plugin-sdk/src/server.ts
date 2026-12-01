@@ -1253,6 +1253,7 @@ export interface PluginProviderDeclaration {
   models?: {
     fallback?: readonly PluginProviderFallbackModel[];
     scope?: PluginProviderModelCatalogScope;
+    refresh?: PluginProviderModelRefresh;
   };
   env?: { passthrough: readonly string[] };
   experimental_nativeSkillRoots?: PluginProviderNativeRoots;
@@ -1358,6 +1359,7 @@ import type {
   PluginProviderFallbackModel,
   PluginProviderMaintenance,
   PluginProviderModelCatalogScope,
+  PluginProviderModelRefresh,
   PluginProviderNativeRoots,
   PluginProviderOptionDescriptor,
   PluginProviderStrings

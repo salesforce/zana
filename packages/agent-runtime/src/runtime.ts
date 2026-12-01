@@ -2687,7 +2687,7 @@ function createAgentRuntimeInternal(
       });
     },
 
-    async listModels({ providerId, acpLaunchSpec, bridgeLaunch, cwd }) {
+    async listModels({ providerId, acpLaunchSpec, bridgeLaunch, cwd, lazy }) {
       await runtime.ensureProvider({
         providerId,
         ...(acpLaunchSpec !== undefined ? { acpLaunchSpec } : {}),
@@ -2706,6 +2706,7 @@ function createAgentRuntimeInternal(
         plan: proc.adapter.buildCommandPlan({
           type: "model/list",
           ...(cwd !== undefined ? { cwd } : {}),
+          ...(lazy === true ? { lazy } : {}),
         }),
         providerId,
       });

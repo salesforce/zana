@@ -337,6 +337,7 @@ export function createAttachedProductPluginService(
         hostId: thread.hostId,
         providerId: thread.providerId,
         scope: provider?.models?.scope ?? 'workspace',
+        refresh: provider?.models?.refresh,
         bridgeLaunch: bridgeLaunchForProvider(thread.providerId, ctx.pluginHostArtifacts),
         ...(environment?.path ? { cwd: environment.path } : {}),
         ...(last.model ? { requiredModel: last.model } : {})
@@ -382,6 +383,7 @@ export function createAttachedProductPluginService(
         hostId: ctx.hostHub.resolveHostId(environment?.hostId ?? hostId),
         providerId,
         scope: provider?.models?.scope ?? 'workspace',
+        refresh: provider?.models?.refresh,
         bridgeLaunch: bridgeLaunchForProvider(providerId, ctx.pluginHostArtifacts),
         ...(environment?.path ? { cwd: environment.path } : {})
       });
@@ -554,6 +556,7 @@ export async function startAttachedProductPluginService(
           hostId,
           providerId: provider.id,
           scope: 'host',
+          refresh: provider.models?.refresh,
           prewarm: true,
           bridgeLaunch: bridgeLaunchForProvider(provider.id, ctx.pluginHostArtifacts)
         }).catch(() => undefined);

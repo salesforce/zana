@@ -91,7 +91,7 @@ export type AdapterCommand =
       type: "skills/configure";
       skillRoots: readonly AgentRuntimeSkillRoot[];
     }
-  | { type: "model/list"; cwd?: string }
+  | { type: "model/list"; cwd?: string; lazy?: boolean }
   | { type: "provider/health"; cwd?: string }
   | {
       type: "thread/start";
@@ -291,6 +291,7 @@ export interface ProviderAdapter {
   parseModelListResult(result: unknown): {
     models: AvailableModel[];
     selectedOnlyModels: AvailableModel[];
+    detail?: "basic";
     acpMode?: { currentValue?: string; options: Array<{ value: string; name?: string }> };
   };
   translateEvent(

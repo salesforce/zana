@@ -4,6 +4,7 @@ import { z } from "zod";
 const modelListResultSchema = z.object({
   models: z.array(availableModelSchema),
   selectedOnlyModels: z.array(availableModelSchema),
+  detail: z.literal("basic").optional(),
   acpMode: z.object({
     currentValue: z.string().optional(),
     options: z.array(z.object({ value: z.string(), name: z.string().optional() })),
@@ -13,6 +14,7 @@ const modelListResultSchema = z.object({
 export interface ParsedModelListResult {
   models: AvailableModel[];
   selectedOnlyModels: AvailableModel[];
+  detail?: "basic";
   acpMode?: { currentValue?: string; options: Array<{ value: string; name?: string }> };
 }
 

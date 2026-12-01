@@ -704,6 +704,10 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "thread.start and turn.submit include an ACP launch spec only for dynamic ACP providers; built-ins resolve from daemon-side profiles.",
   "hostDaemonCommandSchema.acpLaunchSpec.cwd":
     "dynamic ACP launch specs may omit cwd so the daemon uses the thread workspace cwd.",
+  "hostDaemonCommandSchema.acpLaunchSpec.discoveryListCommand":
+    "agents without a cheap model-list CLI omit discoveryListCommand and fall back to the full discovery session.",
+  "hostDaemonCommandSchema.acpLaunchSpec.discoverySessionCleanup":
+    "agents that leave no discovery-session residue omit discoverySessionCleanup.",
   "hostDaemonCommandSchema.acpLaunchSpec.modelCli":
     "dynamic ACP agents may omit modelCli so ACP uses the shared default-model sentinel path.",
   "hostDaemonCommandSchema.acpLaunchSpec.modelCli.selectFlag":
@@ -742,12 +746,18 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "host.write_file may omit mode to preserve existing permissions; when present it only controls newly created files.",
   "hostDaemonOnlineRpcCommandSchema.mergeBaseBranch":
     "workspace.status may omit mergeBaseBranch when the caller only needs working-tree state.",
+  "hostDaemonOnlineRpcCommandSchema.lazy":
+    "provider.list_models sends lazy only for background refreshes with a prior good catalog; absent means a full probe.",
   "hostDaemonOnlineRpcCommandSchema.acpLaunchSpec":
     "provider.list_models includes an ACP launch spec only for dynamic ACP providers; built-ins resolve from daemon-side profiles.",
   "hostDaemonOnlineRpcCommandSchema.cwd":
     "provider.list_models may omit cwd when only user-level provider configuration applies.",
   "hostDaemonOnlineRpcCommandSchema.acpLaunchSpec.cwd":
     "dynamic ACP launch specs may omit cwd so the daemon uses the caller's workspace cwd.",
+  "hostDaemonOnlineRpcCommandSchema.acpLaunchSpec.discoveryListCommand":
+    "agents without a cheap model-list CLI omit discoveryListCommand and fall back to the full discovery session.",
+  "hostDaemonOnlineRpcCommandSchema.acpLaunchSpec.discoverySessionCleanup":
+    "agents that leave no discovery-session residue omit discoverySessionCleanup.",
   "hostDaemonOnlineRpcCommandSchema.acpLaunchSpec.modelCli":
     "dynamic ACP agents may omit modelCli so ACP uses the shared default-model sentinel path.",
   "hostDaemonOnlineRpcCommandSchema.acpLaunchSpec.modelCli.selectFlag":
@@ -814,6 +824,10 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "turn.submit resume context carries an ACP launch spec only for dynamic ACP providers that may need lazy resume.",
   "hostDaemonCommandSchema.resumeContext.acpLaunchSpec.cwd":
     "resume-context ACP launch specs may omit cwd so the daemon uses the resumed thread workspace cwd.",
+  "hostDaemonCommandSchema.resumeContext.acpLaunchSpec.discoveryListCommand":
+    "agents without a cheap model-list CLI omit discoveryListCommand and fall back to the full discovery session.",
+  "hostDaemonCommandSchema.resumeContext.acpLaunchSpec.discoverySessionCleanup":
+    "agents that leave no discovery-session residue omit discoverySessionCleanup.",
   "hostDaemonCommandSchema.resumeContext.acpLaunchSpec.modelCli":
     "resume-context ACP launch specs may omit modelCli so ACP uses the shared default-model sentinel path.",
   "hostDaemonCommandSchema.resumeContext.acpLaunchSpec.modelCli.selectFlag":
