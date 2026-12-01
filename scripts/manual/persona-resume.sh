@@ -9,7 +9,8 @@ need git; need node; need cursor-agent
 
 new_scratch
 write_persona resumer cursor-yolo "You are RESUME-TAG-7Q. Whenever asked 'who are you', answer with exactly your tag." '[]'
-write_team resume-check resumer
+write_persona lead cursor-yolo "You are LEAD-TAG, the coordinator. Assign each plan step to a worker seat and wait for it to finish; do not do the work yourself." '[]'
+write_team resume-check lead resumer
 register_project
 cat <<EOT
 
@@ -19,5 +20,6 @@ Steps after launch (yours):
   3. Type /summarize in the seat, then ask again.                       Expect RESUME-TAG-7Q.
 Fail: the tag is lost after step 2 or 3. Record exactly where; resumed seats must then be refused (OD2 fallback).
 EOT
+plan_step wait "Answer who-are-you" "State your tag, then stay in the session and answer any question about who you are with exactly your tag. Finish only when told to." None none.txt "The tag was stated."
 require_spend "launches a real cursor-agent seat and several model turns (model spend)"
-launch_team resume-check "Wait for questions and answer them."
+launch_team resume-check "Run the plan"

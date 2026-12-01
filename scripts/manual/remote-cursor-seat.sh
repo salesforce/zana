@@ -37,7 +37,8 @@ new_scratch
 REMOTE_DIR="$(ssh "${SSH_OPTS[@]}" "$HOST" 'mktemp -d "${TMPDIR:-/tmp}/zcc-seat-manual-XXXXXX"')"
 ssh "${SSH_OPTS[@]}" "$HOST" "git -C '$REMOTE_DIR' init -q"
 write_persona remote-seat cursor-yolo "You are REMOTE-TAG. State your tag, claim zcc-inbox work, finish. A denied tool must be blocked." '["Bash(git push:*)"]'
-write_team remote-seat remote-seat
+write_persona lead cursor-yolo "You are LEAD-TAG, the coordinator. Assign each plan step to a worker seat and wait for it to finish; do not do the work yourself." '[]'
+write_team remote-seat lead remote-seat
 # The remote Project is registered from the app (Machines > add Project on this host, path $REMOTE_DIR); the
 # persona and team files must exist in the remote Project, so copy them there.
 ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p '$REMOTE_DIR/.zcc/personas' '$REMOTE_DIR/.zcc/teams'"

@@ -4,8 +4,10 @@
 #
 # Safety contract, enforced here and in each script:
 #   - Everything is created under one scratch directory (mktemp), printed at the start.
-#   - Personas and teams are written as PROJECT-scoped files (<scratch>/project/.zcc/...), never to the
-#     user config. The real ~/.cursor and any real Project are only ever READ (snapshots), never written
+#   - Personas and teams are written to the dev app's own data dir (~/.zcc-dev, never the installed app's
+#     ~/.zcc), with ids prefixed "m804-"; the app only reads Squads from there (project-scoped .zcc/teams
+#     files are not picked up by the launch path). cleanup.sh removes them, the scratch Projects and the
+#     scratch dirs. The real ~/.cursor and any real Project are only ever READ (snapshots), never written
 #     by these scripts (cursor-agent itself writes under ~/.cursor; --diff lists exactly what).
 #   - Steps that spend model tokens or touch a remote host need --yes-spend; without it the script sets up,
 #     prints what it would do, and stops.
@@ -15,6 +17,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 ZCC="${ZCC_BIN:-$REPO_ROOT/packages/cli/dist/bin/zcc}"
+# The dev app listens on :8781 beside the installed app on :8780; never drive the installed one.
+export ZCC_SERVER_URL="${ZCC_SERVER_URL:-http://127.0.0.1:8781}"
+DEV_DATA="${ZCC_DEV_DATA:-$HOME/.zcc-dev}"
+PREFIX="m804-"
 
 YES_SPEND=0
 DO_DIFF=0
@@ -49,7 +55,7 @@ require_spend() {
 new_scratch() {
   SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/zcc-seat-manual-XXXXXX")"
   PROJECT="$SCRATCH/project"
-  mkdir -p "$PROJECT/.zcc/personas" "$PROJECT/.zcc/teams"
+  mkdir -p "$PROJECT" "$DEV_DATA/personas" "$DEV_DATA/teams"
   git -C "$PROJECT" init -q
   git -C "$PROJECT" -c user.email=manual@example.invalid -c user.name=manual commit -q --allow-empty -m "scratch"
   note "scratch: $SCRATCH"
@@ -58,7 +64,7 @@ new_scratch() {
 # write_persona <id> <baseProfile> <prompt> [deniedToolsJsonArray]
 write_persona() {
   local id="$1" profile="$2" prompt="$3" denied="${4:-[]}"
-  PERSONA_ID="$id" PROFILE="$profile" PROMPT="$prompt" DENIED="$denied" OUT="$PROJECT/.zcc/personas/$id.json" \
+  PERSONA_ID="$PREFIX$id" PROFILE="$profile" PROMPT="$prompt" DENIED="$denied" OUT="$DEV_DATA/personas/$PREFIX$id.json" \
     node -e '
       const e = process.env;
       const body = { id: e.PERSONA_ID, name: e.PERSONA_ID, description: "manual seat check", baseProfile: e.PROFILE,
@@ -69,9 +75,9 @@ write_persona() {
 # write_team <id> <orchestratorPersonaId> <workerPersonaId>...
 write_team() {
   local id="$1" orch="$2"; shift 2
-  TEAM_ID="$id" ORCH="$orch" WORKERS="$*" OUT="$PROJECT/.zcc/teams/$id.json" node -e '
+  TEAM_ID="$PREFIX$id" ORCH="$PREFIX$orch" WORKERS="${*/#/}" OUT="$DEV_DATA/teams/$PREFIX$id.json" node -e '
     const e = process.env;
-    const workers = e.WORKERS.split(" ").filter(Boolean);
+    const workers = e.WORKERS.split(" ").filter(Boolean).map((w) => "m804-" + w);
     const body = { id: e.TEAM_ID, name: e.TEAM_ID, description: "manual seat check", transport: "CLI",
       orchestratorPersonaId: e.ORCH, slots: [{ personaId: e.ORCH, quantity: 1 }, ...workers.map((personaId) => ({ personaId, quantity: 1 }))] };
     require("node:fs").writeFileSync(e.OUT, JSON.stringify(body, null, 2));'
@@ -86,9 +92,16 @@ register_project() {
   note "registered Project $PROJECT_ID"
 }
 
-# launch_team <teamId> <goal>
+# plan_step <id> <title> <work> <dependsOn> <writeScope> <verification>   (appends one step to $SCRATCH/plan.md)
+plan_step() {
+  [ -f "$SCRATCH/plan.md" ] || printf '# Manual seat check plan\n\n' >"$SCRATCH/plan.md"
+  printf '### %s: %s <!-- executable-step -->\n- **Work:** %s\n- **Depends on:** %s\n- **Write scope:** `%s`\n- **Verification:** %s\n\n' "$1" "$2" "$3" "$4" "$5" "$6" >>"$SCRATCH/plan.md"
+}
+
+# launch_team <teamId> <goal>   Launches with the plan written by plan_step (a one-persona Squad cannot infer its own plan).
 launch_team() {
-  "$ZCC" team launch --team "$1" --project "$PROJECT_ID" --goal "$2" --mode freeform --json
+  [ -f "$SCRATCH/plan.md" ] || die "no plan: call plan_step before launch_team"
+  "$ZCC" team launch --team "$PREFIX$1" --project "$PROJECT_ID" --goal "$2" --plan-file "$SCRATCH/plan.md" --json
 }
 
 # Snapshot of a tree (file path + size + mtime) to <file>; used by --diff.

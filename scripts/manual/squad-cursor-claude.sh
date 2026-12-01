@@ -17,5 +17,7 @@ cat <<EOT
 Pass: the engineer completes, the reviewer sees the engineer's output and finishes.
 Fail: either seat stuck, or the reviewer cannot see the engineer's output.
 EOT
+plan_step build "Engineer writes hello.txt" "Create hello.txt containing hello, then report it via the inbox." None hello.txt "hello.txt exists and says hello."
+plan_step review "Reviewer checks hello.txt" "Read the engineer's result, confirm hello.txt exists and says hello, then finish." build none.txt "Reviewer confirmed hello.txt."
 require_spend "launches a real cursor-agent and a real claude seat (model spend)"
-launch_team cursor-claude "Create hello.txt with the text hello; the reviewer verifies it."
+launch_team cursor-claude "Run the plan"

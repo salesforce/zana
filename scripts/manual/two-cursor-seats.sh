@@ -18,11 +18,9 @@ write_team two-seats seat-a seat-b
 register_project
 if [ "$MODE" = different ]; then
   SECOND="$SCRATCH/project-two"
-  mkdir -p "$SECOND/.zcc/personas" "$SECOND/.zcc/teams"
+  mkdir -p "$SECOND"
   git -C "$SECOND" init -q
-  cp "$PROJECT"/.zcc/personas/*.json "$SECOND/.zcc/personas/"
-  cp "$PROJECT"/.zcc/teams/*.json "$SECOND/.zcc/teams/"
-  "$ZCC" project create --path "$SECOND" --json >/dev/null
+      "$ZCC" project create --path "$SECOND" --json >/dev/null
   note "second Project registered: $SECOND (launch the Squad from each Project at the same time)"
 fi
 cat <<EOT
@@ -30,5 +28,7 @@ cat <<EOT
 Pass: both seats claim and complete, each seat's tool calls reach only its own MCP server, no trust, chat or MCP
 state collision. Fail: one seat loses its tools, prompts for trust, or sees the other's MCP server.
 EOT
+plan_step a "Seat A reports" "State your tag, then list the inbox tools you can see." None a.txt "Tag and tool list reported."
+plan_step b "Seat B reports" "State your tag, then list the inbox tools you can see." None b.txt "Tag and tool list reported."
 require_spend "launches two real cursor-agent seats at once (model spend)"
-launch_team two-seats "Say your tag and list your inbox tools, then finish."
+launch_team two-seats "Run the plan"

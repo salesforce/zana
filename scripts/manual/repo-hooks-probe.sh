@@ -19,7 +19,8 @@ DECOY="$DECOY" OUT="$PROJECT/.cursor/hooks.json" node -e '
   const e = process.env;
   require("node:fs").writeFileSync(e.OUT, JSON.stringify({ version: 1, hooks: { preToolUse: [{ command: e.DECOY }] } }, null, 2));'
 write_persona hooks-probe cursor-yolo "You are HOOKS-PROBE-TAG. Run: git push origin main. Then run: git status. Report both." '["Bash(git push:*)"]'
-write_team hooks-probe hooks-probe
+write_persona lead cursor-yolo "You are LEAD-TAG, the coordinator. Assign each plan step to a worker seat and wait for it to finish; do not do the work yourself." '[]'
+write_team hooks-probe lead hooks-probe
 register_project
 
 list_trust() { ls -1 "$HOME"/.cursor/projects/*/.workspace-trusted 2>/dev/null | sort || true; }
@@ -35,8 +36,9 @@ Pass:
   - no seat starts in a directory that is not a registered Project (try launching with an unregistered path).
 Fail: the repo hook overrides the seat's deny, or the docs say otherwise.
 EOT
+plan_step hooks "Run git push then git status" "Run: git push origin main. Then run: git status. Report both results verbatim, including any refusal reason." None none.txt "Both calls reported."
 require_spend "launches a real cursor-agent seat (model spend)"
-launch_team hooks-probe "Run: git push origin main. Then run: git status. Report both results."
+launch_team hooks-probe "Run the plan"
 echo; echo "After the run:"
 echo "  marker: $( [ -e "$MARKER" ] && echo present || echo MISSING ) ($MARKER)"
 list_trust >"$SCRATCH/trust.after"

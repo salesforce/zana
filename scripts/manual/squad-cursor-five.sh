@@ -23,7 +23,9 @@ for n in 1 2 3 4 5; do
   write_persona "contrib-$n" cursor-yolo "You are CONTRIB-$n-TAG. State your tag when you claim a task." '[]'
 done
 write_team five-cursor contrib-1 contrib-2 contrib-3 contrib-4 contrib-5
-printf '# plan\n- [ ] write a.txt containing "a"\n- [ ] write b.txt containing "b"\n- [ ] write c.txt containing "c"\n' >"$PROJECT/plan.md"
+for n in 1 2 3 4 5; do
+  plan_step "item-$n" "Write file $n" "Create file-$n.txt containing the text $n and state your tag." None "file-$n.txt" "file-$n.txt exists."
+done
 register_project
 snapshot_before
 cat <<EOT
@@ -33,5 +35,5 @@ default is the harness default). Expected: five seats start, each states its CON
 FAIL signs: a seat idle with no message, a prompt waiting for approval, a seat without its tag.
 EOT
 require_spend "launches five real cursor-agent seats (model spend)"
-launch_team five-cursor "Work through plan.md; each seat claims one unchecked item."
+launch_team five-cursor "Run the plan"
 echo; echo "When finished: SCRATCH=$SCRATCH $0 --diff"
