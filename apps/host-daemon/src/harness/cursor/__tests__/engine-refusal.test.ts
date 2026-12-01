@@ -66,6 +66,21 @@ describe('the binary that is probed', () => {
   });
 });
 
+describe('the real version probe', () => {
+  class Exposed extends CursorProvider {
+    probe(binary?: string) { return this.cursorVersionOutput(binary); }
+  }
+  it('runs the binary it is given, and reports nothing when it cannot run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cursor-probe-'));
+    try {
+      const fake = join(dir, 'fake-agent');
+      writeFileSync(fake, '#!/bin/sh\necho "grok 2.0.6 [probe]"\n', { mode: 0o755 });
+      expect(new Exposed().probe(fake)).toContain('grok 2.0.6');
+      expect(new Exposed().probe(join(dir, 'missing'))).toBeUndefined();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
 describe('remote engine check', () => {
   const authCheck = new CursorProvider().seatRemoteRequirements().authCheck!;
   const run = (versionLine: string) => {
