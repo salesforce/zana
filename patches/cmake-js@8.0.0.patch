@@ -1,0 +1,17 @@
+diff --git a/lib/downloader.js b/lib/downloader.js
+index 6f14b209c04c13fec3b191a11c04e7eb7b97dd07..f676aa833ab4c2dab10219815f11da412ee244a1 100644
+--- a/lib/downloader.js
++++ b/lib/downloader.js
+@@ -83,9 +83,9 @@ class Downloader {
+ 			options.cwd = options
+ 		}
+ 		const gunzip = zlib.createGunzip()
+-		const extractor = tar.extract(options)
+-		gunzip.pipe(extractor)
+-		const sum = await this.downloadToStream(url, gunzip, options.hash)
++		// tar 8 has no stream-writable extract(); it reads from `input`.
++		const extraction = tar.extract({ ...options, input: gunzip })
++		const [sum] = await Promise.all([this.downloadToStream(url, gunzip, options.hash), extraction])
+ 		this.testSum(url, sum, options)
+ 		return sum
+ 	}

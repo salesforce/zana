@@ -38,7 +38,9 @@ blockExoticSubdeps: false
 patchedDependencies:
   '@react-native-cookies/cookies@6.2.1': patches/@react-native-cookies__cookies@6.2.1.patch
   '@xterm/xterm@6.0.0': patches/@xterm__xterm@6.0.0.patch
+  cmake-js@8.0.0: patches/cmake-js@8.0.0.patch
   decode-uri-component@0.2.2: patches/decode-uri-component@0.2.2.patch
+  node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
 
 # Patched compatible releases for transitive editor and Expo tooling dependencies.
 overrides:
@@ -66,8 +68,11 @@ overrides:
   'terser@5': 5.51.3
   'node-forge@1': 1.4.4
   'ws@8': 8.23.1
-  # GHSA-25mm-r35j-6hgm affects tar 7.5.22 to 7.x and is fixed only in 8, but tar 8
-  # dropped the stream form of extract() that node-gyp and cmake-js call (it throws
-  # "extract needs input or file"). 7.5.21 is the newest 7.x release with no advisory.
-  # Drop this pin when those packages move to tar 8.
-  'tar@7': 7.5.21
+  # Every tar 7.x is affected by the node-tar advisories published 2026-12-02 (fixed in 8.0.0,
+  # one in 8.0.2), so tar 7 is forced to 8. tar 8 dropped the stream form of extract(), which
+  # node-gyp and cmake-js call; patches/node-gyp@12.4.0.patch and patches/cmake-js@8.0.0.patch
+  # move them to extract({ input }). Drop the patches when those packages depend on tar 8.
+  'tar@7': 8.0.5
+
+minimumReleaseAgeExclude:
+  - tar@8.0.5
