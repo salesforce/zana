@@ -99,6 +99,26 @@ describe('protocol self-update', () => {
     expect(await readFile(join(f.dataDir, 'runtime/join.mjs'), 'utf8')).toBe('// old executable');
     expect(await readdir(join(f.dataDir, 'runtime'))).toEqual(['join.mjs']);
   });
+  it('ignores macOS AppleDouble metadata entries and never extracts them', async () => {
+    const f = await fixture();
+    await writeFile(join(f.source, '._join.mjs'), 'apple double');
+    const bytes = await f.pack(['._join.mjs']);
+    f.fetchFn.mockImplementation(async input => new Response(String(input).endsWith('/version') ? JSON.stringify({ protocolVersion: protocol + 1 }) : bytes));
+    expect(await handleProtocolMismatch(f.options)).toBe('updated');
+    const generation = (await readdir(join(f.dataDir, 'runtime'))).find(p => p.startsWith('release-'))!;
+    expect(await readdir(join(f.dataDir, 'runtime', generation))).not.toContain('._join.mjs');
+  });
+  it('drops data after the archive end marker instead of extracting it', async () => {
+    const f = await fixture();
+    const first = await f.pack();
+    await writeFile(join(f.source, 'unexpected'), 'bad');
+    const second = await f.pack(['unexpected']);
+    const bytes = Buffer.concat([first, second]);
+    f.fetchFn.mockImplementation(async input => new Response(String(input).endsWith('/version') ? JSON.stringify({ protocolVersion: protocol + 1 }) : bytes));
+    expect(await handleProtocolMismatch(f.options)).toBe('updated');
+    const generation = (await readdir(join(f.dataDir, 'runtime'))).find(p => p.startsWith('release-'))!;
+    expect(await readdir(join(f.dataDir, 'runtime', generation))).not.toContain('unexpected');
+  });
   it('rejects paths in a corrupted pending marker', async () => {
     const f = await fixture();
     await writeFile(join(f.dataDir, 'runtime/update-pending.json'), JSON.stringify({ entry: '../victim', backup: '../victim', generation: '..' }));

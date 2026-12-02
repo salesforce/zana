@@ -109,14 +109,14 @@ async function update(options: Options): Promise<ProtocolSelfUpdateResult> {
     await writeFile(archive, unpacked, { mode: 0o600 });
     const seen = new Set<string>();
     let invalid = false;
-    await list({ file: archive, strict: true, onReadEntry(entry) {
+    await list({ file: archive, strict: true, onEntry(entry) {
       // macOS tar may include AppleDouble metadata. Never extract it.
       if (entry.path.startsWith('._') && entry.type === 'File') return;
       if (entry.type !== 'File' || !ALLOWED_FILES.has(entry.path) || seen.has(entry.path)) invalid = true;
       seen.add(entry.path);
     } });
     if (invalid || !([FILES, LEGACY_FILES].some(files => seen.size === files.size && [...files].every(file => seen.has(file))))) throw new Error('Invalid host update archive entries');
-    await extract({ file: archive, cwd: stage, strict: true, filter: path => ALLOWED_FILES.has(path), noChmod: true });
+    await extract({ file: archive, cwd: stage, strict: true, filter: path => ALLOWED_FILES.has(path), chmod: false });
     await (options.validate ?? validateHostBundle)(join(stage, 'join.mjs'), remote);
     const entry = 'join.mjs';
     const backup = `.previous-${randomUUID()}.mjs`;
