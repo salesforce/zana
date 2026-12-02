@@ -91,6 +91,8 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c[A-Za-z]*$/;
 const MAX_NESTING = 4;
 const MAX_SEGMENTS = 256;
+/** A pseudo-command meaning the line was too long or too deeply nested to read in full; it matches every deny. */
+const ANALYSIS_LIMIT = '\u0000analysis-limit';
 
 function baseName(word: string): string {
   const index = word.lastIndexOf('/');
@@ -155,7 +157,8 @@ function tokenize(input: string): string[][] {
     }
   }
   endSegment();
-  return segments.slice(0, MAX_SEGMENTS);
+  // One more than the cap, so the caller can tell the line was cut rather than read in full.
+  return segments.slice(0, MAX_SEGMENTS + 1);
 }
 
 /** Drop leading grammar words, `NAME=value` assignments and wrapper commands from one segment. */
@@ -184,12 +187,18 @@ function stripPrefixes(tokens: string[]): string[] {
 /** Every simple command a command line runs, seeing through wrappers, `sh -c` and `eval`. */
 export function simpleCommands(command: string, depth = 0): string[][] {
   const found: string[][] = [];
-  for (const segment of tokenize(command)) {
+  const segments = tokenize(command);
+  // A line past the cap is not read past it: a denied command after many harmless ones must not slip by.
+  if (segments.length > MAX_SEGMENTS) found.push([ANALYSIS_LIMIT]);
+  for (const segment of segments.slice(0, MAX_SEGMENTS)) {
     const tokens = stripPrefixes(segment);
     if (tokens.length === 0) continue;
     found.push(tokens);
-    if (depth >= MAX_NESTING) continue;
     const program = baseName(tokens[0]!);
+    if (depth >= MAX_NESTING) {
+      if (SHELLS.has(program) || program === 'eval') found.push([ANALYSIS_LIMIT]);
+      continue;
+    }
     if (SHELLS.has(program)) {
       const flag = tokens.findIndex((token, index) => index > 0 && SHELL_COMMAND_FLAG.test(token));
       if (flag > 0 && tokens[flag + 1] !== undefined) found.push(...simpleCommands(tokens[flag + 1]!, depth + 1));
@@ -205,6 +214,7 @@ export function simpleCommands(command: string, depth = 0): string[][] {
  * Option words (and one value after an unmatched option, as in `git -C . push`) may sit between.
  */
 function commandStartsWith(tokens: readonly string[], words: readonly string[]): boolean {
+  if (tokens[0] === ANALYSIS_LIMIT) return true;
   if (baseName(tokens[0]!) !== baseName(words[0]!)) return false;
   const wanted = words.slice(1);
   let matched = 0;

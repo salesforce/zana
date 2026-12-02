@@ -82,6 +82,24 @@ describe('shell matching (a guardrail, not a sandbox)', () => {
   });
 });
 
+describe('commands too long or too deep to read in full', () => {
+  const push = ['git', 'push'];
+  it('denies a denied command that follows 256 harmless ones', () => {
+    expect(shellCommandMatches(`${'true; '.repeat(256)}git push`, push)).toBe(true);
+    expect(shellCommandMatches(`${'true; '.repeat(40)}git push`, push)).toBe(true);
+    expect(shellCommandMatches(`${'true; '.repeat(40)}git status`, push)).toBe(false);
+  });
+  it('denies a shell nested past the limit', () => {
+    const nested = (n: number, inner: string): string => (n === 0 ? inner : `sh -c ${JSON.stringify(nested(n - 1, inner))}`);
+    expect(shellCommandMatches(nested(2, 'git push'), push)).toBe(true);
+    expect(shellCommandMatches(nested(8, 'git push'), push)).toBe(true);
+    expect(shellCommandMatches(nested(8, 'ls'), push)).toBe(true);
+  });
+  it('sees a wrapped push in a Codex argv list', () => {
+    expect(shellCommandMatches("'bash' '-lc' 'git push origin main'", push)).toBe(true);
+  });
+});
+
 const call = (provider: LaunchProvider, deniedTools: string[], toolName: string, input: Record<string, unknown> = {}, mcpServers?: string[]) =>
   decideSeatDeny({ provider, deniedTools, toolName, input, ...(mcpServers ? { context: { mcpServers } } : {}) });
 
