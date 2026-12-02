@@ -1,7 +1,7 @@
 /**
  * @vitest-environment happy-dom
  */
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mermaidRender = vi.hoisted(() =>
@@ -100,14 +100,35 @@ describe('MarkdownContent mermaid remounts', () => {
     expect(container.querySelector('.inbox-mermaid-toolbar')).toBeNull();
   });
 
+  it('keeps Mermaid source left to right when rendering fails', async () => {
+    mermaidRender.mockRejectedValueOnce(new Error('Invalid diagram'));
+    const { findByText } = render(<MarkdownContent text={SOURCE} />);
+    const source = await findByText('graph TD; A-->B');
+    expect(source.tagName).toBe('PRE');
+    expect(source.getAttribute('dir')).toBe('ltr');
+    expect(source.getAttribute('data-mermaid-state')).toBe('settled');
+  });
+
   it('switches between source and the sized diagram without losing the layout', async () => {
     const { container, getByRole } = render(<MarkdownContent text={SOURCE} exportable />);
     await waitFor(() => expect(container.querySelector('.inbox-mermaid-frame')).toBeTruthy());
     fireEvent.click(getByRole('button', { name: 'Source', exact: true }));
     expect(container.querySelector('.inbox-mermaid-frame')).toBeNull();
-    expect(container.querySelector('.inbox-mermaid-source')?.textContent).toBe('graph TD; A-->B');
+    const source = container.querySelector('.inbox-mermaid-source');
+    expect(source?.textContent).toBe('graph TD; A-->B');
+    expect(source?.getAttribute('dir')).toBe('ltr');
     fireEvent.click(getByRole('button', { name: 'Diagram', exact: true }));
     expect(container.querySelector('.inbox-mermaid-source')).toBeNull();
     expect(container.querySelector<HTMLElement>('.inbox-mermaid-frame')?.style.aspectRatio).toBe('20 / 10');
+  });
+
+  it('keeps expanded Mermaid source left to right', async () => {
+    const { findByRole, getByRole } = render(<MarkdownContent text={SOURCE} exportable />);
+    fireEvent.click(await findByRole('button', { name: 'Open diagram in full screen' }));
+    const dialog = within(getByRole('dialog', { name: 'Diagram' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Show source' }));
+    const source = dialog.getByText('graph TD; A-->B');
+    expect(source.tagName).toBe('PRE');
+    expect(source.getAttribute('dir')).toBe('ltr');
   });
 });

@@ -51,8 +51,14 @@ function useInterfaceView(currentPageAvailable?: boolean) {
 export function BasicUiModeSwitch({ onSelect, currentPageAvailable }: { onSelect?: () => void; currentPageAvailable?: boolean }) {
   const { view, changeView } = useInterfaceView(currentPageAvailable);
   return <div className="basic-ui-mode-switch" role="group" aria-label="Interface view">
-    <button type="button" data-testid="basic-ui-mode-basic" aria-label="Basic view" title="Basic view" aria-pressed={view === 'basic'} onClick={() => { changeView('basic'); onSelect?.(); }}>Basic</button>
-    <button type="button" data-testid="basic-ui-mode-advanced" aria-label="Advanced view" title="Advanced view" aria-pressed={view === 'advanced'} onClick={() => { changeView('advanced'); onSelect?.(); }}>Advanced</button>
+    <button type="button" className="composer-control-tooltip" data-testid="basic-ui-mode-basic" aria-label="Basic view" aria-pressed={view === 'basic'} onClick={() => { changeView('basic'); onSelect?.(); }}>
+      <ZanaIcon size={19} />
+      <span className="basic-ui-mode-label" aria-hidden="true">Basic</span>
+    </button>
+    <button type="button" className="composer-control-tooltip" data-testid="basic-ui-mode-advanced" aria-label="Advanced view" aria-pressed={view === 'advanced'} onClick={() => { changeView('advanced'); onSelect?.(); }}>
+      <PanelsTopLeft size={15} aria-hidden="true" />
+      <span className="basic-ui-mode-label" aria-hidden="true">Advanced</span>
+    </button>
   </div>;
 }
 

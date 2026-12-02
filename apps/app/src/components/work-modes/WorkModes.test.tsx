@@ -31,7 +31,7 @@ vi.mock('../listpane/ProjectsList.js', () => ({ ProjectsList: () => <section ari
 vi.mock('../SidebarRail.js', async importOriginal => ({ ...await importOriginal<typeof import('../SidebarRail.js')>(), SidebarRail: ({items,profileNavigation, navAriaLabel}: {
   items: import('../SidebarRail.js').SidebarRailItem[];profileNavigation:import('../SidebarRail.js').ProfileRailPreferences;navAriaLabel:string
 }) => <nav aria-label={navAriaLabel}>
-  {items.filter(row => !profileNavigation.hidden.includes(row.id)).map(row => row.kind === 'section' ? <div key={row.id}>{row.node}</div> :
+  {items.filter(row => !profileNavigation.hidden.includes(row.id)).map(row => row.kind === 'section' ? <div key={row.id} data-sidebar-section-id={row.id}>{row.node}</div> :
     <a href={row.to} key={row.id} onClick={e=>row.onClick?.(e)}>{row.label}</a>)}
   <button onClick={profileNavigation.customize}>Rail editor</button>
   <button onClick={() => profileNavigation.save(profileNavigation.order,['app:scheduler','accounts'])}>Hide accounts</button>
@@ -351,13 +351,15 @@ it('opens borrowed sidebar records in the current view with isolated paths and c
   expect(screen.getByRole('region', {name:'cases'}).dataset.active).toBe('true');
 });
 
-it('recovers an unloaded primary provider that publishes a custom path without a collection', async () => {
+it('recovers an unloaded primary provider with a custom path and skips a section without a renderer', async () => {
   const alias = { ...sales, path: 'sales-desk', experimental_workMode: { ...sales.experimental_workMode!,
-    supportsRecordContext: false } };
+    supportsRecordContext: false, sidebarLabel: 'Sales records', sidebar: undefined } };
   mocks.panels = [alias];
   mount();
   profileMenu('Engineering'); click('Sales');
   await path('/plugins/salesforce/sales-desk/today');
+  const rail = screen.getByRole('navigation', { name: 'Sales navigation' });
+  expect(rail.querySelector('[data-sidebar-section-id="section:salesforce/sales"]')).toBeNull();
   act(() => { mocks.panels = []; mocks.notify.forEach(fn => fn()); });
   await path('/extensions/plugins?profileSetup=1');
   act(() => { mocks.panels = [alias]; mocks.notify.forEach(fn => fn()); });

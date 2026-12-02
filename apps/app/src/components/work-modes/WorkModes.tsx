@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type HTMLAttributes, type ReactElement } from 'react';
-import { Check, ChevronDown, Copy, GripVertical, LayoutGrid, SlidersHorizontal, Store, Wrench } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { Check, ChevronDown, Copy, LayoutGrid, SlidersHorizontal, Store, Wrench } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useRouteState } from '../../hooks/useRouteState.js';
 import { basicPageDestination, isBasicShortcut } from '../../lib/basic-view-page.js';
@@ -93,20 +93,6 @@ export function profileBotSection(shell: ProfileShell) {
   return <ProfileBotsSection key={shell.profile.id} profile={shell.profile} directory={shell.botDirectory} edit={() => shell.setEditor('pins')} />;
 }
 
-/** Provider components own the section content. The shell supplies its accessible reorder handle. */
-function ViewSidebarSection({ label, children, dragHandle }: {
-  label: string;
-  children: ReactElement;
-  dragHandle?: HTMLAttributes<HTMLElement>;
-}) {
-  return <div className="view-sidebar-section">
-    {dragHandle && <button {...dragHandle} type="button" className="view-sidebar-grip" aria-label={`Reorder ${label}`}>
-      <GripVertical size={13} aria-hidden="true" />
-    </button>}
-    {children}
-  </div>;
-}
-
 export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: ProfileShell; railVariant: 'expanded' | 'rail'; basic?: boolean }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -144,8 +130,7 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
           </PluginSlotBoundary>;
         }
       }
-      return content ? [{ kind: 'section', id: row.id, label, icon,
-        node: <ViewSidebarSection label={label}>{content}</ViewSidebarSection> }] : [];
+      return content ? [{ kind: 'section', id: row.id, label, icon, node: content }] : [];
     }
     const item = row.nativeId ? nativeItems.get(row.nativeId) : undefined;
     if (item?.kind === 'section') return [{ ...item, id: row.id, label, icon }];

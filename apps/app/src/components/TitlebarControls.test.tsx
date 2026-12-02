@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { setBasicUiMode } from '../lib/basic-ui.js';
 import { HelpProvider } from './help/HelpProvider.js';
 import { TitlebarControls } from './TitlebarControls.js';
 import { useUi } from '../store.js';
@@ -12,7 +13,22 @@ function view(overrides: Partial<typeof props> = {}) {
 }
 const more = () => screen.getByRole('button', { name: 'More controls' });
 const controls = () => within(screen.getByRole('group', { name: 'Title bar controls' }));
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); setBasicUiMode('advanced'); vi.restoreAllMocks(); });
+
+it('switches views directly and dismisses the overflow when a view is selected', () => {
+  render(view());
+  const switcher = within(screen.getByRole('group', { name: 'Interface view' }));
+  const basic = switcher.getByRole('button', { name: 'Basic view' });
+  const advanced = switcher.getByRole('button', { name: 'Advanced view' });
+  expect(more().getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(basic);
+  expect(basic.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(more());
+  expect(controls().queryByRole('group', { name: 'Interface view' })).toBeNull();
+  fireEvent.click(advanced);
+  expect(advanced.getAttribute('aria-pressed')).toBe('true');
+  expect(more().getAttribute('aria-expanded')).toBe('false');
+});
 
 it('shows the unread count on arrival and keeps the empty bell until the drawer closes', () => {
   const toggle = vi.spyOn(useUi.getState(), 'toggleNotificationsDrawer');
@@ -65,6 +81,9 @@ it('dismisses on outside click or tabbing away, and shows the supported Basic ac
   fireEvent.pointerDown(more());
   expect(more().getAttribute('aria-expanded')).toBe('true');
   fireEvent.pointerDown(document.body);
+  expect(more().getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(more());
+  act(() => screen.getByRole('button', { name: 'Basic view' }).focus());
   expect(more().getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(more());
   act(() => screen.getByRole('button', { name: 'Workspace' }).focus());

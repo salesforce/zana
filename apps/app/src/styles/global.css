@@ -842,18 +842,16 @@ button.statusbar-update {
 }
 
 .titlebar-title {
-  /* Centered via the flex container; the bell is absolutely positioned so it
-     never shifts the title off-center. Long project names truncate instead of
-     colliding with traffic lights or the titlebar actions. */
+  /* Keep the title centered and truncate it before it reaches the controls. */
   display: block;
-  max-width: min(46vw, 420px);
+  max-width: min(46vw, 420px, calc(100% - 2 * var(--titlebar-controls-reserve, 0px)));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .app-shell[data-windows-caption='true'] .titlebar-title {
-  max-width: min(40vw, 360px);
+  max-width: min(40vw, 360px, calc(100% - 2 * var(--titlebar-controls-reserve, 0px)));
 }
 
 /* Single-project views: the centered name is the project actions trigger. */
@@ -17032,7 +17030,7 @@ body.resizing-col .explorer-resizer:active::after {
 
 .inbox-md ul {
   margin: 0 0 10px;
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 
 .inbox-md li {
@@ -17153,7 +17151,7 @@ body.resizing-col .explorer-resizer:active::after {
 .inbox-md td {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  text-align: left;
+  text-align: start;
   vertical-align: top;
 }
 
@@ -17561,13 +17559,32 @@ body.resizing-col .explorer-resizer:active::after {
 .inbox-md blockquote {
   margin: 10px 0;
   padding: 4px 12px;
-  border-left: 3px solid var(--border);
+  border-inline-start: 3px solid var(--border);
   color: var(--text-dim);
 }
 
 .inbox-md ol {
   margin: 0 0 10px;
-  padding-left: 22px;
+  padding-inline-start: 22px;
+}
+
+.inbox-md[data-auto-direction] {
+  text-align: start;
+}
+
+/* User prompts render single newlines as <br> within one Markdown paragraph. */
+.inbox-md[data-auto-direction] p:has(> br) {
+  unicode-bidi: plaintext;
+}
+
+/* Each item reserves space for its marker on its own side, including when
+   a list mixes RTL and LTR items. */
+.inbox-md[data-auto-direction] :is(ul, ol) {
+  padding-inline-start: 0;
+}
+
+.inbox-md[data-auto-direction] li {
+  margin-inline-start: 22px;
 }
 
 /* ============================================================================
@@ -36965,6 +36982,10 @@ body.split-frame-guard webview {
   position: relative;
   width: fit-content;
   max-width: 100%;
+}
+
+.thread-timeline-row.is-assistant:has(.inbox-md[data-auto-direction] [dir="auto"]:dir(rtl)) {
+  width: 100%;
 }
 
 .thread-timeline-row.is-user {

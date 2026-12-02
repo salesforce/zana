@@ -261,9 +261,11 @@ describe('Basic shell controls', () => {
     render(<MemoryRouter><BasicUiModeSwitch /></MemoryRouter>);
     const basic = screen.getByRole('button', { name: 'Basic view' });
     const advanced = screen.getByRole('button', { name: 'Advanced view' });
+    expect(basic.querySelector('.zana-brand-icon')).toBeTruthy();
+    expect(advanced.querySelector('.lucide-panels-top-left')).toBeTruthy();
     for (const button of [basic, advanced]) {
-      expect(button.textContent).toBe(button === basic ? 'Basic' : 'Advanced');
-      expect(button.title).toBe(button.getAttribute('aria-label'));
+      expect(button.classList.contains('composer-control-tooltip')).toBe(true);
+      expect(button.hasAttribute('title')).toBe(false);
     }
     expect(advanced.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(basic);
