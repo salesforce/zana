@@ -17,6 +17,8 @@ export interface RestoreCapability {
   followUpExecutionId?: string;
   createdAt: number;
   exitedAt?: number;
+  /** Kept on purpose by CLI-friendly mode (#852): survives the global soft cap; trimmed per Project instead. */
+  kept?: boolean;
 }
 
 export interface ExitedSessionIdentity {
@@ -38,7 +40,7 @@ export function createRestoreCapabilityStore(opts: { filePath: string; maxEntrie
   const reservations = new Map<string, string>();
 
   const isProtected = (entry: RestoreCapability): boolean =>
-    !!entry.followUpExecutionId || (!!entry.sessionId && entry.exitedAt == null);
+    !!entry.followUpExecutionId || entry.kept === true || (!!entry.sessionId && entry.exitedAt == null);
 
   /** Oldest-first eviction that prefers exited, then unprotected, entries; order is preserved. */
   function evict(entries: RestoreCapability[]): RestoreCapability[] {
@@ -156,11 +158,12 @@ export function createRestoreCapabilityStore(opts: { filePath: string; maxEntrie
     return entry ? structuredClone(entry) : undefined;
   }
 
-  function markExited(sessionId: string, exitedAt: number): void {
+  function markExited(sessionId: string, exitedAt: number, opts: { kept?: boolean } = {}): void {
     const state = read();
     const entry = state.entries.find((candidate) => candidate.sessionId === sessionId);
     if (!entry) return;
     entry.exitedAt = exitedAt;
+    if (opts.kept) entry.kept = true;
     write(state);
   }
 

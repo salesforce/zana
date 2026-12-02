@@ -783,11 +783,11 @@ describe('host bootstrap wiring', () => {
       const cap = 50;
       for (let i = 0; i < cap + 1; i++) {
         putCap(c, `cap-${i}`, {}, 'cap-proj');
-        c.restoreCapabilities.markExited(`cap-${i}-s`, 1000 + i);
+        c.restoreCapabilities.markExited(`cap-${i}-s`, 1000 + i, { kept: true });
       }
       for (let i = 0; i < 3; i++) {
         putCap(c, `oth-${i}`, {}, 'other-proj');
-        c.restoreCapabilities.markExited(`oth-${i}-s`, 1 + i);
+        c.restoreCapabilities.markExited(`oth-${i}-s`, 1 + i, { kept: true });
       }
       putCap(c, 'cap-new', {}, 'cap-proj');
       await c.terminateSession('cap-new-s', true, { keepResumable: true });

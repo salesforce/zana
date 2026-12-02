@@ -2419,7 +2419,8 @@ export function _resetMinimapSyncForTesting(initial: ExplorerMinimapPrefs = EXPL
 /** Drops the oldest finished cards of a Project beyond the safety cap (main trims the matching ledger entries). */
 function trimKeptFinished(projectId: string): void {
   const finished = (useData.getState().terminals[projectId] ?? [])
-    .filter((t) => t.status === 'exited' && !t.scheduled)
+    // Same set main keeps: finished, user-opened CLI agents (not shells, scheduled runs or Squad members).
+    .filter((t) => t.status === 'exited' && !t.scheduled && t.profile !== 'shell' && !t.cohort)
     .sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
   const drop = new Set(finished.slice(0, Math.max(0, finished.length - KEPT_FINISHED_CLI_CAP)).map((t) => t.id));
   if (drop.size === 0) return;

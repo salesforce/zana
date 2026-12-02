@@ -173,6 +173,19 @@ describe('restore capability store', () => {
       expect(store.list().map((e) => e.id)).toEqual(['live', 'new', 'newer']);
     });
 
+    it('protects kept exited entries from soft-cap eviction, but not plain exited ones', async () => {
+      const store = await fresh(3);
+      store.put(cap('kept', { sessionId: 'sk' }));
+      store.markExited('sk', 5, { kept: true });
+      store.put(cap('plain-exited', { sessionId: 'sp' }));
+      store.markExited('sp', 6);
+      store.put(cap('a'));
+      store.put(cap('b'));
+      expect(store.get('kept')).toMatchObject({ kept: true, exitedAt: 5 });
+      expect(store.get('plain-exited')).toBeUndefined();
+      expect(store.list().map((e) => e.id)).toEqual(['kept', 'a', 'b']);
+    });
+
     it('exceeds the cap for protected entries, then drops oldest protected past the hard bound', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const store = await fresh(2);

@@ -570,7 +570,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'agents',
     anchor: 'auto-close-idle',
     label: 'Auto-close idle agents',
-    help: 'CLI Agents only. When on, any non-background agent that stays idle for the dwell below is closed automatically (exit code 0). Spared: the agent you’re actively viewing, favorites, one still delegating to sub-agents, and Job Team orchestrators and workers. If it had parked a question, that becomes a durable follow-up before the close (and is surfaced in the inbox). A closed CLI Agent stays in Done until dismissed; to keep it after quitting, see Keep finished CLI agents on the board below. Modern threads are archived instead. Off by default. Also toggleable from the sidebar.',
+    help: 'CLI Agents only. When on, any non-background agent that stays idle for the dwell below is closed automatically (exit code 0). Spared: the agent you’re actively viewing, favorites, one still delegating to sub-agents, and Job Team orchestrators and workers. If it had parked a question, that becomes a durable follow-up before the close (and is surfaced in the inbox). A closed CLI Agent stays in Done until dismissed. For what a finished agent leaves on the board, see Keep finished CLI agents on the board below. Modern threads are archived instead. Off by default. Also toggleable from the sidebar.',
     keywords: ['auto close', 'idle timer', 'reclaim', 'close idle', 'dwell'],
     kind: 'setting',
     value: (s) => onOff(s.config.autoCloseIdleEnabled ?? false),

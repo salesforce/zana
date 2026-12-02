@@ -61,8 +61,9 @@ export async function restartAgentCard(
     return;
   }
   if (result.ok) return;
-  // A kept finished card has no live session in main, so main answers `not-found`. A non-worker card
-  // then resumes through its restore entry; main's restore still denies a worker seat on its own.
+  // A finished card (kept, or left by an agent-initiated close) has no live session in main, so main
+  // answers `not-found`. A non-worker card then resumes through its restore entry, independent of the
+  // CLI-friendly setting, since the entry only exists when main wrote it; main's restore still denies a worker seat on its own.
   if (result.reason === 'not-squad-worker' || (result.reason === 'not-found' && c.session.cohort?.role !== 'worker')) {
     await deps.restartTerminal(c.session.id, c.projectId);
     return;

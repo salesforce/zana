@@ -379,6 +379,10 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
       void useData.getState().restartTerminal(item.card.session.id, item.projectId)
         .then((created) => {
           if (created) inspectAgentSession(created.id, item.projectId, navigate);
+        })
+        .catch((err) => {
+          console.error(`resume agent ${item.card.session.id} failed`, err);
+          useUi.getState().pushToast('Could not resume the agent', 'error');
         });
       return;
     }

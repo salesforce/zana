@@ -114,6 +114,21 @@ describe('closeTerminal with keepFinished', () => {
   });
 });
 
+describe('kept-card trim set', () => {
+  it('counts only finished CLI agents, not shells, scheduled runs or Squad members', async () => {
+    const keepers = Array.from({ length: KEPT_FINISHED_CLI_CAP }, (_, i) => session(`k-${i}`, { status: 'exited', finishedAt: 100 + i } as never));
+    const others = [
+      session('sh', { status: 'exited', finishedAt: 1, profile: 'shell' } as never),
+      session('sc', { status: 'exited', finishedAt: 2, scheduled: true } as never),
+      session('co', { status: 'exited', finishedAt: 3, cohort: { role: 'orchestrator' } } as never)
+    ];
+    useData.setState({ cliFriendlyModeEnabled: true, terminals: { [PID]: [...others, ...keepers, session('live')] } });
+    await useData.getState().closeTerminal('live', PID, { keepFinished: true });
+    expect(row('k-0')).toBeUndefined();
+    for (const id of ['sh', 'sc', 'co']) expect(row(id)).toBeDefined();
+  });
+});
+
 describe('cliFriendlyModeEnabled mirror', () => {
   it.each([[undefined, false], [false, false], ['true', false], [1, false], [true, true]] as const)(
     'hydrates from %s to %s', async (stored, expected) => {

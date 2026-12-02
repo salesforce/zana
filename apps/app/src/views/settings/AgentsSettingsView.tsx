@@ -590,7 +590,7 @@ export function AgentsSettingsView({
         <CheckboxField
           label="Auto-close idle agents"
           searchId="agents.auto-close-idle-agents"
-          help={<>{`CLI Agents only. When on, any non-background agent that stays idle for the dwell below is closed automatically (exit code 0). Spared: the agent you’re actively viewing, favorites, one still delegating to sub-agents, and Job Team orchestrators and workers. If it had parked a question, that becomes a durable follow-up before the close (and is surfaced in the inbox). A closed CLI Agent stays in Done until dismissed; to keep it after quitting, see `}<SectionLink anchor="after-agent-finishes">Keep finished CLI agents on the board</SectionLink>{` below. Modern threads are archived instead. Off by default. Also toggleable from the sidebar.`}</>}
+          help={<>{`CLI Agents only. When on, any non-background agent that stays idle for the dwell below is closed automatically (exit code 0). Spared: the agent you’re actively viewing, favorites, one still delegating to sub-agents, and Job Team orchestrators and workers. If it had parked a question, that becomes a durable follow-up before the close (and is surfaced in the inbox). A closed CLI Agent stays in Done until dismissed. For what a finished agent leaves on the board, see `}<SectionLink anchor="after-agent-finishes">Keep finished CLI agents on the board</SectionLink>{` below. Modern threads are archived instead. Off by default. Also toggleable from the sidebar.`}</>}
           checked={config.autoCloseIdleEnabled ?? false}
           onChange={(v) => onUpdate({ autoCloseIdleEnabled: v })}
         />

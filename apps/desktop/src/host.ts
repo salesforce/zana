@@ -1309,7 +1309,7 @@ function isKeepableSession(sessionId: string): boolean {
 /** Drops the oldest kept entries of a Project beyond the cap, so the ledger cannot grow without bound. */
 function trimKeptResumable(projectId: string): void {
   const kept = restoreCapabilities.list()
-    .filter((entry) => entry.request?.projectId === projectId && entry.exitedAt != null && !entry.followUpExecutionId)
+    .filter((entry) => entry.request?.projectId === projectId && entry.kept === true && entry.exitedAt != null && !entry.followUpExecutionId)
     .sort((a, b) => (a.exitedAt ?? 0) - (b.exitedAt ?? 0));
   for (const entry of kept.slice(0, Math.max(0, kept.length - KEPT_FINISHED_CLI_CAP))) {
     restoreCapabilities.remove(entry.id);
@@ -1317,7 +1317,7 @@ function trimKeptResumable(projectId: string): void {
 }
 
 function keepAndTrim(sessionId: string, projectId: string): void {
-  restoreCapabilities.markExited(sessionId, Date.now());
+  restoreCapabilities.markExited(sessionId, Date.now(), { kept: true });
   trimKeptResumable(projectId);
 }
 
