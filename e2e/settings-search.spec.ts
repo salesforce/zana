@@ -87,6 +87,47 @@ test('cross-page jump lands in view (baseline probe regression)', async ({ app }
   await captureElectronScreenshot(app.electron, win, testInfo.outputPath('03-cross-page-heartbeat.png'));
 });
 
+test('CLI-friendly mode entry is found and its jump lands in view', async ({ app }) => {
+  const win = app.window;
+  const search = await openSettings(win);
+  await search.fill('keep finished cli agents');
+  await win.getByTestId('settings-result-agents.cli-friendly-mode').click();
+  await expect(win).toHaveURL(/\/settings\/agents/);
+  await inView(win, '[data-settings-target="agents.cli-friendly-mode"]');
+  await inView(win, '#settings-anchor-after-agent-finishes');
+  await hashCleared(win);
+});
+
+test('Agents cross-link opens the exact Experimental row, flashes it, and Back returns to the origin row', async ({ app }) => {
+  const win = app.window;
+  const search = await openSettings(win);
+  await search.fill('agent close-idle-peers');
+  await win.getByTestId('settings-result-agents.close-idle-peers').click();
+  await expect(win).toHaveURL(/\/settings\/agents/);
+  await inView(win, '[data-settings-target="agents.close-idle-peers"]');
+  await hashCleared(win);
+  await win.getByRole('link', { name: 'Experimental > Wrap up before closing' }).click();
+  await expect(win).toHaveURL(/\/settings\/experimental/);
+  const target = await inView(win, '[data-settings-target="experimental.close-wrap-up"]');
+  // The link text names the row it lands on.
+  await expect(target).toContainText('Wrap up before closing');
+  await hashCleared(win);
+  await win.goBack();
+  await expect(win).toHaveURL(/\/settings\/agents/);
+  await inView(win, '[data-settings-target="agents.close-idle-peers"]');
+});
+
+test('Confirm before quitting still jumps to its new section', async ({ app }) => {
+  const win = app.window;
+  const search = await openSettings(win);
+  await search.fill('confirm before quitting');
+  await win.getByTestId('settings-result-agents.confirm-quit').click();
+  await expect(win).toHaveURL(/\/settings\/agents/);
+  const row = await inView(win, '[data-settings-target="agents.confirm-quit"]');
+  await expect(row.locator('xpath=ancestor::section[@id="settings-anchor-after-agent-finishes"]')).toHaveCount(1);
+  await hashCleared(win);
+});
+
 test('opening the same result twice reveals it both times (no stale hash, no stuck reveal state)', async ({ app }) => {
   const win = app.window;
   const search = await openSettings(win);

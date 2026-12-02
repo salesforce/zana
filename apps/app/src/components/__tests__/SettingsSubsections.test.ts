@@ -167,7 +167,7 @@ describe('Settings subsection navigation', () => {
     });
     const ids = SETTINGS_SUBSECTIONS.agents?.map((section) => section.id) ?? [];
     expect(ids.indexOf('agent-attention')).toBeLessThan(ids.indexOf('scheduled'));
-    expect(ids.indexOf('scheduled')).toBeLessThan(ids.indexOf('agent-automation'));
+    expect(ids.indexOf('scheduled')).toBeLessThan(ids.indexOf('agent-heartbeat'));
   });
 
   it('lists Agent guidance first under Agent settings', () => {
@@ -200,10 +200,11 @@ describe('Settings subsection navigation', () => {
       'teams',
       'agent-attention',
       'scheduled',
-      'agent-automation',
       'agent-heartbeat',
       'api-error-resume',
       'auto-close-idle',
+      'after-agent-finishes',
+      'agent-automation',
       'legacy-agent',
       'overseer',
       'auto-mode'

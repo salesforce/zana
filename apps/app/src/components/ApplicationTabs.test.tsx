@@ -801,7 +801,7 @@ it('copies the agent link and closes an agent only after confirm, reporting noth
   expect(h.closeTerminal).not.toHaveBeenCalled();
   fireEvent.contextMenu(screen.getByRole('tab', { name: 'Agent one — Project P' }));
   menu('Close agent');
-  await waitFor(() => expect(h.closeTerminal).toHaveBeenCalledWith('s1', 'p'));
+  await waitFor(() => expect(h.closeTerminal).toHaveBeenCalledWith('s1', 'p', { keepFinished: true }));
   await waitFor(() => expect(useApplicationTabs.getState().open.some(t => t.kind === 'agent')).toBe(false));
   expect(screen.getByTestId('route').textContent).toBe('/agents');
 });

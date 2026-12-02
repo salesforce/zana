@@ -1,4 +1,4 @@
-import { EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs } from '@zana-ai/zcc-domain/product';
+import { KEPT_FINISHED_CLI_CAP, EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs } from '@zana-ai/zcc-domain/product';
 import { withAgentTabReplace } from './lib/agent-tab-resume.js';
 import { useApplicationTabs } from './lib/application-tabs.js';
 import { subscribeClientRecovery } from './lib/client-recovery.js';
@@ -928,6 +928,7 @@ function mirroredConfigFlags(config: AppConfig) {
     overseerMode: config.overseerMode ?? 'off',
     catchUpSummaryEnabled: config.catchUpSummaryEnabled ?? false,
     closeWrapUpEnabled: config.closeWrapUpEnabled ?? false,
+    cliFriendlyModeEnabled: config.cliFriendlyModeEnabled === true,
     classicSessionViewEnabled: config.classicSessionViewEnabled ?? false,
     customViewsEnabled: config.customViewsEnabled === true,
     threadTabsEnabled: config.threadTabsEnabled ?? true,
@@ -1911,6 +1912,9 @@ interface DataState {
    *  agent to wrap up (EXPERIMENTAL). Hydrated on init, kept live by the Settings
    *  toggle. Default off. */
   closeWrapUpEnabled: boolean;
+  /** Mirror of AppConfig.cliFriendlyModeEnabled — a closed CLI agent keeps its Done card. Default off. */
+  cliFriendlyModeEnabled: boolean;
+  setCliFriendlyModeEnabled: (on: boolean) => void;
   /** Mirror of AppConfig.classicSessionViewEnabled — skip the inspector overlay
    *  and open CLI agents / threads as full pages (EXPERIMENTAL). Hydrated on init,
    *  kept live by the Settings toggle. Default off. */
@@ -2186,7 +2190,8 @@ interface DataState {
    * a fresh tab with the same profile/cwd/pinned/extraArgs. Wired to the
    * tab's X button, ⌘⇧W, middle-click, and the sidebar row X.
    */
-  closeTerminal: (sessionId: string, projectId: string) => Promise<void>;
+  /** `keepFinished` is set only by a tab close or a single-card Close with follow-up; with the setting on, the card stays as a resumable Done card. */
+  closeTerminal: (sessionId: string, projectId: string, opts?: { keepFinished?: boolean }) => Promise<void>;
   /** Remove terminal cards owned by a Job after its single dismiss action succeeds. */
   dismissTerminals: (sessionIds: readonly string[]) => void;
   /**
@@ -2211,7 +2216,7 @@ interface DataState {
      projectId: string,
      sessionIds: string[],
      summarize: boolean,
-     opts?: { force?: boolean }
+     opts?: { force?: boolean; keepFinished?: boolean }
    ) => Promise<{ closed: number; summarized: number; followedUp: number; keptOpen?: CloseFollowupKeptOpen[] }>;
   /**
    * READ-ONLY companion to {@link closeIdleAgents}: fold the given idle agents'
@@ -2411,6 +2416,18 @@ export function _resetMinimapSyncForTesting(initial: ExplorerMinimapPrefs = EXPL
   }
 }
 
+/** Drops the oldest finished cards of a Project beyond the safety cap (main trims the matching ledger entries). */
+function trimKeptFinished(projectId: string): void {
+  const finished = (useData.getState().terminals[projectId] ?? [])
+    .filter((t) => t.status === 'exited' && !t.scheduled)
+    .sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
+  const drop = new Set(finished.slice(0, Math.max(0, finished.length - KEPT_FINISHED_CLI_CAP)).map((t) => t.id));
+  if (drop.size === 0) return;
+  useData.setState((s) => ({
+    terminals: { ...s.terminals, [projectId]: (s.terminals[projectId] ?? []).filter((t) => !drop.has(t.id)) }
+  }));
+}
+
 export const useData = create<DataState>((set, get) => ({
   projects: [],
   terminals: {},
@@ -2446,6 +2463,7 @@ export const useData = create<DataState>((set, get) => ({
   reviewerApprovalMode: 'ask',
   catchUpSummaryEnabled: false,
   closeWrapUpEnabled: false,
+  cliFriendlyModeEnabled: false,
   classicSessionViewEnabled: false,
   customViewsEnabled: false,
   threadTabsEnabled: true,
@@ -2600,6 +2618,9 @@ export const useData = create<DataState>((set, get) => ({
   },
   setCloseWrapUpEnabled(on) {
     set({ closeWrapUpEnabled: on });
+  },
+  setCliFriendlyModeEnabled(on) {
+    set({ cliFriendlyModeEnabled: on });
   },
 
   setDockableThreadToolsEnabled(on) {
@@ -3829,17 +3850,35 @@ export const useData = create<DataState>((set, get) => ({
     }
   },
 
-  async closeTerminal(sessionId, projectId) {
+  async closeTerminal(sessionId, projectId, opts) {
     const list = get().terminals[projectId] || [];
     const closing = list.find((t) => t.id === sessionId);
+    // Keep only a live, user-opened CLI agent, and only when the setting is on. Main still
+    // decides whether the session is restorable; the card stays either way.
+    const keepFinished = opts?.keepFinished === true && get().cliFriendlyModeEnabled
+      && !!closing && !closing.scheduled && closing.status !== 'exited';
     // Index within the VISIBLE strip so selection advances to the visual
     // neighbor, not a hidden background session. Matches hideTerminal.
     const closingIdx = visibleTerminals(list).findIndex((t) => t.id === sessionId);
     let closeFailed = false;
     try {
-      if (!await product.terminals.close(sessionId)) closeFailed = true;
+      if (!await product.terminals.close(sessionId, keepFinished ? { keepResumable: true } : undefined)) closeFailed = true;
     } catch {
       closeFailed = true;
+    }
+    if (keepFinished && closeFailed) {
+      // Main could not stop the process (e.g. remote tmux kill failed) and left the ledger entry
+      // untouched. Do not paint a finished card over a possibly running agent; keep it live.
+      pushErrorToast("Couldn't stop the agent. It may still be running, so it was left open.");
+      return;
+    }
+    if (keepFinished) {
+      // The card stays in Done as a finished tombstone; the tab closes, Resume works via the ledger.
+      useApplicationTabs.getState().closeTab(`agent:${sessionId}`, false);
+      useUi.getState().removeFromSplit(projectId, sessionId);
+      get().markExited(sessionId);
+      trimKeptFinished(projectId);
+      return;
     }
     if (closeFailed) {
       pushErrorToast("Removed from the board. Couldn't confirm the process stopped.");
@@ -3963,7 +4002,8 @@ export const useData = create<DataState>((set, get) => ({
         markClosing,
         clearClosing,
         closeFollowup: (pid, ids) => product.terminals.closeFollowup(pid, ids),
-        closeTerminal: (id, pid) => get().closeTerminal(id, pid),
+        closeTerminal: (id, pid) =>
+          get().closeTerminal(id, pid, opts?.keepFinished === true ? { keepFinished: true } : undefined),
         pushBusyToast: (requestedCount) => {
           useUi
             .getState()

@@ -261,7 +261,8 @@ export function registerTerminalsIpc(): void {
   );
   safeProductHandle(
     IPC.terminals.close,
-    (id: string) => ctx.terminateSession(id),
+    (id: string, options?: { keepResumable?: unknown }) =>
+      ctx.terminateSession(id, true, { keepResumable: options?.keepResumable === true }),
     () => false
   );
   safeProductHandle(IPC.terminals.backlog, (id: string) => ctx.ptys.getBacklog(id), () => '');

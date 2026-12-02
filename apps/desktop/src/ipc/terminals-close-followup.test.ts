@@ -53,3 +53,32 @@ describe('terminals closeFollowup handler', () => {
     expect(fallback!()).toEqual({ summarized: 0, followedUp: 0 });
   });
 });
+
+describe('terminals close handler keepResumable', () => {
+  const terminateSession = vi.fn(async () => true);
+  beforeEach(() => {
+    handlers.clear();
+    vi.clearAllMocks();
+    bindIpcCtx({ ptys: { on: vi.fn() }, safeSend: vi.fn(), terminateSession } as never);
+    registerTerminalsIpc();
+  });
+
+  it('enables keepResumable only for the boolean true', async () => {
+    const { handler } = handlers.get(IPC.terminals.close)!;
+    await handler('s1', { keepResumable: true });
+    expect(terminateSession).toHaveBeenLastCalledWith('s1', true, { keepResumable: true });
+    for (const bad of ['true', 1, {}, null, undefined]) {
+      await handler('s2', { keepResumable: bad });
+      expect(terminateSession).toHaveBeenLastCalledWith('s2', true, { keepResumable: false });
+    }
+  });
+
+  it('closes normally with no options and falls back to false on error', async () => {
+    const { handler, fallback } = handlers.get(IPC.terminals.close)!;
+    await handler('s3');
+    expect(terminateSession).toHaveBeenLastCalledWith('s3', true, { keepResumable: false });
+    await handler('s4', { other: true });
+    expect(terminateSession).toHaveBeenLastCalledWith('s4', true, { keepResumable: false });
+    expect(fallback!()).toBe(false);
+  });
+});

@@ -125,6 +125,7 @@ it('applies config patches to the store and flashes Saved', async () => {
     followUpsEnabled: true,
     catchUpSummaryEnabled: true,
     closeWrapUpEnabled: true,
+    cliFriendlyModeEnabled: true,
     classicSessionViewEnabled: true,
     threadTabsEnabled: false,
     dockableThreadToolsEnabled: false,
@@ -156,7 +157,7 @@ it('applies config patches to the store and flashes Saved', async () => {
   const setters = [
     'setFontSize', 'setTerminalTheme', 'setInboxGuidanceEnabled', 'setTerminalWheelArrowsEnabled',
     'setHeartbeatEnabled', 'setGoalsEnabled', 'setCliRemoteToolProxyEnabled', 'setFollowUpsEnabled',
-    'setCatchUpSummaryEnabled', 'setCloseWrapUpEnabled', 'setClassicSessionViewEnabled', 'setThreadTabsEnabled', 'setDockableThreadToolsEnabled', 'setCatchUpSummaryDelaySeconds',
+    'setCatchUpSummaryEnabled', 'setCloseWrapUpEnabled', 'setCliFriendlyModeEnabled', 'setClassicSessionViewEnabled', 'setThreadTabsEnabled', 'setDockableThreadToolsEnabled', 'setCatchUpSummaryDelaySeconds',
     'setFeedNoiseClassifierEnabled', 'setTerminalClipboardWriteEnabled', 'setTerminalCopyOnSelectEnabled', 'setTerminalCtrlVPasteEnabled',
     'setStructuredQuestionsEnabled',
     'setWorktreeIsolationDefault', 'setAgentListNeedsYouFromTriage', 'setVoiceInputEnabled',
@@ -174,6 +175,7 @@ it('applies config patches to the store and flashes Saved', async () => {
   await act(async () => { await h.props.global.onUpdate(patch); });
   expect(h.setMock).toHaveBeenCalledWith(patch);
   for (const spy of spies) expect(spy).toHaveBeenCalledTimes(1);
+  expect(useData.getState().setCliFriendlyModeEnabled).toHaveBeenCalledWith(true);
   expect(useData.getState().setThreadTabsEnabled).toHaveBeenCalledWith(false);
   expect(useData.getState().setDockableThreadToolsEnabled).toHaveBeenCalledWith(false);
   expect(useData.getState().nativeAgentDiscoveryEnabled).toBe(true);

@@ -153,7 +153,7 @@ import { resolveModernMcpAllowlist } from '@zana-ai/zcc-server/services/threads/
 import { narrowAutomatedSkillIds, providerSkillAllowlist, resolvePersonaSkillSelection } from '@zana-ai/zcc-server/services/threads/persona-skill-selection';
 import { resolveSkillSettings } from '@zana-ai/zcc-host-daemon/skill-allowlist-settings';
 import type { SkillSettings } from '@zana-ai/zcc-host-daemon/harness/registration';
-import { effectiveRoles, effectiveSkills, isOrchestratorSlotId, TEAM_PLAN_TEXT_MAX_CHARS } from '@zana-ai/zcc-domain/product';
+import { effectiveRoles, effectiveSkills, isOrchestratorSlotId, KEPT_FINISHED_CLI_CAP, TEAM_PLAN_TEXT_MAX_CHARS } from '@zana-ai/zcc-domain/product';
 import { PtyManager } from '@zana-ai/zcc-host-daemon/pty';
 import { AgentLivenessCache } from '@zana-ai/zcc-host-daemon/harness/agent-liveness';
 import { resolveMaxLiveSessions } from '@zana-ai/zcc-host-daemon/capacity';
@@ -1294,18 +1294,53 @@ const deferredSeats = createDeferredSeatRegistry({
 const launchAuthorization = new LaunchAuthorizationService({
   resolvePrincipal: (id) => launchPrincipals.get(id)
 });
-async function terminateSession(sessionId: string, expected = true): Promise<boolean> {
-  restoreCapabilities.removeSession(sessionId);
+/**
+ * True when the ledger holds a resumable entry for this session. Mirrors the gate in
+ * `terminals.restore`: a Squad worker seat is only ever relaunched by its run, so its entry is
+ * never kept. Main decides this; the renderer's flag is only a request (Rule 1).
+ */
+function isKeepableSession(sessionId: string): boolean {
+  const entry = restoreCapabilities.findSession(sessionId);
+  if (!entry) return false;
+  const cohort = entry.request?.cohort;
+  return !(cohort?.role === 'worker' && cohort.executionId);
+}
+
+/** Drops the oldest kept entries of a Project beyond the cap, so the ledger cannot grow without bound. */
+function trimKeptResumable(projectId: string): void {
+  const kept = restoreCapabilities.list()
+    .filter((entry) => entry.request?.projectId === projectId && entry.exitedAt != null && !entry.followUpExecutionId)
+    .sort((a, b) => (a.exitedAt ?? 0) - (b.exitedAt ?? 0));
+  for (const entry of kept.slice(0, Math.max(0, kept.length - KEPT_FINISHED_CLI_CAP))) {
+    restoreCapabilities.remove(entry.id);
+  }
+}
+
+function keepAndTrim(sessionId: string, projectId: string): void {
+  restoreCapabilities.markExited(sessionId, Date.now());
+  trimKeptResumable(projectId);
+}
+
+async function terminateSession(
+  sessionId: string,
+  expected = true,
+  opts: { keepResumable?: boolean } = {}
+): Promise<boolean> {
+  const keep = opts.keepResumable === true && isKeepableSession(sessionId);
+  const keptProjectId = keep ? restoreCapabilities.findSession(sessionId)?.request?.projectId : undefined;
+  if (!keep) restoreCapabilities.removeSession(sessionId);
   await killLocalTmuxSession(sessionId);
   const session = ptys.getSession(sessionId);
   if (!session) {
+    if (keptProjectId) keepAndTrim(sessionId, keptProjectId);
     return true;
   }
   const project = store.listProjects().find((candidate) => candidate.id === session.projectId);
   if (project?.remote && session.remoteTmuxId && !await ptys.killRemoteTmux(sessionId)) return false;
-  restoreCapabilities.removeSession(sessionId);
+  if (!keep) restoreCapabilities.removeSession(sessionId);
   const closed = expected ? ptys.closeExpected(sessionId) : (ptys.close(sessionId), true);
   if (project && !project.remote) await killLocalTmuxSession(sessionId);
+  if (keptProjectId) keepAndTrim(sessionId, keptProjectId);
   return closed;
 }
 

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
-import { CliTerminalStartCommandSchema } from '@zana-ai/zcc-contracts/cli-terminal';
+import { CliSharedConfigSchema, CliTerminalStartCommandSchema } from '@zana-ai/zcc-contracts/cli-terminal';
 import { sharedCliConfig, executionCliConfig } from './cli-launch-config.js';
 
 it('projects canonical shared preferences without machine paths, secrets or unrelated settings', () => {
@@ -15,6 +15,13 @@ it('projects canonical shared preferences without machine paths, secrets or unre
     autoModeEnabled: true, autoModeHardDeny: ['never delete'], trustZccToolsEnabled: false
   });
   expect(config.claudeAppendSystemPrompt).toBe('obsolete');
+});
+
+it('does not sync the CLI-friendly mode setting: board state is not a launch preference', () => {
+  const config = { version: 1, cliFriendlyModeEnabled: true, trustZccToolsEnabled: false } as AppConfig;
+  expect(sharedCliConfig(config)).not.toHaveProperty('cliFriendlyModeEnabled');
+  expect(Object.keys(CliSharedConfigSchema.shape)).not.toContain('cliFriendlyModeEnabled');
+  expect(CliSharedConfigSchema.safeParse({ cliFriendlyModeEnabled: true }).success).toBe(false);
 });
 
 it('keeps execution-owner binaries and limits while fully replacing logical preferences', () => {

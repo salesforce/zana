@@ -27,6 +27,7 @@ import { modernMemberThreadId, withModernSquadMembers } from '@/lib/modern-squad
 import { AgentViewToggle, PluginThreadToggles, ScheduledColumnToggle, useAgentsBoardView } from '@/components/AgentViewToggle';
 import { isThreadHiddenByPluginToggle, useAgentsBoardThreadToggles } from '@/plugins/agents-board-thread-toggles';
 import { SquadFlowView } from '@/views/agents/SquadFlowView';
+import { opensByResuming } from '@/components/agentCardActions';
 import { AgentMonitor } from '@/components/AgentMonitor';
 import { CloseIdleAgentsDialog } from '@/components/CloseIdleAgentsDialog';
 import { CohortBar, type LiveCohort } from '@/components/CohortBar';
@@ -370,6 +371,15 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     const executionId = item.card.session.cohort?.executionId;
     if (executionId) {
       openExecution(item.projectId, executionId);
+      return;
+    }
+    if (opensByResuming(item.card.session, useData.getState().cliFriendlyModeEnabled)) {
+      // The relaunch gets a new session id; open that one, or stay put if it failed (it toasts itself).
+      useUi.getState().pushToast('Resuming agent…', 'info');
+      void useData.getState().restartTerminal(item.card.session.id, item.projectId)
+        .then((created) => {
+          if (created) inspectAgentSession(created.id, item.projectId, navigate);
+        });
       return;
     }
     inspectAgentSession(item.card.session.id, item.projectId, navigate);

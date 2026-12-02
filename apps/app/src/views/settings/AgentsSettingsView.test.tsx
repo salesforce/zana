@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
 import { AgentsTab } from '@/views/settings/AgentsSettingsView';
 import { entries as agentsEntries } from '@/lib/settings-search/entries/agents';
+import { CLI_FRIENDLY_MODE_HELP } from '@/lib/cli-friendly-mode-copy';
+import { SETTINGS_SUBSECTIONS } from '@/views/settings/settings-navigation';
 import { findSecretValueViolations } from '@/lib/settings-search/secrets';
 
 vi.mock('@/components/ui/PopoverPicklist', () => ({ PopoverPicklist: (props: any) => <select aria-label={props.ariaLabel} value={props.value} onChange={event => props.onChange(event.target.value)}>
@@ -376,11 +379,11 @@ describe('AgentsTab scheduled run limit', () => {
   });
 });
 
-describe('AgentsTab idle thread sessions', () => {
+describe('AgentsTab idle Modern threads', () => {
   it('defaults to 30 minutes, offers Never, and saves the picked minutes', () => {
     const onUpdate = vi.fn().mockResolvedValue(undefined);
     render(<AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={onUpdate} />);
-    const picker = screen.getByLabelText('Stop idle thread sessions') as HTMLSelectElement;
+    const picker = screen.getByLabelText('Stop idle Modern threads') as HTMLSelectElement;
     expect(picker.value).toBe('30');
     expect([...picker.options].map((option) => option.textContent)).toEqual([
       'After 30 minutes', 'After 1 hour', 'After 2 hours', 'After 4 hours', 'After 8 hours', 'Never'
@@ -391,7 +394,7 @@ describe('AgentsTab idle thread sessions', () => {
 
   it('keeps a hand-edited value selectable and labels it in search', () => {
     render(<AgentsTab config={{ ...config, threadSessionReleaseMinutes: 45 }} onConfigDraft={vi.fn()} onUpdate={vi.fn()} />);
-    const picker = screen.getByLabelText('Stop idle thread sessions') as HTMLSelectElement;
+    const picker = screen.getByLabelText('Stop idle Modern threads') as HTMLSelectElement;
     expect(picker.value).toBe('45');
     expect(picker.options[0]?.textContent).toBe('After 45 minutes');
     const entry = agentsEntries.find((row) => row.id === 'agents.thread-session-release');
@@ -407,5 +410,136 @@ describe('AgentsTab resume after API errors', () => {
     );
     expect(html).toContain('Resume after API errors');
     expect(html).toContain('settings-anchor-api-error-resume');
+  });
+});
+
+describe('AgentsTab CLI-friendly mode and regrouped close settings', () => {
+  const html = () =>
+    renderToStaticMarkup(
+      <AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={vi.fn().mockResolvedValue(undefined)} />
+    );
+
+  it('toggle patch carries only cliFriendlyModeEnabled', () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    render(<AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={onUpdate} />);
+    const toggle = screen.getByLabelText('Keep finished CLI agents on the board');
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate).toHaveBeenCalledWith({ cliFriendlyModeEnabled: true });
+  });
+
+  it('reflects a saved on value and shows the canonical help', () => {
+    render(<AgentsTab config={{ ...config, cliFriendlyModeEnabled: true }} onConfigDraft={vi.fn()} onUpdate={vi.fn()} />);
+    expect(screen.getByLabelText('Keep finished CLI agents on the board').getAttribute('aria-checked')).toBe('true');
+    // The cross-reference renders as a link, so the help is split across elements: match whole-paragraph text.
+    expect(screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === CLI_FRIENDLY_MODE_HELP)).toBeTruthy();
+  });
+
+  it('renders every cross-reference as a link that scrolls to its section', () => {
+    render(<AgentsTab config={{ ...config, autoCloseIdleEnabled: true }} onConfigDraft={vi.fn()} onUpdate={vi.fn()} />);
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      for (const [name, href] of [
+        ['Keep finished CLI agents on the board', '#after-agent-finishes'],
+        ['Idle, closing & follow-ups', '#auto-close-idle'],
+        ['Auto-close idle agents', '#auto-close-idle'],
+        ['After an agent finishes', '#after-agent-finishes']
+      ] as const) {
+        const links = screen.getAllByRole('link', { name });
+        expect(links.every((l) => l.getAttribute('href') === href), name).toBe(true);
+      }
+      fireEvent.click(screen.getAllByRole('link', { name: 'Auto-close idle agents' })[0]!);
+      expect(scroll).toHaveBeenCalled();
+      expect(screen.getByRole('link', { name: 'Experimental > Wrap up before closing' }).getAttribute('href')).toBe('/settings/experimental#experimental.close-wrap-up');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('routes the Wrap up before closing link through history and marks the origin row for Back', () => {
+    const seen: string[] = [];
+    let back: () => void = () => undefined;
+    function Probe() {
+      const l = useLocation();
+      const go = useNavigate();
+      back = () => void go(-1);
+      seen.push(`${l.pathname}${l.hash}`);
+      return null;
+    }
+    render(
+      <MemoryRouter initialEntries={['/settings/agents']}>
+        <Probe />
+        <AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={vi.fn()} />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('link', { name: 'Experimental > Wrap up before closing' }));
+    expect(seen.at(-1)).toBe('/settings/experimental#experimental.close-wrap-up');
+    // The origin entry was stamped with the row the link sits in, so Back reveals it.
+    act(() => back());
+    expect(seen.at(-1)).toBe('/settings/agents#agents.close-idle-peers');
+  });
+
+  it('orders sections idle, after-finishes, automation, CLI Agent', () => {
+    const out = html();
+    const at = (id: string) => out.indexOf(`settings-anchor-${id}`);
+    const order = ['scheduled', 'agent-heartbeat', 'api-error-resume', 'auto-close-idle', 'after-agent-finishes', 'agent-automation', 'legacy-agent'].map(at);
+    expect(order.every((i) => i > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(SETTINGS_SUBSECTIONS.agents?.map((x) => x.id).slice(5, 12)).toEqual([
+      'scheduled', 'agent-heartbeat', 'api-error-resume', 'auto-close-idle', 'after-agent-finishes', 'agent-automation', 'legacy-agent'
+    ]);
+  });
+
+  it('renders renamed section, sub-headings and the static quit copy', () => {
+    const out = html();
+    expect(out).toContain('Idle, closing &amp; follow-ups');
+    expect(out).not.toContain('Idle handling &amp; follow-ups');
+    expect(out).toContain('When idle (timer)');
+    expect(out).toContain('When an agent asks (MCP tools; relaunch to apply)');
+    expect(out).toContain('Let agents launch squads via MCP.');
+    expect(out).toContain('Quitting closes running sessions in Zana.');
+    expect(out).toContain('Only running processes count.');
+    const idle = out.indexOf('settings-anchor-auto-close-idle');
+    const after = out.indexOf('settings-anchor-after-agent-finishes');
+    const auto = out.indexOf('settings-anchor-agent-automation');
+    const slice = (a: number, b: number) => out.slice(a, b);
+    expect(slice(idle, after)).toContain('Agent self-close (MCP)');
+    expect(slice(idle, after)).toContain('Agent close-idle-peers (MCP)');
+    expect(slice(idle, after)).toContain('Stop idle Modern threads');
+    expect(slice(after, auto)).toContain('Confirm before quitting with live sessions');
+    expect(slice(auto, out.indexOf('settings-anchor-legacy-agent'))).toContain('Agent launch-squad (MCP)');
+    expect(slice(auto, out.indexOf('settings-anchor-legacy-agent'))).not.toContain('Agent self-close');
+  });
+
+  it('moved rows keep onUpdate keys', () => {
+    const onUpdate = vi.fn().mockResolvedValue(undefined);
+    render(<AgentsTab config={config} onConfigDraft={vi.fn()} onUpdate={onUpdate} />);
+    fireEvent.click(screen.getByLabelText('Agent self-close (MCP)'));
+    expect(onUpdate).toHaveBeenLastCalledWith({ agentSelfCloseEnabled: true });
+    fireEvent.click(screen.getByLabelText('Agent close-idle-peers (MCP)'));
+    expect(onUpdate).toHaveBeenLastCalledWith({ closeIdlePeersEnabled: true });
+    fireEvent.click(screen.getByLabelText('Confirm before quitting with live sessions'));
+    expect(onUpdate).toHaveBeenLastCalledWith({ confirmQuitOnLiveSessions: false });
+    fireEvent.click(screen.getByLabelText('Agent launch-squad (MCP)'));
+    expect(onUpdate).toHaveBeenLastCalledWith({ teamLaunchEnabled: true });
+  });
+
+  it('search entries: new anchors, ids kept, anchors resolve', () => {
+    const anchorOf = (id: string) => agentsEntries.find((e) => e.id === id)?.anchor;
+    expect(anchorOf('agents.self-close')).toBe('auto-close-idle');
+    expect(anchorOf('agents.close-idle-peers')).toBe('auto-close-idle');
+    expect(anchorOf('agents.confirm-quit')).toBe('after-agent-finishes');
+    expect(anchorOf('agents.launch-squad')).toBe('agent-automation');
+    expect(anchorOf('agents.cli-friendly-mode')).toBe('after-agent-finishes');
+    const nav = SETTINGS_SUBSECTIONS.agents?.map((x) => x.id) ?? [];
+    expect(nav).toContain('auto-close-idle');
+    expect(nav).toContain('agent-automation');
+    const entry = agentsEntries.find((e) => e.id === 'agents.cli-friendly-mode')!;
+    expect(entry.help).toBe(CLI_FRIENDLY_MODE_HELP);
+    expect(entry.value?.({ config } as never)).toBe('Off');
+    expect(entry.value?.({ config: { ...config, cliFriendlyModeEnabled: true } } as never)).toBe('On');
   });
 });

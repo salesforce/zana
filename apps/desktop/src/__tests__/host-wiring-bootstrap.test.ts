@@ -704,6 +704,104 @@ describe('host bootstrap wiring', () => {
     remoteSpy.mockRestore();
   });
 
+  describe('terminateSession keepResumable', () => {
+    const putCap = (c: any, id: string, over: Record<string, unknown> = {}, projectId = project.id) => c.restoreCapabilities.put({
+      id, request: { projectId, cols: 80, rows: 24, profile: 'codex', ...over }, sessionId: `${id}-s`, sessionProfile: 'codex', sessionTitle: 'T', createdAt: Date.now()
+    });
+
+    it('returns false and leaves the entry live-looking when the remote tmux kill fails', async () => {
+      const c = ctx();
+      putCap(c, 'keepR');
+      const remoteSpy = vi.spyOn(store, 'listProjects').mockReturnValue([{ id: project.id, name: 'R', path: h.root, remote: { host: 'h' } } as never]);
+      h.ptys.sessions.set('keepR-s', sessionFixture({ id: 'keepR-s', projectId: project.id, remoteTmuxId: 'tm' }));
+      const closeSpy = vi.fn(() => true);
+      h.ptys.closeExpected = closeSpy;
+      vi.spyOn(h.ptys, 'killRemoteTmux').mockResolvedValueOnce(false);
+      expect(await c.terminateSession('keepR-s', true, { keepResumable: true })).toBe(false);
+      expect(closeSpy).not.toHaveBeenCalled();
+      const entry = c.restoreCapabilities.findSession('keepR-s');
+      expect(entry).toBeTruthy();
+      expect(entry.exitedAt).toBeUndefined();
+      remoteSpy.mockRestore();
+      delete h.ptys.closeExpected;
+    });
+
+    it('keeps an ordinary entry, marks it exited, kills tmux and closes the session', async () => {
+      const c = ctx();
+      putCap(c, 'keep1');
+      h.ptys.sessions.set('keep1-s', sessionFixture({ id: 'keep1-s', projectId: project.id }));
+      const closeSpy = vi.fn(() => true);
+      h.ptys.closeExpected = closeSpy;
+      const tmux = await import('@zana-ai/zcc-host-daemon/tmux');
+      const killSpy = vi.spyOn(tmux, 'killLocalTmuxSession').mockResolvedValue(undefined as never);
+      expect(await c.terminateSession('keep1-s', true, { keepResumable: true })).toBe(true);
+      expect(closeSpy).toHaveBeenCalledWith('keep1-s');
+      expect(killSpy).toHaveBeenCalledWith('keep1-s');
+      killSpy.mockRestore();
+      delete h.ptys.closeExpected;
+      const entry = c.restoreCapabilities.get('keep1');
+      expect(entry).toBeDefined();
+      expect(entry.exitedAt).toEqual(expect.any(Number));
+    });
+
+    it('keeps and marks exited when no live pty session exists', async () => {
+      const c = ctx();
+      putCap(c, 'keep-nopty');
+      expect(await c.terminateSession('keep-nopty-s', true, { keepResumable: true })).toBe(true);
+      expect(c.restoreCapabilities.get('keep-nopty').exitedAt).toEqual(expect.any(Number));
+    });
+
+    it('removes a Squad worker seat entry even when keepResumable is requested', async () => {
+      const c = ctx();
+      putCap(c, 'seat', { cohort: { executionId: 'e1', role: 'worker', slotId: 's', cohortId: 'c', teamId: 't', teamName: 'T' } });
+      h.ptys.sessions.set('seat-s', sessionFixture({ id: 'seat-s', projectId: project.id }));
+      await c.terminateSession('seat-s', true, { keepResumable: true });
+      expect(c.restoreCapabilities.get('seat')).toBeUndefined();
+    });
+
+    it('does not throw when there is no ledger entry', async () => {
+      const c = ctx();
+      h.ptys.sessions.set('no-entry', sessionFixture({ id: 'no-entry', projectId: project.id }));
+      h.ptys.closeExpected = () => true;
+      await expect(c.terminateSession('no-entry', true, { keepResumable: true })).resolves.toBe(true);
+      delete h.ptys.closeExpected;
+      await expect(c.terminateSession('no-entry-2', true, { keepResumable: true })).resolves.toBe(true);
+    });
+
+    it('removes the entry when keepResumable is absent or false', async () => {
+      const c = ctx();
+      putCap(c, 'rm-a');
+      putCap(c, 'rm-b');
+      await c.terminateSession('rm-a-s');
+      await c.terminateSession('rm-b-s', true, { keepResumable: false });
+      expect(c.restoreCapabilities.get('rm-a')).toBeUndefined();
+      expect(c.restoreCapabilities.get('rm-b')).toBeUndefined();
+    });
+
+    it('trims the oldest exited entries of one Project beyond the cap and leaves others alone', async () => {
+      const c = ctx();
+      const cap = 50;
+      for (let i = 0; i < cap + 1; i++) {
+        putCap(c, `cap-${i}`, {}, 'cap-proj');
+        c.restoreCapabilities.markExited(`cap-${i}-s`, 1000 + i);
+      }
+      for (let i = 0; i < 3; i++) {
+        putCap(c, `oth-${i}`, {}, 'other-proj');
+        c.restoreCapabilities.markExited(`oth-${i}-s`, 1 + i);
+      }
+      putCap(c, 'cap-new', {}, 'cap-proj');
+      await c.terminateSession('cap-new-s', true, { keepResumable: true });
+      // 52 exited for cap-proj; the two oldest go.
+      expect(c.restoreCapabilities.get('cap-0')).toBeUndefined();
+      expect(c.restoreCapabilities.get('cap-1')).toBeUndefined();
+      expect(c.restoreCapabilities.get('cap-2')).toBeDefined();
+      expect(c.restoreCapabilities.get('cap-new')).toBeDefined();
+      const left = c.restoreCapabilities.list().filter((e: any) => e.request.projectId === 'cap-proj' && e.exitedAt != null);
+      expect(left).toHaveLength(cap);
+      expect(c.restoreCapabilities.list().filter((e: any) => e.request.projectId === 'other-proj')).toHaveLength(3);
+    });
+  });
+
   it('handles pty data for non-worker, worker and screen-scan sessions', async () => {
     vi.useFakeTimers();
     try {

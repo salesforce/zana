@@ -292,7 +292,7 @@ export function ApplicationTabs({
     )
       return;
     const store = useData.getState();
-    void store.closeTerminal(session.id, session.projectId).then(
+    void store.closeTerminal(session.id, session.projectId, { keepFinished: true }).then(
       () => {
         useApplicationTabs.getState().closeTab(`agent:${session.id}`, false);
         if (sessionIdFromPath(currentPath.current) === session.id)
