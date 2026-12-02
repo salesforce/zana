@@ -286,3 +286,31 @@ it.each([true, false])('routes board thread selection with pane maximized=%s', (
     expect(useUi.getState().threadModal).toMatchObject({ threadId: 'board-thread', split: { paneId: 'board-pane' } });
   }
 });
+
+it('opens a finished CLI card by resuming it when CLI-friendly mode is on (#852)', async () => {
+  fixtures.view = 'board';
+  const restart = vi.fn(async () => ({ id: 'a1-new' }));
+  useData.setState({
+    cliFriendlyModeEnabled: true,
+    restartTerminal: restart as never,
+    terminals: { p1: [{ id: 'a1', profile: 'codex', title: 'Coder', status: 'exited', projectId: 'p1' }] as any[] }
+  });
+  render(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Coder' }));
+  await waitFor(() => expect(fixtures.inspect).toHaveBeenCalledWith('a1-new', 'p1', expect.any(Function)));
+  expect(restart).toHaveBeenCalledWith('a1', 'p1');
+});
+
+it('opens a finished CLI card directly when CLI-friendly mode is off', async () => {
+  fixtures.view = 'board';
+  const restart = vi.fn();
+  useData.setState({
+    cliFriendlyModeEnabled: false,
+    restartTerminal: restart as never,
+    terminals: { p1: [{ id: 'a1', profile: 'codex', title: 'Coder', status: 'exited', projectId: 'p1' }] as any[] }
+  });
+  render(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Coder' }));
+  expect(restart).not.toHaveBeenCalled();
+  expect(fixtures.inspect).toHaveBeenCalledWith('a1', 'p1', expect.any(Function));
+});

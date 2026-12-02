@@ -131,6 +131,29 @@ export function opensByResuming(
   return cliFriendlyMode && session.status === 'exited' && session.profile !== 'shell' && !session.scheduled && !session.cohort;
 }
 
+/**
+ * Open a finished card by resuming it. The relaunch gets a new session id, so open that one; stay put if
+ * it returned nothing (restartTerminal toasts its own failure) and toast if it threw.
+ */
+export async function resumeFinishedAgent(
+  sessionId: string,
+  projectId: string,
+  deps: {
+    restartTerminal: (sessionId: string, projectId: string) => Promise<{ id: string } | null | undefined>;
+    open: (newSessionId: string) => void;
+    toast: (message: string, kind: 'info' | 'error') => void;
+  }
+): Promise<void> {
+  deps.toast('Resuming agent…', 'info');
+  try {
+    const created = await deps.restartTerminal(sessionId, projectId);
+    if (created) deps.open(created.id);
+  } catch (err) {
+    console.error(`resume agent ${sessionId} failed`, err);
+    deps.toast('Could not resume the agent', 'error');
+  }
+}
+
 /** Live agents archive: the process stops and the conversation stays in History. Plain shells keep Delete. */
 export function cliAgentArchives(session: Pick<TerminalSession, 'status' | 'profile'>): boolean {
   return session.status !== 'exited' && session.profile !== 'shell';
