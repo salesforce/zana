@@ -290,6 +290,8 @@ export interface SeatRemoteRequirements {
   readonly binary: string;
   /** Optional POSIX sh snippet that prints `ZCC_SEAT_ERR=auth` and exits non-zero when the harness is logged out there. */
   readonly authCheck?: string;
+  /** Refusal text when the check prints `ZCC_SEAT_ERR=engine` (the remote binary is an engine this provider cannot gate). ; `{host}` stands for the host name. */
+  readonly engineRefusal?: string;
 }
 
 /** A seat plugin directory: written under the seat root, named on argv, removed with the root. */

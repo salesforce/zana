@@ -38,6 +38,8 @@ export interface RemoteSeatRequirements {
   readonly binary: string;
   /** Optional POSIX sh snippet that exits non-zero with `echo ZCC_SEAT_ERR=auth` when the harness is logged out. */
   readonly authCheck?: string;
+  /** Refusal text for `ZCC_SEAT_ERR=engine` (the remote binary is an engine this provider cannot gate). ; `{host}` stands for the host name. */
+  readonly engineRefusal?: string;
 }
 
 export interface RemoteSeatInstallInput {
@@ -231,7 +233,7 @@ const SAFE_REMOTE_DIR = /^\/[A-Za-z0-9._/-]+$/;
 /** Which remote requirement a failed install named, as a user-facing refusal. Pure so every branch is testable. */
 export function describeRemoteSeatFailure(
   result: RemoteSeatInstallResult,
-  context: { host: string; binary: string; reversePort: number }
+  context: { host: string; binary: string; reversePort: number; engineRefusal?: string }
 ): string {
   const { host, binary, reversePort } = context;
   const marker = /ZCC_SEAT_ERR=(\w+)/.exec(result.stdout)?.[1];
@@ -240,7 +242,7 @@ export function describeRemoteSeatFailure(
     case 'tar': return `${host} has no tar command, so the seat plugin cannot be installed there`;
     case 'binary': return `${binary} is not on the PATH of ${host}; install it there to run this seat`;
     case 'auth': return `${binary} on ${host} is logged out; log in to it on that host and relaunch the seat`;
-    case 'engine': return `${binary} on ${host} is not the legacy Cursor CLI (for example Grok Build); remote seats on that engine are not supported yet, because they could not enforce persona denies`;
+    case 'engine': return context.engineRefusal?.replaceAll('{host}', host) ?? `${binary} on ${host} is not an engine this seat can run on`;
     case 'extract': return `the seat plugin could not be unpacked on ${host}`;
     default: break;
   }
@@ -259,11 +261,17 @@ export function installRemoteSeatPlugin(
   installer: RemoteSeatInstaller = runRemoteSeatInstall
 ): string {
   const result = installer(buildRemoteSeatInstall(input), env);
-  const dir = /^ZCC_SEAT_DIR=(\S+)$/m.exec(result.stdout)?.[1];
+  const dir = /^ZCC_SEAT_DIR=(.+)$/m.exec(result.stdout)?.[1];
   if (result.status === 0 && dir && SAFE_REMOTE_DIR.test(dir)) return dir;
+  if (result.status === 0 && dir) {
+    throw new Error(
+      `Squad seat contract can't be delivered: the home directory of ${input.host} has characters the seat plugin path cannot carry (only letters, digits and . _ / - are allowed)`
+    );
+  }
   throw new Error(`Squad seat contract can't be delivered: ${describeRemoteSeatFailure(result, {
     host: input.host,
     binary: input.requirements.binary,
-    reversePort: input.reversePort
+    reversePort: input.reversePort,
+    engineRefusal: input.requirements.engineRefusal
   })}`);
 }

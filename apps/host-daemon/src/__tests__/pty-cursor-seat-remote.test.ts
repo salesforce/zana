@@ -130,4 +130,9 @@ describe('Cursor Squad seat on a remote Project', () => {
     }
     expect(installs).toHaveLength(0);
   });
+
+  it('refuses a seat with persona denies when the gate endpoint is unreachable, even if the tool policy is optional', () => {
+    const bare = new PtyManager({ installRemoteSeatPlugin: (cmd, env) => installer(cmd, env) });
+    expect(() => bare.create({ projectId: 'proj1', profile: 'cursor-yolo', cwd: '/tmp/x', cols: 80, rows: 24, config: config(), persona: persona({ deniedTools: ['Shell'] as never }), squadSeat: true, nativeToolPolicyRequired: false, remote: { host: 'devbox', remotePath: '/work/p1' } } as never)).toThrow(/native tool hook endpoint|Squad seat contract/);
+  });
 });

@@ -151,7 +151,9 @@ describe('installRemoteSeatPlugin', () => {
       .toThrow(/Squad seat contract can't be delivered: cursor-agent is not on the PATH of box/);
   });
   it('refuses a success that reports an unsafe directory', () => {
-    expect(() => installRemoteSeatPlugin(full, {}, () => ({ status: 0, stdout: 'ZCC_SEAT_DIR=/x;rm -rf ~\n', stderr: '' }))).toThrow(/failed/);
+    expect(() => installRemoteSeatPlugin(full, {}, () => ({ status: 0, stdout: 'ZCC_SEAT_DIR=/x;rm -rf ~\n', stderr: '' }))).toThrow(/home directory of .* characters/);
+    expect(() => installRemoteSeatPlugin(full, {}, () => ({ status: 25, stdout: 'ZCC_SEAT_ERR=engine\n', stderr: '' }))).toThrow(/not an engine this seat can run on/);
+    expect(() => installRemoteSeatPlugin({ ...full, requirements: { ...full.requirements, engineRefusal: 'custom engine text' } }, {}, () => ({ status: 25, stdout: 'ZCC_SEAT_ERR=engine\n', stderr: '' }))).toThrow(/custom engine text/);
     expect(() => installRemoteSeatPlugin(full, {}, () => ({ status: 0, stdout: '', stderr: '' }))).toThrow(/failed/);
   });
 });

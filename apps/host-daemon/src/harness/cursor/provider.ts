@@ -161,6 +161,9 @@ export function cursorEngineRefusal(versionOutput: string): string | undefined {
   return `cursor-agent here is "${first.slice(0, 60) || 'unknown'}", an engine whose seat delivery is not known; a Cursor seat cannot enforce its persona denies on it (#804).`;
 }
 
+/** How long one `--version` answer is reused. */
+const VERSION_PROBE_TTL_MS = 5_000;
+
 export class CursorProvider extends BaseLaunchProvider {
   readonly id = 'cursor-agent';
   /**
@@ -301,11 +304,22 @@ export class CursorProvider extends BaseLaunchProvider {
     return cursorSeatPlugin(input);
   }
 
-  /** `cursor-agent --version` output, or undefined when it cannot run. Overridable in tests. */
+  private readonly versionCache = new Map<string, { at: number; out: string | undefined }>();
+
+  /**
+   * `cursor-agent --version` output, or undefined when it cannot run. One seat launch asks several times, so
+   * an answer is reused for a few seconds: the probes then agree, and a slow binary blocks once, not once per ask.
+   * Overridable in tests.
+   */
   protected cursorVersionOutput(binary = 'cursor-agent'): string | undefined {
+    const cached = this.versionCache.get(binary);
+    if (cached && Date.now() - cached.at < VERSION_PROBE_TTL_MS) return cached.out;
+    let out: string | undefined;
     try {
-      return execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
-    } catch { return undefined; }
+      out = execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
+    } catch { out = undefined; }
+    this.versionCache.set(binary, { at: Date.now(), out });
+    return out;
   }
 
   private localEngine(input?: SeatPluginInput): 'legacy' | 'grok' | 'unknown' | undefined {
@@ -332,6 +346,8 @@ export class CursorProvider extends BaseLaunchProvider {
   seatRemoteRequirements(): SeatRemoteRequirements {
     return {
       binary: 'cursor-agent',
+      engineRefusal:
+        'cursor-agent on {host} is not the legacy Cursor CLI (for example Grok Build); remote seats on that engine are not supported yet, because they could not enforce persona denies',
       authCheck: 'case "$(cursor-agent --version </dev/null 2>&1 | head -n 1)" in [0-9][0-9][0-9][0-9].*) ;; *) echo ZCC_SEAT_ERR=engine; exit 25 ;; esac; ' +
         'if cursor-agent status </dev/null 2>&1 | grep -qi "not logged in"; then echo ZCC_SEAT_ERR=auth; exit 24; fi'
     };

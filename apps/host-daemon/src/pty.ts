@@ -45,6 +45,7 @@ import {
 } from './tmux-session-env.js';
 import { planSeatContract } from './squad-seat-contract.js';
 import { installRemoteSeatPlugin, type RemoteSeatInstaller } from './remote-seat-delivery.js';
+import { parseSeatDenyEntries } from './squad-seat-deny.js';
 import { assertRemoteSeatContract, prepareSeatSpawn, shimFirstPath, writeSeatPluginDir, type SeatSpawnPlan } from './squad-seat-spawn.js';
 import { providerFor, registrationFor, renderRemoteCommand } from './harness/registry.js';
 import type { SkillSettings } from './harness/registration.js';
@@ -1473,6 +1474,7 @@ export class PtyManager extends EventEmitter {
     // A seat whose native sessions die with its seat root starts a fresh session; the persona and deny gate
     // are re-sent on every launch, so nothing is lost but the chat history (#804).
     if (opts.squadSeat && opts.resumeSessionId && provider.seatSessionNotResumable?.({ profile: effectiveProfile, config: opts.config })) {
+      console.info(`[pty] Squad seat on ${effectiveProfile} cannot reopen its old session; starting a fresh one`);
       opts = { ...opts, resumeSessionId: undefined };
     }
     const caps = provider.capabilities(effectiveProfile);
@@ -3388,6 +3390,14 @@ export class PtyManager extends EventEmitter {
       throw new SpawnRefusedError(
         'native-tool-policy-unreachable',
         'tool policy plugin enabled but native-tool hook endpoint is unavailable for the remote spawn'
+      );
+    }
+    // A seat whose persona has denies is enforced only through the gate, so it never starts without one, even
+    // when the tool-policy requirement above is switched off.
+    if (remoteSeatPlugin && !remoteHookUrls?.nativeTool && parseSeatDenyEntries(opts.persona?.deniedTools).length > 0) {
+      throw new SpawnRefusedError(
+        'native-tool-policy-unreachable',
+        'persona denies need the native tool hook endpoint, which is unavailable for the remote spawn'
       );
     }
     // Deliver the seat plugin to the remote host before the interactive session starts: one non-interactive ssh

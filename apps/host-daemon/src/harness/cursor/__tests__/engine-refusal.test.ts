@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -79,6 +79,17 @@ describe('the real version probe', () => {
       expect(new Exposed().probe(join(dir, 'missing'))).toBeUndefined();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+  it('runs the binary once for the several questions one launch asks', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cursor-probe-'));
+    try {
+      const fake = join(dir, 'fake-agent');
+      const log = join(dir, 'runs');
+      writeFileSync(fake, `#!/bin/sh\necho x >> '${log}'\necho "grok 2.0.6"\n`, { mode: 0o755 });
+      const provider = new Exposed();
+      provider.probe(fake); provider.probe(fake); provider.probe(fake);
+      expect(readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(1);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
 });
 
 describe('remote engine check', () => {
@@ -99,7 +110,7 @@ describe('remote engine check', () => {
     expect(res.stdout).toContain('ZCC_SEAT_ERR=engine');
   });
   it('turns the marker into a refusal naming the host', () => {
-    const msg = describeRemoteSeatFailure({ status: 25, stdout: 'ZCC_SEAT_ERR=engine', stderr: '' } as never, { host: 'box', binary: 'cursor-agent', reversePort: 1 });
+    const msg = describeRemoteSeatFailure({ status: 25, stdout: 'ZCC_SEAT_ERR=engine', stderr: '' } as never, { host: 'box', binary: 'cursor-agent', reversePort: 1, engineRefusal: new CursorProvider().seatRemoteRequirements().engineRefusal });
     expect(msg).toContain('cursor-agent on box is not the legacy Cursor CLI');
   });
 });
