@@ -104,6 +104,24 @@ describe('native tool policy callback', () => {
     }
   });
 
+  it('asks the Squad seat deny check about a seat session before the plugin policy', async () => {
+    liveSessions.set('session-1', {
+      id: 'session-1', projectId: 'project-1', profile: 'codex', status: 'running',
+      personaId: 'persona-gone', cohort: { cohortId: 'c', teamId: 't', teamName: 'T', role: 'worker', slotId: '0:p:0' }
+    } as never);
+    vi.stubEnv('ELECTRON_RENDERER_URL', 'http://localhost:5173/');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ action: 'allow' }));
+    try {
+      const result = await nativeToolPolicyHook('project-1', 'session-1', JSON.stringify(codexEvent));
+      expect(result).toMatchObject({ decision: 'deny', reason: expect.stringContaining('could not be found') });
+    } finally {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+      vi.stubEnv('ZCC_SERVER_URL', 'http://127.0.0.1:9/');
+      liveSessions.clear();
+    }
+  });
+
   it('in electron-vite dev, wires main\'s hook to the live PTY record and the signed product route', async () => {
     liveSessions.set('session-1', { id: 'session-1', projectId: 'project-1', profile: 'claude', status: 'running' });
     vi.stubEnv('ELECTRON_RENDERER_URL', 'http://localhost:5173/');
