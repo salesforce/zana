@@ -11,6 +11,7 @@ import { retryInstalledPlugins } from '@/plugins/installed-plugin-store';
 import { revealPluginSetting } from '@/plugins/reveal-plugin-setting';
 import { product } from '@/lib/product-client';
 import { decodeRouteParam, getPluginDetailRoutePath } from '@/lib/route-paths';
+import { PluginPanelHostLayout } from '@/views/thread-detail/PluginPanelHostLayout';
 import { hostSettingsPanelOf, rowEnabled, shouldMountHostSettings, type HubRow } from '../extensions/installed-plugins';
 import './settings.css';
 import './plugin-settings.css';
@@ -20,16 +21,19 @@ export function PluginSettingsView() {
   const id = decodeRouteParam(useParams().pluginId ?? '');
   const index = usePluginSettingsIndex();
   const row = index.rows.find(item => item.module.id === id);
+  const page = <div className="settings-inner settings-inner--plugin">
+    {!row ? <>
+      <header className="settings-header"><h1>Plugin settings</h1></header>
+      <p role="status">{index.loading ? 'Loading plugin…' : index.error || 'This plugin is no longer installed.'}</p>
+      {index.error ? <button type="button" className="settings-btn" onClick={retryInstalledPlugins}>Try again</button> : null}
+      <Link to="/extensions/plugins" className="settings-btn">Manage plugins</Link>
+    </> : <PluginSettingsPage key={id} row={row} hasCustomSections={index.sections.some(section => section.pluginId === id)}
+      customTitle={index.sections.filter(section => section.pluginId === id).length === 1 ? index.sections.find(section => section.pluginId === id)?.title : undefined} />}
+  </div>;
   return <div className="settings-panel settings-panel--preferences settings-panel--plugin" aria-label="Plugin settings">
-    <div className="settings-inner settings-inner--plugin">
-      {!row ? <>
-        <header className="settings-header"><h1>Plugin settings</h1></header>
-        <p role="status">{index.loading ? 'Loading plugin…' : index.error || 'This plugin is no longer installed.'}</p>
-        {index.error ? <button type="button" className="settings-btn" onClick={retryInstalledPlugins}>Try again</button> : null}
-        <Link to="/extensions/plugins" className="settings-btn">Manage plugins</Link>
-      </> : <PluginSettingsPage key={id} row={row} hasCustomSections={index.sections.some(section => section.pluginId === id)}
-        customTitle={index.sections.filter(section => section.pluginId === id).length === 1 ? index.sections.find(section => section.pluginId === id)?.title : undefined} />}
-    </div>
+    {row && rowEnabled(row) && !row.entry?.needsConsent
+      ? <PluginPanelHostLayout pluginId={id} panelPath="/settings/plugins">{page}</PluginPanelHostLayout>
+      : page}
   </div>;
 }
 
