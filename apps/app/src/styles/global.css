@@ -43681,3 +43681,21 @@ body.resizing-col .thread-secondary-resizer:active::after {
 .squads-advanced-body .settings-field + .settings-field,
 .squads-advanced-body > div + div { border-top: 1px solid var(--border); }
 .squads-advanced-minutes { width: 64px; text-align: right; }
+
+/* Sub-heading inside a settings section (e.g. "When idle (timer)"). Primary text colour,
+   larger and bolder than the setting labels, with a divider above so groups read as groups. */
+.settings-subheading {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-primary, var(--text));
+  margin: 24px 0 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.settings-subheading:first-of-type {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: none;
+}

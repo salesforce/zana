@@ -17,6 +17,7 @@ import { app } from 'electron';
 import { isTerminalExecutionState } from '@zana-ai/zcc-server/services/execution/store';
 import { restartSquadWorkerCard } from '../squad-worker-card-restart.js';
 import type { SessionStats } from '@zana-ai/zcc-host-daemon/harness/claude/transcript-reader';
+import { isCliFriendlyMode } from '@zana-ai/zcc-domain/product';
 import type { CatchUpSummaryResult, CreateTerminalRequest, LaunchProfileId, MenubarReplyResult, Result, TerminalSession } from '@zana-ai/zcc-domain/product';
 
 interface MenubarFocusDeps {
@@ -261,7 +262,11 @@ export function registerTerminalsIpc(): void {
   );
   safeProductHandle(
     IPC.terminals.close,
-    (id: string) => ctx.terminateSession(id),
+    (id: string, options?: { keepResumable?: unknown }) =>
+      // Rule 1: main honours the keep flag only while CLI-friendly mode is on in its own config.
+      ctx.terminateSession(id, true, {
+        keepResumable: options?.keepResumable === true && isCliFriendlyMode(store.getConfig())
+      }),
     () => false
   );
   safeProductHandle(IPC.terminals.backlog, (id: string) => ctx.ptys.getBacklog(id), () => '');

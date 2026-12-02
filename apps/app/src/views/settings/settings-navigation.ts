@@ -110,10 +110,11 @@ export const SETTINGS_SUBSECTIONS: Partial<Record<SettingsTab, Array<{ id: strin
     { id: 'teams', label: 'Squads' },
     { id: 'agent-attention', label: 'Agent attention' },
     { id: 'scheduled', label: 'Scheduled' },
-    { id: 'agent-automation', label: 'Agent automation' },
     { id: 'agent-heartbeat', label: 'Agent heartbeat' },
     { id: 'api-error-resume', label: 'Resume after API errors' },
-    { id: 'auto-close-idle', label: 'Idle handling & follow-ups' },
+    { id: 'auto-close-idle', label: 'Idle, closing & follow-ups' },
+    { id: 'after-agent-finishes', label: 'After an agent finishes' },
+    { id: 'agent-automation', label: 'Agent automation' },
     { id: 'legacy-agent', label: 'CLI Agent' },
     { id: 'overseer', label: 'Overseer' },
     { id: 'auto-mode', label: 'Auto mode' }

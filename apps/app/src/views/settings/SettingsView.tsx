@@ -182,6 +182,9 @@ export function SettingsView() {
       if (typeof patch.closeWrapUpEnabled === 'boolean') {
         useData.getState().setCloseWrapUpEnabled(patch.closeWrapUpEnabled);
       }
+      if (typeof patch.cliFriendlyModeEnabled === 'boolean') {
+        useData.getState().setCliFriendlyModeEnabled(patch.cliFriendlyModeEnabled);
+      }
       if (typeof patch.dockableThreadToolsEnabled === 'boolean') {
         useData.getState().setDockableThreadToolsEnabled(patch.dockableThreadToolsEnabled);
       }

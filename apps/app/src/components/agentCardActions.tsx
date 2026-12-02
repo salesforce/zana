@@ -61,7 +61,10 @@ export async function restartAgentCard(
     return;
   }
   if (result.ok) return;
-  if (result.reason === 'not-squad-worker') {
+  // A finished card (kept, or left by an agent-initiated close) has no live session in main, so main
+  // answers `not-found`. A non-worker card then resumes through its restore entry, independent of the
+  // CLI-friendly setting, since the entry only exists when main wrote it; main's restore still denies a worker seat on its own.
+  if (result.reason === 'not-squad-worker' || (result.reason === 'not-found' && c.session.cohort?.role !== 'worker')) {
     await deps.restartTerminal(c.session.id, c.projectId);
     return;
   }
@@ -115,6 +118,40 @@ export function canCloseWithFollowup(
   session: Pick<TerminalSession, 'status' | 'profile'>
 ): boolean {
   return session.status !== 'exited' && isClaudeProfile(session.profile);
+}
+
+/**
+ * With CLI-friendly mode on, opening a finished CLI agent continues it, as opening a Modern thread does.
+ * Not for plain shells, scheduled runs or Squad members (those keep their own restart rules).
+ */
+export function opensByResuming(
+  session: Pick<TerminalSession, 'status' | 'profile' | 'scheduled' | 'cohort'>,
+  cliFriendlyMode: boolean
+): boolean {
+  return cliFriendlyMode && session.status === 'exited' && session.profile !== 'shell' && !session.scheduled && !session.cohort;
+}
+
+/**
+ * Open a finished card by resuming it. The relaunch gets a new session id, so open that one; stay put if
+ * it returned nothing (restartTerminal toasts its own failure) and toast if it threw.
+ */
+export async function resumeFinishedAgent(
+  sessionId: string,
+  projectId: string,
+  deps: {
+    restartTerminal: (sessionId: string, projectId: string) => Promise<{ id: string } | null | undefined>;
+    open: (newSessionId: string) => void;
+    toast: (message: string, kind: 'info' | 'error') => void;
+  }
+): Promise<void> {
+  deps.toast('Resuming agent…', 'info');
+  try {
+    const created = await deps.restartTerminal(sessionId, projectId);
+    if (created) deps.open(created.id);
+  } catch (err) {
+    console.error(`resume agent ${sessionId} failed`, err);
+    deps.toast('Could not resume the agent', 'error');
+  }
 }
 
 /** Live agents archive: the process stops and the conversation stays in History. Plain shells keep Delete. */
@@ -254,7 +291,7 @@ export async function closeAgentWithFollowup(
   if (!globalThis.confirm(prompt)) {
     return false;
   }
-  const res = await useData.getState().closeIdleAgents(projectId, [session.id], true, { force: true });
+  const res = await useData.getState().closeIdleAgents(projectId, [session.id], true, { force: true, keepFinished: true });
   // With the wrap-up on, only a real close counts: not one that stayed open (it asked something, was
   // typed in, or timed out), nor one whose close itself failed. Off keeps today's answer.
   return wrapUp ? res?.closed === 1 : true;

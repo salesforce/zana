@@ -917,7 +917,7 @@ export interface CcApi {
     reply(sessionId: string, text: string): Promise<boolean>;
     resize(sessionId: string, cols: number, rows: number): Promise<void>;
     /** False means main could not safely terminate the session (for example a remote tmux failure). */
-    close(sessionId: string): Promise<boolean>;
+    close(sessionId: string, options?: { keepResumable?: boolean }): Promise<boolean>;
     /**
      * The session's retained output tail, for a late-subscribing TerminalView
      * (agent launched into the inspector modal / List-view monitor, which

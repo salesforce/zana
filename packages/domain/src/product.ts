@@ -1890,6 +1890,14 @@ export const MAX_AUTONOMOUS_WAIT_MS = 24 * 60 * 60 * 1000;
  */
 export const PROJECT_EXPANDED_CAP = 200;
 
+/** Most kept (finished, still resumable) CLI cards per Project. Past it the oldest are dropped, card and ledger entry together. */
+export const KEPT_FINISHED_CLI_CAP = 50;
+
+/** The one gate for CLI agent lifecycle features. Absent or non-true means off. */
+export function isCliFriendlyMode(config: { cliFriendlyModeEnabled?: boolean } | null | undefined): boolean {
+  return config?.cliFriendlyModeEnabled === true;
+}
+
 export interface AppConfig {
   version: 1;
   /** All Squads launch mode. Missing reads as `caller`. See `resolveSquadTransport`. */
@@ -2568,6 +2576,12 @@ export interface AppConfig {
   classicSessionViewEnabled?: boolean;
   /** Desktop title-bar shortcuts for opened threads. Enabled by default. */
   threadTabsEnabled?: boolean;
+  /**
+   * Master opt-in for CLI agent lifecycle features (#852; #853-#855 reuse it).
+   * ON: a finished CLI agent stays in Done with a working Resume until the user
+   * archives or dismisses it. Absent means OFF. Read it through `isCliFriendlyMode`.
+   */
+  cliFriendlyModeEnabled?: boolean;
   /** Drag thread tools between right and bottom panels. Defaults on. */
   dockableThreadToolsEnabled?: boolean;
   /** Opt in to the Floating glass workspace on macOS desktop. */

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ restartSquadWorker: vi.fn() }));
-vi.mock('../store.js', () => ({ useData: () => undefined, useIdleTriage: () => undefined, useUi: { getState: () => ({}) } }));
+const h = vi.hoisted(() => ({ restartSquadWorker: vi.fn(), friendly: false }));
+vi.mock('../store.js', () => ({ useData: Object.assign(() => undefined, { getState: () => ({ cliFriendlyModeEnabled: h.friendly }) }), useIdleTriage: () => undefined, useUi: { getState: () => ({}) } }));
 vi.mock('../lib/product-client.js', () => ({ product: { terminals: { restartSquadWorker: h.restartSquadWorker } } }));
 
 import { restartAgentCard, squadRestartRefusal } from './agentCardActions.js';
@@ -13,7 +13,7 @@ const restartTerminal = vi.fn();
 const toast = vi.fn();
 const run = (c: never) => restartAgentCard(c, { restartTerminal, toast });
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => { vi.clearAllMocks(); h.friendly = false; });
 
 describe('restartAgentCard', () => {
   it('asks main first for every card and takes its not-squad-worker answer as the plain path', async () => {
@@ -51,6 +51,15 @@ describe('restartAgentCard', () => {
     h.restartSquadWorker.mockResolvedValue({ ok: false, reason: 'not-squad-worker' });
     await run(worker);
     expect(restartTerminal).toHaveBeenCalledWith('s1', 'p1');
+  });
+  it('resumes a finished non-worker card on not-found, never a worker', async () => {
+    h.restartSquadWorker.mockResolvedValue({ ok: false, reason: 'not-found' });
+    await run(plain);
+    expect(restartTerminal).toHaveBeenCalledWith('s2', 'p1');
+    restartTerminal.mockClear();
+    await run(worker);
+    expect(restartTerminal).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalled();
   });
   it('toasts a refusal without a fallback terminal', async () => {
     h.restartSquadWorker.mockResolvedValue({ ok: false, reason: 'run-closing', message: 'the Squad run is closing' });

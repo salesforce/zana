@@ -3,6 +3,7 @@ import {
   AUTO_CLOSE_IDLE_DEFAULTS,
   DEFAULT_AUTONOMOUS_BLOCKED_WAIT_MS,
   HEARTBEAT_DEFAULTS,
+  isCliFriendlyMode,
   SESSION_MEMORY_DEFAULTS,
   THREAD_SESSION_RELEASE_CHOICES,
   THREAD_SESSION_RELEASE_DEFAULTS,
@@ -20,6 +21,14 @@ import { Section, Field, CheckboxField } from '@/components/settings/FormFields'
 import { ApiErrorResumeSection } from '@/components/settings/ApiErrorResumeSection';
 import { OverseerRecentPane } from '@/components/settings/OverseerRecentPane';
 import { PopoverPicklist } from '@/components/ui/PopoverPicklist';
+import {
+  CLI_FRIENDLY_MODE_HELP_AFTER,
+  CLI_FRIENDLY_MODE_HELP_BEFORE,
+  CLI_FRIENDLY_MODE_HELP_LINK
+} from '@/lib/cli-friendly-mode-copy';
+import { getSettingsRoutePath } from '@/lib/route-paths';
+import { useUi } from '@/store';
+import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { RemoteMachineDefaultsList } from './RemoteMachineDefaultsList.js';
 import { AgentGuidanceSettings } from './AgentGuidanceSettings.js';
 
@@ -27,6 +36,58 @@ function threadSessionReleaseOptions(current: number): { value: string; label: s
   const choices: number[] = [...THREAD_SESSION_RELEASE_CHOICES];
   if (!choices.includes(current)) choices.unshift(current);
   return choices.map((minutes) => ({ value: String(minutes), label: threadSessionReleaseLabel(minutes) }));
+}
+
+/** In-page link to another section of this panel (anchor ids are the Section `anchorId`s). */
+function SectionLink({ anchor, children }: { anchor: string; children: React.ReactNode }) {
+  return (
+    <a
+      className="settings-link"
+      href={`#${anchor}`}
+      onClick={(event) => {
+        event.preventDefault();
+        document.getElementById(`settings-anchor-${anchor}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+/**
+ * Link to a specific setting on another Settings page. It goes through the router so the browser
+ * Back button works, and first stamps the current history entry with the row the link sits in, so
+ * Back returns here and flashes that row instead of dropping you at the top of the page.
+ */
+function RoutedSettingLink({ section, target, from, children }: {
+  section: string; target: string; from: string; children: React.ReactNode;
+}) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const setSettingsAnchor = useUi((s) => s.setSettingsAnchor);
+  const href = getSettingsRoutePath(section, target);
+  return (
+    <a
+      className="settings-link"
+      href={href}
+      onClick={(event) => {
+        event.preventDefault();
+        void navigate({ pathname: location.pathname, search: location.search, hash: `#${encodeURIComponent(from)}` }, { replace: true });
+        setSettingsAnchor(target);
+        void navigate(href);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+function SettingLink(props: { section: string; target: string; from: string; children: React.ReactNode }) {
+  // Without a router (isolated renders) fall back to a plain link.
+  if (!useInRouterContext()) {
+    return <a className="settings-link" href={getSettingsRoutePath(props.section, props.target)}>{props.children}</a>;
+  }
+  return <RoutedSettingLink {...props} />;
 }
 
 export function AgentsSettingsView({
@@ -345,38 +406,6 @@ export function AgentsSettingsView({
         />
       </Section>
 
-      {/* Agent automation — capabilities that let agents (or a bulk action) end or
-          spawn sessions. All off by default; the MCP ones gate whether the tool is
-          even registered, so they take effect on the next app launch. */}
-      <Section
-        anchorId="agent-automation"
-        searchId="agents.agent-automation.intro"
-        title="Agent automation"
-        help="Bulk and agent-driven actions that close or launch sessions. All off by default."
-      >
-        <CheckboxField
-          label="Agent self-close (MCP)"
-          searchId="agents.self-close"
-          help="Let a running agent close its own session via the close_session / close_session_with_summary MCP tools — the with-summary variant writes the agent’s own note to the inbox first. Off by default; takes effect on the next app launch. The agent can only ever close itself, never another session."
-          checked={config.agentSelfCloseEnabled ?? false}
-          onChange={(v) => onUpdate({ agentSelfCloseEnabled: v })}
-        />
-        <CheckboxField
-          label="Agent close-idle-peers (MCP)"
-          searchId="agents.close-idle-peers"
-          help="Let a running agent close every OTHER idle agent via the close_idle_agents MCP tool — its own project by default, or all projects on request. Each closed agent’s work is summarized to the inbox first (one claude call per agent) and the wrap-up is handed back so the agent can store it. The caller never closes itself. Off by default; takes effect on the next app launch."
-          checked={config.closeIdlePeersEnabled ?? false}
-          onChange={(v) => onUpdate({ closeIdlePeersEnabled: v })}
-        />
-        <CheckboxField
-          label="Agent launch-squad (MCP)"
-          searchId="agents.launch-squad"
-          help="Let a running agent launch a Squad via the launch_team MCP tool — opening one tab per slot (workers first, then an orchestrator handed the workers’ session ids to delegate with). Launches into the agent’s own project by default, or a named one. Off by default; takes effect on the next app launch. Operator Squad launches remain available through the New-agent launcher."
-          checked={config.teamLaunchEnabled ?? false}
-          onChange={(v) => onUpdate({ teamLaunchEnabled: v })}
-        />
-      </Section>
-
       {/* Agent heartbeat — auto-nudge a stalled agent. Its tuning sub-fields
           (delay / max nudges / message) only show when it's on. */}
       <Section
@@ -548,33 +577,20 @@ export function AgentsSettingsView({
 
       <ApiErrorResumeSection config={config} onUpdate={onUpdate} onConfigDraft={onConfigDraft} />
 
-      {/* Auto-close idle agents — reclaim at-rest agents on a timer. Its dwell
-          sub-field only shows when it's on. Distinct from heartbeat (which
-          KEEPS an agent going) — this CLOSES one that's done sitting idle. */}
+      {/* Idle, closing & follow-ups — what closes an agent, grouped by trigger.
+          (Anchor id stays `auto-close-idle` so existing links and search entries resolve.)
+          What a finished agent leaves behind lives in "After an agent finishes". */}
       <Section
         anchorId="auto-close-idle"
         searchId="agents.auto-close-idle.intro"
-        title="Idle handling & follow-ups"
-        help="What happens to an agent that sits idle: close it on a timer, and keep any question it parked as a durable follow-up. Off by default — auto-close ends live sessions. Never touches background (scheduled/hidden) or delegating agents."
+        title="Idle, closing & follow-ups"
+        help="What closes an agent, grouped by trigger: a timer when it sits idle, or an agent asking via MCP tools. Off by default — closing ends live sessions. Timer closes never touch background (scheduled/hidden) or delegating agents."
       >
-        <CheckboxField
-          label="Follow-ups"
-          searchId="agents.follow-ups"
-          help="Show the Follow-ups tab in a project — durable parked questions surfaced from idle-triage and auto-close, so a question an agent raised isn't lost. Off ⇒ the Follow-ups project tab is removed."
-          checked={config.followUpsEnabled ?? false}
-          onChange={(v) => onUpdate({ followUpsEnabled: v })}
-        />
-        <CheckboxField
-          label="Confirm before quitting with live sessions"
-          searchId="agents.confirm-quit"
-          help="On by default. When quitting the app with terminals or agents still running, show a “Quit and end N running session(s)?” prompt so you don’t lose in-flight work (sessions aren’t saved between launches). Turn off to quit immediately without the prompt — the live sessions are still terminated, just without asking."
-          checked={config.confirmQuitOnLiveSessions !== false}
-          onChange={(v) => onUpdate({ confirmQuitOnLiveSessions: v })}
-        />
+        <h4 className="settings-subheading">When idle (timer)</h4>
         <CheckboxField
           label="Auto-close idle agents"
           searchId="agents.auto-close-idle-agents"
-          help="When on, any non-background agent that stays idle for the dwell below is closed automatically (exit code 0). The agent you’re actively viewing is spared, as is one still delegating to sub-agents. If it had parked a question, that becomes a durable follow-up before the close (and is surfaced in the inbox). Off by default. Also toggleable from the sidebar."
+          help={<>{`CLI Agents only. When on, any non-background agent that stays idle for the dwell below is closed automatically (exit code 0). Spared: the agent you’re actively viewing, favorites, one still delegating to sub-agents, and Job Team orchestrators and workers. If it had parked a question, that becomes a durable follow-up before the close (and is surfaced in the inbox). A closed CLI Agent stays in Done until dismissed. For what a finished agent leaves on the board, see `}<SectionLink anchor="after-agent-finishes">Keep finished CLI agents on the board</SectionLink>{` below. Modern threads are archived instead. Off by default. Also toggleable from the sidebar.`}</>}
           checked={config.autoCloseIdleEnabled ?? false}
           onChange={(v) => onUpdate({ autoCloseIdleEnabled: v })}
         />
@@ -616,18 +632,83 @@ export function AgentsSettingsView({
           </>
         )}
         <Field
-          label="Stop idle thread sessions"
+          label="Stop idle Modern threads"
           searchId="agents.thread-session-release"
-          help="A thread keeps its Claude Code or Codex process running between turns. After it has been idle this long, Zana stops the process to free memory, and your next message resumes it with its history. A thread with a turn in progress or background work still running (such as a backgrounded shell command) is never stopped. While stopped, a session cannot receive messages from other sessions or fire its own scheduled wakeups. Default: after 30 minutes."
+          help={<>Modern threads only. Stops the process but keeps resumable history; CLI Agents use <SectionLink anchor="auto-close-idle">Auto-close idle agents</SectionLink> above. A thread keeps its Claude Code or Codex process running between turns. After it has been idle this long, Zana stops the process to free memory, and your next message resumes it with its history. A thread with a turn in progress or background work still running (such as a backgrounded shell command) is never stopped. While stopped, a session cannot receive messages from other sessions or fire its own scheduled wakeups. Default: after 30 minutes.</>}
         >
           <PopoverPicklist
             value={String(threadSessionRelease)}
-            ariaLabel="Stop idle thread sessions"
+            ariaLabel="Stop idle Modern threads"
             searchable={false}
             onChange={(minutes) => onUpdate({ threadSessionReleaseMinutes: Number(minutes) })}
             options={threadSessionReleaseOptions(threadSessionRelease)}
           />
         </Field>
+        <h4 className="settings-subheading">When an agent asks (MCP tools; relaunch to apply)</h4>
+        <CheckboxField
+          label="Agent self-close (MCP)"
+          searchId="agents.self-close"
+          help="Let a running agent close its own session via the close_session / close_session_with_summary MCP tools — the with-summary variant writes the agent’s own note to the inbox first. Off by default; takes effect on the next app launch. The agent can only ever close itself, never another session."
+          checked={config.agentSelfCloseEnabled ?? false}
+          onChange={(v) => onUpdate({ agentSelfCloseEnabled: v })}
+        />
+        <CheckboxField
+          label="Agent close-idle-peers (MCP)"
+          searchId="agents.close-idle-peers"
+          help="Let a running agent close every OTHER idle agent via the close_idle_agents MCP tool — its own project by default, or all projects on request. Each closed agent’s work is summarized to the inbox first (one claude call per agent) and the wrap-up is handed back so the agent can store it. The caller never closes itself. Off by default; takes effect on the next app launch."
+          checked={config.closeIdlePeersEnabled ?? false}
+          onChange={(v) => onUpdate({ closeIdlePeersEnabled: v })}
+        />
+        <p className="settings-help">
+          The wrap-up text typed before a close is set under{' '}
+          <SettingLink section="experimental" target="experimental.close-wrap-up" from="agents.close-idle-peers">Experimental &gt; Wrap up before closing</SettingLink>.
+        </p>
+        <CheckboxField
+          label="Follow-ups"
+          searchId="agents.follow-ups"
+          help="Show the Follow-ups tab in a project — durable parked questions surfaced from idle-triage and auto-close, so a question an agent raised isn't lost. Off ⇒ the Follow-ups project tab is removed."
+          checked={config.followUpsEnabled ?? false}
+          onChange={(v) => onUpdate({ followUpsEnabled: v })}
+        />
+      </Section>
+
+      <Section
+        anchorId="after-agent-finishes"
+        searchId="agents.after-agent-finishes.intro"
+        title="After an agent finishes"
+        help={<>{`What a finished or closed agent leaves behind, and what happens when you quit Zana. These settings do not change what closes an agent; see `}<SectionLink anchor="auto-close-idle">{'Idle, closing & follow-ups'}</SectionLink>{` above.`}</>}
+      >
+        <CheckboxField
+          label="Keep finished CLI agents on the board"
+          searchId="agents.cli-friendly-mode"
+          help={<>{CLI_FRIENDLY_MODE_HELP_BEFORE}<SectionLink anchor="auto-close-idle">{CLI_FRIENDLY_MODE_HELP_LINK}</SectionLink>{CLI_FRIENDLY_MODE_HELP_AFTER}</>}
+          checked={isCliFriendlyMode(config)}
+          onChange={(v) => onUpdate({ cliFriendlyModeEnabled: v })}
+        />
+        <CheckboxField
+          label="Confirm before quitting with live sessions"
+          searchId="agents.confirm-quit"
+          help={<>{`On by default. When quitting the app with terminals or agents still running, show a “Quit and end N running session(s)?” prompt so you don’t lose in-flight work. Turn off to quit immediately without the prompt — the live sessions are still terminated, just without asking. Quitting closes running sessions in Zana. CLI Agents kept by tmux session persistence can resume on relaunch; other sessions are not saved. For finished cards, see `}<SectionLink anchor="after-agent-finishes">Keep finished CLI agents on the board</SectionLink>{` above.`}</>}
+          checked={config.confirmQuitOnLiveSessions !== false}
+          onChange={(v) => onUpdate({ confirmQuitOnLiveSessions: v })}
+        />
+      </Section>
+
+      {/* Agent automation — only agent-driven launches remain; the MCP tool gates
+          the tool's registration, so it takes effect on the next app launch. */}
+      <Section
+        anchorId="agent-automation"
+        searchId="agents.agent-automation.intro"
+        title="Agent automation"
+        help="Let agents launch squads via MCP."
+      >
+        <CheckboxField
+          label="Agent launch-squad (MCP)"
+          searchId="agents.launch-squad"
+          help="Let a running agent launch a Squad via the launch_team MCP tool — opening one tab per slot (workers first, then an orchestrator handed the workers’ session ids to delegate with). Launches into the agent’s own project by default, or a named one. Off by default; takes effect on the next app launch. Operator Squad launches remain available through the New-agent launcher."
+          checked={config.teamLaunchEnabled ?? false}
+          onChange={(v) => onUpdate({ teamLaunchEnabled: v })}
+        />
       </Section>
 
       <Section
@@ -639,7 +720,7 @@ export function AgentsSettingsView({
         <Field
           label="Max live sessions"
           searchId="agents.max-live-sessions"
-          help={`Hard cap on how many terminal sessions can run at once (visible, hidden, and scheduled alike). Leave blank to auto-size from this machine’s RAM — a long agent on a large-context model can hold several GB, so too many at once can exhaust memory. Range ${SESSION_MEMORY_DEFAULTS.minLiveSessions}–${SESSION_MEMORY_DEFAULTS.maxLiveSessionsCeiling}.`}
+          help={<>{`Hard cap on how many terminal sessions can run at once (visible, hidden, and scheduled alike). Only running processes count. Finished cards kept on the board don’t (see `}<SectionLink anchor="after-agent-finishes">After an agent finishes</SectionLink>{`). Leave blank to auto-size from this machine’s RAM — a long agent on a large-context model can hold several GB, so too many at once can exhaust memory. Range ${SESSION_MEMORY_DEFAULTS.minLiveSessions}–${SESSION_MEMORY_DEFAULTS.maxLiveSessionsCeiling}.`}</>}
         >
           <input
             type="number"

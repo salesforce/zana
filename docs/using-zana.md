@@ -147,11 +147,43 @@ Two optional automations (both **off by default**, toggled under the Agents
 rail and in Settings) help a large fleet manage itself:
 
 - **Auto-close-idle** — closes a non-background agent after it has sat idle for
-  a configurable number of minutes. Starred agents and the foreground session
-  are always spared. A parked question is preserved as a follow-up before the
-  close, so nothing is lost.
+  a configurable number of minutes (CLI Agents only). Starred agents,
+  background or scheduled runs, delegating agents, the foreground agent, and
+  job-team orchestrators and workers are always spared. A parked question is
+  preserved as a follow-up before the close, so nothing is lost.
 - **Overseer** — a lightweight supervisor mode. Start with *dry-run* to see
   what it would do before letting it act.
+
+### Keep finished CLI agents on the board
+
+**Settings > Agents > After an agent finishes > Keep finished CLI agents on
+the board** is **off by default**. Turn it on and a finished CLI Agent stays in
+**Done** until you **Archive** or **Dismiss** it. Opening the card continues it, as opening a Modern thread
+does, by relaunching the same conversation.
+
+- Closing the tab or choosing **Close with follow-up** keeps the card.
+- **Archive**, **Dismiss**, and dragging the card to **Done** (after 60
+  seconds) remove it from the board. It stays in History.
+- Cards are bounded by a safety cap of about 50 per Project.
+- Cards are cleared when you quit Zana for now. Keeping them across restarts is
+  coming.
+- Modern threads already stay until you archive them, so this setting applies
+  to CLI Agents only.
+
+**Not to be confused with** the closing controls: Auto-close idle agents, Agent
+self-close (MCP), Agent close-idle-peers (MCP), and Close wrap-up decide who or
+what closes an agent. This setting decides what a finished CLI agent leaves
+behind.
+
+### Where the Agents settings live
+
+- **Idle, closing & follow-ups** (formerly "Idle handling & follow-ups") holds
+  the timer settings, **Auto-close idle agents** and **Stop idle Modern
+  threads** (formerly "Stop idle thread sessions"), and the MCP settings,
+  **Agent self-close** and **Agent close-idle-peers**.
+- **After an agent finishes** holds **Confirm before quitting** (moved here)
+  and **Keep finished CLI agents on the board**.
+- **Agent automation** now holds only **Agent launch-squad**.
 
 ---
 
@@ -259,8 +291,9 @@ find something worth surfacing.
 ## Settings worth knowing
 
 - **Theme** — light and dark are both first-class; the toggle lives in the nav.
-- **Automations** — the auto-close-idle and Overseer switches, plus their
-  thresholds.
+- **Agents** — idle and closing timers, what a finished CLI agent leaves on the
+  board, and the auto-close-idle and Overseer switches with their thresholds.
+  See [Keep finished CLI agents on the board](#keep-finished-cli-agents-on-the-board).
 - **Feed-noise classifier** *(optional)* — a small background helper that
   demotes ambiguous routine reports into the folded "Routine" section. Off by
   default.

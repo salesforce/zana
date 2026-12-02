@@ -251,6 +251,8 @@ export function installShortcuts(): () => void {
       ) {
         return;
       }
+      // Intentionally no `keepFinished`: this chord is the keyboard twin of Archive, which
+      // removes the card even with CLI-friendly mode on (#852).
       data.closeTerminal(activeTabId, projectId).catch(() => {});
       return;
     }

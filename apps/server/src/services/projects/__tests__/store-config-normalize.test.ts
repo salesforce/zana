@@ -657,6 +657,17 @@ describe('normalizeConfig — catch-up summary flags', () => {
     }
     expect(normalizeConfig({}).threadTabsEnabled).toBeUndefined();
   });
+  it('accepts only boolean cliFriendlyModeEnabled values and never adds the key', () => {
+    expect(normalizeConfig({ cliFriendlyModeEnabled: true }).cliFriendlyModeEnabled).toBe(true);
+    expect(normalizeConfig({ cliFriendlyModeEnabled: false }).cliFriendlyModeEnabled).toBe(false);
+    for (const value of ['true', 'false', 1, 0, null, {}, [], Number.NaN]) {
+      // @ts-expect-error intentional bad input
+      expect(normalizeConfig({ cliFriendlyModeEnabled: value }).cliFriendlyModeEnabled).toBeUndefined();
+    }
+    expect('cliFriendlyModeEnabled' in normalizeConfig({})).toBe(false);
+    const roundTrip = normalizeConfig(normalizeConfig({ cliFriendlyModeEnabled: true }));
+    expect(roundTrip.cliFriendlyModeEnabled).toBe(true);
+  });
   it('accepts only boolean dockableThreadToolsEnabled values', () => {
     expect(normalizeConfig({ dockableThreadToolsEnabled: true }).dockableThreadToolsEnabled).toBe(true);
     expect(normalizeConfig({ dockableThreadToolsEnabled: false }).dockableThreadToolsEnabled).toBe(false);

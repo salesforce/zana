@@ -27,6 +27,7 @@ import { modernMemberThreadId, withModernSquadMembers } from '@/lib/modern-squad
 import { AgentViewToggle, PluginThreadToggles, ScheduledColumnToggle, useAgentsBoardView } from '@/components/AgentViewToggle';
 import { isThreadHiddenByPluginToggle, useAgentsBoardThreadToggles } from '@/plugins/agents-board-thread-toggles';
 import { SquadFlowView } from '@/views/agents/SquadFlowView';
+import { opensByResuming, resumeFinishedAgent } from '@/components/agentCardActions';
 import { AgentMonitor } from '@/components/AgentMonitor';
 import { CloseIdleAgentsDialog } from '@/components/CloseIdleAgentsDialog';
 import { CohortBar, type LiveCohort } from '@/components/CohortBar';
@@ -370,6 +371,14 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     const executionId = item.card.session.cohort?.executionId;
     if (executionId) {
       openExecution(item.projectId, executionId);
+      return;
+    }
+    if (opensByResuming(item.card.session, useData.getState().cliFriendlyModeEnabled)) {
+      void resumeFinishedAgent(item.card.session.id, item.projectId, {
+        restartTerminal: (sid, pid) => useData.getState().restartTerminal(sid, pid),
+        open: (newId) => inspectAgentSession(newId, item.projectId, navigate),
+        toast: (message, kind) => useUi.getState().pushToast(message, kind)
+      });
       return;
     }
     inspectAgentSession(item.card.session.id, item.projectId, navigate);

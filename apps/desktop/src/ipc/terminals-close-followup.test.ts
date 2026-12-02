@@ -8,7 +8,7 @@ vi.mock('./shared-product-registration.js', () => ({
     handlers.set(channel, { handler, fallback });
   }
 }));
-const config: { closeWrapUpEnabled?: boolean } = {};
+const config: { closeWrapUpEnabled?: boolean; cliFriendlyModeEnabled?: boolean } = {};
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [], getConfig: () => config } }));
 vi.mock('@zana-ai/zcc-host-daemon/tmux', () => ({ listLocalTmuxSessionIds: vi.fn(), verifyTmux: vi.fn() }));
 vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn() }));
@@ -51,5 +51,42 @@ describe('terminals closeFollowup handler', () => {
   it('falls back to closing everything, with no keptOpen, when the handler throws', () => {
     const { fallback } = handlers.get(IPC.terminals.closeFollowup)!;
     expect(fallback!()).toEqual({ summarized: 0, followedUp: 0 });
+  });
+});
+
+describe('terminals close handler keepResumable', () => {
+  const terminateSession = vi.fn(async () => true);
+  beforeEach(() => {
+    handlers.clear();
+    vi.clearAllMocks();
+    config.cliFriendlyModeEnabled = true;
+    bindIpcCtx({ ptys: { on: vi.fn() }, safeSend: vi.fn(), terminateSession } as never);
+    registerTerminalsIpc();
+  });
+
+  it('enables keepResumable only for the boolean true', async () => {
+    const { handler } = handlers.get(IPC.terminals.close)!;
+    await handler('s1', { keepResumable: true });
+    expect(terminateSession).toHaveBeenLastCalledWith('s1', true, { keepResumable: true });
+    for (const bad of ['true', 1, {}, null, undefined]) {
+      await handler('s2', { keepResumable: bad });
+      expect(terminateSession).toHaveBeenLastCalledWith('s2', true, { keepResumable: false });
+    }
+  });
+
+  it('ignores keepResumable from the renderer while CLI-friendly mode is off (main authorizes)', async () => {
+    config.cliFriendlyModeEnabled = false;
+    const { handler } = handlers.get(IPC.terminals.close)!;
+    await handler('s5', { keepResumable: true });
+    expect(terminateSession).toHaveBeenLastCalledWith('s5', true, { keepResumable: false });
+  });
+
+  it('closes normally with no options and falls back to false on error', async () => {
+    const { handler, fallback } = handlers.get(IPC.terminals.close)!;
+    await handler('s3');
+    expect(terminateSession).toHaveBeenLastCalledWith('s3', true, { keepResumable: false });
+    await handler('s4', { other: true });
+    expect(terminateSession).toHaveBeenLastCalledWith('s4', true, { keepResumable: false });
+    expect(fallback!()).toBe(false);
   });
 });

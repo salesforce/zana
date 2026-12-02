@@ -1177,6 +1177,9 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   if (typeof input.threadTabsEnabled === 'boolean') {
     normalized.threadTabsEnabled = input.threadTabsEnabled;
   }
+  if (typeof input.cliFriendlyModeEnabled === 'boolean') {
+    normalized.cliFriendlyModeEnabled = input.cliFriendlyModeEnabled;
+  }
   if (typeof input.dockableThreadToolsEnabled === 'boolean') {
     normalized.dockableThreadToolsEnabled = input.dockableThreadToolsEnabled;
   }

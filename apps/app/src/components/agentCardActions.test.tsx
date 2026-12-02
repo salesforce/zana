@@ -138,7 +138,7 @@ describe('plugin agent card menu', () => {
     expect(source).toContain("closingWithFollowup ? (wrapUpClose ? 'Wrapping up…' : 'Closing…') : 'Close with follow-up'");
     expect(source).toContain('disabled={closingWithFollowup}');
     expect(source).toContain('closingFollowupIds.has(card.session.id)');
-    expect(source).toContain('closeIdleAgents(projectId, [session.id], true, { force: true })');
+    expect(source).toContain('closeIdleAgents(projectId, [session.id], true, { force: true, keepFinished: true })');
     expect(source).toContain('Open in split');
     expect(source).toContain('openAgentSessionInSplit');
     expect(source).toContain('getAgentSessionRoutePath(card.session.id, menuProjectId)');
@@ -470,7 +470,7 @@ describe('closeAgentWithFollowup', () => {
     const ok = await closeAgentWithFollowup({ id: 's1', title: 'Review' }, 'p1');
     expect(ok).toBe(true);
     expect(confirm).toHaveBeenCalled();
-    expect(h.closeIdleAgents).toHaveBeenCalledWith('p1', ['s1'], true, { force: true });
+    expect(h.closeIdleAgents).toHaveBeenCalledWith('p1', ['s1'], true, { force: true, keepFinished: true });
     vi.unstubAllGlobals();
   });
 
