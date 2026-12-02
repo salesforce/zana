@@ -1022,7 +1022,7 @@ export function ProjectsList({
 
   return (
     <section
-      className={`${inSidebar ? 'sidebar-projects' : 'list-pane'} ${projectsCollapsed ? 'sidebar-projects--collapsed' : ''} ${dropOver ? 'drop-over' : ''}`}
+      className={`${inSidebar ? 'sidebar-projects sidebar-tree' : 'list-pane'} ${projectsCollapsed ? 'sidebar-projects--collapsed' : ''} ${dropOver ? 'drop-over' : ''}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}

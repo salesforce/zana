@@ -627,13 +627,13 @@ describe('experimental work modes', () => {
   const sidebar = () => null;
 
   it('retains a bot directory and rejects an invalid capability at registration', () => {
-    const directory = {list: vi.fn(),open: vi.fn(),recordThread: vi.fn(),changeChannel:'directory:changed'};
+    const directory = {list: vi.fn(),open: vi.fn(),recordThread: vi.fn(),changeChannel:'directory:changed',inlineSidebarPins:true as const};
     const definition = (value: unknown) => definePluginApp(app => {
       app.slots.navPanel({id:'crew',path:'crew',title:'Crew',icon:'Bot',component,experimental_profileBots:value as typeof directory});
     });
     for (const collect of [collectPluginAppRegistrations,(def: ReturnType<typeof definition>) => collectPluginApp('example',1,def)]) {
       expect(collect(definition(directory)).navPanels[0]?.experimental_profileBots).toBe(directory);
-      for (const bad of [null, {}, {...directory,open:1}, {...directory,recordThread:1}, {...directory,changeChannel:''}])
+      for (const bad of [null, {}, {...directory,open:1}, {...directory,recordThread:1}, {...directory,changeChannel:''}, {...directory,inlineSidebarPins:'yes'}])
         expect(() => collect(definition(bad))).toThrow(/profile bot directory/);
     }
   });

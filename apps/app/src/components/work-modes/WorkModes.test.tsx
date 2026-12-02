@@ -3,11 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BasicViewShortcuts, WorkModeSwitch, WorkModeSidebar, ProfileSetup, useWorkModes } from './WorkModes.js';
+import { BasicViewShortcuts, WorkModeSwitch, WorkModeSidebar, ProfileSetup, profileBotFallback, useWorkModes } from './WorkModes.js';
 import { currentWindowProfile, profileCatalogue, openProfileLocation, profileLocation, readDefaultProfile, saveViewProfile, ENGINEERING } from '../../lib/view-profiles.js';
 import { pluginWorkModes } from '../../lib/work-mode.js';
 import type { ViewAiContext } from '@zana-ai/zcc-domain/view-customization';
 import * as productClient from '../../lib/product-client.js';
+import { useUi } from '../../store.js';
 
 const mocks = vi.hoisted(() => ({
   collapsed: false,
@@ -23,6 +24,7 @@ vi.mock('../history/history-store.js', () => ({ useConversationHistory: {getStat
 vi.mock('../../plugins/PluginSlotBoundary.js', () => ({PluginSlotBoundary: ({children}:{children: React.ReactNode}) => children}));
 vi.mock('../Sidebar.js', () => ({ useSidebarItems: () => ({ collapsed: mocks.collapsed, items: [
   {kind:'section',id:'sidebar-section:projects',node:<section aria-label="Machines">Native project tree</section>},
+  {kind:'section',id:'helpers/all',node:<section aria-label="Bots">Native bot tree</section>},
   {kind:'row',id:'home',label:'New Chat',to:'/agents',active:false},
   {kind:'row',id:'scheduler',label:'Scheduler',to:'/scheduler',active:false,disabled:true,disabledReason:'Offline'},
   {kind:'row',id:'conversation-history',label:'History',to:'#',active:false,onClick:(e: {preventDefault():void}) => { e.preventDefault(); mocks.history(undefined); }}
@@ -77,7 +79,9 @@ it('keeps Basic chat-first and applies only the checked page shortcuts', async (
   click('Save view');
   const shortcuts = await screen.findByRole('navigation', { name: 'Engineering navigation' });
   expect(within(shortcuts).queryByRole('link', { name: 'Agents' })).toBeNull();
-  const details = screen.getByText('View shortcuts').closest('details')!;
+  const disclosure = screen.getByText('View shortcuts').closest('summary')!;
+  expect(disclosure.querySelector('svg.lucide-chevron-right')?.getAttribute('aria-hidden')).toBe('true');
+  const details = disclosure.closest('details')!;
   details.open = false;
   fireEvent(details, new Event('toggle'));
   expect(screen.queryByRole('navigation', { name: 'Engineering navigation' })).toBeNull();
@@ -121,6 +125,64 @@ it('shows installed role suggestions, opens a general chat and edits only the cu
   expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toEqual([]);
   click('Choose pinned bots'); click('Reset to suggested pins');click('Save view');
   expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toBeUndefined();await screen.findByRole('button',{name:'Prep',exact:true});
+});
+
+it('keeps inline pins scoped to the current view and preserves the native layout on the first save', async () => {
+  const open = vi.fn().mockResolvedValue('bot-main');
+  const prepId = 'prep:instance-1';
+  const plansId = 'plans:instance-2';
+  mocks.panels = [sales, {
+    pluginId: 'sample', id: 'directory', generation: 1, title: 'Bots', icon: 'Bot', component: () => null,
+    experimental_sidebarSection: () => null,
+    experimental_profileBots: { inlineSidebarPins: true, open, list: async () => [
+      { id: prepId, name: 'Prep', projectId: 'project', suggestedProfiles: ['engineering'] },
+      { id: plansId, name: 'Plans', projectId: 'project' }
+    ] }
+  }, {
+    pluginId: 'legacy', id: 'directory', generation: 1, title: 'Older bots', icon: 'Bot', component: () => null,
+    experimental_profileBots: { open, list: async () => [
+      { id: 'legacy', name: 'Older prep', projectId: 'project', suggestedProfiles: ['engineering'] }
+    ] }
+  }];
+  const { sidebarNavOrder, sidebarNavHidden } = useUi.getState();
+  useUi.setState({ sidebarNavOrder: ['home', 'inbox', 'sample/directory', 'agents'], sidebarNavHidden: ['scheduler'] });
+  function InlinePins() {
+    const shell = useWorkModes(true, true);
+    const pins = shell.viewBotPinsFor('sample')!;
+    return <><WorkModeSwitch {...shell} />{profileBotFallback(shell)}
+      <output data-testid="inline-pins" data-custom-rail={shell.useProfileRail}>{pins.ids.join(',')}</output>
+      <output data-testid="effective-rail">{shell.destinations.filter(row => row.visible).map(row => row.id).join(',')}</output>
+      <button onClick={() => pins.toggle(plansId)}>Toggle Plans</button>
+      <button onClick={() => { pins.toggle(prepId); pins.toggle(plansId); }}>Clear inline pins</button>
+      <button onClick={pins.edit}>Edit inline pins</button></>;
+  }
+  try {
+    render(<MemoryRouter initialEntries={['/agents']}><InlinePins /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByTestId('inline-pins').textContent).toBe(prepId));
+    const fallback = screen.getByRole('region', { name: 'Pinned bots' });
+    await within(fallback).findByRole('button', { name: 'Older prep' });
+    expect(within(fallback).queryByRole('button', { name: 'Prep', exact: true })).toBeNull();
+    const effectiveRail = screen.getByTestId('effective-rail').textContent!;
+    expect(effectiveRail).not.toContain('app:scheduler');
+    expect(effectiveRail.indexOf('panel:sample/directory')).toBeLessThan(effectiveRail.indexOf('app:agents'));
+    click('Toggle Plans');
+    expect(screen.getByTestId('inline-pins').textContent).toBe(`${prepId},${plansId}`);
+    expect(screen.getByTestId('inline-pins').getAttribute('data-custom-rail')).toBe('false');
+    expect(screen.getByTestId('effective-rail').textContent).toBe(effectiveRail);
+    const engineering = () => profileCatalogue([]).find(profile => profile.id === 'engineering')!;
+    expect(engineering().destinations).toEqual(ENGINEERING.destinations);
+    click('Clear inline pins');
+    expect(engineering().pinnedBots).toEqual([{ contributorId: 'legacy', botId: 'legacy' }]);
+    expect(screen.getByTestId('inline-pins').textContent).toBe('');
+    profileMenu('Engineering'); click('Sales');
+    click('Toggle Plans');
+    expect(profileCatalogue([]).find(profile => profile.id === 'salesforce/sales')?.pinnedBots).toEqual([{ contributorId: 'sample', botId: plansId }]);
+    expect(engineering().pinnedBots).toEqual([{ contributorId: 'legacy', botId: 'legacy' }]);
+    click('Edit inline pins');
+    expect(screen.getByRole('dialog', { name: 'Customize view' })).not.toBeNull();
+  } finally {
+    useUi.setState({ sidebarNavOrder, sidebarNavHidden });
+  }
 });
 
 it('restores record and Engineering locations, activates a same-turn external request, and preserves the org binding',async()=>{
@@ -418,6 +480,20 @@ it('opens an explicitly saved Basic home on entry and leaves later New Chat navi
   await path('/inbox');
   act(() => { openProfileLocation('engineering', '/plugins/unavailable/main'); });
   await path('/scheduler');
+});
+
+it('opens a plugin page in Basic even when its Advanced navigation renders a tree', () => {
+  mocks.panels = [{ pluginId: 'helpers', id: 'directory', path: 'all', title: 'Bots', icon: 'Bot', generation: 1,
+    component: () => null, experimental_sidebarSection: () => null,
+    experimental_profileBots: { inlineSidebarPins: true, list: async () => [], open: async () => 'thread' } }];
+  saveViewProfile({ ...ENGINEERING, destinations: [...ENGINEERING.destinations, { id: 'panel:helpers/directory', visible: true, basic: true }] });
+  function Probe() {
+    const shell = useWorkModes(true, true, true);
+    return <BasicViewShortcuts shell={shell} hidden={false} />;
+  }
+  render(<MemoryRouter><Probe /></MemoryRouter>);
+  expect(screen.getByRole('link', { name: 'Bots' }).getAttribute('href')).toBe('/plugins/helpers/all');
+  expect(screen.queryByRole('region', { name: 'Bots' })).toBeNull();
 });
 
 it('keeps collapsed global navigation collapsed when switching views, and restores the active view when expanded', async () => {

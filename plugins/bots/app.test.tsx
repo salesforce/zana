@@ -124,15 +124,20 @@ it('shows working and recent rows, links to threads or the bot profile, and reco
   expect(await screen.findByText('No recent bot activity.')).toBeTruthy();
 });
 
-it('shows five bots at a time in the Advanced sidebar and preserves the thread and panel destinations', async () => {
+it('filters the full Advanced sidebar roster and preserves the thread and panel destinations', async () => {
   const bots = Array.from({ length: 12 }, (_, index) => ({ ...scout, id: `bot-${index}`, name: `Bot ${index + 1}`,
     mainThreadId: `thread-${index}`, pinnedAt: index === 11 ? 10 : undefined }));
   route({ list: () => bots, openThread: () => ({ threadId: 'thread-4' }) });
   const openThread = vi.fn();
   render(<AdvancedBots activeThreadId="thread-11" openThread={openThread} panelLink={<a href="/plugins/bots/bots">Open Bots panel</a>} />);
   const section = within(screen.getByRole('region', { name: 'Bots' }));
-  const pinned = await section.findByRole('button', { name: 'Bot 12 Idle · Thread' });
+  const pinned = await section.findByRole('button', { name: 'Open Bot 12' });
   expect(pinned.getAttribute('aria-current')).toBe('true');
+  expect(pinned.querySelector('.bt-av svg')?.getAttribute('width')).toBe('20');
+  expect(pinned.querySelector('.bt-av .bt-look > .bt-blink')).not.toBeNull();
+  expect(pinned.querySelector('.bt-av.is-live')).toBeNull();
+  expect(document.getElementById(pinned.getAttribute('aria-describedby')!)?.textContent).toBe('Asleep');
+  expect(section.getByRole('button', { name: 'Unpin Bot 12' }).getAttribute('aria-pressed')).toBe('true');
   const organize = section.getByRole('button', { name: 'Organize bots' });
   fireEvent.click(organize);
   const menu = section.getByRole('dialog', { name: 'Organize bots' });
@@ -140,25 +145,29 @@ it('shows five bots at a time in the Advanced sidebar and preserves the thread a
   fireEvent.keyDown(menu, { key: 'Escape' });
   expect(section.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(organize);
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
-  fireEvent.click(section.getByRole('button', { name: 'Show more 7 left' }));
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(10);
-  const firstNew = section.getByRole('button', { name: 'Bot 5 Idle · Thread' });
-  expect(document.activeElement).toBe(firstNew);
-  fireEvent.click(firstNew);
+  const botRows = () => section.getAllByRole('button', { name: /^Open Bot \d+$/ });
+  expect(botRows()).toHaveLength(12);
+  const filter = section.getByRole('textbox', { name: 'Filter bots' });
+  fireEvent.change(filter, { target: { value: ' bot 5 ' } });
+  const match = section.getByRole('button', { name: 'Open Bot 5' });
+  expect(botRows()).toEqual([match]);
+  fireEvent.click(match);
   await waitFor(() => expect(openThread).toHaveBeenCalledWith('thread-4'));
-  fireEvent.click(section.getByRole('button', { name: 'Show more 2 left' }));
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(12);
-  expect(section.queryByRole('button', { name: /Show more/ })).toBeNull();
-  fireEvent.click(section.getByRole('button', { name: 'Show fewer' }));
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
-  expect(document.activeElement).toBe(section.getByRole('button', { name: 'Show more 7 left' }));
+  fireEvent.change(filter, { target: { value: 'missing' } });
+  expect(section.getByRole('status').textContent).toContain('missing');
+  fireEvent.click(section.getByRole('button', { name: 'Clear filter' }));
+  expect(botRows()).toHaveLength(12);
+  expect(document.activeElement).toBe(filter);
+  fireEvent.change(filter, { target: { value: 'Bot 1' } });
+  fireEvent.keyDown(filter, { key: 'Escape' });
+  expect(botRows()).toHaveLength(12);
   const heading = section.getByRole('button', { name: 'Bots', exact: true });
   fireEvent.click(heading);
   expect(heading.getAttribute('aria-expanded')).toBe('false');
-  expect(section.queryByRole('button', { name: 'Show more 7 left' })).toBeNull();
+  expect(section.queryByRole('textbox', { name: 'Filter bots' })).toBeNull();
+  expect(section.queryByRole('button', { name: 'Open Bot 12' })).toBeNull();
   fireEvent.click(heading);
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
+  expect(botRows()).toHaveLength(12);
 });
 
 it('organizes the bot roster, reloads it and creates a bot from the sidebar', async () => {
@@ -171,20 +180,20 @@ it('organizes the bot roster, reloads it and creates a bot from the sidebar', as
   } });
   render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
   const section = within(screen.getByRole('region', { name: 'Bots' }));
-  await section.findByRole('button', { name: 'Fresh Not started · Thread' });
+  await section.findByRole('button', { name: 'Open Fresh' });
   const option = (name: string) => {
     fireEvent.click(section.getByRole('button', { name: 'Organize bots' }));
     fireEvent.click(within(section.getByRole('dialog', { name: 'Organize bots' })).getByRole('button', { name }));
   };
   option('Pinned only');
-  expect(section.queryByRole('button', { name: 'Fresh Not started · Thread' })).toBeNull();
-  expect(section.getByRole('button', { name: 'Scout Idle · Thread' })).toBeTruthy();
+  expect(section.queryByRole('button', { name: 'Open Fresh' })).toBeNull();
+  expect(section.getByRole('button', { name: 'Open Scout' })).toBeTruthy();
   option('All bots');
   option('Alphabetical');
-  expect(section.getAllByRole('button', { name: /· Thread/ })[0].textContent).toContain('Fresh');
+  expect(section.getAllByRole('button', { name: /^Open (Scout|Fresh)$/ })[0].textContent).toBe('Scout');
   rows = [{ ...fresh, id: 'added', name: 'Analyst' }, ...rows];
   fireEvent.click(section.getByRole('button', { name: 'Reload bot list' }));
-  await section.findByRole('button', { name: 'Analyst Not started · Thread' });
+  await section.findByRole('button', { name: 'Open Analyst' });
   const add = section.getByRole('button', { name: 'New bot' });
   add.focus();
   fireEvent.click(add);
@@ -194,7 +203,7 @@ it('organizes the bot roster, reloads it and creates a bot from the sidebar', as
   const form = within(section.getByRole('dialog', { name: 'New bot' }));
   fireEvent.change(form.getByRole('textbox', { name: 'Name' }), { target: { value: 'New analyst' } });
   fireEvent.click(form.getByRole('button', { name: 'Create bot' }));
-  await section.findByRole('button', { name: 'New analyst Not started · Thread' });
+  await section.findByRole('button', { name: 'Open New analyst' });
   expect(openThread).not.toHaveBeenCalled();
 });
 
@@ -205,7 +214,7 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
     pinnedAt = patch.pinned ? 10 : undefined;
   } });
   render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
-  const row = await screen.findByRole('button', { name: 'Fresh Not started · Thread' });
+  const row = await screen.findByRole('button', { name: 'Open Fresh' });
   const actions = screen.getByRole('button', { name: 'Actions for Fresh' });
   const menu = () => screen.getByRole('dialog', { name: 'Actions for Fresh' });
   const choose = (name: string) => fireEvent.click(within(menu()).getByRole('button', { name }));
@@ -218,13 +227,17 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
   fireEvent.pointerDown(screen.getByRole('button', { name: 'Bots', exact: true }));
   expect(screen.queryByRole('dialog', { name: 'Actions for Fresh' })).toBeNull();
 
-  fireEvent.click(actions);
-  choose('Pin bot');
-  await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[0]).toBe(row));
+  const pin = screen.getByRole('button', { name: 'Pin Fresh' });
+  pin.focus();
+  fireEvent.click(pin);
+  const unpin = await screen.findByRole('button', { name: 'Unpin Fresh' });
+  expect(document.activeElement).toBe(unpin);
+  const botRows = () => screen.getAllByRole('button', { name: /^Open (Scout|Fresh)$/ });
+  expect(botRows()[0]).toBe(row);
   expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'fresh', patch: { pinned: true } });
   fireEvent.click(actions);
   choose('Unpin bot');
-  await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[1]).toBe(row));
+  await waitFor(() => expect(botRows()[1]).toBe(row));
 
   fireEvent.click(actions);
   choose('Open bot profile');
@@ -235,11 +248,61 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
   await waitFor(() => expect(openThread).toHaveBeenCalledWith('fresh-thread'));
 });
 
+it('uses view pins and their order without overwriting global bot pins', async () => {
+  const analyst = { ...fresh, id: 'analyst', instanceId: 'analyst-instance', name: 'Analyst' };
+  route({ list: () => [{ ...scout, pinnedAt: 10, updatedAt: 100 }, { ...fresh, updatedAt: 5 }, analyst] });
+  const props = { activeThreadId: null, openThread: vi.fn(), panelLink: null };
+  const viewBotPins = { ids: ['fresh:0', 'analyst:analyst-instance', 'scout:obsolete'], toggle: vi.fn(), edit: vi.fn() };
+  render(<AdvancedBots {...props} viewBotPins={viewBotPins} />);
+  const section = within(screen.getByRole('region', { name: 'Bots' }));
+  await section.findByRole('button', { name: 'Open Scout' });
+  const botNames = () => section.getAllByRole('button', { name: /^Open (Analyst|Fresh|Scout)$/ }).map(row => row.textContent);
+  const option = (name: string) => {
+    fireEvent.click(section.getByRole('button', { name: 'Organize bots' }));
+    fireEvent.click(within(section.getByRole('dialog', { name: 'Organize bots' })).getByRole('button', { name }));
+  };
+  expect(botNames()).toEqual(['Fresh', 'Analyst', 'Scout']);
+  option('Alphabetical');
+  expect(botNames()).toEqual(['Analyst', 'Fresh', 'Scout']);
+  option('Recently updated');
+  expect(botNames()).toEqual(['Fresh', 'Analyst', 'Scout']);
+  fireEvent.click(section.getByRole('button', { name: 'Pin Scout' }));
+  fireEvent.click(section.getByRole('button', { name: 'Unpin Fresh' }));
+  expect(viewBotPins.toggle.mock.calls).toEqual([['scout:0'], ['fresh:0']]);
+  expect(state.rpc.call.mock.calls.every(([method]) => method === 'list')).toBe(true);
+  option('Edit view pins');
+  expect(viewBotPins.edit).toHaveBeenCalledOnce();
+});
+
+it.each(['Basic', 'Advanced'])('keeps focus in the %s bot list when an unpinned row disappears', async mode => {
+  let pinnedAt: number | undefined = 10;
+  let completeUpdate!: () => void;
+  const pending = new Promise<void>(resolve => { completeUpdate = resolve; });
+  route({ list: () => [{ ...scout, pinnedAt }], update: () => {
+    pinnedAt = undefined;
+    return pending;
+  } });
+  const props = { activeThreadId: null, openThread: vi.fn() };
+  const basic = mode === 'Basic';
+  render(basic
+    ? <BasicBots {...props} searchQuery="" projectIds={['p1']} registerThreads={vi.fn()} />
+    : <AdvancedBots {...props} panelLink={null} />);
+  const star = await screen.findByRole('button', { name: 'Unpin Scout' });
+  fireEvent.click(screen.getByRole('button', { name: 'Organize bots' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pinned only' }));
+  star.focus();
+  fireEvent.click(star);
+  state.realtime.at(-1)?.();
+  await screen.findByText('No pinned bots.');
+  completeUpdate();
+  const target = basic ? screen.getByRole('button', { name: 'Bots', exact: true }) : screen.getByRole('textbox', { name: 'Filter bots' });
+  await waitFor(() => expect(document.activeElement).toBe(target));
+});
+
 it('shows a pin failure by the bot row and selects the profile named by the panel route', async () => {
   route({ list: () => [scout, fresh], update: () => { throw new Error('Could not pin bot'); } });
   const rail = render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Fresh' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Pin bot' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Pin Fresh' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Could not pin bot');
   rail.unmount();
 
@@ -258,7 +321,7 @@ it('recovers from a sidebar list failure and reports a failed open', async () =>
   await screen.findByRole('alert');
   retry = true;
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Fresh Not started · Thread' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Fresh' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Thread unavailable');
   expect(openThread).not.toHaveBeenCalled();
 });
@@ -823,14 +886,14 @@ it('shows each scoped bot’s avatar and live status, opens its thread and filte
   const view = render(<BasicBots {...props} />);
   const row = await screen.findByRole('button', { name: 'Scout', exact: true });
   expect(row.getAttribute('aria-current')).toBe('page');
-  expect(row.querySelector('.bt-av[data-state="asleep"] svg')).toBeTruthy();
-  const status = within(row).getByText('Asleep');
-  expect(row.getAttribute('aria-describedby')).toBe(status.id);
-  expect(within(screen.getByRole('button', { name: 'Fresh', exact: true })).getByText('Not started')).toBeTruthy();
+  const status = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-describedby')!)?.textContent;
+  expect(row.querySelector('.bt-av .bt-blink')).toBeTruthy();
+  expect(status(row)).toBe('Asleep');
+  expect(status(screen.getByRole('button', { name: 'Fresh', exact: true }))).toBe('Not started');
   rows = [{ ...scout, mainThreadStatus: 'active' }, ...rows.slice(1)];
   state.realtime.at(-1)?.();
-  await within(row).findByText('Working');
-  expect(row.querySelector('.bt-av[data-state="working"]')).toBeTruthy();
+  await waitFor(() => expect(status(row)).toBe('Working'));
+  expect(row.querySelector('.bt-av .bt-blink')).toBeTruthy();
   expect(screen.queryByText('Remote')).toBeNull();
   expect(props.registerThreads).toHaveBeenCalledWith(['t1']);
   fireEvent.click(row);
@@ -882,10 +945,10 @@ it('shows five bots, puts the newest pins first, and searches beyond the collaps
   route({ list: () => [...rows] });
   const props = { searchQuery: '', activeThreadId: null, projectIds: ['p1'], openThread: vi.fn(), registerThreads: vi.fn() };
   const view = render(<BasicBots {...props} />);
-  const names = () => Array.from(view.container.querySelectorAll('.bt-basic-row .bt-name'), node => node.textContent);
+  const names = () => Array.from(view.container.querySelectorAll('.bt-basic-row .project-name'), node => node.textContent);
   const more = await screen.findByRole('button', { name: 'Show more' });
   expect(names()).toEqual(['Bot 6', 'Bot 5', 'Bot 0', 'Bot 1', 'Bot 2']);
-  expect(screen.getByRole('button', { name: 'Bot 6', exact: true }).querySelector('.bt-basic-pinned')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Unpin Bot 6' }).getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Bot 6' }));
   expect(within(screen.getByRole('dialog', { name: 'Actions for Bot 6' })).getByRole('button', { name: 'Unpin bot' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Bots', exact: true }));
@@ -956,20 +1019,19 @@ it('pins and unpins a bot from its Basic row menu', async () => {
   } });
   const openThread = vi.fn();
   render(<BasicBots searchQuery="" activeThreadId="t1" projectIds={['p1']} openThread={openThread} registerThreads={vi.fn()} />);
-  const actions = await screen.findByRole('button', { name: 'Actions for Scout' });
-  const row = screen.getByRole('button', { name: 'Scout', exact: true });
+  const row = await screen.findByRole('button', { name: 'Scout', exact: true });
   const rows = () => screen.getByRole('region', { name: 'Bots' }).querySelectorAll('.bt-basic-row');
-  const choose = (name: string) => {
-    fireEvent.click(actions);
-    const menu = screen.getByRole('dialog', { name: 'Actions for Scout' });
+  const choose = async (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Scout' }));
+    const menu = await screen.findByRole('dialog', { name: 'Actions for Scout' });
     fireEvent.click(within(menu).getByRole('button', { name }));
   };
-  choose('Pin bot');
+  await choose('Pin bot');
   await waitFor(() => expect(rows()[0]).toBe(row));
-  expect(row.querySelector('.bt-basic-pinned')).toBeTruthy();
-  choose('Unpin bot');
+  expect(screen.getByRole('button', { name: 'Unpin Scout' }).getAttribute('aria-pressed')).toBe('true');
+  await choose('Unpin bot');
   await waitFor(() => expect(rows()[1]).toBe(row));
-  expect(row.querySelector('.bt-basic-pinned')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Pin Scout' }).getAttribute('aria-pressed')).toBe('false');
   expect(row.getAttribute('aria-current')).toBe('page');
   expect(openThread).not.toHaveBeenCalled();
 });
@@ -1001,15 +1063,16 @@ it('creates the first bot from the Basic header within the current project', asy
 });
 
 it('renders the rail avatar from the thread’s bot and updates it on profile edits or deletion', async () => {
-  let bot: typeof scout | null = scout;
+  let bot: Pick<typeof scout, 'id' | 'name' | 'color'> | null = { id: scout.id, name: scout.name, color: scout.color };
   route({ threadBot: () => bot });
   const { container } = render(<BotThreadIcon threadId="t1" size={20} fallback="Provider" />);
   expect(container.textContent).toBe('');
   const fill = () => container.querySelector<SVGGElement>('.bt-body > g')?.style.fill;
   await waitFor(() => expect(fill()).toBe('#10b981'));
   expect(container.querySelector('svg')?.getAttribute('width')).toBe('20');
+  expect(container.querySelector('.bt-av .bt-look > .bt-blink')).not.toBeNull();
   expect(state.rpc.call).toHaveBeenCalledWith('threadBot', { threadId: 't1', profile: false });
-  bot = { ...scout, color: '#abcdef' };
+  bot = { ...bot, color: '#abcdef' };
   state.realtime.at(-1)!({ botId: 'scout' });
   await waitFor(() => expect(fill()).toBe('#abcdef'));
   bot = null;

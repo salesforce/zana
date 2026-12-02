@@ -36,6 +36,8 @@ export interface PluginProfileBotDirectory {
   list(pluginId: string): Promise<readonly PluginProfileBot[]>;
   open(pluginId: string, botId: string): Promise<string>;
   changeChannel?: string;
+  /** The panel's sidebar section renders View pins from `viewBotPins`. */
+  inlineSidebarPins?: true;
   /** Resolve an existing record thread, or send an explicit first message to it. */
   recordThread?(pluginId: string, botId: string, page: import('@zana-ai/zcc-domain/thread-runtime').PluginPageContext,
     send?: { prompt: string; requestId: string }): Promise<string | null>;
@@ -86,6 +88,10 @@ export interface BasicSidebarSectionProps {
   openThread(threadId: string): void;
   /** Omit these threads from ordinary history while the section represents them. */
   registerThreads(threadIds: readonly string[]): () => void;
+  /** Access to the full panel when this section replaces a checked Basic shortcut. */
+  panelLink?: ReactNode;
+  /** Ordered pins for this panel's directory in the active View, when supported. */
+  viewBotPins?: PluginSidebarSectionProps['viewBotPins'];
 }
 
 export interface PluginSidebarSectionProps {
@@ -95,6 +101,12 @@ export interface PluginSidebarSectionProps {
   panelLink: ReactNode;
   dragHandle?: HTMLAttributes<HTMLElement>;
   onNavigate?: (event: { preventDefault(): void }) => void;
+  /** Ordered pins for this panel's directory in the active View, when supported. */
+  viewBotPins?: {
+    ids: readonly string[];
+    toggle(botId: string): void;
+    edit(): void;
+  };
 }
 
 export interface PluginActivityPanelProps {

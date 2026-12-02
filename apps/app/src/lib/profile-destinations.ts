@@ -8,6 +8,32 @@ import { ENGINEERING, PROFILE_SETUP, type ViewProfile } from './view-profiles.js
 import { pluginWorkModes, type PluginWorkMode } from './work-mode.js';
 
 export const PROFILE_BOTS_ID = 'collection:bots';
+const PROFILE_BOT_FALLBACK_ID = 'collection:bot-shortcuts';
+
+/** Pin preferences can be saved while Engineering continues using the native rail layout. */
+export function usesNativeEngineeringLayout(profile: ViewProfile): boolean {
+  return profile.id === ENGINEERING.id && profile.provider === ENGINEERING.provider
+    && profile.name === ENGINEERING.name && profile.home === ENGINEERING.home && !profile.basicHome
+    && profile.showContext === ENGINEERING.showContext
+    && !profile.connectionId && !profile.providerSettings && !profile.source
+    && profile.destinations.length === ENGINEERING.destinations.length
+    && profile.destinations.every((row, index) => {
+      const original = ENGINEERING.destinations[index]!;
+      return row.id === original.id && row.visible === original.visible && row.label === undefined && row.basic === undefined;
+    });
+}
+
+/** A directory and its sidebar must come from the same panel. */
+export function inlineProfileBotPanels(panels: readonly PluginNavPanelRegistration[]) {
+  const seen = new Set<string>();
+  return panels.filter(panel => {
+    const directory = panel.experimental_profileBots;
+    if (!directory || seen.has(panel.pluginId)) return false;
+    seen.add(panel.pluginId);
+    return directory.inlineSidebarPins === true && !!panel.experimental_sidebarSection && navPanelListsInSidebar(panel.placement);
+  });
+}
+
 export function modeDestinationId(viewProvider: string, ownerKey: string, localId: string) {
   return viewProvider === ownerKey ? localId : 'mode:' + ownerKey + '/' + localId;
 }
@@ -89,6 +115,13 @@ export function profileDestinations(
   const registered = new Set(panels.map(panel => panel.pluginId));
   const pluginNames = new Map(modules.map(module => [module.id, module.title]));
   const modes = pluginWorkModes(panels);
+  const inlineBotPanels = new Set(inlineProfileBotPanels(panels));
+  const inlineBotContributors = new Set([...inlineBotPanels].map(panel => panel.pluginId));
+  const legacyBots = profile.destinations.find(row => row.id === PROFILE_BOTS_ID);
+  const legacyDestinations = new Map(profile.destinations.map(row => [row.id, row]));
+  const fallbackId = inlineBotPanels.size || legacyDestinations.has(PROFILE_BOT_FALLBACK_ID) ? PROFILE_BOT_FALLBACK_ID : PROFILE_BOTS_ID;
+  const movedBotRows: ViewProfile['destinations'] = [];
+  const movedBotIds = new Set<string>();
   for (const module of modules) {
     if (!module.panel || module.placement === 'settings' || module.projectTab?.global === false || registered.has(module.id) || 'loadError' in module && module.loadError) continue;
     add('module:' + module.id, module.title, module.icon || 'Blocks', getNavRoutePath(module.id), nativeEngineering, module.id, 'Plugins');
@@ -99,8 +132,16 @@ export function profileDestinations(
     const native = navPanelListsInSidebar(panel.placement);
     const href = panel.placement === 'extensions' ? getExtensionsHubPageRoutePath({ pluginId: panel.pluginId, pageId: path })
       : getPluginPanelRoutePath({ pluginId: panel.pluginId, path });
-    supplied.push({ id: 'panel:' + panel.pluginId + '/' + panel.id, label: panel.title, icon: panel.icon, href,
-      visible: nativeEngineering && native, available: true, nativeId: native ? panel.pluginId + '/' + path : undefined,
+    const id = 'panel:' + panel.pluginId + '/' + panel.id;
+    const inlineBots = inlineBotPanels.has(panel);
+    const savedPanel = legacyDestinations.get(id);
+    if (inlineBots && legacyBots?.visible && !savedPanel?.visible && !savedPanel?.basic) {
+      movedBotRows.push({ ...savedPanel, id, visible: true });
+      movedBotIds.add(id);
+    }
+    supplied.push({ id, label: panel.title, icon: panel.icon, href,
+      visible: (nativeEngineering && native) || (inlineBots && legacyBots?.visible !== false),
+      available: true, nativeId: native ? panel.pluginId + '/' + path : undefined,
       group: pluginNames.get(panel.pluginId) || 'Plugins', owner: modes.find(item => item.panel === panel) });
   }
   // Older saved views have no tree preference. Use their provider's starter default.
@@ -118,13 +159,25 @@ export function profileDestinations(
         owner, group: owner.panel.title, section: 'provider' });
     }
   }
-  if (panels.some(panel => panel.experimental_profileBots) || profile.pinnedBots?.length) {
-    supplied.push({ id: PROFILE_BOTS_ID, label: 'Pinned bots', icon: 'Pin', available: true,
+  const fallbackBots = panels.some(panel => panel.experimental_profileBots && !inlineBotContributors.has(panel.pluginId))
+    || profile.pinnedBots?.some(ref => !inlineBotContributors.has(ref.contributorId));
+  if (fallbackBots) {
+    supplied.push({ id: fallbackId, label: 'Pinned bots', icon: 'Pin', available: true,
       visible: true, group: 'App', section: 'bots', nativeId: NATIVE_PINNED_BOTS_ID });
   }
   for (const row of supplied) row.defaultVisible = row.visible;
   const catalogue = new Map(supplied.map(row => [row.id, row]));
-  const configured = profile.destinations.map(({ id, visible, label, basic }) => {
+  const preferences = profile.destinations.flatMap(row => {
+    if (row.id === PROFILE_BOTS_ID) {
+      if (fallbackBots && !legacyDestinations.has(PROFILE_BOT_FALLBACK_ID)) {
+        return [{ ...row, id: fallbackId }, ...movedBotRows];
+      }
+      return movedBotRows;
+    }
+    if (row.id === PROFILE_BOT_FALLBACK_ID && !fallbackBots) return [];
+    return movedBotIds.has(row.id) ? [] : [row];
+  });
+  const configured = preferences.map(({ id, visible, label, basic }) => {
     const row = catalogue.get(id);
     catalogue.delete(id);
     const missingPlugin = viewDestinationPluginId(id);
@@ -132,7 +185,7 @@ export function profileDestinations(
       href: missingPlugin ? getPluginDetailRoutePath(missingPlugin) : mode || engineering ? unavailableDestination(id) : PROFILE_SETUP };
   });
   const result = [...configured, ...catalogue.values()];
-  if (profile === ENGINEERING || (nativeEngineering && options?.nativeHidden)) {
+  if (usesNativeEngineeringLayout(profile) || (nativeEngineering && options?.nativeHidden)) {
     const native = new Map(result.filter(row => row.nativeId).map(row => [row.nativeId!, row]));
     const moduleIds = supplied.flatMap(row => row.id.startsWith('module:') && row.nativeId ? [row.nativeId] : []);
     const available = defaultGlobalSidebarOrder(moduleIds, panels).filter(id => native.has(id));

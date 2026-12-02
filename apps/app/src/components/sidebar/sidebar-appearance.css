@@ -78,7 +78,7 @@
   padding-block: 4px 3px;
 }
 
-.sidebar .sidebar-nav--with-collection .sidebar-projects {
+.sidebar .sidebar-nav--with-collection .sidebar-tree {
   margin-top: 4px;
 }
 
@@ -86,7 +86,7 @@
   padding-block: 2px;
 }
 
-.sidebar .sidebar-projects .sidebar-projects-filter {
+.sidebar .sidebar-tree .sidebar-projects-filter {
   display: flex;
   flex: 0 0 auto;
   margin: 0 8px 8px;
@@ -105,7 +105,7 @@
   font-size: 12px;
 }
 
-.sidebar .sidebar-nav--with-collection .sidebar-projects .sidebar-projects-filter {
+.sidebar .sidebar-nav--with-collection .sidebar-tree .sidebar-projects-filter {
   margin-bottom: 5px;
 }
 
@@ -122,20 +122,20 @@
   height: 24px;
 }
 
-.sidebar .sidebar-projects .sidebar-projects-filter:has(input:focus-visible) {
+.sidebar .sidebar-tree .sidebar-projects-filter:has(input:focus-visible) {
   border-color: var(--focus-ring);
   outline: 2px solid color-mix(in srgb, var(--focus-ring) 25%, transparent);
   outline-offset: 1px;
 }
 
-.sidebar .sidebar-projects .project-item {
+.sidebar .sidebar-tree .project-item {
   min-height: 30px;
   padding-top: 4px;
   padding-bottom: 4px;
   border-radius: 6px;
 }
 
-.sidebar .sidebar-projects .project-name {
+.sidebar .sidebar-tree .project-name {
   font-size: 12px;
   line-height: 1.5;
   font-weight: 500;
@@ -175,7 +175,7 @@
   padding-block: 2px;
 }
 
-:where(.app-shell[data-mobile='false']) .sidebar--global:not(.sidebar--rail) .sidebar-projects .project-item {
+:where(.app-shell[data-mobile='false']) :is(.sidebar--global, .basic-ui-sidebar):not(.sidebar--rail) .sidebar-tree .project-item {
   min-height: 26px;
   padding-block: 3px;
 }
@@ -193,11 +193,11 @@
   opacity: 0;
 }
 
-.sidebar .sidebar-projects .project-item:is(:hover, :focus-within) :is(.project-spawn, .project-actions, .project-favorite-star) {
+.sidebar .sidebar-tree .project-item:is(:hover, :focus-within) :is(.project-spawn, .project-actions, .project-favorite-star) {
   opacity: 1;
 }
 
-.sidebar .sidebar-projects :is(.project-spawn, .project-actions, .project-tree-chevron, .project-favorite-star):focus-visible {
+.sidebar .sidebar-tree :is(.project-spawn, .project-actions, .project-tree-chevron, .project-favorite-star):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
   border-radius: 4px;
@@ -246,7 +246,7 @@
 }
 
 @media (hover: none) {
-  .sidebar .sidebar-projects :is(.project-spawn, .project-actions, .project-favorite-star) {
+  .sidebar .sidebar-tree :is(.project-spawn, .project-actions, .project-favorite-star) {
     opacity: 1;
   }
 }

@@ -245,7 +245,7 @@ test('theme shortcut persists across both views and search focus surrounds the r
   expect(geometry.top).toBeGreaterThan(0);
   expect(geometry.center).toBeLessThan(1);
   await captureTrialScreenshot(app, testInfo.outputPath('basic-rounded-search-light.png'));
-  await page.getByRole('button', { name: 'Clear chat search' }).click();
+  await page.getByRole('button', { name: 'Clear search', exact: true }).click();
   await expect(search).toHaveValue('');
   await expect(search).toBeFocused();
   await search.fill('clear with Escape');

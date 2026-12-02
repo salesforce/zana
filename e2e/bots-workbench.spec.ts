@@ -22,8 +22,8 @@ async function route(page: Page, path: string) {
   }, path);
 }
 
-function profileBotDirectory(page: Page) {
-  return page.getByRole('region', {name:'Pinned bots'}).getByRole('link', { name: 'All bots', exact:true });
+function advancedBots(page: Page) {
+  return page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
 }
 
 function organizeBots(page: Page) {
@@ -36,9 +36,8 @@ async function openBotsPanel(page: Page) {
   return page.locator('.bt-root').filter({ has: page.getByRole('navigation', { name: 'Bots' }) });
 }
 
-test.beforeEach(async ({ app, initialConfig }) => {
-  const directory = initialConfig.customViewsEnabled ? profileBotDirectory(app.window) : organizeBots(app.window);
-  await expect(directory).toBeVisible({ timeout: 45_000 });
+test.beforeEach(async ({ app }) => {
+  await expect(organizeBots(app.window)).toBeVisible({ timeout: 45_000 });
 });
 
 test('Bots is available on a fresh install and cannot be disabled or uninstalled', async ({ app }) => {
@@ -69,22 +68,45 @@ test('Bots is available on a fresh install and cannot be disabled or uninstalled
   await expect(panel.getByRole('button', { name: /New bot/ })).toBeVisible();
 });
 
-test('Advanced sidebar discloses five bots at a time alongside Machines', async ({ app }) => {
+test('Advanced sidebar displays and filters bots like Projects', async ({ app }) => {
   const page = app.window;
-  const section = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  const section = advancedBots(page);
   const create = (name: string) => page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
     data: { method: 'create', args: { name, personality: 'A local preview bot.' } }
   });
   for (let index = 1; index <= 12; index++) expect((await create(`Sidebar Bot ${index}`)).ok()).toBe(true);
-  const rows = section.locator('.project-terminal-row');
+  const rows = section.locator('.project-item');
+  const names = rows.locator('.project-name');
+  const filter = section.getByRole('textbox', { name: 'Filter bots' });
   const machines = page.getByTestId('sidebar-projects-heading');
   await expect(machines).toBeVisible();
-  await expect(rows).toHaveCount(5);
-  const avatar = rows.first().locator('.bt-av');
+  await expect(rows).toHaveCount(13);
+  const avatar = rows.first().locator('.bt-av svg');
   await expect(avatar).toBeVisible();
-  expect(Math.round((await avatar.boundingBox())!.width)).toBe(24);
-  expect(Math.round((await avatar.locator('svg').boundingBox())!.width)).toBe(24);
+  await expect(avatar).toHaveCSS('width', '20px');
+  await expect(avatar).toHaveCSS('height', '20px');
   const botsHeading = section.getByRole('button', { name: 'Bots', exact: true });
+  const project = page.locator('.sidebar--global .sidebar-projects .project-item')
+    .filter({ has: page.getByRole('button', { name: 'Open Default Project', exact: true }) });
+  await expect(project).toBeVisible();
+  const [botRow, projectRow, botTitle, projectTitle] = await Promise.all([
+    rows.first().boundingBox(),
+    project.boundingBox(),
+    names.first().boundingBox(),
+    project.locator('.project-name').boundingBox()
+  ]);
+  expect(botRow!.height).toBeCloseTo(projectRow!.height, 0);
+  expect(botRow!.x).toBeCloseTo(projectRow!.x, 0);
+  expect(botTitle!.x).toBeCloseTo(projectTitle!.x, 0);
+  expect(botTitle!.y - botRow!.y).toBeCloseTo(projectTitle!.y - projectRow!.y, 0);
+  await expect(section.locator('.project-terminal-detail')).toHaveCount(0);
+  const chevron = botsHeading.locator('.sidebar-projects-chevron');
+  const projectsChevron = machines.locator('.sidebar-projects-chevron');
+  await expect(chevron).toHaveAttribute('width', '14');
+  const renderedWidth = (node: Element) => Number.parseFloat(getComputedStyle(node).width);
+  expect(await chevron.evaluate(renderedWidth)).toBeCloseTo(await projectsChevron.evaluate(renderedWidth), 1);
+  await expect(chevron).toHaveCSS('transform', await projectsChevron.evaluate(node => getComputedStyle(node).transform));
+
   const botsActions = section.locator('header .list-header-actions');
   const projectsHeader = machines.locator('xpath=..');
   const machineActions = projectsHeader.locator('.list-header-actions');
@@ -120,20 +142,23 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   await away.focus();
   await away.hover();
   await expect(machineActions).toHaveCSS('opacity', '0');
-  await section.getByRole('button', { name: 'Show more 8 left' }).click();
-  await expect(rows).toHaveCount(10);
-  await expect(rows.nth(5)).toBeFocused();
-  await section.getByRole('button', { name: 'Show more 3 left' }).click();
-  await expect(rows).toHaveCount(13);
-  await section.getByRole('button', { name: 'Show fewer' }).click();
-  await expect(rows).toHaveCount(5);
-  await section.getByRole('button', { name: 'Bots', exact: true }).click();
+  await filter.fill('sidebar bot 12');
+  await expect(names).toHaveText(['Sidebar Bot 12']);
+  await filter.press('Escape');
+  await expect(names).toHaveCount(13);
+  await filter.fill('sidebar bot 1');
+  await expect(names).toHaveCount(4);
+  await section.getByRole('button', { name: 'Clear filter' }).click();
+  await expect(names).toHaveCount(13);
+  await botsHeading.click();
   await expect(rows.first()).toBeHidden();
+  await expect(filter).toBeHidden();
   await expect(machines).toBeVisible();
-  await section.getByRole('button', { name: 'Bots', exact: true }).click();
-  await rows.first().click();
+  await botsHeading.click();
+  const firstBot = rows.first().locator('.project-select');
+  await firstBot.click();
   await expect(page).toHaveURL(/\/threads\//);
-  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+  await expect(firstBot).toHaveAttribute('aria-current', 'true');
 
   const menu = page.getByRole('dialog', { name: 'Organize bots' });
   await organizeBots(page).click();
@@ -143,18 +168,30 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   await menu.getByRole('button', { name: 'All bots' }).click();
   await organizeBots(page).click();
   await menu.getByRole('button', { name: 'Alphabetical' }).click();
-  await expect(rows.nth(1)).toContainText('Sidebar Bot 10');
+  await expect(names.nth(1)).toHaveText('Sidebar Bot 10');
+  await section.getByRole('button', { name: 'Pin Sidebar Bot 9', exact: true }).click();
+  await expect(names.first()).toHaveText('Sidebar Bot 9');
+  const updated = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
+    data: { method: 'update', args: { bot: 'Sidebar Bot 1', patch: { personality: 'A recently updated bot.' } } }
+  });
+  expect(updated.ok()).toBe(true);
+  await organizeBots(page).click();
+  await menu.getByRole('button', { name: 'Recently updated' }).click();
+  await expect(names.first()).toHaveText('Sidebar Bot 9');
+  await expect(names.nth(1)).toHaveText('Sidebar Bot 1');
+  await page.reload();
+  await expect(names.first()).toHaveText('Sidebar Bot 9');
+  await expect(section.getByRole('button', { name: 'Unpin Sidebar Bot 9', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const refresh = section.getByRole('button', { name: 'Reload bot list' });
   await refresh.click();
   await expect(refresh).toBeEnabled();
-  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(13);
   await section.getByRole('button', { name: 'New bot' }).click();
   const createDialog = page.getByRole('dialog', { name: 'New bot' });
   await createDialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Fresh bot');
   await createDialog.getByRole('button', { name: 'Create bot', exact: true }).click();
   await expect(createDialog).toBeHidden();
-  await expect(rows.first()).toContainText('Fresh bot');
-  await expect(rows.first()).toContainText('Not started');
+  await expect(section.getByRole('button', { name: 'Open Fresh bot', exact: true })).toBeVisible();
   await openBotsPanel(page);
   await expect(page.locator('.bt-root')).toBeVisible();
 });
@@ -266,8 +303,9 @@ test('Advanced bot row actions appear on hover and keyboard focus', async ({ app
     const response = await page.request.post(rpc, { data: { method: 'create', args: { name } } });
     expect(response.ok()).toBe(true);
   }
-  const section = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
-  const row = section.locator('.project-terminal-row').filter({ hasText: 'Menu Bot' });
+  const section = advancedBots(page);
+  const row = section.getByRole('button', { name: 'Open Menu Bot', exact: true });
+  const pin = section.getByRole('button', { name: 'Pin Menu Bot', exact: true });
   const actions = section.getByRole('button', { name: 'Actions for Menu Bot' });
   const away = page.getByRole('link', { name: 'New Chat', exact: true });
   await away.hover();
@@ -276,6 +314,13 @@ test('Advanced bot row actions appear on hover and keyboard focus', async ({ app
   await expect(actions).toHaveCSS('opacity', '1');
   await away.hover();
   await row.focus();
+  await page.keyboard.press('Tab');
+  await expect(pin).toBeFocused();
+  await expect(pin).toHaveCSS('opacity', '1');
+  await pin.press('Enter');
+  const unpin = section.getByRole('button', { name: 'Unpin Menu Bot', exact: true });
+  await expect(unpin).toHaveAttribute('aria-pressed', 'true');
+  await expect(section.locator('.project-name').first()).toHaveText('Menu Bot');
   await page.keyboard.press('Tab');
   await expect(actions).toBeFocused();
   await expect(actions).toHaveCSS('opacity', '1');
@@ -286,9 +331,6 @@ test('Advanced bot row actions appear on hover and keyboard focus', async ({ app
   await expect(menu).toBeHidden();
   await expect(actions).toBeFocused();
   await row.click({ button: 'right' });
-  await menu.getByRole('button', { name: 'Pin bot' }).click();
-  await expect(section.locator('.project-terminal-row').first()).toContainText('Menu Bot');
-  await actions.click();
   await expect(menu.getByRole('button', { name: 'Unpin bot' })).toBeVisible();
   await menu.getByRole('button', { name: 'Open bot profile' }).click();
   await expect(page.locator('.bt-root').getByRole('heading', { name: 'Menu Bot' })).toBeVisible();
@@ -444,14 +486,17 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   });
   expect(create.ok()).toBe(true);
   await expect(organizeBots(page)).toBeVisible();
+  const advancedRow = advancedBots(page).getByRole('button', { name: 'Open Demo Coach', exact: true }).locator('xpath=../..');
+  await expect(advancedRow).toBeVisible();
+  const advancedHeight = (await advancedRow.boundingBox())!.height;
+  const nameWeight = await advancedRow.locator('.project-name').evaluate(node => getComputedStyle(node).fontWeight);
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
   const sidebar = page.getByTestId('basic-ui-sidebar');
   const row = sidebar.getByRole('button', { name: 'Demo Coach', exact: true });
   const avatar = row.locator('.bt-av svg');
   await expect(avatar).toBeVisible();
-  await expect(row).toHaveCSS('min-height', '36px');
-  expect(Math.round((await row.boundingBox())!.height)).toBeLessThanOrEqual(37);
-  expect(Math.round((await avatar.boundingBox())!.width)).toBe(24);
+  expect((await row.locator('xpath=../..').boundingBox())!.height).toBeCloseTo(advancedHeight, 0);
+  await expect(avatar).toHaveCSS('width', '20px');
   const shape = await row.locator('.bt-av').getAttribute('data-shape');
   const avatarColor = (body: Element) => getComputedStyle(body).fill;
   const color = await row.locator('.bt-body > g').first().evaluate(avatarColor);
@@ -459,7 +504,9 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const botsToggle = sidebar.getByRole('button', { name: 'Bots', exact: true });
   await botsToggle.click();
   await expect(row).toBeHidden();
-  const search = sidebar.getByRole('searchbox');
+  await expect(sidebar.getByRole('searchbox')).toHaveCount(1);
+  await expect(sidebar.getByRole('textbox', { name: 'Filter bots', exact: true })).toHaveCount(0);
+  const search = sidebar.getByRole('searchbox', { name: 'Search chats and bots', exact: true });
   await search.fill('coach');
   await expect(row).toBeVisible();
   await search.press('Escape');
@@ -530,7 +577,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await page.reload();
   await expect(more).toBeVisible();
   await expect(sidebar.locator('.bt-basic-row').first()).toHaveText(/Reviewer/);
-  await expect(overflow.locator('.bt-basic-pinned')).toBeVisible();
+  await expect(bots.getByRole('button', { name: 'Unpin Reviewer' })).toHaveAttribute('aria-pressed', 'true');
   await overflow.click({ button: 'right' });
   await botMenu.getByRole('button', { name: 'Unpin bot', exact: true }).click();
   await expect(overflow).toHaveCount(0);
@@ -542,9 +589,9 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await row.click();
   await expect(page).toHaveURL(/\/threads\/[^/?#]+/);
   await expect(row).toHaveAttribute('aria-current', 'page');
-  await expect(row.locator('.bt-name')).toHaveCSS('font-weight', '650');
+  await expect(row.locator('.project-name')).toHaveCSS('font-weight', nameWeight);
   await search.hover();
-  const selectedRow = row.locator('xpath=..');
+  const selectedRow = row.locator('xpath=../..');
   await expect(selectedRow).toHaveCSS('box-shadow', 'none');
   await expect(selectedRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.locator('.thread-detail-main > .aurora-grid')).toHaveCount(0);
@@ -640,8 +687,12 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(page.locator('.bt-basic')).toHaveCount(0);
   const rail = page.locator('.sidebar--global');
   const activeThread = rail.locator('[data-testid="project-thread-row"][aria-current="true"]');
-  await expect(activeThread.locator('.bt-av')).toHaveAttribute('data-shape', shape!);
+  const threadAvatar = activeThread.locator('.bt-av');
+  await expect(threadAvatar).toHaveAttribute('data-shape', shape!);
   expect(await activeThread.locator('.bt-body > g').first().evaluate(avatarColor)).toBe(color);
+  const collectionAvatar = advancedBots(page).getByRole('button', { name: 'Open Interview Coach', exact: true }).locator('.bt-av');
+  await expect(collectionAvatar).toBeVisible();
+  expect(await collectionAvatar.evaluate(node => node.outerHTML)).toBe(await threadAvatar.evaluate(node => node.outerHTML));
   const regular = await page.request.post(new URL('/api/v1/threads', chat).href, {
     data: { projectId, providerId: 'fake', title: 'Ordinary conversation', input: 'Hello' }
   });
@@ -949,52 +1000,209 @@ test('the Bot activity tab shows live work and opens the routine result', async 
 test.describe('Custom views', () => {
   test.use({ initialConfig: { ...initialConfig, customViewsEnabled: true } });
 
-  test('Engineering offers installed starter bots and links to the real directory', async ({ app }) => {
+  test('Engineering shows its bot collection and pins in Basic', async ({ app }) => {
     const page = app.window;
-    const section = page.getByRole('region', { name: 'Pinned bots' });
-    const rpc = async (method: string, args: unknown) => {
-      const reply = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href,{data:{method,args}});
-      expect(reply.ok(), await reply.text()).toBe(true);
-      return (await reply.json()).result;
+    const endpoint = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
+    for (const args of [{ name: 'Build Reviewer' }, { templateKey: 'release-scout', providerId: 'fake' }]) {
+      const created = await page.request.post(endpoint, { data: { method: 'create', args } });
+      expect(created.ok()).toBe(true);
+    }
+    const advanced = advancedBots(page);
+    const advancedRow = advanced.getByRole('button', { name: 'Open Release Scout', exact: true });
+    await expect(advanced.locator('.project-name')).toHaveText(['Release Scout', 'Build Reviewer']);
+    await advancedRow.click();
+    await expect(page).toHaveURL(/\/threads\//);
+    const botChat = page.url();
+    const botThreadId = new URL(botChat).pathname.split('/').at(-1);
+    const avatar = advancedRow.locator('.bt-av svg');
+    await expect(avatar).toHaveCSS('width', '20px');
+    const advancedAvatar = await avatar.evaluate(node => node.outerHTML);
+    const botThread = await page.request.get(new URL(`/api/v1/threads/${botThreadId}`, page.url()).href);
+    expect(botThread.ok()).toBe(true);
+    const { thread: { projectId } } = await botThread.json();
+    for (const title of ['Release Handoff', 'Incident Log']) {
+      const created = await page.request.post(new URL('/api/v1/threads', page.url()).href, {
+        data: { projectId, providerId: 'fake', title, input: `Open ${title}.` }
+      });
+      expect(created.ok()).toBe(true);
+    }
+
+    await page.getByLabel('View: Engineering', { exact: true }).click();
+    await page.getByRole('button', { name: 'Customize view', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'Customize view', exact: true });
+    await editor.getByRole('checkbox', { name: 'Show Bots in Basic', exact: true }).check();
+    await editor.getByRole('button', { name: 'Save view', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
+
+    const sidebar = page.getByTestId('basic-ui-sidebar');
+    const bots = sidebar.getByRole('region', { name: 'Bots', exact: true });
+    const row = bots.getByRole('button', { name: 'Release Scout', exact: true });
+    await expect(bots.locator('.project-item .project-name')).toHaveText(['Release Scout', 'Build Reviewer']);
+    const basicAvatar = row.locator('.bt-av svg');
+    await expect(basicAvatar).toHaveCSS('width', '20px');
+    expect(await basicAvatar.evaluate(node => node.outerHTML)).toBe(advancedAvatar);
+    await expect(bots.getByRole('button', { name: 'Unpin Release Scout', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(bots.getByRole('button', { name: 'Pin Build Reviewer', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(sidebar.getByRole('link', { name: 'Bots', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByTestId(`basic-chat-row-${botThreadId}`)).toHaveCount(0);
+
+    const conversations = sidebar.getByRole('navigation', { name: 'Recent conversations' });
+    const botsToggle = bots.getByRole('button', { name: 'Bots', exact: true });
+    const conversationsToggle = conversations.getByRole('button', { name: 'Conversations', exact: true });
+    const measureDisclosure = (button: HTMLElement) => {
+      const bounds = button.getBoundingClientRect();
+      const chevron = button.querySelector('svg')!.getBoundingClientRect();
+      const title = document.createRange();
+      const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+      let text = walker.nextNode();
+      while (text && !text.textContent?.trim()) text = walker.nextNode();
+      title.selectNodeContents(text!);
+      const gap = title.getBoundingClientRect().left - chevron.right;
+      return { height: bounds.height, chevronX: chevron.x, chevronY: chevron.y - bounds.y, chevronSize: chevron.width, gap };
     };
-    await rpc('create',{name:'Release Scout impostor'});
-    await expect(section.getByRole('button', {name:'Choose pinned bots'})).toBeVisible();
-    await rpc('create',{templateKey:'release-scout', providerId:'fake'});
-    await expect(section.getByRole('button',{name:'Release Scout',exact:true})).toBeVisible();
-    await expect(section.getByText('Release Scout impostor')).toHaveCount(0);
-    await expect(page.getByTestId('sidebar-projects-heading')).toBeVisible();
-    await section.getByRole('button',{name:'Release Scout',exact:true}).click();
-    await expect(page).toHaveURL(/\/thread[s]?\//);
-    await profileBotDirectory(page).click();
-    const panel=page.locator('.bt-root');
-    await panel.getByRole('button',{name:/New bot/i}).click();
+    const [botDisclosure, conversationDisclosure] = await Promise.all([
+      botsToggle.evaluate(measureDisclosure), conversationsToggle.evaluate(measureDisclosure)
+    ]);
+    expect(botDisclosure.gap).toBeGreaterThan(0);
+    expect(botDisclosure.height).toBeCloseTo(conversationDisclosure.height, 0);
+    expect(botDisclosure.chevronX).toBeCloseTo(conversationDisclosure.chevronX, 0);
+    expect(botDisclosure.chevronY).toBeCloseTo(conversationDisclosure.chevronY, 0);
+    expect(botDisclosure.chevronSize).toBeCloseTo(conversationDisclosure.chevronSize, 0);
+    expect(botDisclosure.gap).toBeCloseTo(conversationDisclosure.gap, 0);
+    const [botOptions, conversationOptions] = await Promise.all([
+      bots.getByRole('button', { name: 'Organize bots' }).boundingBox(),
+      conversations.getByRole('button', { name: 'Conversation view options' }).boundingBox()
+    ]);
+    expect(botOptions!.x).toBeCloseTo(conversationOptions!.x, 0);
+    expect(botOptions!.width).toBeCloseTo(conversationOptions!.width, 0);
+
+    const search = sidebar.getByRole('searchbox', { name: 'Search chats and bots', exact: true });
+    const matchingChat = conversations.getByRole('link', { name: /^Release Handoff(?:,|$)/ });
+    const otherChat = conversations.getByRole('link', { name: /^Incident Log(?:,|$)/ });
+    await expect(bots).toHaveCSS('max-height', 'none');
+    await expect(sidebar.getByRole('searchbox')).toHaveCount(1);
+    await expect(sidebar.getByRole('textbox', { name: 'Filter bots', exact: true })).toHaveCount(0);
+    await expect(matchingChat).toBeVisible();
+    await expect(otherChat).toBeVisible();
+    await botsToggle.click();
+    await conversationsToggle.click();
+    await expect(row).toBeHidden();
+    await expect(matchingChat).toBeHidden();
+    await search.fill('release');
+    await expect(botsToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(conversationsToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(row).toBeVisible();
+    await expect(matchingChat).toBeVisible();
+    await expect(otherChat).toHaveCount(0);
+    await expect(bots.getByRole('button', { name: 'Build Reviewer', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByTestId(`basic-chat-row-${botThreadId}`)).toHaveCount(0);
+    await search.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(search).toBeFocused();
+    await expect(botsToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(conversationsToggle).toHaveAttribute('aria-expanded', 'false');
+    await botsToggle.click();
+    await conversationsToggle.click();
+    await expect(otherChat).toBeVisible();
+
+    await bots.getByRole('button', { name: 'Organize bots', exact: true }).click();
+    await bots.getByRole('link', { name: 'Open Bots panel', exact: true }).click();
+    await expect(page.locator('.bt-root')).toBeVisible();
+    await row.click();
+    await expect(page).toHaveURL(botChat);
+    await expect(row).toHaveAttribute('aria-current', 'page');
+    await expect(sidebar.getByTestId(`basic-chat-row-${botThreadId}`)).toHaveCount(0);
+  });
+
+  test('Engineering pins bots inline without changing global pins', async ({ app }) => {
+    const page = app.window;
+    const bots = advancedBots(page);
+    const names = bots.locator('.project-name');
+    const botsHeading = bots.getByRole('button', { name: 'Bots', exact: true });
+    const projectsHeading = page.getByTestId('sidebar-projects-heading');
+    const starter = bots.getByRole('button', { name: 'Open Release Scout', exact: true });
+    const starterStar = bots.getByRole('button', { name: 'Unpin Release Scout', exact: true });
+    const regularBot = bots.getByRole('button', { name: 'Open Release Scout impostor', exact: true });
+    const regularPin = bots.getByRole('button', { name: 'Pin Release Scout impostor', exact: true });
+    const regularUnpin = bots.getByRole('button', { name: 'Unpin Release Scout impostor', exact: true });
+    const rpc = async (method: string, args: unknown) => {
+      const reply = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, { data: { method, args } });
+      expect(reply.ok()).toBe(true);
+      return (await reply.json()).value;
+    };
+    await rpc('create', { name: 'Release Scout impostor' });
+    await rpc('create', { templateKey: 'release-scout', providerId: 'fake' });
+    await expect(page.getByRole('region', { name: 'Pinned bots' })).toHaveCount(0);
+    await expect(names).toHaveText(['Release Scout', 'Release Scout impostor']);
+    await expect(starterStar).toHaveAttribute('aria-pressed', 'true');
+    await expect(starterStar.locator('svg')).toHaveAttribute('fill', 'currentColor');
+    await expect(regularPin).toHaveAttribute('aria-pressed', 'false');
+    await expect(projectsHeading).toBeVisible();
+    await botsHeading.click();
+    await expect(botsHeading).toHaveAttribute('aria-expanded', 'false');
+    await expect(regularBot).toBeHidden();
+    await expect(projectsHeading).toBeVisible();
+    await expect(starter).toBeHidden();
+    await botsHeading.click();
+    await expect(botsHeading).toHaveAttribute('aria-expanded', 'true');
+
+    const filter = bots.getByRole('textbox', { name: 'Filter bots' });
+    await filter.fill('impostor');
+    await regularPin.press('Enter');
+    await expect(regularUnpin).toHaveAttribute('aria-pressed', 'true');
+    await expect(regularUnpin).toBeFocused();
+    await expect(filter).toHaveValue('impostor');
+    await filter.press('Escape');
+    const { bot } = await rpc('get', { bot: 'Release Scout impostor' });
+    expect(bot.pinnedAt).toBeUndefined();
+    await page.reload();
+    await expect(regularUnpin).toHaveAttribute('aria-pressed', 'true');
+    await expect(starterStar).toHaveAttribute('aria-pressed', 'true');
+    await expect(names).toHaveText(['Release Scout', 'Release Scout impostor']);
+
+    await openBotsPanel(page);
+    const panel = page.locator('.bt-root');
+    await panel.getByRole('button', { name: /New bot/i }).click();
     await panel.getByRole('button', { name: 'Start from template' }).click();
     await page.getByRole('option', { name: 'Case Triage' }).click();
-    await expect(panel.getByRole('textbox',{name:'Name',exact:true})).toHaveValue('Case Triage');
-    await panel.getByRole('button',{name:'Create bot',exact:true}).click();
-    await expect(panel.getByRole('heading',{name:'Case Triage'})).toBeVisible();
-    await expect(section.getByText('Case Triage',{exact:true})).toHaveCount(0);
+    await expect(panel.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Case Triage');
+    await panel.getByRole('button', { name: 'Create bot', exact: true }).click();
+    await expect(panel.getByRole('heading', { name: 'Case Triage' })).toBeVisible();
+    await expect(bots.getByRole('button', { name: 'Open Case Triage', exact: true })).toBeVisible();
+    await expect(bots.getByRole('button', { name: 'Pin Case Triage', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await regularBot.click();
+    await expect(page).toHaveURL(/\/threads\//);
+    await expect(regularBot).toHaveAttribute('aria-current', 'true');
+    await expect(page.getByLabel('View: Engineering', { exact: true })).toBeVisible();
+    await starter.click();
+    await expect(starter).toHaveAttribute('aria-current', 'true');
   });
 
   test('the profile editor saves explicit ordered pins and maintains keyboard access', async ({ app }) => {
     const page = app.window;
     const endpoint = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
-    for (const name of ['First Bot','Second Bot']) {
-      const res=await page.request.post(endpoint,{data:{method:'create',args:{name}}});
+    for (const name of ['First Bot', 'Second Bot', 'Other Bot']) {
+      const res = await page.request.post(endpoint, { data: { method: 'create', args: { name } } });
       expect(res.ok()).toBe(true);
     }
-    const rail=page.getByRole('region',{name:'Pinned bots'});
-    const edit=rail.getByRole('button',{name:'Edit pinned bots'});
-    await edit.focus();await page.keyboard.press('Enter');
-    const dialog=page.getByRole('dialog',{name:'Customize view'});
-    await expect(dialog.getByRole('searchbox',{name:'Find bots to pin'})).toBeFocused();
-    await dialog.getByRole('button',{name:'Pin First Bot',exact:true}).click();
-    await dialog.getByRole('button',{name:'Pin Second Bot',exact:true}).click();
-    await dialog.getByRole('button',{name:'Move Second Bot up'}).click();
-    await dialog.getByRole('button',{name:'Save view'}).click();
-    await expect(rail.locator('.profile-bot-link')).toHaveText(['Second Bot','First Bot']);
-    await edit.click();await dialog.getByRole('button',{name:'Unpin Second Bot'}).click();
-    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
-    await expect(rail.locator('.profile-bot-link')).toHaveText(['Second Bot','First Bot']);
+    const rail = advancedBots(page);
+    const names = rail.locator('.project-name');
+    const menu = rail.getByRole('dialog', { name: 'Organize bots' });
+    const edit = menu.getByRole('button', { name: 'Edit view pins' });
+    await organizeBots(page).press('Enter');
+    await edit.press('Enter');
+    const editor = page.getByRole('dialog', { name: 'Customize view', exact: true });
+    await expect(editor.getByRole('searchbox', { name: 'Find bots to pin' })).toBeFocused();
+    await editor.getByRole('button', { name: 'Pin First Bot', exact: true }).click();
+    await editor.getByRole('button', { name: 'Pin Second Bot', exact: true }).click();
+    await editor.getByRole('button', { name: 'Move Second Bot up' }).click();
+    await editor.getByRole('button', { name: 'Save view' }).click();
+    await expect(names).toHaveText(['Second Bot', 'First Bot', 'Other Bot']);
+    await organizeBots(page).click();
+    await edit.click();
+    await editor.getByRole('button', { name: 'Unpin Second Bot', exact: true }).click();
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(names).toHaveText(['Second Bot', 'First Bot', 'Other Bot']);
   });
 });

@@ -50,9 +50,21 @@ bots, and project sections. Search **Available to add** to find more items. Use
 **Available in Basic** to choose shortcuts for Basic. **Default for new windows**
 is next to the save controls.
 
-In **Pinned bots**, **Reset to suggested pins** replaces the View’s custom
-pin list with the bots installed plugins recommend for that View. Select
-**Save view** to keep the change.
+In Advanced, expand **Bots** alongside **Machines** and **Projects**. In Basic,
+expand **Bots** above **Conversations**. In a custom View, check **Show Bots in
+Basic** to add that list. Open the full Bots page from **Organize bots**.
+
+In Basic, **Search chats and bots** searches both lists and opens collapsed
+sections while you type. Clear the search to restore their previous state. In
+Advanced, use **Filter bots** to search the Bots list. Select a bot’s name to
+open its chat or use its star to pin or unpin it. Pinned bots stay at the top in
+each sort order.
+
+With Custom views enabled, each View keeps its own pins. Use **Edit view pins**
+in the Bots menu or **Customize view** to manage those pins and their order.
+**Reset to suggested pins** replaces the View’s custom pin list with the bots
+installed plugins recommend for that View. Select **Save view** to keep the
+change.
 
 If a view needs a plugin, its setup screen offers **Open plugin** and
 **Back to Engineering**. You can collapse or reopen the sidebar from that screen.

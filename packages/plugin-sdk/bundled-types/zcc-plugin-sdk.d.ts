@@ -1005,6 +1005,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     list(pluginId: string): Promise<readonly PluginProfileBot[]>;
     open(pluginId: string, botId: string): Promise<string>;
     changeChannel?: string;
+    /** The panel's sidebar section renders View pins from `viewBotPins`. */
+    inlineSidebarPins?: true;
     /** Resolve an existing record thread, or send an explicit first message to it. */
     recordThread?(pluginId: string, botId: string, page: { pluginId: string; panel: string; projectId?: string; view?: string; page?: ZccPageContext },
       send?: { prompt: string; requestId: string }): Promise<string | null>;
@@ -1060,6 +1062,10 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     projectIds: readonly string[];
     openThread(threadId: string): void;
     registerThreads(threadIds: readonly string[]): () => void;
+    /** Access to the full panel when this section replaces a checked Basic shortcut. */
+    panelLink?: import('react').ReactNode;
+    /** Ordered pins for this panel's directory in the active View, when supported. */
+    viewBotPins?: PluginSidebarSectionProps['viewBotPins'];
   }
   export interface PluginSidebarSectionProps {
     activeThreadId: string | null;
@@ -1067,6 +1073,12 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     panelLink: import('react').ReactNode;
     dragHandle?: import('react').HTMLAttributes<HTMLElement>;
     onNavigate?: (event: { preventDefault(): void }) => void;
+    /** Ordered pins for this panel's directory in the active View, when supported. */
+    viewBotPins?: {
+      ids: readonly string[];
+      toggle(botId: string): void;
+      edit(): void;
+    };
   }
   export interface PluginActivityPanelProps {
     projectId: string | null;

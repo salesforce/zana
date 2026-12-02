@@ -15,6 +15,8 @@ import { useHosts, primaryHost } from '../../hooks/useHosts.js';
 import { getScopedProjectId } from '../../lib/windowScope.js';
 import { getNewThreadRoutePath, getRootRoutePath, getSettingsRoutePath, getThreadRoutePath, threadIdFromPath } from '../../lib/route-paths.js';
 import { isBasicUiRouteSupported, setBasicUiMode, useBasicUi, type BasicUiMode } from '../../lib/basic-ui.js';
+import { basicPageDestination, isBasicShortcut } from '../../lib/basic-view-page.js';
+import { inlineProfileBotPanels } from '../../lib/profile-destinations.js';
 import { threadRailStatus } from '../fleet-item.js';
 import { isUnreadThread } from '../../lib/unread-threads.js';
 import { basicConversationRows, groupBasicConversationRows, type BasicConversationRow } from './basic-conversation-rows.js';
@@ -129,6 +131,19 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const panels = useSyncExternalStore(subscribePluginSlots, listNavPanels, listNavPanels);
+  const basicDestinations = views?.destinations;
+  const selectedDestinations = new Map(basicDestinations?.filter(isBasicShortcut).map(row => [row.id, row]));
+  const sectionPanels = panels.flatMap(panel => {
+    const Section = panel.experimental_basicSidebarSection;
+    const destination = selectedDestinations.get(`panel:${panel.pluginId}/${panel.id}`);
+    return Section && (!views?.useProfileRail || destination) ? [{ panel, Section, destination }] : [];
+  });
+  const inlineDestinationIds = new Set(sectionPanels.flatMap(({ destination }) => destination ? [destination.id] : []));
+  const searchLabel = sectionPanels.length ? 'Search chats and bots' : 'Search chats';
+  const activeDestinationId = inlineDestinationIds.size > 0 && basicDestinations
+    ? basicPageDestination(location.pathname, basicDestinations)?.id : undefined;
+  const inlinePinPanels = new Set(views ? inlineProfileBotPanels(panels) : []);
+  const viewState = views ? { viewProfileId: views.profile.id } : undefined;
   const eligibleProjectIds = useMemo(() => projects.filter(project =>
     !project.remote && (!project.hostId || project.hostId === primaryHostId)
     && (!scopedProjectId || project.id === scopedProjectId)).map(project => project.id),
@@ -143,7 +158,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     });
   }, []);
   const openThread = (id: string) => {
-    navigate(getThreadRoutePath(id, scopedProjectId));
+    navigate(getThreadRoutePath(id, scopedProjectId), { state: viewState });
     onNavigate();
   };
   const searchRef = useRef<HTMLInputElement>(null);
@@ -229,33 +244,37 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     <div className="basic-ui-chat-controls">
       <div className="basic-ui-chat-search list-filter">
         <Search size={14} className="list-filter-icon" aria-hidden="true" />
-        <input ref={searchRef} type="search" aria-label="Search chats" placeholder="Search chats" value={query}
+        <input ref={searchRef} type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
           onChange={event => updateQuery(event.target.value)}
           onKeyDown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); updateQuery(''); } }} />
-        {query && <button type="button" className="list-filter-clear" aria-label="Clear chat search"
+        {query && <button type="button" className="list-filter-clear" aria-label="Clear search"
           onClick={() => { updateQuery(''); searchRef.current?.focus(); }}><X size={12} aria-hidden="true" /></button>}
       </div>
       {dismissMobileNav && <BasicConversationMenu compact />}
     </div>
     <div className="basic-ui-conversations">
-      {views && <BasicViewShortcuts key={views.profile.id} shell={views} hidden={searching} />}
-      {!views?.useProfileRail && panels.map(panel => {
-        const Section = panel.experimental_basicSidebarSection;
-        return Section && <PluginSlotBoundary key={`${panel.pluginId}:${panel.id}:${panel.generation}`}
+      {views && <BasicViewShortcuts key={views.profile.id} shell={views} hidden={searching} inlineDestinationIds={inlineDestinationIds} />}
+      {sectionPanels.map(({ panel, Section, destination }) => (
+        <PluginSlotBoundary key={`${panel.pluginId}:${panel.id}:${panel.generation}`}
           pluginId={panel.pluginId} generation={panel.generation}>
           <Section searchQuery={query} compact={Boolean(dismissMobileNav)} activeThreadId={activeId} projectIds={eligibleProjectIds}
-            openThread={openThread} registerThreads={registerThreads} />
-        </PluginSlotBoundary>;
-      })}
+            openThread={openThread} registerThreads={registerThreads}
+            viewBotPins={inlinePinPanels.has(panel) ? views?.viewBotPinsFor(panel.pluginId) : undefined}
+            panelLink={destination?.href && <Link to={destination.href} state={viewState}
+              aria-current={activeDestinationId === destination.id ? 'page' : undefined} onClick={onNavigate}>
+              Open {panel.title} panel
+            </Link>} />
+        </PluginSlotBoundary>
+      ))}
       <nav aria-label="Recent conversations" aria-busy={listLoading}>
-        <div className="basic-ui-conversations-heading">
-          <h2><button type="button" className="basic-ui-conversations-toggle" aria-expanded={conversationsExpanded}
+        <header className="basic-ui-section-heading">
+          <h2><button type="button" className="basic-ui-disclosure" aria-expanded={conversationsExpanded}
             aria-controls={conversationsId} disabled={searching} onClick={toggleConversations}>
             <ChevronRight size={14} aria-hidden="true" />Conversations
           </button></h2>
           {viewSummary && <span className="basic-ui-conversations-filter" data-testid="basic-conversation-filter">{viewSummary}</span>}
           {!dismissMobileNav && <BasicConversationMenu />}
-        </div>
+        </header>
         <div id={conversationsId} className="basic-ui-conversation-list" hidden={!conversationsExpanded}>
           {conversationsExpanded && <>
             {archived.error && <p className="basic-ui-sidebar-empty" role="alert">Archived conversations could not be loaded.</p>}

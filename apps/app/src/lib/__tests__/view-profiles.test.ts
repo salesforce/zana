@@ -189,6 +189,43 @@ describe('profile destinations', () => {
     expect(profileDestinations(saved, undefined, [], []).find(row => row.id === 'collection:bots')?.visible).toBe(false);
     expect(profileDestinations(ENGINEERING, undefined, [], []).some(row => row.id === 'collection:bots')).toBe(false);
   });
+  const inlineBotPanel: PluginNavPanelRegistration = {
+    pluginId: 'helpers', id: 'directory', path: 'all', title: 'Helpers', icon: 'Bot',
+    generation: 1, component: () => null, experimental_sidebarSection: () => null,
+    experimental_profileBots: { inlineSidebarPins: true, list: async () => [], open: async () => 'thread' }
+  };
+  const inlineBotId = 'panel:helpers/directory';
+  it('merges legacy bot shortcuts into the tree and preserves an explicitly hidden tree on save', () => {
+    const profile = { ...desk(), destinations: [
+      { id: inlineBotId, visible: false }, { id: 'queue', visible: true },
+      { id: 'collection:bots', visible: true }, { id: 'urgent', visible: true }
+    ] };
+    const rowsFor = (view: typeof profile) => profileDestinations(view, modes[0], [panel, inlineBotPanel], []);
+    const migrated = rowsFor(profile);
+    expect(migrated.slice(0, 3).map(row => row.id)).toEqual(['queue', inlineBotId, 'urgent']);
+    expect(migrated[1]).toMatchObject({ visible: true, href: '/plugins/helpers/all' });
+    expect(migrated.some(row => row.id === 'collection:bots')).toBe(false);
+    expect(profileHome(profile, migrated)).toBe('/plugins/records/desk/queue');
+    const destinations = layoutDestinations(migrated.map(row => row.id === inlineBotId ? { ...row, visible: false } : row), profile.home);
+    expect(rowsFor({ ...profile, destinations }).find(row => row.id === inlineBotId)?.visible).toBe(false);
+    const basicOnly = profile.destinations.map(row => row.id === inlineBotId ? { ...row, basic: true } : row);
+    expect(rowsFor({ ...profile, destinations: basicOnly }).find(row => row.id === inlineBotId)).toMatchObject({ visible: false, basic: true });
+    expect(rowsFor({ ...desk(), home: inlineBotId, destinations: [{ id: inlineBotId, visible: true }, { id: 'collection:bots', visible: true }] })[0]).toMatchObject({ id: inlineBotId, visible: true });
+  });
+  it('retains directory-only shortcuts without resurfacing a hidden integrated tree', () => {
+    const legacyDirectory = { ...inlineBotPanel, pluginId: 'older', experimental_sidebarSection: undefined };
+    const profile = { ...desk(), destinations: [{ id: 'queue', visible: true }, { id: 'collection:bots', visible: true }],
+      pinnedBots: [{ contributorId: 'older', botId: 'policy' }] };
+    const rowsFor = (view: typeof profile) => profileDestinations(view, modes[0], [panel, inlineBotPanel, legacyDirectory], []);
+    const migrated = rowsFor(profile);
+    expect(migrated.filter(row => row.section === 'bots')).toMatchObject([{ id: 'collection:bot-shortcuts', visible: true }]);
+    expect(migrated.find(row => row.id === inlineBotId)?.visible).toBe(true);
+    const destinations = layoutDestinations(migrated.map(row => row.id === inlineBotId ? { ...row, visible: false } : row), profile.home);
+    expect(rowsFor({ ...profile, destinations }).find(row => row.id === inlineBotId)?.visible).toBe(false);
+    const unavailable = profileDestinations({ ...profile, destinations }, modes[0], [panel], []);
+    expect(unavailable.find(row => row.id === 'collection:bot-shortcuts')).toMatchObject({ visible: true, section: 'bots' });
+    expect(unavailable.find(row => row.id === inlineBotId)).toMatchObject({ visible: false, available: false });
+  });
   it('saves large discovery catalogues without dropping visible order, hidden starter overrides or missing items', () => {
     const rows = profileDestinations(desk(), modes[0], [panel], []);
     const queue = rows.find(row => row.id === 'queue')!;

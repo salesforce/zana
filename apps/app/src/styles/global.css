@@ -1788,21 +1788,20 @@ body.resizing-col .sidebar-resizer:active::after {
   background: var(--sidebar-hover);
 }
 
-/* The project tree starts as its own quiet area below the flat action list.
- * It fills remaining space but never becomes another draggable nav category. */
-.sidebar-projects {
+.sidebar-tree {
   position: relative;
   display: flex;
-  /* This section moves with the rest of the sidebar. Its cap must use a concrete
-   * viewport-relative length: percentages had no definite flex-parent height
-   * after reordering and let a long tree consume the entire rail. */
-  flex: 0 1 min(320px, 42vh);
   flex-direction: column;
   min-height: 0;
+  /* Bound the tree even when the reordered sidebar has no definite height. */
   max-height: min(320px, 42vh);
-  margin: 12px 0 0;
   border: 0;
   overflow: hidden;
+}
+
+.sidebar-projects {
+  flex: 0 1 min(320px, 42vh);
+  margin: 12px 0 0;
 }
 
 /* Agents is the same kind of sidebar collection as Projects: a collapsible
@@ -1921,12 +1920,12 @@ body.resizing-col .sidebar-resizer:active::after {
 }
 
 .sidebar-agents--collapsed .sidebar-agents-header,
-.sidebar-projects--collapsed .sidebar-projects-header {
+:is(.sidebar-projects--collapsed, .sidebar-tree--collapsed) .sidebar-projects-header {
   padding-bottom: 0;
 }
 
 .sidebar-agents--collapsed .sidebar-agents-body,
-.sidebar-projects--collapsed .sidebar-projects-body {
+:is(.sidebar-projects--collapsed, .sidebar-tree--collapsed) .sidebar-projects-body {
   display: none;
 }
 
@@ -2039,12 +2038,12 @@ body.resizing-sidebar-section .sidebar-agents-resizer::after {
   display: none;
 }
 
-.sidebar-projects .list-header-actions {
+.sidebar-tree .list-header-actions {
   display: flex;
   gap: 4px;
 }
 
-.sidebar-projects .icon-btn {
+.sidebar-tree .icon-btn {
   width: 22px;
   height: 22px;
   padding: 0;
@@ -2158,7 +2157,7 @@ body.resizing-sidebar-section .sidebar-agents-resizer::after {
 }
 
 .sidebar-projects .list-add-btn:hover,
-.sidebar-projects .icon-btn:hover {
+.sidebar-tree .icon-btn:hover {
   background: var(--sidebar-hover);
   color: var(--text-primary);
 }
@@ -2186,7 +2185,7 @@ body.resizing-sidebar-section .sidebar-agents-resizer::after {
   font-size: 11px;
 }
 
-.sidebar-projects .project-item {
+.sidebar-tree .project-item {
   min-width: 0;
   padding: 5px 2px 5px 6px;
   border-radius: 7px;

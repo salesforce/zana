@@ -26,6 +26,7 @@ import {
 import { resolveIcon } from '../lib/resolveIcon.js';
 import { DEFAULT_PLUGIN_PANEL_PATH, getNavRoutePath, getThreadRoutePath } from '../lib/route-paths.js';
 import { hrefForPluginNavPanel } from '../plugins/plugin-nav-href.js';
+import { inlineProfileBotPanels } from '../lib/profile-destinations.js';
 import { useMergedModules } from '../modules/index.js';
 import { useAppSettingsRouteMemory } from '../hooks/useAppSettingsRouteMemory.js';
 import { useRouteState } from '../hooks/useRouteState.js';
@@ -89,7 +90,7 @@ function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, .
   to: string;
   id: string;
   viewProfileId?: string;
-} & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate'>) {
+} & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewBotPins'>) {
   const { threadId } = useRouteState();
   const navigate = useNavigate();
   const label = `Open ${panel.title} panel`;
@@ -108,10 +109,13 @@ function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, .
   </PluginSlotBoundary>;
 }
 
-export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisible: boolean, profile?: {
+type SidebarView = {
   id: string;
-  ids: ReadonlyMap<string, string>;
-}) {
+  ids?: ReadonlyMap<string, string>;
+  viewBotPinsFor?: (contributorId: string) => PluginSidebarSectionProps['viewBotPins'];
+};
+
+export function useSidebarItems(railVariant: 'expanded' | 'rail', profile?: SidebarView) {
   const route = useRouteState();
   const { nav, pluginPanelPath } = route;
   const savedCollapsed = useUi((s) => s.sidebarCollapsed);
@@ -135,6 +139,7 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
     () => navPanels.filter((panel) => navPanelListsInSidebar(panel.placement)),
     [navPanels]
   );
+  const inlineBotPanels = useMemo(() => new Set(inlineProfileBotPanels(navPanels)), [navPanels]);
   const extraItems = useMemo(() => {
     const extras: NavEntry[] = [];
     if (followUpsEnabled) extras.push(followupsNavItem);
@@ -255,7 +260,7 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
       const path = panel.path ?? panel.id;
       const Icon = resolveIcon(panel.icon);
       const Accessory = panel.experimental_sidebarAccessory;
-      const Section = pinnedBotsVisible && panel.experimental_profileBots ? undefined : panel.experimental_sidebarSection;
+      const Section = panel.experimental_sidebarSection;
       const id = `${panel.pluginId}/${path}`;
       const to = hrefForPluginNavPanel(panel.pluginId, path);
       const active = nav === panel.pluginId && (pluginPanelPath === path || pluginPanelPath === null);
@@ -268,7 +273,9 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
         to,
         testId: `nav-${id}`,
         active,
-        expandedSection: Section ? <PluginSidebarSection key={panel.generation} panel={panel} Section={Section} active={active} to={to} id={profile?.ids.get(id) ?? id} viewProfileId={profile?.id} /> : undefined,
+        expandedSection: Section ? <PluginSidebarSection key={panel.generation} panel={panel} Section={Section} active={active} to={to}
+          id={profile?.ids?.get(id) ?? id} viewProfileId={profile?.id}
+          viewBotPins={inlineBotPanels.has(panel) ? profile?.viewBotPinsFor?.(panel.pluginId) : undefined} /> : undefined,
         title: collapsed || rail ? panel.title : undefined,
         badge: Accessory ? (
           <PluginSlotBoundary pluginId={panel.pluginId} generation={panel.generation}>
@@ -294,9 +301,14 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
   return { items: order.flatMap(id => byId.get(id) ?? []), collapsed };
 }
 
-export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBots }: { profileBots?: ReactElement; railVariant?: 'expanded' | 'rail'; profileNavigation?: ProfileRailPreferences } = {}) {
-  const { items, collapsed } = useSidebarItems(railVariant, !!profileBots);
-  if (profileBots) items.push({ kind: 'section', id: NATIVE_PINNED_BOTS_ID, label: 'Pinned bots', icon: <Bot size={16} />, node: profileBots });
+export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBotFallback, profile }: {
+  profileBotFallback?: ReactElement;
+  profile?: SidebarView;
+  railVariant?: 'expanded' | 'rail';
+  profileNavigation?: ProfileRailPreferences;
+} = {}) {
+  const { items, collapsed } = useSidebarItems(railVariant, profile);
+  if (profileBotFallback) items.push({ kind: 'section', id: NATIVE_PINNED_BOTS_ID, label: 'Pinned bots', icon: <Bot size={16} />, node: profileBotFallback });
 
   // The shell owns the single persistent toggle. Returning no rail removes the
   // navigation column while its fixed trigger stays available above the shell.
@@ -309,7 +321,7 @@ export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBo
       navAriaLabel="Main navigation"
       storageKey={GLOBAL_NAV_ORDER_KEY}
       pinnedIds={profileNavigation ? [] : PINNED_SIDEBAR_NAV_IDS}
-      trailingIds={profileBots ? [NATIVE_PINNED_BOTS_ID] : []}
+      trailingIds={profileBotFallback ? [NATIVE_PINNED_BOTS_ID] : []}
       profileNavigation={profileNavigation}
       items={items}
       railVariant={railVariant}

@@ -25,7 +25,7 @@ import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
 import { isBasicViewPage } from './lib/basic-view-page.js';
 import { Sidebar } from './components/Sidebar.js';
-import { profileBotSection, ProfileSetup, WorkModeSidebar, WorkModeSwitch, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
+import { profileBotFallback, ProfileSetup, WorkModeSidebar, WorkModeSwitch, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
 import { ProfileBinding } from './components/work-modes/profile-binding.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
 import { isBasicUiRouteSupported, useBasicUi } from './lib/basic-ui.js';
@@ -908,7 +908,8 @@ function AppShell() {
       ) : shellLayout.rail === 'extensions' ? (
         <ExtensionsPane />
       ) : (
-        <Sidebar railVariant={railVariant} profileBots={profileBotSection(workModes)} />
+        <Sidebar railVariant={railVariant} profileBotFallback={profileBotFallback(workModes)}
+          profile={profilesEnabled ? { id: workModes.profile.id, viewBotPinsFor: workModes.viewBotPinsFor } : undefined} />
       )}
       </MobileAgentNavigation>
       </>}

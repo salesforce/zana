@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
-import type { PluginViewProfileBinding } from '@zana-ai/zcc-plugin-sdk';
+import { MAX_PROFILE_BOT_PINS } from '@zana-ai/zcc-domain';
+import type { PluginSidebarSectionProps, PluginViewProfileBinding } from '@zana-ai/zcc-plugin-sdk';
 import { copyViewLayout, includesViewProvider, settingsForViewProvider } from '../../lib/compose-view-layout.js';
 import { getPluginPanelRoutePath, getRootRoutePath } from '../../lib/route-paths.js';
 import { isBasicShortcut, isBasicViewPage } from '../../lib/basic-view-page.js';
@@ -11,9 +12,9 @@ import { listNavPanels, subscribePluginSlots } from '../../plugins/plugin-slots.
 import { pluginWorkModes, workModeAt } from '../../lib/work-mode.js';
 import { desktopProfileHost, syncDesktopProfiles } from '../../lib/desktop-profile-sync.js';
 import { botRef, botRefKey, resolveProfileBotPins, useProfileBotDirectory } from '../../lib/profile-bots.js';
-import { profileDestinations, profileHome, unavailableDestination } from '../../lib/profile-destinations.js';
+import { profileDestinations, profileHome, unavailableDestination, usesNativeEngineeringLayout } from '../../lib/profile-destinations.js';
 import {
-  ENGINEERING, OPEN_PROFILE_EVENT, PROFILE_SETUP, currentWindowProfile, deleteViewProfile, hasSavedProfile,
+  ENGINEERING, OPEN_PROFILE_EVENT, PROFILE_SETUP, currentWindowProfile, deleteViewProfile,
   isLocalProfilePath, profileCatalogue, profileLocation, readDefaultProfile, rememberProfileLocation,
   rememberWindowProfile, saveViewProfile, subscribeViewProfiles, type ViewProfile
 } from '../../lib/view-profiles.js';
@@ -58,7 +59,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const nativeHidden = useUi(state => state.sidebarNavHidden);
   const rowsFor = useCallback((profile: ViewProfile) => profileDestinations(profile,
     modes.find(row => row.key === profile.provider), panels, modules, {
-      suggestions, followUps, nativeOrder, nativeHidden: profile === ENGINEERING ? nativeHidden : undefined,
+      suggestions, followUps, nativeOrder, nativeHidden: usesNativeEngineeringLayout(profile) ? nativeHidden : undefined,
     }), [modes, panels, modules, suggestions, followUps, nativeOrder, nativeHidden]);
   const destinations = useMemo(() => rowsFor(activeProfile), [activeProfile, rowsFor]);
   const knownRoots = useRef(new Map<string, string>());
@@ -183,13 +184,41 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     window.addEventListener(OPEN_PROFILE_EVENT, open);
     return () => window.removeEventListener(OPEN_PROFILE_EVENT, open);
   }, [enabled, modes, select]);
+  const resolvedPins = useMemo(() => resolveProfileBotPins(activeProfile, botDirectory), [activeProfile, botDirectory]);
   const pinnedBots = useMemo(() => {
     const available = new Map(botDirectory.bots.map(bot => [botRefKey(botRef(bot)), bot]));
-    return resolveProfileBotPins(activeProfile, botDirectory).flatMap(ref => {
+    return resolvedPins.flatMap(ref => {
       const bot = available.get(botRefKey(ref));
       return bot ? [{ ...ref, name: bot.name, projectId: bot.projectId, recordKinds: bot.recordKinds }] : [];
     });
-  }, [activeProfile, botDirectory]);
+  }, [resolvedPins, botDirectory]);
+  function viewBotPinsFor(contributorId: string): PluginSidebarSectionProps['viewBotPins'] {
+    if (!enabled) return undefined;
+    return {
+      ids: resolvedPins.filter(ref => ref.contributorId === contributorId).map(ref => ref.botId),
+      edit: () => setEditor('pins'),
+      toggle(botId) {
+        const latest = profileCatalogue(modes).find(profile => profile.id === activeProfile.id);
+        if (!latest) return;
+        try {
+          if (latest.pinnedBots === undefined && botDirectory.loading) throw new Error('Wait for the view’s bot suggestions to finish loading.');
+          const bot = botDirectory.bots.find(row => row.contributorId === contributorId && row.id === botId);
+          if (!bot) throw new Error('This bot is no longer available.');
+          const ref = botRef(bot);
+          const current = resolveProfileBotPins(latest, botDirectory);
+          const key = botRefKey(ref);
+          const remaining = current.filter(pin => botRefKey(pin) !== key);
+          if (remaining.length === current.length) {
+            if (current.length >= MAX_PROFILE_BOT_PINS) throw new Error(`This view already has ${MAX_PROFILE_BOT_PINS} pinned bots.`);
+            remaining.push(ref);
+          }
+          saveViewProfile({ ...latest, pinnedBots: remaining });
+        } catch (error) {
+          useUi.getState().pushToast(error instanceof Error ? error.message : 'Could not save this view’s bot pins.', 'error');
+        }
+      }
+    };
+  }
   const bindings = useMemo(() => {
     const result = new Map<string, PluginViewProfileBinding>();
     for (const provider of new Set([activeProfile.provider, ...modes.map(item => item.key)])) {
@@ -223,9 +252,9 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     return copyViewLayout(source, activeProfile, rowsFor, botDirectory);
   }
   return {
-    enabled, basic, modes, mode, profiles, profile: activeProfile, destinations, botDirectory, binding, bindingFor, copyLayout, layoutSources, select, editor, setEditor,
+    enabled, basic, modes, mode, profiles, profile: activeProfile, destinations, botDirectory, viewBotPinsFor, binding, bindingFor, copyLayout, layoutSources, select, editor, setEditor,
     defaultId: readDefaultProfile(), home: profileHome(activeProfile, destinations),
-    useProfileRail: enabled && (activeProfile.provider !== ENGINEERING.id || activeProfile.id !== ENGINEERING.id || hasSavedProfile(activeProfile.id)),
+    useProfileRail: enabled && !usesNativeEngineeringLayout(activeProfile),
     missingDestination, missingContributor,
     showSetup: enabled && (Boolean(missingDestination) || activeProfile.provider !== ENGINEERING.id && href === PROFILE_SETUP),
     edit(value: ViewProfile, makeDefault: boolean) {

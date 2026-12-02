@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Check, ChevronDown, Copy, LayoutGrid, SlidersHorizontal, Store, Wrench } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, LayoutGrid, SlidersHorizontal, Store, Wrench } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useRouteState } from '../../hooks/useRouteState.js';
 import { basicPageDestination, isBasicShortcut } from '../../lib/basic-view-page.js';
@@ -8,7 +8,7 @@ import { getPluginDetailRoutePath, getPluginPanelRoutePath } from '../../lib/rou
 import { ENGINEERING, PROFILE_MARKETPLACE, saveViewProfile } from '../../lib/view-profiles.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
 import { destinationLabels } from '../../lib/profile-destination-labels.js';
-import { layoutDestinations } from '../../lib/profile-destinations.js';
+import { inlineProfileBotPanels, layoutDestinations } from '../../lib/profile-destinations.js';
 import { useSidebarItems } from '../Sidebar.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { SidebarNavRow, SidebarRail, type SidebarRailItem } from '../SidebarRail.js';
@@ -88,12 +88,30 @@ export function WorkModeEditor(shell: ProfileShell) {
       onDelete={shell.remove} onSave={shell.edit} /> : null;
 }
 
-export function profileBotSection(shell: ProfileShell) {
-  if (!shell.enabled || !shell.botDirectory.providers.length && !shell.profile.pinnedBots?.length) return undefined;
-  return <ProfileBotsSection key={shell.profile.id} profile={shell.profile} directory={shell.botDirectory} edit={() => shell.setEditor('pins')} />;
+export function profileBotFallback(shell: ProfileShell) {
+  if (!shell.enabled || !shell.destinations.some(row => row.section === 'bots')) return undefined;
+  const { profile, botDirectory } = shell;
+  const inlinePanels = inlineProfileBotPanels(botDirectory.providers);
+  if (!inlinePanels.length) {
+    if (!botDirectory.providers.length && !profile.pinnedBots?.length) return undefined;
+    return <ProfileBotsSection key={profile.id} profile={profile} directory={botDirectory} edit={() => shell.setEditor('pins')} />;
+  }
+  const inlineContributors = new Set(inlinePanels.map(panel => panel.pluginId));
+  const providers = botDirectory.providers.filter(panel => !inlineContributors.has(panel.pluginId));
+  const pinnedBots = profile.pinnedBots?.filter(ref => !inlineContributors.has(ref.contributorId));
+  if (!providers.length && !pinnedBots?.length) return undefined;
+  const directory = { ...botDirectory, providers,
+    bots: botDirectory.bots.filter(bot => !inlineContributors.has(bot.contributorId)),
+    errors: botDirectory.errors.filter(error => providers.some(panel => panel.title === error)) };
+  return <ProfileBotsSection key={profile.id} profile={{ ...profile, pinnedBots }} directory={directory} edit={() => shell.setEditor('pins')} />;
 }
 
-export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: ProfileShell; railVariant: 'expanded' | 'rail'; basic?: boolean }) {
+export function WorkModeSidebar({ shell, railVariant, basic = false, inlineDestinationIds }: {
+  shell: ProfileShell;
+  railVariant: 'expanded' | 'rail';
+  basic?: boolean;
+  inlineDestinationIds?: ReadonlySet<string>;
+}) {
   const navigate = useNavigate();
   const location = useLocation();
   const { pluginSubPath } = useRouteState();
@@ -101,12 +119,11 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
   const { profile, destinations } = shell;
   const viewState = { viewProfileId: profile.id };
   const nativeIds = new Map(destinations.flatMap(row => row.nativeId ? [[row.nativeId, row.id] as const] : []));
-  const pinnedBotsVisible = !basic && destinations.some(row => row.section === 'bots' && row.visible);
-  const native = useSidebarItems(railVariant, pinnedBotsVisible, { id: profile.id, ids: nativeIds });
+  const native = useSidebarItems(railVariant, { id: profile.id, ids: nativeIds, viewBotPinsFor: shell.viewBotPinsFor });
   const nativeItems = new Map(native.items.map(row => [row.id, row]));
-  const visibleLabels = destinationLabels(destinations.filter(row => row.visible));
-  const moreLabels = destinationLabels(destinations.filter(row => !row.visible));
-  const rows = basic ? destinations.filter(isBasicShortcut) : destinations;
+  const rows = basic ? destinations.filter(row => isBasicShortcut(row) && !inlineDestinationIds?.has(row.id)) : destinations;
+  const visibleLabels = destinationLabels(basic ? rows : rows.filter(row => row.visible));
+  const moreLabels = basic ? visibleLabels : destinationLabels(rows.filter(row => !row.visible));
   const items: SidebarRailItem[] = rows.flatMap((row): SidebarRailItem[] => {
     const label = (row.visible ? visibleLabels : moreLabels).get(row.id) ?? row.label;
     const Icon = resolveIcon(row.icon);
@@ -114,7 +131,7 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
     if (row.section) {
       let content: ReactElement | undefined;
       if (row.section === 'bots') {
-        content = profileBotSection(shell);
+        content = profileBotFallback(shell);
       } else if (row.owner) {
         const { panel, href, key } = row.owner;
         const Section = panel.experimental_workMode?.sidebar;
@@ -133,7 +150,7 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
       return content ? [{ kind: 'section', id: row.id, label, icon, node: content }] : [];
     }
     const item = row.nativeId ? nativeItems.get(row.nativeId) : undefined;
-    if (item?.kind === 'section') return [{ ...item, id: row.id, label, icon }];
+    if (!basic && item?.kind === 'section') return [{ ...item, id: row.id, label, icon }];
     if (item?.kind === 'row') return [{ ...item, id: row.id, label, viewProfileId: profile.id,
       title: label === row.label ? item.title : label, to: row.id === 'app:new' && row.href ? row.href : item.to }];
     return [{ kind: 'row', id: row.id, label, icon, to: row.href ?? '#', viewProfileId: profile.id,
@@ -173,12 +190,16 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
     }} />;
 }
 
-export function BasicViewShortcuts({ shell, hidden }: { shell: ProfileShell; hidden: boolean }) {
+export function BasicViewShortcuts({ shell, hidden, inlineDestinationIds }: {
+  shell: ProfileShell;
+  hidden: boolean;
+  inlineDestinationIds?: ReadonlySet<string>;
+}) {
   const [open, setOpen] = useState(true);
-  if (!shell.destinations.some(isBasicShortcut)) return null;
+  if (!shell.destinations.some(row => isBasicShortcut(row) && !inlineDestinationIds?.has(row.id))) return null;
   return <details className="basic-view-group" hidden={hidden} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>View shortcuts</summary>
-    {open && <WorkModeSidebar shell={shell} railVariant="expanded" basic />}
+    <summary className="basic-ui-disclosure"><ChevronRight size={14} aria-hidden="true" />View shortcuts</summary>
+    {open && <WorkModeSidebar shell={shell} railVariant="expanded" basic inlineDestinationIds={inlineDestinationIds} />}
   </details>;
 }
 

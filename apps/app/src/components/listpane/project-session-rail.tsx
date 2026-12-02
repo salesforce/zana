@@ -123,7 +123,7 @@ export function ProjectSessionRail({
 
   return (
     <section
-      className={`sidebar-projects ${collapsed ? 'sidebar-projects--collapsed' : ''}`}
+      className={`sidebar-projects sidebar-tree ${collapsed ? 'sidebar-projects--collapsed' : ''}`}
       data-testid="project-session-rail"
     >
       <header className="sidebar-projects-header">

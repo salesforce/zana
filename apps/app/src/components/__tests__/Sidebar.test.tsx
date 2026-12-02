@@ -494,7 +494,7 @@ it('opens threads from an imported collection in the active view', () => {
   h.navPanels = [{ pluginId: 'sample', path: 'records', id: 'records', title: 'Accounts',
     icon: 'Box', generation: 1, component: () => null, experimental_sidebarSection: collection }];
   function BorrowedSection() {
-    const { items } = useSidebarItems('expanded', false, { id: 'sales-desk', ids: new Map([['sample/records', 'accounts']]) });
+    const { items } = useSidebarItems('expanded', { id: 'sales-desk', ids: new Map([['sample/records', 'accounts']]) });
     const row = items.find(item => item.id === 'sample/records');
     return row?.kind === 'row' ? row.expandedSection : null;
   }
@@ -506,15 +506,24 @@ it('opens threads from an imported collection in the active view', () => {
   } finally { h.navPanels = []; h.navigate.mockClear(); }
 });
 
-it('replaces a provider bot collection with the active view’s pinned section', () => {
-  const collection = vi.fn(() => <div>All provider bots</div>);
+it('passes view pins only to the matching opted-in sidebar and keeps the fallback', () => {
+  const inline = vi.fn(({ viewBotPins }: PluginSidebarSectionProps) => <div>{viewBotPins?.ids.join(', ')}</div>);
+  const legacy = vi.fn((_props: PluginSidebarSectionProps) => <div>Legacy sidebar</div>);
   h.navPanels = [{ pluginId: 'directory', path: 'main', id: 'main', title: 'Bot directory', icon: 'Bot', generation: 1,
-    component: () => null, experimental_profileBots: {}, experimental_sidebarSection: collection }];
+    component: () => null, experimental_profileBots: { inlineSidebarPins: true }, experimental_sidebarSection: inline },
+  { pluginId: 'older', path: 'main', id: 'main', title: 'Older directory', icon: 'Bot', generation: 1,
+    component: () => null, experimental_profileBots: {}, experimental_sidebarSection: legacy }];
+  const pins = { ids: ['triage', 'prep'], edit: vi.fn(), toggle: vi.fn() };
+  const viewBotPinsFor = vi.fn(() => pins);
   try {
-    const html = renderToStaticMarkup(<MemoryRouter><Sidebar profileBots={<section>Pinned for Sales</section>}
+    const html = renderToStaticMarkup(<MemoryRouter><Sidebar profileBotFallback={<section>Pinned for Sales</section>}
+      profile={{ id: 'sales-desk', viewBotPinsFor }}
       profileNavigation={{ order: [], hidden: [], save: vi.fn(), customize: vi.fn() }} /></MemoryRouter>);
+    expect(html).toContain('triage, prep');
+    expect(html).toContain('data-testid="sidebar-projects"');
     expect(html).toContain('Pinned for Sales');
-    expect(html).toContain('Bot directory');
-    expect(collection).not.toHaveBeenCalled();
+    expect(inline.mock.calls.at(-1)![0].viewBotPins).toBe(pins);
+    expect(legacy.mock.calls.at(-1)![0].viewBotPins).toBeUndefined();
+    expect(viewBotPinsFor.mock.calls).toEqual([['directory']]);
   } finally { h.navPanels = []; }
 });

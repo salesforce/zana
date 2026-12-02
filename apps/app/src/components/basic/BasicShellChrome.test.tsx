@@ -11,6 +11,7 @@ import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
 import zanaGlyph from '../../assets/zana-glyph.svg';
 import { MobileNavDismiss } from '../mobile-nav-context.js';
 import { DEFAULT_BASIC_CONVERSATION_VIEW, useBasicConversationView } from './basic-conversation-view.js';
+import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { act, waitFor } from '@testing-library/react';
 
 const slots = vi.hoisted(() => ({ panels: [] as PluginNavPanelRegistration[] }));
@@ -41,7 +42,7 @@ vi.mock('../../lib/windowScope.js', () => ({ getScopedProjectId: () => data.scop
 function thread(id: string, patch: Partial<ThreadListItem> = {}): ThreadListItem {
   return { id, projectId: 'p1', hostId: 'local', environmentId: null, providerId: 'fake', status: 'idle', title: `Chat ${id}`, createdAt: 1, cwd: null, branchName: null, isWorktree: false, ...patch };
 }
-function RouteProbe() { const location = useLocation(); return <output data-testid="route">{location.pathname + location.search + location.hash}</output>; }
+function RouteProbe() { const location = useLocation(); return <output data-testid="route" data-view-profile-id={location.state?.viewProfileId}>{location.pathname + location.search + location.hash}</output>; }
 function LinkToThread() { return <Link to="/threads/two">Open thread directly</Link>; }
 function sidebar(path = '/') {
   const onNavigate = vi.fn();
@@ -157,10 +158,10 @@ describe('Basic conversation navigation', () => {
     data.threads = [thread('one'), thread('two', { projectId: 'p2', title: 'Website outline' })];
     sidebar();
     const input = screen.getByRole('searchbox') as HTMLInputElement;
-    expect(screen.queryByRole('button', { name: 'Clear chat search' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull();
     fireEvent.change(input, { target: { value: 'Website' } });
     expect(screen.queryByText('Chat one')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear chat search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
     expect(input.value).toBe('');
     expect(document.activeElement).toBe(input);
     expect(screen.getByText('Chat one')).toBeTruthy();
@@ -382,8 +383,56 @@ it('mounts Basic sections above history, deduplicates their threads and closes t
   fireEvent.click(shortcut);
   expect(onNavigate).toHaveBeenCalledOnce();
   expect(screen.getByTestId('route').textContent).toBe('/threads/one');
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Scout' } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search chats and bots' }), { target: { value: 'Scout' } });
   expect(screen.getByRole('button', { name: /Scout shortcut/ })).toBeTruthy();
+});
+
+it('replaces a checked Basic View shortcut with its section, scoped navigation and View pins', () => {
+  function Section({ registerThreads, openThread, viewBotPins, panelLink, compact }: BasicSidebarSectionProps) {
+    useEffect(() => registerThreads(['one']), [registerThreads]);
+    return <section aria-label="Sample directory">
+      <button onClick={() => openThread('one')}>Open {compact ? 'compact' : 'wide'} row {viewBotPins?.ids[0]}</button>
+      {panelLink}
+    </section>;
+  }
+  slots.panels = [{ id: 'directory', path: 'panel', pluginId: 'sample', title: 'Sample', icon: 'List', generation: 1,
+    component: () => null, experimental_basicSidebarSection: Section, experimental_sidebarSection: () => null,
+    experimental_profileBots: { inlineSidebarPins: true, list: async () => [], open: async () => 'one' } }];
+  data.threads = [thread('one')];
+  const dismiss = vi.fn();
+  const onNavigate = vi.fn();
+  const viewBotPinsFor = vi.fn(() => ({ ids: ['favorite'], toggle: vi.fn(), edit: vi.fn() }));
+  const sidebarInView = (basic: boolean) => <MemoryRouter><MobileNavDismiss.Provider value={dismiss}>
+    <BasicConversationSidebar compact onNavigate={onNavigate} views={{
+      profile: { id: 'custom' }, useProfileRail: true, viewBotPinsFor,
+      destinations: [{ id: 'panel:sample/directory', label: 'Sample', icon: 'List', href: '/plugins/sample/panel', available: true, visible: true, basic }]
+    } as ProfileShell} />
+    <RouteProbe />
+  </MobileNavDismiss.Provider></MemoryRouter>;
+
+  const app = render(sidebarInView(false));
+  expect(screen.queryByRole('region', { name: 'Sample directory' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Chat one, Personal' })).toBeTruthy();
+
+  app.rerender(sidebarInView(true));
+  const section = within(screen.getByRole('region', { name: 'Sample directory' }));
+  expect(screen.queryByText('View shortcuts')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Chat one, Personal' })).toBeNull();
+  expect(viewBotPinsFor).toHaveBeenCalledWith('sample');
+  fireEvent.click(section.getByRole('button', { name: 'Open compact row favorite' }));
+  const route = screen.getByTestId('route');
+  expect(route.textContent).toBe('/threads/one');
+  expect(route.getAttribute('data-view-profile-id')).toBe('custom');
+  const panel = section.getByRole('link', { name: 'Open Sample panel' });
+  fireEvent.click(panel);
+  expect(panel.getAttribute('aria-current')).toBe('page');
+  expect(route.textContent).toBe('/plugins/sample/panel');
+  expect(route.getAttribute('data-view-profile-id')).toBe('custom');
+  expect(onNavigate).toHaveBeenCalledTimes(2);
+
+  app.rerender(sidebarInView(false));
+  expect(screen.queryByRole('region', { name: 'Sample directory' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Chat one, Personal' })).toBeTruthy();
 });
 
 describe('Basic conversation view menu', () => {
