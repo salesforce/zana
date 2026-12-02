@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { choosePicklistValue, openPicklist } from '../../../../../scripts/testing/picklist.js';
 import { join } from 'node:path';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createRef } from 'react';
 import type { ExecutionBoardProjection, SquadFlowGraph, SquadFlowNode } from '@zana-ai/zcc-domain/product';
 
 // The view pulls in the live store + canvas-pan hook + router at import; stub them
@@ -738,17 +739,22 @@ describe('Squads Overview and Map', () => {
       modernThread({ id: 'work', title: 'A long task title can be read', status: 'active' }),
       modernThread({ id: 'idle', projectId: 'p2', title: 'Draft follow-up' })
     ];
-    render(<SquadFlowView />);
+    const clearSearch = vi.fn();
+    const { rerender } = render(<SquadFlowView onClearSearch={clearSearch} />);
     expect(screen.queryByText('A long task title can be read')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '1 Working' }));
     expect(screen.getByRole('button', { name: /Release lead/ })).toBeTruthy();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'long task' } });
+    rerender(<SquadFlowView searchQuery="long task" onClearSearch={clearSearch} />);
     expect(screen.getByRole('status').textContent).toContain('No matching Squad runs');
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(clearSearch).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    rerender(<SquadFlowView onClearSearch={clearSearch} />);
+    expect(screen.getByRole('button', { name: '1 All' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: /Release lead/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Map' }));
     expect(screen.getByRole('region', { name: 'Squad map' })).toBeTruthy();
-    choosePicklistValue(screen.getByRole('button', { name: 'Project' }), 'p2');
+    rerender(<SquadFlowView projectId="p2" />);
     expect(screen.getByRole('status').textContent).toContain('No Squad runs in this project');
     expect(screen.queryByText('Draft follow-up')).toBeNull();
     expect(screen.getByRole('button', { name: 'Map' }).getAttribute('aria-pressed')).toBe('true');
@@ -766,9 +772,9 @@ describe('Squads Overview and Map', () => {
       exampleRun({ projectId: 'p2', executionId: 'release', jobTitle: 'Publish notes', state: 'COMPLETED' })
     ], dismiss);
     const inspect = vi.fn();
-    const { container } = render(<SquadFlowView onInspectExecution={inspect} />);
-    const projectPicker = screen.getByRole('button', { name: 'Project' });
-    expect(projectPicker.textContent).toBe('All projects');
+    const { container, rerender } = render(<SquadFlowView onInspectExecution={inspect} />);
+    expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();
+    expect(screen.queryByRole('searchbox')).toBeNull();
     await screen.findByRole('button', { name: '1 Completed' });
     expect(screen.getByRole('button', { name: '2 All' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '1 Needs you' })).toBeTruthy();
@@ -782,11 +788,10 @@ describe('Squads Overview and Map', () => {
     fireEvent.click(detail.getByRole('button', { name: 'Open terminal' }));
     expect(mobile.inspectAgent).toHaveBeenCalledWith('shared', 'p2', expect.any(Function));
 
-    const search = screen.getByRole('searchbox');
-    fireEvent.change(search, { target: { value: 'release templates' } });
+    rerender(<SquadFlowView searchQuery="  RELEASE TEMPLATES  " onInspectExecution={inspect} />);
     expect(screen.getByRole('button', { name: '1 All' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Refresh navigation' })).toBeNull();
-    fireEvent.change(search, { target: { value: '' } });
+    rerender(<SquadFlowView onInspectExecution={inspect} />);
     fireEvent.click(screen.getByRole('button', { name: /Needs you Which release branch/ }));
     expect(inspect).toHaveBeenLastCalledWith('p1', 'atlas');
     fireEvent.click(screen.getByRole('button', { name: 'Map' }));
@@ -798,10 +803,10 @@ describe('Squads Overview and Map', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(dismiss).not.toHaveBeenCalled();
 
-    choosePicklistValue(screen.getByRole('button', { name: 'Project' }), 'p1');
+    rerender(<SquadFlowView projectId="p1" onInspectExecution={inspect} />);
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(1);
     expect(screen.getByRole('button', { name: '1 All' })).toBeTruthy();
-    choosePicklistValue(screen.getByRole('button', { name: 'Project' }), '');
+    rerender(<SquadFlowView onInspectExecution={inspect} />);
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(2);
   });
 
@@ -812,7 +817,7 @@ describe('Squads Overview and Map', () => {
       squadTerminal('coordinator', 'Atlas coordinator', 'atlas', 'orchestrator'),
       squadTerminal('worker-2', 'Atlas Researcher', 'atlas', 'worker')
     ] };
-    render(<SquadFlowView projectId="p1" />);
+    const { rerender } = render(<SquadFlowView projectId="p1" />);
     const workers = screen.getByRole('list', { name: 'Workers' });
     expect(workers.getAttribute('data-connected')).toBe('true');
     const coordinator = screen.getByRole('button', { name: /Atlas coordinator Coordinator/ });
@@ -828,7 +833,9 @@ describe('Squads Overview and Map', () => {
     fireEvent.keyDown(details, { key: 'Escape' });
     expect(document.activeElement).toBe(secondWorker);
 
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'atlas researcher' } });
+    fireEvent.click(secondWorker);
+    rerender(<SquadFlowView projectId="p1" searchQuery="atlas researcher" />);
+    expect(screen.queryByRole('complementary', { name: 'Agent details' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Atlas coordinator Coordinator/ })).toBeNull();
     expect(screen.getByRole('list', { name: 'Workers' }).getAttribute('data-connected')).toBe('false');
     expect(screen.getByRole('button', { name: /Atlas Researcher Worker 2/ })).toBeTruthy();
@@ -871,7 +878,7 @@ describe('Squads Overview and Map', () => {
       squadTerminal('internal', 'Internal lead', 'internal', 'orchestrator')
     ] };
     const inspect = vi.fn();
-    render(<SquadFlowView projectId="p1" onInspectExecution={inspect} />);
+    const { rerender } = render(<SquadFlowView projectId="p1" onInspectExecution={inspect} />);
     const banner = await screen.findByRole('button', { name: /Needs you Which release branch/ });
     expect(screen.getAllByText('Which release branch should I use?')).toHaveLength(1);
     expect(await screen.findByRole('heading', { name: 'Completed job' })).toBeTruthy();
@@ -887,7 +894,7 @@ describe('Squads Overview and Map', () => {
     expect(inspect).toHaveBeenLastCalledWith('p1', 'internal');
     fireEvent.click(within(details).getByRole('button', { name: 'Close agent details' }));
     expect(screen.queryByRole('complementary')).toBeNull();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release notes' } });
+    rerender(<SquadFlowView projectId="p1" searchQuery="release notes" onInspectExecution={inspect} />);
     expect(screen.getByRole('button', { name: /Release writer/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Internal lead/ })).toBeNull();
   });
@@ -905,7 +912,7 @@ describe('Squads Overview and Map', () => {
       exampleRun({ executionId: 'docs', jobTitle: 'Audit docs', state: 'COMPLETED' })
     ]);
     const inspect = vi.fn();
-    render(<SquadFlowView projectId="p1" onInspectExecution={inspect} />);
+    const { rerender } = render(<SquadFlowView projectId="p1" onInspectExecution={inspect} />);
 
     expect(await screen.findByRole('button', { name: '3 All' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '0 Idle' })).toBeTruthy();
@@ -919,11 +926,10 @@ describe('Squads Overview and Map', () => {
     fireEvent.click(within(runList).getByRole('button', { name: /Needs you Which label/ }));
     expect(inspect).toHaveBeenLastCalledWith('p1', 'atlas');
 
-    const search = screen.getByRole('searchbox');
-    fireEvent.change(search, { target: { value: 'Release writer' } });
+    rerender(<SquadFlowView projectId="p1" searchQuery="Release writer" onInspectExecution={inspect} />);
     expect(screen.getByRole('button', { name: '1 Needs you' })).toBeTruthy();
     expect(within(runList).getAllByRole('heading', { level: 3 })).toHaveLength(1);
-    fireEvent.change(search, { target: { value: '' } });
+    rerender(<SquadFlowView projectId="p1" onInspectExecution={inspect} />);
     fireEvent.click(screen.getByRole('button', { name: 'Map' }));
     fireEvent.click(screen.getByRole('button', { name: '1 Completed' }));
     expect(screen.getByRole('button', { name: 'Overview' }).getAttribute('aria-pressed')).toBe('true');
@@ -960,6 +966,23 @@ describe('Squads Overview and Map', () => {
     expect(dismiss).toHaveBeenCalledExactlyOnceWith('p1', 'finished');
     expect(stores.data.dismissTerminals).toHaveBeenCalledWith(['worker']);
     expect(onDismissExecution).toHaveBeenCalledExactlyOnceWith('finished');
+  });
+
+  it('focuses the toolbar filter when closing the last Squad run removes the status buttons', async () => {
+    stores.data.projects = [{ id: 'p1', name: 'Release project' }];
+    const dismiss = vi.fn().mockResolvedValue({ ok: true, value: { dismissedSessionIds: [] } });
+    mockRuns([exampleRun({ executionId: 'finished', jobTitle: 'Publish notes', state: 'COMPLETED' })], dismiss);
+    const searchInputRef = createRef<HTMLInputElement>();
+    render(<>
+      <input aria-label="Filter jobs" ref={searchInputRef} />
+      <SquadFlowView projectId="p1" searchInputRef={searchInputRef} />
+    </>);
+
+    const close = await screen.findByRole('button', { name: 'Close run and agents for Publish notes' });
+    fireEvent.click(close);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close run and agents' }));
+    expect(await screen.findByText('No Squad runs in this project')).toBeTruthy();
+    expect(document.activeElement).toBe(searchInputRef.current);
   });
 
   it('offers the same close action in Map when a finished run is selected', async () => {
@@ -999,7 +1022,7 @@ describe('Squads Overview and Map', () => {
       { projectId: 'p1', fromSessionId: 'lead', toSessionId: 'writer', ts: 10, deliveredAt: 11 },
       { projectId: 'p1', fromSessionId: 'solo-a', toSessionId: 'solo-b', ts: 20, deliveredAt: 21 }
     ];
-    const { container } = render(<SquadFlowView projectId="p1" />);
+    const { container, rerender } = render(<SquadFlowView projectId="p1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Map' }));
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(2);
     expect(container.querySelectorAll('.squad-flow-node')).toHaveLength(3);
@@ -1010,9 +1033,12 @@ describe('Squads Overview and Map', () => {
     choosePicklistValue(picker, 'p1:release-notes');
     expect(container.querySelectorAll('.squad-flow-canvas')).toHaveLength(1);
     expect(container.querySelectorAll('.squad-flow-edge')).toHaveLength(1);
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'writer' } });
+    rerender(<SquadFlowView projectId="p1" searchQuery="writer" />);
     expect(container.querySelectorAll('.squad-flow-node')).toHaveLength(1);
     expect(container.querySelectorAll('.squad-flow-edge')).toHaveLength(0);
     expect(screen.queryByText('Agent message')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    expect(screen.getByRole('button', { name: /Release writer/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Release lead/ })).toBeNull();
   });
 });

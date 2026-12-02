@@ -140,6 +140,11 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   useEnsureThreads();
   const location = useLocation();
   const [filter, setFilter] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const clearSearch = () => {
+    setFilter('');
+    searchInputRef.current?.focus();
+  };
   const [closeIdleTarget, setCloseIdleTarget] = useState<AgentCard[] | null>(null);
   const [closeIdleForce, setCloseIdleForce] = useState(false);
   const [busyAction, setBusyAction] = useState<null | 'close'>(null);
@@ -319,8 +324,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     return withModernSquadMembers(items, memberExecutions, personas);
   }, [cards, threads, projects, scopedProject, scheduledTasks, includeScheduled, executions, personas, threadToggles, shownPluginThreads]);
 
-  const showSearch = (isGlobal && (boardView !== 'flow' || !!pluginView)) || (compact && boardView === 'board');
-  const q = showSearch ? filter.trim().toLowerCase() : '';
+  const q = filter.trim().toLowerCase();
   const visibleFleet = q
     ? fleet.filter(
         (item) =>
@@ -332,6 +336,17 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   const pluginPopulation = useMemo(() => pluginView ? projectAgentsView(fleet, scopedExecutions, sensitivity) : undefined, [pluginView, fleet, executions, projects, scopedProject, sensitivity]);
   const visibleExecutions = scopedExecutions.filter((e) => !q || e.jobTitle.toLowerCase().includes(q)
     || projects.find((p) => p.id === e.projectId)?.name.toLowerCase().includes(q));
+  let boardExecutions = visibleExecutions;
+  if (q && boardView === 'board') {
+    // Retain the execution for matching members so the Board can still group them under their run.
+    const visibleRunIds = new Set(visibleExecutions.map((execution) => execution.executionId));
+    for (const item of visibleFleet) {
+      if (item.kind !== 'agent') continue;
+      const executionId = item.card.session.cohort?.executionId;
+      if (executionId) visibleRunIds.add(executionId);
+    }
+    boardExecutions = scopedExecutions.filter((execution) => visibleRunIds.has(execution.executionId));
+  }
 
   const reclaimableAgents = useMemo(
     () => visibleCards.filter((c) => isReclaimableIdle(c) && !favoriteIds[favoriteKey(c.session)]),
@@ -342,7 +357,8 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   const activeId = activeThreadId ?? activeTabId;
   // Keep the toolbar (and this toggle) mounted after the user hides Scheduled
   // so they can turn the column back on even if that was the only fleet.
-  const showToolbar = fleet.length > 0 || executions.length > 0 || !includeScheduled || pluginViews.length > 0;
+  const showToolbar = fleet.length > 0 || executions.length > 0 || !includeScheduled
+    || pluginViews.length > 0 || boardView !== 'board' || Boolean(filter);
   const showMobileBoard = compact && boardView === 'board' && !pluginView && (fleet.length > 0 || executions.length > 0);
 
   const openThread = (threadId: string, projectId: string | null) => {
@@ -398,6 +414,17 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     })().finally(() => setBusyAction(null));
   };
 
+  const boardCohorts = boardView === 'board' && (
+    <CohortBar
+      cards={visibleCards}
+      onCloseIdle={(cohort: LiveCohort) => {
+        setCloseIdleForce(false);
+        setCloseIdleTarget(
+          cohort.cards.filter((card) => isReclaimableIdle(card) && !favoriteIds[favoriteKey(card.session)])
+        );
+      }}
+    />
+  );
   const secondaryActions = <>
     <AgentViewToggle />
     <ScheduledColumnToggle />
@@ -461,10 +488,11 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
       <span className="agents-board-btn-label">New agent</span>
     </button>
   );
-  const searchAgents = showSearch && (
+  const searchAgents = (
     <div className="agents-board-filter">
       <Search size={12} className="agents-board-filter-icon" aria-hidden="true" />
       <input
+        ref={searchInputRef}
         type="text"
         placeholder={isGlobal ? 'Filter by project or task…' : 'Filter by task…'}
         value={filter}
@@ -472,7 +500,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
         aria-label="Filter agents"
       />
       {filter && (
-        <button type="button" className="agents-board-filter-clear" aria-label="Clear filter" onClick={() => setFilter('')}>
+        <button type="button" className="agents-board-filter-clear" aria-label="Clear filter" onClick={clearSearch}>
           <X size={12} />
         </button>
       )}
@@ -506,19 +534,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
           onClose={() => setSelectedExecution(null)}
         />
       )}
-      {boardView === 'board' && (
-        <CohortBar
-          cards={visibleCards}
-          onCloseIdle={(co: LiveCohort) => {
-            setCloseIdleForce(false);
-            setCloseIdleTarget(
-              co.cards.filter(
-                (c) => isReclaimableIdle(c) && !favoriteIds[favoriteKey(c.session)]
-              )
-            );
-          }}
-        />
-      )}
+      {!showMobileBoard && boardCohorts}
 
       {pluginView ? (
         <PluginAgentsView
@@ -539,6 +555,9 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
       ) : boardView === 'flow' ? (
         <SquadFlowView
           projectId={scopedProject?.id}
+          searchQuery={filter}
+          onClearSearch={clearSearch}
+          searchInputRef={searchInputRef}
           onInspectExecution={openExecution}
           onDismissExecution={handleRunClosed}
         />
@@ -572,13 +591,13 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
             </button>
           )}
         </PaneEmptyState>
-      ) : !compact && isGlobal && visibleFleet.length === 0 && visibleExecutions.length === 0 ? (
+      ) : !compact && q && visibleFleet.length === 0 && boardExecutions.length === 0 && !hasMoreExecutions ? (
         <div className="agents-board-empty">
           <Bot size={28} aria-hidden="true" />
           <h4>No matches</h4>
           <p>
             No agents match &ldquo;{filter.trim()}&rdquo;.{' '}
-            <button type="button" className="list-empty-link" onClick={() => setFilter('')}>
+            <button type="button" className="list-empty-link" onClick={clearSearch}>
               Clear filter
             </button>
           </p>
@@ -590,7 +609,8 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
           onInspect={inspect}
           showProject={isGlobal}
           mobileSearch={showMobileBoard ? searchAgents : undefined}
-          executions={executions}
+          mobileCohorts={showMobileBoard ? boardCohorts : undefined}
+          executions={boardExecutions}
           hasMoreExecutions={hasMoreExecutions}
           onLoadMoreExecutions={loadMoreExecutions}
           onDismissExecution={handleRunClosed}

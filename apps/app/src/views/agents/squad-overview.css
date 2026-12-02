@@ -12,7 +12,6 @@
 }
 
 .squad-overview-header,
-.squad-overview-tools,
 .squad-map-heading {
   display: flex;
   flex-wrap: wrap;
@@ -40,54 +39,9 @@
   font-size: 12px;
 }
 
-.squad-select select,
-.squad-search {
-  min-width: 0;
-  min-height: 34px;
-  color: var(--text-primary);
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-}
-
-.squad-select select {
-  max-width: min(320px, 100%);
-  padding: 4px 8px;
-  font: inherit;
-}
-
-.squad-search {
-  display: flex;
-  flex: 0 1 270px;
-  align-items: center;
-  gap: 7px;
-  padding: 0 9px;
-  color: var(--text-muted);
-}
-
-.squad-search input {
-  width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  font: inherit;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-}
-
-.squad-search input::placeholder {
-  color: var(--text-muted);
-}
-
-.squad-search:focus-within,
-.squad-overview button:focus-visible,
-.squad-select select:focus-visible {
+.squad-overview button:focus-visible {
   outline: 2px solid var(--focus-ring, var(--accent-blue));
   outline-offset: 2px;
-}
-
-.squad-search input:focus {
-  outline: none;
 }
 
 .squad-view-switch {
@@ -557,9 +511,6 @@
   padding-inline: 12px;
 }
 
-.app-shell[data-mobile='true'] .squad-view-switch button,
-.app-shell[data-mobile='true'] .squad-search input,
-.app-shell[data-mobile='true'] .squad-select select,
 @container squad-overview (max-width: 620px) {
   .squad-content--inspecting {
     grid-template-columns: minmax(0, 1fr);
