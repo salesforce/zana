@@ -28,7 +28,7 @@ A Persona is a JSON file that declares how a Claude session should be configured
   "name": "My Persona",
   "icon": "Sparkles",           // Lucide icon name
   "description": "What this agent does",
-  "baseProfile": "claude",      // "shell" | "claude" | "claude-resume" | "claude-yolo"
+  "baseProfile": "claude",      // any profile in packages/domain VALID_PROFILES, e.g. "claude", "cursor-yolo", "codex"
   "model": "opus",             // "opus" | "sonnet" | "haiku" | "default"
   "permissionMode": "plan",    // "default" | "acceptEdits" | "plan" | "bypassPermissions"
   "appendSystemPrompt": "Custom system instructions.",
@@ -449,6 +449,27 @@ Where it applies:
 ### 3. Skills Each Persona Should Use
 
 Each persona's `allowedTools`/`deniedTools` control which tools it may call, and its optional `mcpServers` allowlist controls which MCP servers it can see (see below). Additionally, Claude Code skills (from `~/.claude/commands/` and plugins) are available to all agents in the session. Key skills to enable per role:
+
+**Squad seats by harness.** A Squad seat is a durable CLI session that gets the persona text, the persona's denies and the zcc tools. The preflight runs once before the first spawn and lists every refused seat in one message. Seats need the CLI transport; Modern (ACP) threads are not seat-preflighted and behave as before. A seat runs only in a registered Project.
+
+| Harness | Persona text | Persona denies | zcc tools | Remote Project |
+|---|---|---|---|---|
+| Claude | yes | enforced by the harness itself | yes | yes |
+| Codex | yes, folded into the guidance override | native-tool gate | yes | seat refused when the persona has denies |
+| Cursor | yes, through the seat plugin | native-tool gate (plugin `preToolUse` hook) | yes | yes, gate included; needs `cursor-yolo` |
+| OpenCode | yes | native-tool gate | yes | seat refused when the persona has denies |
+| Grok (`grok-yolo`) | yes, on `--rules` | native-tool gate (plugin `PreToolUse` hook) | yes, through a per-seat Grok home | seat refused |
+| AFCode, Mastracode, Pi, Shell | not available | not available | not available | not available |
+
+AFCode, Mastracode and Pi are refused as Squad seats because no seat delivery surface is proven for them yet (Pi is MCP-less by design). Shell is not an agent harness. A refusal names the seat and the harness.
+
+**Denies on Codex and OpenCode Squad seats.** A seat's `deniedTools` are enforced by Zana's native-tool gate, which relays each tool call to the app before it runs. Supported entries are `Bash`, `Bash(<command>:*)`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` and `mcp__<server>[__<tool>]`. The shell matcher sees through `FOO=1 git push`, `git -C . push`, `a && git push`, `a; git push`, newlines, `/usr/bin/git push` and `sh -c 'git push'`. A tool name the gate does not recognise is denied, and the denial names the tool. An entry the gate cannot express (a path-scoped file deny such as `Edit(src/**)`, a wildcard inside a command) makes the launch refuse the seat and names the entry and the harness; choose another harness or edit the persona. A Squad on a remote Project cannot run a Codex or OpenCode seat that has denies. This is a guardrail for an agent that follows its rules, not a sandbox: a command built through a variable, a script file or an encoded payload can route around a shell deny.
+
+**Cursor Squad seats.** A Cursor seat runs only on the `cursor-yolo` profile. `cursor` and `cursor-resume` ask for approval on every tool call, so they cannot run unattended; the persona editor says so when one of them is chosen, and a Squad launch refuses the seat with a message naming the seat, the profile and `cursor-yolo` as the change. One message lists every refused seat, and restoring or restarting a seat shows the same refusal. Zana gives the seat its persona text, denies and zcc tools through a per-session Cursor plugin, on a local or remote Project. On a remote Project it streams the plugin to the remote `~/.zcc-seats/` over ssh (no credential in the ssh arguments) and refuses the seat if `cursor-agent` is missing or logged out there, `tar` or a writable home is missing, or the reverse port cannot be bound. When `cursor-agent` is Cursor's newer Grok Build engine (`cursor-agent --version` prints `grok …`), a local Cursor seat uses the Grok seat delivery below instead of the Cursor plugin. A remote seat on that engine is refused, because the remote plugin could not enforce denies. A local seat is refused when `cursor-agent` (or the Cursor binary path set in Settings) is missing or does not run, and also when the version output matches neither engine. Denies use the same entries as Codex and OpenCode above. The command-prefix deny is a guardrail, not a sandbox. Repo-level Cursor hooks in the Project run alongside the seat's hooks; they are not replaced. The launch passes `--trust` so Cursor does not stop to ask whether to trust the workspace; Cursor records that choice in `~/.cursor/projects/<slug>/.workspace-trusted`, which Zana neither reads nor edits.
+
+**Restoring a Grok-engine seat.** A Grok seat keeps its sessions in its per-seat home, which is removed with the seat, so a restore or restart starts a fresh chat; the persona text and denies are sent again. Zana logs a line when it drops the old session id.
+
+**Grok Squad seats.** A Grok seat runs only on `grok-yolo`, on a local Project; it is the same delivery a Cursor seat gets when `cursor-agent` is Grok Build. Zana passes the persona text with `--rules` on every launch (so it survives a resume) and loads a per-session plugin whose `PreToolUse` hook relays each tool call to the app for the deny check. Grok's plugin loader carries hooks only, so the zcc tools come from a per-seat `GROK_HOME` whose `config.toml` names the zcc-inbox server; the seat home links to your real `~/.grok/auth.json` and its lock files rather than copying them, and is removed with the seat. A seat is refused when you are not signed in to Grok or the login expires within 48 hours, because the seat cannot refresh it safely. Denies use the entries listed above; an entry the gate cannot express refuses the seat.
 
 - **Orchestrator**: coordination skills (`zana:team`, agent messaging), planning skills
 - **Architect**: code search, doc search, chat search for context

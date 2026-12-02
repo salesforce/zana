@@ -99,6 +99,8 @@ const YOLO_ENV = { MASTRACODE_YOLO: '1' } as const;
 
 export class MastracodeProvider extends BaseLaunchProvider {
   readonly id = 'mastracode';
+  /** Not built: no MCP, persona text or deny channel has been proven on a real binary. Tracked in #995. */
+  readonly seatRefusalReason = 'No seat delivery surface proven yet (#995)';
   readonly adapter = MASTRACODE_ADAPTER;
   readonly acceptsUnlistedModelTargets = true;
 

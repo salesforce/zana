@@ -36,7 +36,7 @@ describe('squadSeatRefusal', () => {
   });
 
   it('returns the finished refusal and revokes the request authorizations', () => {
-    const { input, revoke } = base({ profileFor: () => 'cursor' });
+    const { input, revoke } = base({ profileFor: () => 'pi' });
     const refused = squadSeatRefusal(input as never);
     expect(refused).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
     expect(refused?.message).toMatch(/A can't run on .*execution tools/);
@@ -90,8 +90,8 @@ describe('squadSeatRefusal decision B and D7 (F1, Q3, Q4)', () => {
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it.each(['cursor', 'grok'])('refuses a %s seat even when the launch is not durable (D7)', (profile) => {
-    const { input } = base({ profileFor: () => profile, coordinationMode: 'interactive-team' });
+  it('refuses a grok seat even when the launch is not durable (D7)', () => {
+    const { input } = base({ profileFor: () => 'grok', coordinationMode: 'interactive-team' });
     expect(squadSeatRefusal(input as never)?.message).toMatch(/can't run on/);
   });
 
@@ -101,5 +101,73 @@ describe('squadSeatRefusal decision B and D7 (F1, Q3, Q4)', () => {
       profileFor: () => 'pi', coordinationMode: 'interactive-team'
     });
     expect(squadSeatRefusal(input as never)?.message).toMatch(/instructions/);
+  });
+});
+
+describe('squadSeatRefusal with gate-enforced denies (#804)', () => {
+  const denied = (profile: string, deniedTools: string[], over: Record<string, unknown> = {}) =>
+    base({ personas: [persona('a', { baseProfile: profile as never, deniedTools })], profileFor: () => profile, ...over });
+
+  it.each(['codex', 'opencode'])('lets a local %s seat with expressible denies launch', (profile) => {
+    expect(squadSeatRefusal(denied(profile, ['Bash(git push:*)', 'Write', 'mcp__srv__tool']).input as never)).toBeUndefined();
+  });
+
+  it.each([['codex', 'codex'], ['opencode', 'opencode']])('refuses a remote %s seat with denies (no remoteGate)', (profile, label) => {
+    const { input, revoke } = denied(profile, ['Bash(git push:*)'], { project: { remote: { host: 'h' } } });
+    const refused = squadSeatRefusal(input as never);
+    expect(refused?.message).toContain(label);
+    expect(refused?.message).toContain('cannot be enforced on a remote project');
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a deny the gate cannot express, naming the entry', () => {
+    const refused = squadSeatRefusal(denied('codex', ['Edit(src/**)']).input as never);
+    expect(refused?.message).toContain('"Edit(src/**)"');
+    expect(refused?.message).toContain('codex cannot enforce that');
+  });
+
+  it('does not turn denies into advisory instructions on a gate harness', () => {
+    // Denies alone give a gate harness nothing to carry, so a harness-level instruction gap cannot refuse it.
+    expect(squadSeatRefusal(denied('opencode', ['Bash']).input as never)).toBeUndefined();
+  });
+});
+
+describe('squadSeatRefusal for Cursor seats (#804)', () => {
+  const cursor = (profile: string, over: Record<string, unknown> = {}, persona_: Partial<Persona> = {}) =>
+    base({ personas: [persona('a', { baseProfile: profile as never, appendSystemPrompt: 'Review only.', deniedTools: ['Bash(git push:*)', 'Write'], ...persona_ })], profileFor: () => profile, ...over });
+
+  it.each([['local', {}], ['remote', { project: { remote: { host: 'h' } } }]])('lets a %s cursor-yolo seat with text and denies launch', (_name, over) => {
+    const { input, revoke } = cursor('cursor-yolo', over);
+    expect(squadSeatRefusal(input as never)).toBeUndefined();
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it.each(['cursor', 'cursor-resume'])('refuses a %s seat: only the unrestricted profile can run unattended', (profile) => {
+    const { input, revoke } = cursor(profile);
+    const refused = squadSeatRefusal(input as never);
+    expect(refused?.message).toContain('prompts for every tool call');
+    expect(refused?.message).toContain(`(profile ${profile})`);
+    expect(refused?.message).toContain('use cursor-yolo instead');
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a deny the Cursor gate cannot express, locally and remotely', () => {
+    for (const over of [{}, { project: { remote: { host: 'h' } } }]) {
+      const refused = squadSeatRefusal(cursor('cursor-yolo', over, { deniedTools: ['Edit(src/**)'] }).input as never);
+      expect(refused?.message).toContain('"Edit(src/**)"');
+    }
+  });
+
+  it('refuses a server-scoped MCP deny by quoting the entry, and lists it next to a refused profile in one message', () => {
+    const refused = squadSeatRefusal(cursor('cursor-yolo', {}, { deniedTools: ['mcp__github', 'Write'] }).input as never);
+    expect(refused?.message).toContain('"mcp__github"');
+    expect(refused?.message).not.toContain('"Write"');
+    const mixed = squadSeatRefusal(base({
+      personas: [persona('a', { baseProfile: 'cursor' as never }), persona('b', { baseProfile: 'cursor-yolo' as never, deniedTools: ['mcp__github'] })],
+      profileFor: (id: string) => (id === 'a' ? 'cursor' : 'cursor-yolo'),
+      expectedSlots: [{ slotId: 's-a', personaId: 'a', role: 'worker' }, { slotId: 's-b', personaId: 'b', role: 'worker' }]
+    } as never).input as never);
+    expect(mixed?.message).toContain('use cursor-yolo instead');
+    expect(mixed?.message).toContain('"mcp__github"');
   });
 });

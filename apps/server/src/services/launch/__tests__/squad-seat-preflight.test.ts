@@ -24,6 +24,12 @@ describe('checkSquadSeats', () => {
     expect(run([seat({ slotId: 'a', capability: CODEX_UNPROVEN, harnessLabel: 'Codex' }), seat({ slotId: 'b', capability: OPENCODE })])).toEqual({ ok: true });
   });
 
+  it('refuses a seat whose profile cannot run unattended and names it', () => {
+    const r = run([seat({ slotId: 'a', label: 'Reviewer', capability: CLAUDE, profileRefusal: 'prompts for every tool call on this profile' })]);
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain('prompts for every tool call');
+  });
+
   it('accepts a team with no seats', () => {
     expect(run([])).toEqual({ ok: true });
   });
@@ -117,5 +123,57 @@ describe('checkSquadSeats', () => {
     ]);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.refusedSlotIds).toEqual(['orchestrator:orch']);
+  });
+});
+
+describe('checkSquadSeats with a gate harness (#804)', () => {
+  const GATE: SquadSeatCapability = { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false };
+
+  it('accepts a seat whose denies the gate can express', () => {
+    expect(run([seat({ slotId: 'a', capability: GATE, harnessLabel: 'Codex', hasGateDenies: true, remoteGuidanceUnavailable: true })])).toEqual({ ok: true });
+  });
+
+  it('refuses a deny the gate cannot express, naming the entry and harness', () => {
+    const denyRefusal = 'its persona denies "mcp__a__b" and Cursor cannot enforce that (no server name)';
+    const result = run([seat({ slotId: 'a', label: 'Dev', capability: GATE, harnessLabel: 'Cursor', hasGateDenies: true, denyRefusal })]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("Seat Dev can't run on Cursor");
+    expect(result.message).toContain('"mcp__a__b"');
+  });
+
+  it('refuses a gate with denies on a remote project when the gate does not reach it', () => {
+    const result = run([seat({ slotId: 'a', capability: GATE, harnessLabel: 'Codex', hasGateDenies: true, remoteGuidanceUnavailable: true })], { remoteProject: true });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain('Codex');
+    expect(result.message).toContain('cannot be enforced on a remote project');
+  });
+
+  it('lets a remote-capable gate carry denies to a remote project', () => {
+    expect(run([seat({ slotId: 'a', capability: { ...GATE, remoteGate: true }, hasGateDenies: true, remoteGuidanceUnavailable: false })], { remoteProject: true })).toEqual({ ok: true });
+  });
+
+  it('does not refuse a remote gate seat with no denies and no instructions', () => {
+    expect(run([seat({ slotId: 'a', capability: GATE, remoteGuidanceUnavailable: true })], { remoteProject: true })).toEqual({ ok: true });
+  });
+});
+
+
+describe('checkSquadSeats refusal wording (#804, R18)', () => {
+  it('names the profile and what to change, and lists every refused seat in one message', () => {
+    const result = run([
+      seat({ slotId: 'a', label: 'Dev', harnessLabel: 'Cursor', profile: 'cursor', profileRefusal: 'it prompts for every tool call; use cursor-yolo instead' }),
+      seat({ slotId: 'b', label: 'QA', harnessLabel: 'Cursor', profile: 'cursor-resume', profileRefusal: 'it prompts for every tool call; use cursor-yolo instead' }),
+      seat({ slotId: 'c', label: 'Ok', capability: { instructions: true, commandDeny: 'none', executionTools: true, foldPersonaIntoGuidance: false } })
+    ]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("Seat Dev can't run on Cursor (profile cursor)");
+    expect(result.message).toContain("Seat QA can't run on Cursor (profile cursor-resume)");
+    expect(result.message).not.toContain('Seat Ok');
+    expect(result.message).toContain('use cursor-yolo instead');
+    expect(result.message).toContain('Change the profile named above or choose another harness for these personas');
+    expect(result.refusedSlotIds).toEqual(['a', 'b']);
   });
 });

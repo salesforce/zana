@@ -283,6 +283,13 @@ describe('assertRemoteSeatContract (F10)', () => {
   it('refuses a harness that can never be a Squad seat', () => {
     expect(() => assertRemoteSeatContract({ capability: cap(), persona: {}, refusedForSquads: true })).toThrow(/cannot run as a Squad seat/);
   });
+
+  it('names the unrestricted profile to use (restore or restart on a restricted profile), or falls back to a generic phrase', () => {
+    const restricted = { capability: cap({ requiresUnrestrictedProfile: true }), persona: {}, unrestrictedProfile: false, harnessLabel: 'Cursor' };
+    expect(() => assertRemoteSeatContract({ ...restricted, unrestrictedProfileName: 'cursor-yolo' })).toThrow('Use cursor-yolo for this persona.');
+    expect(() => assertRemoteSeatContract(restricted)).toThrow('Use its unrestricted profile for this persona.');
+    expect(() => assertRemoteSeatContract({ ...restricted, unrestrictedProfile: true })).not.toThrow();
+  });
 });
 
 describe('shimFirstPath', () => {

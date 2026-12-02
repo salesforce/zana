@@ -43,11 +43,14 @@ import {
   withBlankedSessionCallbacks,
   writeSessionEnvFile
 } from './tmux-session-env.js';
-import { assertRemoteSeatContract, prepareSeatSpawn, shimFirstPath, type SeatSpawnPlan } from './squad-seat-spawn.js';
+import { planSeatContract } from './squad-seat-contract.js';
+import { installRemoteSeatPlugin, type RemoteSeatInstaller } from './remote-seat-delivery.js';
+import { parseSeatDenyEntries } from './squad-seat-deny.js';
+import { assertRemoteSeatContract, prepareSeatSpawn, shimFirstPath, writeSeatPluginDir, type SeatSpawnPlan } from './squad-seat-spawn.js';
 import { providerFor, registrationFor, renderRemoteCommand } from './harness/registry.js';
 import type { SkillSettings } from './harness/registration.js';
-import { effectiveUnattendedProfile, profilePostureOf, unattendedExecutionRouting, withoutExecutionIntent } from './harness/unattended-launch.js';
-import type { AgentLiveness, HarnessAuthInjection, ProviderHookUrls } from './harness/launch-provider.js';
+import { effectiveUnattendedProfile, profilePostureOf, unattendedExecutionRouting, unrestrictedSiblingOf, withoutExecutionIntent } from './harness/unattended-launch.js';
+import type { AgentLiveness, HarnessAuthInjection, LaunchProvider, ProviderHookUrls, SeatPluginInput } from './harness/launch-provider.js';
 import { probeAgentLiveness as probeAgentLivenessImpl } from './harness/agent-liveness.js';
 import type { HarnessAuthCredential, HarnessAuthKey } from './harness-auth.js';
 import { resolveExecutionState, resolveModelTarget, resolveRoleTarget, type AuthorizedModelTarget } from './harness/target-resolution.js';
@@ -541,6 +544,8 @@ export interface PtyManagerHostServices {
   sessionCredential?: (sessionId: string) => string;
   /** Packed daemons prepare their own portable addon inside the spawn adapter. */
   prepareNativePty?: () => void;
+  /** Delivers a remote Squad seat plugin over ssh stdin; replaced in tests so no ssh runs. */
+  installRemoteSeatPlugin?: RemoteSeatInstaller;
 }
 
 export class PtyManager extends EventEmitter {
@@ -1062,6 +1067,28 @@ export class PtyManager extends EventEmitter {
   }
 
   /**
+   * Write a Squad seat's plugin directory inside its seat root (#804) and return its path and argv. The seat
+   * root's release removes it. Throws (spawn refused) when the seat cannot carry what it needs: a seat
+   * without the zcc-inbox MCP URL would run without its execution tools.
+   */
+  private installSeatPlugin(
+    seat: SeatSpawnPlan,
+    provider: LaunchProvider,
+    input: SeatPluginInput
+  ): { dir: string; args: string[]; env?: Record<string, string> } | null {
+    if (!input.mcpUrl) {
+      throw new Error("Squad seat contract can't be delivered: the MCP server is not available yet. Retry once it is up.");
+    }
+    const engineRefusal = provider.seatLocalRefusal?.(input);
+    if (engineRefusal) throw new Error(`Squad seat contract can't be delivered: ${engineRefusal}`);
+    const bundle = provider.seatPlugin?.(input);
+    if (!bundle || !seat.root) throw new Error("Squad seat contract can't be delivered: the seat plugin could not be prepared for this harness.");
+    const dir = writeSeatPluginDir(seat.root, bundle.dirName, bundle.files);
+    const prepared = bundle.prepare?.(seat.root);
+    return { dir, args: bundle.args(dir), ...(prepared ? { env: prepared.env } : {}) };
+  }
+
+  /**
    * Create a session's native tool gate directory (`0700`) with its files
    * (`0600`) and return its path (null on failure; a partial directory is removed).
    * Removed on session exit ({@link finalizeExit}).
@@ -1382,7 +1409,15 @@ export class PtyManager extends EventEmitter {
       // instead of respawning silently without it (restore or restart after a persona edit).
       if (opts.squadSeat) {
         const remoteProvider = providerFor(opts.profile);
-        assertRemoteSeatContract({ capability: remoteProvider.squadSeat, persona: opts.persona, refusedForSquads: remoteProvider.refusedForSquads });
+        assertRemoteSeatContract({
+          capability: remoteProvider.squadSeat,
+          persona: opts.persona,
+          refusedForSquads: remoteProvider.refusedForSquads,
+          unmappableSeatDeny: remoteProvider.unmappableSeatDeny?.bind(remoteProvider),
+          harnessLabel: remoteProvider.title(opts.profile),
+          unrestrictedProfile: profilePostureOf(opts.profile) === 'unrestricted',
+          unrestrictedProfileName: unrestrictedSiblingOf(opts.profile)
+        });
       }
       return this.createRemote({ ...opts, remote: opts.remote });
     }
@@ -1436,6 +1471,12 @@ export class PtyManager extends EventEmitter {
     // mapping lives in the registry; PtyManager dispatches through the seam and
     // never names a provider in its launch logic).
     const provider = providerFor(effectiveProfile);
+    // A seat whose native sessions die with its seat root starts a fresh session; the persona and deny gate
+    // are re-sent on every launch, so nothing is lost but the chat history (#804).
+    if (opts.squadSeat && opts.resumeSessionId && provider.seatSessionNotResumable?.({ profile: effectiveProfile, config: opts.config })) {
+      console.info(`[pty] Squad seat on ${effectiveProfile} cannot reopen its old session; starting a fresh one`);
+      opts = { ...opts, resumeSessionId: undefined };
+    }
     const caps = provider.capabilities(effectiveProfile);
     // Auto mode (Claude Code's native classifier-backed --permission-mode auto)
     // is the default for interactive claude launches. Resolve it up front: it
@@ -1734,9 +1775,29 @@ export class PtyManager extends EventEmitter {
     // Squad seat (#675): only a launch that carries the main-owned marker gets the
     // persona's contract. Without it `seat` is undefined and nothing below changes.
     const seat = opts.squadSeat
-      ? prepareSeatSpawn({ capability: provider.squadSeat, persona: spawnPersona, harnessCommand: command, refusedForSquads: provider.refusedForSquads, sessionId })
+      ? prepareSeatSpawn({
+          capability: provider.squadSeat,
+          persona: spawnPersona,
+          harnessCommand: command,
+          refusedForSquads: provider.refusedForSquads,
+          unmappableSeatDeny: provider.unmappableSeatDeny?.bind(provider),
+          harnessLabel: provider.title(effectiveProfile),
+          unrestrictedProfile: profilePostureOf(effectiveProfile) === 'unrestricted',
+          unrestrictedProfileName: unrestrictedSiblingOf(effectiveProfile),
+          needsRoot: provider.seatPlugin !== undefined,
+          sessionId
+        })
       : undefined;
     if (seat) this.seatSpawns.set(sessionId, seat);
+    // A seat persona with denies needs the native-tool gate whether or not a tool-policy plugin is
+    // enabled (R17): the denies are enforced there, so a launch that cannot install it is refused.
+    const nativeToolGateRequired = nativeToolPolicyRequired || seat?.requiresGate === true;
+    if (seat?.requiresGate && !providerHookUrls.nativeTool) {
+      throw new SpawnRefusedError(
+        'native-tool-policy-unreachable',
+        'persona denies need the native tool hook endpoint, which is unavailable'
+      );
+    }
     // Both Codex's folded guidance and OpenCode's instructions file ride the MCP integration,
     // so with no MCP URL (server not up yet, or failed to start) the contract would vanish silently.
     // Fail the spawn instead; create() releases the seat files.
@@ -1820,7 +1881,7 @@ export class PtyManager extends EventEmitter {
     const nativeToolGatePath = nativeToolGateSource
       ? this.writeSessionNativeToolGateFile(sessionId, nativeToolGateSource)
       : null;
-    if (provider.nativeToolGateViaConfigFile && !nativeToolGatePath && nativeToolPolicyRequired) {
+    if (provider.nativeToolGateViaConfigFile && !nativeToolGatePath && nativeToolGateRequired) {
       throw new SpawnRefusedError(
         'native-tool-policy-unreachable',
         'tool policy plugin enabled but the native tool gate could not be installed for this launch'
@@ -1834,7 +1895,7 @@ export class PtyManager extends EventEmitter {
       if (!nativeToolGatePath) return contents;
       try { return provider.mergeNativeToolGateConfig(effectiveProfile, contents, nativeToolGatePath); }
       catch (error) {
-        if (!nativeToolPolicyRequired) return contents;
+        if (!nativeToolGateRequired) return contents;
         throw new SpawnRefusedError(
           'native-tool-policy-unreachable',
           `tool policy plugin enabled but the native tool gate could not be merged into the launch config: ${error instanceof Error ? error.message : String(error)}`
@@ -1864,7 +1925,7 @@ export class PtyManager extends EventEmitter {
     }
     // The gate only governs the session if the config naming it landed.
     const nativeToolGateWired = Boolean(nativeToolGatePath && mcpConfigFilePath);
-    if (provider.nativeToolGateViaConfigFile && !nativeToolGateWired && nativeToolPolicyRequired) {
+    if (provider.nativeToolGateViaConfigFile && !nativeToolGateWired && nativeToolGateRequired) {
       this.releaseSessionLaunchFiles(sessionId);
       throw new SpawnRefusedError(
         'native-tool-policy-unreachable',
@@ -1875,15 +1936,37 @@ export class PtyManager extends EventEmitter {
     // per-session one. It is only added when a policy is required, so a launch
     // without a tool-policy plugin stays byte-identical. When it cannot be put
     // in place the spawn is refused rather than started without its veto.
-    const nativeToolGateDir = provider.nativeToolGateViaDirectory && providerHookUrls.nativeTool && nativeToolPolicyRequired
-      ? this.writeSessionNativeToolGateDir(sessionId, (dir) =>
-          provider.nativeToolGateDirectory(effectiveProfile, providerHookUrls.nativeTool!, dir))
+    // A Squad seat on a plugin-directory harness carries MCP, persona text and gate in one plugin inside the
+    // seat root (#804); it replaces the plain gate directory for that seat.
+    const seatPluginInstall = seat && provider.seatPlugin
+      ? this.installSeatPlugin(seat, provider, {
+          profile: effectiveProfile,
+          config: opts.config,
+          ...(nativeToolGateRequired && providerHookUrls.nativeTool ? { nativeToolUrl: providerHookUrls.nativeTool } : {}),
+          ...(mcpServerUrl ? { mcpUrl: mcpServerUrl } : {}),
+          ...(seat.instructionsText.length > 0 ? { personaText: seat.instructionsText } : {})
+        })
       : null;
-    if (provider.nativeToolGateViaDirectory && nativeToolPolicyRequired && !nativeToolGateDir) {
+    const nativeToolGateDir = seatPluginInstall
+      ? (nativeToolGateRequired && providerHookUrls.nativeTool ? seatPluginInstall : null)
+      : provider.nativeToolGateViaDirectory && providerHookUrls.nativeTool && nativeToolGateRequired
+        ? this.writeSessionNativeToolGateDir(sessionId, (dir) =>
+            provider.nativeToolGateDirectory(effectiveProfile, providerHookUrls.nativeTool!, dir))
+        : null;
+    if (provider.nativeToolGateViaDirectory && nativeToolGateRequired && !nativeToolGateDir) {
       this.releaseSessionLaunchFiles(sessionId);
       throw new SpawnRefusedError(
         'native-tool-policy-unreachable',
         'tool policy plugin enabled but the native tool gate directory could not be installed for this launch'
+      );
+    }
+    // The seat's denies live in the gate: a harness whose hook is rendered by its integration has no file
+    // to check, so the hook URL (verified above) is the wiring; any other must have installed its gate.
+    if (seat?.requiresGate && !provider.nativeToolGateViaLifecycleHooks && !nativeToolGateWired && !nativeToolGateDir) {
+      this.releaseSessionLaunchFiles(sessionId);
+      throw new SpawnRefusedError(
+        'native-tool-policy-unreachable',
+        'persona denies need a native tool gate and this harness could not install one for this launch'
       );
     }
     // Persona flags: inserted AFTER claudeMcpArgs so the persona's
@@ -2213,7 +2296,7 @@ export class PtyManager extends EventEmitter {
           ...mcpApprovalArgs,
            ...(providerIntegration.guidanceArgs ?? []),
            ...(providerIntegration.hookArgs ?? []),
-          ...(nativeToolGateDir?.args ?? []),
+          ...(seatPluginInstall?.args ?? nativeToolGateDir?.args ?? []),
            ...(providerIntegration.authArgs ?? []),
           ...psArgs,
           ...personaArgs,
@@ -2250,6 +2333,8 @@ export class PtyManager extends EventEmitter {
     // `posix_spawnp` does not always honor env PATH the way `execFile` does,
     // so we also resolve the harness basename against the augmented PATH.
     env.PATH = augmentPath(env.PATH ?? process.env.PATH);
+    // A seat harness with a private config home (Grok Build) points at it.
+    if (seatPluginInstall?.env) Object.assign(env, seatPluginInstall.env);
     // Squad seat shims (#675) go first, so a denied command resolves to its shim.
     if (seat?.shimDir) env.PATH = shimFirstPath(seat.shimDir, env.PATH);
     // Drop Claude Code's own nested-session markers before they reach a claude
@@ -3058,6 +3143,8 @@ export class PtyManager extends EventEmitter {
      * treated as `true` so an older caller cannot open a fail-open window.
      */
     nativeToolPolicyRequired?: boolean;
+    /** See {@link create}'s `squadSeat`. The seat plugin is delivered to the remote host over ssh stdin (#804). */
+    squadSeat?: true;
   }): TerminalSession {
     const { remote } = opts;
     // The session record is consumed by the renderer for remote file drops. It
@@ -3203,7 +3290,10 @@ export class PtyManager extends EventEmitter {
     // it the zcc-inbox surface. Set below, inside the tunnel block, only when the
     // flag is on. Overseer stays excluded regardless.
     let remoteMcpUrl: string | undefined;
-    if (wantsRemoteHooks || wantsRemoteExecutionMcp) {
+    // A Squad seat on a plugin-directory harness reaches its gate and MCP tools over the same reverse tunnel
+    // (#804), whether or not the harness has lifecycle hooks of its own.
+    const remoteSeatPlugin = opts.squadSeat && remoteProvider.seatPlugin ? remoteProvider : undefined;
+    if (wantsRemoteHooks || wantsRemoteExecutionMcp || remoteSeatPlugin) {
       const localPort = this.localMcpPort();
       if (localPort !== null) {
         // Deterministic per-session remote loopback port so a reconnect reuses
@@ -3212,7 +3302,8 @@ export class PtyManager extends EventEmitter {
         // ephemeral band. A stale forward from a crashed agent that reused the
         // same port is harmless: sshd rejects the duplicate bind and the hook
         // curl just fails closed (exit 0), never blocking the agent.
-        const remotePort = remotePortForSession(sessionId);
+        // A seat keys its port and its remote directory on the tmux id, which a reconnect keeps.
+        const remotePort = remotePortForSession(remoteSeatPlugin ? tmuxId : sessionId);
         remoteForward = { remotePort, reverse: `${remotePort}:127.0.0.1:${localPort}` };
         const base = `http://127.0.0.1:${remotePort}`;
         // Same identity-in-URL contract as the local path: the session id is
@@ -3239,7 +3330,7 @@ export class PtyManager extends EventEmitter {
         // the route and the agent can't forge it. The provider embeds this URL
         // inline in `--mcp-config` (no remote file). Gated behind the config
         // flag; absent ⇒ the historical MCP-cut-off remote agent.
-        if (opts.config.remoteMcpEnabled || wantsRemoteExecutionMcp) {
+        if (opts.config.remoteMcpEnabled || wantsRemoteExecutionMcp || remoteSeatPlugin) {
           remoteMcpUrl = `${base}/mcp/${opts.projectId}/${sessionId}/${(this.hostServices.sessionCredential ?? controlCredentialForSession)(sessionId)}`;
         }
       }
@@ -3287,6 +3378,11 @@ export class PtyManager extends EventEmitter {
       scope: 'remote',
       ...(opts.skillSettings ? { skillSettings: opts.skillSettings } : {})
     });
+    // A seat without its MCP URL (server not up yet) would run without its execution tools: say so before
+    // the generic tool-policy refusal below.
+    if (remoteSeatPlugin && (!remoteMcpUrl || !remoteForward)) {
+      throw new Error("Squad seat contract can't be delivered: the MCP server is not available yet. Retry once it is up.");
+    }
     // Fail-closed on the remote path too (OBL-018): the native-tool veto rides the
     // reverse-tunnelled /hook/nativetool route. If main requires a tool policy but
     // no such route is reachable (no tunnel / no local MCP port), refuse before spawn.
@@ -3295,6 +3391,45 @@ export class PtyManager extends EventEmitter {
         'native-tool-policy-unreachable',
         'tool policy plugin enabled but native-tool hook endpoint is unavailable for the remote spawn'
       );
+    }
+    // A seat whose persona has denies is enforced only through the gate, so it never starts without one, even
+    // when the tool-policy requirement above is switched off.
+    if (remoteSeatPlugin && !remoteHookUrls?.nativeTool && parseSeatDenyEntries(opts.persona?.deniedTools).length > 0) {
+      throw new SpawnRefusedError(
+        'native-tool-policy-unreachable',
+        'persona denies need the native tool hook endpoint, which is unavailable for the remote spawn'
+      );
+    }
+    // Deliver the seat plugin to the remote host before the interactive session starts: one non-interactive ssh
+    // call carries the files on stdin (no credential in any argv) and confirms the reverse bind.
+    let seatPluginArgs: string[] | undefined;
+    if (remoteSeatPlugin) {
+      if (!remoteMcpUrl || !remoteForward) throw new Error('unreachable: seat tunnel was checked above');
+      const requirements = remoteSeatPlugin.seatRemoteRequirements?.();
+      if (!requirements) throw new Error("Squad seat contract can't be delivered: this harness has no remote seat requirements.");
+      const personaText = planSeatContract({ persona: { appendSystemPrompt: opts.persona?.appendSystemPrompt }, enforceShims: false }).instructionsText;
+      const gateWanted = remoteHookUrls?.nativeTool !== undefined;
+      const bundle = remoteSeatPlugin.seatPlugin!({
+        profile: remoteEffectiveProfile,
+        remote: true,
+        mcpUrl: remoteMcpUrl,
+        ...(gateWanted ? { nativeToolUrl: remoteHookUrls!.nativeTool } : {}),
+        ...(personaText.length > 0 ? { personaText } : {})
+      });
+      if (!bundle) throw new Error("Squad seat contract can't be delivered: the seat plugin could not be prepared for this harness.");
+      const installEnv: NodeJS.ProcessEnv = { ...process.env, PATH: augmentPath(process.env.PATH) };
+      const remoteDir = installRemoteSeatPlugin({
+        target,
+        host: remote.host,
+        jumpOpts: remote.proxyJump ? ['-J', remote.proxyJump] : [],
+        reverse: remoteForward.reverse,
+        reversePort: remoteForward.remotePort,
+        id: tmuxId,
+        dirName: bundle.dirName,
+        files: bundle.files,
+        requirements
+      }, installEnv, this.hostServices.installRemoteSeatPlugin);
+      seatPluginArgs = bundle.args(remoteDir);
     }
     const { cmd: builtCmd, claudeSessionId: remoteClaudeSessionId } = renderRemoteCommand(remoteEffectiveProfile, {
       ...opts,
@@ -3306,6 +3441,7 @@ export class PtyManager extends EventEmitter {
       lifecycle: remoteLifecycle,
       remoteHookUrls,
       remoteMcpUrl,
+      ...(seatPluginArgs ? { seatPluginArgs } : {}),
       scheduled: opts.scheduled,
       mintClaudeSessionId: randomUUID
     });
@@ -3378,7 +3514,11 @@ export class PtyManager extends EventEmitter {
     // folded in here so it rides on the SAME argv the reattach recipe captures —
     // a reconnect re-establishes the `-R` forward for free. Guarded so a
     // hooks-off spawn adds nothing.
-    const forwardOpts = remoteForward ? ['-R', remoteForward.reverse] : [];
+    // A seat's tool gate and MCP tools live behind the forward: if ssh cannot bind it, it exits instead of
+    // leaving an agent running with no way to reach back.
+    const forwardOpts = remoteForward
+      ? ['-R', remoteForward.reverse, ...(remoteSeatPlugin ? ['-o', 'ExitOnForwardFailure=yes'] : [])]
+      : [];
     const sshArgs = [...keepaliveOpts, ...jumpOpts, ...forwardOpts, '-t', target, remoteCmd];
     const spawnEnv: Record<string, string> = {
       ...(process.env as Record<string, string>),

@@ -121,6 +121,13 @@ export interface NativeToolSettledHookDeps {
 
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
+/**
+ * A `tool_use_id` may carry line breaks: Cursor's `Read` and `Write` ids are two parts joined by a newline
+ * (`call-<uuid>-0\nfc_<uuid>_0`). It is only ever hashed into the invocation key, so tab and line breaks
+ * are accepted here; every other control character is still refused.
+ */
+const validToolUseId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value);
 
 /**
  * Main's `/hook/toolsettled/:projectId/:sessionId` handler (OBL-011). Identity
@@ -142,7 +149,7 @@ export function createNativeToolSettledHook(deps: NativeToolSettledHookDeps) {
       const toolUseId = event.tool_use_id;
       const toolName = event.tool_name;
       const input = event.tool_input ?? {};
-      if ((turnId !== null && !validId(turnId)) || !validId(toolUseId) || !validId(toolName) || !isObject(input)) return;
+      if ((turnId !== null && !validId(turnId)) || !validToolUseId(toolUseId) || !validId(toolName) || !isObject(input)) return;
       const invocationId = createHash('sha256')
         .update(JSON.stringify([session.id, turnId, toolUseId, toolName, input]))
         .digest('hex');

@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { PERSONA_REASONING_LEVELS, BUILTIN_PERSONA_SKILLS, normalizeRoles, sanitizePersonaSkills, type Project, type Persona, type CreateTerminalRequest, type PersonaHarnessRoutingV1 } from '@zana-ai/zcc-domain/product';
-import { seedPromptArgs, harnessFamilyOf } from '@zana-ai/zcc-domain/launch-provider';
+import { seedPromptArgs, harnessFamilyOf, VALID_PROFILES } from '@zana-ai/zcc-domain/launch-provider';
 import { personaDropReason, sanitizeHarnessRouting, pushPersonaWarning, type PersonaDropReason, type PersonaLoadWarning } from '@zana-ai/zcc-domain/persona-validation';
 import type { PersonaTeamRegistry } from '../../../../desktop/src/extensions/persona-team-registry.js';
 import { sanitizeLegacyMcpServers } from './persona-mcp-sanitize.js';
@@ -343,7 +343,7 @@ export function ensureReadme(dir: string) {
         '}',
         '```',
         '',
-        '`baseProfile` must be one of `shell`, `claude`, `claude-resume`, `claude-yolo`.',
+        `\`baseProfile\` must be one of ${VALID_PROFILES.map((profile) => `\`${profile}\``).join(', ')}.`,
         '`model` can be `opus`, `sonnet`, `haiku`, or `default` (let Claude decide).',
         '`permissionMode` can be `default`, `acceptEdits`, `plan`, or `bypassPermissions`.',
         '`reasoningLevel` (optional) can be `low`, `medium`, `high`, `xhigh`, or `max`. Claude, Codex, PI and Grok map it to their own effort setting; agents without one ignore it. Any other value skips the persona.',

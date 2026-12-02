@@ -106,7 +106,7 @@ describe('parseNativeToolHookEvent', () => {
     ['a missing tool_use_id', { tool_use_id: undefined }],
     ['an empty tool_use_id', { tool_use_id: '' }],
     ['an oversized tool_use_id', { tool_use_id: 'x'.repeat(513) }],
-    ['a tool_use_id with a newline', { tool_use_id: 'a\nb' }],
+    ['a tool_use_id with a NUL', { tool_use_id: 'a\u0000b' }],
     ['a numeric tool_use_id', { tool_use_id: 12 }],
     ['a missing tool_name', { tool_name: undefined }],
     ['an empty tool_name', { tool_name: '' }],
@@ -121,6 +121,10 @@ describe('parseNativeToolHookEvent', () => {
     ['a numeric tool_input', { tool_input: 1 }]
   ])('rejects %s', (_label, change) => {
     expect(parse({ ...codexEvent, ...change })).toBeNull();
+  });
+
+  it('accepts a tool_use_id with a line break, as Cursor sends for Read and Write', () => {
+    expect(parse({ ...codexEvent, tool_use_id: 'call-1-0\nfc_1_0' })).not.toBeNull();
   });
 
   it('rejects input too deeply nested to re-serialise instead of throwing', () => {

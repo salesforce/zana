@@ -13,8 +13,15 @@ describe('parseNativeToolHookEvent', () => {
   });
   it.each([
     ['not json', 'nope'], ['array', '[]'], ['missing tool', event({ tool_name: undefined })],
-    ['bad turn', event({ turn_id: '' })], ['array input', event({ tool_input: [] })], ['control char id', event({ tool_use_id: 'a\nb' })]
+    ['bad turn', event({ turn_id: '' })], ['array input', event({ tool_input: [] })], ['control char id', event({ tool_use_id: 'a\u0000b' })], ['empty id', event({ tool_use_id: '' })]
   ])('rejects %s', (_label, body) => { expect(parseNativeToolHookEvent('s1', body)).toBeNull(); });
+  it('accepts the line break inside a Cursor Read/Write tool_use_id (live payload, #804)', () => {
+    const id = 'call-a9efbe21-e427-4b81-a7a7-73f6fbe02447-0\nfc_55be51d5-2fa2-979d-a9b7-8abf772d5608_0';
+    const call = parseNativeToolHookEvent('s1', event({ tool_use_id: id, tool_name: 'Read', tool_input: { file_path: '/p/y.txt' } }));
+    expect(call?.toolName).toBe('Read');
+    expect(call?.invocationId).toMatch(/^[0-9a-f]{64}$/);
+    expect(parseNativeToolHookEvent('s1', event({ tool_use_id: `${id}\r\t` }))).not.toBeNull();
+  });
   it('reads absent tool_input as an empty object and ignores forged identity keys', () => {
     expect(parseNativeToolHookEvent('s1', event({ tool_input: undefined, session_id: 'forged', project_id: 'x' }))?.input).toEqual({});
   });

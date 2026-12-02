@@ -49,4 +49,11 @@ describe('GrokProvider', () => {
     expect(provider.executionContribution('grok.execution.interactive')).toEqual({});
     expect(provider.executionContribution('grok.execution.accept-edits')).toEqual({});
   });
+
+  it('reads Grok tool calls and builds the seat plugin through the provider seam', () => {
+    expect(provider.canonicalToolName('run_terminal_command', { command: 'git push' })).toEqual({ kind: 'shell', command: 'git push' });
+    expect(provider.canonicalToolName('run_terminal_command', {})).toBeUndefined();
+    expect(provider.seatPlugin({ nativeToolUrl: 'http://127.0.0.1:1/hook/nativetool/p/s' } as never)?.dirName).toBeTruthy();
+    expect(provider.seatPlugin({} as never)).toBeNull();
+  });
 });

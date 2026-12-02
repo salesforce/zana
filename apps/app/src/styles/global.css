@@ -19330,6 +19330,14 @@ body.resizing-col .explorer-resizer:active::after {
   gap: 12px;
 }
 
+.persona-form-hint--warning {
+  border-left: 3px solid var(--warning, #d29922);
+  padding: 6px 10px;
+  color: var(--text-primary, inherit);
+  background: color-mix(in srgb, var(--warning, #d29922) 10%, transparent);
+  border-radius: 4px;
+}
+
 .persona-form-hint {
   margin-top: 4px;
 }

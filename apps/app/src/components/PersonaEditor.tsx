@@ -14,6 +14,7 @@ import {
   type HarnessFamily, type LaunchProfileId, type Persona, type PersonaInput, type PersonaReasoningLevel } from '@zana-ai/zcc-domain/product';
 import {
   harnessFamilyOf,
+  isCursorProfile,
   profileLabel,
   providerCapabilities,
   providerUiSchema,
@@ -958,6 +959,7 @@ function PersonaForm({
             />
           </div>
 
+
         {!baseProfile ? (
           <div className="persona-portable-routing" data-testid="persona-portable-routing">
               <div className="scheduler-form-field">
@@ -1006,6 +1008,12 @@ function PersonaForm({
           <StencilForm label={`Loading ${profileLabel(baseProfile as LaunchProfileId)} settings`} />
         )}
         </div>
+
+        {baseProfile && isCursorProfile(baseProfile) && baseProfile !== 'cursor-yolo' && (
+          <p className="settings-help persona-form-hint persona-form-hint--warning" role="status" data-testid="persona-cursor-seat-hint">
+            <strong>Cannot run as a Squad seat.</strong> {profileLabel(baseProfile)} asks for approval on every tool call, so it cannot run unattended. A Squad launch with this persona is refused. Choose {profileLabel('cursor-yolo')} to use it in a Squad.
+          </p>
+        )}
 
         {showReasoning && (
           <div className="scheduler-form-field">

@@ -29,17 +29,29 @@
  * dispatches through the interface.
  */
 
+import { execFileSync } from 'node:child_process';
+import { augmentPath } from '../../env.js';
 import type { AppConfig, LaunchProfileId } from '@zana-ai/zcc-domain/product';
 import type {
   HarnessAuthInjection,
   RemoteCommandInput,
   RemoteCommandResult,
-  ResolvedLaunch
+  ResolvedLaunch,
+  SeatPluginBundle,
+  SeatRemoteRequirements,
+  SeatPluginInput,
+  SeatToolCall,
+  SeatToolContext
 } from '../launch-provider.js';
+import type { SeatDenyEntry } from '../../squad-seat-deny.js';
+import { cursorSeatToolCall, cursorUnmappableSeatDeny } from './seat-tools.js';
 import type { HarnessAuthCredential, HarnessAuthKey } from '../../harness-auth.js';
 import { BaseLaunchProvider } from '../base-provider.js';
 import type { HarnessModelTarget, ModelLevel } from "@zana-ai/zcc-domain/harness-adapter";
 import { cursorNativeToolGateArgs, cursorNativeToolGateFiles } from './native-tool-gate.js';
+import { cursorSeatPlugin } from './seat-plugin.js';
+import { grokSeatPlugin } from '../grok/seat-delivery.js';
+import { grokSeatToolCall } from '../grok/seat-tools.js';
 import { facetSupport, type TrustedHarnessAdapter } from '../adapter-contract.js';
 import { overlayDiscoveredModels } from '../discovered-model-evidence.js';
 
@@ -135,14 +147,52 @@ function cursorBinary(config: AppConfig): string {
   return config.cursorBinary || 'cursor-agent';
 }
 
+/** Which engine answers to `cursor-agent`: the legacy CLI prints a date version (`2026.12.01-abc`), Grok Build prints `grok 2.x`. */
+export function cursorEngineOf(versionOutput: string): 'legacy' | 'grok' | 'unknown' {
+  const first = versionOutput.trim().split('\n')[0] ?? '';
+  if (/^\d{4}\.\d{1,2}\.\d{1,2}/.test(first)) return 'legacy';
+  return /^grok\b/i.test(first) ? 'grok' : 'unknown';
+}
+
+/** Refusal for an engine this seat delivery does not know. Grok Build is delivered through its own seat home (#804). */
+export function cursorEngineRefusal(versionOutput: string): string | undefined {
+  if (cursorEngineOf(versionOutput) !== 'unknown') return undefined;
+  const first = versionOutput.trim().split('\n')[0] ?? '';
+  return `cursor-agent here is "${first.slice(0, 60) || 'unknown'}", an engine whose seat delivery is not known; a Cursor seat cannot enforce its persona denies on it (#804).`;
+}
+
+/** How long one `--version` answer is reused. */
+const VERSION_PROBE_TTL_MS = 5_000;
+
 export class CursorProvider extends BaseLaunchProvider {
   readonly id = 'cursor-agent';
-  /** Squad seat contract (#675, D1). No per-session MCP flag or env, so no execution tools; seats are refused in every Squad launch (D7), durable or not. */
-  readonly refusedForSquads = true;
+  /**
+   * Squad seat contract (#804). Persona text goes through the per-session plugin's sessionStart hook, denies
+   * through its preToolUse gate, zcc-inbox through its MCP server, on a local or a remote (ssh) Project.
+   * Seats need the unrestricted profile: without `--force` every tool call prompts, so `cursor` and
+   * `cursor-resume` are refused as seats with a message naming the profile to use instead.
+   */
+  readonly squadSeat = {
+    instructions: true,
+    commandDeny: 'gate' as const,
+    executionTools: true,
+    foldPersonaIntoGuidance: false,
+    requiresUnrestrictedProfile: true,
+    remoteGate: true
+  };
   /** Same as Claude: CLI Agent / Modern send thread-catalog ids (`default`, `grok-4.6`). */
   readonly acceptsUnlistedModelTargets = true;
   // The native tool veto is a plugin directory named on argv (`--plugin-dir`); local launches only.
   readonly nativeToolGateViaDirectory = true;
+
+  // Vocabulary for the seat deny gate (#804): maps Cursor's preToolUse tool names to the canonical deny vocabulary.
+  canonicalToolName(toolName: string, input: Record<string, unknown>, _context?: SeatToolContext): SeatToolCall | undefined {
+    return cursorSeatToolCall(toolName, input) ?? grokSeatToolCall(toolName, input);
+  }
+
+  unmappableSeatDeny(entry: SeatDenyEntry): string | undefined {
+    return cursorUnmappableSeatDeny(entry);
+  }
   private discoveredModels: readonly HarnessModelTarget[] = [];
 
   get adapter(): TrustedHarnessAdapter {
@@ -174,9 +224,9 @@ export class CursorProvider extends BaseLaunchProvider {
   }
 
   modelContribution(targetId: string, level?: ModelLevel) {
-    // ACP already refuses to forward Auto sentinels (`auto` / `default`) because
-    // cursor-agent rejects them. Same for CLI `--model`: omit and keep the
-    // agent's own pin rather than crash the TUI.
+    // Omit `--model` for the Auto sentinels (`auto` / `default`) so the agent keeps its own pin. The CLI
+    // does accept `--model auto` (spike, #804), so omitting is a choice, not a workaround: `auto` routing
+    // is what the agent does when no model is named. ACP still refuses to forward the sentinels.
     if (targetId === 'auto' || targetId === 'default') return {};
     return { args: ['--model', targetId] };
   }
@@ -247,6 +297,62 @@ export class CursorProvider extends BaseLaunchProvider {
   // concept. All of these are v1 follow-ups if cursor-agent grows a config-path
   // flag. See findings/multi-provider/A5-*.
 
+  /** Seat plugin (#804): MCP server, persona hook and gate in one per-session directory. */
+  seatPlugin(input: SeatPluginInput): SeatPluginBundle | null {
+    // A remote seat always gets the legacy plugin: the remote install refuses any other engine.
+    if (!input.remote && this.localEngine(input) === 'grok') return grokSeatPlugin(input);
+    return cursorSeatPlugin(input);
+  }
+
+  private readonly versionCache = new Map<string, { at: number; out: string | undefined }>();
+
+  /**
+   * `cursor-agent --version` output, or undefined when it cannot run. One seat launch asks several times, so
+   * an answer is reused for a few seconds: the probes then agree, and a slow binary blocks once, not once per ask.
+   * Overridable in tests.
+   */
+  protected cursorVersionOutput(binary = 'cursor-agent'): string | undefined {
+    const cached = this.versionCache.get(binary);
+    if (cached && Date.now() - cached.at < VERSION_PROBE_TTL_MS) return cached.out;
+    let out: string | undefined;
+    try {
+      out = execFileSync(binary, ['--version'], { encoding: 'utf8', timeout: 10_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: augmentPath(process.env.PATH) } });
+    } catch { out = undefined; }
+    this.versionCache.set(binary, { at: Date.now(), out });
+    return out;
+  }
+
+  private localEngine(input?: SeatPluginInput): 'legacy' | 'grok' | 'unknown' | undefined {
+    // Probe the binary the launch will run: a configured `cursorBinary` can be a different install than the PATH one.
+    const out = this.cursorVersionOutput(input?.config ? cursorBinary(input.config) : undefined);
+    return out === undefined ? undefined : cursorEngineOf(out);
+  }
+
+  /** Refuse a local seat when the engine behind `cursor-agent` is unknown (#804). */
+  seatLocalRefusal(input?: SeatPluginInput): string | undefined {
+    const binary = input?.config ? cursorBinary(input.config) : 'cursor-agent';
+    const out = this.cursorVersionOutput(binary);
+    // A binary that cannot run is refused here: guessing an engine would deliver the wrong seat files and the seat would start without its tools and denies.
+    if (out === undefined) return `Cursor seat cannot start: "${binary}" is missing or does not run. Install cursor-agent, or set the Cursor binary path in Settings (#804).`;
+    return cursorEngineRefusal(out);
+  }
+
+  /** On Grok Build the seat's sessions live in its per-seat home, so a later launch cannot reopen them. */
+  seatSessionNotResumable(input?: SeatPluginInput): boolean {
+    return this.localEngine(input) === 'grok';
+  }
+
+  /** A remote Cursor seat needs cursor-agent on the PATH and a logged-in account there (`status` reports a logged-out CLI). */
+  seatRemoteRequirements(): SeatRemoteRequirements {
+    return {
+      binary: 'cursor-agent',
+      engineRefusal:
+        'cursor-agent on {host} is not the legacy Cursor CLI (for example Grok Build); remote seats on that engine are not supported yet, because they could not enforce persona denies',
+      authCheck: 'case "$(cursor-agent --version </dev/null 2>&1 | head -n 1)" in [0-9][0-9][0-9][0-9].*) ;; *) echo ZCC_SEAT_ERR=engine; exit 25 ;; esac; ' +
+        'if cursor-agent status </dev/null 2>&1 | grep -qi "not logged in"; then echo ZCC_SEAT_ERR=auth; exit 24; fi'
+    };
+  }
+
   nativeToolGateDirectory(_profile: LaunchProfileId, nativeToolUrl: string, dir: string) {
     return { files: cursorNativeToolGateFiles(nativeToolUrl), args: cursorNativeToolGateArgs(dir) };
   }
@@ -254,7 +360,7 @@ export class CursorProvider extends BaseLaunchProvider {
   buildRemoteCommand(input: RemoteCommandInput): RemoteCommandResult {
     // Relies on `cursor-agent` being on the remote PATH (mirrors the claude
     // remote path, which uses the bare `claude` name rather than a local path).
-    return this.simpleRemoteExec(input, 'cursor-agent');
+    return this.simpleRemoteExec(input, 'cursor-agent', input.seatPluginArgs ?? []);
   }
 
   title(profile: LaunchProfileId): string {

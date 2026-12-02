@@ -180,6 +180,11 @@ export interface RemoteCommandInput {
    */
   remoteMcpUrl?: string;
   /**
+   * Argv that loads an already-installed Squad seat plugin on the remote host (#804). Set by `createRemote`
+   * only for a seat, after the plugin directory was delivered; a builder splices it before the per-tab args.
+   */
+  seatPluginArgs?: string[];
+  /**
    * Whether this launch is a scheduled/headless run — threaded so the remote
    * MCP path can add `schedule_report` to the inbox allowlist and the
    * run-report guidance, mirroring the local `create()` `scheduled` flag. Only
@@ -246,12 +251,78 @@ export interface RemoteCommandResult {
 export interface SquadSeatCapability {
   /** The harness can carry the persona's `appendSystemPrompt`. */
   readonly instructions: boolean;
-  /** How the persona's command denylist is enforced: by the harness itself, by a Zana PATH shim, or not at all (`shim` is kept for provider opt-in and tested even when no shipped harness declares it). */
-  readonly commandDeny: 'native' | 'shim' | 'none';
+  /** How the persona's command denylist is enforced: by the harness itself (`native`, argv), by main's native-tool gate (`gate`: the harness relays every PreToolUse to main, which denies a persona-denied call; see `squad-seat-deny.ts`), by a Zana PATH shim, or not at all (`shim` is kept for provider opt-in and tested even when no shipped harness declares it). */
+  readonly commandDeny: 'native' | 'shim' | 'gate' | 'none';
   /** The harness can reach the zcc-inbox execution tools. */
   readonly executionTools: boolean;
   /** Persona text rides inside the composed guidance value (one `developer_instructions`-style override). */
   readonly foldPersonaIntoGuidance: boolean;
+  /**
+   * The `gate` enforcement also works for a seat on a remote (ssh) project. Absent means it does not,
+   * so a remote seat whose persona has denies is refused. Read it through `deliversRemotely`.
+   */
+  readonly remoteGate?: boolean;
+  /**
+   * The harness can only run a seat unattended on its unrestricted profile (it prompts for every tool
+   * call otherwise), so a seat on any other profile of this harness is refused.
+   */
+  readonly requiresUnrestrictedProfile?: boolean;
+}
+
+/** What a harness that delivers a seat through a per-session plugin directory needs to build it. */
+export interface SeatPluginInput {
+  readonly profile: LaunchProfileId;
+  /** App config of the launch, so a provider can probe the binary it will actually run (for example a configured path). */
+  readonly config?: AppConfig;
+  /** Where the gate hook posts each pending tool call; absent when no gate is wanted for this seat. */
+  readonly nativeToolUrl?: string;
+  /** The zcc-inbox MCP URL, credential included (the credential is the last path segment). */
+  readonly mcpUrl?: string;
+  /** Persona text the harness prints into the model's context on start. */
+  readonly personaText?: string;
+  /** The plugin is installed on a remote host: its gate refreshes the directory's timestamp so the remote sweep spares a live seat. */
+  readonly remote?: boolean;
+}
+
+/** What a remote host must provide before a seat plugin can run there (checked by the remote install call). */
+export interface SeatRemoteRequirements {
+  /** Executable that must be on the remote PATH. */
+  readonly binary: string;
+  /** Optional POSIX sh snippet that prints `ZCC_SEAT_ERR=auth` and exits non-zero when the harness is logged out there. */
+  readonly authCheck?: string;
+  /** Refusal text when the check prints `ZCC_SEAT_ERR=engine` (the remote binary is an engine this provider cannot gate). ; `{host}` stands for the host name. */
+  readonly engineRefusal?: string;
+}
+
+/** A seat plugin directory: written under the seat root, named on argv, removed with the root. */
+export interface SeatPluginBundle {
+  /** Fixed directory basename; the model-visible tool names derive from it. */
+  readonly dirName: string;
+  readonly files: ReadonlyArray<{ path: string; contents: string }>;
+  /** Argv that loads the directory (and trusts the workspace); `dir` is the directory's absolute path. */
+  readonly args: (dir: string) => string[];
+  /** Extra per-seat setup that must exist before launch (a private config home); runs once the seat root exists. Returns env for the spawn. Throws a refusal. */
+  readonly prepare?: (root: string) => { env: Record<string, string> };
+}
+
+/**
+ * One tool call as a harness reports it in PreToolUse, reduced to the kinds a persona deny can name
+ * (`canonicalToolName`). The vocabulary lives in the providers (Rule 6); core only sees these kinds.
+ */
+export type SeatToolCall =
+  /** A shell command. A list of argv words is joined with spaces by the provider. */
+  | { readonly kind: 'shell'; readonly command: string }
+  /** A file create, edit or delete. `paths` is undefined when the harness payload does not carry them. */
+  | { readonly kind: 'write'; readonly paths: readonly string[] | undefined }
+  /** An MCP tool. `server` is set when the harness names it; otherwise `qualifiedName` is the harness's joined form (or neither, and a server-scoped deny cannot be matched). */
+  | { readonly kind: 'mcp'; readonly server?: string; readonly tool?: string; readonly qualifiedName?: string }
+  /** A tool the provider lists as known not to change files, run commands or reach a server. */
+  | { readonly kind: 'safe' };
+
+/** Facts main knows about the seat session that a provider needs to read a tool name. */
+export interface SeatToolContext {
+  /** The persona's MCP server allowlist; absent means every configured server. */
+  readonly mcpServers?: readonly string[];
 }
 
 /**
@@ -280,6 +351,20 @@ export interface LaunchProvider {
   readonly squadSeat?: SquadSeatCapability;
   /** The harness can never be a Squad seat, durable or not (D7); the Squad preflight refuses it in every launch. */
   readonly refusedForSquads?: boolean;
+  /** Why this harness declares no Squad seat capability. Every provider declares either a `squadSeat` capability or this reason (guarded by `seat-decision.guard.test.ts`). */
+  readonly seatRefusalReason?: string;
+
+  /**
+   * Map a PreToolUse `tool_name` and `tool_input` to a canonical {@link SeatToolCall}. Case-sensitive and
+   * exact. Undefined means the name (or its input) is not recognised: a seat with persona denies
+   * denies that call, naming the tool. Only a `gate` seat harness implements it.
+   */
+  canonicalToolName?(toolName: string, input: Record<string, unknown>, context?: SeatToolContext): SeatToolCall | undefined;
+  /**
+   * Why the gate cannot express this persona deny on this harness, or undefined when it can. A seat
+   * whose persona has such an entry is refused (OD9), naming the entry.
+   */
+  unmappableSeatDeny?(entry: import('../squad-seat-deny.js').SeatDenyEntry): string | undefined;
 
   /** Build safe provider-declared metadata from trusted launch resolution. */
   launchMetadata(input: {
@@ -552,6 +637,30 @@ export interface LaunchProvider {
    * a remote launch has no host-local directory to name, so it carries no veto.
    */
   readonly nativeToolGateViaDirectory?: boolean;
+  /**
+   * The harness's own lifecycle hooks (rendered from `lifecycle.nativeTool` by its integration) relay
+   * PreToolUse to the native-tool route, so no separate gate file or directory exists. Lets the seat
+   * deny gate (`commandDeny: 'gate'`) know the veto is wired whenever the hook URL is.
+   */
+  readonly nativeToolGateViaLifecycleHooks?: boolean;
+
+  /**
+   * A harness that carries a Squad seat's MCP server, persona text and gate in one per-session plugin
+   * directory builds it here (#804). Returns null when it has nothing to deliver for the input.
+   */
+  seatPlugin?(input: SeatPluginInput): SeatPluginBundle | null;
+  /** Why the installed CLI cannot carry a seat even though the harness supports it (wrong engine behind the binary name), or undefined. Local launches only; remote uses `seatRemoteRequirements`. */
+  seatLocalRefusal?(input?: SeatPluginInput): string | undefined;
+
+  /**
+   * True when a local seat's native session cannot be reopened by a later launch, so a restore or respawn must
+   * start a fresh session instead of `--resume` (the persona and gate are re-sent on every launch). Grok Build
+   * keeps a seat's sessions in the seat's own home, which goes away with the seat (#804).
+   */
+  seatSessionNotResumable?(input?: SeatPluginInput): boolean;
+
+  /** What a remote host needs for this harness's seat plugin; required alongside `squadSeat.remoteGate`. */
+  seatRemoteRequirements?(): SeatRemoteRequirements;
 
   /**
    * Files of a per-session gate directory whose pre-tool hook asks

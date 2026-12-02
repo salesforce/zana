@@ -164,6 +164,26 @@ inputs into separate contribution slots. Preserve their existing argv and
 environment merge order. Do not collapse them into one unordered collection or
 move a contribution because a CLI happens to accept it in another position.
 
+## Declare Squad seat support
+
+Every provider decides whether it can be a Squad seat (a durable CLI session that carries a persona). It declares either a `squadSeat` capability or `refusedForSquads` with a `seatRefusalReason`; `seat-decision.guard.test.ts` fails a provider that declares neither.
+
+| Member | Meaning |
+|---|---|
+| `squadSeat.instructions` | The CLI can carry the persona's system prompt. |
+| `squadSeat.commandDeny` | How persona denies are enforced: `native` (the CLI's own argv), `gate` (the CLI relays every PreToolUse to main's native-tool route, which denies a persona-denied call), `shim` (PATH shim) or `none`. |
+| `squadSeat.executionTools` | The seat can reach the zcc-inbox execution tools. |
+| `squadSeat.foldPersonaIntoGuidance` | Persona text rides inside the one composed guidance value. |
+| `squadSeat.requiresUnrestrictedProfile` | The CLI prompts for every tool call except on its unrestricted profile, so a seat on any other profile is refused (Cursor: `cursor-yolo`). |
+| `squadSeat.remoteGate` | The `gate` also works on a remote (ssh) Project. Absent means a remote seat with denies is refused. Requires `seatRemoteRequirements()`. |
+| `canonicalToolName(name, input)` | Required for `gate`. Maps the CLI's tool name and input to a shell, write or MCP call; an unrecognised name is denied. Case-sensitive and exact. |
+| `unmappableSeatDeny(entry)` | Returns why the gate cannot express a persona deny, so the seat is refused naming the entry. |
+| `seatPlugin(input)` | For a CLI that loads a per-session plugin directory carrying the MCP server, persona text and gate hook. The bundle may add `prepare(root)`, which builds other seat-scoped state under the seat root and returns env for the spawn (Grok: a per-seat `GROK_HOME`, because its plugin loader carries hooks only). |
+| `seatLocalRefusal()` | Returns why this machine cannot deliver a local seat (Cursor: `cursor-agent` is neither the legacy CLI nor Grok Build). |
+| `refusedForSquads`, `seatRefusalReason` | The CLI can never be a seat; the reason is shown in the refusal. |
+
+The gate is a guardrail for an agent that follows its rules, not a sandbox. Test the gate through main's real route and, for a plugin directory delivered over ssh, through the built app; see `docs/live-zana-verification.md`.
+
 ## Preserve the trust boundary
 
 The harness SDK, `@zcc/harness-sdk`, is a dependency-free contract package. It

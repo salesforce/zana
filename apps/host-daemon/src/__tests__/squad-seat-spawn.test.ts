@@ -84,6 +84,13 @@ function declareShimCapability(profile: string): () => void {
   Object.defineProperty(provider, 'squadSeat', { ...original, value: { ...(original.value as object), commandDeny: 'shim' } });
   return () => Object.defineProperty(provider, 'squadSeat', original);
 }
+/** No registered harness sets `refusedForSquads` now; flag one for the duration of `run` to exercise the spawn-time refusal. */
+function withRefusedProvider(profile: string, run: () => void) {
+  const provider = providerFor(profile as never) as { refusedForSquads?: boolean };
+  Object.defineProperty(provider, 'refusedForSquads', { value: true, configurable: true, writable: true });
+  try { run(); } finally { delete provider.refusedForSquads; }
+}
+
 function create(
   mgr: PtyManager,
   profile: string,
@@ -157,11 +164,24 @@ describe('Squad seat contract in PtyManager', () => {
       expect(values[0]).toContain('PERSONA-ROLE-CONTRACT');
     });
 
-    it('lists advisory entries in the seat instructions (REQ-9)', () => {
-      create(mgr, 'codex', personaFor('codex', { appendSystemPrompt: PERSONA_TEXT, deniedTools: ['Edit(./secrets/**)'] }));
+    it('enforces denies through the gate, not as advisory lines (#804)', () => {
+      create(mgr, 'codex', personaFor('codex', { appendSystemPrompt: PERSONA_TEXT, deniedTools: ['Bash(git push:*)', 'Write'] }));
       const value = developerInstructions(spawns[0]!.args)[0]!;
-      expect(value).toContain('not mechanically enforced');
-      expect(value).toContain('Edit(./secrets/**)');
+      expect(value).toContain('PERSONA-ROLE-CONTRACT');
+      expect(value).not.toContain('not mechanically enforced');
+      expect(value).not.toContain('git push');
+    });
+
+    it('refuses a deny the gate cannot express, naming the entry and harness (OD9)', () => {
+      expect(() => create(mgr, 'codex', personaFor('codex', { deniedTools: ['Edit(./secrets/**)'] }))).toThrow(/"Edit\(\.\/secrets\/\*\*\)" and .*cannot enforce that/);
+      expect(spawns).toHaveLength(0);
+    });
+
+    it('refuses to launch a seat with denies when the native-tool hook endpoint is unavailable (R17)', () => {
+      // nativeToolPolicyRequired:false means no plugin policy needs the gate; the persona denies still do.
+      const bare = new PtyManager();
+      expect(() => create(bare, 'codex', personaFor('codex', { deniedTools: ['Write'] }), { nativeToolPolicyRequired: false })).toThrow(/native tool hook endpoint/);
+      expect(spawns).toHaveLength(0);
     });
   });
 
@@ -209,15 +229,15 @@ describe('Squad seat contract in PtyManager', () => {
     beforeEach(() => { undeclare = declareShimCapability('opencode'); });
     afterEach(() => undeclare());
 
-    it('decision B: a real OpenCode seat makes no shim directory and lists the denies as advisory lines', () => {
+    it('a real OpenCode seat makes no shim directory and lists no advisory lines: the gate enforces the denies (#804)', () => {
       undeclare();
-      create(mgr, 'opencode', personaFor('opencode', { deniedTools: denied }));
+      create(mgr, 'opencode', personaFor('opencode', { appendSystemPrompt: PERSONA_TEXT, deniedTools: denied }));
       const call = spawns[0]!;
       expect(call.env.PATH ?? '').not.toContain('zcc-seat-');
       const file = JSON.parse(call.env.OPENCODE_CONFIG_CONTENT).instructions[0] as string;
       const text = readFileSync(file, 'utf8');
-      expect(text).toContain('not mechanically enforced');
-      for (const entry of denied) expect(text).toContain(entry);
+      expect(text).toContain('PERSONA-ROLE-CONTRACT');
+      expect(text).not.toContain('not mechanically enforced');
       undeclare = declareShimCapability('opencode');
     });
 
@@ -325,7 +345,7 @@ describe('Squad seat contract in PtyManager', () => {
     });
 
     it('fails closed when a harness that can never be a Squad seat reaches the spawn (Q3)', () => {
-      expect(() => create(mgr, 'cursor', personaFor('cursor', { appendSystemPrompt: PERSONA_TEXT }))).toThrow(/cannot run as a Squad seat/);
+      withRefusedProvider('pi', () => expect(() => create(mgr, 'pi', personaFor('pi', { appendSystemPrompt: PERSONA_TEXT }))).toThrow(/cannot run as a Squad seat/));
     });
 
     it('fails closed when the persona has text the harness cannot carry, as after an edit before a restore (A1)', () => {
@@ -343,7 +363,7 @@ describe('Squad seat contract in PtyManager', () => {
     });
 
     it('fails a remote seat on a harness that can never be a Squad seat', () => {
-      expect(() => create(mgr, 'cursor', personaFor('cursor'), { remote })).toThrow(/cannot run as a Squad seat/);
+      withRefusedProvider('pi', () => expect(() => create(mgr, 'pi', personaFor('pi'), { remote })).toThrow(/cannot run as a Squad seat/));
     });
 
     it('does not run the check for a remote launch without the seat marker (existing behaviour)', () => {

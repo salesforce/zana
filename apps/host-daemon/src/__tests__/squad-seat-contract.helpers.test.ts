@@ -8,10 +8,10 @@ import { planSeatContract } from '../squad-seat-contract.js';
 describe('provider squadSeat declarations (D1)', () => {
   it.each([
     ['claude', { instructions: true, commandDeny: 'native', executionTools: true, foldPersonaIntoGuidance: false }],
-    ['codex', { instructions: true, commandDeny: 'none', executionTools: true, foldPersonaIntoGuidance: true }],
-    ['opencode', { instructions: true, commandDeny: 'none', executionTools: true, foldPersonaIntoGuidance: false }],
-    ['cursor', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }],
-    ['grok', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }],
+    ['codex', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: true }],
+    ['opencode', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false }],
+    ['cursor', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false, requiresUnrestrictedProfile: true, remoteGate: true }],
+    ['grok', { instructions: true, commandDeny: 'gate', executionTools: true, foldPersonaIntoGuidance: false, requiresUnrestrictedProfile: true }],
     ['shell', { instructions: false, commandDeny: 'none', executionTools: false, foldPersonaIntoGuidance: false }]
   ] as const)('%s declares its seat capability', (profile, expected) => {
     expect(providerFor(profile as never).squadSeat).toEqual(expected);

@@ -66,9 +66,13 @@ import type {
   McpToolApproval,
   RemoteCommandResult,
   ResolvedLaunch,
+  SeatToolCall,
+  SeatToolContext,
   SquadSeatCapability,
   UserMcpEnumeration
 } from '../launch-provider.js';
+import type { SeatDenyEntry } from '../../squad-seat-deny.js';
+import { codexSeatToolCall, codexUnmappableSeatDeny } from './seat-tools.js';
 
 import type { HarnessAuthCredential, HarnessAuthKey } from '../../harness-auth.js';
 import { BaseLaunchProvider } from '../base-provider.js';
@@ -223,13 +227,23 @@ function codexOptionArgs(
 
 export class CodexProvider extends BaseLaunchProvider {
   readonly id = 'codex';
-  /** Squad seat contract (#675, D1). Persona text folds into the single developer_instructions value. No denylist: u-spike showed a PATH shim loses to the login shell path_helper (shim-wins: no). */
+  /** Squad seat contract (#675, D1). Persona text folds into the single developer_instructions value. The denylist is enforced by main's native-tool gate (#804; a PATH shim lost to the login shell path_helper). No `remoteGate`: a remote Codex seat stays refused. */
   readonly squadSeat: SquadSeatCapability = {
     instructions: true,
-    commandDeny: 'none',
+    commandDeny: 'gate',
     executionTools: true,
     foldPersonaIntoGuidance: true
   };
+  // The veto is the lifecycle `PreToolUse` hook rendered from `lifecycle.nativeTool`; no gate file.
+  readonly nativeToolGateViaLifecycleHooks = true;
+
+  canonicalToolName(toolName: string, input: Record<string, unknown>, _context?: SeatToolContext): SeatToolCall | undefined {
+    return codexSeatToolCall(toolName, input);
+  }
+
+  unmappableSeatDeny(entry: SeatDenyEntry): string | undefined {
+    return codexUnmappableSeatDeny(entry);
+  }
   /** Same as Claude: CLI Agent / Modern send thread-catalog ids (`gpt-5.5`, …). */
   readonly acceptsUnlistedModelTargets = true;
   private discoveredModels: readonly HarnessModelTarget[] = [];

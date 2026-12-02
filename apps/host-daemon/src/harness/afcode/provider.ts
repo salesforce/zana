@@ -41,6 +41,8 @@ const AFCODE_ADAPTER: TrustedHarnessAdapter = {
 
 export class AfcodeProvider extends BaseLaunchProvider {
   readonly id = 'afcode';
+  /** Not built: no MCP, persona text or deny channel has been proven on a real binary. Tracked in #996. */
+  readonly seatRefusalReason = 'No seat delivery surface proven yet (#996)';
   readonly adapter = AFCODE_ADAPTER;
   // Both native displays enable bracketed paste after startup/terminal probes.
   // The earlier banner is not readiness: input sent there can be discarded.

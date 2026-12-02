@@ -56,9 +56,13 @@ import type {
   RemoteCommandInput,
   RemoteCommandResult,
   ResolvedLaunch,
+  SeatToolCall,
+  SeatToolContext,
   SquadSeatCapability,
   UserMcpEnumeration
 } from '../launch-provider.js';
+import type { SeatDenyEntry } from '../../squad-seat-deny.js';
+import { openCodeSeatToolCall, openCodeUnmappableSeatDeny } from './seat-tools.js';
 import { enumerateOpenCodeUserMcpServers } from './user-mcp-servers.js';
 import { createOpenCodeApiErrorProducer } from './api-error-producer.js';
 
@@ -529,13 +533,21 @@ export function classifyOpenCodePaneCommand(command: string): AgentLiveness {
 
 export class OpenCodeProvider extends BaseLaunchProvider {
   readonly id = 'opencode';
-  /** Squad seat contract (#675, D1). Persona text rides an instructions file. Denylist stays none until the pane-side PATH delivery is built and re-proven (u-spike: shim-wins: no). */
+  /** Squad seat contract (#675, D1). Persona text rides an instructions file. The denylist is enforced by main's native-tool gate (#804; the PATH shim lost to the login shell, u-spike: shim-wins: no). No `remoteGate`: a remote OpenCode seat stays refused. */
   readonly squadSeat: SquadSeatCapability = {
     instructions: true,
-    commandDeny: 'none',
+    commandDeny: 'gate',
     executionTools: true,
     foldPersonaIntoGuidance: false
   };
+
+  canonicalToolName(toolName: string, input: Record<string, unknown>, context?: SeatToolContext): SeatToolCall | undefined {
+    return openCodeSeatToolCall(toolName, input, context);
+  }
+
+  unmappableSeatDeny(entry: SeatDenyEntry): string | undefined {
+    return openCodeUnmappableSeatDeny(entry);
+  }
 
   /**
    * The shared (registry singleton) adapter has no installation-specific models.

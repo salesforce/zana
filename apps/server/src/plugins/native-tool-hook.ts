@@ -25,6 +25,12 @@ export interface NativeToolPolicyHookDeps {
   decider(): ((request: NativeToolPolicyRequest) => Promise<unknown>) | null;
   /** Bounded diagnostics; never carries the tool input. */
   log?(message: string): void;
+  /**
+   * Persona denies for a Squad seat (#804), judged by main from its own live session record before the
+   * plugin policy runs. Returns a deny reason, or null to continue. Absent for every non-seat deployment,
+   * so a session without it behaves exactly as before. Must fail closed: throw or return a reason to deny.
+   */
+  seatDeny?(session: NativeToolPolicySession, call: NativeToolHookCall): { reason: string } | null;
   /** Records when an allowed call began, so its settled event can report a duration (OBL-011). */
   onAllowed?(invocationId: string): void;
 }
@@ -37,6 +43,13 @@ export interface NativeToolHookCall {
 
 const validId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
+/**
+ * A `tool_use_id` may carry line breaks: Cursor's `Read` and `Write` ids are two parts joined by a newline
+ * (`call-<uuid>-0\nfc_<uuid>_0`). It is only ever hashed into the invocation key, so tab and line breaks
+ * are accepted here; every other control character is still refused.
+ */
+const validToolUseId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value);
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -73,7 +86,7 @@ export function parseNativeToolHookEvent(sessionId: string, body: string): Nativ
     const toolUseId = event.tool_use_id;
     const toolName = event.tool_name;
     const input = event.tool_input ?? {};
-    if ((turnId !== null && !validId(turnId)) || !validId(toolUseId) || !validId(toolName) || !isObject(input)) return null;
+    if ((turnId !== null && !validId(turnId)) || !validToolUseId(toolUseId) || !validId(toolName) || !isObject(input)) return null;
     // Deterministic across V8 versions: newer engines no longer overflow while re-serialising.
     if (nestsDeeperThan(input, MAX_INPUT_DEPTH)) return null;
     const invocationId = createHash('sha256')
@@ -104,6 +117,17 @@ export function createNativeToolPolicyHook(deps: NativeToolPolicyHookDeps) {
     const call = parseNativeToolHookEvent(session.id, body);
     if (!call) return null;
     if (!nativeToolPolicyInputFits(call.input)) return { decision: 'deny', reason: NATIVE_TOOL_INPUT_TOO_LARGE };
+    if (deps.seatDeny) {
+      let seatDecision: { reason: string } | null;
+      try {
+        seatDecision = deps.seatDeny(session, call);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'unknown error';
+        deps.log?.(`seat deny check failed for session ${session.id.slice(0, 8)}: ${message.slice(0, 200)}`);
+        seatDecision = { reason: 'the Squad seat persona denies could not be checked' };
+      }
+      if (seatDecision) return { decision: 'deny', reason: seatDecision.reason };
+    }
     let reply: unknown;
     try {
       reply = await decide({
