@@ -985,7 +985,8 @@ describe('doc list sections', () => {
     fireEvent.change(screen.getByLabelText('Search design docs'), { target: { value: '' } });
     // A new query remounts the list, so wait for it and look the header up again.
     await waitFor(() => expect(sectionNames().sort()).toEqual(['App', 'Global', 'Site']));
-    expect(screen.queryByText('Checkout')).toBeNull();
+    // The previous list can still be on screen while the new one mounts, so poll for the collapsed state.
+    await waitFor(() => expect(screen.queryByText('Checkout')).toBeNull());
     fireEvent.click(head('App'));
     expect(await screen.findByText('Checkout')).toBeTruthy();
 
