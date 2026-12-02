@@ -593,6 +593,227 @@ it('edits routines with human-readable schedules, confirmations and switches', a
   await waitFor(() => expect(screen.queryByRole('form', { name: 'Add routine' })).toBeNull());
 });
 
+it('creates a paused webhook routine for an AI prompt and keeps its trigger fixed when editing', async () => {
+  const webhook = { id: 'deploy', name: 'Deploy summary', trigger: 'webhook' as const, cron: '', prompt: 'Summarize deploy failures', enabled: false };
+  let bot = { ...scout, routines: [scout.routines[0]] };
+  route({
+    list: () => [bot],
+    addRoutine: () => {
+      bot = { ...bot, routines: [...bot.routines, webhook] };
+      state.realtime[0]?.({ botId: 'scout' });
+      return bot;
+    },
+    updateRoutine: () => bot
+  });
+  render(<BotsPanel />);
+  await screen.findByRole('group', { name: 'Digest' });
+  fireEvent.click(screen.getByRole('button', { name: 'Add routine' }));
+  const form = within(screen.getByRole('form', { name: 'Add routine' }));
+  const pick = (field: string, choice: string) => {
+    fireEvent.click(form.getByRole('button', { name: field }));
+    fireEvent.click(screen.getByRole('option', { name: choice }));
+  };
+  pick('Action', 'Price check');
+  fireEvent.click(form.getByRole('button', { name: 'When' }));
+  expect(screen.queryByRole('option', { name: 'Webhook' })).toBeNull();
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+  pick('Action', 'AI prompt');
+  pick('When', 'Webhook');
+  expect(form.queryByLabelText('Around')).toBeNull();
+  expect(form.queryByText(/host local time/)).toBeNull();
+  fireEvent.change(form.getByRole('textbox', { name: 'Name' }), { target: { value: webhook.name } });
+  fireEvent.change(form.getByRole('textbox', { name: 'What should it do?' }), { target: { value: webhook.prompt } });
+  fireEvent.click(form.getByRole('button', { name: 'Add routine' }));
+  const routine = within(await screen.findByRole('group', { name: webhook.name }));
+  expect(state.rpc.call).toHaveBeenCalledWith('addRoutine', { bot: 'scout', routine: {
+    name: webhook.name, prompt: webhook.prompt, kind: 'agent', trigger: 'webhook', enabled: false
+  } });
+  expect(routine.getByText('Webhook · never run')).toBeTruthy();
+  expect(routine.queryByRole('button', { name: 'Run now' })).toBeNull();
+  expect(routine.getByRole('switch', { name: 'Enable Deploy summary' }).getAttribute('aria-checked')).toBe('false');
+
+  fireEvent.click(routine.getByRole('button', { name: 'More actions for Deploy summary' }));
+  fireEvent.click(routine.getByRole('button', { name: 'Edit routine' }));
+  const edit = within(screen.getByRole('form', { name: 'Edit routine' }));
+  expect(edit.getByText('Webhook', { exact: true })).toBeTruthy();
+  expect(edit.queryByRole('button', { name: 'When' })).toBeNull();
+  fireEvent.change(edit.getByRole('textbox', { name: 'What should it do?' }), { target: { value: 'Summarize regressions' } });
+  fireEvent.click(edit.getByRole('button', { name: 'Save routine' }));
+  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('updateRoutine', {
+    bot: 'scout', routineId: webhook.id, patch: { name: webhook.name, prompt: 'Summarize regressions' }
+  }));
+});
+
+it('creates, copies, tests, rotates and pauses a webhook without retaining its secret after closing', async () => {
+  const webhook = { id: 'deploy', name: 'Deploy summary', trigger: 'webhook' as const, cron: '', prompt: 'Summarize deploy failures', enabled: false };
+  const url = 'https://connect.example.test/hooks/deploy';
+  const firstSecret = 'test_secret_first';
+  const secondSecret = 'test_secret_second';
+  let created = false;
+  const save = vi.fn();
+  const manage = vi.fn(({ action }: { action: string }) => {
+    if (action === 'test') return { status: 'test' };
+    created = true;
+    return { url, secret: action === 'create' ? firstSecret : secondSecret };
+  });
+  route({
+    list: () => [{ ...scout, routines: [webhook] }],
+    'desktop.webhookStatus': () => created ? { url } : {},
+    'desktop.webhookManage': manage,
+    updateRoutine: save
+  });
+  const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  try {
+    render(<BotsPanel />);
+    const routine = within(await screen.findByRole('group', { name: webhook.name }));
+    expect(state.rpc.call).not.toHaveBeenCalledWith('nextRuns', expect.anything());
+    fireEvent.click(routine.getByRole('button', { name: 'Webhook settings' }));
+    fireEvent.click(await routine.findByRole('button', { name: 'Create webhook' }));
+    expect((await routine.findByRole('textbox', { name: 'Webhook URL' }) as HTMLInputElement).value).toBe(url);
+    expect(manage).toHaveBeenCalledWith({ bot: scout.id, routineId: webhook.id, action: 'create' });
+    expect(document.body.textContent).not.toContain(firstSecret);
+    fireEvent.click(routine.getByRole('button', { name: 'Copy webhook URL' }));
+    await routine.findByText('Webhook URL copied.');
+    expect(clipboard).toHaveBeenLastCalledWith(url);
+    fireEvent.click(routine.getByRole('button', { name: 'Copy webhook secret' }));
+    await routine.findByText('Webhook secret copied.');
+    expect(clipboard).toHaveBeenLastCalledWith(firstSecret);
+
+    fireEvent.click(routine.getByRole('button', { name: 'Test connection' }));
+    await routine.findByText('Test connection succeeded. No bot run was started.');
+    expect(manage).toHaveBeenCalledWith({ bot: scout.id, routineId: webhook.id, action: 'test' });
+    const toggle = routine.getByRole('switch', { name: 'Enable Deploy summary' });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith({ bot: scout.id, routineId: webhook.id, patch: { enabled: true } }));
+    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    await waitFor(() => expect(save).toHaveBeenLastCalledWith({ bot: scout.id, routineId: webhook.id, patch: { enabled: false } }));
+
+    fireEvent.click(routine.getByRole('button', { name: 'Rotate secret' }));
+    await routine.findByText('Secret rotated. Update the sending app.');
+    expect(manage).toHaveBeenCalledWith({ bot: scout.id, routineId: webhook.id, action: 'rotate' });
+    fireEvent.click(routine.getByRole('button', { name: 'Copy webhook secret' }));
+    await routine.findByText('Webhook secret copied.');
+    expect(clipboard).toHaveBeenLastCalledWith(secondSecret);
+    fireEvent.click(routine.getByRole('button', { name: 'Close webhook settings' }));
+    expect(routine.queryByRole('group', { name: 'Webhook connection' })).toBeNull();
+    fireEvent.click(routine.getByRole('button', { name: 'Webhook settings' }));
+    await routine.findByRole('textbox', { name: 'Webhook URL' });
+    expect(routine.queryByRole('button', { name: 'Copy webhook secret' })).toBeNull();
+  } finally {
+    clipboard.mockRestore();
+  }
+});
+
+it('shows and recovers from webhook status, connection and clipboard failures inline', async () => {
+  const webhook = { id: 'deploy', name: 'Deploy summary', trigger: 'webhook' as const, cron: '', prompt: 'Summarize deploy failures', enabled: false };
+  const url = 'https://connect.example.test/hooks/deploy';
+  const status = vi.fn().mockRejectedValueOnce(new Error('Connect is offline')).mockResolvedValue({ url });
+  const manage = vi.fn().mockRejectedValueOnce(new Error('Delivery timed out')).mockResolvedValueOnce({});
+  route({ list: () => [{ ...scout, routines: [webhook] }], 'desktop.webhookStatus': status, 'desktop.webhookManage': manage });
+  const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Clipboard not available'));
+  try {
+    render(<BotsPanel />);
+    const routine = within(await screen.findByRole('group', { name: webhook.name }));
+    fireEvent.click(routine.getByRole('button', { name: 'Webhook settings' }));
+    expect((await routine.findByRole('alert')).textContent).toBe('Connect is offline');
+    fireEvent.click(routine.getByRole('button', { name: 'Retry' }));
+    const deliveries = within(await routine.findByRole('group', { name: 'Webhook deliveries' }));
+    expect(deliveries.getByText('Delivery status unavailable')).toBeTruthy();
+    fireEvent.click(routine.getByRole('button', { name: 'Test connection' }));
+    expect((await routine.findByRole('alert')).textContent).toBe('Delivery timed out');
+    fireEvent.click(routine.getByRole('button', { name: 'Test connection' }));
+    expect((await routine.findByRole('alert')).textContent).toBe('Zana could not verify the test delivery.');
+    fireEvent.click(routine.getByRole('button', { name: 'Copy webhook URL' }));
+    expect((await routine.findByRole('alert')).textContent).toBe('Couldn’t copy the webhook URL.');
+  } finally {
+    clipboard.mockRestore();
+  }
+});
+
+it('refreshes webhook delivery counts while open and keeps the URL, secret and notices through an outage', async () => {
+  const webhook = { id: 'deploy', name: 'Deploy summary', trigger: 'webhook' as const, cron: '', prompt: 'Summarize deploy failures', enabled: true };
+  const url = 'https://connect.example.test/hooks/deploy';
+  let created = false;
+  let queue = { queued: 2, delivered: 0, failed: 0 };
+  const status = vi.fn(async () => created ? { url, queue } : {});
+  route({
+    list: () => [{ ...scout, routines: [webhook] }],
+    'desktop.webhookStatus': status,
+    'desktop.webhookManage': () => { created = true; return { url, secret: 'test_secret' }; }
+  });
+  const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  render(<BotsPanel />);
+  const routine = within(await screen.findByRole('group', { name: webhook.name }));
+  vi.useFakeTimers();
+  try {
+    await act(async () => { fireEvent.click(routine.getByRole('button', { name: 'Webhook settings' })); });
+    await act(async () => { fireEvent.click(routine.getByRole('button', { name: 'Create webhook' })); });
+    const deliveries = within(routine.getByRole('group', { name: 'Webhook deliveries' }));
+    expect(deliveries.getByText('2 waiting')).toBeTruthy();
+    expect(routine.getByText('Webhook created.')).toBeTruthy();
+
+    queue = { queued: 0, delivered: 1, failed: 1 };
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(deliveries.getByText('0 waiting')).toBeTruthy();
+    expect(deliveries.getByText('1 delivered')).toBeTruthy();
+    expect(deliveries.getByText('1 failed')).toBeTruthy();
+    expect(routine.getByText('Webhook created.')).toBeTruthy();
+
+    status.mockRejectedValueOnce(new Error('Connect is offline'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(deliveries.getByText('Delivery status unavailable')).toBeTruthy();
+    expect((routine.getByRole('textbox', { name: 'Webhook URL' }) as HTMLInputElement).value).toBe(url);
+    await act(async () => { fireEvent.click(routine.getByRole('button', { name: 'Copy webhook secret' })); });
+    expect(clipboard).toHaveBeenLastCalledWith('test_secret');
+    expect(routine.getByText('Webhook secret copied.')).toBeTruthy();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(deliveries.getByText('1 delivered')).toBeTruthy();
+    const callsBeforeClosing = status.mock.calls.length;
+    fireEvent.click(routine.getByRole('button', { name: 'Close webhook settings' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    expect(status).toHaveBeenCalledTimes(callsBeforeClosing);
+  } finally {
+    clipboard.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('ignores an older webhook status response after rotating the secret', async () => {
+  const webhook = { id: 'deploy', name: 'Deploy summary', trigger: 'webhook' as const, cron: '', prompt: 'Summarize deploy failures', enabled: true };
+  const url = 'https://connect.example.test/hooks/deploy';
+  const olderStatus = { url, queue: { queued: 2, delivered: 0, failed: 0 } };
+  let finishOlderRead!: (value: typeof olderStatus) => void;
+  const oldRead = new Promise<typeof olderStatus>(resolve => { finishOlderRead = resolve; });
+  const status = vi.fn()
+    .mockResolvedValueOnce(olderStatus)
+    .mockReturnValueOnce(oldRead)
+    .mockResolvedValue({ url, queue: { queued: 0, delivered: 2, failed: 0 } });
+  route({
+    list: () => [{ ...scout, routines: [webhook] }],
+    'desktop.webhookStatus': status,
+    'desktop.webhookManage': () => ({ url, secret: 'rotated_secret' })
+  });
+  render(<BotsPanel />);
+  const routine = within(await screen.findByRole('group', { name: webhook.name }));
+  vi.useFakeTimers();
+  try {
+    await act(async () => { fireEvent.click(routine.getByRole('button', { name: 'Webhook settings' })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(status).toHaveBeenCalledTimes(2);
+    await act(async () => { fireEvent.click(routine.getByRole('button', { name: 'Rotate secret' })); });
+    expect(routine.getByText('2 delivered')).toBeTruthy();
+    await act(async () => { finishOlderRead(olderStatus); });
+    expect(routine.getByText('2 delivered')).toBeTruthy();
+    expect(routine.getByText('Secret rotated. Update the sending app.')).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('labels quiet, running, posted and failed routine runs', async () => {
   const runs = [
     { at: 4, status: 'running' }, { at: 3, status: 'quiet' }, { at: 2, status: 'posted' }, { at: 1, status: 'failed', error: 'boom' }, { at: 0, status: 'sent' }

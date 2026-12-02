@@ -76,6 +76,13 @@ const CSS = `
 .bt-row.is-routine{flex-wrap:wrap}
 .bt-when{text-align:right;font-size:12px;color:var(--text-muted)}
 .bt-row.is-routine .bt-grow{flex:1 1 130px}
+.bt-webhook{display:grid;flex:0 0 100%;min-width:0;gap:8px;border-top:1px solid var(--border);padding-top:12px}
+.bt-webhook-url{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
+.bt-webhook-url input{width:100%;min-width:0;font-family:var(--font-mono,monospace)}
+.bt-webhook-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.bt-webhook-deliveries{display:grid;gap:4px;padding:9px;border:1px solid var(--border);border-radius:7px}
+.bt-webhook-counts{display:flex;flex-wrap:wrap;gap:4px 12px}
+.bt-webhook :is(.bt-alert,.bt-note){margin:0}
 .bt-sw{width:30px;height:18px;border-radius:999px;border:0;background:var(--border-strong,#4a4c57);position:relative;cursor:pointer;flex:none;padding:0}
 .bt-sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
 .bt-sw[aria-checked="true"]{background:var(--accent-blue)}
@@ -1146,9 +1153,9 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
   const [adding, setAdding] = useState(false);
   const [nextRuns, setNextRuns] = useState<Record<string, number | null>>({});
   const rpc = useRpc();
-  const scheduleKey = JSON.stringify(bot.routines.map(r => [r.id, r.enabled, r.cron, r.timezone, r.runAt]));
+  const scheduleKey = JSON.stringify(bot.routines.filter(r => r.trigger !== 'webhook').map(r => [r.id, r.enabled, r.cron, r.timezone, r.runAt]));
   useEffect(() => {
-    if (!visible || !bot.routines.length) return;
+    if (!visible || scheduleKey === '[]') return;
     let seq = 0;
     const refresh = async () => {
       const request = ++seq;
@@ -1168,8 +1175,8 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
   ].sort((a, b) => b.at - a.at).slice(0, 5);
   return <>
     <Section label="Routines" action={!adding && <button className="bt-btn is-sm" onClick={() => setAdding(true)}><Plus size={14} aria-hidden="true" />Add routine</button>}>
-      {bot.routines.map(routine => <RoutineRow key={routine.id} bot={bot} routine={routine} nextRun={nextRuns[routine.id]} />)}
-      {!adding && !bot.routines.length && <p className="bt-empty-line">No routines scheduled.</p>}
+      {bot.routines.map(routine => <RoutineRow key={routine.id} bot={bot} routine={routine} nextRun={nextRuns[routine.id]} visible={visible} />)}
+      {!adding && !bot.routines.length && <p className="bt-empty-line">No routines yet.</p>}
       {adding && <RoutineForm bot={bot} topicThreadId={topicThreadId} onDone={() => setAdding(false)} />}
     </Section>
     <Section label="Recent activity" action={<button className="bt-btn is-ghost is-sm" onClick={openLibrary}>Open library →</button>}>
@@ -1198,13 +1205,17 @@ function routineActivity(status: keyof typeof RUN_STATUS_LABELS | undefined): st
   return 'Routine ran';
 }
 
-function RoutineRow({ bot, routine, nextRun }: { bot: BotView; routine: BotRoutine; nextRun?: number | null }) {
+function RoutineRow({ bot, routine, nextRun, visible }: { bot: BotView; routine: BotRoutine; nextRun?: number | null; visible: boolean }) {
   const action = useAction(bot.id);
   const [enabled, setEnabled] = useState(routine.enabled);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [webhookOpen, setWebhookOpen] = useState(false);
+  const webhookPanelId = useId();
   useEffect(() => setEnabled(routine.enabled), [routine.enabled]);
+  useEffect(() => { if (!visible) setWebhookOpen(false); }, [visible]);
   const labelId = `routine-${bot.id}-${routine.id}`;
+  const isWebhook = routine.trigger === 'webhook';
   const toggle = async (next: boolean) => {
     setEnabled(next);
     if (!(await action.run('updateRoutine', { routineId: routine.id, patch: { enabled: next } }))) setEnabled(!next);
@@ -1216,7 +1227,7 @@ function RoutineRow({ bot, routine, nextRun }: { bot: BotView; routine: BotRouti
         <span className="bt-row-title" id={labelId}>{routine.name}</span>
         <span className="bt-sub">{ROUTINE_KINDS[routine.kind ?? 'agent']} · {routine.kind && routine.kind !== 'agent' ? 'No AI' : 'Uses AI each run'}</span>
         <span className="bt-sub">
-          {routine.runAt !== undefined ? 'Once · ' + new Date(routine.runAt).toLocaleString() : describeCron(routine.cron)}{routine.timezone && ' · ' + routine.timezone} · {routine.lastRunAt ? `last ${new Date(routine.lastRunAt).toLocaleString()}` : 'never run'}
+          {isWebhook ? 'Webhook' : routine.runAt !== undefined ? 'Once · ' + new Date(routine.runAt).toLocaleString() : describeCron(routine.cron)}{routine.timezone && ' · ' + routine.timezone} · {routine.lastRunAt ? `last ${new Date(routine.lastRunAt).toLocaleString()}` : 'never run'}
         </span>
         {!!routine.runs?.length && <details className="bt-sub"><summary>Recent runs</summary>
           {routine.runs.map((run, index) => <div key={index}><time>{new Date(run.at).toLocaleString()}</time> · {
@@ -1225,31 +1236,155 @@ function RoutineRow({ bot, routine, nextRun }: { bot: BotView; routine: BotRouti
         </details>}
         {action.feedback}
       </span>
-      {enabled && nextRun && <span className="bt-when">Next run<span className="bt-sub">{new Date(nextRun).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></span>}
+      {!isWebhook && enabled && nextRun && <span className="bt-when">Next run<span className="bt-sub">{new Date(nextRun).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></span>}
       <div className="bt-routine-actions">
         <span className="bt-rowacts">
           {confirming ? (
             <>
-              <button type="button" className="bt-btn is-sm" disabled={action.busy} onClick={() => setEditing(true)}>Edit routine</button>
+              <button type="button" className="bt-btn is-sm" disabled={action.busy} onClick={() => { setWebhookOpen(false); setEditing(true); }}>Edit routine</button>
               <button type="button" className="bt-btn is-sm is-danger" disabled={action.busy}
                 onClick={() => void action.run('removeRoutine', { routineId: routine.id })}>Delete {routine.name}</button>
               <button type="button" className="bt-btn is-ghost is-sm" onClick={() => setConfirming(false)}>Keep</button>
             </>
           ) : (
             <>
-              <button type="button" className="bt-btn is-sm" disabled={action.busy}
-                onClick={() => void action.run('runRoutine', { routineId: routine.id }, `Ran ${routine.name}`)}>Run now</button>
+              {isWebhook ? <button type="button" className="bt-btn is-sm" aria-expanded={webhookOpen}
+                aria-controls={visible && webhookOpen ? webhookPanelId : undefined}
+                onClick={() => setWebhookOpen(open => !open)}>{webhookOpen ? 'Close webhook settings' : 'Webhook settings'}</button>
+                : <button type="button" className="bt-btn is-sm" disabled={action.busy}
+                  onClick={() => void action.run('runRoutine', { routineId: routine.id }, `Ran ${routine.name}`)}>Run now</button>}
               <button type="button" className="bt-btn is-ghost is-sm" aria-label={`More actions for ${routine.name}`} aria-expanded={false} onClick={() => setConfirming(true)}>•••</button>
             </>
           )}
         </span>
         <Switch on={enabled} label={`Enable ${routine.name}`} disabled={action.busy} onChange={(next) => void toggle(next)} />
       </div>
+      {isWebhook && visible && webhookOpen && <WebhookSettings id={webhookPanelId} botId={bot.id} routineId={routine.id} />}
     </div>
   );
 }
 
+type WebhookAction = 'create' | 'rotate' | 'test';
+type WebhookStatus = { url?: string; queue?: { queued: number; delivered: number; failed: number } };
+type WebhookResult = WebhookStatus & { secret?: string; status?: 'test' };
+const WEBHOOK_STATUS_REFRESH_MS = 15_000;
+
+function WebhookSettings({ id, botId, routineId }: { id: string; botId: string; routineId: string }) {
+  const rpc = useRpc();
+  const [webhook, setWebhook] = useState<WebhookStatus>();
+  const [secret, setSecret] = useState<string>();
+  const [lookupError, setLookupError] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState<WebhookAction>();
+  const [reload, setReload] = useState(0);
+  const lookupGeneration = useRef(0);
+  const urlId = useId();
+  const url = webhook?.url;
+  const queue = webhook?.queue;
+  const displayedError = error || (!webhook && lookupError);
+  const refreshStatus = () => setReload(++lookupGeneration.current);
+
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    const isCurrent = () => active && lookupGeneration.current === reload;
+
+    async function readStatus() {
+      try {
+        const result = await rpc.call('desktop.webhookStatus', { bot: botId, routineId });
+        if (!isCurrent()) return;
+        setWebhook(result as WebhookStatus);
+        setLookupError('');
+      } catch (err) {
+        if (!isCurrent()) return;
+        setWebhook(previous => previous?.url ? { url: previous.url } : previous);
+        setLookupError(message(err));
+      } finally {
+        if (isCurrent()) timer = window.setTimeout(() => void readStatus(), WEBHOOK_STATUS_REFRESH_MS);
+      }
+    }
+
+    setLookupError('');
+    void readStatus();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [rpc, botId, routineId, reload]);
+
+  const manage = async (action: WebhookAction) => {
+    setBusy(action);
+    setError('');
+    setNotice('');
+    try {
+      const result = await rpc.call('desktop.webhookManage', { bot: botId, routineId, action }) as WebhookResult;
+      if (action === 'test') {
+        if (result.status !== 'test') throw new Error('Zana could not verify the test delivery.');
+        setNotice('Test connection succeeded. No bot run was started.');
+      } else {
+        if (!result.url) throw new Error('Zana did not return a webhook URL.');
+        const { url: updatedUrl, queue: updatedQueue } = result;
+        setWebhook(previous => ({ url: updatedUrl, queue: updatedQueue ?? previous?.queue }));
+        setSecret(result.secret);
+        setNotice(action === 'rotate' ? 'Secret rotated. Update the sending app.' : 'Webhook created.');
+      }
+      refreshStatus();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const copy = async (label: 'Webhook URL' | 'Webhook secret', value: string) => {
+    setError('');
+    setNotice('');
+    try {
+      await navigator.clipboard.writeText(value);
+      setNotice(`${label} copied.`);
+    } catch {
+      setError(label === 'Webhook URL' ? 'Couldn’t copy the webhook URL.' : 'Couldn’t copy the webhook secret.');
+    }
+  };
+
+  return <div id={id} className="bt-webhook" aria-label="Webhook connection" role="group">
+    {url ? <>
+      <label className="bt-sub" htmlFor={urlId}>Webhook URL</label>
+      <div className="bt-webhook-url">
+        <input id={urlId} readOnly value={url} />
+        <button type="button" className="bt-btn is-sm" disabled={Boolean(busy)} onClick={() => void copy('Webhook URL', url)}>Copy webhook URL</button>
+      </div>
+      {secret && <div className="bt-webhook-actions">
+        <button type="button" className="bt-btn is-sm" disabled={Boolean(busy)} onClick={() => void copy('Webhook secret', secret)}>Copy webhook secret</button>
+        <span className="bt-sub">Copy the secret before closing these settings.</span>
+      </div>}
+      <p className="bt-note">Send a JSON POST with the secret as a bearer token. In GitHub, paste it into the webhook’s Secret field.</p>
+      <div className="bt-webhook-actions">
+        <button type="button" className="bt-btn is-sm" disabled={Boolean(busy)} onClick={() => void manage('test')}>Test connection</button>
+        <button type="button" className="bt-btn is-sm" disabled={Boolean(busy)} onClick={() => void manage('rotate')}>Rotate secret</button>
+      </div>
+      <div className="bt-webhook-deliveries" role="group" aria-label="Webhook deliveries">
+        <span className="bt-row-title">Webhook deliveries</span>
+        <div className="bt-webhook-counts bt-sub" role="status">
+          {queue ? <><span>{queue.queued} waiting</span><span>{queue.delivered} delivered</span><span>{queue.failed} failed</span></> : 'Delivery status unavailable'}
+        </div>
+        {queue && <p className="bt-note">Connect holds waiting events until this Zana instance and the bot’s execution machine are online.</p>}
+      </div>
+    </> : webhook ? <div className="bt-webhook-actions">
+      <button type="button" className="bt-btn is-sm is-primary" disabled={Boolean(busy)} onClick={() => void manage('create')}>Create webhook</button>
+      <span className="bt-sub">Get a URL and secret from Zana Connect.</span>
+    </div> : lookupError ? <div className="bt-webhook-actions">
+      <button type="button" className="bt-btn is-sm" onClick={refreshStatus}>Retry</button>
+    </div> : <span className="bt-sub" role="status">Loading webhook…</span>}
+    {busy && <span className="bt-note" role="status">{busy === 'test' ? 'Sending test delivery…' : 'Saving webhook…'}</span>}
+    {displayedError && <span className="bt-alert" role="alert">{displayedError}</span>}
+    {notice && <span className="bt-note" role="status">{notice}</span>}
+  </div>;
+}
+
 type Frequency = 'once' | 'ten' | 'weekdays' | 'daily' | 'weekly' | 'hourly' | 'custom';
+type RoutineWhen = Frequency | 'webhook';
 const FREQUENCIES: Array<[Frequency, string]> = [['once', 'Once'], ['ten', 'Every 10 minutes'], ['weekdays', 'Weekdays'], ['daily', 'Every day'], ['weekly', 'Weekly'], ['hourly', 'Hourly'], ['custom', 'Custom cron']];
 
 export function cronFor(freq: Frequency, time: string, day: string, custom: string, minuteOfHour = '0'): string {
@@ -1272,7 +1407,7 @@ function RoutineForm({ bot, routine, onDone, topicThreadId }: { bot: BotView; ro
   const [asset, setAsset] = useState(routine?.asset ?? 'BTC');
   const [currencies, setCurrencies] = useState(routine?.currencies?.join(', ') ?? 'USD, CHF');
   const [prompt, setPrompt] = useState(routine?.prompt ?? '');
-  const [freq, setFreq] = useState<Frequency>(routine?.runAt !== undefined ? 'once' : routine ? 'custom' : 'weekdays');
+  const [freq, setFreq] = useState<RoutineWhen>(routine?.trigger === 'webhook' ? 'webhook' : routine?.runAt !== undefined ? 'once' : routine ? 'custom' : 'weekdays');
   const [timezone, setTimezone] = useState(routine?.timezone ?? '');
   const [savedLocalTime] = useState(() => {
     if (!routine?.runAt) return '';
@@ -1284,14 +1419,18 @@ function RoutineForm({ bot, routine, onDone, topicThreadId }: { bot: BotView; ro
   const [minute, setMinute] = useState('0');
   const [day, setDay] = useState('1');
   const [custom, setCustom] = useState(routine?.cron ?? '0 9 * * 1-5');
-  const cron = cronFor(freq, time, day, custom, minute);
+  const webhook = freq === 'webhook';
+  const cron = freq === 'webhook' ? '' : cronFor(freq, time, day, custom, minute);
+  const frequencies = FREQUENCIES.filter(([value]) => value !== 'ten' || kind !== 'agent').map(([value, label]) => ({ value, label }));
+  const whenOptions = !routine && !topicThreadId && kind === 'agent' ? [...frequencies, { value: 'webhook' as const, label: 'Webhook' }] : frequencies;
   const edit = (setter: (value: string) => void) => (e: { target: { value: string } }) => { setter(e.target.value); action.clearFeedback(); };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const schedule = freq === 'once' ? { runAt: new Date(routine?.runAt !== undefined && once === savedLocalTime ? routine.runAt : once).toISOString(), ...(routine?.timezone && { timezone: '' }) }
       : { cron, ...(timezone || routine?.timezone ? { timezone: timezone.trim() } : {}) };
-    const fields = kind === 'price' ? { kind, name, ...schedule, asset, currencies: currencies.split(',').map(s => s.trim()) }
+    const fields = webhook ? (routine ? { name, prompt } : { name, prompt, kind: 'agent', trigger: 'webhook', enabled: false })
+      : kind === 'price' ? { kind, name, ...schedule, asset, currencies: currencies.split(',').map(s => s.trim()) }
       : { name, ...schedule, prompt, ...(routine || kind !== 'agent' ? { kind } : {}) };
     const saved = routine ? await action.run('updateRoutine', { routineId: routine.id, patch: fields })
       : await action.run('addRoutine', { routine: fields, ...(topicThreadId && { topicThreadId }) });
@@ -1302,25 +1441,25 @@ function RoutineForm({ bot, routine, onDone, topicThreadId }: { bot: BotView; ro
     <form aria-label={routine ? "Edit routine" : "Add routine"} onSubmit={(event) => void submit(event)} className="bt-form settings-field">
       <label className="bt-form-row">Name<input value={name} onChange={edit(setName)} placeholder="Morning digest" /></label>
       <div className="bt-form-row">Action
-        <PopoverPicklist ariaLabel="Action" className="bt-picker" value={kind}
+        {webhook ? <span>AI prompt</span> : <PopoverPicklist ariaLabel="Action" className="bt-picker" value={kind}
           options={(Object.keys(ROUTINE_KINDS) as RoutineKind[]).map(value => ({ value, label: ROUTINE_KINDS[value] }))}
           onChange={next => {
             setKind(next);
             if (next === 'agent' && freq === 'ten') { setFreq('custom'); setCustom(cron); }
             action.clearFeedback();
-          }} searchPlaceholder="Search actions" />
+          }} searchPlaceholder="Search actions" />}
       </div>
       <div className="bt-form-row">When
-        <PopoverPicklist ariaLabel="When" className="bt-picker" value={freq}
-          options={FREQUENCIES.filter(([value]) => value !== 'ten' || kind !== 'agent').map(([value, label]) => ({ value, label }))}
-          onChange={setFreq} searchPlaceholder="Search frequencies" />
+        {routine?.trigger === 'webhook' ? <span>Webhook</span> : <PopoverPicklist ariaLabel="When" className="bt-picker" value={freq}
+          options={whenOptions}
+          onChange={setFreq} searchPlaceholder="Search frequencies" />}
       </div>
       {freq === 'hourly' && (
         <label className="bt-form-row">Minute past the hour<input type="number" min={0} max={59} value={minute} onChange={edit(setMinute)} /></label>
       )}
       {freq === 'once' ? <label className="bt-form-row">Date and time ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input type="datetime-local" required value={once} onChange={edit(setOnce)} /></label>
-        : <label className="bt-form-row">Time zone<input value={timezone} placeholder="Host local time" onChange={edit(setTimezone)} /></label>}
-      {freq !== 'once' && freq !== 'ten' && freq !== 'custom' && freq !== 'hourly' && (
+        : !webhook && <label className="bt-form-row">Time zone<input value={timezone} placeholder="Host local time" onChange={edit(setTimezone)} /></label>}
+      {!webhook && freq !== 'once' && freq !== 'ten' && freq !== 'custom' && freq !== 'hourly' && (
         <label className="bt-form-row">Around<input type="time" value={time} onChange={edit(setTime)} /></label>
       )}
       {freq === 'weekly' && (
@@ -1342,9 +1481,12 @@ function RoutineForm({ bot, routine, onDone, topicThreadId }: { bot: BotView; ro
         <textarea rows={3} value={prompt} onChange={edit(setPrompt)}
           placeholder={kind === 'agent' ? 'Summarize what changed since yesterday.' : 'Time for a break.'} />
       </label>}
-      <p className="bt-empty-line">{freq === 'once' ? 'Runs once.' : describeCron(cron) + ' (' + (timezone.trim() || 'host local time') + ').'} {kind === 'agent'
+      {webhook ? <p className="bt-empty-line">{routine
+        ? 'Runs when Zana Connect receives an event for this webhook.'
+        : 'Save the routine, then open Webhook settings to create its URL and secret.'}</p>
+        : <p className="bt-empty-line">{freq === 'once' ? 'Runs once.' : describeCron(cron) + ' (' + (timezone.trim() || 'host local time') + ').'} {kind === 'agent'
         ? (freq === 'once' ? 'Uses AI for this run.' : `Uses AI each run. Minimum interval ${MIN_ROUTINE_INTERVAL_MINUTES} minutes.`)
-        : `Posts directly to ${topicThreadId || routine?.topicThreadId ? 'this topic' : 'main chat'} · No AI.`}{kind !== 'agent' && freq !== 'once' && ` Minimum interval ${DIRECT_INTERVAL_MINUTES} minutes.`}</p>
+        : `Posts directly to ${topicThreadId || routine?.topicThreadId ? 'this topic' : 'main chat'} · No AI.`}{kind !== 'agent' && freq !== 'once' && ` Minimum interval ${DIRECT_INTERVAL_MINUTES} minutes.`}</p>}
       {action.feedback}
       <div className="bt-form-footer">
         <button type="button" className="bt-btn is-ghost" onClick={onDone}>Cancel</button>

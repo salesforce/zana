@@ -258,6 +258,17 @@ describe('generic bot guidelines', () => {
     expect(patchRoutine(routine, { prompt: 'other' }).lastResult).toBeUndefined();
     expect(patchRoutine(routine, { kind: 'reminder', prompt: 'go' }).lastResult).toBeUndefined();
   });
+
+  it('stores webhooks as AI routines with a fixed trigger, separate from schedules', () => {
+    const input = { name: 'Event', prompt: 'Summarize the event', trigger: 'webhook' };
+    const routine = newRoutine(input, 'webhook-id');
+    expect(routine).toEqual({ id: 'webhook-id', ...input, cron: '', enabled: true });
+    expect(patchRoutine(routine, { enabled: false })).toEqual({ ...routine, enabled: false });
+    expect(() => patchRoutine(routine, { trigger: 'schedule' })).toThrow('different trigger');
+    expect(() => newRoutine({ ...input, kind: 'reminder' }, 'wrong')).toThrow('require an AI prompt');
+    expect(() => newRoutine({ ...input, trigger: 'unknown' }, 'wrong')).toThrow('Unknown routine trigger');
+    expect(newRoutine({ ...input, trigger: 'schedule', cron: '0 * * * *' }, 'scheduled')).not.toHaveProperty('trigger');
+  });
 });
 
 describe('describeCron', () => {

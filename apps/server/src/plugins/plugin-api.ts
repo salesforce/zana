@@ -9,6 +9,7 @@ import { captureStablePluginToolApprovalIdentity, isPluginToolApprovalScopeLive,
 import { validatePluginHostValue } from './plugin-host-rpc.js';
 import { searchPluginInbox, readPluginInbox } from './plugin-inbox.js';
 import { completePluginAssistant } from './plugin-assistant.js';
+import { manageConnectWebhook } from '../mobile/connect-webhooks.js';
 import {
   isProjectIcon,
   spawnEnvironmentChoiceSchema,
@@ -911,6 +912,13 @@ export function createPluginApi(
       }
     } satisfies PluginHooks,
     sdk: {
+      experimental_connectWebhooks: {
+        manage: async (input) => {
+          assertLive();
+          if (!options?.productContext) throw new Error('Zana Connect is not available in this runtime.');
+          return manageConnectWebhook(options.productContext.dataDir, pluginId, input);
+        }
+      },
       harnessRouting: {
         descriptors: async (input) => {
           assertLive();

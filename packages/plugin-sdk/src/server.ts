@@ -929,7 +929,23 @@ export interface PluginSdkPeers {
   handle(method: string, handler: (request: PluginPeerRequest) => unknown | Promise<unknown>): void;
 }
 
+export interface PluginSdkConnectWebhookQueueStatus {
+  queued: number;
+  delivered: number;
+  failed: number;
+}
+
+/** Management for this plugin's webhooks on the enrolled Zana Connect computer. */
+export interface PluginSdkConnectWebhooks {
+  manage(input: { action: 'create'; id: string; relayKey: string; enabled?: boolean } | {
+    action: 'set-enabled'; id: string; enabled: boolean
+  } | {
+    action: 'rotate' | 'delete' | 'test' | 'status'; id: string
+  }): Promise<{ url: string; secret: string } | { deleted: true } | { status: 'test' } | { enabled: boolean } | PluginSdkConnectWebhookQueueStatus>;
+}
+
 export interface PluginSdk {
+  experimental_connectWebhooks?: PluginSdkConnectWebhooks;
   experimental_promptHistory: {
     list(args: { scope: 'thread' | 'project' | 'all'; threadId?: string; projectId?: string; cursor?: string; query?: string }): Promise<{
       entries: Array<{id:string; createdAt:number; input: import('@zana-ai/zcc-domain/thread-runtime').PromptInput[]; threadId:string; projectId:string; hostId:string; sequence:number}>;

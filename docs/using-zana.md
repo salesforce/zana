@@ -69,6 +69,8 @@ in the Bots menu or **Customize view** to manage those pins and their order.
 installed plugins recommend for that View. Select **Save view** to keep the
 change.
 
+To run a Bot when another app sends an event, add a [webhook routine](./bot-webhooks.md).
+
 If a view needs a plugin, its setup screen offers **Open plugin** and
 **Back to Engineering**. You can collapse or reopen the sidebar from that screen.
 

@@ -272,6 +272,19 @@ export interface PluginSdkAssistant {
 }
 
 export type PluginSdk = ZccPluginApi['sdk'];
+  export interface PluginSdkConnectWebhookQueueStatus {
+    queued: number;
+    delivered: number;
+    failed: number;
+  }
+  /** Zana Connect management, scoped to the calling plugin. */
+  export interface PluginSdkConnectWebhooks {
+    manage(input: { action: 'create'; id: string; relayKey: string; enabled?: boolean } | {
+      action: 'set-enabled'; id: string; enabled: boolean
+    } | {
+      action: 'rotate' | 'delete' | 'test' | 'status'; id: string
+    }): Promise<{ url: string; secret: string } | { deleted: true } | { status: 'test' } | { enabled: boolean } | PluginSdkConnectWebhookQueueStatus>;
+  }
   export type PluginSdkRecordThreadArgs = Pick<Parameters<ZccPluginApi['sdk']['threads']['spawn']>[0],
     'projectId' | 'hostId' | 'providerId' | 'model' | 'harness' | 'title'> & {
     assistantId: string;
@@ -832,6 +845,7 @@ export interface PluginSdkProjectMachine {
     };
     readonly status: { needsConfiguration(message: string): void; configured(): void };
     readonly sdk: {
+      experimental_connectWebhooks?: PluginSdkConnectWebhooks;
       system: { defaultHost(): Promise<{ id: string } | null> };
       threads: {
         /** Detect support using sdk.capabilities.forThread and the thread-interactions descriptor. */

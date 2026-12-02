@@ -5,6 +5,7 @@ import { createConnectApi, json } from './http.mjs';
 import { Readable } from 'node:stream';
 import { createSlackService } from '../slack/service.mjs';
 import { slackClient } from '../slack/api.mjs';
+import { BOT_WEBHOOK_PATH, createBotWebhooks } from './bot-webhooks.mjs';
 
 async function dependencies(env) {
   if (!env.CONNECT_DOMAIN || !env.PUBLIC_BASE_URL || !env.SESSION_SECRET) throw new Error('Set CONNECT_DOMAIN, PUBLIC_BASE_URL and SESSION_SECRET for Zana Connect');
@@ -20,9 +21,11 @@ export async function createHostedConnect(env) {
   if (!env.CONNECT_DOMAIN) return null;
   const deps = await dependencies(env);
   const gateway = createConnectGateway(deps);
+  const botWebhooks = createBotWebhooks({ ...deps, dispatchPlugin: gateway.dispatchPlugin, pluginId: 'bots' });
   let slack;
   const account = new URL(deps.registry.accountUrl);
   const slackPath = req => req.headers.host === account.host && /^\/(?:api\/slack\/(?:(?:events|mcp)(?:\/?(?:\?|$))|tasks\/)|api\/connect\/slack\/)/.test(req.url ?? '');
+  const botWebhookPath = req => req.headers.host === account.host && (req.url ?? '').startsWith(`${BOT_WEBHOOK_PATH}/`);
   try {
     // Registration owns the concrete plugin id; the tunnel remains generic.
     if (env.SLACK_BOT_TOKEN && env.SLACK_SIGNING_SECRET && env.SLACK_APP_ID && env.SLACK_TEAM_ID) {
@@ -39,19 +42,25 @@ export async function createHostedConnect(env) {
     ...gateway,
     matches: req => slackPath(req) || gateway.matches(req),
     async handleHttp(req, res) {
-      if (!slackPath(req)) return gateway.handleHttp(req, res);
+      const webhook = botWebhookPath(req);
+      if (!webhook && !slackPath(req)) return gateway.handleHttp(req, res);
+      const service = webhook ? botWebhooks : slack;
       let response;
       try {
         if (!deps.allowLocal && req.headers['x-forwarded-proto'] !== 'https') response = json({ error: 'https_required' }, 403);
-        else if (!slack) response = json({ error: 'slack_not_configured' }, 503);
+        else if (!service) response = json({ error: 'slack_not_configured' }, 503);
         else {
           const request = new Request(`${account.origin}${req.url}`, { method: req.method, headers: req.headers, ...(!['GET', 'HEAD'].includes(req.method) ? { body: Readable.toWeb(req), duplex: 'half' } : {}) });
-          response = await slack.dispatch(request, String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',').at(-1).trim().slice(0, 100));
+          response = await service.dispatch(request, String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',').at(-1).trim().slice(0, 100));
         }
-      } catch { response = json({ error: 'slack_unavailable' }, 503); }
+      } catch { response = json({ error: webhook ? 'webhook_unavailable' : 'slack_unavailable' }, 503); }
       if (!res.destroyed) { res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(Buffer.from(await response.arrayBuffer())); }
     },
-    async close() { await slack?.close(); await gateway.close(); await deps.db.close(); }
+    async close() {
+      await slack?.close();
+      await Promise.all([botWebhooks.close(), gateway.close()]);
+      await deps.db.close();
+    }
   };
 }
 

@@ -1,7 +1,7 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { profileBot, profileBotId } from './profile-templates.js';
-import { recordThreadInstructions, jobThreadInstructions, mainThreadInstructions, routineThreadInstructions, topicThreadInstructions } from './instructions.js';
+import { recordThreadInstructions, jobThreadInstructions, mainThreadInstructions, routineThreadInstructions, topicThreadInstructions, webhookThreadInstructions } from './instructions.js';
 import type { PluginSdkThreadSpawnArgs, PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
-import { randomUUID } from 'node:crypto';
 import {
   BotValidationError,
   MAX_ACTIVE_JOBS_PER_BOT,
@@ -15,6 +15,8 @@ import {
   replyDelivery,
   routineDelivery,
   validatePrompt,
+  webhookBotInstanceId,
+  webhookRoutineDelivery,
   type Delivery,
   type Bot,
   type BotInput,
@@ -28,7 +30,7 @@ import { runDirectRoutine } from './direct-routines.js';
 import { zonedCronMatches } from './cron.js';
 import { ACTIVE_STATUSES, readBotActivity } from './activity.js';
 import { TrustLedger } from './policy.js';
-import { BotStore, findRoutine, type BotJob } from './store.js';
+import { BotStore, findRoutine, type BotJob, type WebhookReceipt } from './store.js';
 import { createTopic, recoverTopics, scheduledTopicOptions, topicJobOptions, topicTitle, type TopicItem } from './topics.js';
 import { submitJob } from './job-submissions.js';
 import { readJobStatus, unrelatedJob } from './job-status.js';
@@ -38,6 +40,31 @@ export const BOTS_CHANGED_CHANNEL = 'bots:changed';
 export const TICK_CATCH_UP_MINUTES = 10;
 const LAST_TICK_KEY = 'routines:lastTickAt';
 const TOPIC_PERMISSION_RANK: Record<TopicExecution['permissionMode'], number> = { 'accept-edits': 0, auto: 1, full: 2 };
+const WEBHOOK_DELIVERY_ID = /^[A-Za-z0-9._~-]{1,128}$/;
+const MAX_WEBHOOK_PAYLOAD_BYTES = 16 * 1024;
+
+export interface WebhookDeliveryInput {
+  botId: string;
+  botInstanceId: string;
+  routineId: string;
+  deliveryId: string;
+  payload: Record<string, unknown>;
+  projectId?: string;
+  hostId?: string | null;
+  test?: boolean;
+}
+
+export interface WebhookDeliveryResult {
+  status: 'test' | 'accepted' | 'duplicate';
+  threadId?: string;
+}
+
+export class BotWebhookError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+    this.name = 'BotWebhookError';
+  }
+}
 
 export type BotsApi = Pick<ZccPluginApi, 'sdk' | 'realtime' | 'log' | 'pluginId'>;
 
@@ -55,13 +82,14 @@ export type ThreadRole =
   | { kind: 'topic'; bot: Bot; title: string }
   | { kind: 'job'; bot: Bot; fromTopic?: boolean }
   | { kind: 'routine'; bot: Bot }
+  | { kind: 'webhook'; bot: Bot; routineId: string }
   | { kind: 'thread' };
 
 export type SessionRole = ThreadRole | { kind: 'record'; bot?: Bot };
 
 /** Hidden threads a bot runs for itself: they act for the bot but cannot reach other bots or change any. */
-export function isBackground(role: ThreadRole): role is Extract<ThreadRole, { kind: 'job' | 'routine' }> {
-  return role.kind === 'job' || role.kind === 'routine';
+export function isBackground(role: ThreadRole): role is Extract<ThreadRole, { kind: 'job' | 'routine' | 'webhook' }> {
+  return role.kind === 'job' || role.kind === 'routine' || role.kind === 'webhook';
 }
 
 export interface BotJobView extends BotJob {
@@ -84,6 +112,8 @@ export class BotService {
   /** Per-bot chain so two concurrent deliveries cannot both create a main thread. */
   private readonly deliveries = new Map<string, Promise<unknown>>();
   private readonly firing = new Map<string, Promise<{ threadId: string } | null>>();
+  private webhookRemoved?: (bot: Bot, routineId: string) => Promise<void>;
+  private webhookEnabledChanged?: (botId: string, routineId: string) => Promise<void>;
   readonly trust: TrustLedger;
 
   constructor(
@@ -122,6 +152,10 @@ export class BotService {
         ? { kind: 'topic', bot: snapshot, title: topic.title }
         : { kind: 'job', bot: snapshot, fromTopic: true };
     }
+    if (metadata.botRole === 'webhook') {
+      return tagged && webhookBotInstanceId(tagged) === metadata.botInstanceId && typeof metadata.routineId === 'string'
+        ? { kind: 'webhook', bot: tagged, routineId: metadata.routineId } : { kind: 'thread' };
+    }
     if (tagged && metadata.botRole === 'main') return { kind: 'main', bot: tagged };
     if (tagged && metadata.botRole === 'job') return { kind: 'job', bot: tagged };
     if (tagged && metadata.botRole === 'routine') return { kind: 'routine', bot: tagged };
@@ -134,6 +168,7 @@ export class BotService {
     if (role.kind === 'topic') return topicThreadInstructions(role.bot);
     if (role.kind === 'job') return jobThreadInstructions(role.bot, role.fromTopic);
     if (role.kind === 'routine') return routineThreadInstructions(role.bot);
+    if (role.kind === 'webhook') return webhookThreadInstructions(role.bot);
     return null;
   }
 
@@ -153,6 +188,7 @@ export class BotService {
     const job = this.store.jobsSnapshot().find((row) => row.threadId === threadId);
     const owner = job ? this.store.snapshot().find((bot) => bot.id === job.botId) : undefined;
     if (!owner) return { kind: 'thread' };
+    if (job!.routineId && job!.webhook) return { kind: 'webhook', bot: owner, routineId: job!.routineId };
     return job!.routineId ? { kind: 'routine', bot: owner } : { kind: 'job', bot: owner };
   }
 
@@ -235,7 +271,9 @@ export class BotService {
 
   async remove(ref: string, options: { archiveThreads?: boolean } = {}): Promise<Bot> {
     const bot = await this.requireBot(ref);
-    return this.serialize(`routines:${bot.id}`, () => this.serialize(bot.id, () => this.removeBot(bot.id, options)));
+    const removed = await this.serialize(`routines:${bot.id}`, () => this.serialize(bot.id, () => this.removeBot(bot.id, options)));
+    await Promise.all(removed.routines.map(routine => this.revokeWebhook(removed, routine)));
+    return removed;
   }
 
   private async removeBot(id: string, options: { archiveThreads?: boolean }): Promise<Bot> {
@@ -562,6 +600,7 @@ export class BotService {
   }
 
   async addRoutine(ref: string, input: RoutineInput, topicThreadId?: string) {
+    if (topicThreadId && input.trigger === 'webhook') throw new BotValidationError('Create webhook routines from the bot profile');
     const { id } = await this.requireBot(ref);
     const result = await this.serialize(`routines:${id}`, async () => {
       const execution = topicThreadId && (input.kind ?? 'agent') === 'agent'
@@ -610,30 +649,64 @@ export class BotService {
     return routine.timezone ? zonedCronMatches(routine.cron, minute, routine.timezone) : this.cronMatches(routine.cron, minute);
   }
 
-  async updateRoutine(ref: string, routineRef: string, input: RoutineInput, topicThreadId?: string) {
+  async updateRoutine(ref: string, routineRef: string, input: RoutineInput, topicThreadId?: string, sender?: Sender) {
     const { id } = await this.requireBot(ref);
-    const bot = await this.serialize(`routines:${id}`, async () => {
+    const { bot, routine } = await this.serialize(`routines:${id}`, async () => {
       const current = await this.requireBot(id);
       const routine = findRoutine(current, routineRef);
       if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+      this.requireWebhookRoutineOwner(routine, sender);
       const execution = await this.editedTopicExecution(current, routine, input, topicThreadId);
-      return this.store.updateRoutine(id, routineRef, input, routine.topicThreadId, execution);
+      return { bot: await this.store.updateRoutine(id, routine.id, input, routine.topicThreadId, execution), routine };
     });
     this.changed(id);
+    const sync = this.webhookEnabledChanged;
+    if (sync && routine.trigger === 'webhook' && typeof input.enabled === 'boolean') {
+      // Local pause is effective even when Connect cannot be reached.
+      void Promise.resolve().then(() => sync(id, routine.id)).catch(() => {
+        this.zcc.log.warn(`Could not sync the Connect endpoint for bot ${id}, routine ${routine.id}`);
+      });
+    }
     return bot;
   }
 
-  async removeRoutine(ref: string, routineRef: string, topicThreadId?: string) {
+  async removeRoutine(ref: string, routineRef: string, topicThreadId?: string, sender?: Sender) {
     const { id } = await this.requireBot(ref);
-    const bot = await this.serialize(`routines:${id}`, () => this.store.removeRoutine(id, routineRef, topicThreadId));
+    const { bot, routine } = await this.serialize(`routines:${id}`, async () => {
+      const routine = findRoutine(await this.requireBot(id), routineRef);
+      this.requireWebhookRoutineOwner(routine, sender);
+      return { bot: await this.store.removeRoutine(id, routine.id, topicThreadId), routine };
+    });
     this.changed(id);
+    await this.revokeWebhook(bot, routine);
     return bot;
+  }
+
+  onWebhookRemoved(handler: (bot: Bot, routineId: string) => Promise<void>): void {
+    this.webhookRemoved = handler;
+  }
+
+  onWebhookEnabledChanged(handler: (botId: string, routineId: string) => Promise<void>): void {
+    this.webhookEnabledChanged = handler;
+  }
+
+  private async revokeWebhook(bot: Bot, routine: BotRoutine): Promise<void> {
+    if (routine.trigger !== 'webhook' || !this.webhookRemoved) return;
+    try { await this.webhookRemoved(bot, routine.id); }
+    catch { this.zcc.log.warn(`Could not revoke the Connect endpoint for bot ${bot.id}, routine ${routine.id}`); }
+  }
+
+  private requireWebhookRoutineOwner(routine: BotRoutine, sender?: Sender): void {
+    if (sender?.kind === 'agent' && routine.trigger === 'webhook') {
+      throw new BotValidationError('Manage webhook routines in the Bots panel');
+    }
   }
 
   async runRoutine(ref: string, routineRef: string, topicThreadId?: string): Promise<{ threadId: string }> {
     const bot = await this.requireBot(ref);
     const routine = findRoutine(bot, routineRef);
     if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+    if (routine.trigger === 'webhook') throw new BotValidationError('Send a webhook event to run this routine');
     const result = await this.fire(bot.id, routine.id, this.now(), true, undefined, topicThreadId);
     if (!result) throw new BotValidationError(`routine ${routine.name} was removed`);
     return result;
@@ -648,6 +721,95 @@ export class BotService {
     const current = await topicJobOptions(this.zcc.sdk, origin);
     if (TOPIC_PERMISSION_RANK[current.permissionMode] < TOPIC_PERMISSION_RANK[saved.permissionMode]) {
       throw new BotValidationError('This routine requires higher permissions than the current topic turn.');
+    }
+  }
+
+  /** Handle a delivery authenticated by the webhook transport. */
+  async receiveWebhook(input: WebhookDeliveryInput): Promise<WebhookDeliveryResult> {
+    if (typeof input.deliveryId !== 'string' || !WEBHOOK_DELIVERY_ID.test(input.deliveryId)
+      || !input.payload || typeof input.payload !== 'object' || Array.isArray(input.payload)) {
+      throw new BotWebhookError(400, 'webhook_invalid_delivery', 'A webhook delivery requires an ID and a JSON object');
+    }
+    let eventJson: string;
+    try { eventJson = JSON.stringify(input.payload); }
+    catch { throw new BotWebhookError(400, 'webhook_invalid_delivery', 'The webhook payload is invalid JSON'); }
+    if (Buffer.byteLength(eventJson) > MAX_WEBHOOK_PAYLOAD_BYTES) {
+      throw new BotWebhookError(413, 'webhook_payload_too_large', 'Webhook payloads are limited to 16 KiB');
+    }
+    const digest = createHash('sha256').update(eventJson).digest('hex');
+    return this.serialize(`routines:${input.botId}`, async () => {
+      const { bot, routine } = await this.webhookRoutine(input);
+      const at = this.now();
+      const prior = await this.store.webhookReceipt(routine.id, input.deliveryId, at);
+      if (prior) {
+        if (prior.digest !== digest) throw new BotWebhookError(409, 'webhook_id_conflict', 'This delivery ID was used with different event data');
+        if (prior.state === 'dispatching') throw unconfirmedWebhook();
+        return { status: 'duplicate', ...(prior.threadId ? { threadId: prior.threadId } : {}) };
+      }
+      if (!input.test) {
+        if (!routine.enabled) throw new BotWebhookError(409, 'webhook_paused', 'This webhook routine is paused');
+        if (await this.runningRoutineThread(bot.id, routine.id)) {
+          throw new BotWebhookError(409, 'webhook_busy', 'This webhook routine is already running');
+        }
+      }
+      return this.serialize<WebhookDeliveryResult>(bot.id, async () => {
+        // Machine and project changes take the bot lock, too. Check the saved
+        // binding again before reserving the delivery or starting a thread.
+        const current = await this.webhookRoutine(input);
+        const target = await this.webhookExecutionTarget(current.bot);
+        if (!this.zcc.sdk.threads.postMessage) throw new BotWebhookError(503, 'webhook_offline', 'Update Zana to run webhook routines');
+        const receipt: WebhookReceipt = { routineId: routine.id, deliveryId: input.deliveryId, digest, at, state: input.test ? 'test' : 'dispatching' };
+        if (!(await this.store.reserveWebhookReceipt(receipt))) {
+          throw new BotWebhookError(429, 'webhook_capacity', 'The webhook delivery limit was reached. Try again later.');
+        }
+        if (input.test) return { status: 'test' };
+        const threadId = await this.dispatchWebhookRun(current.bot, current.routine, target, receipt, eventJson);
+        return { status: 'accepted', threadId };
+      });
+    });
+  }
+
+  private async webhookRoutine(input: WebhookDeliveryInput): Promise<{ bot: Bot; routine: BotRoutine }> {
+    const bot = await this.store.get(input.botId);
+    const routine = bot?.routines.find(row => row.id === input.routineId && row.trigger === 'webhook');
+    if (!bot || !routine || bot.id !== input.botId || webhookBotInstanceId(bot) !== input.botInstanceId
+      || (input.projectId !== undefined && input.projectId !== bot.projectId)
+      || (input.hostId !== undefined && input.hostId !== (bot.hostId ?? null))) {
+      throw new BotWebhookError(404, 'webhook_not_found', 'The webhook routine or its target has changed');
+    }
+    return { bot, routine };
+  }
+
+  private async webhookExecutionTarget(bot: Bot): Promise<{ projectId: string; hostId?: string }> {
+    const project = (await this.zcc.sdk.projects.list()).find(row => row.id === bot.projectId);
+    const machine = project?.executionMachines?.find(row => bot.hostId ? row.id === bot.hostId : row.isDefault);
+    if (!project || ((bot.hostId || project.local === false) && !machine) || machine?.connected === false) {
+      throw new BotWebhookError(503, 'webhook_offline', 'The routine’s project or machine is unavailable');
+    }
+    return { projectId: bot.projectId, ...(bot.hostId ? { hostId: bot.hostId } : {}) };
+  }
+
+  private async dispatchWebhookRun(bot: Bot, routine: BotRoutine, target: { projectId: string; hostId?: string }, receipt: WebhookReceipt, eventJson: string): Promise<string> {
+    let threadId: string | undefined;
+    try {
+      // Register a deferred thread before sending the event. The first turn is
+      // already scoped if it finishes or invokes a tool immediately.
+      threadId = await this.spawnRoutineRun(bot, routine, receipt.at, target);
+      await this.store.markRoutineRun(bot.id, routine.id, receipt.at, 'running', { threadId });
+      await this.zcc.sdk.threads.send({ threadId, ...this.wire(webhookRoutineDelivery(routine, eventJson)), mode: 'start' });
+      await this.store.acceptWebhookReceipt(receipt, threadId);
+      this.changed(bot.id);
+      return threadId;
+    } catch {
+      // A lost response may follow a successful start. Keep the reservation so
+      // a retry cannot send the same event to a second agent.
+      const error = unconfirmedWebhook();
+      const recordFailure = threadId
+        ? this.store.finishRoutineRun(bot.id, routine.id, threadId, receipt.at, 'failed', { error: error.message })
+        : this.store.markRoutineRun(bot.id, routine.id, receipt.at, 'failed', { error: error.message });
+      await recordFailure.catch(() => undefined);
+      this.changed(bot.id);
+      throw error;
     }
   }
 
@@ -675,7 +837,7 @@ export class BotService {
   private async deliverRoutine(botId: string, routineId: string, dueAt: number, at: number, force: boolean, topicThreadId?: string) {
     const bot = await this.store.get(botId);
     const routine = bot?.routines.find(row => row.id === routineId);
-    if (!bot || !routine) return null;
+    if (!bot || !routine || routine.trigger === 'webhook') return null;
     await this.authorizeTopicRoutineRun(bot, routine, topicThreadId);
     if (routine.pendingDelivery) return this.postStagedDelivery(botId, routineId, routine.pendingDelivery);
     if (!force && (!routine.enabled || this.alreadyRan(routine, dueAt) || !this.scheduledFor(routine, dueAt))) return null;
@@ -744,29 +906,44 @@ export class BotService {
       const thread = await this.peek(run.threadId);
       if (thread === 'unknown' || (thread && ACTIVE_STATUSES.has(thread.status))) return run.threadId;
       if (thread && thread.status === 'error') await this.settleRoutineRun(run.threadId, { failed: 'the routine run failed' });
-      else await this.settleRoutineRun(run.threadId, {});
+      else if (run.webhook && (!thread || thread.deletedAt != null || thread.archivedAt != null)) {
+        await this.settleRoutineRun(run.threadId, { failed: 'The webhook run’s thread is unavailable.' });
+      } else if (run.webhook && !(await this.webhookTurnCompleted(run.threadId))) {
+        // The host can briefly disconnect after preflight and queue the send
+        // on an idle thread. Only a terminal turn or recorded start failure
+        // can release that run without dropping an accepted event.
+        const routine = this.store.snapshot().find(bot => bot.id === botId)?.routines.find(row => row.id === routineId);
+        if (!routine?.runs?.some(row => row.threadId === run.threadId && row.status === 'failed')) return run.threadId;
+        await this.settleRoutineRun(run.threadId, { failed: unconfirmedWebhook().message });
+      } else await this.settleRoutineRun(run.threadId, {});
       if (this.store.jobsSnapshot().some(row => row.threadId === run.threadId)) return run.threadId;
     }
     return null;
   }
 
+  private async webhookTurnCompleted(threadId: string): Promise<boolean> {
+    const events = await this.zcc.sdk.threads.events.list({ threadId, types: ['turn/completed', 'turn.completed'], limit: 20 }).catch(() => []);
+    return events.length > 0;
+  }
+
   /** Hidden and unparented, so the host does not wake the main thread with the run's output. */
-  private async spawnRoutineRun(bot: Bot, routine: BotRoutine, at: number): Promise<string> {
+  private async spawnRoutineRun(bot: Bot, routine: BotRoutine, at: number, target?: { projectId: string; hostId?: string }): Promise<string> {
+    const webhook = routine.trigger === 'webhook';
     const execution = routine.topicThreadId
       ? await scheduledTopicOptions(this.zcc.sdk, await this.routineOrigin(bot, routine.topicThreadId), routine.topicExecution) : {
-      ...await this.executionTarget(bot),
-      permissionMode: 'full' as const,
+      ...(target ?? await this.executionTarget(bot)),
+      permissionMode: webhook ? 'accept-edits' as const : 'full' as const,
       ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' as const }),
       ...(bot.model ? { model: bot.model } : {})
     };
     const spawned = await this.zcc.sdk.threads.spawn({
       ...execution,
-      ...this.wire(routineRunDelivery(routine)),
+      ...(webhook ? { deferFirstTurn: true } : this.wire(routineRunDelivery(routine))),
       title: `${bot.name} · ${routine.name}`,
       visibility: 'hidden',
-      pluginMetadata: { botId: bot.id, botRole: 'routine', routineId: routine.id }
+      pluginMetadata: { botId: bot.id, botRole: webhook ? 'webhook' : 'routine', routineId: routine.id, ...(webhook ? { botInstanceId: webhookBotInstanceId(bot) } : {}) }
     });
-    await this.store.addJob({ threadId: spawned.id, botId: bot.id, title: routine.name, startedAt: this.now(), routineId: routine.id, runAt: at });
+    await this.store.addJob({ threadId: spawned.id, botId: bot.id, title: routine.name, startedAt: this.now(), routineId: routine.id, runAt: at, ...(webhook ? { webhook: true } : {}) });
     return spawned.id;
   }
 
@@ -850,6 +1027,7 @@ export class BotService {
         await this.runningRoutineThread(bot.id, routineId);
       }
       for (const routine of bot.routines) {
+        if (routine.trigger === 'webhook') continue;
         try {
           if (routine.pendingDelivery && await this.fire(bot.id, routine.id, routine.pendingDelivery.at, false, at)) fired += 1;
           if (!routine.enabled) continue;
@@ -920,6 +1098,10 @@ export class BotService {
     if (!project) throw new BotValidationError('no project is registered; add a project or pass projectId');
     return project.id;
   }
+}
+
+function unconfirmedWebhook(): BotWebhookError {
+  return new BotWebhookError(503, 'webhook_dispatch_unconfirmed', 'Zana could not confirm the webhook run. Check Recent runs.');
 }
 
 function memoryKv() {

@@ -27,6 +27,10 @@ import {
 const BOTS_KEY = 'bots:v1';
 const JOBS_KEY = 'jobs:v1';
 const HELPER_PROVISIONED_KEY = 'bots:helper-provisioned';
+const WEBHOOK_RECEIPTS_KEY = 'webhook-receipts:v1';
+const WEBHOOK_RECEIPT_TTL_MS = 86_400_000;
+const MAX_WEBHOOK_RECEIPTS = 2_048;
+const MAX_RECEIPTS_PER_ROUTINE = 256;
 /** Retention cap for finished-job records kept for the Jobs tab. */
 export const MAX_JOB_RECORDS_PER_BOT = 50;
 
@@ -41,6 +45,17 @@ export interface BotJob {
   runAt?: number;
   /** Frozen AI result and destination until the display-only delivery is acknowledged. */
   pendingResult?: { requestId: string; threadId: string; text: string; result: string };
+  /** A webhook run has its own tool permissions, even if its routine is deleted. */
+  webhook?: true;
+}
+
+export interface WebhookReceipt {
+  routineId: string;
+  deliveryId: string;
+  digest: string;
+  at: number;
+  state: 'test' | 'dispatching' | 'accepted';
+  threadId?: string;
 }
 
 /**
@@ -265,7 +280,7 @@ export class BotStore {
       }
       let id = base;
       while (bot.routines.some((routine) => routine.id === id)) id = `${base}-${this.ids()}`;
-      created = newRoutine(input, id);
+      created = newRoutine(input, input.trigger === 'webhook' ? randomUUID() : id);
       if (created.runAt !== undefined && created.runAt <= this.now()) throw new BotValidationError('Choose a time in the future.');
       if (topicThreadId) created.topicThreadId = topicThreadId;
       if (topicExecution) created.topicExecution = topicExecution;
@@ -364,6 +379,37 @@ export class BotStore {
         };
       })
     }));
+  }
+
+  private async liveWebhookReceipts(at: number): Promise<WebhookReceipt[]> {
+    const saved = await this.kv.get<WebhookReceipt[]>(WEBHOOK_RECEIPTS_KEY);
+    return Array.isArray(saved) ? saved.filter(receipt => receipt.at > at - WEBHOOK_RECEIPT_TTL_MS) : [];
+  }
+
+  webhookReceipt(routineId: string, deliveryId: string, at: number): Promise<WebhookReceipt | undefined> {
+    return this.serialize(async () => (await this.liveWebhookReceipts(at)).find(row => row.routineId === routineId && row.deliveryId === deliveryId));
+  }
+
+  /** Decline new work at capacity so recent deliveries remain deduplicated. */
+  reserveWebhookReceipt(receipt: WebhookReceipt): Promise<boolean> {
+    return this.serialize(async () => {
+      const receipts = await this.liveWebhookReceipts(receipt.at);
+      if (receipts.length >= MAX_WEBHOOK_RECEIPTS || receipts.filter(row => row.routineId === receipt.routineId).length >= MAX_RECEIPTS_PER_ROUTINE) return false;
+      await this.kv.set(WEBHOOK_RECEIPTS_KEY, [...receipts, receipt]);
+      return true;
+    });
+  }
+
+  acceptWebhookReceipt(receipt: WebhookReceipt, threadId: string): Promise<void> {
+    return this.serialize(async () => {
+      const receipts = await this.liveWebhookReceipts(receipt.at);
+      if (!receipts.some(row => row.routineId === receipt.routineId && row.deliveryId === receipt.deliveryId && row.state === 'dispatching')) {
+        throw new Error('The webhook receipt is unavailable');
+      }
+      await this.kv.set(WEBHOOK_RECEIPTS_KEY, receipts.map(row => row.routineId === receipt.routineId && row.deliveryId === receipt.deliveryId
+        ? { ...row, state: 'accepted', threadId }
+        : row));
+    });
   }
 
   async jobs(botId: string): Promise<BotJob[]> {

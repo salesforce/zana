@@ -10,6 +10,44 @@ CREATE TABLE IF NOT EXISTS connect_servers (
 );
 CREATE INDEX IF NOT EXISTS connect_servers_owner ON connect_servers(user_id, created_at);
 CREATE INDEX IF NOT EXISTS connect_servers_retention ON connect_servers(revoked_at);
+CREATE TABLE IF NOT EXISTS connect_bot_webhooks (
+  id TEXT PRIMARY KEY,
+  server_id TEXT NOT NULL REFERENCES connect_servers(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  relay_key TEXT NOT NULL,
+  secret_salt TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS connect_bot_webhooks_server ON connect_bot_webhooks(server_id, user_id);
+CREATE TABLE IF NOT EXISTS connect_bot_webhook_pauses (
+  webhook_id TEXT PRIMARY KEY REFERENCES connect_bot_webhooks(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS connect_bot_webhook_deliveries (
+  webhook_id TEXT NOT NULL REFERENCES connect_bot_webhooks(id) ON DELETE CASCADE,
+  delivery_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  queue_order BIGINT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  sealed_payload TEXT,
+  state TEXT NOT NULL CHECK (state IN ('queued', 'delivered', 'failed')),
+  error_code TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  next_attempt_at BIGINT NOT NULL,
+  lease_token TEXT,
+  lease_until BIGINT,
+  PRIMARY KEY (webhook_id, delivery_id)
+);
+CREATE INDEX IF NOT EXISTS connect_bot_webhook_deliveries_owner
+  ON connect_bot_webhook_deliveries(user_id, created_at);
+CREATE INDEX IF NOT EXISTS connect_bot_webhook_deliveries_trigger_order
+  ON connect_bot_webhook_deliveries(webhook_id, queue_order) WHERE state='queued';
+CREATE INDEX IF NOT EXISTS connect_bot_webhook_deliveries_due
+  ON connect_bot_webhook_deliveries(next_attempt_at) WHERE state='queued';
+CREATE INDEX IF NOT EXISTS connect_bot_webhook_deliveries_expiry
+  ON connect_bot_webhook_deliveries(expires_at) WHERE state='queued';
+CREATE INDEX IF NOT EXISTS connect_bot_webhook_deliveries_retention
+  ON connect_bot_webhook_deliveries(created_at);
 CREATE TABLE IF NOT EXISTS connect_devices (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

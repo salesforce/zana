@@ -20,8 +20,8 @@ export function botSummary(bot: Bot) {
     color: bot.color ?? null,
     personality: bot.personality.slice(0, 280),
     mainThreadId: bot.mainThreadId ?? null,
-    routines: bot.routines.map(({ id, name, cron, runAt, timezone, enabled, kind = 'agent' }) => ({
-      id, name, cron, ...(runAt !== undefined && { runAt }), ...(timezone && { timezone }), enabled, kind
+    routines: bot.routines.map(({ id, name, cron, runAt, timezone, enabled, kind = 'agent', trigger }) => ({
+      id, name, cron, ...(runAt !== undefined && { runAt }), ...(timezone && { timezone }), enabled, kind, ...(trigger ? { trigger } : {})
     }))
   };
 }
@@ -40,7 +40,7 @@ export const BOT_TOOL_NAMES = ['bot_list', 'bot_send', 'bot_reply', 'bot_job_sta
  * Jobs only read; replies and jobs are for a bot's own main thread.
  */
 export function toolsFor(role: SessionRole): string[] {
-  if (role.kind === 'record') return [];
+  if (role.kind === 'record' || role.kind === 'webhook') return [];
   if (role.kind === 'main') {
     return role.bot.isHelper ? ['bot_list', 'bot_search_zana_guides'] : [...BOT_TOOL_NAMES, 'bot_vault_list'];
   }
@@ -197,10 +197,10 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
         case 'add':
           return (await service.addRoutine(bot.id, fields, topicThreadId)).routine;
         case 'update':
-          await service.updateRoutine(bot.id, routineId!, fields, topicThreadId);
+          await service.updateRoutine(bot.id, routineId!, fields, topicThreadId, from);
           return (await service.routineTarget(from, ref, false)).routines;
         case 'remove':
-          await service.removeRoutine(bot.id, routineId!, topicThreadId);
+          await service.removeRoutine(bot.id, routineId!, topicThreadId, from);
           return (await service.routineTarget(from, ref, false)).routines;
         default:
           return service.runRoutine(bot.id, routineId!, topicThreadId);

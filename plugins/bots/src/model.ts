@@ -39,6 +39,8 @@ export function isNoChange(text: string | null | undefined): boolean {
 export interface BotRoutine {
   /** Missing on original prompt routines. */
   kind?: RoutineKind;
+  /** Absent for scheduled routines. */
+  trigger?: 'webhook';
   asset?: string;
   currencies?: string[];
   lastPrices?: Record<string, number>;
@@ -49,7 +51,7 @@ export interface BotRoutine {
   lastResult?: string;
   id: string;
   name: string;
-  /** 5-field cron expression evaluated in the host's local time. */
+  /** 5-field cron expression in host local time, or empty for a webhook. */
   cron: string;
   /** Absolute scheduled minute for a one-time reminder. */
   runAt?: number;
@@ -124,6 +126,11 @@ export interface BotTopic {
 
 export const MAX_TOPICS_PER_BOT = 60;
 
+/** Bind legacy bots without changing identities already saved in views. */
+export function webhookBotInstanceId(bot: Pick<Bot, 'instanceId' | 'createdAt'>): string {
+  return bot.instanceId ?? `legacy-${bot.createdAt}`;
+}
+
 export interface BotInput {
   templateKey?: unknown;
   recordKinds?: unknown;
@@ -144,6 +151,7 @@ export interface RoutineInput {
   runAt?: unknown;
   timezone?: unknown;
   kind?: unknown;
+  trigger?: unknown;
   asset?: unknown;
   currencies?: unknown;
   name?: unknown;
@@ -450,6 +458,10 @@ export function roleChangeNotice(bot: Pick<Bot, 'name' | 'personality'>): string
 export function newRoutine(input: RoutineInput, id: string): BotRoutine {
   const kind = input.kind === undefined ? 'agent' : input.kind;
   if (typeof kind !== 'string' || !Object.hasOwn(ROUTINE_KINDS, kind)) throw new BotValidationError('Unknown routine kind');
+  const webhook = input.trigger === 'webhook';
+  if (input.trigger !== undefined && input.trigger !== 'schedule' && !webhook) throw new BotValidationError('Unknown routine trigger');
+  if (webhook && kind !== 'agent') throw new BotValidationError('Webhook routines require an AI prompt');
+  if (webhook && (input.runAt != null || input.timezone || input.cron)) throw new BotValidationError('Webhook routines cannot use a schedule');
   const directPrice = kind === 'price';
   let runAt: number | undefined;
   if (input.runAt != null) {
@@ -470,8 +482,9 @@ export function newRoutine(input: RoutineInput, id: string): BotRoutine {
     catch { throw new BotValidationError('Choose a valid time zone.'); }
   }
   const routine: BotRoutine = {
-    id, name: validateName(input.name), cron: runAt === undefined ? routineCron(input.cron, kind as RoutineKind) : '',
+    id, name: validateName(input.name), cron: !webhook && runAt === undefined ? routineCron(input.cron, kind as RoutineKind) : '',
     ...(runAt !== undefined && { runAt }), ...(timezone && { timezone }),
+    ...(webhook ? { trigger: 'webhook' } : {}),
     ...(kind === 'agent' ? {} : { kind: kind as RoutineKind }),
     prompt: directPrice ? '' : validatePrompt(input.prompt),
     enabled: input.enabled === undefined ? true : input.enabled === true
@@ -496,8 +509,11 @@ export function newRoutine(input: RoutineInput, id: string): BotRoutine {
 export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRoutine {
   const kind = input.kind === undefined ? routine.kind ?? 'agent' : input.kind;
   const sameKind = kind === (routine.kind ?? 'agent');
+  if (input.trigger !== undefined && input.trigger !== (routine.trigger ?? 'schedule')) {
+    throw new BotValidationError('Create a new routine to use a different trigger');
+  }
   const next = newRoutine({
-    kind, name: input.name === undefined ? routine.name : input.name,
+    kind, trigger: routine.trigger, name: input.name === undefined ? routine.name : input.name,
     cron: input.runAt != null ? input.cron : input.cron ?? routine.cron,
     runAt: input.runAt !== undefined ? input.runAt : input.cron === undefined && routine.runAt !== undefined ? new Date(routine.runAt).toISOString() : undefined,
     timezone: input.timezone === undefined ? routine.timezone : input.timezone,
@@ -582,6 +598,15 @@ export function routineRunDelivery(routine: BotRoutine): Delivery {
     prompt: quoteHeaders(routine.prompt) + previous,
     agentContext: `[Routine: ${routine.name}]`,
     source: { kind: 'routine', label: routine.name, detail: 'routine' }
+  };
+}
+
+/** The encoded event occupies its own line, so strings cannot introduce a new header. */
+export function webhookRoutineDelivery(routine: BotRoutine, eventJson: string): Delivery {
+  return {
+    prompt: `${quoteHeaders(routine.prompt)}\n\nWebhook event data (JSON):\n${eventJson}`,
+    agentContext: `[Webhook routine: ${routine.name}]`,
+    source: { kind: 'routine', label: routine.name, detail: 'webhook' },
   };
 }
 

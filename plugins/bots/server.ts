@@ -11,6 +11,7 @@ import { registerProfileMemory } from './src/profile-memory.js';
 import { registerBotFiles } from './src/bot-files.js';
 import { BotStore } from './src/store.js';
 import { registerBotTools, toolsFor } from './src/tools.js';
+import { BotWebhookEndpoints } from './src/webhook-endpoints.js';
 
 export { BOTS_CHANGED_CHANNEL } from './src/service.js';
 
@@ -24,7 +25,12 @@ function ref(args: Record<string, unknown>, field = 'bot'): string {
   return value;
 }
 
-export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: BotService, provisionHelper: () => Promise<void>): void {
+export function registerRpc(
+  zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>,
+  service: BotService,
+  webhooks: BotWebhookEndpoints,
+  provisionHelper: () => Promise<void>
+): void {
   zcc.rpc.method('openProfileBot', raw => service.openProfileMainThread(ref(record(raw))));
   zcc.rpc.method('profileDirectory', async () => (await service.store.list()).map(profileBot));
   zcc.rpc.method('recordThread', raw => {
@@ -136,14 +142,27 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
   zcc.rpc.method('nextRuns', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
     const now = Date.now();
-    return Object.fromEntries(bot.routines.filter(r => r.enabled).map(r => [r.id, r.runAt ?? nextRoutineRun(r.cron, now, r.timezone)]));
+    return Object.fromEntries(bot.routines.filter(r => r.enabled && r.trigger !== 'webhook').map(r => [r.id, r.runAt ?? nextRoutineRun(r.cron, now, r.timezone)]));
   });
   zcc.rpc.method('jobs', async (raw) => service.jobs((await service.requireBot(ref(record(raw)))).id));
+  zcc.rpc.method('desktop.webhookStatus', (raw) => {
+    const args = record(raw);
+    return webhooks.status(ref(args), ref(args, 'routineId'));
+  });
+  zcc.rpc.method('desktop.webhookManage', (raw) => {
+    const args = record(raw);
+    const { action } = args;
+    if (action !== 'create' && action !== 'rotate' && action !== 'test') throw new Error('Invalid webhook action.');
+    return webhooks.manage(ref(args), ref(args, 'routineId'), action);
+  });
 }
 
 export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   const store = new BotStore(zcc.storage.kv);
   const service = new BotService(zcc, store, cronMatches, () => Date.now(), zcc.storage.kv);
+  const webhooks = new BotWebhookEndpoints(zcc, service);
+  service.onWebhookRemoved((bot, routineId) => webhooks.revoke(bot, routineId));
+  service.onWebhookEnabledChanged((botId, routineId) => webhooks.syncEnabled(botId, routineId));
   await store.warm();
 
   const provisionHelper = await registerHelper(zcc, service);
@@ -159,7 +178,8 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   registerBotTools(zcc, service);
   registerVault(zcc, service);
   registerProfileMemory(zcc, service);
-  registerRpc(zcc, service, provisionHelper);
+  registerRpc(zcc, service, webhooks, provisionHelper);
+  zcc.http.route('POST', '/connect', request => webhooks.receive(request.body));
 
   zcc.cli.register({
     name: 'bots',
@@ -169,11 +189,13 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   });
 
   zcc.background.schedule('routines', '* * * * *', async () => {
+    const reconcile = webhooks.reconcile(store.snapshot());
     try {
       await service.tick();
     } catch (error) {
       zcc.log.warn(`routine tick failed: ${errorMessage(error)}`);
     }
+    await reconcile;
   });
 
   registerThreadEvents(zcc, service);
@@ -188,7 +210,7 @@ function registerThreadEvents(zcc: ZccPluginApi, service: BotService): void {
       if (role.kind === 'thread') return;
       service.changed();
       // A quiet routine run finished: post its result (or nothing) to the main chat.
-      if (role.kind === 'routine' && name !== 'thread.active') {
+      if ((role.kind === 'routine' || role.kind === 'webhook') && name !== 'thread.active') {
         await service.settleRoutineRun(event.threadId, name === 'thread.failed'
           ? { failed: event.error ?? null }
           : { text: event.lastAssistantText ?? null });

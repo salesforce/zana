@@ -59,6 +59,7 @@ function botLine(bot: Bot): string {
 }
 
 function scheduleLabel(routine: BotRoutine): string {
+  if (routine.trigger === 'webhook') return 'Webhook';
   return routine.runAt === undefined ? [routine.cron, routine.timezone].filter(Boolean).join(' · ') : new Date(routine.runAt).toISOString();
 }
 
@@ -201,11 +202,11 @@ export async function runCli(service: BotService, argv: string[], ctx: PluginCli
             return out(routine, `Added routine ${routine.name} (${routine.id}) · ${scheduleLabel(routine)}`);
           }
           case 'update': {
-            const updated = await service.updateRoutine(bot, need(routineRef, 'routine'), routineInput(flags), topicThreadId);
+            const updated = await service.updateRoutine(bot, need(routineRef, 'routine'), routineInput(flags), topicThreadId, sender);
             return out((await service.routineTarget(sender, bot, false)).routines, `Updated routine on ${updated.name}`);
           }
           case 'remove': {
-            const updated = await service.removeRoutine(bot, need(routineRef, 'routine'), topicThreadId);
+            const updated = await service.removeRoutine(bot, need(routineRef, 'routine'), topicThreadId, sender);
             return out((await service.routineTarget(sender, bot, false)).routines, `Removed routine from ${updated.name}`);
           }
           default: {
