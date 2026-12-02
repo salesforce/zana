@@ -45,7 +45,20 @@ describe('picklist test helper', () => {
     const stale = screen.getByRole('button', { name: 'Colour' });
     rerender(<Field remountKey="two" />);
     expect(stale.isConnected).toBe(false);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(openPicklist(stale).getAttribute('role')).toBe('listbox');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"Colour" was replaced after capture'));
+    warn.mockRestore();
+  });
+
+  it('does not guess between several live triggers with the same label', () => {
+    const { rerender } = render(<Field remountKey="one" />);
+    const stale = screen.getByRole('button', { name: 'Colour' });
+    rerender(<div><Field remountKey="two" /><Field remountKey="three" /></div>);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(() => openPicklist(stale)).toThrow(/Colour \(detached/);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('reports trigger state when the menu cannot open', () => {

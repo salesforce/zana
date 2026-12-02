@@ -13,7 +13,10 @@ function liveTrigger(trigger: HTMLElement): HTMLElement {
   const matches = Array.from(
     trigger.ownerDocument.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"]')
   ).filter((el) => el.getAttribute('aria-label') === label);
-  return matches.length === 1 ? matches[0] : trigger;
+  if (matches.length !== 1) return trigger;
+  // Not silent: a remount can also be a product regression that loses field state.
+  console.warn(`picklist helper: trigger "${label}" was replaced after capture; using the live one`);
+  return matches[0];
 }
 
 /** Resolve this field's listbox, including menus portaled outside the test container. */
