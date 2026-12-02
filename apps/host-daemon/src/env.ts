@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NoShellFoundError, resolveDefaultShell, type ShellProbe } from '@zana-ai/zcc-process-utils';
+import { withDefaultUtf8Locale } from '@zana-ai/zcc-provider-bridge-protocol/bridge-kit';
 
 /**
  * PATH repair for GUI launches.
@@ -271,16 +272,13 @@ export function stripInheritedClaudeSession(env: Record<string, string>): void {
   }
 }
 
-/** A UTF-8 locale for a POSIX process that was started with none. */
-export const DEFAULT_UTF8_LOCALE = 'en_US.UTF-8';
-
 /**
- * POSIX resolves a category through `LC_ALL`, then `LC_<CATEGORY>`, then `LANG`.
- * Any one of them being set means the user chose a locale, UTF-8 or not.
+ * The UTF-8 locale given to a child whose environment names none. The rule
+ * lives in `@zana-ai/zcc-provider-bridge-protocol/bridge-kit` and is applied
+ * here for the PTY and in the ACP bridge for agent children, so the two paths
+ * cannot drift.
  */
-function hasUserLocale(env: Record<string, string>): boolean {
-  return [env.LC_ALL, env.LC_CTYPE, env.LANG].some((value) => (value ?? '').trim() !== '');
-}
+export { DEFAULT_UTF8_LOCALE } from '@zana-ai/zcc-provider-bridge-protocol/bridge-kit';
 
 /**
  * Advertise a color-capable interactive TTY to agent CLIs, and a UTF-8 locale
@@ -306,7 +304,7 @@ export function ensureInteractiveTerminalEnv(env: Record<string, string>, platfo
   delete env.NO_COLOR;
   const forceColor = env.FORCE_COLOR?.trim().toLowerCase();
   if (forceColor === '0' || forceColor === 'false') delete env.FORCE_COLOR;
-  if (platform !== 'win32' && !hasUserLocale(env)) env.LANG = DEFAULT_UTF8_LOCALE;
+  withDefaultUtf8Locale(env, platform);
 }
 
 /** The PATH a Finder or Dock launch already hands to an app. */

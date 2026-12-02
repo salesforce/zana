@@ -17,8 +17,10 @@ import {
   nodePrefixBinDirs,
   stripInheritedClaudeSession,
   ensureInteractiveTerminalEnv,
+  DEFAULT_UTF8_LOCALE,
   INHERITED_CLAUDE_SESSION_VARS
 } from './env.js';
+import { withDefaultUtf8Locale, withoutBridgeRuntimeEnv } from '@zana-ai/zcc-provider-bridge-protocol/bridge-kit';
 
 // The probe gives a login shell 3s. Under a full parallel test run the first
 // exec of a freshly written fake shell can take longer than that, so the probe
@@ -498,7 +500,8 @@ describe('ensureInteractiveTerminalEnv locale', () => {
   it('defaults to a UTF-8 locale when none is set', () => {
     const env: Record<string, string> = { PATH: '/usr/bin' };
     run(env);
-    expect(env.LANG).toBe('en_US.UTF-8');
+    expect(env.LANG).toBe(DEFAULT_UTF8_LOCALE);
+    expect(env.LANG).toBe('C.UTF-8');
   });
 
   it('never overrides a LANG the user set, even a non-UTF-8 one', () => {
@@ -526,7 +529,7 @@ describe('ensureInteractiveTerminalEnv locale', () => {
   it('treats an empty LANG as unset, since an empty value names no locale', () => {
     const env: Record<string, string> = { PATH: '/usr/bin', LANG: '' };
     run(env);
-    expect(env.LANG).toBe('en_US.UTF-8');
+    expect(env.LANG).toBe(DEFAULT_UTF8_LOCALE);
   });
 
   it('sets no locale on Windows, where a POSIX locale is not verified', () => {
@@ -535,6 +538,25 @@ describe('ensureInteractiveTerminalEnv locale', () => {
     expect(env.LANG).toBeUndefined();
     expect(env.LC_ALL).toBeUndefined();
     expect(env.LC_CTYPE).toBeUndefined();
+  });
+
+  // The ACP bridge builds its agent children's env from the same helper. The PTY
+  // and a Modern thread must agree, or fixing one path would leave the other
+  // mangling accented text.
+  it('agrees with the locale the ACP bridge gives an agent child', () => {
+    const inherited: Record<string, string> = { PATH: '/usr/bin' };
+    const ptyEnv = { ...inherited };
+    const agentChildEnv = withDefaultUtf8Locale(withoutBridgeRuntimeEnv({ ...inherited }));
+    run(ptyEnv);
+    expect(ptyEnv.LANG).toBe(agentChildEnv.LANG);
+    expect(ptyEnv.LANG).toBe(DEFAULT_UTF8_LOCALE);
+
+    const setEnv: Record<string, string> = { PATH: '/usr/bin', LANG: 'de_DE.UTF-8' };
+    const ptySet = { ...setEnv };
+    const agentSet = withDefaultUtf8Locale(withoutBridgeRuntimeEnv({ ...setEnv }));
+    run(ptySet);
+    expect(ptySet.LANG).toBe(agentSet.LANG);
+    expect(ptySet.LANG).toBe('de_DE.UTF-8');
   });
 });
 
