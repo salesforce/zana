@@ -24,13 +24,16 @@ fix, in the seat card or inbox. Fail: a seat tab sits blank or at a login prompt
 EOT
 require_spend "points cursorBinary at a missing path in the dev app config (restored afterwards); no model spend expected"
 API="$ZCC_SERVER_URL/api/v1/config"
-set_binary() { curl -s -X PATCH "$API" -H 'content-type: application/json' -d "{\"cursorBinary\":\"$1\"}" >/dev/null; }
+need jq
+set_binary() { curl -s -X PATCH "$API" -H 'content-type: application/json' -d "$(jq -nc --arg v "$1" '{cursorBinary:$v}')" >/dev/null; }
+PREVIOUS_BINARY="$(curl -s "$API" | jq -r '.config.cursorBinary // ""')"
+note "current cursorBinary: ${PREVIOUS_BINARY:-(unset)}"
 HOLD=0; for a in "$@"; do [ "$a" = "--hold" ] && HOLD=1; done
-if [ "$HOLD" -eq 0 ]; then trap 'set_binary ""; note "cursorBinary restored"' EXIT; fi
+if [ "$HOLD" -eq 0 ]; then trap 'set_binary "$PREVIOUS_BINARY"; note "cursorBinary restored to ${PREVIOUS_BINARY:-(unset)}"' EXIT; fi
 set_binary "$SCRATCH/no-such-cursor-agent"
 note "cursorBinary now points to a missing file"
 launch_team missing "Run the plan" || true
 wait_execution 120 || true
 if [ "$HOLD" -eq 1 ]; then
-  echo "cursorBinary is still missing. Restore with: curl -s -X PATCH $API -H 'content-type: application/json' -d '{\"cursorBinary\":\"\"}'"
+  echo "cursorBinary is still missing. Restore with: curl -s -X PATCH $API -H 'content-type: application/json' -d '{\"cursorBinary\":\"$PREVIOUS_BINARY\"}'"
 fi

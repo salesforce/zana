@@ -360,7 +360,8 @@ A Squad seat on the CLI transport gets its Persona text, denies and zcc tools fr
 | Codex | Enforced by Zana's tool gate | Refused when the Persona has denies |
 | Cursor | Enforced by Zana's tool gate | Supported; the seat must use the `cursor-yolo` profile |
 | OpenCode | Enforced by Zana's tool gate | Refused when the Persona has denies |
-| Grok, AFCode, Mastracode, Pi | Not available as Squad seats | Not available |
+| Grok | Enforced by Zana's tool gate; only the `grok-yolo` profile can be a seat | Refused |
+| AFCode, Mastracode, Pi | Not available as Squad seats | Not available |
 
 Zana checks every seat before it starts any of them and lists all refused seats in one message. An entry the gate cannot express, such as `Edit(src/**)`, also refuses the seat and names the entry. A deny is a guardrail for an agent that follows its rules, not a sandbox. Repo-level Cursor hooks in your Project run alongside the seat's hooks. Modern threads are unchanged. Seats run only in a registered Project.
 

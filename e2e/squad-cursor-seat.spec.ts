@@ -104,8 +104,9 @@ async function waitForSeats(fixture: Fixture, count: number): Promise<SeatRecord
   return seatRecords(fixture);
 }
 
+/** Screenshots are for human review, never an assertion: a headless CI runner can stall the capture, so it is best-effort and short. */
 async function shot(page: Page, testInfo: TestInfo, name: string): Promise<void> {
-  await page.screenshot({ path: testInfo.outputPath(`${name}.png`) });
+  await page.screenshot({ path: testInfo.outputPath(`${name}.png`), timeout: 8_000 }).catch(() => undefined);
 }
 
 /** Settings > Squads > Launch <team> > goal > Launch squad, through the real composer. */
@@ -349,7 +350,7 @@ test('UX-10 a remote seat whose install cannot reach the host fails with the hos
   const remoteId = (remote as { ok: boolean; value?: { id: string } }).value?.id;
   expect(remoteId, JSON.stringify(remote)).toBeTruthy();
   const result = await page.evaluate(([team, project]) => window.cc.teams.launch(team!, project!), ['ux10-team', remoteId!]);
-  await page.screenshot({ path: testInfo.outputPath('ux-10-remote-launch.png') });
+  await shot(page, testInfo, 'ux-10-remote-launch');
   // Whatever the outcome, nothing may have started a seat on THIS machine for the remote Project.
   expect(seatRecords(fixture)).toHaveLength(0);
   const value = (result as { ok: boolean; value?: { launched: number; failedSlots: Array<{ reason: string }> } }).value;
