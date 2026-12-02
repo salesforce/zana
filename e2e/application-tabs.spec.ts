@@ -33,7 +33,8 @@ test('one application tab bar orders, searches and closes threads and setup draf
   await route(`/threads/${rows[0]!.id}`);
   const bar = page.getByTestId('application-tabs');
   await expect(bar.getByRole('tab')).toHaveCount(1);
-  await page.getByRole('button', { name: 'Connect a machine', exact: true }).click();
+  await page.getByRole('button', { name: /^Machine actions for / }).click();
+  await page.getByRole('menuitem', { name: 'Connect a machine', exact: true }).click();
   await expect(bar.getByRole('tab', { name: 'Connect a machine', exact: true })).toHaveAttribute('aria-selected', 'true');
   await route(`/threads/${rows[1]!.id}`);
   await expect(bar.getByRole('tab')).toHaveCount(3);
@@ -61,7 +62,7 @@ test('one application tab bar orders, searches and closes threads and setup draf
   await expect(bar.getByRole('tab')).toHaveCount(3);
   await panes.last().getByRole('button', { name: 'Close pane', exact: true }).click();
   await expect(panes).toHaveCount(1);
-  const local = page.locator('.machine-project-group').filter({ has: page.locator('.machine-project-name .lucide-laptop') });
+  const local = page.locator('.sidebar--global');
   await local.getByRole('button', { name: /^Add project on / }).click();
   await page.getByRole('menuitem', { name: 'New folder', exact: true }).click();
   const draft = page.getByRole('region', { name: 'Create project folder', exact: true });

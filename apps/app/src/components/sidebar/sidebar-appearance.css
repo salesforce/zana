@@ -183,6 +183,7 @@
 :where(.app-shell[data-mobile='false']) .sidebar--global:not(.sidebar--rail) .sidebar-projects .project-terminal-row {
   min-height: 31px;
   padding-block: 1px;
+  padding-inline: 4px;
 }
 
 /* Make hover actions reachable with Tab as well. Opacity keeps their space

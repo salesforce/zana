@@ -419,11 +419,12 @@ export function ProjectsList({
     setAgentMenu({ card: sessionToCard(session, project), ...clampMenuAnchor(e) });
   };
 
-  const openMachineMenu = (machineId: string, heading: HTMLElement, x: number, y: number) => {
+  const openMachineMenu = (machineId: string, heading: HTMLElement, x: number, y: number, anchorTop?: number) => {
     setAgentMenu(null);
     setThreadMenu(null);
     setSidebarOrganizeOpen(false);
-    setMenu({ projectId: '', machineId, x, y, returnFocus: heading.querySelector<HTMLButtonElement>('.machine-project-name') ?? undefined });
+    const returnFocus = heading instanceof HTMLButtonElement ? heading : heading.querySelector<HTMLButtonElement>('.machine-project-name');
+    setMenu({ projectId: '', machineId, x, y, anchorTop, returnFocus: returnFocus ?? undefined });
   };
 
   const commitRename = () => {
@@ -532,6 +533,12 @@ export function ProjectsList({
   // Keep every project in one uninterrupted tree. Display order stays stable
   // from the persisted project ordering or the selected sort preference.
   const machineGroups = useMemo(() => groupProjectsByMachine(sortedProjects, hosts), [sortedProjects, hosts]);
+  // Use the full machine set so filtering or disconnecting cannot change the sidebar layout.
+  const headerMachine = canHideEmptyProjects && !mobile && machineGroups.length === 1 ? machineGroups[0] : undefined;
+  const sectionLabel = headerMachine ? 'Projects' : 'Machines';
+  const filterLabel = agentsOnly ? 'Filter agents' : inSidebar && !scopedProjectId
+    ? headerMachine ? 'Filter projects or chats' : 'Filter machines, projects or chats'
+    : 'Filter projects';
   // Older builds keyed the primary machine section by its host id. Once hosts
   // load and that id is known, move the entry to the stable `local` key.
   const primaryMachine = machineGroups.find(machine => machine.primary);
@@ -563,6 +570,20 @@ export function ProjectsList({
   const openMachineThread = (group: MachineProjectGroup, project: Project) => {
     navigate(newThreadLocationPath({ projectId: project.id, hostId: group.hostId }));
     dismissMobileNav?.();
+  };
+
+  const machineAddMenu = (machine: MachineProjectGroup) => {
+    const offline = !!machine.host && machine.host.status !== 'connected';
+    const canCreate = !!machine.hostId && machine.host?.status === 'connected';
+    return <MachineProjectAddMenu name={machine.name}
+      note={offline ? 'This machine is offline. Reconnect it to add a project.' : undefined}
+      actions={[
+        { id: 'folder', label: 'Add folder', icon: <FolderOpen size={14} />, disabled: !!machine.hostId && !canCreate, run: () => openSetup({ kind: 'project', group: machine, mode: 'open' }) },
+        { id: 'create', label: 'New folder', icon: <FolderPlus size={14} />, disabled: !canCreate, run: () => openSetup({ kind: 'project', group: machine, mode: 'create' }) },
+        { id: 'clone', label: 'Clone from Git', icon: <GitBranch size={14} />, disabled: !canCreate, run: () => openSetup({ kind: 'project', group: machine, mode: 'clone' }) },
+        ...(machine.primary ? createProjectActions.map(action => { const Icon = resolveIcon(action.icon ?? 'Puzzle'); return { id: `${action.pluginId}:${action.id}`, label: action.title, icon: <Icon size={14} />, run: () => launchCreateProjectAction(action) }; }) : []),
+        ...(offline ? [{ id: 'reconnect', label: 'Manage connection', icon: <Server size={14} />, run: () => { void navigate('/settings/machines'); } }] : [])
+      ]} />;
   };
 
   // Reorder is allowed whenever the full unfiltered list is on screen. A
@@ -614,6 +635,7 @@ export function ProjectsList({
     const onDown = (e: Event) => {
       const t = e.target as Node;
       if (menuRef.current?.contains(t)) return;
+      if (menu.anchorTop != null && menu.returnFocus?.contains(t)) return;
       setMenu(null);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -626,6 +648,14 @@ export function ProjectsList({
         setMenu(null);
       }
       if (menu.machineId && e.key === 'Tab') setMenu(null);
+      if (!menu.machineId || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const actions = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ?? []);
+      if (!actions.length) return;
+      e.preventDefault();
+      const index = actions.indexOf(document.activeElement as HTMLButtonElement);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? actions.length - 1 : (index + step + actions.length) % actions.length;
+      actions[next]?.focus();
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
@@ -997,7 +1027,7 @@ export function ProjectsList({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <header className={inSidebar ? 'sidebar-projects-header' : 'list-header'}>
+      <header className={inSidebar ? `sidebar-projects-header${headerMachine ? ' sidebar-projects-header--single-machine' : ''}` : 'list-header'}>
         {inSidebar ? (
           <button
             type="button"
@@ -1010,12 +1040,12 @@ export function ProjectsList({
               if (mobile) setMobileProjectsOpen((open) => !open);
               else toggleSection(SIDEBAR_PROJECTS_SECTION_KEY);
             }}
-            aria-label={`${projectsCollapsed ? 'Expand' : 'Collapse'} Machines section`}
+            aria-label={`${projectsCollapsed ? 'Expand' : 'Collapse'} ${sectionLabel} section`}
             aria-controls={SIDEBAR_PROJECTS_TREE_ID}
             aria-expanded={!projectsCollapsed}
-            title={`${projectsCollapsed ? 'Expand' : 'Collapse'} Machines`}
+            title={`${projectsCollapsed ? 'Expand' : 'Collapse'} ${sectionLabel}`}
           >
-            <span>Machines</span>
+            <span>{sectionLabel}</span>
             <ChevronRight
               size={14}
               aria-hidden="true"
@@ -1024,6 +1054,21 @@ export function ProjectsList({
           </button>
         ) : (
           <h2>Projects</h2>
+        )}
+        {headerMachine && (
+          <button type="button" className="machine-project-chip"
+            aria-label={`Machine actions for ${headerMachine.name}, ${headerMachine.host ? headerMachine.host.status === 'connected' ? 'online' : 'offline' : 'local'}`}
+            title={headerMachine.name}
+            aria-haspopup="menu" aria-expanded={menu?.machineId === headerMachine.id}
+            onClick={event => {
+              if (menu?.machineId === headerMachine.id) { setMenu(null); return; }
+              const rect = event.currentTarget.getBoundingClientRect();
+              openMachineMenu(headerMachine.id, event.currentTarget, rect.right, rect.bottom, rect.top);
+            }}>
+            <span className={`machine-project-status${headerMachine.host?.status === 'connected' ? ' online' : ''}`} aria-hidden="true" />
+            <span className="machine-project-chip-name">{headerMachine.name}</span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
         )}
         {/* The sidebar header keeps project creation under one + menu. */}
         <div className="list-header-actions">
@@ -1122,7 +1167,9 @@ export function ProjectsList({
               >
                 <RefreshCw size={14} className={refreshing ? 'spin' : undefined} aria-hidden="true" />
               </button>
-              <button type="button" className="icon-btn" aria-label="Connect a machine" title="Connect a machine" onClick={() => openSetup({ kind: 'machine' })}><Plus size={14} /></button>
+              {headerMachine ? machineAddMenu(headerMachine) : (
+                <button type="button" className="icon-btn" aria-label="Connect a machine" title="Connect a machine" onClick={() => openSetup({ kind: 'machine' })}><Plus size={14} /></button>
+              )}
             </>
           ) : (
             <>
@@ -1198,8 +1245,8 @@ export function ProjectsList({
           <div className={inSidebar ? 'sidebar-projects-filter list-filter' : 'list-filter'}>
             <Search size={14} className="list-filter-icon" aria-hidden="true" />
             <input
-              placeholder={agentsOnly ? 'Filter agents' : inSidebar && !scopedProjectId ? 'Filter machines, projects or chats' : 'Filter projects'}
-              aria-label={agentsOnly ? 'Filter agents' : inSidebar && !scopedProjectId ? 'Filter machines, projects or chats' : 'Filter projects'}
+              placeholder={filterLabel}
+              aria-label={filterLabel}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               onKeyDown={(event) => {
@@ -1297,7 +1344,7 @@ export function ProjectsList({
             </div>
           )
         ) : inSidebar && railGroups.length === 0 ? (
-          <div className="list-empty" role="status">No machines, projects or chats match &ldquo;{filter}&rdquo;.</div>
+          <div className="list-empty" role="status">No {headerMachine ? 'projects or chats' : 'machines, projects or chats'} match &ldquo;{filter}&rdquo;.</div>
         ) : railGroups.every(group => group.projects.length === 0) && !inSidebar ? (
           filter.trim() ? (
             <div className="list-empty" role="status">No projects match &ldquo;{filter}&rdquo;.</div>
@@ -1324,10 +1371,10 @@ export function ProjectsList({
           >
             {railGroups.map((group) => {
               const sectionKey = group.machine ? machineSectionKey(group.machine) : '';
-              const machineCollapsed = Boolean(group.machine && collapsedSections[sectionKey]);
+              const machineCollapsed = Boolean(group.machine && group.machine !== headerMachine && collapsedSections[sectionKey]);
               return (
               <div key={group.machine ? (group.machine.primary ? 'local' : group.machine.id) : 'projects'} className={`project-rail-group${group.machine ? ' machine-project-group' : ''}`} data-machine-id={group.machine?.id}>
-                {group.machine && <div className="machine-project-heading"
+                {group.machine && group.machine !== headerMachine && <div className="machine-project-heading"
                   onContextMenu={event => {
                     event.preventDefault();
                     event.stopPropagation();
@@ -1349,17 +1396,9 @@ export function ProjectsList({
                     <span className={`machine-project-status${group.machine.host?.status === 'connected' ? ' online' : ''}`} title={group.machine.host?.status === 'connected' ? 'Online' : group.machine.host ? 'Offline' : group.machine.hostId ? 'Unavailable' : group.machine.remote ? 'Setup needed' : 'Local'} />
                     <small>{filteringEmptyProjects ? group.projects.length : group.machine.projects.length}</small>
                   </button>
-                  <MachineProjectAddMenu name={group.machine.name}
-                    note={group.machine.host && group.machine.host.status !== 'connected' ? 'This machine is offline. Reconnect it to add a project.' : undefined}
-                    actions={[
-                      { id: 'folder', label: 'Add folder', icon: <FolderOpen size={14} />, disabled: Boolean(group.machine.hostId && group.machine.host?.status !== 'connected'), run: () => openSetup({ kind: 'project', group: group.machine!, mode: 'open' }) },
-                      { id: 'create', label: 'New folder', icon: <FolderPlus size={14} />, disabled: !group.machine.hostId || group.machine.host?.status !== 'connected', run: () => openSetup({ kind: 'project', group: group.machine!, mode: 'create' }) },
-                      { id: 'clone', label: 'Clone from Git', icon: <GitBranch size={14} />, disabled: !group.machine.hostId || group.machine.host?.status !== 'connected', run: () => openSetup({ kind: 'project', group: group.machine!, mode: 'clone' }) },
-                      ...(group.machine.primary ? createProjectActions.map(action => { const Icon = resolveIcon(action.icon ?? 'Puzzle'); return { id: `${action.pluginId}:${action.id}`, label: action.title, icon: <Icon size={14} />, run: () => launchCreateProjectAction(action) }; }) : []),
-                      ...(group.machine.host && group.machine.host.status !== 'connected' ? [{ id: 'reconnect', label: 'Manage connection', icon: <Server size={14} />, run: () => { void navigate('/settings/machines'); } }] : [])
-                    ]} />
+                  {machineAddMenu(group.machine)}
                 </div>}
-                {(!group.machine || !machineCollapsed || Boolean(filter)) && <div className={group.machine ? 'machine-project-children' : undefined}>
+                {(!machineCollapsed || Boolean(filter)) && <div className={group.machine && group.machine !== headerMachine ? 'machine-project-children' : undefined}>
                   <SortableContext items={group.projects.map(project => isScratchWorkspaceProject(project) && group.machine && !group.machine.primary && project.hostId !== group.machine.hostId ? `${group.machine.id}:${project.id}` : project.id)} strategy={verticalListSortingStrategy}>
                     {group.projects.map(project => renderProject(group, project))}
                   </SortableContext>
@@ -1395,6 +1434,16 @@ export function ProjectsList({
               <FolderOpen size={12} />
               <span>View projects</span>
             </button>
+          )}
+          {headerMachine && menu.machineId === headerMachine.id && (
+            <>
+              <button type="button" className="project-menu-item" role="menuitem" onClick={() => { menu.returnFocus?.focus(); void handleRefresh(); }}>
+                <RefreshCw size={12} /><span>Refresh projects</span>
+              </button>
+              <button type="button" className="project-menu-item" role="menuitem" onClick={() => { setMenu(null); openSetup({ kind: 'machine' }); }}>
+                <Plus size={12} /><span>Connect a machine</span>
+              </button>
+            </>
           )}
           {!p && !menu.machineId && (
             <button className="project-menu-item" onClick={() => { setMenu(null); void handleRefresh(); }}>

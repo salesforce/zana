@@ -450,19 +450,20 @@ describe('bundle step', () => {
 describe('advanced step and coachmark', () => {
   const anchor = () => {
     const el = document.createElement('div');
-    el.className = 'titlebar-more';
+    el.className = 'titlebar-view-controls';
     el.getBoundingClientRect = () => ({ left: 500, top: 4, width: 160, height: 28, right: 660, bottom: 32, x: 500, y: 4, toJSON: () => ({}) });
     document.body.append(el);
     return el;
   };
   const toAdvanced = () => setStore({ progress: progressOf({ steps: { harness: 'done', workplace: 'skipped', bundle: 'done' } }) });
-  afterEach(() => document.querySelectorAll('.titlebar-more').forEach(el => el.remove()));
+  afterEach(() => document.querySelectorAll('.titlebar-view-controls').forEach(el => el.remove()));
   const spotlight = () => document.body.dataset.onboardingSpotlight;
 
   it('anchors the coachmark to the title-bar switch and highlights it', async () => {
     anchor(); toAdvanced();
     render(<OnboardingCompanion profile={null} />);
     const coach = await screen.findByRole('region', { name: 'Basic and Advanced' });
+    expect(coach.textContent).toContain('Click either view icon to switch');
     expect(coach.style.left).toBe('430px');
     expect(coach.style.top).toBe('44px');
     expect(spotlight()).toBe('interface-mode');

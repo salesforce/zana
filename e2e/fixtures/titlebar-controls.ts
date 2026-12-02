@@ -11,7 +11,7 @@ export async function openTitlebarControls(page: Page) {
 }
 
 export async function selectTitlebarControl(page: Page, control: Locator) {
-  await openTitlebarControls(page);
+  if (!await control.isVisible()) await openTitlebarControls(page);
   await control.click();
 }
 

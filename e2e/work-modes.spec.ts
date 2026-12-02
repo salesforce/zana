@@ -117,8 +117,8 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     expect(apps).toContainEqual(expect.objectContaining({ id: 'work-mode-fixture', status: 'running', appUrl: expect.any(String) }));
     const selector = (name: string) => page.locator(`summary[aria-label="View: ${name}"]`);
     await expect(selector('Engineering')).toBeVisible({ timeout: 40_000 });
-    const machineSection = page.getByRole('button', { name: /^(Expand|Collapse) Machines section$/ });
-    await expect(machineSection).toBeVisible();
+    const projectsSection = page.getByRole('button', { name: /^(Expand|Collapse) (Projects|Machines) section$/ });
+    await expect(projectsSection).toBeVisible();
     const engineeringUrl = page.url();
     await selector('Engineering').click();
     await expect(page.getByRole('button', { name: 'Sales', exact: true })).toBeVisible();
@@ -129,9 +129,11 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await selector('Engineering').click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Record home' })).toBeVisible();
-    await expect(machineSection).toHaveCount(0);
+    await expect(projectsSection).toHaveCount(0);
     const rail = page.getByRole('navigation', { name: 'Records navigation' });
     await expect(rail.getByRole('button', { name: 'Fixture prep', exact: true })).toBeVisible();
+    await rail.getByRole('region', { name: 'Pinned bots' }).hover();
+    await expect(rail.getByRole('button', { name: /^Reorder / })).toHaveCount(0);
     await rail.getByRole('textbox', { name: 'Fixture search' }).fill('find me');
     await rail.getByRole('button', { name: 'Fixture record' }).click();
     await expect(page.getByRole('heading', { name: 'Record detail' })).toBeVisible();
@@ -165,7 +167,7 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await editor.getByLabel('Default for new windows').check();
     await editor.getByRole('button', { name: 'Create view' }).click();
     await expect(selector('Review desk')).toBeVisible();
-    await expect(machineSection).toBeVisible();
+    await expect(projectsSection).toBeVisible();
     await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
     await expect.poll(() => page.evaluate(async () => Boolean((await window.cc.config.get()).viewProfilePreferences))).toBe(true);
     const origin = new URL(page.url()).origin;
