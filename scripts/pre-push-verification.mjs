@@ -449,10 +449,15 @@ function prepareSnapshot({ snapshot, oid, root, run, log, env, time, mode, reuse
   if (fetch.status !== 0) throw new Error(`could not fetch pushed object ${oid}`);
   const checkout = time('checkout', () => run('git', ['checkout', '--detach', ...(reused ? ['--force'] : []), oid], { cwd: snapshot, stdio: 'inherit', env }));
   if (checkout.status !== 0) throw new Error(`could not check out pushed object ${oid}`);
+  // ERR_PNPM_OUTDATED_LOCKFILE is the usual cause; say how to fix it where the failure is read.
+  const installFailure = () => {
+    log('pre-push: if pnpm reported an outdated lockfile, run `pnpm deps:sync` (website lockfiles) or `pnpm install`, then commit the lockfile changes');
+    return new SnapshotVerificationError('snapshot dependency install failed');
+  };
   const install = () => time('install', () => run('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], { cwd: snapshot, stdio: 'inherit', env }));
   log(`pre-push: ${mode} (est. install)`);
   if (!reused) {
-    if (install().status !== 0) throw new SnapshotVerificationError('snapshot dependency install failed');
+    if (install().status !== 0) throw installFailure();
     return;
   }
   const kept = time('clean', () => cleanReusedSnapshot(snapshot, oid, run, env));
@@ -471,7 +476,7 @@ function prepareSnapshot({ snapshot, oid, root, run, log, env, time, mode, reuse
     // Retry once from scratch; a second failure is the pushed commit's own.
     log('pre-push: install failed in reused snapshot; retrying from scratch');
     if (snapshotGit(snapshot, run, env)(['clean', '-ffdx']).status !== 0) throw new Error('could not clean reused snapshot');
-    if (install().status !== 0) throw new SnapshotVerificationError('snapshot dependency install failed');
+    if (install().status !== 0) throw installFailure();
   }
   writeFileSync(record, fingerprint);
 }

@@ -1,0 +1,42 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import yaml from 'js-yaml';
+import { describe, expect, it } from 'vitest';
+
+type Step = { uses?: string; run?: string; with?: Record<string, string>; ['working-directory']?: string };
+
+const workflow = yaml.load(readFileSync(join(__dirname, '..', '.github', 'workflows', 'dependabot-lockfile-sync.yml'), 'utf8')) as {
+  jobs: { sync: { steps: Step[] } };
+};
+const steps = workflow.jobs.sync.steps;
+
+// The job runs under pull_request_target with a write token, so the only code
+// it may execute is the base branch's. The Dependabot branch is checked out as
+// data into pr/ and validated by a script from trusted/.
+describe('dependabot-lockfile-sync workflow trust boundary', () => {
+  it('checks the base commit out into trusted/ and the PR head into pr/, without persisting credentials', () => {
+    const checkouts = steps.filter(step => step.uses?.startsWith('actions/checkout@'));
+    expect(checkouts.map(step => step.with?.path)).toEqual(['trusted', 'pr']);
+    expect(checkouts[0].with?.ref).toBe('${{ github.event.pull_request.base.sha }}');
+    expect(checkouts[1].with?.ref).toBe('${{ github.event.pull_request.head.sha }}');
+    for (const checkout of checkouts) expect(checkout.with?.['persist-credentials']).toBe(false);
+  });
+
+  it('reads the pnpm version from the base branch, not the PR', () => {
+    const setup = steps.find(step => step.uses?.startsWith('pnpm/action-setup@'));
+    expect(setup?.with?.package_json_file).toBe('trusted/package.json');
+  });
+
+  it('runs the validator from trusted/ against the pr/ checkout', () => {
+    const validate = steps.find(step => step.run?.includes('dependabot-lockfile-sync.mjs'));
+    expect(validate?.run).toMatch(/^node trusted\/scripts\/dependabot-lockfile-sync\.mjs --repo pr /u);
+  });
+
+  it('never executes anything else from pr/ before the validator has run', () => {
+    const validateIndex = steps.findIndex(step => step.run?.includes('dependabot-lockfile-sync.mjs'));
+    for (const step of steps.slice(0, validateIndex)) {
+      expect(step.run ?? '').not.toMatch(/\bpr\//u);
+      expect(step['working-directory']).toBeUndefined();
+    }
+  });
+});

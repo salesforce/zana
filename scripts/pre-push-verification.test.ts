@@ -817,8 +817,10 @@ it('retries a failed install from scratch in the reused snapshot', () => {
 it('fails the push without a fresh clone when install fails twice in the reused snapshot', () => {
   const fixture = reuseFixture({ fail: (command) => command === 'pnpm' });
   const verify = vi.fn();
+  const log = vi.fn();
   try {
-    expect(() => fixture.snapshot(vi.fn(), verify)).toThrow('snapshot dependency install failed');
+    expect(() => fixture.snapshot(log, verify)).toThrow('snapshot dependency install failed');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('pnpm deps:sync'));
     expect(verify).not.toHaveBeenCalled();
     expect(fixture.calls()).not.toContainEqual(expect.arrayContaining(['git', expect.arrayContaining(['clone'])]));
     expect(fixture.run.mock.calls.filter(([command]) => command === 'pnpm')).toHaveLength(2);

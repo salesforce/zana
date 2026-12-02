@@ -7,12 +7,25 @@ on:
   pull_request:
     branches:
       - main
+  # Started by dependabot-lockfile-sync.yml after it pushes a lockfile commit: a
+  # push made with GITHUB_TOKEN does not start pull_request runs, and this check
+  # is required by the main-checks ruleset.
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: 'Base commit to compare against'
+        required: true
+        type: string
+      head_ref:
+        description: 'Head commit to review'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: dependency-review-${{ github.event.pull_request.number }}
+  group: dependency-review-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -22,5 +35,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: github.event_name == 'pull_request'
         with:
           fail-on-severity: high
+      # Outside a pull_request event the action needs the commits to compare.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          fail-on-severity: high
+          base-ref: ${{ inputs.base_ref }}
+          head-ref: ${{ inputs.head_ref }}
