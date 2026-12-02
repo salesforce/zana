@@ -1,0 +1,77 @@
+name: Publish Zana Helper guides
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-helper-guides.yml'
+      - 'docs/*.md'
+      - 'docs/help/*.md'
+      - 'package.json'
+      - 'plugins/bots/PLUGIN_OVERVIEW.md'
+      - 'plugins/bots/src/helper/catalog-limits.mjs'
+      - 'plugins/bots/src/helper/generate-catalog.mjs'
+      - 'website/content/docs/*.md'
+      - 'website/scripts/sync-docs.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-zana-helper-guides
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'salesforce/zana'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A queued publish always builds the latest reviewed main.
+          ref: refs/heads/main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Verify write protection on the catalog ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          restricted=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/zana-helper-guides" --jq 'any(.[]; .type == "update")')
+          if [[ "$restricted" != true ]]; then
+            echo "::error::Restrict updates to zana-helper-guides to its publisher before publishing guide text."
+            exit 1
+          fi
+      - name: Build and publish the reviewed guide catalog
+        shell: bash
+        run: |
+          source_sha=$(git rev-parse HEAD)
+          output="$RUNNER_TEMP/catalog.json"
+          node plugins/bots/src/helper/generate-catalog.mjs --source-ref "$source_sha" --output "$output"
+
+          # Publish data on its own ref. Main and the source checkout stay read-only.
+          ref=refs/heads/zana-helper-guides
+          previous=$(git ls-remote origin "$ref")
+          parents=()
+          if [[ -n "$previous" ]]; then
+            git fetch --depth=1 origin "$ref"
+            parents=(-p "$(git rev-parse FETCH_HEAD)")
+          fi
+
+          export GIT_INDEX_FILE="$RUNNER_TEMP/zana-helper-guides.index"
+          git read-tree --empty
+          blob=$(git hash-object -w "$output")
+          git update-index --add --cacheinfo "100644,$blob,catalog.json"
+          tree=$(git write-tree)
+          if [[ ${#parents[@]} -gt 0 && "$tree" == "$(git rev-parse FETCH_HEAD^{tree})" ]]; then
+            exit 0
+          fi
+          commit=$(git commit-tree "$tree" "${parents[@]}" -m "Publish Zana Helper guides from $source_sha")
+          git push origin "$commit:$ref"

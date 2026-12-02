@@ -5,6 +5,7 @@ import { profileTemplate, PROFILE_TEMPLATES, recordTypes, profileBot } from './s
 import { VaultPanel } from './src/vault/VaultPanel.js';
 import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory } from './src/BotMemory.js';
+import { HelperLibrary } from './src/helper/HelperLibrary.js';
 import { BotFiles } from './src/BotFiles.js';
 import { BotConversations } from './src/BotConversations.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
@@ -1073,6 +1074,9 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
   const tabsId = useId();
   const [tab, setTab] = useState<Tab>('details');
   const openChat = useOpenChat();
+  const rpc = useRpc();
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState('');
   const wake = useAction(bot.id);
   const catalog = useCatalog('');
   const machines = useMachines(bot.projectId, active);
@@ -1083,6 +1087,23 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
   const state = botState(bot);
   const hasThread = Boolean(bot.mainThreadId) && (state === 'working' || state === 'asleep');
   const projectName = catalog.data?.projects.find((row) => row.id === bot.projectId)?.name ?? (catalog.data || catalog.error ? bot.projectId : '…');
+
+  async function chat() {
+    if (hasThread) {
+      openChat(bot, bot.mainThreadId!);
+      return;
+    }
+    setOpening(true);
+    setOpenError('');
+    try {
+      const { threadId } = await rpc.call('openThread', { bot: bot.id }) as { threadId: string };
+      openChat(bot, threadId);
+    } catch (error) {
+      setOpenError(message(error));
+    } finally {
+      setOpening(false);
+    }
+  }
 
   return (
     <div className="bt-page">
@@ -1097,9 +1118,8 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
           <span className="bt-meta">{projectName}{machineLabel && ` · ${machineLabel}`} · <span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats use the local provider’s permission settings.">{topicThreadId ? 'Topic permissions' : 'Full access in Home'}</span></span>
         </div>
         {!profile && <div className="bt-actions">
-          {hasThread && (
-            <button type="button" className="bt-btn is-primary" onClick={() => openChat(bot, bot.mainThreadId!)}>Chat</button>
-          )}
+          <button type="button" className="bt-btn is-primary" disabled={opening || state === 'unknown'}
+            onClick={() => void chat()}>{opening ? 'Opening…' : 'Chat'}</button>
           {state === 'asleep' && (
             <button type="button" className="bt-btn" disabled={wake.busy}
               onClick={() => void wake.run('send', { message: WAKE_MESSAGE }, `${bot.name} is waking up`)}>Wake</button>
@@ -1107,6 +1127,7 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
         </div>}
       </header>
       {wake.feedback}
+      {openError && <p role="alert" className="bt-alert">{openError}</p>}
       <div role="tablist" aria-label={`${bot.name} sections`} className="bt-tabs">
         {TABS.map(([id, label], index) => (
           <button key={id} id={`${tabsId}-tab-${id}`} type="button" role="tab" aria-selected={tab === id} aria-controls={`${tabsId}-panel-${id}`}
@@ -1682,6 +1703,7 @@ function Library({ bot, visible, jobsState }: { bot: BotView; visible: boolean; 
       <Section label="Memory">
         {visible && <BotMemory key={bot.id + bot.createdAt} botId={bot.id} />}
       </Section>
+      {visible && bot.isHelper && <HelperLibrary />}
     </>
   );
 }

@@ -74,3 +74,6 @@ resources/scheduled-supervisor
 docker/remote-machine/.env
 docker/remote-machine/.proxy-state
 docker/remote-machine/.proxy.pid
+
+# Generated for the Bots server at install and app build time.
+/plugins/bots/src/helper/catalog.generated.json

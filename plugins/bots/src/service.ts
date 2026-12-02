@@ -53,9 +53,11 @@ export type Sender = { kind: 'user'; via: string } | { kind: 'agent'; threadId: 
 export type ThreadRole =
   | { kind: 'main'; bot: Bot }
   | { kind: 'topic'; bot: Bot; title: string }
-  | { kind: 'job'; bot: Bot }
-  | { kind: 'routine'; bot: Bot; routineId: string }
+  | { kind: 'job'; bot: Bot; fromTopic?: boolean }
+  | { kind: 'routine'; bot: Bot }
   | { kind: 'thread' };
+
+export type SessionRole = ThreadRole | { kind: 'record'; bot?: Bot };
 
 /** Hidden threads a bot runs for itself: they act for the bot but cannot reach other bots or change any. */
 export function isBackground(role: ThreadRole): role is Extract<ThreadRole, { kind: 'job' | 'routine' }> {
@@ -99,32 +101,38 @@ export class BotService {
   }
 
   /**
-   * Instructions for a thread that belongs to a bot, or null for any other
-   * thread. The spawn metadata covers the first turn, which starts before the
-   * new thread id is recorded on the bot or its job list.
+   * The spawn metadata covers the first turn, which starts before the new
+   * thread id is recorded on the bot or its job list.
    */
-  instructionsFor(threadId: string | undefined, metadata: Record<string, unknown> = {}): string | null {
+  roleFor(threadId: string | undefined, metadata: Record<string, unknown>): SessionRole {
     const bots = this.store.snapshot();
     const tagged = typeof metadata.botId === 'string' ? bots.find((bot) => bot.id === metadata.botId) : undefined;
     if (metadata.botRole === 'record') {
-      if (!tagged || metadata.botCreatedAt !== tagged.createdAt || metadata.botInstanceId !== tagged.instanceId) return null;
-      return recordThreadInstructions(tagged);
+      const bot = tagged && metadata.botCreatedAt === tagged.createdAt && metadata.botInstanceId === tagged.instanceId
+        ? tagged : undefined;
+      return { kind: 'record', bot };
     }
     if (tagged && (metadata.botRole === 'topic' || metadata.botRole === 'job') && metadata.topicRequestId) {
       const topic = tagged.topics?.find(row => row.requestId === metadata.topicRequestId);
       if (!topic || !tagged.instanceId || tagged.instanceId !== metadata.botInstanceId ||
-        (metadata.botRole === 'topic' && topic.threadId && threadId !== topic.threadId)) return null;
-      if (typeof metadata.botName !== 'string' || typeof metadata.personality !== 'string') return null;
+        (metadata.botRole === 'topic' && topic.threadId && threadId !== topic.threadId)) return { kind: 'thread' };
+      if (typeof metadata.botName !== 'string' || typeof metadata.personality !== 'string') return { kind: 'thread' };
       const snapshot = { ...tagged, name: metadata.botName, personality: metadata.personality };
-      return metadata.botRole === 'topic' ? topicThreadInstructions(snapshot) : jobThreadInstructions(snapshot, true);
+      return metadata.botRole === 'topic'
+        ? { kind: 'topic', bot: snapshot, title: topic.title }
+        : { kind: 'job', bot: snapshot, fromTopic: true };
     }
-    if (tagged && metadata.botRole === 'main') return mainThreadInstructions(tagged);
-    if (tagged && metadata.botRole === 'job') return jobThreadInstructions(tagged);
-    if (tagged && metadata.botRole === 'routine') return routineThreadInstructions(tagged);
-    if (!threadId) return null;
-    const role = this.roleOf(threadId);
+    if (tagged && metadata.botRole === 'main') return { kind: 'main', bot: tagged };
+    if (tagged && metadata.botRole === 'job') return { kind: 'job', bot: tagged };
+    if (tagged && metadata.botRole === 'routine') return { kind: 'routine', bot: tagged };
+    return threadId ? this.roleOf(threadId) : { kind: 'thread' };
+  }
+
+  instructionsFor(role: SessionRole): string | null {
+    if (role.kind === 'record') return role.bot ? recordThreadInstructions(role.bot) : null;
     if (role.kind === 'main') return mainThreadInstructions(role.bot);
-    if (role.kind === 'job') return jobThreadInstructions(role.bot);
+    if (role.kind === 'topic') return topicThreadInstructions(role.bot);
+    if (role.kind === 'job') return jobThreadInstructions(role.bot, role.fromTopic);
     if (role.kind === 'routine') return routineThreadInstructions(role.bot);
     return null;
   }
@@ -145,7 +153,7 @@ export class BotService {
     const job = this.store.jobsSnapshot().find((row) => row.threadId === threadId);
     const owner = job ? this.store.snapshot().find((bot) => bot.id === job.botId) : undefined;
     if (!owner) return { kind: 'thread' };
-    return job!.routineId ? { kind: 'routine', bot: owner, routineId: job!.routineId } : { kind: 'job', bot: owner };
+    return job!.routineId ? { kind: 'routine', bot: owner } : { kind: 'job', bot: owner };
   }
 
   /** The bot a thread acts as: its main thread or one of its routine runs. */

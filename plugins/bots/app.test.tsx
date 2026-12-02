@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
 
 const state = vi.hoisted(() => ({
   rpc: { call: vi.fn() },
   navigate: { toThread: vi.fn(), toPluginPanel: vi.fn(), openPanelAgent: vi.fn((_options: unknown) => true) as ReturnType<typeof vi.fn> | undefined },
   realtime: [] as Array<(payload?: unknown) => void>,
+  guideRefresh: undefined as (() => void) | undefined,
   activeSubscriptions: new Set<(payload?: unknown) => void>(),
   registered: [] as unknown[]
 }));
@@ -20,8 +21,9 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
     ? <textarea aria-label={editor.label} value={content} disabled={editor.disabled} onChange={event => editor.onChange(event.target.value)} />
     : <div className={className}>{content}</div>,
   useZccNavigate: () => state.navigate,
-  useRealtime: (_channel: string, handler: (payload?: unknown) => void) => {
-    state.realtime.push(handler);
+  useRealtime: (channel: string, handler: (payload?: unknown) => void) => {
+    if (channel === 'bots:helper-guides-changed') state.guideRefresh = handler;
+    if (channel === 'bots:changed') state.realtime.push(handler);
     useEffect(() => {
       state.activeSubscriptions.add(handler);
       return () => { state.activeSubscriptions.delete(handler); };
@@ -31,6 +33,8 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
 
 import { AdvancedBots, BasicBots, BotAvatar, BotActivityPanel, BotsPanel, BotThreadIcon, BotThreadProfile, BotThreadTitle, botState, cronFor } from './app.tsx';
 import { profileDirectory } from './src/profile-directory.js';
+import { HELPER_ID } from './src/helper/shared.js';
+import { helpCatalog } from './src/helper/bundled-catalog.js';
 
 const memoryRpc = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const scout = {
@@ -55,7 +59,12 @@ function route(handlers: Record<string, (args: any) => unknown>) {
   });
 }
 
-beforeEach(() => { memoryRpc.mockReset().mockResolvedValue({ memories: [], hasMore: false }); state.realtime.length = 0; state.navigate.openPanelAgent = vi.fn(() => true); });
+beforeEach(() => {
+  memoryRpc.mockReset().mockResolvedValue({ memories: [], hasMore: false });
+  state.realtime.length = 0;
+  state.guideRefresh = undefined;
+  state.navigate.openPanelAgent = vi.fn(() => true);
+});
 afterEach(() => { cleanup(); state.rpc.call.mockReset(); state.navigate.toThread.mockReset(); state.navigate.toPluginPanel.mockReset(); });
 
 it('registers the Bots nav panel', () => {
@@ -367,7 +376,7 @@ it('opens the main thread in the host side panel and starts a fresh bot there', 
 
   fireEvent.click(screen.getByRole('button', { name: /^Fresh/ }));
   const box = await screen.findByLabelText('Message Fresh');
-  expect(screen.queryByRole('button', { name: 'Chat' })).toBeNull();
+  expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(false);
   fireEvent.change(box, { target: { value: 'hi' } });
   fireEvent.click(screen.getByText('Start conversation'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('send', { bot: 'fresh', message: 'hi' }));
@@ -708,11 +717,11 @@ it('handles missing and unreachable main threads', async () => {
   route({ list: () => [{ ...scout, mainThreadStatus: null }, { ...scout, id: 'lost', name: 'Lost', mainThreadStatus: 'unknown' }] });
   render(<BotsPanel />);
   await screen.findByText(/main thread was deleted/);
-  expect(screen.queryByRole('button', { name: 'Chat' })).toBeNull();
+  expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(false);
   expect(screen.queryByText('Wake')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /^Lost/ }));
   await screen.findByText(/Can't reach Lost/);
-  expect(screen.queryByRole('button', { name: 'Chat' })).toBeNull();
+  expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('keeps tab panels mounted and supports arrow keys', async () => {
@@ -1094,4 +1103,86 @@ it('converts an existing AI prompt to a ten-minute price check in place', async 
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('updateRoutine', { bot: 'scout', routineId: 'digest', patch: {
     name: 'Digest', kind: 'price', cron: '*/10 * * * *', asset: 'ETH', currencies: ['USD', 'EUR']
   } }));
+});
+
+it('opens Helper and custom bot conversations through the same Chat action', async () => {
+  const helper = { ...fresh, id: HELPER_ID, name: 'Zana Helper', isHelper: true };
+  const open = vi.fn(({ bot }) => ({ threadId: bot === HELPER_ID ? 'helper-thread' : 'custom-thread' }));
+  route({ list: () => [helper, fresh], openThread: open });
+  render(<BotsPanel />);
+
+  await screen.findByRole('tablist', { name: 'Zana Helper sections' });
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Overview', 'Library', 'Vault', 'Settings']);
+  fireEvent.click(screen.getByRole('button', { name: 'Chat', exact: true }));
+  await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'helper-thread', title: 'Zana Helper' }));
+  fireEvent.click(screen.getByRole('button', { name: /Fresh Not started/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Chat', exact: true }));
+  await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'custom-thread', title: 'Fresh' }));
+  expect(open.mock.calls).toEqual([[{ bot: HELPER_ID }], [{ bot: 'fresh' }]]);
+});
+
+it('keeps the offline guides in the standard Library', async () => {
+  route({
+    list: () => [{ ...fresh, id: HELPER_ID, name: 'Zana Helper', isHelper: true }],
+    helperGuides: () => helpCatalog.entries
+  });
+  render(<BotsPanel />);
+  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search guides' }), { target: { value: 'choose a bot provider' } });
+  expect(await screen.findByText('Bots · Choose a bot provider')).toBeTruthy();
+});
+
+it('recovers after a guide load fails and keeps loaded guides when a refresh fails', async () => {
+  const guide = helpCatalog.entries.find(entry => entry.title === 'Choose a bot provider')!;
+  const older = Promise.withResolvers<unknown>();
+  const guides = vi.fn()
+    .mockRejectedValueOnce(new Error('Initial load failed'))
+    .mockResolvedValueOnce([guide])
+    .mockReturnValueOnce(older.promise)
+    .mockRejectedValueOnce(new Error('Refresh failed'));
+  route({
+    list: () => [{ ...fresh, id: HELPER_ID, name: 'Zana Helper', isHelper: true }],
+    helperGuides: guides
+  });
+  render(<BotsPanel />);
+  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  expect(await screen.findByText('Couldn’t load guides.')).toBeTruthy();
+
+  await act(async () => state.guideRefresh?.());
+  expect(screen.getByText('Bots · Choose a bot provider')).toBeTruthy();
+  expect(screen.queryByText('Couldn’t load guides.')).toBeNull();
+  const search = screen.getByRole('searchbox', { name: 'Search guides' });
+  fireEvent.change(search, { target: { value: 'no matching guide title' } });
+  expect(screen.getByText('No matching guides.')).toBeTruthy();
+  fireEvent.change(search, { target: { value: '' } });
+
+  await act(async () => state.guideRefresh?.());
+  await act(async () => state.guideRefresh?.());
+  await act(async () => older.reject(new Error('Outdated refresh failed')));
+  expect(guides).toHaveBeenCalledTimes(4);
+  expect(screen.getByText('Bots · Choose a bot provider')).toBeTruthy();
+  expect(screen.queryByText('Couldn’t load guides.')).toBeNull();
+});
+
+it('shows a correction and its main-branch link in an open Library', async () => {
+  const initial = Promise.withResolvers<unknown>();
+  const correctedUrl = 'https://github.com/salesforce/zana/blob/main/docs/slack-user-guide.md#corrected';
+  const guides = vi.fn()
+    .mockReturnValueOnce(initial.promise)
+    .mockResolvedValue([{ id: 'corrected', guide: 'Slack', title: 'Corrected guide', text: 'Updated steps.', url: correctedUrl }]);
+  route({
+    list: () => [{ ...fresh, id: HELPER_ID, name: 'Zana Helper', isHelper: true }],
+    helperGuides: guides
+  });
+  render(<BotsPanel />);
+  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  await waitFor(() => expect(guides).toHaveBeenCalledOnce());
+  await act(async () => state.guideRefresh?.());
+  fireEvent.click(await screen.findByText('Slack · Corrected guide', { exact: true }));
+  expect(screen.getByRole('link', { name: 'Read Corrected guide' }).getAttribute('href')).toBe(correctedUrl);
+  expect(screen.getByText('Zana guides are available offline.')).toBeTruthy();
+
+  // A first RPC that returns after the update must not overwrite it.
+  await act(async () => initial.resolve([]));
+  expect(screen.getByText('Updated steps.')).toBeTruthy();
 });
