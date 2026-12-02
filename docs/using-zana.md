@@ -35,6 +35,8 @@ its name. The down arrow opens **More controls**, including notifications and
 appearance. On desktop, the sidebar and main pane sit just below the title bar
 in both views.
 
+The **Settings** gear in the Basic sidebar opens Preferences in Advanced.
+
 In either view, a neutral highlight marks the conversation open in the sidebar.
 
 ## Custom views

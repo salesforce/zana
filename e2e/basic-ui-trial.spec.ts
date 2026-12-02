@@ -113,6 +113,25 @@ test('the New Window sidebar button is available only in Advanced view', async (
   await secondWindow.close();
 });
 
+test('the Basic sidebar opens full Settings in Advanced', async ({ app }) => {
+  const page = app.window;
+  await dismissConsentOverlays(page);
+  await selectTitlebarControl(page, basic(page));
+  const settings = sidebar(page).getByRole('link', { name: 'Settings', exact: true });
+  await expect(settings).toHaveText('');
+  await expect(settings.locator('svg')).toBeVisible();
+  await expect(sidebar(page).getByRole('link', { name: 'Experimental settings', exact: true })).toHaveCount(0);
+
+  await settings.press('Enter');
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', 'advanced');
+  await expect(page.getByRole('heading', { name: 'Preferences', exact: true })).toBeVisible();
+  const navigation = page.getByRole('navigation', { name: 'Settings navigation' });
+  await navigation.getByRole('link', { name: 'Notifications', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Notifications', exact: true, level: 1 })).toBeVisible();
+  await navigation.getByRole('link', { name: 'Experimental', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Experimental', exact: true, level: 1 })).toBeVisible();
+});
+
 test('desktop view switch and dropdown share a frame clear of tabs and native captions', async ({ app }, testInfo) => {
   const page = app.window;
   await dismissConsentOverlays(page);

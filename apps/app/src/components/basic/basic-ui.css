@@ -276,6 +276,5 @@
 .basic-view-group { margin-bottom: 8px; }
 .basic-view-group > summary { cursor: pointer; padding: 7px 8px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .basic-view-shortcuts { display: grid; gap: 2px; }
-.basic-ui-settings-link { flex: none; padding: 6px; color: var(--text-muted); font-size: 11px; text-decoration: none; }
-.basic-ui-settings-link:hover { text-decoration: underline; }
-.mobile-nav-dialog .basic-view-group > summary, .mobile-nav-dialog .basic-view-shortcuts .nav-item, .mobile-nav-dialog .basic-ui-settings-link { min-height: 44px; align-content: center; }
+.basic-ui-sidebar > .sidebar-utility-button--settings { flex: none; }
+.mobile-nav-dialog .basic-view-group > summary, .mobile-nav-dialog .basic-view-shortcuts .nav-item { min-height: 44px; align-content: center; }

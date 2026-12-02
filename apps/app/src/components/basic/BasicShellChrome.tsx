@@ -2,7 +2,7 @@ import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, ty
 import { WorkModeMenu, BasicViewShortcuts } from '../work-modes/WorkModes.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, Settings, X } from 'lucide-react';
 import { ZanaIcon } from '../icons/ZanaIcon.js';
 import { SidebarResizer } from '../SidebarResizer.js';
 import { SidebarFooterSlot } from '../sidebar/SidebarFooterSlot.js';
@@ -271,7 +271,14 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       </nav>
     </div>
     <SidebarFooterSlot />
-    {!scopedProjectId && <Link className="basic-ui-settings-link" to={getSettingsRoutePath('experimental', 'experimental-features')} onClick={onNavigate}>Experimental settings</Link>}
+    {!scopedProjectId && <Link className="sidebar-utility-button sidebar-utility-button--settings" to={getSettingsRoutePath()}
+      aria-label="Settings" title="Settings" onClick={event => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        setBasicUiMode('advanced');
+        onNavigate();
+      }}>
+      <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
+    </Link>}
     {!views && <p className="basic-ui-sidebar-note">More tools are available in Advanced.</p>}
     {!dismissMobileNav && <SidebarResizer />}
   </aside>;

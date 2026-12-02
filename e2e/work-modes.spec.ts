@@ -204,10 +204,14 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
     const sidebar = page.getByTestId('basic-ui-sidebar');
     const picker = sidebar.locator('.work-mode-switch > summary');
-    const settings = sidebar.getByRole('link', { name: 'Experimental settings' });
+    const openExperimentalInBasic = async () => {
+      await sidebar.getByRole('link', { name: 'Settings', exact: true }).click();
+      await page.getByTestId('settings-nav-experimental').click();
+      await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+    };
     const toggle = page.getByRole('switch', { name: 'Custom views', exact: true });
     await expect(picker).toHaveCount(0);
-    await settings.click();
+    await openExperimentalInBasic();
     await toggle.click();
     await expect(picker).toHaveAccessibleName('View: Engineering');
     await picker.click();
@@ -252,7 +256,7 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await picker.click();
     await page.getByRole('button', { name: 'Browse views' }).click();
     await expect(page.getByRole('heading', { name: 'Views', exact: true })).toBeVisible();
-    await settings.click();
+    await openExperimentalInBasic();
     await toggle.click();
     await expect(picker).toHaveCount(0);
     await page.reload();

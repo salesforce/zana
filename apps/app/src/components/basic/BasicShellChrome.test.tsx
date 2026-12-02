@@ -109,6 +109,23 @@ describe('Basic conversation navigation', () => {
     }
   });
 
+  it('opens Settings in Advanced from the Basic gear', () => {
+    setBasicUiMode('basic');
+    const onNavigate = sidebar();
+    const settings = screen.getByRole('link', { name: 'Settings', exact: true });
+    expect(settings.textContent).toBe('');
+    expect(screen.queryByRole('link', { name: 'Experimental settings', exact: true })).toBeNull();
+
+    fireEvent.click(settings, { ctrlKey: true });
+    expect(getBasicUiMode()).toBe('basic');
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    fireEvent.click(settings);
+    expect(getBasicUiMode()).toBe('advanced');
+    expect(screen.getByTestId('route').textContent).toBe('/settings');
+    expect(onNavigate).toHaveBeenCalledOnce();
+  });
+
   it('provides the shared desktop resize handle and omits it inside the mobile drawer', () => {
     const view = render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
     const handle = screen.getByRole('separator');
@@ -164,6 +181,7 @@ describe('Basic conversation navigation', () => {
     expect(screen.queryByText('Chat one')).toBeNull();
     expect(screen.getByRole('link', { name: /Chat two/ }).getAttribute('href')).toBe('/projects/p2/threads/two');
     expect(screen.getByRole('link', { name: 'New chat' }).getAttribute('href')).toBe('/projects/p2/threads/new');
+    expect(screen.queryByRole('link', { name: 'Settings', exact: true })).toBeNull();
   });
 
   it('provides loading, empty, search-empty and unknown-project fallbacks', () => {
