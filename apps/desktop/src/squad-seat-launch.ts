@@ -125,7 +125,8 @@ export function seatDenyForCall(
   if (!session || !('squadSeat' in squadSeatMarkerFor(session))) return null;
   const resolve = lookup.providerFor ?? providerFor;
   const persona = session.personaId ? lookup.personas().find((candidate) => candidate.id === session.personaId) : undefined;
-  const provider = resolve((persona?.baseProfile ?? session.profile) as LaunchProfileId);
+  // The harness actually running the seat, as the Squad preflight judged it; a persona's base profile may name another harness.
+  const provider = resolve(session.profile as LaunchProfileId);
   if (provider.squadSeat?.commandDeny !== 'gate') return null;
   if (!persona) {
     // A seat with no resolvable persona has no denies to read; only a recorded persona id can have had some.

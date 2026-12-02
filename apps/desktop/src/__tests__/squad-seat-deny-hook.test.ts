@@ -29,9 +29,15 @@ describe('seatDenyForCall', () => {
   });
 
   it('denies a matching call and passes a clean one on a gate harness', () => {
-    const l = lookup(seatSession(), [persona({ baseProfile: 'opencode', deniedTools: ['Bash(git push:*)'] })]);
+    const l = lookup(seatSession({ profile: 'opencode' }), [persona({ baseProfile: 'opencode', deniedTools: ['Bash(git push:*)'] })]);
     expect(run(l, 'bash', { command: 'a && git push' })).toEqual({ reason: 'persona denies Bash(git push:*)' });
     expect(run(l, 'bash', { command: 'git status' })).toBeNull();
+  });
+
+  it('judges by the harness the seat runs on, not the persona base profile', () => {
+    // A persona whose base profile is claude, placed on an OpenCode seat, still has its denies enforced.
+    const l = lookup(seatSession({ profile: 'opencode' }), [persona({ baseProfile: 'claude', deniedTools: ['Bash(git push:*)'] })]);
+    expect(run(l, 'bash', { command: 'git push' })).toEqual({ reason: 'persona denies Bash(git push:*)' });
   });
 
   it('fails closed when the seat persona cannot be resolved, but not when it never had one', () => {
@@ -40,7 +46,7 @@ describe('seatDenyForCall', () => {
   });
 
   it('passes the persona MCP allowlist as context', () => {
-    const l = lookup(seatSession(), [persona({ baseProfile: 'opencode', deniedTools: ['mcp__extra'], mcpServers: ['extra'] })]);
+    const l = lookup(seatSession({ profile: 'opencode' }), [persona({ baseProfile: 'opencode', deniedTools: ['mcp__extra'], mcpServers: ['extra'] })]);
     expect(run(l, 'extra_do')).not.toBeNull();
   });
 });
