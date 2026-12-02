@@ -62,7 +62,8 @@ describe('restore/reconnect trust boundary', () => {
       terminalsSource.indexOf('IPC.terminals.close,'),
       terminalsSource.indexOf('IPC.terminals.backlog,')
     );
-    expect(close).toContain('ctx.terminateSession(id, true, { keepResumable: options?.keepResumable === true })');
+    expect(close).toContain('ctx.terminateSession(id, true, {');
+    expect(close).toContain('options?.keepResumable === true && isCliFriendlyMode(store.getConfig())');
     const terminate = hostSource.slice(
       hostSource.indexOf('async function terminateSession('),
       hostSource.indexOf('const teamLifecycleIntegration')
