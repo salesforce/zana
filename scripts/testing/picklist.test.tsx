@@ -67,6 +67,48 @@ describe('picklist test helper', () => {
       .toThrow(/Could not open picklist: Locked \(connected, disabled, aria-expanded=false\)/);
   });
 
+  it('reports that a menu never opened: the click is seen but aria-expanded never changes', () => {
+    render(<PopoverPicklist ariaLabel="Locked" value="" options={options} onChange={() => {}} disabled />);
+    let message = '';
+    try { openPicklist(screen.getByRole('button', { name: 'Locked' })); } catch (error) { message = (error as Error).message; }
+    expect(message).toMatch(/events=\[.*click@button.*\]/);
+    expect(message).toContain('ariaExpandedHistory=[false]');
+    expect(message).toContain('sameTriggerStillMounted=true');
+    expect(message).toContain('liveTriggersWithLabel=1');
+    expect(message).toContain('listboxesInDocument=0');
+  });
+
+  it('reports that a menu opened and was closed again before the helper looked', () => {
+    function Flicker() {
+      return (
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-label="Flicker"
+          aria-expanded="false"
+          onClick={(event) => {
+            const button = event.currentTarget;
+            button.setAttribute('aria-expanded', 'true');
+            button.setAttribute('aria-expanded', 'false');
+          }}
+        />
+      );
+    }
+    render(<Flicker />);
+    let message = '';
+    try { openPicklist(screen.getByRole('button', { name: 'Flicker' })); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain('ariaExpandedHistory=[false -> true -> false]');
+  });
+
+  it('stops observing after a successful open', () => {
+    render(<Field />);
+    const trigger = screen.getByRole('button', { name: 'Colour' });
+    const remove = vi.spyOn(document, 'removeEventListener');
+    openPicklist(trigger);
+    expect(remove.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining(['mousedown', 'pointerdown', 'keydown', 'click']));
+    remove.mockRestore();
+  });
+
   it('reports a detached trigger with no live replacement', () => {
     const orphan = document.createElement('button');
     orphan.setAttribute('aria-label', 'Gone');
