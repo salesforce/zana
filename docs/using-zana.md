@@ -44,6 +44,10 @@ top bar. In **Customize view**, choose which pages, bots, and project sections
 appear in your sidebar. Use the move buttons there to reorder sections such as
 **Pinned bots**. You can also choose which pages appear in Basic.
 
+In **Pinned bots**, **Reset to suggested pins** replaces the View’s custom
+pin list with the bots installed plugins recommend for that View. Select
+**Save view** to keep the change.
+
 To build a personal page, open **Customize with AI** and describe what you
 need. For example, ask “Build a launch checklist with a completion counter.”
 Select **Build page**, try it in the preview, then choose **Add to** your view

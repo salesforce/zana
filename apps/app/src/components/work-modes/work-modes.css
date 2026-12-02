@@ -91,6 +91,8 @@
 .profile-bot-link:hover, .profile-bot-directory:hover { background: var(--bg-hover); }
 .profile-bot-directory { color: var(--accent-blue); text-decoration: none; font-size: 11px; width: fit-content; }
 .profile-bot-icon { flex: none; display: inline-grid; place-items: center; color: var(--accent-blue); width: 23px; height: 23px; border-radius: 5px; background: var(--bg-elevated); }
+.profile-bot-picker legend { width: 100%; padding: 0; margin-bottom: 8px; }
+.profile-bot-picker-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
 .profile-bot-picker input { width: 100%; padding: 6px 8px; margin: 7px 0 2px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-panel); color: inherit; }
 .profile-bot-picker .profile-destination > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .profile-bot-options { max-height: 148px; overflow-y: auto; }

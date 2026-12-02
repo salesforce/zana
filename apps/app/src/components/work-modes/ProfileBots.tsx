@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Bot, ChevronRight, Pin, Plus, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { MAX_PROFILE_BOT_PINS, type ProfileBotRef } from '@zana-ai/zcc-domain';
 import { botRef, botRefKey, resolveProfileBotPins, type ProfileBot, type ProfileBotDirectory } from '../../lib/profile-bots.js';
@@ -68,6 +68,8 @@ export function ProfileBotPicker({ profile, directory, pins, onChange, focus }: 
 }) {
   const [query, setQuery] = useState('');
   const [announcement, announce] = useState('');
+  const labelId = useId();
+  const heading = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!focus) return;
@@ -86,7 +88,18 @@ export function ProfileBotPicker({ profile, directory, pins, onChange, focus }: 
     onChange(next);
     announce(`${known.get(botRefKey(item!))?.name ?? item!.botId} moved to position ${to + 1} of ${selected.length}.`);
   }
-  return <fieldset className="profile-destinations profile-bot-picker"><legend>Pinned bots</legend>
+  return <fieldset className="profile-destinations profile-bot-picker" aria-labelledby={labelId}>
+    <legend>
+      <span className="profile-bot-picker-heading">
+        <span id={labelId} ref={heading} tabIndex={-1} className="profile-section-title">Pinned bots</span>
+        {pins !== undefined && <button type="button" className="btn small"
+          title="Replace this View’s custom pins with suggested bots."
+          onClick={() => {
+            heading.current?.focus();
+            onChange(undefined);
+          }}>Reset to suggested pins</button>}
+      </span>
+    </legend>
     <span className="sr-only" aria-live="polite">{announcement}</span>
     {selected.map((ref, i) => {
       const key = botRefKey(ref), bot = known.get(key), label = bot?.name ?? ref.botId;
@@ -112,7 +125,6 @@ export function ProfileBotPicker({ profile, directory, pins, onChange, focus }: 
       </div>
     </>}
     {selected.length >= MAX_PROFILE_BOT_PINS && <p className="profile-bot-note">This view has the maximum of {MAX_PROFILE_BOT_PINS} pinned bots.</p>}
-    {pins !== undefined && <button type="button" className="btn small" onClick={() => onChange(undefined)}>Restore suggestions</button>}
     <DirectoryErrors directory={directory} />
   </fieldset>;
 }

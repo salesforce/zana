@@ -115,7 +115,11 @@ it('shows installed role suggestions, opens a general chat and edits only the cu
   expect(screen.queryByRole('button',{name:'Prep',exact:true})).toBeNull();
   profileMenu('Support');click('Sales');click('Edit pinned bots');click('Unpin Plans');click('Unpin Prep');click('Save view');
   expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toEqual([]);
-  click('Choose pinned bots'); click('Restore suggestions');click('Save view');
+  click('Choose pinned bots'); click('Reset to suggested pins');
+  expect(screen.getByRole('button', { name: 'Unpin Prep' })).toBeTruthy();
+  click('Cancel');
+  expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toEqual([]);
+  click('Choose pinned bots'); click('Reset to suggested pins');click('Save view');
   expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toBeUndefined();await screen.findByRole('button',{name:'Prep',exact:true});
 });
 

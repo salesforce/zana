@@ -161,6 +161,17 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await editor.getByLabel('Name', { exact: true }).fill('Review desk');
     await editor.getByLabel('Show Machines and Projects in sidebar').check();
     await editor.getByRole('button', { name: 'Pin Fixture triage' }).click();
+    const pinnedBots = editor.getByRole('group', { name: 'Pinned bots', exact: true });
+    const reset = pinnedBots.getByRole('button', { name: 'Reset to suggested pins', exact: true });
+    const [pinsHeading, resetButton] = await Promise.all([
+      pinnedBots.getByText('Pinned bots', { exact: true }).boundingBox(), reset.boundingBox(),
+    ]);
+    expect(resetButton!.x).toBeGreaterThan(pinsHeading!.x + pinsHeading!.width);
+    expect(resetButton!.y + resetButton!.height / 2).toBeCloseTo(pinsHeading!.y + pinsHeading!.height / 2, 0);
+    await reset.click();
+    await expect(pinnedBots.getByRole('button', { name: 'Unpin Fixture triage' })).toHaveCount(0);
+    await expect(pinnedBots.getByRole('button', { name: 'Unpin Fixture prep' })).toBeVisible();
+    await editor.getByRole('button', { name: 'Pin Fixture triage' }).click();
     await editor.getByRole('button', { name: 'Unpin Fixture prep' }).click();
     await editor.getByRole('button', { name: 'Home', exact: true }).click();
     await page.getByRole('option', { name: 'Inbox', exact: true }).click();
