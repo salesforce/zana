@@ -16,10 +16,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
+import semver from 'semver';
 import { lockfileSyncSteps, PUBLIC_REGISTRY } from './lockfile-sync-steps.mjs';
 import { spawnCommand } from './pre-push-verification.mjs';
 
-const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies'];
+const { intersects, validRange } = semver;
+const DEP_FIELDS =['dependencies', 'devDependencies', 'optionalDependencies'];
 const defaultRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 function readJson(path) {
@@ -54,21 +56,37 @@ export function npmWebsiteSpecifiers(lock) {
  * pnpm records an overridden direct dependency in the lockfile with the
  * override value as its specifier, so that value is not drift. Keys look like
  * `name`, `name@range` or `@scope/name@range`; the value is what pnpm records.
+ * Returns name -> [{ selector, value }], where `selector` is the range a key
+ * restricts the override to, or null when it applies to every version.
  */
 export function overrideValues(workspace) {
   const values = new Map();
   for (const [key, value] of Object.entries(workspace?.overrides ?? {})) {
-    const name = key.replace(/(?<=.)@[^@]*$/u, '');
-    values.set(name, new Set([...(values.get(name) ?? []), String(value)]));
+    const match = /^(.+?)@([^@]*)$/u.exec(key);
+    const name = match ? match[1] : key;
+    values.set(name, [...(values.get(name) ?? []), { selector: match ? match[2] : null, value: String(value) }]);
   }
   return values;
+}
+
+/** Whether `recorded` is the override pnpm applies to a dependency requested as `specifier`. */
+function recordedByOverride(overrides, name, specifier, recorded) {
+  return (overrides.get(name) ?? []).some(({ selector, value }) => {
+    if (value !== recorded) return false;
+    if (selector === null) return true;
+    // An override selector applies only when the requested range overlaps it.
+    // A range that cannot be parsed (a tag, workspace: ...) never overlaps.
+    const requested = validRange(specifier);
+    const restriction = validRange(selector);
+    return Boolean(requested && restriction && intersects(requested, restriction));
+  });
 }
 
 function diff(label, expected, actual, overrides = new Map()) {
   const problems = [];
   for (const [name, spec] of expected) {
     if (!actual.has(name)) problems.push(`${label}: missing ${name}@${spec}`);
-    else if (actual.get(name) !== spec && !overrides.get(name)?.has(actual.get(name))) problems.push(`${label}: ${name} is ${actual.get(name)}, website/package.json says ${spec}`);
+    else if (actual.get(name) !== spec && !recordedByOverride(overrides, name, spec, actual.get(name))) problems.push(`${label}: ${name} is ${actual.get(name)}, website/package.json says ${spec}`);
   }
   for (const name of actual.keys()) {
     if (!expected.has(name)) problems.push(`${label}: ${name} is no longer in website/package.json`);

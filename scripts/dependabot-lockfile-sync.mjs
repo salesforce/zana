@@ -92,6 +92,31 @@ function show(run, repo, sha, path) {
   return result.status === 0 ? String(result.stdout) : null;
 }
 
+/** The files the PR changes and the reasons, if any, it must not get the privileged sync. Throws when git fails. */
+function inspectPullRequest(run, repo, base, head) {
+  const mergeBase = git(run, repo, ['merge-base', base, head]).trim();
+  const changedFiles = git(run, repo, ['diff', '--name-only', '-z', `${mergeBase}..${head}`]).split('\0').filter(Boolean);
+  const violations = findViolations({
+    changedFiles,
+    readBase: file => show(run, repo, mergeBase, file),
+    readHead: file => show(run, repo, head, file)
+  });
+  return { changedFiles, violations };
+}
+
+/** Run the hardened lockfile commands. Returns 0, or the exit status of the first one that failed. */
+function regenerateLockfiles(run, repo, env, error) {
+  const stepEnv = { ...env, npm_config_registry: PUBLIC_REGISTRY };
+  for (const [command, args, cwd] of lockfileSyncSteps(repo, { hardened: true })) {
+    const result = run(command, args, { cwd, stdio: 'inherit', env: stepEnv });
+    if (result.status !== 0) {
+      error(`${command} ${args.join(' ')} failed with status ${result.status ?? 'unknown'}`);
+      return result.status || 1;
+    }
+  }
+  return 0;
+}
+
 export function main(argv = process.argv.slice(2), {
   run = defaultRun,
   env = process.env,
@@ -110,51 +135,29 @@ export function main(argv = process.argv.slice(2), {
     if (env.GITHUB_OUTPUT) appendOutput(env.GITHUB_OUTPUT, `changed=${changed}\n`);
   };
 
-  let changedFiles;
-  let mergeBase;
   try {
-    mergeBase = git(run, repo, ['merge-base', base, head]).trim();
-    changedFiles = git(run, repo, ['diff', '--name-only', '-z', `${mergeBase}..${head}`]).split('\0').filter(Boolean);
-  } catch (cause) {
-    error(cause.message);
-    return 1;
-  }
-  if (changedFiles.length === 0) {
-    log('no changed files; nothing to sync');
-    report(false);
-    return 0;
-  }
-  const violations = findViolations({
-    changedFiles,
-    readBase: file => show(run, repo, mergeBase, file),
-    readHead: file => show(run, repo, head, file)
-  });
-  if (violations.length > 0) {
-    error('refusing to sync: this PR changes more than dependency manifests and lockfiles:');
-    for (const violation of violations) error(`  - ${violation}`);
-    return 1;
-  }
-
-  const stepEnv = { ...env, npm_config_registry: PUBLIC_REGISTRY };
-  for (const [command, args, cwd] of lockfileSyncSteps(repo, { hardened: true })) {
-    const result = run(command, args, { cwd, stdio: 'inherit', env: stepEnv });
-    if (result.status !== 0) {
-      error(`${command} ${args.join(' ')} failed with status ${result.status ?? 'unknown'}`);
-      return result.status || 1;
+    const { changedFiles, violations } = inspectPullRequest(run, repo, base, head);
+    if (changedFiles.length === 0) {
+      log('no changed files; nothing to sync');
+      report(false);
+      return 0;
     }
-  }
-
-  let status;
-  try {
-    status = git(run, repo, ['status', '--porcelain', '--', ...COMMIT_PATHS]);
+    if (violations.length > 0) {
+      error('refusing to sync: this PR changes more than dependency manifests and lockfiles:');
+      for (const violation of violations) error(`  - ${violation}`);
+      return 1;
+    }
+    const failure = regenerateLockfiles(run, repo, env, error);
+    if (failure !== 0) return failure;
+    const status = git(run, repo, ['status', '--porcelain', '--', ...COMMIT_PATHS]);
+    const changed = status.trim().length > 0;
+    log(changed ? 'lockfiles regenerated:\n' + status : 'lockfiles already match the manifests');
+    report(changed);
+    return 0;
   } catch (cause) {
     error(cause.message);
     return 1;
   }
-  const changed = status.trim().length > 0;
-  log(changed ? 'lockfiles regenerated:\n' + status : 'lockfiles already match the manifests');
-  report(changed);
-  return 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = main();

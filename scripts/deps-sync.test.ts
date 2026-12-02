@@ -68,6 +68,29 @@ describe('checkWebsiteLockfiles', () => {
     expect(checkWebsiteLockfiles(root)).toHaveLength(1);
   });
 
+  it('reports drift when the dependency moved outside the range the override applies to', () => {
+    const stale = 'importers:\n  website:\n    dependencies:\n      ws:\n        specifier: 8.23.1\n        version: 8.23.1\n    devDependencies:\n      vitest:\n        specifier: ^4.0.0\n        version: 4.0.1\n';
+    const root = fixture({
+      manifest: { dependencies: { ws: '^9.0.0' }, devDependencies: { vitest: '^4.0.0' } },
+      pnpm: stale,
+      npm: { packages: { '': { dependencies: { ws: '^9.0.0' }, devDependencies: { vitest: '^4.0.0' } } } }
+    });
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), "overrides:\n  'ws@8': 8.23.1\n");
+    expect(checkWebsiteLockfiles(root)).toEqual(['pnpm-lock.yaml: ws is 8.23.1, website/package.json says ^9.0.0']);
+  });
+
+  it('accepts an unranged override for any requested range, but not a range that cannot be parsed', () => {
+    const recorded = 'importers:\n  website:\n    dependencies:\n      ws:\n        specifier: 8.23.1\n        version: 8.23.1\n';
+    const manifest = (spec: string) => ({ dependencies: { ws: spec } });
+    const npm = (spec: string) => ({ packages: { '': { dependencies: { ws: spec } } } });
+    const bare = fixture({ manifest: manifest('^9.0.0'), pnpm: recorded, npm: npm('^9.0.0') });
+    writeFileSync(join(bare, 'pnpm-workspace.yaml'), 'overrides:\n  ws: 8.23.1\n');
+    expect(checkWebsiteLockfiles(bare)).toEqual([]);
+    const tagged = fixture({ manifest: manifest('latest'), pnpm: recorded, npm: npm('latest') });
+    writeFileSync(join(tagged, 'pnpm-workspace.yaml'), "overrides:\n  'ws@8': 8.23.1\n");
+    expect(checkWebsiteLockfiles(tagged)).toEqual(['pnpm-lock.yaml: ws is 8.23.1, website/package.json says latest']);
+  });
+
   it('reports missing lockfiles', () => {
     expect(checkWebsiteLockfiles(fixture({ pnpm: null, npm: null }))).toEqual([
       'pnpm-lock.yaml: file is missing',
@@ -84,9 +107,9 @@ describe('checkWebsiteLockfiles', () => {
 describe('overrideValues', () => {
   it('maps plain, ranged and scoped override keys to package names', () => {
     const map = overrideValues({ overrides: { dompurify: '3.4.17', 'ws@8': '8.23.1', '@hono/node-server@2': '2.1.6', 'a>b': '1' } });
-    expect([...map.get('dompurify')]).toEqual(['3.4.17']);
-    expect([...map.get('ws')]).toEqual(['8.23.1']);
-    expect([...map.get('@hono/node-server')]).toEqual(['2.1.6']);
+    expect(map.get('dompurify')).toEqual([{ selector: null, value: '3.4.17' }]);
+    expect(map.get('ws')).toEqual([{ selector: '8', value: '8.23.1' }]);
+    expect(map.get('@hono/node-server')).toEqual([{ selector: '2', value: '2.1.6' }]);
   });
 
   it('handles a workspace with no overrides', () => {
