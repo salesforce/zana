@@ -1,24 +1,12 @@
 /**
  * Thread-scoped automation for the visible local WebContentsView.
- *
- * Per-id hashed cookie partitions (`hashedAutomationPartition`) isolate agent
- * jars. Personal in-app tabs stay on persist:zcc-browser.
  */
-
-import { createHash } from 'node:crypto';
 
 export interface AutomationTargetRow {
   targetId: string;
   tabId: string;
   url: string;
   title: string | null;
-}
-
-/** Prefix for hashed agent cookie jars. Personal in-app tabs stay on persist:zcc-browser. */
-export const ZCC_BROWSER_AUTOMATION_PARTITION = 'persist:zcc-browser-automation';
-
-export function hashedAutomationPartition(id: string): string {
-  return `${ZCC_BROWSER_AUTOMATION_PARTITION}-${createHash('sha256').update(id).digest('hex')}`;
 }
 
 export const HIDDEN_AUTOMATION_VIEW_BOUNDS = { x: 0, y: 0, width: 1280, height: 720 };
@@ -36,14 +24,6 @@ export function forgetPendingAutomationTab(tabId: string): void {
 
 export function isPendingAutomationTab(tabId: string): boolean {
   return tabId.length > 0 && pendingAutomationTabIds.has(tabId);
-}
-
-export function partitionForBrowserTab(
-  tabIsAutomation: boolean,
-  personalPartition = 'persist:zcc-browser',
-  automationId = 'shared'
-): string {
-  return tabIsAutomation ? hashedAutomationPartition(automationId) : personalPartition;
 }
 
 export function shouldBroadcastAutomationOpen(visible: boolean): boolean {

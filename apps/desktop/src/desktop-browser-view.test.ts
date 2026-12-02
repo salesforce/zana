@@ -19,7 +19,7 @@ vi.mock('electron', () => ({
     });
     open: any;
     setBounds = vi.fn(); setVisible = vi.fn();
-    constructor(options: any = {}) { if (options.webContents) this.webContents = options.webContents; views.push(this); }
+    constructor(readonly options: any = {}) { if (options.webContents) this.webContents = options.webContents; views.push(this); }
   }
 }));
 import { createDesktopBrowserViewManager } from './desktop-browser-view.js';
@@ -87,7 +87,7 @@ it('only creates allowed popups from visible pages and retains the rate limit an
     manager.setVisibleWithoutFocus({ hostWindow, request: { tabId: 'tab', visible: true } });
     const allowed = view.open({ url: 'https://example.test/visible' });
     expect(allowed.action).toBe('allow');
-    expect(allowed.overrideBrowserWindowOptions.webPreferences).toEqual(expect.objectContaining({ sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true }));
+    expect(allowed.overrideBrowserWindowOptions.webPreferences).toEqual(expect.objectContaining({ partition: 'persist:zcc-browser', sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true }));
     expect(hostWindow.webContents.send).not.toHaveBeenCalled();
     const child = allowed.createWindow({});
     expect(child.loadURL).toHaveBeenCalledExactlyOnceWith('https://example.test/visible');
@@ -160,24 +160,30 @@ it('exempts only live managed browser contents from the app navigation guard and
 
 it('offers a native save dialog only for visible personal tabs under user control', () => {
   const hostWindow = { isDestroyed: () => false, getContentBounds: () => ({ width: 800, height: 600 }), contentView: { addChildView: vi.fn(), removeChildView: vi.fn() }, webContents: { id: 10, isDestroyed: () => false, send: vi.fn() } };
-  const manager = createDesktopBrowserViewManager({ partition: 'test-personal' });
+  const manager = createDesktopBrowserViewManager({ partition: 'test-browser' });
   const event = { preventDefault: vi.fn() };
   const item = { setSaveDialogOptions: vi.fn() };
   try {
     manager.createTab({ hostWindow, tabId: 'personal', threadId: 'thread', url: 'about:blank', profile: { kind: 'personal' }, viewport: { width: 800, height: 600 } });
     const personal = views.at(-1);
-    sessions.get('test-personal').emit('will-download', event, item, personal.webContents);
+    const browserSession = manager.browserSession();
+    expect(browserSession).toBe(sessions.get('test-browser'));
+    const emitDownload = (view: typeof personal) => sessions.get('test-browser').emit('will-download', event, item, view.webContents);
+    emitDownload(personal);
     expect(event.preventDefault).toHaveBeenCalledTimes(1);
     manager.setVisibleWithoutFocus({ hostWindow, request: { tabId: 'personal', visible: true } });
-    sessions.get('test-personal').emit('will-download', event, item, personal.webContents);
+    emitDownload(personal);
     expect(item.setSaveDialogOptions).toHaveBeenCalledWith({ title: 'Save downloaded file' });
     manager.setDownloadControlGuard?.(() => true);
-    sessions.get('test-personal').emit('will-download', event, item, personal.webContents);
+    emitDownload(personal);
     expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    manager.setDownloadControlGuard?.(() => false);
     manager.createTab({ hostWindow, tabId: 'automation', threadId: 'thread', url: 'about:blank', profile: { kind: 'automation', id: 'run' }, viewport: { width: 800, height: 600 } });
     const automation = views.at(-1);
-    const automationSession = [...sessions.entries()].find(([key]) => key !== 'test-personal')![1];
-    automationSession.emit('will-download', event, item, automation.webContents);
+    manager.setVisibleWithoutFocus({ hostWindow, request: { tabId: 'automation', visible: true } });
+    expect(automation.options.webPreferences.partition).toBe(personal.options.webPreferences.partition);
+    expect(manager.browserSession()).toBe(browserSession);
+    emitDownload(automation);
     expect(event.preventDefault).toHaveBeenCalledTimes(3);
   } finally { manager.destroyAll(); sessions.clear(); views.length = 0; }
 });

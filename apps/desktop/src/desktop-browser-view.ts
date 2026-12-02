@@ -32,7 +32,7 @@ import {
   isAllowedBrowserUrl,
   resolveWindowOpenAction
 } from './desktop-browser-policy.js';
-import { isPendingAutomationTab, hashedAutomationPartition } from './desktop-browser-thread-scope.js';
+import { isPendingAutomationTab } from './desktop-browser-thread-scope.js';
 
 const POPUP_RATE_WINDOW_MS = 10_000;
 const POPUP_RATE_MAX_IN_WINDOW = 3;
@@ -171,7 +171,7 @@ export interface DesktopBrowserViewManager {
     threadId: string;
   }): Array<{ tabId: string; webContents: WebContents }>;
   subscribeAutomationTabs(listener: () => void): () => void;
-  profileSession(profile: DesktopBrowserTabProfile): Session;
+  browserSession(): Session;
   attach(args: HostScopedRequestArgs<DesktopBrowserAttachRequest>): void;
   detach(args: HostScopedTabArgs): void;
   navigate(args: HostScopedRequestArgs<DesktopBrowserNavigateRequest>): void;
@@ -261,17 +261,11 @@ export function createDesktopBrowserViewManager(options?: {
   const closedTabs = new Set<string>();
   const automationTargets = new Map<string, string>();
   const resizingHostIds = new Set<number>();
-  const hardenedSessions = new Map<string, Session>();
+  let hardenedSession: Session | undefined;
   const automationTabListeners = new Set<() => void>();
 
   function notifyAutomationTabs(): void {
     for (const listener of automationTabListeners) listener();
-  }
-
-  function partitionForProfile(profile: DesktopBrowserTabProfile): string {
-    return profile.kind === 'personal'
-      ? partition
-      : hashedAutomationPartition(profile.id);
   }
 
   function nativeTab(tabId: string, entry: BrowserViewEntry): DesktopBrowserNativeTab {
@@ -386,23 +380,22 @@ export function createDesktopBrowserViewManager(options?: {
       });
   }
 
-  function ensureHardenedSession(sessionPartition: string): Session {
-    const existing = hardenedSessions.get(sessionPartition);
-    if (existing) return existing;
-    const browserSession = session.fromPartition(sessionPartition);
+  function ensureHardenedSession(): Session {
+    if (hardenedSession) return hardenedSession;
+    const browserSession = session.fromPartition(partition);
     browserSession.setPermissionRequestHandler((_wc, permission, callback) => {
       callback(isAllowedBrowserPermission(permission));
     });
     browserSession.setPermissionCheckHandler((_wc, permission) => isAllowedBrowserPermission(permission));
     browserSession.on('will-download', (event, item, webContents) => {
       const entry = [...entries.values()].find(value => value.view.webContents === webContents);
-      if (sessionPartition !== partition || !entry || !entry.visible || entry.automationTargetId !== null || downloadControlGuard(entry.hostWindow.webContents.id, entry.tabId)) {
+      if (!entry || entry.profile.kind !== 'personal' || !entry.visible || entry.automationTargetId !== null || downloadControlGuard(entry.hostWindow.webContents.id, entry.tabId)) {
         event.preventDefault();
         return;
       }
       item.setSaveDialogOptions({ title: 'Save downloaded file' });
     });
-    hardenedSessions.set(sessionPartition, browserSession);
+    hardenedSession = browserSession;
     return browserSession;
   }
 
@@ -454,7 +447,7 @@ export function createDesktopBrowserViewManager(options?: {
         action: 'allow',
         overrideBrowserWindowOptions: {
           webPreferences: {
-            partition: partitionForProfile(entry.profile),
+            partition,
             sandbox: true,
             contextIsolation: true,
             nodeIntegration: false,
@@ -591,7 +584,6 @@ export function createDesktopBrowserViewManager(options?: {
     tabId: string;
     threadId?: string;
     profile?: DesktopBrowserTabProfile;
-    sessionPartition?: string;
     webContents?: WebContents;
   }): BrowserViewEntry {
     const profile = args.profile ?? (
@@ -599,12 +591,11 @@ export function createDesktopBrowserViewManager(options?: {
         ? { kind: 'automation' as const, id: args.tabId }
         : { kind: 'personal' as const }
     );
-    const sessionPartition = args.sessionPartition ?? partitionForProfile(profile);
-    ensureHardenedSession(sessionPartition);
+    ensureHardenedSession();
     const view = new WebContentsView({
       ...(args.webContents ? { webContents: args.webContents } : {}),
       webPreferences: {
-        partition: sessionPartition,
+        partition,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -856,9 +847,7 @@ export function createDesktopBrowserViewManager(options?: {
         automationTabListeners.delete(listener);
       };
     },
-    profileSession(profile) {
-      return ensureHardenedSession(partitionForProfile(profile));
-    },
+    browserSession: ensureHardenedSession,
     attach({ hostWindow, request }) {
       const key = browserViewKey(hostWindow, request.tabId);
       const existing = entries.get(key) ?? null;

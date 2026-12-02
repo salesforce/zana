@@ -145,12 +145,41 @@ describe("BrowserSettingsSectionContent", () => {
     );
     fireEvent.click(rowButton("chrome"));
     expect(screen.getByText("Import from Google Chrome")).toBeDefined();
+    expect(screen.getByText(/Imported sign-ins apply to all in-app browser tabs/)).toBeDefined();
+    expect(screen.queryByRole("checkbox", { name: /agent automation tabs/ })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /Work/ }));
     fireEvent.click(screen.getByRole("button", { name: "Import 1 cookie" }));
     await waitFor(() =>
       expect(screen.getByText(/Work · 2 cookies imported/)).toBeDefined(),
     );
+    expect(desktopBrowser.importCookies).toHaveBeenCalledExactlyOnceWith({
+      sourceId: "chrome",
+      sourceProfileDirectory: "Profile 1",
+    });
     expect(screen.queryByText("Import from Google Chrome")).toBeNull();
+  });
+
+  it("lets the user retry a shared import after granting Keychain access", async () => {
+    const importCookies = vi.fn()
+      .mockResolvedValueOnce({ ok: false, reason: "needsKeychainApproval" })
+      .mockResolvedValueOnce({ ok: true, imported: 1, skipped: 0, skippedDomains: [] });
+    render(
+      <BrowserSettingsSectionContent
+        desktopBrowser={makeDesktopBrowser({ importCookies })}
+      />,
+    );
+    await screen.findByText("Google Chrome");
+    fireEvent.click(rowButton("chrome"));
+    fireEvent.click(screen.getByRole("button", { name: "Import 3 cookies" }));
+    await screen.findByText("Can't import from Google Chrome");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText("This only takes a moment.")).toBeDefined();
+    fireEvent.click(await screen.findByRole("button", { name: "Import 3 cookies" }));
+    await screen.findByText(/Person 1 · 1 cookie imported/);
+    expect(importCookies).toHaveBeenNthCalledWith(2, {
+      sourceId: "chrome",
+      sourceProfileDirectory: "Default",
+    });
   });
 
   it("rechecks a running browser from its row", async () => {

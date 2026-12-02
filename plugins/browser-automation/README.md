@@ -131,16 +131,18 @@ browser host. Relative paths use the invoking CLI working directory. Browser
 file reads/writes still occur on the browser's host; scripts are not run in the
 workspace directory.
 
-Desktop sessions create a tab in a dedicated automation profile. Acquiring
-control opens the side panel and selects its browser tab when the owning
-thread is focused, or the next time the user opens that thread. New or activated controller pages follow
-the same rule. Automation does not switch threads or bring the desktop window
-forward. Pass
-`--tab <tab-id>` only for an explicit handoff of an existing tab. This grants the
-existing profile's browsing authority, including its authenticated cookies;
-release preserves that tab and login. Plugin-created tabs in its dedicated
-profile are disposed by `close`. `stop` releases control and preserves desktop
-tabs, including plugin-created ones, until close or cleanup.
+Desktop sessions create a tab in Zana's persistent desktop browser profile.
+These tabs can use the same sign-ins as tabs you open yourself, including
+cookies imported through **Settings → Browsers**. Each control lease stays
+scoped to the owning thread and its leased tabs.
+
+Acquiring control opens the side panel and selects its browser tab when the
+owning thread is focused or the next time the user opens that thread. New or
+activated controller pages follow the same rule. Automation does not switch
+threads or bring the desktop window forward. Pass `--tab <tab-id>` only for
+an explicit handoff of an existing tab. `close` removes plugin-created tabs
+and preserves handed-off tabs. `stop` releases control and preserves desktop
+tabs until close or cleanup.
 
 Local sessions own a Chrome process and a separate profile. Each session owns a
 fresh `DEV_BROWSER_HOME` and socket under the worker's temporary directory.

@@ -116,6 +116,18 @@ const forwardedDomains = new Set([
   "Runtime",
 ]);
 
+// Page debugging grants access to the page, while these commands can access
+// or change the shared browser profile directly.
+const browserProfileMethods = new Set([
+  "Network.clearBrowserCache",
+  "Network.clearBrowserCookies",
+  "Network.deleteCookies",
+  "Network.getAllCookies",
+  "Network.getCookies",
+  "Network.setCookie",
+  "Network.setCookies",
+]);
+
 export function desktopBrowserCdpTargetId(
   scope: DesktopBrowserCdpScope,
   tabId: string,
@@ -524,7 +536,7 @@ function createConnection(
           session.controller.signal,
         );
       }
-      if (!forwardedDomains.has(method.split(".")[0])) {
+      if (browserProfileMethods.has(method) || !forwardedDomains.has(method.split(".")[0])) {
         throw new Error("CDP method is not supported for scoped page sessions");
       }
       return page.send(

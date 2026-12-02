@@ -974,7 +974,7 @@ describe('desktop browsers', () => {
     await expect(probeLoopbackCdpVersion('wss://example.test/cdp')).rejects.toThrow(/non-loopback/);
   });
 
-  it('probes cookie import into the automation partition without copying cookies', async () => {
+  it('probes the shared browser cookie import without copying cookies by default', async () => {
     const { url, calls } = await boot([
       {
         method: 'POST',
@@ -985,9 +985,9 @@ describe('desktop browsers', () => {
             instanceId: 'inst-1',
             generation: 'gen-1',
             sourceId: 'chrome',
-            sourceProfileDirectory: '__zcc-live-missing-profile__',
-            profile: { kind: 'automation', id: 'thr-live' }
+            sourceProfileDirectory: '__zcc-live-missing-profile__'
           });
+          expect(body).not.toHaveProperty('profile');
           return { body: { ok: false, reason: 'browserRunning' } };
         }
       }
@@ -996,7 +996,6 @@ describe('desktop browsers', () => {
       hostId: 'h1',
       instanceId: 'inst-1',
       generation: 'gen-1',
-      threadId: 'thr-live',
       sources: { sources: [{ id: 'chrome', unavailable: 'browserRunning', profiles: [] }] }
     });
     expect(probe).toEqual({
@@ -1014,7 +1013,6 @@ describe('desktop browsers', () => {
       hostId: 'h1',
       instanceId: 'inst-1',
       generation: 'gen-1',
-      threadId: 'thr-live',
       sources: { sources: [{ id: 'chrome', unavailable: 'browserRunning', profiles: [] }] }
     })).rejects.toMatchObject({ code: 'HTTP_ERROR' });
 
@@ -1025,9 +1023,9 @@ describe('desktop browsers', () => {
         handler: (_url, body) => {
           expect(body).toMatchObject({
             sourceId: 'firefox',
-            sourceProfileDirectory: 'Profiles/p1',
-            profile: { kind: 'automation', id: 'thr-live' }
+            sourceProfileDirectory: 'Profiles/p1'
           });
+          expect(body).not.toHaveProperty('profile');
           return { body: { ok: true, imported: 1, skipped: 0, skippedDomains: [] } };
         }
       }
@@ -1036,7 +1034,6 @@ describe('desktop browsers', () => {
       hostId: 'h1',
       instanceId: 'inst-1',
       generation: 'gen-1',
-      threadId: 'thr-live',
       sources: { sources: [{ id: 'firefox', profiles: [{ directory: 'Profiles/p1', name: 'p1' }] }] },
       copyCookies: true
     })).resolves.toMatchObject({ copiesCookies: true, outcome: { ok: true, imported: 1 } });

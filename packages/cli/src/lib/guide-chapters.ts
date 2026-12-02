@@ -202,7 +202,7 @@ For a user-visible web app, dev server, or endpoint preview, use the in-app side
 Start with \`zcc browser instances --host <host-id> --json\`. For every tab/control operation provide \`--host <host-id> --instance <instance-id> --generation <generation> --thread <thread-id>\`. The browser host can differ from the agent host. Never infer an active desktop window.
 
 - \`tabs\`: list native tabs and their control state.
-- \`create [--url <http(s)-url>] [--reveal]\`: create a tab with a separate automation profile. Defaults: hidden, about:blank.
+- \`create [--url <http(s)-url>] [--reveal]\`: create an automation tab that uses the desktop browser's shared sign-ins. The default opens a hidden about:blank tab.
 - \`acquire <tab-ids...> --controller <label> [--ttl-ms <ms>] [--allow-personal]\`: acquire exclusive tab control. Open the side panel and select the first tab when the owning thread is focused, or the next time the user opens that thread. Default expiry is five minutes, maximum thirty minutes. Personal tabs require the explicit handoff flag.
 - \`connection <lease-id> --output <new-file>\`: write private connection JSON with mode 0600 on the CLI host. The loopback WebSocket endpoint is usable only on the browser host. Pass it privately to an integration worker; never expose it through a shared port or chat output.
 - \`release <lease-id>\`: revoke automation while keeping tabs open.
@@ -211,10 +211,10 @@ Start with \`zcc browser instances --host <host-id> --json\`. For every tab/cont
 - \`close <tab-id>\`: explicitly close that native tab.
 - \`watch\`: print changed tab snapshots every two seconds until interrupted.
 
-Cookie import copies signed-in sessions from a browser installed on the desktop host into a ZCC browser profile. These two commands take \`--host\`, \`--instance\`, and \`--generation\` but no \`--thread\`:
+Cookie import copies signed-in sessions from a browser on the desktop host into ZCC's shared desktop browser profile. These two commands take \`--host\`, \`--instance\`, and \`--generation\`.
 
 - \`import-sources\`: list importable browsers (Chrome, Chromium, Edge, Brave, Vivaldi, Opera, Arc, Firefox, Safari).
-- \`import-cookies --from <source-id> --profile <directory> [--into personal|automation:<profile-id>]\`: copy that profile's cookies into the personal ZCC browser (default) or a named automation profile.
+- \`import-cookies --from <source-id> --profile <directory>\`: copy that profile's cookies for use by manual and agent-opened desktop tabs. Existing commands with \`--into personal\` still work.
 
 All commands support JSON output. In plugin code use \`zcc.sdk.experimental_desktopBrowsers\`. Stop/Take over revokes native control; stopping the owning thread also releases its server control leases.
 

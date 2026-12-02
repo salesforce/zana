@@ -471,6 +471,10 @@ export async function importDesktopBrowserCookies(
   ctx: Pick<ProductHttpContext, 'hostHub'>,
   input: ExperimentalDesktopBrowserImportCookiesRequest
 ) {
+  if (input.profile.kind === 'automation') {
+    throw new DesktopBrowserError(400, 'desktop_browser_shared_profile',
+      'Cookie import targets the shared desktop browser. Request a shared import.');
+  }
   return callDesktopBrowserRpc(ctx, input.hostId, {
     type: 'desktop.browser.import_cookies',
     instanceId: input.instanceId,

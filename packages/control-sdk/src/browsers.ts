@@ -408,7 +408,8 @@ export async function importDesktopBrowserCookies(
 export async function runDesktopBrowserImportProbe(
   http: ProductHttpClient,
   input: DesktopBrowserInstanceScope & {
-    threadId: string;
+    /** @deprecated The shared desktop cookie store has no thread scope. */
+    threadId?: string;
     sources: unknown;
     copyCookies?: boolean;
   }
@@ -420,8 +421,7 @@ export async function runDesktopBrowserImportProbe(
       instanceId: input.instanceId,
       generation: input.generation,
       sourceId: plan.sourceId,
-      sourceProfileDirectory: plan.sourceProfileDirectory,
-      profile: { kind: 'automation', id: input.threadId }
+      sourceProfileDirectory: plan.sourceProfileDirectory
     })
   );
   if (!plan.copiesCookies && outcome.ok) {

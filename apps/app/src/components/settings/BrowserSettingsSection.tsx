@@ -206,7 +206,7 @@ export function BrowserSettingsSectionContent({
         title="Browsers"
         anchorId="browsers"
         searchId="browser.import-intro"
-        help="Bring signed-in sessions from a browser on this machine into the in-app browser, so previews and agent tabs open already logged in. Cookie values never leave the desktop main process."
+        help="Import cookies from another browser on this machine. Manual and agent-opened tabs in the desktop app use the same sign-ins."
       >
         {supported ? (
           <button

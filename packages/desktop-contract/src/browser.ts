@@ -121,7 +121,6 @@ export interface DesktopBrowserRevealRequest {
 export interface DesktopBrowserImportCookiesRequest {
   sourceId: string;
   sourceProfileDirectory: string;
-  intoAutomation?: boolean;
 }
 
 export interface DesktopBrowserNavigateRequest {
@@ -478,17 +477,11 @@ export function parseDesktopBrowserImportCookiesRequest(
     1
   );
   if (sourceId === null || sourceProfileDirectory === null) return { success: false };
+  // Older renderers could opt into importing for both kinds of desktop tab.
   if (value.intoAutomation !== undefined && typeof value.intoAutomation !== 'boolean') {
     return { success: false };
   }
-  return {
-    success: true,
-    data: {
-      sourceId,
-      sourceProfileDirectory,
-      ...(value.intoAutomation === true ? { intoAutomation: true } : {})
-    }
-  };
+  return { success: true, data: { sourceId, sourceProfileDirectory } };
 }
 
 export type DesktopBrowserUnsubscribe = () => void;

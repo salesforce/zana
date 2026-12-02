@@ -189,15 +189,12 @@ export function registerDesktopBrowserIpc(
     if (!parsed.success) {
       return { ok: false, reason: 'unknownSourceProfile' as const };
     }
-    const profile = parsed.data.intoAutomation
-      ? { kind: 'automation' as const, id: 'imported' }
-      : { kind: 'personal' as const };
     return browserImport.importCookies(
       {
         sourceId: desktopBrowserImportSourceIdSchema.parse(parsed.data.sourceId),
         sourceProfileDirectory: parsed.data.sourceProfileDirectory
       },
-      manager.profileSession(profile)
+      manager.browserSession()
     );
   });
 

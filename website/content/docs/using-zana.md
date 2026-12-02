@@ -159,6 +159,21 @@ agents and return to the original prompt. Zana’s agent controls still operate
 on that same process. If the plugin cannot attach, the tab opens the built-in
 terminal.
 
+---
+
+## Desktop browser sign-ins
+
+Tabs you open in Zana’s side panel and tabs opened by desktop browser automation
+share one browser profile. Persistent sign-ins and site data carry over to new
+tabs and are available after you restart Zana. To bring a sign-in from another
+browser on this computer, open **Settings → Browsers** and import its cookies.
+
+Zana reuses your existing personal browser profile. If you signed in only in
+an older agent tab, sign in again once in the shared profile. Headless browser
+automation starts with a fresh profile for each session.
+
+---
+
 ## Inbox
 
 The **Inbox** is the single place agents talk to *you*. Rather than scrolling

@@ -43,3 +43,22 @@ it('authorizes owned tabs, rejects leases, and stamps messages only while the ow
  getControl.mockReturnValue({control:{owner:'agent'}});
  await expect(invoke({sender:{id:42}},request)).rejects.toThrow('controlled');
 });
+
+it('imports into the shared desktop browser session even with a legacy destination toggle', async () => {
+  const session = { cookies: {} };
+  const browserSession = vi.fn(() => session);
+  const outcome = { ok: true, imported: 2, skipped: 0, skippedDomains: [] };
+  const importCookies = vi.fn(async () => outcome);
+  registerDesktopBrowserIpc(
+    { browserSession } as never,
+    { browserImport: { importCookies } as never }
+  );
+  const invoke = f.handlers.get(IPC.browser.importCookies)!;
+  const selection = { sourceId: 'chrome', sourceProfileDirectory: 'Default' };
+
+  await expect(invoke({}, selection)).resolves.toEqual(outcome);
+  await expect(invoke({}, { ...selection, intoAutomation: true })).resolves.toEqual(outcome);
+  await expect(invoke({}, { ...selection, intoAutomation: false })).resolves.toEqual(outcome);
+  expect(browserSession.mock.calls).toEqual([[], [], []]);
+  expect(importCookies.mock.calls).toEqual(Array.from({ length: 3 }, () => [selection, session]));
+});

@@ -207,6 +207,28 @@ describe('handleDesktopBrowsersApi', () => {
     }));
   });
 
+  it('rejects requests for an isolated cookie import before calling the desktop', async () => {
+    const callHostOnlineRpc = vi.fn();
+    const captured = captureResponse();
+    await handleDesktopBrowsersApi(
+      request('/api/v1/desktop-browsers/import-cookies', {
+        hostId: 'local',
+        instanceId: 'inst-1',
+        generation: 'gen-1',
+        sourceId: 'chrome',
+        sourceProfileDirectory: 'Default',
+        profile: { kind: 'automation', id: 'thread:thr-1' }
+      }),
+      captured.response,
+      productCtx(callHostOnlineRpc),
+      '/api/v1/desktop-browsers/import-cookies',
+      'POST'
+    );
+    expect(captured.status).toBe(400);
+    expect(captured.body).toMatchObject({ error: 'desktop_browser_shared_profile' });
+    expect(callHostOnlineRpc).not.toHaveBeenCalled();
+  });
+
   it('returns 503 when the desktop host-rpc hop is unavailable', async () => {
     const captured = captureResponse();
     await handleDesktopBrowsersApi(

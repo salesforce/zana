@@ -13,16 +13,16 @@ import type { DesktopBrowserViewManager } from "./desktop-browser-view.js";
 import type { BrowserImportService } from "./browser-import/browser-import.js";
 
 function createFakeManager(
-  profileSession: DesktopBrowserViewManager["profileSession"],
+  browserSession: DesktopBrowserViewManager["browserSession"],
   listTabs: DesktopBrowserViewManager["listTabs"] = () => [],
 ) {
   const manager: Pick<
     DesktopBrowserViewManager,
-    "listTabs" | "subscribeAutomationTabs" | "profileSession" | "destroyAll"
+    "listTabs" | "subscribeAutomationTabs" | "browserSession" | "destroyAll"
   > = {
     listTabs,
     subscribeAutomationTabs: () => () => undefined,
-    profileSession,
+    browserSession,
     destroyAll: () => undefined,
   };
   return manager as DesktopBrowserViewManager;
@@ -49,12 +49,9 @@ function createFakeWindow() {
 }
 
 describe("desktop browser broker cookie import commands", () => {
-  it("lists sources and imports into the partition for the requested profile", async () => {
-    const personalSession = { cookies: {} } as unknown as Session;
-    const automationSession = { cookies: {} } as unknown as Session;
-    const profileSession = vi.fn((profile: { kind: string }) =>
-      profile.kind === "personal" ? personalSession : automationSession,
-    );
+  it("lists sources and imports into the shared browser session", async () => {
+    const sharedSession = { cookies: {} } as unknown as Session;
+    const browserSession = vi.fn(() => sharedSession);
     const browserImport: BrowserImportService = {
       listSources: vi.fn<BrowserImportService["listSources"]>(async () => [
         { id: "firefox", name: "Firefox", profiles: [] },
@@ -67,7 +64,7 @@ describe("desktop browser broker cookie import commands", () => {
       })),
     };
     const broker = createDesktopBrowserBroker({
-      manager: createFakeManager(profileSession),
+      manager: createFakeManager(browserSession),
       product: "Chrome/1",
       browserImport,
     });
@@ -90,7 +87,7 @@ describe("desktop browser broker cookie import commands", () => {
         generation: instance.generation,
         sourceId: "firefox",
         sourceProfileDirectory: "Profiles/p1",
-        profile: { kind: "automation", id: "agent" },
+        profile: { kind: "personal" },
       }),
     ).resolves.toEqual({
       ok: true,
@@ -100,8 +97,19 @@ describe("desktop browser broker cookie import commands", () => {
     });
     expect(browserImport.importCookies).toHaveBeenCalledWith(
       { sourceId: "firefox", sourceProfileDirectory: "Profiles/p1" },
-      automationSession,
+      sharedSession,
     );
+    await expect(
+      broker.execute({
+        type: "desktop.browser.import_cookies",
+        instanceId: instance.instanceId,
+        generation: instance.generation,
+        sourceId: "firefox",
+        sourceProfileDirectory: "Profiles/p1",
+        profile: { kind: "automation", id: "agent" },
+      }),
+    ).rejects.toThrow(/shared desktop browser/);
+    expect(browserImport.importCookies).toHaveBeenCalledTimes(1);
     await expect(
       broker.execute({
         type: "desktop.browser.import_cookies",

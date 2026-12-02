@@ -287,6 +287,30 @@ describe("thread-scoped browser CDP", () => {
     expect(commands).toEqual([{ tabId: "a", method: "Runtime.evaluate" }]);
   });
 
+  it("keeps cookie and cache management out of page sessions", async () => {
+    const { bridge, scopeA, commands } = await openBridge();
+    const client = await connect(bridge.grant(scopeA, Date.now() + 60_000).endpoint);
+    const attached = await client.call("Target.attachToTarget", {
+      targetId: desktopBrowserCdpTargetId(scopeA, "a"),
+      flatten: true,
+    });
+    const { sessionId } = z.object({ sessionId: z.string() }).parse(attached.result);
+    for (const method of [
+      "Network.clearBrowserCache",
+      "Network.clearBrowserCookies",
+      "Network.deleteCookies",
+      "Network.getAllCookies",
+      "Network.getCookies",
+      "Network.setCookie",
+      "Network.setCookies",
+      "Storage.getCookies",
+    ]) {
+      expect(await client.call(method, {}, sessionId)).toHaveProperty("error");
+    }
+    expect(await client.call("Network.enable", {}, sessionId)).toHaveProperty("result");
+    expect(commands).toEqual([{ tabId: "a", method: "Network.enable" }]);
+  });
+
   it("supports Puppeteer tab-to-page auto-attach and honors target filters", async () => {
     const { bridge, scopeA } = await openBridge();
     const client = await connect(

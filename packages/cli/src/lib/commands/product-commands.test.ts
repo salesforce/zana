@@ -965,4 +965,26 @@ describe('product API command groups', () => {
     const missingFileHost = await runCli(['node', 'zcc', 'file', 'read', '/tmp/shot.jpg'], { fetchImpl });
     expect(missingFileHost.exitCode).toBe(2);
   });
+
+  it('imports into the shared desktop browser and rejects isolated destinations', async () => {
+    const args = [
+      'node', 'zcc', 'browser', 'import-cookies',
+      '--host', 'host-1', '--instance', 'desktop', '--generation', 'g1',
+      '--from', 'chrome', '--profile', 'Default'
+    ];
+    const requests: unknown[] = [];
+    const fetchImpl = router({
+      'POST /api/v1/desktop-browsers/import-cookies': (_url, init) => {
+        requests.push(JSON.parse(String(init?.body)));
+        return { ok: true, imported: 1, skipped: 0 };
+      }
+    });
+    expect((await runCli(args, { fetchImpl })).exitCode).toBe(0);
+    expect((await runCli([...args, '--into', 'personal'], { fetchImpl })).exitCode).toBe(0);
+    const isolated = await runCli([...args, '--into', 'automation:thread-a'], { fetchImpl });
+    expect(isolated.exitCode).toBe(2);
+    expect(isolated.stderr).toContain('shared desktop browser');
+    const expected = { sourceId: 'chrome', sourceProfileDirectory: 'Default', profile: { kind: 'personal' } };
+    expect(requests).toEqual([expect.objectContaining(expected), expect.objectContaining(expected)]);
+  });
 });

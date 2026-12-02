@@ -49,15 +49,6 @@ function requireInstance(args: string[]):
   return { ok: true, scope: { hostId: hostId!, instanceId: instanceId!, generation: generation! } };
 }
 
-function parseImportTarget(
-  value: string | undefined
-): { kind: 'personal' } | { kind: 'automation'; id: string } | CliResult {
-  if (value === undefined || value === 'personal') return { kind: 'personal' };
-  const match = /^automation:(.+)$/.exec(value);
-  if (!match) return errResult('Expected --into personal or --into automation:<profile-id>', 2);
-  return { kind: 'automation', id: match[1]! };
-}
-
 interface TabRow {
   tabId?: string;
   title?: string;
@@ -169,8 +160,10 @@ export async function runBrowserCommand(
     const sourceId = flagValue(rest, '--from');
     const sourceProfileDirectory = flagValue(rest, '--profile');
     if (!sourceId || !sourceProfileDirectory) return missing('--from', '--profile');
-    const profile = parseImportTarget(flagValue(rest, '--into'));
-    if ('exitCode' in profile) return profile;
+    const target = flagValue(rest, '--into');
+    if (target !== undefined && target !== 'personal') {
+      return errResult('Cookie import uses the shared desktop browser. Omit --into or use --into personal.', 2);
+    }
     const result = await productRequest<{
       ok?: boolean;
       imported?: number;
@@ -179,7 +172,7 @@ export async function runBrowserCommand(
       reason?: string;
     }>('POST', '/api/v1/desktop-browsers/import-cookies', {
       deps,
-      body: { ...scoped.scope, sourceId, sourceProfileDirectory, profile }
+      body: { ...scoped.scope, sourceId, sourceProfileDirectory, profile: { kind: 'personal' } }
     });
     if (!result.ok) return result.result;
     const printed = renderOrJson(json, result.data, `${formatImportOutcome(result.data)}\n`);

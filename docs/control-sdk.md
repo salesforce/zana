@@ -84,9 +84,8 @@ Helpers live in `@zana-ai/zcc-control/testing`.
 Do not overload `POST /api/v1/terminals` (shell PTY). Team launch is a product
 HTTP + control-plane confirm path, not an SDK verb. In-app browser chrome
 (find-in-page, Take over, plugin-page Browser tab) stays Playwright
-(`e2e/desktop-browser-broker.spec.ts`). This client never imports cookies in
-live tests — listing import sources is enough to prove cookie values stay in
-main.
+(`e2e/desktop-browser-broker.spec.ts`). The default live browser probe uses a
+missing source profile and checks that cookie values stay in Electron main.
 
 ## API
 
@@ -146,7 +145,8 @@ the latest 20 events.
 
 ### `DesktopBrowserHandle`
 
-Thread-scoped native tabs on an attached Electron window. Isolated
+Thread-scoped native tabs on an attached Electron window. Manual and
+agent-opened tabs use the same persistent cookie store. Isolated
 `Zcc.launch({ isolated: true })` cannot run this — there is no BrowserView.
 
 ```ts
@@ -159,7 +159,7 @@ const cycle = await runDesktopBrowserLeaseCycle(browser, { probeCdp: true });
 
 | Method | Notes |
 |---|---|
-| `listTabs()` / `create({ url, presentation })` | Hidden `about:blank` automation profile by default. |
+| `listTabs()` / `create({ url, presentation })` | Creates a hidden `about:blank` tab by default. |
 | `acquire({ tabIds, controllerLabel, ttlMs?, allowPersonal? })` | Exclusive lease. Personal tabs need `allowPersonal`. |
 | `connection(leaseId)` | Loopback `ws://127.0.0.1` only; non-loopback throws. |
 | `capture(tabId)` | Bounded JPEG (no focus required). |
@@ -167,10 +167,9 @@ const cycle = await runDesktopBrowserLeaseCycle(browser, { probeCdp: true });
 
 `runDesktopBrowserLeaseCycle` (create → acquire → CDP `Browser.getVersion` →
 capture → release → close) is the live-test helper.
-`runDesktopBrowserImportProbe` then POSTs `importCookies` into the tagged
-thread's **automation** partition (never personal). The default probe uses a
-missing source profile so it does not copy signed-in cookies; set
-`ZCC_LIVE_BROWSER_IMPORT=1` to import a listed profile when one is available.
+`importCookies` targets the shared desktop browser profile. Calls that target
+a previously supported named automation profile return an error.
+`runDesktopBrowserImportProbe` uses a missing source profile by default.
 
 ### Launch context (tagged vs operator)
 
@@ -300,10 +299,10 @@ Against an attached Electron app (not an isolated stack): pick a connected
 desktop window, spawn a tagged hidden thread, then
 `runDesktopBrowserLeaseCycle` — create a hidden automation tab, acquire
 control, probe loopback CDP `Browser.getVersion`, capture a JPEG, release,
-close. Then `runDesktopBrowserImportProbe` POSTs `importCookies` into that
-thread's automation partition (never personal) and asserts cookie **values**
-never leave main. The default probe does not copy signed-in cookies; set
-`ZCC_LIVE_BROWSER_IMPORT=1` to import a listed profile when one is available.
+close. Then `runDesktopBrowserImportProbe` calls `importCookies` and asserts
+that cookie values stay in Electron main. The default probe uses a missing
+source profile. Set `ZCC_LIVE_BROWSER_IMPORT=1` only on a test desktop where
+you intend to copy a listed browser's cookies into the shared profile.
 Missing host / no registered desktop window / harness `console.warn` and skip.
 A connected host that answers `desktop_browser_unavailable` is a **failure**
 (product HTTP cannot see Electron's BrowserView broker). Keep this off
@@ -313,7 +312,8 @@ stays `e2e/desktop-browser-broker.spec.ts`.
 Playwright clients attach to the private endpoint returned by `connection` with
 `await chromium.connectOverCDP(wsEndpoint, { noDefaults: true })` (Playwright
 1.60+). This preserves Electron's existing download and presentation policy;
-the scoped bridge does not expose browser-wide settings or create additional
+the scoped bridge permits page automation and keeps cookie store management
+and browser-wide settings outside the lease. It does not create additional
 browser contexts. Use `browser.contexts()[0]` for the leased pages and
 `context.newPage()` to create pages inside the same lease. The endpoint is
 loopback-only and must remain private on the desktop host. The built-Electron

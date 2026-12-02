@@ -7,6 +7,7 @@ import {
   parseDesktopBrowserAttachRequest,
   parseDesktopBrowserAutomationOpenRequest,
   parseDesktopBrowserFindInPageRequest,
+  parseDesktopBrowserImportCookiesRequest,
   parseDesktopBrowserFindResult,
   parseDesktopBrowserSetBoundsRequest,
   parseDesktopBrowserSetVisibleRequest,
@@ -17,6 +18,31 @@ import {
   type DesktopBrowserViewportBounds
 } from './browser.js';
 import { isRetryableDesktopBrowserImportReason } from './browser-import.js';
+
+describe('parseDesktopBrowserImportCookiesRequest', () => {
+  it('normalizes the request to the browser and source profile', () => {
+    const request = { sourceId: 'chrome', sourceProfileDirectory: 'Default' };
+    for (const intoAutomation of [undefined, true, false]) {
+      expect(parseDesktopBrowserImportCookiesRequest({ ...request, intoAutomation })).toEqual({
+        success: true,
+        data: request
+      });
+    }
+  });
+
+  it('rejects malformed selectors and profile overrides', () => {
+    const request = { sourceId: 'chrome', sourceProfileDirectory: 'Default' };
+    for (const invalid of [
+      null,
+      { ...request, sourceId: '' },
+      { ...request, sourceProfileDirectory: '' },
+      { ...request, intoAutomation: 'yes' },
+      { ...request, partition: 'persist:other' }
+    ]) {
+      expect(parseDesktopBrowserImportCookiesRequest(invalid)).toEqual({ success: false });
+    }
+  });
+});
 
 interface BrowserBoundsClampTestCase {
   bounds: DesktopBrowserViewBounds;

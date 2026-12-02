@@ -49,8 +49,9 @@ zcc browser-automation open --backend desktop --machine <host-id> --desktop <ins
 ```
 
 Retain the returned session ID and load the plugin's skill for its
-inspect/act/verify workflow. Use `--tab <tab-id>` only for a user-requested
-handoff of an existing tab and its login profile. If the plugin is missing,
+inspect/act/verify workflow. Desktop automation tabs can use existing desktop
+browser sign-ins, including imported cookies. Use `--tab <tab-id>` only for a
+user-requested handoff of an existing tab. If the plugin is missing,
 installation through Plugins or `zcc plugin install builtin:browser-automation`
 adds its commands and skill; enable it if disabled. Plugin installation uses
 the normal host trust controls. New threads receive the updated skill catalog;

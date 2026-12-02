@@ -42,7 +42,6 @@ export function BrowserImportDialog({
   const [sourceProfileDirectory, setSourceProfileDirectory] = useState<
     string | null
   >(() => preferredSourceProfileDirectory(null, initialSource));
-  const [intoAutomation, setIntoAutomation] = useState(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -64,21 +63,12 @@ export function BrowserImportDialog({
       setStep({ step: "blocked", reason: "unknownSourceProfile" });
       return;
     }
-    if (
-      intoAutomation &&
-      !window.confirm(
-        "Copy cookies into agent-controlled tabs as well? This is a second confirmation — personal tabs already receive the import by default.",
-      )
-    ) {
-      return;
-    }
     const profileName = selectedProfile.name;
     setStep({ step: "importing" });
     desktopBrowser
       .importCookies({
         sourceId: source.id,
         sourceProfileDirectory,
-        ...(intoAutomation ? { intoAutomation: true } : {}),
       })
       .then((outcome) => {
         if (!mounted.current) return;
@@ -239,14 +229,10 @@ export function BrowserImportDialog({
               );
             })}
           </div>
-          <label className="browser-import-automation">
-            <input
-              type="checkbox"
-              checked={intoAutomation}
-              onChange={(event) => setIntoAutomation(event.target.checked)}
-            />
-            Also import into agent automation tabs (requires a second confirmation)
-          </label>
+          <p className="settings-help">
+            Imported sign-ins apply to all in-app browser tabs, including those
+            opened by agents.
+          </p>
           <p className="settings-help">
             {source.name} must stay closed during the import. macOS may ask for
             Keychain access to its encryption key; choose Allow. Cookie values never

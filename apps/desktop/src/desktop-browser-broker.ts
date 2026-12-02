@@ -102,8 +102,8 @@ export function createDesktopBrowserBroker(args: {
     const identity = browserPreviewIdentity(url);
     if (identity === null) return undefined;
     return tabsFor(instance, threadId).find(
-      // Reuse only inside the requested storage partition. A URL match must
-      // never turn an automation request into control of a personal tab.
+      // Match tab ownership as well as the URL so automation only reuses
+      // tabs it could have created.
       (tab) => {
         if (tab.profile.kind !== profile.kind ||
           (profile.kind === "automation" && (tab.profile.kind !== "automation" || tab.profile.id !== profile.id)) ||
@@ -260,7 +260,7 @@ export function createDesktopBrowserBroker(args: {
         const profile = sourceTab.profile;
         const shouldReveal = lease.allowPresentation && sourceTab.presentation === "reveal";
         if (profile.kind !== "automation")
-          throw new Error("Create automation pages in a dedicated profile");
+          throw new Error("Open an automation tab to create more pages");
         if (lease.tabs.size >= 100)
           throw new Error("Browser lease tab limit reached");
         const open = openPreviewTab(lease.instance, lease.threadId, url, profile, lease);
@@ -438,12 +438,14 @@ export function createDesktopBrowserBroker(args: {
       if (command.type === "desktop.browser.import_cookies") {
         if (!args.browserImport)
           throw new Error("Browser cookie import is unavailable");
+        if (command.profile.kind === "automation")
+          throw new Error("Cookie import targets the shared desktop browser. Request a shared import.");
         return args.browserImport.importCookies(
           {
             sourceId: command.sourceId,
             sourceProfileDirectory: command.sourceProfileDirectory,
           },
-          args.manager.profileSession(command.profile),
+          args.manager.browserSession(),
         );
       }
       const scope = {

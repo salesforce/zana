@@ -7,6 +7,7 @@
  * `apps/desktop/src/browser-import/browser-import.test.ts`.
  */
 import { WebSocket } from 'ws';
+import { on, once } from 'node:events';
 import { createServer } from 'node:http';
 import { chromium, type Browser } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
@@ -186,33 +187,35 @@ test('desktop browser broker leases loopback CDP and reveals a focused thread', 
 
   expect(created.wsEndpoint).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\/[a-f0-9]{64}$/);
 
-  const version = await new Promise<Record<string, unknown>>((resolve, reject) => {
-    const ws = new WebSocket(created.wsEndpoint);
-    const timer = setTimeout(() => {
-      ws.terminate();
-      reject(new Error('CDP Browser.getVersion timed out'));
-    }, 10_000);
-    ws.once('error', (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    ws.once('message', (data) => {
-      clearTimeout(timer);
-      // The capability permits one socket at a time. Wait for the close
-      // handshake before reconnecting to exercise Target.createTarget.
-      ws.once('close', () => resolve(JSON.parse(String(data)) as Record<string, unknown>));
+  const ws = new WebSocket(created.wsEndpoint);
+  let requestId = 0;
+  const call = async (method: string, params = {}, sessionId?: string) => {
+    const id = ++requestId;
+    const messages = on(ws, 'message', { signal: AbortSignal.timeout(10_000) });
+    ws.send(JSON.stringify({ id, method, params, sessionId }));
+    for await (const [data] of messages) {
+      const response = JSON.parse(String(data));
+      if (response.id === id) return response;
+    }
+    throw Error(`No CDP response to ${method}`);
+  };
+  try {
+    await once(ws, 'open', { signal: AbortSignal.timeout(10_000) });
+    const version = await call('Browser.getVersion');
+    expect(version.result.product).toMatch(/Chrome/i);
+    const targets = (await call('Target.getTargets')).result.targetInfos;
+    const { sessionId } = (await call('Target.attachToTarget', { targetId: targets[0].targetId, flatten: true })).result;
+    for (const method of ['Network.getAllCookies', 'Network.clearBrowserCookies']) {
+      expect((await call(method, {}, sessionId)).error?.message).toContain('CDP method is not supported');
+    }
+  } finally {
+    if (ws.readyState !== WebSocket.CLOSED) {
+      // The capability permits one socket at a time.
+      const closed = once(ws, 'close', { signal: AbortSignal.timeout(10_000) });
       ws.close();
-    });
-    ws.once('open', () => {
-      ws.send(JSON.stringify({ id: 1, method: 'Browser.getVersion' }));
-    });
-  });
-  expect(version).toMatchObject({
-    id: 1,
-    result: expect.objectContaining({
-      product: expect.stringMatching(/Chrome/i)
-    })
-  });
+      await closed;
+    }
+  }
 
   const createdTarget = await createAndActivateTarget(created.wsEndpoint);
   expect(createdTarget).toBeTruthy();
@@ -297,7 +300,7 @@ test('desktop browser broker leases loopback CDP and reveals a focused thread', 
   }
 });
 
-test('equivalent previews reuse their page without crossing browser profiles', async ({ app }) => {
+test('equivalent previews reuse their page within the same browser tab ownership', async ({ app }) => {
   let requests = 0;
   const server = createServer((_request, response) => {
     requests++;
@@ -381,8 +384,8 @@ test('equivalent previews reuse their page without crossing browser profiles', a
     expect(await pages()).toEqual(before);
     expect(requests).toBe(requestsBefore);
 
-    // A second controller of the SAME automation profile must also get its
-    // own page; URL reuse cannot silently steal a tab from an existing lease.
+    // Controllers with the same automation scope still need their own pages.
+    // URL reuse must respect an existing lease.
     await create('second-controller', { kind: 'automation', id: 'run-a' }, 'about:blank');
     await execute({ type: 'desktop.browser.acquire_control', leaseId: 'other-lease', tabIds: ['second-controller'], controllerLabel: 'Other controller', expiresAt: Date.now() + 60_000 });
     const other = await execute({ type: 'desktop.browser.open_connection', leaseId: 'other-lease', tabIds: ['second-controller'] });
