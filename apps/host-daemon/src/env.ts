@@ -271,8 +271,20 @@ export function stripInheritedClaudeSession(env: Record<string, string>): void {
   }
 }
 
+/** A UTF-8 locale for a POSIX process that was started with none. */
+export const DEFAULT_UTF8_LOCALE = 'en_US.UTF-8';
+
 /**
- * Advertise a color-capable interactive TTY to agent CLIs.
+ * POSIX resolves a category through `LC_ALL`, then `LC_<CATEGORY>`, then `LANG`.
+ * Any one of them being set means the user chose a locale, UTF-8 or not.
+ */
+function hasUserLocale(env: Record<string, string>): boolean {
+  return [env.LC_ALL, env.LC_CTYPE, env.LANG].some((value) => (value ?? '').trim() !== '');
+}
+
+/**
+ * Advertise a color-capable interactive TTY to agent CLIs, and a UTF-8 locale
+ * when none was inherited.
  *
  * The host daemon inherits whatever launched it (`pnpm dev:web` from Cursor
  * often sets `CI=1` / `NO_COLOR`). Ink and Claude Code treat those as "dumb
@@ -280,14 +292,21 @@ export function stripInheritedClaudeSession(env: Record<string, string>): void {
  * in default foreground. Finder-launched Electron is unaffected. Always force
  * `TERM` + `COLORTERM` and drop the disable flags at the same choke point as
  * {@link stripInheritedClaudeSession}.
+ *
+ * A Finder or Dock launch may also hand the app no `LANG` / `LC_*` at all, and a
+ * CLI agent started that way mangles accented text (#857). tmux paths already
+ * force UTF-8 (`tmux -u`); the plain PTY gets it here. A locale the user set is
+ * never overridden. Windows is left alone: a POSIX locale is not verified there,
+ * and a WSL or Git Bash session brings its own.
  */
-export function ensureInteractiveTerminalEnv(env: Record<string, string>): void {
+export function ensureInteractiveTerminalEnv(env: Record<string, string>, platform: NodeJS.Platform = process.platform): void {
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   delete env.CI;
   delete env.NO_COLOR;
   const forceColor = env.FORCE_COLOR?.trim().toLowerCase();
   if (forceColor === '0' || forceColor === 'false') delete env.FORCE_COLOR;
+  if (platform !== 'win32' && !hasUserLocale(env)) env.LANG = DEFAULT_UTF8_LOCALE;
 }
 
 /** The PATH a Finder or Dock launch already hands to an app. */

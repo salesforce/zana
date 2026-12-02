@@ -488,6 +488,56 @@ describe('ensureInteractiveTerminalEnv', () => {
   });
 });
 
+// A Finder or Dock launch can hand the app no locale at all, and a CLI agent
+// started that way mangles accented text (#857). tmux already forces UTF-8; the
+// plain PTY did not. The default is only a default: a locale the user set wins.
+describe('ensureInteractiveTerminalEnv locale', () => {
+  const run = (env: Record<string, string>, platform: NodeJS.Platform = 'darwin') =>
+    ensureInteractiveTerminalEnv(env, platform);
+
+  it('defaults to a UTF-8 locale when none is set', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin' };
+    run(env);
+    expect(env.LANG).toBe('en_US.UTF-8');
+  });
+
+  it('never overrides a LANG the user set, even a non-UTF-8 one', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin', LANG: 'de_DE.ISO8859-1' };
+    run(env);
+    expect(env.LANG).toBe('de_DE.ISO8859-1');
+    expect(env.LC_ALL).toBeUndefined();
+    expect(env.LC_CTYPE).toBeUndefined();
+  });
+
+  it('leaves the locale alone when only LC_CTYPE is set', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin', LC_CTYPE: 'fr_FR.UTF-8' };
+    run(env);
+    expect(env.LC_CTYPE).toBe('fr_FR.UTF-8');
+    expect(env.LANG).toBeUndefined();
+  });
+
+  it('leaves the locale alone when only LC_ALL is set', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin', LC_ALL: 'C' };
+    run(env);
+    expect(env.LC_ALL).toBe('C');
+    expect(env.LANG).toBeUndefined();
+  });
+
+  it('treats an empty LANG as unset, since an empty value names no locale', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin', LANG: '' };
+    run(env);
+    expect(env.LANG).toBe('en_US.UTF-8');
+  });
+
+  it('sets no locale on Windows, where a POSIX locale is not verified', () => {
+    const env: Record<string, string> = { PATH: 'C:\\Windows' };
+    run(env, 'win32');
+    expect(env.LANG).toBeUndefined();
+    expect(env.LC_ALL).toBeUndefined();
+    expect(env.LC_CTYPE).toBeUndefined();
+  });
+});
+
 describe('loginShellPath shell lookup', () => {
   const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
   const tmpDirs: string[] = [];
