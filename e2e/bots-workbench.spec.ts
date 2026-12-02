@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { makeFakeAgentBinary } from './sdk/harness.js';
@@ -33,6 +33,7 @@ function organizeBots(page: Page) {
 async function openBotsPanel(page: Page) {
   await organizeBots(page).click();
   await page.getByRole('link', { name: 'Open Bots panel' }).click();
+  return page.locator('.bt-root').filter({ has: page.getByRole('navigation', { name: 'Bots' }) });
 }
 
 test.beforeEach(async ({ app, initialConfig }) => {
@@ -63,8 +64,9 @@ test('Bots is available on a fresh install and cannot be disabled or uninstalled
   const removed = await page.evaluate(() => window.cc.pluginApps.remove('bots'));
   expect(removed).toMatchObject({ ok: false, message: expect.stringMatching(/bots.*always on/i) });
   await route(page, '/');
-  await openBotsPanel(page);
-  await expect(page.getByRole('form', { name: 'Create a bot' })).toBeVisible();
+  const panel = await openBotsPanel(page);
+  await expect(panel.getByRole('heading', { name: 'Zana Helper', exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /New bot/ })).toBeVisible();
 });
 
 test('Advanced sidebar discloses five bots at a time alongside Machines', async ({ app }) => {
@@ -84,7 +86,8 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   expect(Math.round((await avatar.locator('svg').boundingBox())!.width)).toBe(24);
   const botsHeading = section.getByRole('button', { name: 'Bots', exact: true });
   const botsActions = section.locator('header .list-header-actions');
-  const machineActions = machines.locator('xpath=..').locator('.list-header-actions');
+  const projectsHeader = machines.locator('xpath=..');
+  const machineActions = projectsHeader.locator('.list-header-actions');
   const away = page.getByRole('link', { name: 'New Chat', exact: true });
   await away.focus();
   await away.hover();
@@ -102,7 +105,12 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   await expect(botsActions).toHaveCSS('opacity', '1');
   await machines.focus();
   await page.keyboard.press('Tab');
-  const organizeProjects = page.getByRole('button', { name: 'Organize projects' });
+  const machineMenu = projectsHeader.getByRole('button', { name: /^Machine actions for / });
+  if (await machineMenu.isVisible()) {
+    await expect(machineMenu).toBeFocused();
+    await page.keyboard.press('Tab');
+  }
+  const organizeProjects = projectsHeader.getByRole('button', { name: 'Organize projects', exact: true });
   await expect(organizeProjects).toBeFocused();
   await expect(machineActions).toHaveCSS('opacity', '1');
   await organizeProjects.click();
@@ -112,11 +120,11 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   await away.focus();
   await away.hover();
   await expect(machineActions).toHaveCSS('opacity', '0');
-  await section.getByRole('button', { name: 'Show more 7 left' }).click();
+  await section.getByRole('button', { name: 'Show more 8 left' }).click();
   await expect(rows).toHaveCount(10);
   await expect(rows.nth(5)).toBeFocused();
-  await section.getByRole('button', { name: 'Show more 2 left' }).click();
-  await expect(rows).toHaveCount(12);
+  await section.getByRole('button', { name: 'Show more 3 left' }).click();
+  await expect(rows).toHaveCount(13);
   await section.getByRole('button', { name: 'Show fewer' }).click();
   await expect(rows).toHaveCount(5);
   await section.getByRole('button', { name: 'Bots', exact: true }).click();
@@ -178,6 +186,7 @@ test('bot tabs share a centered content column at wide and narrow pane sizes', a
   await nativeWindow.dispose();
   await openBotsPanel(page);
   const panel = page.locator('.bt-root');
+  await panel.getByRole('button', { name: /^GUS Pulse/ }).click();
   const pane = panel.locator('.bt-main');
   const tabs = panel.getByRole('tablist');
   await expect(panel.locator('.bt-meta')).toContainText('bot-layout');
@@ -311,6 +320,7 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   await run(['memory','add','--scope','global','--name','release-digest','--summary','Release digest preferences','--details','Include branch names.','--tag','bot:release-scout','--reason','Remember the release format']);
   await openBotsPanel(app.window);
   const panel = app.window.locator('.bt-root');
+  await panel.getByRole('button', { name: /^Release Scout/ }).click();
   await expect(panel.getByRole('tab', {name:'Overview'})).toBeVisible();
   await expect(panel.getByText('Next run')).toBeVisible();
   await panel.getByRole('tab', { name: 'Vault' }).click();
@@ -411,6 +421,7 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   await route(app.window, '/');
   await app.window.reload();
   await openBotsPanel(app.window);
+  await panel.getByRole('button', { name: /^Scout II/ }).click();
   await expect(panel.getByRole('heading', { name: 'Scout II' })).toBeVisible();
   await expect.poll(readPersonality).toBe('**Triage releases**');
   await expect(panel.getByText('Digest', { exact: true }).first()).toBeVisible();
@@ -670,6 +681,7 @@ test('a bot creates a local topic from its profile, reopens it and delivers a re
   const bot = 'Meeting assistant';
   await rpc('create', { name: bot, projectId, providerId: 'fake' });
   await openBotsPanel(page);
+  await page.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Meeting assistant/ }).click();
   const section = page.getByRole('region', { name: 'Conversations', exact: true });
   await section.getByRole('button', { name: 'New chat' }).click();
   await section.getByLabel('Conversation title').fill('December meetings');
@@ -715,6 +727,7 @@ test('Library saves a reviewed reply and opens a file from the selected bot conv
   writeFileSync(join(output, 'briefing.md'), '# Meeting briefing\n\nPrepared by the bot for this conversation.');
 
   await openBotsPanel(page);
+  await page.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Library Bot/ }).click();
   await page.getByRole('tab', { name: 'Library' }).click();
   const library = page.getByRole('tabpanel', { name: 'Library' });
   await library.getByRole('button', { name: 'Source conversation', exact: true }).click();
@@ -770,6 +783,112 @@ test('a ten-minute direct routine posts in the main chat without starting a prov
   expect(thread).toMatchObject({ status: 'idle', providerThreadId: null });
   const { events } = await (await page.request.get(api + '/events')).json();
   expect(events.filter((event: { type: string }) => event.type === 'client/turn/requested')).toHaveLength(0);
+});
+
+async function botsRpc(page: Page, method: string, args?: Record<string, unknown>) {
+  const url = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
+  const response = await page.request.post(url, { data: { method, args } });
+  expect(response.ok()).toBe(true);
+  return (await response.json()).value;
+}
+
+async function verifyPastedScreenshot(nativeChat: Locator): Promise<void> {
+  const screenshot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB7sAAAAASUVORK5CYII=';
+  await nativeChat.getByTestId('thread-command-input').evaluate((field, data) => {
+    const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], 'pasted.png', { type: 'image/png' }));
+    field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, screenshot);
+  const remove = nativeChat.getByRole('button', { name: 'Remove pasted.png' });
+  await expect(remove).toBeVisible();
+  await remove.click();
+}
+
+test('Zana Helper and a custom bot open the same native chat and reuse their main threads', async ({ app }) => {
+  const page = app.window;
+  const bots = await botsRpc(page, 'list');
+  const helper = bots.find((bot: { name: string }) => bot.name === 'Zana Helper');
+  expect(helper).toBeDefined();
+  expect(helper.mainThreadId).toBeUndefined();
+  await botsRpc(page, 'update', { bot: helper.id, patch: { providerId: 'fake' } });
+  await botsRpc(page, 'create', { name: 'Custom bot', projectId: helper.projectId, providerId: 'fake' });
+
+  const panel = await openBotsPanel(page);
+  for (const name of ['Zana Helper', 'Custom bot']) {
+    await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: new RegExp('^' + name) }).click();
+    await expect(panel.getByRole('tablist', { name: name + ' sections' }).getByRole('tab')).toHaveText(['Overview', 'Library', 'Vault', 'Settings']);
+    const chat = panel.getByRole('button', { name: 'Chat', exact: true });
+    await chat.click();
+    const sidePanel = page.getByTestId('thread-secondary-panel');
+    const conversationTab = sidePanel.getByRole('button', { name, exact: true });
+    await expect(conversationTab).toHaveAttribute('aria-pressed', 'true');
+    const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+    const composer = nativeChat.getByTestId('thread-command-input');
+    await expect(composer).toBeVisible();
+    await expect(nativeChat.getByRole('button', { name: 'Attach files' })).toBeVisible();
+
+    const { bot } = await botsRpc(page, 'get', { bot: name });
+    expect(bot.mainThreadId).toBeTruthy();
+    const threadApi = new URL('/api/v1/threads/' + bot.mainThreadId, page.url()).href;
+    const { thread } = await (await page.request.get(threadApi)).json();
+    expect(thread).toMatchObject({ title: name, status: 'idle', providerThreadId: null, permissionMode: 'full' });
+
+    if (name === 'Zana Helper') await verifyPastedScreenshot(nativeChat);
+
+    await sidePanel.getByTestId('thread-secondary-hide').click();
+    await chat.click();
+    await expect(conversationTab).toHaveAttribute('aria-pressed', 'true');
+    expect((await botsRpc(page, 'get', { bot: name })).bot.mainThreadId).toBe(bot.mainThreadId);
+  }
+});
+
+test('disables guide updates from Bots plugin settings and opens offline guide links', async ({ app }) => {
+  const page = app.window;
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByTestId('settings-plugin-bots').click();
+  await page.getByRole('navigation', { name: 'Plugin settings areas' })
+    .getByRole('button', { name: 'Configuration', exact: true }).click();
+  const guideUpdates = page.getByRole('switch', { name: 'Download Zana guide updates' });
+  await expect(guideUpdates).toHaveAttribute('aria-checked', 'true');
+  await guideUpdates.click();
+  await expect.poll(() => page.evaluate(async () =>
+    (await window.cc.pluginApps.getSettings('bots')).values.downloadGuideUpdates
+  )).toBe(false);
+  await page.getByRole('link', { name: 'Back to app' }).click();
+
+  const panel = await openBotsPanel(page);
+  await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Zana Helper/ }).click();
+  await panel.getByRole('tab', { name: 'Library' }).click();
+  await expect(panel.getByText('Zana guides are available offline.')).toBeVisible();
+  await panel.getByRole('searchbox', { name: 'Search guides' }).fill('choose a bot provider');
+  await panel.getByText('Bots · Choose a bot provider', { exact: true }).click();
+  await expect(panel.getByText(/Settings → Configuration → AI Harness → Defaults → Default for CLI agents/)).toBeVisible();
+
+  await app.electron.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    (globalThis as typeof globalThis & { helperGuideLinks?: string[] }).helperGuideLinks = opened;
+    shell.openExternal = async url => { opened.push(url); };
+  });
+  const guideLink = panel.getByRole('link', { name: 'Read Choose a bot provider', exact: true });
+  const guideUrl = await guideLink.getAttribute('href');
+  expect(guideUrl).toMatch(/^https:\/\/github\.com\/salesforce\/zana\/blob\//);
+  await guideLink.click();
+  const externallyOpened = () => app.electron.evaluate(() =>
+    (globalThis as typeof globalThis & { helperGuideLinks?: string[] }).helperGuideLinks
+  );
+  await expect.poll(externallyOpened).toEqual([guideUrl]);
+
+  await panel.getByRole('searchbox', { name: 'Search guides' }).fill('remote presentation support');
+  await panel.getByText('Using Zana in Slack · 8. Understand answers, code, and access', { exact: true }).click();
+  const sourceLink = panel.getByRole('link', { name: 'Read 8. Understand answers, code, and access', exact: true });
+  const inlineLink = panel.getByRole('link', { name: 'remote presentation support', exact: true });
+  const slackSource = await sourceLink.getAttribute('href');
+  expect(slackSource).toMatch(/^https:\/\/github\.com\/salesforce\/zana\/blob\//);
+  const inlineUrl = new URL('remote-conversation-presentation.md', slackSource!).href;
+  await expect(inlineLink).toHaveAttribute('href', inlineUrl);
+  await inlineLink.click();
+  await expect.poll(externallyOpened).toEqual([guideUrl, inlineUrl]);
 });
 
 test('the Bot activity tab shows live work and opens the routine result', async ({ app, home }) => {

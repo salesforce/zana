@@ -14,7 +14,7 @@
     "pnpm": "11.25.0"
   },
   "scripts": {
-    "prepare": "node scripts/ensure-node-pty-helper.mjs && node scripts/ensure-better-sqlite3.mjs && git config core.hooksPath .githooks || true",
+    "prepare": "node scripts/ensure-node-pty-helper.mjs && node scripts/ensure-better-sqlite3.mjs && git config core.hooksPath .githooks || true && node plugins/bots/src/helper/generate-catalog.mjs",
     "build:cli": "pnpm --filter @zcc/cli build",
     "fetch:opencode": "node scripts/fetch-opencode-binaries.mjs",
     "predev": "node scripts/prepare-dev.mjs",
@@ -73,8 +73,8 @@
     "dist:win": "pnpm --filter @zana-ai/zcc-desktop package:win",
     "release:mac": "pnpm --filter @zana-ai/zcc-desktop release:mac",
     "release:static": "pnpm run dist:mac && node scripts/upload-release.mjs",
-    "build:prepare": "node scripts/ensure-node-pty-helper.mjs && node scripts/ensure-better-sqlite3.mjs && node scripts/ensure-better-sqlite3.mjs --electron && node scripts/build-scheduled-supervisor.mjs && pnpm run build:cli && pnpm --filter @zana-ai/zcc-plugin-sdk build && node scripts/seed-extensions.mjs && node --import tsx scripts/build-plugin-hosts.mjs && node apps/host-daemon/scripts/build-join.mjs",
-    "dev:prepare": "node scripts/ensure-node-pty-helper.mjs && node scripts/ensure-better-sqlite3.mjs && node scripts/ensure-better-sqlite3.mjs --electron && pnpm run build:cli && pnpm --filter @zana-ai/zcc-plugin-sdk build && node scripts/seed-extensions.mjs && node --import tsx scripts/build-plugin-hosts.mjs && node apps/host-daemon/scripts/build-join.mjs",
+    "build:prepare": "node plugins/bots/src/helper/generate-catalog.mjs && node scripts/ensure-node-pty-helper.mjs && node scripts/ensure-better-sqlite3.mjs && node scripts/ensure-better-sqlite3.mjs --electron && node scripts/build-scheduled-supervisor.mjs && pnpm run build:cli && pnpm --filter @zana-ai/zcc-plugin-sdk build && node scripts/seed-extensions.mjs && node --import tsx scripts/build-plugin-hosts.mjs && node apps/host-daemon/scripts/build-join.mjs",
+    "dev:prepare": "node plugins/bots/src/helper/generate-catalog.mjs && node scripts/ensure-node-pty-helper.mjs && node scripts/ensure-better-sqlite3.mjs && node scripts/ensure-better-sqlite3.mjs --electron && pnpm run build:cli && pnpm --filter @zana-ai/zcc-plugin-sdk build && node scripts/seed-extensions.mjs && node --import tsx scripts/build-plugin-hosts.mjs && node apps/host-daemon/scripts/build-join.mjs",
     "mobile:dev": "pnpm --filter @zana-ai/zcc-mobile dev",
     "mobile:ios": "pnpm --filter @zana-ai/zcc-mobile ios",
     "mobile:android": "pnpm --filter @zana-ai/zcc-mobile android",

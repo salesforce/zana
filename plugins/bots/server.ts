@@ -6,6 +6,7 @@ import { BotService, errorMessage } from './src/service.js';
 import { profileBot } from './src/profile-templates.js';
 import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
 import { registerVault } from './src/vault/register.js';
+import { registerHelper } from './src/helper/register.js';
 import { registerProfileMemory } from './src/profile-memory.js';
 import { registerBotFiles } from './src/bot-files.js';
 import { BotStore } from './src/store.js';
@@ -23,7 +24,7 @@ function ref(args: Record<string, unknown>, field = 'bot'): string {
   return value;
 }
 
-export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: BotService): void {
+export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: BotService, provisionHelper: () => Promise<void>): void {
   zcc.rpc.method('openProfileBot', raw => service.openProfileMainThread(ref(record(raw))));
   zcc.rpc.method('profileDirectory', async () => (await service.store.list()).map(profileBot));
   zcc.rpc.method('recordThread', raw => {
@@ -32,7 +33,10 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     return service.recordThread(ref(args), args.page as PluginPageContext, send && { prompt: ref(send, 'prompt'), requestId: ref(send, 'requestId') });
   });
   registerBotFiles(zcc, service);
-  zcc.rpc.method('list', () => service.listViews());
+  zcc.rpc.method('list', async () => {
+    await provisionHelper();
+    return service.listViews();
+  });
   zcc.rpc.method('activity', raw => {
     const { projectId } = record(raw);
     if (projectId != null && (typeof projectId !== 'string' || !projectId.trim())) {
@@ -142,20 +146,20 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   const service = new BotService(zcc, store, cronMatches, () => Date.now(), zcc.storage.kv);
   await store.warm();
 
+  const provisionHelper = await registerHelper(zcc, service);
+  await provisionHelper();
+
   // configure (not contributeInstructions) so the first turn of a freshly
   // spawned bot thread is recognised from its spawn metadata.
   zcc.agents.configure((ctx) => {
-    const metadata = ctx.pluginMetadata ?? {};
-    const instructions = service.instructionsFor(ctx.threadId, metadata);
-    const role = metadata.botRole === 'main' || metadata.botRole === 'job' || metadata.botRole === 'routine' || (metadata.botRole === 'topic' && instructions)
-      ? metadata.botRole
-      : ctx.threadId ? service.roleOf(ctx.threadId).kind : 'thread';
-    return { tools: metadata.botRole === 'record' ? [] : toolsFor(role), ...(instructions ? { instructions } : {}) };
+    const role = service.roleFor(ctx.threadId, ctx.pluginMetadata ?? {});
+    const instructions = service.instructionsFor(role);
+    return { tools: toolsFor(role), ...(instructions ? { instructions } : {}) };
   });
   registerBotTools(zcc, service);
   registerVault(zcc, service);
   registerProfileMemory(zcc, service);
-  registerRpc(zcc, service);
+  registerRpc(zcc, service, provisionHelper);
 
   zcc.cli.register({
     name: 'bots',
@@ -172,6 +176,11 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
     }
   });
 
+  registerThreadEvents(zcc, service);
+  zcc.log.info('bots ready');
+}
+
+function registerThreadEvents(zcc: ZccPluginApi, service: BotService): void {
   const isBotThread = (threadId: string) => service.roleOf(threadId).kind !== 'thread';
   for (const name of ['thread.idle', 'thread.active', 'thread.failed'] as const) {
     zcc.events.on(name, async (event) => {
@@ -196,6 +205,4 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
       zcc.log.warn(`could not check deleted thread ${event.threadId}: ${errorMessage(error)}`);
     });
   });
-
-  zcc.log.info('bots ready');
 }

@@ -285,6 +285,11 @@ jobs or review saved memories. You can search, correct, or forget memories owned
 by that bot. The app and the local host need to be running for scheduled checks.
 
 ---
+## Zana Helper
+
+Open **Zana Helper** from the Bots panel and choose **Chat** for help using Zana or feedback on a prompt. It uses the provider selected for the conversation. If you already created a bot named Zana Helper, look for the built-in bot with a **(built-in)** suffix.
+
+In Helper’s **Library**, choose **Browse Zana guides** to search offline. To control guide downloads, open **Settings → Plugins → Bots → Configuration** and adjust **Download Zana guide updates**. Newer compatible guides are downloaded in the background.
 
 ## Scheduler
 

@@ -1,7 +1,7 @@
 import { toolInstructions } from './instructions.js';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { BotValidationError, ROUTINE_KINDS, type Bot } from './model.js';
-import { isBackground, type Approver, type BotService, type ThreadRole } from './service.js';
+import { isBackground, type Approver, type BotService, type SessionRole } from './service.js';
 
 function record(input: unknown): Record<string, unknown> {
   return input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
@@ -39,11 +39,14 @@ export const BOT_TOOL_NAMES = ['bot_list', 'bot_send', 'bot_reply', 'bot_job_sta
  * Tools offered per thread role (the service enforces the same rules again).
  * Jobs only read; replies and jobs are for a bot's own main thread.
  */
-export function toolsFor(role: ThreadRole['kind']): string[] {
-  if (role === 'main') return [...BOT_TOOL_NAMES, 'bot_vault_list'];
-  if (role === 'topic') return ['bot_list', 'bot_send', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_vault_list'];
-  if (role === 'job') return ['bot_list'];
-  if (role === 'routine') return ['bot_list', 'bot_vault_list'];
+export function toolsFor(role: SessionRole): string[] {
+  if (role.kind === 'record') return [];
+  if (role.kind === 'main') {
+    return role.bot.isHelper ? ['bot_list', 'bot_search_zana_guides'] : [...BOT_TOOL_NAMES, 'bot_vault_list'];
+  }
+  if (role.kind === 'topic') return ['bot_list', 'bot_send', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_vault_list'];
+  if (role.kind === 'job') return ['bot_list'];
+  if (role.kind === 'routine') return ['bot_list', 'bot_vault_list'];
   return ['bot_list', 'bot_send', 'bot_routines', 'bot_create'];
 }
 

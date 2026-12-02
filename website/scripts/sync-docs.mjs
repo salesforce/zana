@@ -22,7 +22,7 @@ const REPO_ROOT = join(WEBSITE, '..');
 // docs (docs/getting-started.md, docs/using-zana.md) — NOT copies of the repo
 // README. They describe the product from the end user's side and point at the
 // site's own /download page, so they don't drift from the source README.
-const DOCS = [
+export const DOCS = [
   { slug: 'getting-started', title: 'Getting started', source: 'docs/getting-started.md', group: 'Start' },
   { slug: 'using-zana', title: 'Using Zana Command Center', source: 'docs/using-zana.md', group: 'Start' },
   { slug: 'multiple-devices', title: 'Using Zana on multiple machines', source: 'docs/multiple-devices.md', group: 'Start' },

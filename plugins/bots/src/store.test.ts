@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { HELPER_ID } from './helper/shared.js';
 import { MAX_BOTS, MAX_ROUTINE_RESULT_LENGTH, MAX_ROUTINES_PER_BOT } from './model.js';
 import { BotStore, MAX_JOB_RECORDS_PER_BOT, findRoutine } from './store.js';
 
@@ -22,6 +23,23 @@ function makeStore(initial?: Record<string, unknown>) {
 }
 
 describe('BotStore', () => {
+  it('skips Helper setup reads while full and provisions after a slot opens', async () => {
+    const { kv } = memoryKv();
+    const read = vi.spyOn(kv, 'get');
+    const store = new BotStore(kv);
+    for (let index = 0; index < MAX_BOTS; index++) {
+      await store.create({ name: `Bot ${index}`, projectId: 'repo' });
+    }
+    const project = vi.fn(async () => 'default');
+    read.mockClear();
+    await store.provisionHelper(project);
+    await store.provisionHelper(project);
+    expect(read).not.toHaveBeenCalled();
+    expect(project).not.toHaveBeenCalled();
+    await store.remove('bot-0');
+    await store.provisionHelper(project);
+    expect(await store.get(HELPER_ID)).toMatchObject({ isHelper: true, projectId: 'default' });
+  });
   it('creates, lists and isolates copies', async () => {
     const { store, map } = makeStore();
     expect(store.snapshot()).toEqual([]);
