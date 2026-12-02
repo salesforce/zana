@@ -173,6 +173,10 @@ example **tasks**, or a GUS/Tickets plugin) when you want a persistent work
 list that agents can claim. Browse official and community catalogs from
 **Plugins → Browse**. See the [Plugins overview](/docs/extensions/).
 
+On an enabled plugin's Settings page, use **Ask an agent** to open a chat in the
+right panel. On wide windows, the settings stay beside the chat. Setup actions
+can open the panel with a draft so you can review the prompt before sending it.
+
 ---
 
 ## Scheduler
