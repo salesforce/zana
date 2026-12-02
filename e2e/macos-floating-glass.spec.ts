@@ -58,10 +58,10 @@ for (const glass of [false, true]) {
     const sidebarBox = (await sidebar.boundingBox())!;
     const sheetBox = (await sheet.boundingBox())!;
     const titlebarBox = (await shell.locator('.titlebar').boundingBox())!;
-    expect(sheetBox.y - titlebarBox.y - titlebarBox.height).toBeCloseTo(8, 1);
-    const outerInset = sidebarBox.x - shellBox.x;
-    expect(outerInset).toBeGreaterThan(0);
-    expect(Math.abs(outerInset - (shellBox.x + shellBox.width - sheetBox.x - sheetBox.width))).toBeLessThan(1);
+    expect(sheetBox.y - titlebarBox.y - titlebarBox.height).toBeCloseTo(2, 1);
+    // The expanded Advanced sidebar has a narrower outer gutter than Basic.
+    expect(sidebarBox.x - shellBox.x).toBeCloseTo(glass ? 8 : 4, 1);
+    expect(shellBox.x + shellBox.width - sheetBox.x - sheetBox.width).toBeCloseTo(8, 1);
     expect(Math.abs(sidebarBox.y - sheetBox.y)).toBeLessThan(1);
     expect(Math.abs(sidebarBox.y + sidebarBox.height - sheetBox.y - sheetBox.height)).toBeLessThan(1);
 

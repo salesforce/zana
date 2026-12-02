@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
 
-test.use({ e2e: true, launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { tmuxScope: 'off', sponsorPromptDismissed: true } });
+test.use({ e2e: true, isolateBundledCatalog: true, launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { tmuxScope: 'off', sponsorPromptDismissed: true } });
 
 test('inset workspace is the standard desktop design and ignores retired opt-outs', async ({ app }) => {
   const { window: page, home } = app;
@@ -29,11 +29,19 @@ test('inset workspace is the standard desktop design and ignores retired opt-out
     const style = getComputedStyle(el);
     const box = el.getBoundingClientRect();
     // Measure against the shell, not window.inner*: the desktop renderer zoom skews viewport units.
-    const shellBox = main.closest('.app-shell')!.getBoundingClientRect();
-    return { radius: style.borderTopLeftRadius, bottomGap: shellBox.bottom - box.bottom, rightGap: shellBox.right - box.right };
+    const shell = main.closest('.app-shell')!;
+    const shellBox = shell.getBoundingClientRect();
+    const titlebar = shell.querySelector(':scope > .titlebar')!.getBoundingClientRect();
+    return {
+      radius: style.borderTopLeftRadius,
+      topGap: box.top - titlebar.bottom,
+      bottomGap: shellBox.bottom - box.bottom,
+      rightGap: shellBox.right - box.right
+    };
   });
   const inset = await geometry();
   expect(inset.radius).toBe('10px');
+  expect(inset.topGap).toBeCloseTo(2, 1);
   expect(inset.rightGap).toBeGreaterThanOrEqual(6);
   expect(inset.bottomGap).toBeGreaterThanOrEqual(6);
 

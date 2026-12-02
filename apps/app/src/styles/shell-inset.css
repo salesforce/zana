@@ -9,6 +9,7 @@
 .app-shell.shell-inset {
   --inset-chrome: #131313;
   --inset-gap: 8px;
+  --inset-top-gap: 2px;
   --inset-radius: 10px;
   --inset-side-bg: #1a1a1a;
   --sidebar-bg: var(--inset-chrome);
@@ -39,7 +40,7 @@
 
 .app-shell.shell-inset > .sidebar {
   --sidebar-inset-inline: var(--inset-gap);
-  margin: var(--inset-gap) var(--sidebar-inset-inline);
+  margin: var(--inset-top-gap) var(--sidebar-inset-inline) var(--inset-gap);
   border-right: 0;
 }
 
@@ -97,7 +98,7 @@
   height: auto;
   width: auto;
   align-self: stretch;
-  margin: var(--inset-gap) var(--inset-gap) var(--inset-gap) 0;
+  margin: var(--inset-top-gap) var(--inset-gap) var(--inset-gap) 0;
   /* Keep the outline inside the sheet so the adjacent sidebar cannot cover it. */
   border: 1px solid var(--border);
   border-radius: var(--inset-radius);
