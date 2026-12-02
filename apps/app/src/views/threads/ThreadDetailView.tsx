@@ -261,6 +261,7 @@ function ThreadDetailBody({
   const [cwd, setCwd] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const project = useData((s) => (projectId ? s.projects.find((row) => row.id === projectId) ?? null : null));
+  const isDefaultProject = Boolean(project?.quickAgent);
   const [hostId, setHostId] = useState<string | undefined>();
   const hosts = useHosts();
   const executionLocation = sessionLocation(hostId, project ?? undefined, hosts);
@@ -1058,14 +1059,19 @@ function ThreadDetailBody({
                 : undefined
             }
             status={!compact ? <ThreadStatusBadge status={status} waitingOnUser={awaitingUser} thinking={thinking} /> : null}
-            metadata={!mobileControlsTarget && Boolean(title) && <><span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span><span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}><ThreadDetailContext key={threadId} agent={{
-              providerId: threadProviderId,
-              model: threadModel,
-              projectName: project?.name ?? null,
-              machineName: executionLocation.machineName,
-              machineRemote: executionLocation.remote,
-              branchName: displayedBranch ?? null
-            }} /></span>{parentLink}</>}
+            metadata={!mobileControlsTarget && Boolean(title) && <>
+              {!isDefaultProject && <span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span>}
+              <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}><ThreadDetailContext key={threadId} agent={{
+                providerId: threadProviderId,
+                model: threadModel,
+                projectName: project?.name ?? null,
+                isDefaultProject,
+                machineName: executionLocation.machineName,
+                machineRemote: executionLocation.remote,
+                branchName: displayedBranch ?? null
+              }} /></span>
+              {parentLink}
+            </>}
           />
           <ThreadDetailActions target={mobileControlsTarget}>
             {(!mobileControlsTarget || mobileSearchOpen) && <ThreadDetailSearch

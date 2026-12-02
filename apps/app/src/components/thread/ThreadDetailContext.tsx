@@ -9,6 +9,7 @@ export type ThreadDetailContextAgent = {
   providerId: string | null;
   model: string | null;
   projectName: string | null;
+  isDefaultProject?: boolean;
   branchName: string | null;
   machineName?: string;
   machineRemote?: boolean;
@@ -32,8 +33,10 @@ export function ThreadDetailContext({ agent }: { agent: ThreadDetailContextAgent
     { label: 'Branch', value: agent.branchName, icon: GitBranch }
   ].filter(row => row.value);
   const hasContext = rows.length > 0;
-  const locations = rows.filter(row => row.label === 'Project' || row.label === 'Branch');
-  const summary = locations.length ? locations : rows.filter(row => row.label === 'Machine');
+  const locations = rows.filter(row => row.label === 'Branch' || (row.label === 'Project' && !agent.isDefaultProject));
+  const summary = locations.length || (agent.isDefaultProject && !agent.machineRemote)
+    ? locations
+    : rows.filter(row => row.label === 'Machine');
 
   useEffect(() => {
     if (!open || !hasContext) return;

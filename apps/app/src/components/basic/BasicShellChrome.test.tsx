@@ -22,7 +22,9 @@ const actions = vi.hoisted(() => ({
   copy: vi.fn(), move: vi.fn(), toast: vi.fn()
 }));
 vi.mock('../../store.js', () => ({
-  useData: (selector: (state: unknown) => unknown) => selector({ projects: [{ id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' }] }),
+  useData: (selector: (state: unknown) => unknown) => selector({ projects: [
+    { id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' }, { id: 'scratch', name: 'zcc-workspace', quickAgent: true }
+  ] }),
   useUi: { getState: () => ({ pushToast: actions.toast }) },
   errorMessage: (error: Error) => error.message,
   SIDEBAR_MIN: 256, SIDEBAR_MAX: 480
@@ -185,7 +187,7 @@ describe('Basic conversation navigation', () => {
     expect(screen.queryByRole('link', { name: 'Settings', exact: true })).toBeNull();
   });
 
-  it('provides loading, empty, search-empty and unknown-project fallbacks', () => {
+  it('provides loading, empty and search-empty states and keeps chats with unavailable projects', () => {
     data.loading = true;
     const view = render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
     expect(screen.getByRole('status').textContent).toBe('Loading conversations…');
@@ -195,9 +197,9 @@ describe('Basic conversation navigation', () => {
     data.threads = [thread('unknown', { projectId: 'unknown', title: null, hasPendingInteraction: true })];
     view.rerender(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
     expect(screen.getByText('New conversation')).toBeTruthy();
-    expect(screen.getByText('Project unavailable')).toBeTruthy();
-    expect(screen.getByText('Needs review')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'New conversation, Project unavailable, Needs review' })).toBeTruthy();
+    const row = screen.getByRole('link', { name: 'New conversation, Needs review', exact: true });
+    expect(row.querySelector('.basic-ui-chat-project')).toBeNull();
+    expect(within(row).getByText('Needs review')).toBeTruthy();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'absent' } });
     expect(screen.getByRole('status').textContent).toBe('No matching conversations.');
   });
@@ -272,6 +274,17 @@ describe('Basic conversation navigation', () => {
     const row = screen.getByRole('link', { name: 'Chat one' });
     expect(row.querySelector('.basic-ui-chat-meta')).toBeNull();
     expect(screen.queryByText('Chat two')).toBeNull();
+  });
+
+  it('keeps Default Project chats searchable without a project subtitle', () => {
+    data.threads = [thread('general', { projectId: 'scratch' }), thread('named')];
+    sidebar();
+    const row = screen.getByRole('link', { name: 'Chat general', exact: true });
+    expect(row.querySelector('.basic-ui-chat-meta')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Chat named, Personal', exact: true })).toBeTruthy();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Default Project' } });
+    expect(screen.getByRole('link', { name: 'Chat general', exact: true })).toBeTruthy();
+    expect(screen.queryByText('Chat named')).toBeNull();
   });
 });
 
@@ -376,7 +389,7 @@ it('mounts Basic sections above history, deduplicates their threads and closes t
     component: () => null, experimental_basicSidebarSection: Section }];
   data.threads = [thread('one'), thread('two')];
   const onNavigate = sidebar();
-  const shortcut = screen.getByRole('button', { name: /p1,p2 shortcut/ });
+  const shortcut = screen.getByRole('button', { name: /p1,p2,scratch shortcut/ });
   expect(shortcut.compareDocumentPosition(screen.getByRole('heading', { name: 'Conversations' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryByText('Chat one')).toBeNull();
   expect(screen.getByRole('link', { name: 'Chat two, Personal' })).toBeTruthy();

@@ -7,6 +7,7 @@ import { DEFAULT_BASIC_CONVERSATION_VIEW, windowCutoff, type BasicConversationVi
 export interface BasicConversationRow {
   thread: ThreadListItem;
   projectName: string;
+  hasNamedProject: boolean;
   projectColor?: string;
 }
 
@@ -53,7 +54,7 @@ export function basicConversationRows(
     const name = project ? composerProjectLabel(project) : 'Project unavailable';
     if (needle && !name.toLocaleLowerCase().includes(needle)
       && !titleOf(thread).toLocaleLowerCase().includes(needle)) continue;
-    rows.push({ thread, projectName: name, projectColor: project?.color });
+    rows.push({ thread, projectName: name, hasNamedProject: Boolean(project && !project.quickAgent), projectColor: project?.color });
   }
   return rows;
 }

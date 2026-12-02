@@ -210,15 +210,16 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     else next.add(id);
     return next;
   });
-  const renderRow = ({ thread, projectName, projectColor }: BasicConversationRow) => {
+  const renderRow = ({ thread, projectName, hasNamedProject, projectColor }: BasicConversationRow) => {
     const status = threadRailStatus(thread);
     const title = thread.title || 'New conversation';
     // A live status already signals new activity. The unread dot covers finished, unseen replies.
     const unread = status === 'Idle' && activeId !== thread.id && !thread.archivedAt && isUnreadThread(thread);
     const pinned = !thread.archivedAt && thread.pinnedAt != null;
     const liveStatus = status === 'Needs you' ? 'Needs review' : status === 'Idle' ? null : status;
-    const label = [title, showProject ? projectName : null, pinned ? 'pinned' : null, thread.archivedAt ? 'Archived' : null, unread ? 'unread' : liveStatus].filter(Boolean).join(', ');
-    const showProjectLabel = showProject && !grouped;
+    const showRowProject = showProject && hasNamedProject;
+    const label = [title, showRowProject ? projectName : null, pinned ? 'pinned' : null, thread.archivedAt ? 'Archived' : null, unread ? 'unread' : liveStatus].filter(Boolean).join(', ');
+    const showProjectLabel = showRowProject && !grouped;
     const hasStatus = liveStatus || thread.archivedAt || unread;
     return <BasicConversationRowActions key={thread.id} thread={thread} title={title} onArchive={archiveConversation}>
       <Link className={`basic-ui-chat-row${activeId === thread.id ? ' is-active' : ''}${unread ? ' is-unread' : ''}`}

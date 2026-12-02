@@ -124,6 +124,24 @@ describe('balanced thread metadata', () => {
     expect(within(dialog()).getByText('Remote devbox')).toBeTruthy();
   });
 
+  it('keeps the default project in full context and shows only useful location details in the header', () => {
+    const scratch = {
+      ...empty, providerId: 'claude-code', projectName: 'Renamed scratch', isDefaultProject: true, machineName: 'This Mac'
+    };
+    const { rerender } = render(<ThreadDetailContext agent={scratch} />);
+    const header = screen.getByTestId('thread-header-meta');
+    expect(header.textContent).toBe('Claude Code');
+    fireEvent.click(trigger());
+    expect(within(dialog()).getByText('Renamed scratch')).toBeTruthy();
+    expect(within(dialog()).getByText('This Mac')).toBeTruthy();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Close thread context' }));
+
+    rerender(<ThreadDetailContext agent={{ ...scratch, machineName: 'Remote devbox', machineRemote: true }} />);
+    expect(trigger().textContent).toBe('Remote devbox');
+    rerender(<ThreadDetailContext agent={{ ...scratch, branchName: 'fix/header' }} />);
+    expect(trigger().textContent).toBe('fix/header');
+  });
+
   it('keeps context interaction out of the heading drag handler, including portaled controls', () => {
     const drag = vi.fn();
     render(<div onPointerDown={drag}><ThreadDetailContext agent={agent} /></div>);

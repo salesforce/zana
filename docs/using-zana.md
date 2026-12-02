@@ -39,8 +39,11 @@ The **Settings** gear in the Basic sidebar opens Preferences in Advanced.
 
 In either view, a neutral highlight marks the conversation open in the sidebar.
 In Basic, use the **Conversations** menu to switch layouts. **Quiet list** shows
-the project as secondary text under each title. **By project** groups the
+named projects beneath their conversation titles. **By project** groups the
 conversations under collapsible project headings.
+
+Conversation headers omit **Default Project**. In Advanced, open **Thread
+context** for the full project and machine details.
 
 ## Custom views
 

@@ -2,13 +2,14 @@
 import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach,describe,expect,it,vi } from 'vitest';
+import type { Project } from '@zana-ai/zcc-domain/product';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
-const h=vi.hoisted(() => ({event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),status:vi.fn(),pullRequest:vi.fn(),openPluginPanel:vi.fn(),panelOpen:false}));
+const h=vi.hoisted(() => ({event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),status:vi.fn(),pullRequest:vi.fn(),openPluginPanel:vi.fn(),panelOpen:false,projects:[] as Project[]}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:h.status,pullRequest:h.pullRequest},threads:{get:h.get,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
 vi.mock('../../lib/product-ws.js',() => ({subscribeProductReconnect:(fn:any) => {h.reconnect=fn;return h.off;}}));
 vi.mock('../../thread-store.js',async original => ({...await original<any>(),useThreads:Object.assign((pick:any) => pick({threads:[],upsert:h.upsert}),{getState:() => ({threads:[],upsert:h.upsert})})}));
-vi.mock('../../store.js',() => ({useData:(pick:any) => pick({projects:[]})}));
+vi.mock('../../store.js',() => ({useData:(pick:any) => pick({projects:h.projects})}));
 vi.mock('../../hooks/useRouteState.js',() => ({useRouteState:() => ({threadId:'a',isProjectFocused:false})}));
 vi.mock('../../hooks/useCompactLayout.js',() => ({useCompactLayout:() => false}));
 vi.mock('../../components/useMobileThreadTitleTarget.js',() => ({useMobileThreadTitleTarget:() => null,useMobileThreadActionsTarget:() => null,useMobileThreadControlsTarget:() => null}));
@@ -40,7 +41,28 @@ vi.mock('../../plugins/PluginThreadHeaderActions.js', () => ({
 }));
 vi.mock('../../plugins/thread-panel-owner.js',() => ({ThreadPanelOwnerProvider:({children}:any) => children}));
 import { ThreadDetail } from './ThreadDetailView.js';
-afterEach(() => {cleanup();vi.useRealTimers();vi.clearAllMocks();h.panelOpen=false;});
+afterEach(() => {cleanup();vi.useRealTimers();vi.clearAllMocks();h.panelOpen=false;h.projects=[];});
+
+it('hides the built-in project from the Basic conversation header and keeps ordinary project names', async () => {
+  const previousMode = getBasicUiMode();
+  setBasicUiMode('basic');
+  const project = { id: 'project', name: 'Default Project', path: '/project', createdAt: 0, lastActiveAt: 0 };
+  h.projects = [{ ...project, quickAgent: true }];
+  h.get.mockResolvedValue({ thread: { id: 'a', projectId: project.id, title: 'Project conversation', status: 'idle', providerId: 'codex' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  const detail = () => <MemoryRouter><ThreadDetail threadId="a" embedded /></MemoryRouter>;
+  try {
+    const view = render(detail());
+    await screen.findByRole('heading', { name: 'Project conversation' });
+    expect(view.container.querySelector('.basic-thread-project')).toBeNull();
+
+    h.projects = [project];
+    view.rerender(detail());
+    expect(view.container.querySelector('.basic-thread-project')?.textContent).toBe('Default Project');
+  } finally {
+    act(() => setBasicUiMode(previousMode));
+  }
+});
 
 it('shares one live checkout read between the header, open popover and composer', async () => {
   vi.useFakeTimers();
