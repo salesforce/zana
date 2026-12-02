@@ -40,10 +40,10 @@ describe('engine-aware seat plugin', () => {
     const remote = new StubCursor('grok 2.0.6').seatPlugin({ ...seatInput, remote: true })!;
     expect(remote.files.some((f) => f.path === '.cursor-plugin/plugin.json')).toBe(true);
   });
-  it('refuses a local seat only for an unknown engine, and not when the CLI cannot run', () => {
+  it('refuses a local seat for an unknown engine and for a CLI that cannot run', () => {
     expect(new StubCursor('weird').seatLocalRefusal()).toContain('weird');
     expect(new StubCursor('grok 2.0.6').seatLocalRefusal()).toBeUndefined();
-    expect(new StubCursor(undefined).seatLocalRefusal()).toBeUndefined();
+    expect(new StubCursor(undefined).seatLocalRefusal()).toContain('missing or does not run');
   });
   it('reads either engine tool vocabulary', () => {
     const p = new StubCursor(undefined);
@@ -57,12 +57,12 @@ describe('the binary that is probed', () => {
     probed: Array<string | undefined> = [];
     protected override cursorVersionOutput(binary?: string): string | undefined { this.probed.push(binary); return 'grok 2.0.6'; }
   }
-  it('is the configured cursorBinary, and the PATH default without a config', () => {
+  it('is the configured cursorBinary, and cursor-agent from PATH without a config', () => {
     const provider = new Recording();
     provider.seatLocalRefusal({ ...seatInput, config: { cursorBinary: '/opt/cursor/cursor-agent' } as never });
     provider.seatPlugin({ ...seatInput, config: { cursorBinary: '/opt/cursor/cursor-agent' } as never });
     provider.seatLocalRefusal(seatInput);
-    expect(provider.probed).toEqual(['/opt/cursor/cursor-agent', '/opt/cursor/cursor-agent', undefined]);
+    expect(provider.probed).toEqual(['/opt/cursor/cursor-agent', '/opt/cursor/cursor-agent', 'cursor-agent']);
   });
 });
 
