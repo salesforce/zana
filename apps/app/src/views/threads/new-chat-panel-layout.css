@@ -10,6 +10,10 @@
 }
 .new-chat-panel-main { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .new-chat-panel-main > .new-thread-view { flex: 1 1 auto; }
+.app-shell[data-mobile='false'] .new-chat-panel-main > .new-thread-view {
+  justify-content: safe center;
+  padding-block: 40px;
+}
 .new-chat-panel-layout:not(.is-secondary-maximized):not(.is-compact) > .thread-secondary-panel {
   flex-basis: min(var(--thread-secondary-width, 22rem), 70%);
 }

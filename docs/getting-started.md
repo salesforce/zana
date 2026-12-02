@@ -19,9 +19,9 @@ keeps its threads, terminals, and files together.
 
 ## 3. Start a thread
 
-Open **New Chat**, choose your project and agent, and describe what you want
-done. Follow the conversation in the thread and check the **Inbox** for
-reports and questions.
+Open **New Chat**. On desktop, the composer appears in the center of the pane.
+Choose your project and agent, and describe what you want done. Follow the
+conversation in the thread and check the **Inbox** for reports and questions.
 
 Zana refreshes an agent's model list in the background. For OpenCode and
 Cursor-style agents, where listing models starts a short-lived agent session,

@@ -1,11 +1,30 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, dismissConsentOverlays, isAppRendererUrl } from './fixtures/app.js';
 
 test.use({
   launchEnv: { ZCC_FAKE_PROVIDER: '1' },
   initialConfig: { sponsorPromptDismissed: true, composerShowModern: true, composerShowCliAgent: true }
+});
+
+async function expectComposerCentered(view: Locator) {
+  await expect(view).toBeVisible();
+  await expect.poll(() => view.locator('.new-thread-view-inner').evaluate(content => {
+    const pane = content.parentElement!.getBoundingClientRect();
+    const form = content.getBoundingClientRect();
+    return Math.abs((form.top + form.height / 2) - (pane.top + pane.height / 2));
+  })).toBeLessThanOrEqual(1);
+}
+
+test('unscoped New Chat centers the desktop composer in its pane', async ({ app }) => {
+  const page = app.window;
+  await dismissConsentOverlays(page);
+  await page.evaluate(() => {
+    history.pushState({}, '', '/threads/new');
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await expectComposerCentered(page.getByTestId('new-thread-view'));
 });
 
 test('a project chat icon overrides another project selection and retained launcher picks', async ({ app }) => {
@@ -73,7 +92,7 @@ test('project New Chat navigates to the full-page composer across views and proj
     const previousUrl = page.url();
     await rail.getByRole('link', { name: 'New Chat', exact: true }).click();
     const composer = page.getByTestId('new-thread-view');
-    await expect(composer).toBeVisible();
+    await expectComposerCentered(composer);
     await expect(page.getByTestId('launch-modal')).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/threads/new`));
     await expect(rail.getByTestId('project-nav-home')).toHaveClass(/active/);
