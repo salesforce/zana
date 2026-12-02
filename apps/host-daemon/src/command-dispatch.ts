@@ -230,6 +230,7 @@ export interface CommandRuntime {
     providerId: string;
     bridgeLaunch: NonNullable<ThreadWorkInput['bridgeLaunch']>;
     cwd?: string;
+    lazy?: boolean;
   }) => Promise<ProviderListModelsResult>;
   providerHealth?: (input: {
     providerId: string;
@@ -297,6 +298,7 @@ export function createCommandRuntime(options: {
     providerId: string;
     bridgeLaunch: NonNullable<ThreadWorkInput['bridgeLaunch']>;
     cwd?: string;
+    lazy?: boolean;
   }) => Promise<ProviderListModelsResult>;
   providerHealth?: (input: {
     providerId: string;
@@ -691,7 +693,8 @@ export async function dispatchHostCommand(
       const listed = await runtime.listModels({
         providerId: command.providerId,
         bridgeLaunch: command.bridgeLaunch,
-        ...(cwd !== undefined ? { cwd } : {})
+        ...(cwd !== undefined ? { cwd } : {}),
+        ...(command.lazy === true ? { lazy: true } : {})
       });
       invalidateHarnessModelCatalog(command.providerId);
       return listed;

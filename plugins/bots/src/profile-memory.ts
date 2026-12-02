@@ -1,0 +1,35 @@
+import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
+import type { BotService } from './service.js';
+import { botMemoryTag, type Bot } from './model.js';
+import { botScopeKey } from './vault/items.js';
+
+function identity(bot: Bot) {
+  // This key predates topic UUIDs and stays stable when an existing bot opens its first topic.
+  return { key: botScopeKey(bot), tag: botMemoryTag(bot), projectId: bot.projectId, createdAt: bot.createdAt };
+}
+
+/** Native plugin service only. Renderer requests resolve the current registry entry on the host. */
+export function registerProfileMemory(zcc: ZccPluginApi, bots: BotService) {
+  zcc.services?.provide({
+    memoryOwnerForThread(threadId: string) {
+      const role = bots.roleOf(threadId);
+      if (role.kind === 'thread') return null;
+      if (role.kind === 'routine' || role.kind === 'job') {
+        const currentJob = bots.store.jobsSnapshot().some(job =>
+          job.threadId === threadId && job.botId === role.bot.id && job.startedAt >= role.bot.createdAt);
+        if (!currentJob) return null;
+      }
+      return identity(role.bot);
+    },
+    memoryScopeForBot(id: string) {
+      const bot = bots.store.snapshot().find(row => row.id === id);
+      if (!bot) throw new Error('This bot no longer exists.');
+      const chats = bot.mainThreadId ? [{ id: bot.mainThreadId, title: 'Home' }] : [];
+      for (const topic of bot.topics ?? []) {
+        if (topic.threadId) chats.push({ id: topic.threadId, title: topic.title });
+      }
+      const jobs = bots.store.jobsSnapshot().filter(job => job.botId === bot.id && job.startedAt >= bot.createdAt);
+      return { ...identity(bot), chats, members: [...chats.map(row => row.id), ...jobs.map(job => job.threadId)] };
+    }
+  });
+}

@@ -25,6 +25,7 @@ export async function validateProviderModelSelection(
     hostId: input.hostId,
     providerId: input.providerId,
     scope: provider.models?.scope ?? 'workspace',
+    refresh: provider.models?.refresh,
     bridgeLaunch: bridgeLaunchForProvider(input.providerId, ctx.pluginHostArtifacts),
     ...(input.cwd ? { cwd: input.cwd } : {}),
     requiredModel: input.model

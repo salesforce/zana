@@ -93,6 +93,11 @@ import {
   type AcpPermissionToolCall,
 } from "../interactions.js";
 import { isPlanAcpMode, isPlanArtifactWritePath } from "../plan-write-policy.js";
+import {
+  scheduleDiscoverySessionCleanup,
+  stopDiscoverySessionCleanups,
+} from "./discovery-session-cleanup.js";
+import { loadLazyModels } from "./lazy-model-list.js";
 import { acpProfileFromLaunchSpec, type AcpAgentProfile } from "../profiles.js";
 import {
   cursorAgentCommand,
@@ -1129,6 +1134,7 @@ async function loadSessionDiscoveredModels(
   });
 
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let discoverySessionId: string | undefined;
   const timeoutReached = new Promise<never>((_, reject) => {
     timeout = setTimeout(() => {
       connection.kill();
@@ -1157,11 +1163,13 @@ async function loadSessionDiscoveredModels(
           env: childEnv,
           initializeResult,
         });
-        return await connection.request({
+        const created = await connection.request({
           method: "session/new",
           params: { cwd: agent.cwd ?? process.cwd(), mcpServers: [] },
           resultSchema: acpSessionNewResultSchema,
         });
+        discoverySessionId = created.sessionId;
+        return created;
       })(),
       timeoutReached,
     ]);
@@ -1242,7 +1250,69 @@ async function loadSessionDiscoveredModels(
     if (timeout !== undefined) {
       clearTimeout(timeout);
     }
-    connection.kill();
+    if (discoverySessionId !== undefined) {
+      // Detached: the catalog must not wait on session cleanup.
+      void closeAndCleanUpDiscoverySession({
+        connection,
+        sessionId: discoverySessionId,
+        agent,
+        cwd: agent.cwd ?? process.cwd(),
+        env: childEnv,
+      });
+    } else {
+      void connection.kill();
+    }
+  }
+}
+
+const DISCOVERY_SESSION_CLOSE_TIMEOUT_MS = 2_000;
+
+/**
+ * Release the throwaway discovery session: ask the agent to `session/close`
+ * (best effort, bounded), stop the agent, then run the profile's delete
+ * command, if any, because close does not remove the session everywhere.
+ * Never throws.
+ */
+async function closeAndCleanUpDiscoverySession(args: {
+  connection: AcpAgentConnection;
+  sessionId: string;
+  agent: AcpBridgeAgentCommand;
+  cwd: string;
+  env: Record<string, string | undefined>;
+}): Promise<void> {
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    if (!args.connection.exited) {
+      await Promise.race([
+        args.connection
+          .request({
+            method: "session/close",
+            params: { sessionId: args.sessionId },
+            resultSchema: z.unknown(),
+          })
+          .catch(() => undefined),
+        new Promise<void>((resolveClose) => {
+          closeTimer = setTimeout(resolveClose, DISCOVERY_SESSION_CLOSE_TIMEOUT_MS);
+        }),
+      ]);
+    }
+  } catch {
+    // Best effort.
+  } finally {
+    if (closeTimer !== undefined) clearTimeout(closeTimer);
+    try {
+      await args.connection.kill();
+    } catch {
+      // Already gone.
+    }
+  }
+  if (args.agent.sessionCleanup !== undefined) {
+    scheduleDiscoverySessionCleanup({
+      cleanup: args.agent.sessionCleanup,
+      sessionId: args.sessionId,
+      cwd: args.cwd,
+      env: args.env,
+    });
   }
 }
 
@@ -3033,6 +3103,41 @@ function decodeAcpBridgeJsonRpcRequest(raw: unknown): DecodedAcpBridgeRequest {
   };
 }
 
+/**
+ * A lazy (background) refresh never starts a discovery session: it answers from
+ * the profile's cheap list CLI, or fails so the caller keeps its catalog.
+ * Returns true when it replied; false when the profile has no list CLI (or the
+ * request is not lazy) and the caller must run the full probe.
+ */
+async function respondWithLazyModelList(
+  id: string | number,
+  params: AcpModelListParams,
+): Promise<boolean> {
+  if (params.lazy !== true || !params.agent?.discoveryListCommand) {
+    return false;
+  }
+  const models = await loadLazyModels({
+    list: params.agent.discoveryListCommand,
+    cwd: params.agent.cwd ?? process.cwd(),
+    env: {
+      ...withoutBridgeRuntimeEnv(process.env),
+      ...(params.agent.envVars ?? {}),
+    },
+    timeoutMs: MODEL_LIST_TIMEOUT_MS,
+  });
+  sendResult(id, {
+    ...splitPrimaryModels(
+      applyConfiguredReasoningToModels(models, {
+        reasoningCli: params.reasoningCli,
+        nativeReasoning: params.nativeReasoning,
+      }),
+      params.primaryModels,
+    ),
+    detail: "basic",
+  });
+  return true;
+}
+
 async function handleModelList(
   id: string | number,
   params: AcpModelListParams,
@@ -3041,6 +3146,9 @@ async function handleModelList(
   // probes per-model `thought_level` (OpenCode variants). A Cursor-style list
   // CLI with a select flag never sets `agent`, so it still uses the catalog.
   // If the throwaway session fails, fall through to the list CLI when present.
+  // A lazy (background) refresh never starts that session when the profile
+  // has a cheap list CLI; see respondWithLazyModelList.
+  if (await respondWithLazyModelList(id, params)) return;
   const sessionDiscoveredModels = params.agent
     ? await loadSessionDiscoveredModels(
         params.agent,
@@ -3263,7 +3371,10 @@ async function handleRequest(
         request.id,
         buildAcpModelListParams(
           decodeLaunchProfile(request.params.providerOptions, request.params.cwd),
-          decodeAcpModelPickerOptions(request.params.providerOptions),
+          {
+            ...decodeAcpModelPickerOptions(request.params.providerOptions),
+            ...(request.params.lazy === true ? { lazy: true } : {}),
+          },
         ),
       );
       return;
@@ -3558,6 +3669,7 @@ let bridgeStopping = false;
 function shutdownBridge(): void {
   if (bridgeStopping) return;
   bridgeStopping = true;
+  stopDiscoverySessionCleanups();
   // Exit through Node's lifecycle so owned in-flight CLI probes are reaped.
   // Keep a wedged MCP connection below the host's five-second kill deadline.
   const deadline = setTimeout(() => process.exit(0), 4000);

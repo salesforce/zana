@@ -1,5 +1,5 @@
 import { ModelDiscoveryCache } from './model-discovery-cache.js';
-import { spawn } from 'node:child_process';
+import { spawnProbe } from './probe-spawn.js';
 import type { HarnessModelTarget } from '@zana-ai/zcc-domain/harness-adapter';
 import { CODEX_EVIDENCE_VERSION } from './codex/provider.js';
 
@@ -32,7 +32,11 @@ export async function discoverCodexModels(binary: string, cacheKey = binary): Pr
   return cache.discover(cacheKey, async () => {
 
     const models = await new Promise<readonly HarnessModelTarget[]>((resolve) => {
-      const child = spawn(binary, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+      const { child } = spawnProbe(binary, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+      if (!child) {
+        resolve([]);
+        return;
+      }
       let buffer = '';
       let settled = false;
       const finish = (value: readonly HarnessModelTarget[]) => {

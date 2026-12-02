@@ -55,7 +55,7 @@ import { SharedClient, allowsSharedNavigation } from './window/shared-client.js'
 import { createHistoryProviders, invalidateHarnessModelCatalog } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { RendererReadiness } from './window/renderer-readiness.js';
 import { installAppPermissions } from './window/app-permissions.js';
-import { windowMenuTail } from './window/window-menu.js';
+import { fullscreenMenuItem, windowMenuTail } from './window/window-menu.js';
 import { runStartupDependencyDoctor } from './startup-dependency-doctor.js';
 /**
  * Compatibility IPC host. Window/tray/updater/preload live alongside this file
@@ -9735,7 +9735,7 @@ function buildAppMenu() {
         { type: 'separator' },
         ...zoomMenuItems(process.platform, focusedAppWindow),
         { type: 'separator' },
-        { role: 'togglefullscreen' }
+        fullscreenMenuItem(isMac)
       ]
     },
     {

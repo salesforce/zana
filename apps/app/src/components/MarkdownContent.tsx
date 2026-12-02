@@ -137,7 +137,38 @@ function MarkdownTaskInput({ node: _node, ...props }: ComponentPropsWithoutRef<'
  */
 type MdNode = { type: string; value?: string; children?: MdNode[] };
 
-type HastNode = { type: string; value?: string; children?: HastNode[] };
+type HastNode = {
+  type: string;
+  value?: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+};
+
+const AUTO_DIRECTION_TAGS = new Set(['p', 'li', 'blockquote', 'th', 'td', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+function hasProse(node: HastNode): boolean {
+  if (node.type === 'text') return Boolean(node.value?.trim());
+  return node.tagName !== 'pre' && (node.children?.some(hasProse) ?? false);
+}
+
+function rehypeThreadDirection() {
+  function applyDirection(node: HastNode, inheritDirection = false): void {
+    const tag = node.tagName ?? '';
+    if (tag === 'pre') return;
+    if (AUTO_DIRECTION_TAGS.has(tag) && !inheritDirection) {
+      node.properties = { ...node.properties, dir: 'auto' };
+    }
+    // The browser skips descendants with their own dir when detecting direction.
+    // Let a quote or loose list item share its first prose block's direction so
+    // its border or marker stays on the same side as the first line.
+    const sharesLeadingDirection = tag === 'blockquote' || tag === 'li'
+      || (inheritDirection && (tag === 'ol' || tag === 'ul'));
+    const leading = sharesLeadingDirection ? node.children?.find(hasProse) : undefined;
+    node.children?.forEach(child => applyDirection(child, child === leading));
+  }
+  return (tree: HastNode) => applyDirection(tree);
+}
 
 function hastText(node: HastNode): string {
   return node.type === 'text' ? (node.value ?? '') : (node.children ?? []).map(hastText).join('');
@@ -302,6 +333,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   fileScope?: ProjectFileScope;
 }) {
   const oversized = useMemo(() => isOversizedText(text), [text]);
+  const autoDirection = threadId !== undefined && documentPath === undefined;
   const body = useMemo(() => {
     if (oversized) return '';
     return documentPath !== undefined ? text : unwrapBareFence(text);
@@ -339,7 +371,7 @@ export const MarkdownContent = memo(function MarkdownContent({
       const highlighted = highlightFencedPre(props.children);
       if (highlighted) {
         return withCodeCopy(copyableCode, props.children, (
-          <pre>
+          <pre dir="ltr">
             <code
               className={highlighted.className}
               dangerouslySetInnerHTML={highlighted.html}
@@ -347,7 +379,7 @@ export const MarkdownContent = memo(function MarkdownContent({
           </pre>
         ));
       }
-      return withCodeCopy(copyableCode, props.children, <pre {...props} />);
+      return withCodeCopy(copyableCode, props.children, <pre {...props} dir="ltr" />);
     },
     [copyableCode, exportable, mermaidTheme, threadId]
   );
@@ -369,12 +401,13 @@ export const MarkdownContent = memo(function MarkdownContent({
   return (
     <>
       <MarkdownLinkScope.Provider value={{ threadId, projectId, filePathHints, exportable, hostname, rewriteLocalhost, documentLinks, fileLinksAsAnchors, onTaskChange }}>
-      <div className="inbox-md">
+      <div className="inbox-md" data-auto-direction={autoDirection || undefined}>
         <ReactMarkdown
         remarkPlugins={remarkPlugins}
         urlTransform={(url, key) => key === 'href' && classifyMarkdownFileTarget(url)
           ? url : transformMarkdownMediaUrl(url, defaultUrlTransform)}
         rehypePlugins={[
+          ...(autoDirection ? [rehypeThreadDirection] : []),
           // html-only avoids KaTeX's sibling MathML+HTML trees, which React
           // warns about as an unkeyed list.
           [rehypeKatex, { throwOnError: false, output: 'html' }]

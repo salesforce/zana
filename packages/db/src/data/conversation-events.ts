@@ -52,7 +52,7 @@ interface EventReadOptions {
 function readEvents(
   db: ZccDatabase,
   threadId: string,
-  opts: EventReadOptions & { limit?: number; beforeSeq?: number; afterSeq?: number; type?: string; latest?: boolean }
+  opts: EventReadOptions & { limit?: number; beforeSeq?: number; afterSeq?: number; type?: string | readonly string[]; latest?: boolean }
 ): ConversationThreadEventRow[] {
   const omitted = opts.omitPayloadTypes ?? [];
   const omittedConditions = omitted.length ? [`type IN (${omitted.map(() => '?').join(',')})`] : [];
@@ -74,7 +74,14 @@ function readEvents(
       `COALESCE(json_extract(payload, '$.itemId'), json_extract(payload, '$.event.itemId'), json_extract(payload, '$.item.id'), json_extract(payload, '$.event.item.id')) = ?`);
     values.push(opts.messageItem.turnId, opts.messageItem.itemId);
   }
-  if (opts.type !== undefined) { predicates.push('type = ?'); values.push(opts.type); }
+  if (typeof opts.type === 'string') {
+    predicates.push('type = ?');
+    values.push(opts.type);
+  } else if (opts.type) {
+    if (!opts.type.length) return [];
+    predicates.push(`type IN (${opts.type.map(() => '?').join(',')})`);
+    values.push(...opts.type);
+  }
   if (opts.beforeSeq !== undefined) { predicates.push('sequence < ?'); values.push(opts.beforeSeq); }
   if (opts.afterSeq !== undefined) { predicates.push('sequence > ?'); values.push(opts.afterSeq); }
   const limit = Math.min(CONVERSATION_EVENT_READ_MAX_ROWS + 1, Math.max(1, Math.floor(opts.limit ?? CONVERSATION_EVENT_READ_MAX_ROWS + 1)));
@@ -146,10 +153,10 @@ export function maxConversationEventSequenceByThreadIds(
 
 export function appendConversationThreadEvent(
   db: ZccDatabase,
-  input: { threadId: string; type: string; payload?: unknown }
+  input: { threadId: string; type: string; payload?: unknown; id?: string }
 ): ConversationThreadEventRow {
   const now = Date.now();
-  const id = createEventId();
+  const id = input.id ?? createEventId();
   const prepared = prepareConversationOutput(input.type, input.payload ?? {}, now);
   return db.transaction(() => {
     const sequence = nextConversationEventSequence(db, input.threadId);
@@ -283,7 +290,7 @@ export function copyConversationThreadEvents(
 export function listConversationThreadEventsWindow(
   db: ZccDatabase,
   threadId: string,
-  opts: { limit: number; beforeSeq?: number; type?: string } & EventReadOptions
+  opts: { limit: number; beforeSeq?: number; type?: string | readonly string[] } & EventReadOptions
 ): ConversationThreadEventRow[] {
   return readEvents(db, threadId, { ...opts, latest: true });
 }

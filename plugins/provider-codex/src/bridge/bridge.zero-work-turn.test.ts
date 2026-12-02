@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ThreadEvent } from "@zana-ai/zcc-domain/thread-runtime";
+import { z } from "zod";
+import { createStandaloneBuiltinCompactCommandInput, type ThreadEvent } from "@zana-ai/zcc-domain/thread-runtime";
 import {
   experimental_assembleCapturedThreadEvents as assembleCapturedThreadEvents,
   experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness,
@@ -85,12 +86,15 @@ afterEach(async () => {
   rmSync(workspaceDir, { recursive: true, force: true });
 });
 
-it("settles a prompt the app-server accepts without any turn activity", async () => {
+it.each([
+  { command: "/clear", input: [{ type: "text", text: "/clear", mentions: [] }] },
+  { command: "/compact", input: z.json().parse(createStandaloneBuiltinCompactCommandInput()) },
+])("settles $command when the app-server emits no turn activity", async ({ input }) => {
   const providerThreadId = await startSession();
   harness.sendRequest(2, "turn/start", {
     threadId: THREAD_ID,
     providerThreadId,
-    input: [{ type: "text", text: "/clear", mentions: [] }],
+    input,
     clientRequestId: "creq_zerwrk2345",
     options: { ...sessionOptions },
   });
@@ -158,7 +162,7 @@ it("preserves the native checkpoint when thread/stop interrupts a turn", async (
   );
 }, 30_000);
 
-it("lets a turn/started that lands after the turn/start response win the race", async () => {
+it("waits for the real turn boundary on a cold provider start", async () => {
   const providerThreadId = await startSession();
   harness.sendRequest(2, "turn/start", {
     threadId: THREAD_ID,
@@ -172,20 +176,16 @@ it("lets a turn/started that lands after the turn/start response win the race", 
   const events = await waitForEvents((all) =>
     all.some((event) => event.type === "turn/completed"),
   );
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  const settledEvents = threadEvents();
-
   expect(
-    settledEvents.filter((event) => event.type === "turn/started"),
+    events.filter((event) => event.type === "turn/started"),
   ).toHaveLength(1);
   expect(
-    settledEvents.filter((event) => event.type === "turn/completed"),
-  ).toHaveLength(1);
+    events.filter((event) => event.type === "turn/completed"),
+  ).toEqual([expect.objectContaining({ providerCheckpointId: "turn-fx-1" })]);
   expect(
-    settledEvents.some((event) => event.type === "item/agentMessage/delta"),
+    events.some((event) => event.type === "item/agentMessage/delta"),
   ).toBe(true);
   expect(
-    settledEvents.filter((event) => event.type === "turn/input/accepted"),
+    events.filter((event) => event.type === "turn/input/accepted"),
   ).toHaveLength(1);
-  expect(events.length).toBeGreaterThan(0);
 }, 30_000);

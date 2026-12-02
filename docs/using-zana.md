@@ -9,6 +9,10 @@ surfaces) → a **list pane** (what's inside the selected surface) → the
 **main pane** (threads, terminals, and panels). Everything below is reachable
 from the sidebar.
 
+Use **View → Toggle Full Screen** to enter or leave full screen in the
+current desktop window. The shortcut is **Control+Command+F** on macOS
+and **F11** on Windows and Linux.
+
 The expanded desktop sidebar uses narrow gutters to give names more room.
 Drag its right edge to resize it.
 
@@ -62,6 +66,11 @@ Turning off Custom views restores standard navigation and keeps your saved views
 
 The composer also picks the environment (Work locally, a new or existing
 worktree, or personal scratch). See [Environments](#environments).
+
+Thread messages automatically align each Markdown block with its text
+direction. Hebrew and English can appear in the same message, with list
+markers and quote borders on the corresponding side. Code blocks stay
+left-to-right.
 
 ---
 
@@ -216,6 +225,25 @@ state*, not sprints. Install workflow plugins from the **Plugins** hub (for
 example **tasks**, or a GUS/Tickets plugin) when you want a persistent work
 list that agents can claim. Browse official and community catalogs from
 **Plugins → Browse**. See the [Plugins overview](/docs/extensions/).
+
+---
+
+## Personal bots
+
+Open **Bots** in the sidebar and choose **New bot** to set up a personal assistant.
+**Home** is the bot’s ongoing conversation. Use **New chat** under **Conversations**
+to keep a task in a named topic on this machine. A topic uses its local provider’s
+permission settings. Its background tasks and routine results return to that topic.
+
+In **Routines**, set a one-time reminder or use an explicit time zone for recurring
+work. Fixed reminders run without an AI turn. Start a turn in a topic before
+scheduling AI work there so the routine can preserve the accepted turn’s execution
+settings. A bot can start a saved routine from chat only while the current turn has
+enough permission for that routine.
+
+Open the bot’s **Library** to browse files from its conversations and background
+jobs or review saved memories. You can search, correct, or forget memories owned
+by that bot. The app and the local host need to be running for scheduled checks.
 
 ---
 

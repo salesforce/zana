@@ -1086,6 +1086,9 @@ export interface PluginProviderOptionsContext {
 /** See {@link PluginProviderDeclaration.models}. */
 export type PluginProviderModelCatalogScope = "host" | "workspace";
 
+/** How often the host refreshes a provider's model catalog. See `models.refresh`. */
+export type PluginProviderModelRefresh = "default" | "infrequent";
+
 /**
  * One cold-cache fallback model. The provider's live `model/list` result is
  * the only real model source; this list stands in only while no probe has
@@ -1245,6 +1248,15 @@ export interface PluginProviderDeclaration {
      * redundant probe. The default is therefore the safe one.
      */
     scope?: PluginProviderModelCatalogScope;
+    /**
+     * Declares how expensive one `model/list` probe is. `"infrequent"` means a
+     * probe has a side effect or real cost (for example it creates a
+     * provider-side session), so the host refreshes the catalog about hourly,
+     * caches failures for minutes, and only re-probes sooner when the user
+     * clicks Reload models. `"default"` (the default) keeps the short
+     * refresh window meant for cheap probes.
+     */
+    refresh?: PluginProviderModelRefresh;
   };
   /**
    * Daemon environment variables this provider's bridge may read. Provider

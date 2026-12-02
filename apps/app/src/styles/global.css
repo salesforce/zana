@@ -17030,7 +17030,7 @@ body.resizing-col .explorer-resizer:active::after {
 
 .inbox-md ul {
   margin: 0 0 10px;
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 
 .inbox-md li {
@@ -17151,7 +17151,7 @@ body.resizing-col .explorer-resizer:active::after {
 .inbox-md td {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  text-align: left;
+  text-align: start;
   vertical-align: top;
 }
 
@@ -17559,13 +17559,32 @@ body.resizing-col .explorer-resizer:active::after {
 .inbox-md blockquote {
   margin: 10px 0;
   padding: 4px 12px;
-  border-left: 3px solid var(--border);
+  border-inline-start: 3px solid var(--border);
   color: var(--text-dim);
 }
 
 .inbox-md ol {
   margin: 0 0 10px;
-  padding-left: 22px;
+  padding-inline-start: 22px;
+}
+
+.inbox-md[data-auto-direction] {
+  text-align: start;
+}
+
+/* User prompts render single newlines as <br> within one Markdown paragraph. */
+.inbox-md[data-auto-direction] p:has(> br) {
+  unicode-bidi: plaintext;
+}
+
+/* Each item reserves space for its marker on its own side, including when
+   a list mixes RTL and LTR items. */
+.inbox-md[data-auto-direction] :is(ul, ol) {
+  padding-inline-start: 0;
+}
+
+.inbox-md[data-auto-direction] li {
+  margin-inline-start: 22px;
 }
 
 /* ============================================================================
@@ -36963,6 +36982,10 @@ body.split-frame-guard webview {
   position: relative;
   width: fit-content;
   max-width: 100%;
+}
+
+.thread-timeline-row.is-assistant:has(.inbox-md[data-auto-direction] [dir="auto"]:dir(rtl)) {
+  width: 100%;
 }
 
 .thread-timeline-row.is-user {

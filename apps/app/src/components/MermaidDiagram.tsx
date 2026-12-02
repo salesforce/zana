@@ -173,7 +173,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
   // mounted" and would snapshot the placeholder. See renderReportHtml.
   if (error && svg === null) {
     return (
-      <pre className="inbox-md-code inbox-mermaid-source" data-mermaid="1" data-mermaid-state="settled">
+      <pre dir="ltr" className="inbox-md-code inbox-mermaid-source" data-mermaid="1" data-mermaid-state="settled">
         {code}
       </pre>
     );
@@ -198,7 +198,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
       )}
       {showSource ? (
         // "Source" toggled on: show the raw mermaid instead of the diagram.
-        <pre className="inbox-md-code inbox-mermaid-source">{code}</pre>
+        <pre dir="ltr" className="inbox-md-code inbox-mermaid-source">{code}</pre>
       ) : (
         // mermaid output is its own trusted SVG (securityLevel 'strict'
         // sanitizes the diagram source); inject it as markup. The frame owns
@@ -494,7 +494,7 @@ function MermaidExpandedView({
         }}
       >
         {showSource ? (
-          <pre className="inbox-md-code inbox-mermaid-source">{code}</pre>
+          <pre dir="ltr" className="inbox-md-code inbox-mermaid-source">{code}</pre>
         ) : (
           <div
             className="mermaid-expanded-scale-box"

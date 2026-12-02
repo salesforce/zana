@@ -30,11 +30,18 @@ import { acpSessionUpdateSchema, acpStopReasonSchema } from "./wire.js";
 // Runtime → bridge commands
 // ---------------------------------------------------------------------------
 
+const cliCommandSchema = z.object({
+  command: z.string().min(1),
+  args: z.array(z.string()),
+});
+
 const acpBridgeAgentCommandSchema = z.object({
   command: z.string().min(1),
   args: z.array(z.string()),
   cwd: z.string().min(1).optional(),
   envVars: z.record(z.string(), z.string()).optional(),
+  sessionCleanup: cliCommandSchema.optional(),
+  discoveryListCommand: cliCommandSchema.optional(),
 });
 export type AcpBridgeAgentCommand = z.infer<typeof acpBridgeAgentCommandSchema>;
 

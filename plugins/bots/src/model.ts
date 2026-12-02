@@ -42,6 +42,8 @@ export interface BotRoutine {
   asset?: string;
   currencies?: string[];
   lastPrices?: Record<string, number>;
+  /** One computed message awaiting a durable host acknowledgement. */
+  pendingDelivery?: DirectRoutineDelivery;
   runs?: RoutineRun[];
   /** The last result an AI routine posted, so its next run can report only what changed. */
   lastResult?: string;
@@ -49,10 +51,35 @@ export interface BotRoutine {
   name: string;
   /** 5-field cron expression evaluated in the host's local time. */
   cron: string;
+  /** Absolute scheduled minute for a one-time reminder. */
+  runAt?: number;
+  timezone?: string;
+  /** Assigned by the service from the originating topic. */
+  topicThreadId?: string;
+  /** Native execution settings authorized when a topic scheduled its AI work. */
+  topicExecution?: TopicExecution;
   prompt: string;
   enabled: boolean;
   /** Epoch ms of the last run attempt. */
   lastRunAt?: number;
+}
+
+export interface TopicExecution {
+  projectId: string;
+  hostId: string;
+  providerId: string;
+  permissionMode: 'accept-edits' | 'auto' | 'full';
+  model?: string;
+  environment?: { kind: 'reuse'; environmentId: string };
+}
+
+export interface DirectRoutineDelivery {
+  requestId: string;
+  threadId: string;
+  at: number;
+  text: string;
+  asset?: string;
+  prices?: Record<string, number>;
 }
 
 export interface Bot {
@@ -76,12 +103,24 @@ export interface Bot {
   model?: string;
   /** The single visible thread that is the bot. Absent until first contact. */
   mainThreadId?: string;
+  /** Reservations for user-created local conversations. Older bots have no topic history. */
+  topics?: BotTopic[];
   /** Name or personality changed since the main thread last heard about it. */
   roleChanged?: boolean;
   routines: BotRoutine[];
   createdAt: number;
   updatedAt: number;
 }
+
+export interface BotTopic {
+  requestId: string;
+  title: string;
+  createdAt: number;
+  /** Absent until the native host acknowledges the deferred thread creation. */
+  threadId?: string;
+}
+
+export const MAX_TOPICS_PER_BOT = 60;
 
 export interface BotInput {
   templateKey?: unknown;
@@ -100,6 +139,8 @@ export interface BotPatch extends BotInput {
 }
 
 export interface RoutineInput {
+  runAt?: unknown;
+  timezone?: unknown;
   kind?: unknown;
   asset?: unknown;
   currencies?: unknown;
@@ -408,8 +449,27 @@ export function newRoutine(input: RoutineInput, id: string): BotRoutine {
   const kind = input.kind === undefined ? 'agent' : input.kind;
   if (typeof kind !== 'string' || !Object.hasOwn(ROUTINE_KINDS, kind)) throw new BotValidationError('Unknown routine kind');
   const directPrice = kind === 'price';
+  let runAt: number | undefined;
+  if (input.runAt != null) {
+    const value = input.runAt;
+    const calendarDay = typeof value === 'string' ? value.slice(0, 10) : '';
+    const midnight = new Date(calendarDay + 'T00:00:00Z');
+    if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/.test(value) ||
+      !Number.isFinite(Date.parse(value)) || !Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== calendarDay) {
+      throw new BotValidationError('Choose a valid one-time date with a timezone offset.');
+    }
+    if (input.cron != null && input.cron !== '') throw new BotValidationError('Choose one time or a recurring schedule.');
+    runAt = Math.ceil(Date.parse(value) / 60_000) * 60_000;
+  }
+  let timezone: string | undefined;
+  if (input.timezone != null && input.timezone !== '') {
+    if (typeof input.timezone !== 'string' || input.timezone.length > 128) throw new BotValidationError('Choose a valid time zone.');
+    try { timezone = new Intl.DateTimeFormat('en', { timeZone: input.timezone }).resolvedOptions().timeZone; }
+    catch { throw new BotValidationError('Choose a valid time zone.'); }
+  }
   const routine: BotRoutine = {
-    id, name: validateName(input.name), cron: routineCron(input.cron, kind as RoutineKind),
+    id, name: validateName(input.name), cron: runAt === undefined ? routineCron(input.cron, kind as RoutineKind) : '',
+    ...(runAt !== undefined && { runAt }), ...(timezone && { timezone }),
     ...(kind === 'agent' ? {} : { kind: kind as RoutineKind }),
     prompt: directPrice ? '' : validatePrompt(input.prompt),
     enabled: input.enabled === undefined ? true : input.enabled === true
@@ -436,7 +496,9 @@ export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRouti
   const sameKind = kind === (routine.kind ?? 'agent');
   const next = newRoutine({
     kind, name: input.name === undefined ? routine.name : input.name,
-    cron: input.cron === undefined ? routine.cron : input.cron,
+    cron: input.runAt != null ? input.cron : input.cron ?? routine.cron,
+    runAt: input.runAt !== undefined ? input.runAt : input.cron === undefined && routine.runAt !== undefined ? new Date(routine.runAt).toISOString() : undefined,
+    timezone: input.timezone === undefined ? routine.timezone : input.timezone,
     enabled: input.enabled === undefined ? routine.enabled : input.enabled,
     prompt: input.prompt === undefined && sameKind ? routine.prompt : input.prompt,
     asset: input.asset === undefined && sameKind ? routine.asset : input.asset,
@@ -444,6 +506,9 @@ export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRouti
   }, routine.id);
   if (routine.lastRunAt !== undefined) next.lastRunAt = routine.lastRunAt;
   if (routine.runs) next.runs = routine.runs;
+  if (routine.pendingDelivery) next.pendingDelivery = routine.pendingDelivery;
+  if (routine.topicThreadId) next.topicThreadId = routine.topicThreadId;
+  if (kind === 'agent' && routine.topicExecution) next.topicExecution = routine.topicExecution;
   if (routine.lastResult && sameKind && next.prompt === routine.prompt) next.lastResult = routine.lastResult;
   if (next.kind === 'price' && next.asset === routine.asset && routine.lastPrices) next.lastPrices = routine.lastPrices;
   return next;

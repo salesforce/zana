@@ -2,6 +2,7 @@ import { bridgeLaunchForProvider, getThreadProvider } from '../services/threads/
 import { resolveThreadProviderDefault } from '@zana-ai/zcc-domain/launch-provider';
 import { normalizePortableAttachments } from '../services/projects/portable-attachments.js';
 import { join } from 'node:path';
+import { appendPluginMessageOnce } from './plugin-message-delivery.js';
 import {
   createPluginService,
   defaultBundledRoot,
@@ -294,15 +295,17 @@ export function createAttachedProductPluginService(
       }));
       return order === 'desc' ? mapped.slice().reverse() : mapped;
     },
-    postThreadMessage: async ({ pluginId, threadId, text }) => {
+    postThreadMessage: async ({ pluginId, threadId, text, requestId }) => {
       const thread = getConversationThread(ctx.db, threadId);
-      if (!thread || thread.originPluginId !== pluginId || thread.archivedAt != null) {
+      if (!thread || thread.originPluginId !== pluginId || (!requestId && thread.archivedAt != null)) {
         throw new Error('Posting requires an active conversation owned by the plugin');
       }
       const type = 'system/plugin/message';
       const payload = { type, scope: { kind: 'thread' }, threadId, pluginId, text };
-      const { sequence } = appendConversationThreadEvent(ctx.db, { threadId, type, payload });
-      ctx.hub.emit('threads:event', { threadId, sequence, kind: 'thread.event', type, payload });
+      const event = requestId
+        ? appendPluginMessageOnce(ctx.db, payload, requestId, thread.archivedAt != null)
+        : appendConversationThreadEvent(ctx.db, { threadId, type, payload });
+      if (event) ctx.hub.emit('threads:event', { threadId, sequence: event.sequence, kind: 'thread.event', type, payload });
     },
     sendThread: async ({ threadId, prompt, visibility, mode, messageSource, agentContext }) => {
       const existing = getConversationThread(ctx.db, threadId);
@@ -337,6 +340,7 @@ export function createAttachedProductPluginService(
         hostId: thread.hostId,
         providerId: thread.providerId,
         scope: provider?.models?.scope ?? 'workspace',
+        refresh: provider?.models?.refresh,
         bridgeLaunch: bridgeLaunchForProvider(thread.providerId, ctx.pluginHostArtifacts),
         ...(environment?.path ? { cwd: environment.path } : {}),
         ...(last.model ? { requiredModel: last.model } : {})
@@ -382,6 +386,7 @@ export function createAttachedProductPluginService(
         hostId: ctx.hostHub.resolveHostId(environment?.hostId ?? hostId),
         providerId,
         scope: provider?.models?.scope ?? 'workspace',
+        refresh: provider?.models?.refresh,
         bridgeLaunch: bridgeLaunchForProvider(providerId, ctx.pluginHostArtifacts),
         ...(environment?.path ? { cwd: environment.path } : {})
       });
@@ -554,6 +559,7 @@ export async function startAttachedProductPluginService(
           hostId,
           providerId: provider.id,
           scope: 'host',
+          refresh: provider.models?.refresh,
           prewarm: true,
           bridgeLaunch: bridgeLaunchForProvider(provider.id, ctx.pluginHostArtifacts)
         }).catch(() => undefined);

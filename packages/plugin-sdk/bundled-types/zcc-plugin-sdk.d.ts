@@ -147,6 +147,8 @@ export interface PluginProviderExtensionKindDeclaration {
   state?: StandardSchemaV1;
 }
 export type PluginProviderModelCatalogScope = "host" | "workspace";
+/** How often the host refreshes a provider's model catalog. */
+export type PluginProviderModelRefresh = "default" | "infrequent";
 export interface PluginProviderFallbackModel {
   id: string;
   /** Picker display name ("Opus 5 (1M)"). */
@@ -216,6 +218,8 @@ export interface PluginProviderDeclaration {
   models?: {
     fallback?: readonly PluginProviderFallbackModel[];
     scope?: PluginProviderModelCatalogScope;
+    /** `"infrequent"`: one model probe is expensive (e.g. creates a provider-side session); the host refreshes it about hourly. */
+    refresh?: PluginProviderModelRefresh;
   };
   env?: { passthrough: readonly string[] };
   experimental_nativeSkillRoots?: PluginProviderNativeRoots;
@@ -875,6 +879,12 @@ export interface PluginSdkProjectMachine {
             types?: readonly string[];
             order?: 'asc' | 'desc';
           }): Promise<Array<{ seq: number; type: string; payload: unknown }>>;
+        };
+        postMessage?(args: { threadId: string; text: string }): Promise<void>;
+        postMessageOnce?(args: { threadId: string; text: string; requestId: string }): Promise<void>;
+        storageFiles?: {
+          list(args: { threadId: string }): Promise<{ files: Array<{ path: string; name: string }>; truncated: boolean }>;
+          open(args: { threadId: string; path: string }): Promise<void>;
         };
         send(args: {
           threadId: string;

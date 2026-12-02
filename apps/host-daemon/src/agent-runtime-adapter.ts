@@ -587,6 +587,7 @@ export function createAgentRuntimeAdapter(options: {
       providerId: string;
       bridgeLaunch: HostBridgeLaunch;
       cwd?: string;
+      lazy?: boolean;
     }): Promise<ProviderListModelsResult> {
       const acpLaunchSpec = effectiveAcpLaunchSpec(input.providerId, input.bridgeLaunch);
       return modelDiscovery.run(JSON.stringify({ ...input, acpLaunchSpec }), async () => {
@@ -600,11 +601,13 @@ export function createAgentRuntimeAdapter(options: {
             providerId: input.providerId,
             bridgeLaunch: await resolveLaunch(input.bridgeLaunch),
             ...(acpLaunchSpec === undefined ? {} : { acpLaunchSpec }),
-            ...(input.cwd ? { cwd: input.cwd } : {})
+            ...(input.cwd ? { cwd: input.cwd } : {}),
+            ...(input.lazy === true ? { lazy: true } : {})
           });
           return {
             models: listed.models,
             selectedOnlyModels: listed.selectedOnlyModels,
+            ...(listed.detail ? { detail: listed.detail } : {}),
             ...(listed.acpMode ? { acpMode: listed.acpMode } : {})
           };
         } finally {

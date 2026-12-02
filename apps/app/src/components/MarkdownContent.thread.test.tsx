@@ -11,6 +11,41 @@ describe('MarkdownContent thread extras', () => {
     expect(withoutBreaks).not.toContain('<br');
   });
 
+  it('detects direction per thread block and preserves explicit table alignment', () => {
+    const text = [
+      '# כותרת', '', 'שלום, GitHub!', '', 'English paragraph.', '',
+      '| כותרת | English |', '| - | :-: |', '| ערך | Value |'
+    ].join('\n');
+    const html = renderToStaticMarkup(<MarkdownContent text={text} threadId="t1" />);
+    expect(html).toContain('<h1 dir="auto">כותרת</h1>');
+    expect(html).toContain('<p dir="auto">שלום, GitHub!</p>');
+    expect(html).toContain('<p dir="auto">English paragraph.</p>');
+    expect(html).toContain('<th dir="auto">כותרת</th>');
+    expect(html).toContain('<td dir="auto">ערך</td>');
+    expect(html).toMatch(/<td(?=[^>]*dir="auto")(?=[^>]*style="text-align:center")[^>]*>Value<\/td>/);
+    expect(renderToStaticMarkup(<DocContent path="guide.md" content={text} threadId="t1" />)).not.toContain('dir="auto"');
+    expect(renderToStaticMarkup(<MarkdownContent text={text} />)).not.toContain('dir="auto"');
+  });
+
+  it('shares the first block direction with a quote or loose list item', () => {
+    const text = [
+      '> 3. סעיף ראשון', '>', '>    English continuation.', '>',
+      '>    ```js', '>    // הערה', '>    ```', '>',
+      '> 4. English item.'
+    ].join('\n');
+    const html = renderToStaticMarkup(<MarkdownContent text={text} threadId="t1" />);
+    expect(html).toMatch(/<blockquote dir="auto">\s*<ol start="3">\s*<li data-task-start="[^"]+">\s*<p>סעיף ראשון<\/p>/);
+    expect(html).toContain('<p dir="auto">English continuation.</p>');
+    expect(html).toContain('<pre dir="ltr">');
+    expect(html).toMatch(/<li dir="auto" data-task-start="[^"]+">\s*<p>English item\.<\/p>/);
+  });
+
+  it('uses the first prose block to set quote direction even if code comes first', () => {
+    const text = '> ```js\n> const count = 1;\n> ```\n>\n> שלום!';
+    const html = renderToStaticMarkup(<MarkdownContent text={text} threadId="t1" />);
+    expect(html).toMatch(/<blockquote dir="auto">[\s\S]*<pre dir="ltr">[\s\S]*<p>שלום!<\/p>/);
+  });
+
   it('renders assistant thread mentions as pills instead of external links', () => {
     const html = renderToStaticMarkup(
       <MarkdownContent text="Ping @thread:thr_child" threadMentions />

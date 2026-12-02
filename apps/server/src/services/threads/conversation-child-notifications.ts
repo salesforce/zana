@@ -1,5 +1,7 @@
 import {
+  getConversationAssistantPreview,
   getConversationThread,
+  getConversationTurnStart,
   listConversationThreadEventsWindow,
   type ConversationThreadEventRow,
   type ConversationThreadRow
@@ -8,6 +10,8 @@ import type { PromptInput, ThreadEventTurnStatus } from '@zana-ai/zcc-domain/thr
 import type { PendingInteraction } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { BACKGROUND_TASK_EVENT_SCAN_CAP, countActiveWorkflowsForThread } from './conversation-background-task-reconciliation.js';
+import { eventTurnId } from './conversation-fork-history.js';
+import { isNestedConversationTurnCompletion } from './conversation-host-event-status.js';
 import {
   buildParentSystemInputFromSegments,
   buildParentSystemThreadMention,
@@ -28,7 +32,7 @@ export interface ChildThreadTurnNotificationBatchItem {
 }
 
 interface ChildThreadTurnNotificationBatch {
-  items: ChildThreadTurnNotificationBatchItem[];
+  childIds: Set<string>;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -200,35 +204,46 @@ function payloadRecord(payload: unknown): Record<string, unknown> | null {
   return payload as Record<string, unknown>;
 }
 
-function lastAssistantOutput(rows: readonly ConversationThreadEventRow[]): string | null {
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    const row = rows[i]!;
-    if (row.type !== 'item/completed') continue;
-    const item = payloadRecord(row.payload)?.item;
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const record = item as { type?: unknown; text?: unknown };
-    if (record.type === 'agentMessage' && typeof record.text === 'string' && record.text.trim()) {
-      return record.text;
-    }
-  }
-  return null;
+function rootEvent(row: ConversationThreadEventRow) {
+  const envelope = payloadRecord(row.payload);
+  const payload = payloadRecord(envelope?.event) ?? envelope;
+  return payload?.parentToolCallId ? null : payload;
 }
 
-function lastTurnStatus(
-  thread: ConversationThreadRow,
-  rows: readonly ConversationThreadEventRow[]
-): ThreadEventTurnStatus {
-  if (thread.status === 'error') return 'failed';
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    const row = rows[i]!;
-    if (row.type === 'system/thread/interrupted') return 'interrupted';
-    if (row.type !== 'turn/completed') continue;
-    const status = payloadRecord(row.payload)?.status;
-    if (status === 'failed') return 'failed';
-    if (status === 'interrupted') return 'interrupted';
-    return 'completed';
+const CHILD_TURN_BOUNDARIES = [
+  'turn/started', 'turn.started', 'turn/completed', 'turn.completed',
+  'client/turn/requested', 'system/thread/interrupted'
+] as const;
+
+/** A deferred child can be idle before its first turn. A later start or an outbound new turn supersedes the old completion. */
+function settledChildTurn(ctx: ProductHttpContext, childId: string, parentId: string): ChildThreadTurnNotificationBatchItem | null {
+  const thread = getConversationThread(ctx.db, childId);
+  if (!thread || thread.parentThreadId !== parentId || (thread.status !== 'idle' && thread.status !== 'error')) return null;
+  const rows = listConversationThreadEventsWindow(ctx.db, childId, { limit: BACKGROUND_TASK_EVENT_SCAN_CAP, type: CHILD_TURN_BOUNDARIES });
+  let turnStatus: ThreadEventTurnStatus | null = thread.status === 'error' ? 'failed' : null;
+  let terminalOutput: string | null = null;
+  const latestStart = rows.findLast(row => (row.type === 'turn/started' || row.type === 'turn.started') && rootEvent(row));
+  const rootId = latestStart && eventTurnId(rootEvent(latestStart));
+  for (let index = rows.length - 1; !turnStatus && index >= 0; index--) {
+    const row = rows[index]!;
+    const event = rootEvent(row);
+    if (!event) continue;
+    if (row.type === 'system/thread/interrupted') {
+      turnStatus = 'interrupted';
+    } else if (row === latestStart || (row.type === 'client/turn/requested' && payloadRecord(event.target)?.kind !== 'steer')) {
+      return null;
+    } else if (row.type === 'turn/completed' || row.type === 'turn.completed') {
+      const turnId = eventTurnId(event);
+      if (rootId && turnId && rootId !== turnId) continue;
+      if (isNestedConversationTurnCompletion(event, id => getConversationTurnStart(ctx.db, childId, id))) continue;
+      turnStatus = event.status === 'failed' || event.status === 'interrupted' ? event.status : 'completed';
+      if (turnStatus === 'completed') {
+        const preview = getConversationAssistantPreview(ctx.db, childId, turnId ?? rootId ?? null, row.createdAt);
+        if (preview) terminalOutput = preview.text + (preview.truncated ? CHILD_THREAD_OUTPUT_TRUNCATION_MARKER : '');
+      }
+    }
   }
-  return 'completed';
+  return turnStatus && { activeWorkflowCount: countActiveWorkflowsForThread(ctx.db, thread), childThread: mentionSource(thread), terminalOutput, turnStatus };
 }
 
 function mentionSource(thread: ConversationThreadRow): ChildThreadNotificationSource {
@@ -251,10 +266,13 @@ async function flushChildThreadTurnNotificationBatch(
   if (!batch) return;
   childThreadTurnNotificationBatches.delete(parentThreadId);
   try {
+    // Providers can emit another root start during the batching window. Read the child and its own turn at delivery time.
+    const items = Array.from(batch.childIds, id => settledChildTurn(ctx, id, parentThreadId)).filter(item => item !== null);
+    if (!items.length) return;
     await queueParentSystemMessage(ctx, {
-      input: buildChildThreadTurnStatusBatchInput({ items: batch.items }),
+      input: buildChildThreadTurnStatusBatchInput({ items }),
       parentThreadId,
-      senderThreadId: batch.items[0]?.childThread.id
+      senderThreadId: items[0]?.childThread.id
     });
   } catch (error) {
     console.info(JSON.stringify({
@@ -272,44 +290,6 @@ function scheduleChildThreadTurnNotificationBatchFlush(
   return setTimeout(() => {
     void flushChildThreadTurnNotificationBatch(ctx, parentThreadId);
   }, CHILD_THREAD_TURN_NOTIFICATION_BATCH_DELAY_MS);
-}
-
-export async function queueChildThreadTurnNotificationBestEffort(
-  ctx: ProductHttpContext,
-  args: {
-    childThread: ChildThreadNotificationSource;
-    parentThreadId: string;
-    turnStatus: ThreadEventTurnStatus;
-    terminalOutput: string | null;
-    activeWorkflowCount: number;
-  }
-): Promise<void> {
-  try {
-    const existingBatch = childThreadTurnNotificationBatches.get(args.parentThreadId);
-    const item: ChildThreadTurnNotificationBatchItem = {
-      activeWorkflowCount: args.activeWorkflowCount,
-      childThread: args.childThread,
-      terminalOutput: args.turnStatus === 'completed' ? args.terminalOutput : null,
-      turnStatus: args.turnStatus
-    };
-    if (existingBatch) {
-      existingBatch.items.push(item);
-      clearTimeout(existingBatch.timer);
-      existingBatch.timer = scheduleChildThreadTurnNotificationBatchFlush(ctx, args.parentThreadId);
-      return;
-    }
-    childThreadTurnNotificationBatches.set(args.parentThreadId, {
-      items: [item],
-      timer: scheduleChildThreadTurnNotificationBatchFlush(ctx, args.parentThreadId)
-    });
-  } catch (error) {
-    console.info(JSON.stringify({
-      msg: 'Failed to queue parent turn notification',
-      childThreadId: args.childThread.id,
-      parentThreadId: args.parentThreadId,
-      err: error instanceof Error ? error.message : String(error)
-    }));
-  }
 }
 
 export async function queueChildThreadNeedsAttentionNotificationBestEffort(
@@ -345,15 +325,16 @@ export function notifyParentOfChildTurn(
 ): void {
   if (!isSpawnedChild(thread) || !thread.parentThreadId) return;
   if (thread.status !== 'idle' && thread.status !== 'error') return;
-  const rows = listConversationThreadEventsWindow(ctx.db, thread.id, {
-    limit: BACKGROUND_TASK_EVENT_SCAN_CAP
-  });
-  void queueChildThreadTurnNotificationBestEffort(ctx, {
-    childThread: mentionSource(thread),
-    parentThreadId: thread.parentThreadId,
-    turnStatus: lastTurnStatus(thread, rows),
-    terminalOutput: lastAssistantOutput(rows),
-    activeWorkflowCount: countActiveWorkflowsForThread(ctx.db, thread)
+  const batch = childThreadTurnNotificationBatches.get(thread.parentThreadId);
+  if (batch) {
+    batch.childIds.add(thread.id);
+    clearTimeout(batch.timer);
+    batch.timer = scheduleChildThreadTurnNotificationBatchFlush(ctx, thread.parentThreadId);
+    return;
+  }
+  childThreadTurnNotificationBatches.set(thread.parentThreadId, {
+    childIds: new Set([thread.id]),
+    timer: scheduleChildThreadTurnNotificationBatchFlush(ctx, thread.parentThreadId)
   });
 }
 

@@ -1,7 +1,9 @@
 import type { PluginKvStorage } from '@zana-ai/zcc-plugin-sdk/server';
+import { randomUUID } from 'node:crypto';
 import {
   BotValidationError,
   MAX_BOTS,
+  MAX_TOPICS_PER_BOT,
   MAX_ROUTINE_RESULT_LENGTH,
   MAX_ROUTINES_PER_BOT,
   findBot,
@@ -14,6 +16,9 @@ import {
   type BotInput,
   type BotPatch,
   type BotRoutine,
+  type DirectRoutineDelivery,
+  type BotTopic,
+  type TopicExecution,
   type RoutineRun,
   type RoutineInput
 } from './model.js';
@@ -32,6 +37,8 @@ export interface BotJob {
   routineId?: string;
   /** The run timestamp recorded on the routine, so the result updates that run. */
   runAt?: number;
+  /** Frozen AI result and destination until the display-only delivery is acknowledged. */
+  pendingResult?: { requestId: string; threadId: string; text: string; result: string };
 }
 
 /**
@@ -158,6 +165,31 @@ export class BotStore {
     return this.mutate(ref, bot => ({ ...bot, mainThreadId: threadId, updatedAt: this.now() }));
   }
 
+  reserveTopic(ref: string, topic: BotTopic): Promise<Bot> {
+    return this.mutate(ref, bot => {
+      const topics = bot.topics ?? [];
+      if (topics.length >= MAX_TOPICS_PER_BOT) {
+        throw new BotValidationError(`Each bot can keep up to ${MAX_TOPICS_PER_BOT} topic conversations.`);
+      }
+      return { ...bot, instanceId: bot.instanceId ?? randomUUID(), topics: [topic, ...topics] };
+    });
+  }
+
+  bindTopic(ref: string, requestId: string, threadId: string): Promise<Bot> {
+    return this.mutate(ref, bot => {
+      const topic = bot.topics?.find(row => row.requestId === requestId);
+      if (!topic || (topic.threadId && topic.threadId !== threadId)) {
+        throw new BotValidationError('The topic reservation has changed.');
+      }
+      topic.threadId = threadId;
+      return bot;
+    });
+  }
+
+  forgetTopic(ref: string, threadId: string): Promise<Bot> {
+    return this.mutate(ref, bot => ({ ...bot, topics: bot.topics?.filter(row => row.threadId !== threadId) }));
+  }
+
   clearRoleChanged(ref: string): Promise<Bot> {
     return this.mutate(ref, bot => {
       if (!bot.roleChanged) return bot;
@@ -186,9 +218,10 @@ export class BotStore {
     });
   }
 
-  addRoutine(ref: string, input: RoutineInput): Promise<{ bot: Bot; routine: BotRoutine }> {
+  addRoutine(ref: string, input: RoutineInput, topicThreadId?: string, topicExecution?: TopicExecution): Promise<{ bot: Bot; routine: BotRoutine }> {
     let created: BotRoutine | undefined;
     return this.mutate(ref, (bot) => {
+      if (topicThreadId && !bot.topics?.some(topic => topic.threadId === topicThreadId)) throw new BotValidationError('Unknown topic for this bot.');
       if (bot.routines.length >= MAX_ROUTINES_PER_BOT) {
         throw new BotValidationError(`a bot can have at most ${MAX_ROUTINES_PER_BOT} routines`);
       }
@@ -199,24 +232,33 @@ export class BotStore {
       let id = base;
       while (bot.routines.some((routine) => routine.id === id)) id = `${base}-${this.ids()}`;
       created = newRoutine(input, id);
+      if (created.runAt !== undefined && created.runAt <= this.now()) throw new BotValidationError('Choose a time in the future.');
+      if (topicThreadId) created.topicThreadId = topicThreadId;
+      if (topicExecution) created.topicExecution = topicExecution;
       return { ...bot, routines: [...bot.routines, created], updatedAt: this.now() };
     }).then((bot) => ({ bot, routine: created! }));
   }
 
-  updateRoutine(ref: string, routineRef: string, input: RoutineInput): Promise<Bot> {
+  updateRoutine(ref: string, routineRef: string, input: RoutineInput, topicThreadId?: string, topicExecution?: TopicExecution): Promise<Bot> {
     return this.mutate(ref, (bot) => {
       const routine = findRoutine(bot, routineRef);
+      if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
+      const updated = patchRoutine(routine, input);
+      if (topicExecution) updated.topicExecution = topicExecution;
+      if (updated.runAt !== undefined && updated.runAt <= this.now() &&
+        (updated.runAt !== routine.runAt || (!routine.enabled && updated.enabled))) throw new BotValidationError('Choose a time in the future.');
       return {
         ...bot,
-        routines: bot.routines.map((row) => (row.id === routine.id ? patchRoutine(row, input) : row)),
+        routines: bot.routines.map((row) => (row.id === routine.id ? updated : row)),
         updatedAt: this.now()
       };
     });
   }
 
-  removeRoutine(ref: string, routineRef: string): Promise<Bot> {
+  removeRoutine(ref: string, routineRef: string, topicThreadId?: string): Promise<Bot> {
     return this.mutate(ref, (bot) => {
       const routine = findRoutine(bot, routineRef);
+      if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
       return { ...bot, routines: bot.routines.filter((row) => row.id !== routine.id), updatedAt: this.now() };
     });
   }
@@ -228,11 +270,44 @@ export class BotStore {
     };
     return this.mutate(botId, (bot) => ({
       ...bot,
-      routines: bot.routines.map(row => row.id !== routineId ? row : {
-        ...row, lastRunAt: at, runs: [run, ...(row.runs ?? [])].slice(0, 5),
-        ...(details.prices ? { lastPrices: details.prices } : {})
+      routines: bot.routines.map(row => {
+        if (row.id !== routineId) return row;
+        const previous = row.runs ?? [];
+        // A very fast child can deliver its terminal event before spawn returns to the timer.
+        const recorded = status === 'running' && run.threadId && previous.some(entry => entry.threadId === run.threadId);
+        return {
+          ...row, lastRunAt: at, runs: recorded ? previous : [run, ...previous].slice(0, 5),
+          ...(row.runAt !== undefined && row.runAt <= at && { enabled: false }),
+          ...(details.prices ? { lastPrices: details.prices } : {})
+        };
       })
     }));
+  }
+
+  stageDirectDelivery(botId: string, routineId: string, delivery: DirectRoutineDelivery): Promise<Bot> {
+    return this.mutate(botId, bot => {
+      const routine = findRoutine(bot, routineId);
+      if (routine.pendingDelivery) throw new BotValidationError('A routine delivery is still pending');
+      routine.pendingDelivery = delivery;
+      return bot;
+    });
+  }
+
+  finishDirectDelivery(botId: string, routineId: string, requestId: string): Promise<Bot> {
+    return this.mutate(botId, bot => {
+      const routine = findRoutine(bot, routineId);
+      const delivery = routine.pendingDelivery;
+      if (!delivery || delivery.requestId !== requestId) return bot;
+      routine.lastRunAt = delivery.at;
+      if (routine.runAt !== undefined && routine.runAt <= delivery.at) routine.enabled = false;
+      const run: RoutineRun = { at: delivery.at, status: 'posted', threadId: delivery.threadId };
+      routine.runs = [run, ...(routine.runs ?? [])].slice(0, 5);
+      if (delivery.prices && routine.kind === 'price' && routine.asset === delivery.asset) {
+        routine.lastPrices = delivery.prices;
+      }
+      delete routine.pendingDelivery;
+      return bot;
+    });
   }
 
   /**
@@ -263,7 +338,9 @@ export class BotStore {
 
   async addJob(job: BotJob): Promise<void> {
     await this.serialize(async () => {
-      const jobs = [...(await this.loadJobs()), job];
+      const previous = await this.loadJobs();
+      if (previous.some(row => row.threadId === job.threadId)) return;
+      const jobs = [...previous, job];
       // Retention cap: keep the newest records per bot.
       const own = jobs.filter((row) => row.botId === job.botId).sort((a, b) => b.startedAt - a.startedAt);
       const dropped = new Set(own.slice(MAX_JOB_RECORDS_PER_BOT).map((row) => row.threadId));
@@ -277,6 +354,15 @@ export class BotStore {
       if (!jobs.some((job) => job.threadId === threadId)) return false;
       await this.saveJobs(jobs.filter((job) => job.threadId !== threadId));
       return true;
+    });
+  }
+
+  async stageRoutineResult(threadId: string, delivery: NonNullable<BotJob['pendingResult']>): Promise<void> {
+    await this.serialize(async () => {
+      const jobs = await this.loadJobs();
+      const run = jobs.find(row => row.threadId === threadId && row.routineId);
+      if (!run) throw new BotValidationError('The routine run is unavailable.');
+      if (!run.pendingResult) await this.saveJobs(jobs.map(row => row === run ? { ...row, pendingResult: delivery } : row));
     });
   }
 }

@@ -23,6 +23,14 @@ Open **New Chat**, choose your project and agent, and describe what you want
 done. Follow the conversation in the thread and check the **Inbox** for
 reports and questions.
 
+Zana refreshes an agent's model list in the background. For OpenCode and
+Cursor-style agents, where listing models starts a short-lived agent session,
+the list refreshes about once an hour, using a quick command-line listing when
+the agent offers one so no session is created. That listing only updates which
+models exist; **Reload models** in **Settings → AI Harness** runs a full probe
+that also refreshes reasoning levels and modes. Click it if a new model or its
+options are missing.
+
 ## Keep exploring
 
 - [Watch the How To videos](https://zana-ide.com/docs/getting-started/#how-to-heading) — your first project, Squads, mobile access, and Agentforce.

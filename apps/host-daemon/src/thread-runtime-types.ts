@@ -13,6 +13,7 @@ export interface ThreadRuntimeAdapter {
     providerId: string;
     bridgeLaunch: HostBridgeLaunch;
     cwd?: string;
+    lazy?: boolean;
   }): Promise<ProviderListModelsResult>;
   providerHealth(input: {
     providerId: string;

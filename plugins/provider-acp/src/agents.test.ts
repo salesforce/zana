@@ -220,6 +220,17 @@ describe("acpProviderDeclaration", () => {
     expect(byId.get("acp-opencode")?.capabilities.fork).toBe("tip");
     expect(byId.get("acp-opencode")?.models?.scope).toBe("workspace");
     expect(byId.get("acp-cursor")?.models?.scope).toBe("host");
+    // Session-based discovery is expensive; a select-flag list CLI is cheap.
+    expect(byId.get("acp-opencode")?.models?.refresh).toBe("infrequent");
+    expect(byId.get("acp-cursor")?.models?.refresh).toBe("infrequent");
+    expect(byId.get("acp-grok")?.models?.refresh).toBeUndefined();
+    const openCodeLaunch = byId.get("acp-opencode")?.experimental_bridgeOptions as
+      | { acpLaunchSpec?: { discoveryListCommand?: unknown } }
+      | undefined;
+    expect(openCodeLaunch?.acpLaunchSpec?.discoveryListCommand).toEqual({
+      command: "opencode",
+      args: ["models"],
+    });
     expect(byId.get("acp-cursor")?.experimental_bridgeOptions).toMatchObject({
       acpDialect: "cursor",
       parameterizedModelPicker: true,

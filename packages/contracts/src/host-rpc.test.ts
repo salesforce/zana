@@ -585,6 +585,27 @@ describe('host-rpc contract', () => {
     expect(batch.events[1]?.kind).toBe('project.clone.progress');
   });
 
+  it('parses lazy provider.list_models commands and basic-detail results', () => {
+    const bridgeLaunch = {
+      pluginId: 'provider-acp',
+      source: { kind: 'daemon-bundled', id: 'acp' },
+      capabilities: {
+        supportsServiceTier: false,
+        permissionModes: ['full'],
+        supportsThreadArchive: false,
+        supportsThreadRename: false,
+        fork: 'tip'
+      }
+    };
+    const lazy = HostRpcCommandSchema.parse({ type: 'provider.list_models', providerId: 'p', bridgeLaunch, lazy: true });
+    expect(lazy).toMatchObject({ lazy: true });
+    expect(() => HostRpcCommandSchema.parse({ type: 'provider.list_models', providerId: 'p', bridgeLaunch, lazy: 'yes' })).toThrow();
+    expect(HostRpcCommandSchema.parse({ type: 'provider.list_models', providerId: 'p', bridgeLaunch })).not.toHaveProperty('lazy');
+    expect(parseHostRpcResult('provider.list_models', { models: [], selectedOnlyModels: [], detail: 'basic' }))
+      .toMatchObject({ detail: 'basic' });
+    expect(() => parseHostRpcResult('provider.list_models', { models: [], selectedOnlyModels: [], detail: 'full' })).toThrow();
+  });
+
   it('parses provider.list_models commands and results', () => {
     const command = HostRpcCommandSchema.parse({
       type: 'provider.list_models',

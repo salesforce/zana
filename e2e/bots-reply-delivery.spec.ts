@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -33,10 +33,98 @@ function toolCaller(page: Page, home: string) {
   };
 }
 
+test('a local topic delegates once to a child with the originating turn’s provider and permission mode', async ({ app, home }) => {
+  test.setTimeout(120_000);
+  const page = app.window;
+  const base = new URL('/api/v1/', page.url()).href;
+  const rpc = async (method: string, args: Record<string, unknown>) => {
+    const response = await page.request.post(base + 'plugin-apps/bots/rpc', { data: { method, args } });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).value;
+  };
+  const workspace = join(home, 'topic-requests');
+  mkdirSync(workspace);
+  const registration = await page.request.post(base + 'projects', { data: { path: workspace } });
+  const projectId = (await registration.json()).project.id;
+  const bot = 'topic-worker';
+  // A worker inheriting the machine default would elevate the explicitly restricted parent turn.
+  await page.evaluate(() => window.cc.config.set({ defaultThreadPermissionMode: 'full' }));
+  await rpc('create', { name: 'Topic Worker', projectId, providerId: 'fake' });
+  const { threadId: source } = await rpc('createTopic', { bot, requestId: randomUUID(), title: 'Briefing' });
+  const args = { title: 'Prepare deck', prompt: 'Prepare a local briefing', requestId: randomUUID() };
+  const encoded = Buffer.from(JSON.stringify(args)).toString('base64url');
+  const sourceTurn = await page.request.post(base + `threads/${source}/send`, { data: {
+    input: `Delegate the briefing call_tool:bot_job_start tool_args:${encoded}`, permissionMode: 'accept-edits'
+  } });
+  expect(sourceTurn.ok(), await sourceTurn.text()).toBe(true);
+  await expect.poll(async () => (await rpc('jobs', { bot })).length, { timeout: 45_000 }).toBe(1);
+  const [{ threadId: child }] = await rpc('jobs', { bot });
+  const get = async (id: string) => (await (await page.request.get(base + 'threads/' + id)).json()).thread;
+  await expect.poll(async () => (await get(child)).status, { timeout: 45_000 }).toBe('idle');
+  const origin = await get(source);
+  expect(await get(child)).toMatchObject({ parentThreadId: source, hostId: origin.hostId, projectId, providerId: origin.providerId });
+  const childRequests = async () => {
+    const events = (await (await page.request.get(base + `threads/${child}/events?limit=250`)).json()).events;
+    return events.filter((row: { type: string }) => row.type === 'client/turn/requested').map((row: { data?: unknown; payload?: unknown }) => row.data ?? row.payload);
+  };
+  await expect.poll(childRequests, { timeout: 15_000 }).toEqual([
+    expect.objectContaining({ execution: expect.objectContaining({ permissionMode: 'accept-edits' }),
+      input: expect.arrayContaining([expect.objectContaining({ text: 'Prepare a local briefing' })]) })
+  ]);
+  const replay = await toolCaller(page, home)(source, 'bot_job_start', args);
+  expect(replay.success, replay.text).toBe(true);
+  expect(JSON.parse(replay.text).threadId).toBe(child);
+  expect(await rpc('jobs', { bot })).toHaveLength(1);
+  expect(await childRequests()).toHaveLength(1);
+  await expect.poll(async () => {
+    const { events } = await (await page.request.get(base + `threads/${source}/events?limit=250`)).json();
+    return events.filter((event: { type: string }) => event.type === 'client/turn/requested')
+      .flatMap((event: { data?: any; payload?: any }) => (event.data ?? event.payload).input)
+      .filter((part: { text?: string }) => part.text?.includes('@thread:' + child + ' completed:'))
+      .map((part: { text: string }) => part.text);
+  }, { timeout: 15_000 }).toEqual([expect.stringContaining('Response to:')]);
+});
+
+test('a scheduled topic AI routine retains the permissions of the turn that scheduled it', async ({ app, home }) => {
+  const page = app.window;
+  const base = new URL('/api/v1/', page.url()).href;
+  const rpc = async (method: string, args: Record<string, unknown>) => {
+    const response = await page.request.post(base + 'plugin-apps/bots/rpc', { data: { method, args } });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).value;
+  };
+  const path = join(home, 'schedule-project');
+  mkdirSync(path);
+  const registered = await page.request.post(base + 'projects', { data: { path } });
+  const projectId = (await registered.json()).project.id;
+  const bot = 'schedule-bot';
+  await rpc('create', { name: 'Schedule bot', projectId, providerId: 'fake' });
+  const { threadId } = await rpc('createTopic', { bot, title: 'Agenda', requestId: randomUUID() });
+  const events = async (id: string) => (await (await page.request.get(base + 'threads/' + id + '/events?limit=250')).json()).events as
+    Array<{ type: string; data?: { execution?: { permissionMode?: string } }; payload?: { execution?: { permissionMode?: string } } }>;
+  const send = async (input: string, permissionMode: string, completed: number) => {
+    const response = await page.request.post(base + 'threads/' + threadId + '/send', { data: { input, permissionMode } });
+    expect(response.ok(), await response.text()).toBe(true);
+    await expect.poll(async () => (await events(threadId)).filter(event => ['turn/completed', 'turn.completed'].includes(event.type)).length).toBe(completed);
+  };
+  await send('Prepare a low-permission briefing', 'accept-edits', 1);
+  await rpc('addRoutine', { bot, topicThreadId: threadId, routine: { name: 'Agenda brief', prompt: 'Prepare the agenda', cron: '0 9 * * *', enabled: false } });
+  await send('Use full mode for this separate conversation turn', 'full', 2);
+  const { threadId: child } = await rpc('runRoutine', { bot, routineId: 'agenda-brief' });
+  await expect.poll(async () => (await events(child)).filter(event => event.type === 'client/turn/requested')
+    .map(event => (event.data ?? event.payload)?.execution?.permissionMode)).toEqual(['accept-edits']);
+
+  await rpc('addRoutine', { bot, topicThreadId: threadId, routine: { name: 'Full snapshot', prompt: 'Prepare the agenda', cron: '0 9 * * *', enabled: false } });
+  await send('Return to my restricted permissions', 'accept-edits', 3);
+  const denied = await toolCaller(page, home)(threadId, 'bot_routines', { action: 'run', routine: 'full-snapshot' });
+  expect(denied.success).toBe(false);
+  expect(denied.text).toContain('higher permissions than the current topic turn');
+});
+
 test('first bot contact sends without approval and replies reach running and idle threads with attribution', async ({ app, home }, testInfo) => {
   test.setTimeout(240_000);
   const page = app.window;
-  await expect(page.getByRole('button', { name: 'Organize bots' })).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByRole('button', { name: 'Organize bots', exact: true })).toBeVisible({ timeout: 45_000 });
 
   const rpc = async (method: string, args: Record<string, unknown>) => {
     const res = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, { data: { method, args } });

@@ -39,6 +39,11 @@ function acpStrings(agent: AcpAgentDefinition): PluginProviderStrings {
   };
 }
 
+/** Mirrors buildAcpModelDiscoveryAgentCommand: a select flag makes the list CLI the whole discovery surface. */
+function usesSessionDiscovery(agent: AcpAgentDefinition): boolean {
+  return agent.launch.modelCli?.selectFlag === undefined;
+}
+
 export function acpProviderDeclaration(
   agent: AcpAgentDefinition,
 ): PluginProviderDeclaration {
@@ -80,7 +85,12 @@ export function acpProviderDeclaration(
           }),
       acpLaunchSpec: { ...agent.launch },
     },
-    models: { scope: agent.modelCatalogScope ?? "host" },
+    models: {
+      scope: agent.modelCatalogScope ?? "host",
+      // ACP-native discovery (no select-flag list CLI) opens a throwaway
+      // provider-side session per probe; keep refreshes rare.
+      ...(usesSessionDiscovery(agent) ? { refresh: "infrequent" as const } : {}),
+    },
     maintenance: {
       health: true,
       usage: agent.providerUsage === true,

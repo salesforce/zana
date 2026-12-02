@@ -148,6 +148,13 @@ export type HostDaemonInjectedSkillSource = z.infer<
   typeof hostDaemonInjectedSkillSourceSchema
 >;
 
+const cliCommandSchema = z
+  .object({
+    command: z.string().min(1),
+    args: z.array(z.string()),
+  })
+  .strict();
+
 export const hostDaemonAcpLaunchSpecSchema = z
   .object({
     displayName: z.string().min(1),
@@ -170,6 +177,8 @@ export const hostDaemonAcpLaunchSpecSchema = z
     nativeReasoning: acpNativeReasoningSchema.optional(),
     nativeSkillRoots: providerNativeSkillRootsSchema.optional(),
     permissionCli: acpPermissionCliSchema.optional(),
+    discoverySessionCleanup: cliCommandSchema.optional(),
+    discoveryListCommand: cliCommandSchema.optional(),
   })
   .strict();
 export type HostDaemonAcpLaunchSpec = z.infer<
@@ -190,6 +199,8 @@ export function normalizeHostDaemonAcpLaunchSpec(
     nativeReasoning,
     nativeSkillRoots,
     permissionCli,
+    discoverySessionCleanup,
+    discoveryListCommand,
   } = spec;
   const permissionCliHasMode =
     permissionCli?.full !== undefined ||
@@ -210,6 +221,10 @@ export function normalizeHostDaemonAcpLaunchSpec(
     ...(permissionCli !== undefined && permissionCliHasMode
       ? { permissionCli }
       : {}),
+    ...(discoverySessionCleanup !== undefined
+      ? { discoverySessionCleanup }
+      : {}),
+    ...(discoveryListCommand !== undefined ? { discoveryListCommand } : {}),
   };
 }
 
@@ -1025,6 +1040,7 @@ const providerListModelsCommandSchema = z.object({
   acpLaunchSpec: hostDaemonAcpLaunchSpecSchema.optional(),
   bridgeLaunch: hostDaemonBridgeLaunchSchema,
   cwd: z.string().min(1).optional(),
+  lazy: z.boolean().optional(),
 });
 
 const knownAcpAgentExecutableQuerySchema = z
@@ -1473,6 +1489,7 @@ const writeSkillResultSchema = z.discriminatedUnion("outcome", [
 const providerListModelsResultSchema = z.object({
   models: z.array(availableModelSchema),
   selectedOnlyModels: z.array(availableModelSchema),
+  detail: z.literal("basic").optional(),
   acpMode: z.object({
     currentValue: z.string().optional(),
     options: z.array(z.object({ value: z.string(), name: z.string().optional() })),
