@@ -86,7 +86,8 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   expect(Math.round((await avatar.locator('svg').boundingBox())!.width)).toBe(24);
   const botsHeading = section.getByRole('button', { name: 'Bots', exact: true });
   const botsActions = section.locator('header .list-header-actions');
-  const machineActions = machines.locator('xpath=..').locator('.list-header-actions');
+  const projectsHeader = machines.locator('xpath=..');
+  const machineActions = projectsHeader.locator('.list-header-actions');
   const away = page.getByRole('link', { name: 'New Chat', exact: true });
   await away.focus();
   await away.hover();
@@ -104,7 +105,12 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   await expect(botsActions).toHaveCSS('opacity', '1');
   await machines.focus();
   await page.keyboard.press('Tab');
-  const organizeProjects = page.getByRole('button', { name: 'Organize projects' });
+  const machineMenu = projectsHeader.getByRole('button', { name: /^Machine actions for / });
+  if (await machineMenu.isVisible()) {
+    await expect(machineMenu).toBeFocused();
+    await page.keyboard.press('Tab');
+  }
+  const organizeProjects = projectsHeader.getByRole('button', { name: 'Organize projects', exact: true });
   await expect(organizeProjects).toBeFocused();
   await expect(machineActions).toHaveCSS('opacity', '1');
   await organizeProjects.click();
