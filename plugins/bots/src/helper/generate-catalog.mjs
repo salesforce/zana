@@ -58,7 +58,10 @@ function sections(doc, fallback) {
     }
     if (section.body.join('\n').trim()) result.push(section);
     const title = heading[2];
-    const slug = title.toLowerCase().replace(/<[^>]+>/g, '').replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/ /g, '-');
+    // Drop inline tags and allow only fragment characters in each text segment.
+    const slug = title.toLowerCase().split(/<[^<>]+>/)
+      .map(part => part.replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, ''))
+      .join('').replace(/ /g, '-');
     let anchor = slug;
     for (let suffix = 1; anchors.has(anchor); suffix++) anchor = `${slug}-${suffix}`;
     anchors.add(anchor);

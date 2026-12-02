@@ -1132,6 +1132,38 @@ it('keeps the offline guides in the standard Library', async () => {
   expect(await screen.findByText('Bots · Choose a bot provider')).toBeTruthy();
 });
 
+it('recovers after a guide load fails and keeps loaded guides when a refresh fails', async () => {
+  const guide = helpCatalog.entries.find(entry => entry.title === 'Choose a bot provider')!;
+  const older = Promise.withResolvers<unknown>();
+  const guides = vi.fn()
+    .mockRejectedValueOnce(new Error('Initial load failed'))
+    .mockResolvedValueOnce([guide])
+    .mockReturnValueOnce(older.promise)
+    .mockRejectedValueOnce(new Error('Refresh failed'));
+  route({
+    list: () => [{ ...fresh, id: HELPER_ID, name: 'Zana Helper', isHelper: true }],
+    helperGuides: guides
+  });
+  render(<BotsPanel />);
+  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  expect(await screen.findByText('Couldn’t load guides.')).toBeTruthy();
+
+  await act(async () => state.guideRefresh?.());
+  expect(screen.getByText('Bots · Choose a bot provider')).toBeTruthy();
+  expect(screen.queryByText('Couldn’t load guides.')).toBeNull();
+  const search = screen.getByRole('searchbox', { name: 'Search guides' });
+  fireEvent.change(search, { target: { value: 'no matching guide title' } });
+  expect(screen.getByText('No matching guides.')).toBeTruthy();
+  fireEvent.change(search, { target: { value: '' } });
+
+  await act(async () => state.guideRefresh?.());
+  await act(async () => state.guideRefresh?.());
+  await act(async () => older.reject(new Error('Outdated refresh failed')));
+  expect(guides).toHaveBeenCalledTimes(4);
+  expect(screen.getByText('Bots · Choose a bot provider')).toBeTruthy();
+  expect(screen.queryByText('Couldn’t load guides.')).toBeNull();
+});
+
 it('shows a correction and its main-branch link in an open Library', async () => {
   const initial = Promise.withResolvers<unknown>();
   const correctedUrl = 'https://github.com/salesforce/zana/blob/main/docs/slack-user-guide.md#corrected';

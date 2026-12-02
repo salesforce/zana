@@ -65,7 +65,7 @@ async function load(extra: Record<string, unknown> = {}) {
   const tool = (name: string) => host.harness.agentTools.find((row) => row.name === name)!;
   const call = (name: string, input: unknown, threadId = 'caller', projectId = 'proj-a') =>
     tool(name).execute(input, { threadId, projectId, signal: new AbortController().signal });
-  const configure = (threadId: string, pluginMetadata: Record<string, unknown> = {}) =>
+  const configure = (threadId: string, pluginMetadata?: Record<string, unknown>) =>
     (host.harness.agentConfigurers[0] as (ctx: unknown) => { tools: string[]; instructions?: string })({ threadId, projectId: 'p', pluginMetadata });
   const instructions = (threadId: string) => configure(threadId).instructions ?? null;
   return { ...w, host, harness: host.harness, call, instructions, configure };
@@ -1230,6 +1230,29 @@ describe('Zana Helper', () => {
     );
   });
 
+  it('keeps a guide update setting changed while the initial setting is loading', async () => {
+    const host = createFakePluginHost({ pluginId: 'bots' });
+    const define = host.zcc.settings.define.bind(host.zcc.settings);
+    const initial = Promise.withResolvers<{ downloadGuideUpdates: boolean }>();
+    const reading = Promise.withResolvers<void>();
+    vi.spyOn(host.zcc.settings, 'define').mockImplementationOnce(descriptors => ({
+      ...define(descriptors),
+      get: () => {
+        reading.resolve();
+        return initial.promise;
+      }
+    }));
+
+    const startup = plugin(host.zcc);
+    await reading.promise;
+    host.harness.setSettings({ downloadGuideUpdates: false });
+    initial.resolve({ downloadGuideUpdates: true });
+    await startup;
+
+    expect(await host.harness.callRpc('helperGuides')).toEqual(expect.arrayContaining([expect.objectContaining({ guide: 'Bots' })]));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('provisions an ordinary bot once and opens its main thread without sending a turn', async () => {
     const { harness, spawns, sends, instructions, configure, call, host } = await load();
     expect(await harness.callRpc('list')).toEqual([expect.objectContaining({
@@ -1255,6 +1278,12 @@ describe('Zana Helper', () => {
     expect(configure('fresh', { botId: HELPER_ID, botRole: 'job' }).tools).not.toContain('bot_search_zana_guides');
     await expect(call('bot_search_zana_guides', { query: 'schedule a task' })).rejects.toThrow('Open Zana Helper chat');
     await expect(call('bot_search_zana_guides', { query: 'x'.repeat(2_001) }, 't1')).rejects.toThrow('up to 2,000');
+    await expect(call('bot_search_zana_guides', { query: 42 }, 't1')).rejects.toThrow('query is required');
+
+    expect(instructions('t1')).toContain('<<<personality');
+    await harness.callRpc('update', { bot: HELPER_ID, patch: { personality: '' } });
+    expect(instructions('t1')).not.toContain('<<<personality');
+    expect(instructions('t1')).toContain('bot_search_zana_guides');
 
     await harness.callRpc('remove', { bot: HELPER_ID, archiveThreads: false });
     expect(await harness.callRpc('list')).toEqual([]);

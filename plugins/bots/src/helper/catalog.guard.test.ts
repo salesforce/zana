@@ -29,13 +29,13 @@ it('automatically discovers a new help guide and cites the exact published sourc
     }
     const path = 'docs/help/example-feature.md';
     mkdirSync(join(repoRoot, 'docs/help'), { recursive: true });
-    writeFileSync(join(repoRoot, path), '# Example feature\n\n## Configure it\n\nOpen chartreuseflux.\n\n```sh\n## Inside a command\n```\n');
+    writeFileSync(join(repoRoot, path), '# Example feature\n\n## Configure <em>it</em>\n\nOpen chartreuseflux.\n\n```sh\n## Inside a command\n```\n');
     writeFileSync(join(repoRoot, 'docs/private-audit.md'), '# Private audit\n\nChartreuseflux audit details.');
     const sourceRef = 'a'.repeat(40);
     const catalog = JSON.parse(buildCatalog({ repoRoot, sourceRef })) as { entries: HelperGuide[] };
     const results = browseGuides(catalog.entries, 'chartreuseflux');
     expect(results).toEqual([
-      expect.objectContaining({ guide: 'Example feature', title: 'Configure it', url: `${GUIDE_REPOSITORY}${sourceRef}/${path}#configure-it` })
+      expect.objectContaining({ guide: 'Example feature', title: 'Configure <em>it</em>', url: `${GUIDE_REPOSITORY}${sourceRef}/${path}#configure-it` })
     ]);
     expect(results[0]?.text).toContain('## Inside a command');
   } finally {
