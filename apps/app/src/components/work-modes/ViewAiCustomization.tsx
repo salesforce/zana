@@ -29,6 +29,7 @@ export function ViewAiCustomization({ draft, options: layoutOptions, authoring, 
 }) {
   const panelId = useId();
   const inputId = useId();
+  const hintId = useId();
   const [open, setOpen] = useState(false);
   const [request, setRequest] = useState('');
   const builder = useViewPageBuild(authoring?.api, authoring?.id ?? '', open, authoring?.routePageId);
@@ -111,9 +112,9 @@ export function ViewAiCustomization({ draft, options: layoutOptions, authoring, 
     </button>
     <div id={panelId} hidden={!open} className="view-ai-panel">
       <label htmlFor={inputId}>What would you like to change?</label>
-      <textarea ref={input} id={inputId} rows={2} maxLength={VIEW_AI_MAX_REQUEST} value={request}
+      <textarea ref={input} id={inputId} aria-describedby={hintId} rows={3} maxLength={VIEW_AI_MAX_REQUEST} value={request}
         placeholder={authoring ? 'Reorder my sidebar, or build me a weekly review page.' : exampleText} onChange={event => changeRequest(event.target.value)} />
-      <p className="view-ai-hint">Your AI provider receives your request, the view’s layout and bot names{authoring ? ', and your local page names' : ''}.</p>
+      <p id={hintId} className="view-ai-hint">Your AI provider receives your request, the view’s layout and bot names{authoring ? ', and your local page names' : ''}.</p>
       <button ref={suggest} className="btn small" type="button" disabled={busy || builder.busy || builder.resolvingRoute || !request.trim()} onClick={() => void generate()}>
         {busy ? 'Suggesting changes…' : 'Suggest changes'}
       </button>

@@ -3,8 +3,17 @@
   padding: 0 12px 28px;
 }
 
-.conversation-welcome .zana-brand-icon {
+.conversation-welcome-icon {
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+}
+
+.conversation-welcome > :is(.zana-brand-icon, .conversation-welcome-icon) {
   margin: 0 auto 28px;
+}
+
+.conversation-welcome .zana-brand-icon {
   color: var(--accent-blue);
 }
 
@@ -42,5 +51,5 @@
 @media (max-width: 700px) {
   .conversation-welcome { padding-bottom: 25px; }
   .conversation-welcome p { font-size: 13px; }
-  .conversation-welcome .zana-brand-icon { margin-bottom: 23px; }
+  .conversation-welcome > :is(.zana-brand-icon, .conversation-welcome-icon) { margin-bottom: 23px; }
 }

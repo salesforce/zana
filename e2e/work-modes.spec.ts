@@ -82,6 +82,23 @@ test('Custom views is opt-in and restores a saved view after disabling it and re
     await switcher.click();
     await page.getByRole('button', { name: 'Duplicate view' }).click();
     const editor = page.getByRole('dialog');
+    const editorFooter = editor.locator('.modal-footer');
+    await expect(editorFooter.getByRole('checkbox', { name: 'Default for new windows' })).toBeInViewport();
+    await expect(editorFooter.getByRole('button', { name: 'Create view' })).toBeInViewport();
+    const homePicker = editor.getByRole('button', { name: 'Home', exact: true });
+    await homePicker.press('ArrowDown');
+    const homeOptions = page.getByRole('listbox', { name: 'Home', exact: true });
+    await expect(homeOptions.getByRole('option', { name: 'Agents', selected: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(homeOptions).toHaveCount(0);
+    await expect(homePicker).toBeFocused();
+    const ai = editor.getByRole('button', { name: 'Customize with AI' });
+    await ai.click();
+    const request = editor.getByRole('textbox', { name: 'What would you like to change?' });
+    await expect(request).toBeFocused();
+    await request.fill('Move Inbox higher.\nKeep my Basic shortcuts.');
+    await expect(request).toHaveValue('Move Inbox higher.\nKeep my Basic shortcuts.');
+    await ai.click();
     await editor.getByLabel('Name', { exact: true }).fill('My desk');
     await editor.getByRole('button', { name: 'Create view' }).click();
     await expect(switcher).toHaveAccessibleName('View: My desk');
@@ -124,6 +141,20 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await expect(page.getByRole('button', { name: 'Sales', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Support', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Set up Support' })).toBeVisible();
+    const setup = page.locator('.profile-setup');
+    const shell = page.locator('.app-shell');
+    const titlebar = shell.locator(':scope > .titlebar');
+    const expandedSetup = (await setup.boundingBox())!;
+    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+    await expect(shell).toHaveClass(/sidebar-is-collapsed/);
+    const [collapsedSetup, collapsedTitlebar, appFrame] = await Promise.all([
+      setup.boundingBox(), titlebar.boundingBox(), shell.boundingBox()
+    ]);
+    expect(collapsedSetup!.x).toBeLessThan(expandedSetup.x);
+    expect(collapsedSetup!.y).toBeGreaterThanOrEqual(collapsedTitlebar!.y + collapsedTitlebar!.height - 1);
+    expect(collapsedTitlebar!.width).toBeCloseTo(appFrame!.width, 0);
+    await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
+    await expect(page.getByRole('navigation', { name: 'Support navigation' })).toBeVisible();
     await selector('Support').click();
     await page.getByRole('button', { name: 'Engineering', exact: true }).click();
     await selector('Engineering').click();

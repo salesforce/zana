@@ -1,5 +1,5 @@
 import { ThreadAnnotationSelection } from './ThreadAnnotationSelection.js';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import {
   buildTimelineViewRows,
@@ -54,6 +54,7 @@ export interface ThreadTimelineProps {
   onTitleLink?: (link: TimelineTitleLink) => void;
   onOpenDiff?: (path: string) => void;
   threadId?: string;
+  welcomeIcon?: ReactNode;
   waitingOnUser?: boolean;
   streamingContentKey?: string;
   projectId?: string | null;
@@ -105,6 +106,7 @@ export function ThreadTimeline({
   onTitleLink,
   onOpenDiff,
   threadId,
+  welcomeIcon,
   waitingOnUser = false,
   streamingContentKey,
   projectId,
@@ -328,7 +330,7 @@ export function ThreadTimeline({
             testId="thread-loading"
           />
         ) : viewRows.length === 0 ? (
-          showWelcome && <ConversationWelcome heading="h2" />
+          showWelcome && <ConversationWelcome heading="h2" icon={welcomeIcon} />
         ) : (
           <TimelineRows
             rows={viewRows}

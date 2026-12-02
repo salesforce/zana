@@ -63,6 +63,8 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
   const [copyRevision, setCopyRevision] = useState(0);
   const effectiveBasicHome = rows.find(row => row.id === basicHome && row.visible && row.basic)?.id;
   const labels = destinationLabels(rows);
+  const homeOptions = rows.filter(row => row.href && (row.available || row.id === home))
+    .map(row => ({ value: row.id, label: labels.get(row.id)! }));
   const visibleOwners = new Set(rows.filter(row => row.visible || row.id === home).map(row => row.owner?.key));
   // Rows without an owner occur for host items and views saved before contributors were available.
   const primaryUsed = visibleOwners.has(initial.provider) || (!rows.some(row => row.owner) && !!mode);
@@ -90,26 +92,29 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
   }
   const title = duplicate ? 'Duplicate view' : 'Customize view';
   return <Modal title={title} onClose={onCancel} className="profile-editor" footer={<>
-    <button className="btn" onClick={onCancel}>Cancel</button>
-    <button className="btn primary" disabled={!name.trim() || duplicate && pins === undefined && directory.loading} onClick={() => {
-      try {
-        if (!duplicate && profileRevision(initial.id) !== base) throw new Error('This view changed in another window. Close the editor and reopen it to use the latest settings.');
-        onSave({ ...initial, pinnedBots: duplicate ? resolveProfileBotPins({ ...initial, pinnedBots: pins }, directory) : pins, name: name.trim(), home, basicHome: effectiveBasicHome, connectionId: connection || undefined,
-          destinations: layoutDestinations(rows, home), showContext: context, providerSettings: settings }, makeDefault);
-      } catch (error) { setSaveError(error instanceof Error ? error.message : 'Could not save the view.'); }
-    }}>{duplicate ? 'Create view' : 'Save view'}</button></>}>
+    <label className="profile-toggle profile-default-toggle"><input type="checkbox" checked={makeDefault}
+      disabled={!duplicate && initial.id === defaultId} onChange={event => setMakeDefault(event.target.checked)} />Default for new windows</label>
+    <div className="profile-save-actions">
+      <button className="btn" onClick={onCancel}>Cancel</button>
+      <button className="btn primary" disabled={!name.trim() || duplicate && pins === undefined && directory.loading} onClick={() => {
+        try {
+          if (!duplicate && profileRevision(initial.id) !== base) throw new Error('This view changed in another window. Close the editor and reopen it to use the latest settings.');
+          onSave({ ...initial, pinnedBots: duplicate ? resolveProfileBotPins({ ...initial, pinnedBots: pins }, directory) : pins, name: name.trim(), home, basicHome: effectiveBasicHome, connectionId: connection || undefined,
+            destinations: layoutDestinations(rows, home), showContext: context, providerSettings: settings }, makeDefault);
+        } catch (error) { setSaveError(error instanceof Error ? error.message : 'Could not save the view.'); }
+      }}>{duplicate ? 'Create view' : 'Save view'}</button>
+    </div></>}>
     <div className="profile-fields profile-layout-fields">
       <label>Name<input value={name} maxLength={80} onChange={event => setName(event.target.value)} /></label>
+      <label>Home
+        <PopoverPicklist ariaLabel="Home" value={home} onChange={setHome} searchable={homeOptions.length > 8}
+          options={homeOptions} />
+      </label>
       {copyLayout && layoutSources.length > 0 && <label>Copy layout from
         <PopoverPicklist ariaLabel="Copy layout from" value="" placeholder="Choose a view…" searchable={layoutSources.length > 8}
           onChange={applyCopy} options={layoutSources.map(row => ({ value: row.id, label: row.name }))} />
       </label>}
       {copiedFrom && <p className="profile-copy-status" role="status">Copied the layout from {copiedFrom}.</p>}
-      <label>Home
-        <PopoverPicklist ariaLabel="Home" value={home} onChange={setHome} searchable={rows.length > 12}
-          options={rows.filter(row => row.href && (row.available || row.id === home))
-            .map(row => ({ value: row.id, label: labels.get(row.id)! }))} />
-      </label>
     </div>
     <ViewAiCustomization key={copyRevision} authoring={pageBuilder && { id: (duplicate ? 'copy/' : '') + initial.id, api: pageBuilder, routePageId, basic, basicHome: effectiveBasicHome,
       place(id, makeHome) {
@@ -143,8 +148,6 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
         </label>}
       </fieldset>)}
     {(directory.providers.length > 0 || pins !== undefined) && <ProfileBotPicker profile={initial} directory={directory} pins={pins} onChange={setPins} focus={focusPins} />}
-    <label className="profile-toggle"><input type="checkbox" checked={makeDefault}
-      disabled={!duplicate && initial.id === defaultId} onChange={event => setMakeDefault(event.target.checked)} />Default for new windows</label>
     {!duplicate && initial.id.startsWith('local-') && <div className="profile-delete">
       {remove ? <><p>Delete this view? Your threads and records will stay available.</p>
         <button className="btn danger" onClick={() => {

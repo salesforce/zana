@@ -77,7 +77,8 @@ import { ThreadPluginTab } from '../../components/thread/secondary-panel/ThreadP
 import { ThreadExplorerTab } from '../../components/thread/secondary-panel/ThreadExplorerTab.js';
 import { ThreadInboxTab } from '../../components/thread/secondary-panel/ThreadInboxTab.js';
 import { openPluginThreadPanel } from '../../plugins/plugin-thread-panel.js';
-import { PluginOwnedThreadTitle, PluginThreadHeaderActions } from '../../plugins/PluginThreadHeaderActions.js';
+import { PluginOwnedThreadIcon, PluginOwnedThreadTitle, PluginThreadHeaderActions } from '../../plugins/PluginThreadHeaderActions.js';
+import { ZanaIcon } from '../../components/icons/ZanaIcon.js';
 import { ThreadPanelOwnerProvider } from '../../plugins/thread-panel-owner.js';
 import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { copyText } from '../../components/thread/secondary-panel/threadSecondaryPanelLogic.js';
@@ -1119,6 +1120,9 @@ function ThreadDetailBody({
             ) : null}
             <ThreadTimeline
               threadId={threadId}
+              welcomeIcon={pluginOwner?.threadId === threadId ? <PluginOwnedThreadIcon
+                owner={pluginOwner.id} threadId={threadId} size={112} fallback={<ZanaIcon size={48} />}
+              /> : undefined}
               rows={displayRows}
               status={status}
               waitingOnUser={awaitingUser}

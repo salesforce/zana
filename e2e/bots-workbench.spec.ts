@@ -554,6 +554,10 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   expect(await readThread()).toMatchObject({ title: 'Demo Coach', status: 'idle', providerThreadId: null, permissionMode: 'full' });
   const welcome = page.getByRole('heading', { name: 'What shall we work on today?', level: 2 });
   await expect(welcome).toBeInViewport();
+  const welcomeAvatar = page.locator('.conversation-welcome-icon .bt-av svg');
+  await expect(welcomeAvatar).toBeInViewport();
+  await expect(welcomeAvatar).toHaveAttribute('width', '112');
+  expect(await welcomeAvatar.locator('.bt-body > g').first().evaluate(avatarColor)).toBe(color);
   const composer = page.getByTestId('thread-command-input');
   await expect(composer).toBeInViewport();
   const placeholder = () => composer.locator('p.is-editor-empty').evaluate((p) => getComputedStyle(p, '::before').content);

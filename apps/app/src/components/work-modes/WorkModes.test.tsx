@@ -151,6 +151,7 @@ it('duplicates, edits, hides, reorders, binds and deletes a personal profile ind
   fireEvent.click(screen.getByRole('option', { name: 'Pipeline' }));
   await waitFor(()=>expect(within(dialog).getByLabelText('Connection').hasAttribute('disabled')).toBe(false));
   fireEvent.click(within(dialog).getByRole('button', { name: 'Connection' }));
+  expect(within(screen.getByRole('listbox', { name: 'Connection' })).queryByRole('textbox')).toBeNull();
   expect(screen.getByRole('option', { name: 'Choose later', selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('option', { name: 'Test org' }));
   fireEvent.click(within(dialog).getByLabelText('Move Pipeline up'));
@@ -208,11 +209,17 @@ it('uses configured default in a new window, supports listing retries and detect
   const deal=profileCatalogue(pluginWorkModes([sales])).find(p=>p.name==='Sales')!;
   saveViewProfile({...deal,home:'pipeline',connectionId:'old'},true);
   mocks.connections.mockRejectedValueOnce(new Error('offline'));
+  mocks.connections.mockResolvedValue(Array.from({ length: 10 }, (_, i) => ({ id: `org-${i}`, label: `Workspace ${i}` })));
   mount('/');
   await path('/plugins/salesforce/sales/pipeline~old');
   profileMenu('Sales');click('Customize view');
   await screen.findByRole('alert');click('Retry');
   await waitFor(()=>expect(screen.getByLabelText('Connection').hasAttribute('disabled')).toBe(false));
+  click('Connection');
+  const connections = screen.getByRole('listbox', { name: 'Connection' });
+  fireEvent.change(within(connections).getByRole('textbox'), { target: { value: 'Workspace 9' } });
+  expect(within(connections).getAllByRole('option').map(option => option.textContent)).toEqual(['Workspace 9']);
+  fireEvent.click(within(connections).getByRole('option', { name: 'Workspace 9' }));
   act(()=>saveViewProfile({...deal,name:'Sales team'}));
   click('Save view');
   expect(screen.getByRole('alert').textContent).toContain('changed in another window');

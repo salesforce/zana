@@ -2,6 +2,7 @@
 import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach,describe,expect,it,vi } from 'vitest';
+import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
 const h=vi.hoisted(() => ({event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),status:vi.fn(),pullRequest:vi.fn(),openPluginPanel:vi.fn(),panelOpen:false}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:h.status,pullRequest:h.pullRequest},threads:{get:h.get,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
@@ -21,7 +22,7 @@ vi.mock('../../components/thread/secondary-panel/useThreadOpenTerminalSignal.js'
 vi.mock('../thread-detail/PaneContext.js',() => ({useOptionalPaneContext:() => null,usePaneSecondaryPanelRegistration:() => {}}));
 vi.mock('../../components/thread/pending-interactions/useOpenPendingInteractions.js',async original => ({...await original<any>(),useOpenPendingInteractions:() => []}));
 vi.mock('../../components/ThreadCommandComposer.js',() => ({ThreadCommandComposer:({serviceTier}:any) => <div data-testid="composer-tier">{serviceTier ?? 'default'}</div>}));
-vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError}:any) => <div>{rows.length} rows<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
+vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError,welcomeIcon}:any) => <div>{rows.length} rows{welcomeIcon}<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
 vi.mock('../../components/thread/ThreadWorkspaceBanner.js',() => ({ThreadWorkspaceBanner:() => null}));
 vi.mock('../../components/thread/ThreadDetailOverflow.js',() => ({ThreadDetailOverflow:() => null}));
 vi.mock('../../components/thread/ThreadDetailSearch.js',() => ({ThreadDetailSearch:() => null}));
@@ -32,6 +33,8 @@ vi.mock('../../components/thread/pending-interactions/ChildThreadPendingBanners.
 vi.mock('../../plugins/plugin-thread-panel.js', () => ({ openPluginThreadPanel: h.openPluginPanel }));
 vi.mock('../../plugins/PluginThreadHeaderActions.js', () => ({
   PluginThreadHeaderActions: () => null,
+  PluginOwnedThreadIcon: ({ owner, threadId, size }: { owner: string; threadId: string; size: number }) =>
+    <svg data-testid="welcome-avatar" data-owner={owner} data-thread={threadId} width={size} />,
   PluginOwnedThreadTitle: ({ title, owner, onOpen }: { title: string; owner: string; onOpen(id: string, action: string): void }) =>
     <button onClick={() => onOpen(owner, 'profile')}>{title}</button>
 }));
@@ -260,6 +263,24 @@ it('leaves the roster alone when the detail record has no id', async () => {
   expect(h.upsert).not.toHaveBeenCalled();
 });
 
+it('waits for the first history page before showing the avatar in Basic', async () => {
+  const previousMode = getBasicUiMode();
+  setBasicUiMode('basic');
+  try {
+    h.get.mockResolvedValue({ thread: { id: 'a', title: 'Helper', originPluginId: 'notes', status: 'idle' } });
+    let loadHistory!: (value: ReturnType<typeof historyPage>) => void;
+    h.timeline.mockImplementationOnce(() => new Promise(resolve => { loadHistory = resolve; }));
+    render(<MemoryRouter initialEntries={['/threads/a']}><ThreadDetail threadId="a" embedded /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Helper' });
+    expect(screen.getByText('Loading conversation…')).toBeTruthy();
+    expect(screen.queryByTestId('welcome-avatar')).toBeNull();
+    await act(async () => loadHistory(historyPage([])));
+    expect(await screen.findByTestId('welcome-avatar')).toBeTruthy();
+  } finally {
+    act(() => setBasicUiMode(previousMode));
+  }
+});
+
 
 it.each([true, false])('opens the owning plugin profile from the thread title (embedded panel available=%s)', async showSecondaryPanel => {
   function CurrentRoute() {
@@ -270,6 +291,10 @@ it.each([true, false])('opens the owning plugin profile from the thread title (e
   h.timeline.mockResolvedValue(historyPage([]));
   render(<MemoryRouter initialEntries={['/start']}><ThreadDetail threadId="a" embedded showSecondaryPanel={showSecondaryPanel}/><CurrentRoute/></MemoryRouter>);
   const title = await screen.findByRole('button', { name: 'Helper' });
+  const avatar = screen.getByTestId('welcome-avatar');
+  expect(avatar.getAttribute('data-owner')).toBe('notes');
+  expect(avatar.getAttribute('data-thread')).toBe('a');
+  expect(avatar.getAttribute('width')).toBe('112');
   expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', originPluginId: 'notes' }));
   act(() => h.reconnect());
   await waitFor(() => expect(h.get).toHaveBeenCalledTimes(2));

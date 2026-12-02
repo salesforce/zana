@@ -546,8 +546,16 @@ describe('ThreadTimeline', () => {
     const html = renderToStaticMarkup(<ThreadTimeline rows={[]} status={status} thinking={null} />);
     expect(html).toContain('<h2>What shall we work on today?</h2>');
     expect(html).toContain('Bring a question, a rough idea, or something to get done.');
+    expect(html).toContain('zana-brand-icon');
     expect(html).toContain('is-welcoming');
     expect(html).not.toContain('data-testid="thread-loading"');
+  });
+
+  it('uses the supplied identity in the welcome for an empty conversation', () => {
+    const html = renderToStaticMarkup(<ThreadTimeline rows={[]} status="idle" thinking={null}
+      welcomeIcon={<svg data-testid="bot-avatar" width={112} height={112} />} />);
+    expect(html).toContain('class="conversation-welcome-icon" aria-hidden="true"><svg data-testid="bot-avatar"');
+    expect(html).not.toContain('zana-brand-icon');
   });
 
   it.each([

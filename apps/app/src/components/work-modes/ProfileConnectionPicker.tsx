@@ -27,14 +27,15 @@ export function ProfileConnectionPicker({ mode, value, label, onChange }: {
     return () => { live = false; };
   }, [list, owner, attempt]);
   if (!list && !value) return null;
+  const options = [
+    { value: '', label: busy ? 'Loading connections…' : 'Choose later' },
+    ...(value && !connections.some(row => row.id === value) ? [{ value, label: value }] : []),
+    ...connections.map(row => ({ value: row.id, label: row.label })),
+  ];
   return <>
     <label>{label}
       <PopoverPicklist ariaLabel={label} value={value} disabled={busy} onChange={onChange}
-        options={[
-          { value: '', label: busy ? 'Loading connections…' : 'Choose later' },
-          ...(value && !connections.some(row => row.id === value) ? [{ value, label: value }] : []),
-          ...connections.map(row => ({ value: row.id, label: row.label })),
-        ]} />
+        options={options} searchable={options.length > 8} />
     </label>
     {error && <p role="alert">Connections could not be loaded. <button className="btn small" type="button"
       onClick={() => setAttempt(attempt + 1)}>Retry</button></p>}

@@ -1,8 +1,9 @@
-import { ArrowDown, ArrowUp, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, PanelLeft, PanelsTopLeft, Search } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ProfileDestination } from '../../lib/profile-destinations.js';
 import { PopoverPicklist } from '../ui/PopoverPicklist.js';
 import { canShowInBasic } from '../../lib/basic-view-page.js';
+import { resolveIcon } from '../../lib/resolveIcon.js';
 
 export function ProfileDestinationPicker({ rows, home, labels, onChange, basicHome, onBasicHome }: {
   basicHome?: string; onBasicHome?(id: string | undefined): void;
@@ -49,15 +50,24 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange, basicHo
     onChange(next);
     announce(labels.get(selected[from]!.id) + ' moved to position ' + (to + 1) + ' of ' + selected.length + '.');
   }
-  const choice = (row: ProfileDestination, checked: boolean) => <label>
-    <input type="checkbox" aria-label={`Show ${labels.get(row.id)} in sidebar`} value={row.id} checked={checked}
-      disabled={row.id === home || row.fixedVisible || (!checked && !row.available)}
-      onChange={() => toggle(row)} />
-    <span>{row.label}{checked && row.group && <small>{row.group}</small>}
-      {!row.available && <small>Unavailable</small>}</span>
-  </label>;
+  const choice = (row: ProfileDestination, checked: boolean) => {
+    const Icon = resolveIcon(row.icon);
+    const label = labels.get(row.id);
+    return <label>
+      <input type="checkbox" aria-label={`Show ${label} in sidebar`} value={row.id} checked={checked}
+        disabled={row.id === home || row.fixedVisible || (!checked && !row.available)}
+        onChange={() => toggle(row)} />
+      <Icon className="profile-destination-icon" size={15} aria-hidden="true" />
+      <span className="profile-destination-name">{label}</span>
+      {row.id === home && <small className="profile-home-label">Home</small>}
+      {!row.available && <small className="profile-unavailable-label">Unavailable</small>}
+    </label>;
+  };
   const basicChoices = selected.filter(canShowInBasic);
-  return <><fieldset className="profile-destinations profile-composer"><legend>Advanced sidebar</legend>
+  const basicHomeOptions = basicChoices.filter(row => row.basic)
+    .map(row => ({ value: row.id, label: labels.get(row.id)! }));
+  return <><fieldset className="profile-destinations profile-composer">
+    <legend><span className="profile-section-title"><PanelLeft size={15} aria-hidden="true" />Advanced sidebar</span></legend>
     <span className="sr-only" aria-live="polite">{announcement}</span>
     <div className="profile-composer-columns">
       <div className="profile-composer-pane">
@@ -87,14 +97,15 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange, basicHo
       </div>
     </div>
   </fieldset>
-    <fieldset className="profile-destinations profile-basic-choices"><legend>Available in Basic</legend>
-      <p className="profile-bot-note">Choose which of these pages to add to Basic’s View shortcuts.</p>
-      {onBasicHome && basicChoices.some(row => row.basic) && <label>Basic home
-        <PopoverPicklist ariaLabel="Basic home" value={basicHome ?? ''} searchable={basicChoices.length > 8}
-          options={[{value:'',label:'First shortcut'}, ...basicChoices.filter(row => row.basic).map(row => ({value:row.id,label:labels.get(row.id)!}))]}
+    <fieldset className="profile-destinations profile-basic-choices">
+      <legend><span className="profile-section-title"><PanelsTopLeft size={15} aria-hidden="true" />Available in Basic</span></legend>
+      <p className="profile-bot-note">Choose the pages shown in Basic’s View shortcuts.</p>
+      {onBasicHome && basicHomeOptions.length > 0 && <label className="profile-basic-home">Basic home
+        <PopoverPicklist ariaLabel="Basic home" value={basicHome ?? ''} searchable={basicHomeOptions.length + 1 > 8}
+          options={[{ value: '', label: 'First shortcut' }, ...basicHomeOptions]}
           onChange={id => onBasicHome(id || undefined)}/>
       </label>}
-      <div className="profile-composer-items">
+      <div className="profile-basic-grid">
         {basicChoices.map(row => <label className="profile-toggle" key={row.id}>
           <input type="checkbox" aria-label={`Show ${labels.get(row.id)} in Basic`} checked={row.basic === true}
             onChange={event => onChange(rows.map(item => item.id === row.id ? { ...item, basic: event.target.checked } : item))} />

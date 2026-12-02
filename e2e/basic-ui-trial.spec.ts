@@ -439,21 +439,21 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await expect(sidebar(page).getByRole('button', { name: 'Website', exact: true })).toHaveCount(0);
   await expect(rows).toHaveCount(30);
   const releaseRow = sidebar(page).getByTestId(`basic-chat-row-${release.ids[0]}`);
-  const releasePill = releaseRow.locator('.basic-ui-chat-project');
-  const websitePill = sidebar(page).getByTestId(`basic-chat-row-${website.ids[0]}`).locator('.basic-ui-chat-project');
+  const releaseLabel = releaseRow.locator('.basic-ui-chat-project');
+  const websiteLabel = sidebar(page).getByTestId(`basic-chat-row-${website.ids[0]}`).locator('.basic-ui-chat-project');
   await search.fill('release');
   await expect(rows).toHaveCount(2);
-  await expect(releasePill).toHaveText('Zana release');
-  await expect(releasePill).toHaveCSS('--basic-chat-project-color', '#39c5cf');
-  await expect(releasePill).toHaveCSS('border-radius', '999px');
-  const releaseFill = await releasePill.evaluate(el => getComputedStyle(el).backgroundColor);
-  expect(releaseFill).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(releaseLabel).toHaveText('Zana release');
+  await expect(releaseLabel).toHaveCSS('--basic-chat-project-color', '#39c5cf');
+  await expect(releaseLabel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const releaseColor = await releaseLabel.evaluate(el => getComputedStyle(el).color);
   await expect(releaseRow).toHaveCSS('height', '36px');
   const [rowBox, titleBox, projectBox] = await Promise.all([
     releaseRow.boundingBox(),
     releaseRow.locator('.basic-ui-chat-name').boundingBox(),
     releaseRow.locator('.basic-ui-chat-project').boundingBox()
   ]);
+  expect(projectBox!.x).toBeCloseTo(titleBox!.x, 0);
   expect(titleBox!.y).toBeGreaterThanOrEqual(rowBox!.y);
   expect(titleBox!.y + titleBox!.height).toBeLessThanOrEqual(projectBox!.y);
   expect(projectBox!.y + projectBox!.height).toBeLessThanOrEqual(rowBox!.y + rowBox!.height);
@@ -473,11 +473,10 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await page.getByTestId('thread-command-input').fill('Keep this draft while searching');
   await search.fill('INTRODUCTION');
   await expect(rows).toHaveCount(1);
-  await expect(websitePill).toHaveText('Website');
-  await expect(websitePill).toHaveCSS('--basic-chat-project-color', '#2f81f7');
-  const websiteFill = await websitePill.evaluate(el => getComputedStyle(el).backgroundColor);
-  expect(websiteFill).not.toBe(releaseFill);
-  expect(websiteFill).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(websiteLabel).toHaveText('Website');
+  await expect(websiteLabel).toHaveCSS('--basic-chat-project-color', '#2f81f7');
+  const websiteColor = await websiteLabel.evaluate(el => getComputedStyle(el).color);
+  expect(websiteColor).not.toBe(releaseColor);
   await search.fill('no project matches');
   await expect(sidebar(page).getByRole('status')).toHaveText('No matching conversations.');
   await search.fill('  WEBSITE  ');
@@ -492,7 +491,7 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await page.evaluate(() => window.cc.config.set({ theme: 'dark' }));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await resize(app, 640, 800);
-  await expect(websitePill).not.toHaveCSS('background-color', websiteFill);
+  await expect(websiteLabel).not.toHaveCSS('color', websiteColor);
   await expect(page.getByTestId('thread-command-input')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureTrialScreenshot(app, testInfo.outputPath('basic-conversations-dark-narrow.png'));
@@ -621,9 +620,10 @@ test('Basic chooses a conversation layout from the three dots and remembers it a
   await expect(selected.locator('.basic-ui-chat-project')).toHaveText('Website');
   await selected.click();
   await expect(page).toHaveURL(new RegExp(`/threads/${website.ids[0]}$`));
-  await expect(selected).toHaveCSS('background-color', 'rgb(240, 243, 246)');
-  await expect(selected).toHaveCSS('border-top-left-radius', '4px');
-  await expect(selected.locator('..')).toHaveCSS('box-shadow', 'none');
+  const selectedItem = selected.locator('..');
+  await expect(selectedItem).toHaveCSS('background-color', 'rgb(240, 243, 246)');
+  await expect(selectedItem).toHaveCSS('border-top-left-radius', '4px');
+  await expect(selectedItem).toHaveCSS('box-shadow', 'none');
   await openLayout();
   await expect(menu.getByRole('menuitemradio', { name: 'Quiet list' })).toHaveAttribute('aria-checked', 'true');
   await menu.getByRole('menuitemradio', { name: 'By project' }).click();
@@ -635,6 +635,11 @@ test('Basic chooses a conversation layout from the three dots and remembers it a
   await expect(websiteGroup.locator('[aria-current="page"]')).toHaveAttribute('data-testid', `basic-chat-row-${website.ids[0]}`);
   await expect(rail.locator('.basic-ui-chat-project')).toHaveCount(0);
   await expect(build).toHaveCSS('height', '36px');
+  const [projectName, chatTitle] = await Promise.all([
+    toggle.getByText('Desktop', { exact: true }).boundingBox(),
+    build.locator('.basic-ui-chat-name').boundingBox()
+  ]);
+  expect(chatTitle!.x).toBeCloseTo(projectName!.x, 0);
   await toggle.press('Enter');
   await expect(build).toBeHidden();
   const search = rail.getByRole('searchbox', { name: 'Search chats' });

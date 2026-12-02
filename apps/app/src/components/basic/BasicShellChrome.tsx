@@ -106,7 +106,7 @@ function BasicConversationProjectGroup({ name, expanded, searching, onToggle, ch
   return <section className="basic-ui-project-group" aria-labelledby={`${id}-name`}>
     <h3 id={`${id}-name`}>
       <button type="button" aria-expanded={expanded} aria-controls={id} disabled={searching} onClick={onToggle}>
-        <ChevronRight size={13} aria-hidden="true" /><span title={name}>{name}</span>
+        <ChevronRight size={14} aria-hidden="true" /><span title={name}>{name}</span>
       </button>
     </h3>
     <div id={id} hidden={!expanded}>{children}</div>
