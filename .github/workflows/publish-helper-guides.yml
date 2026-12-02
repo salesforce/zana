@@ -51,6 +51,8 @@ jobs:
           fi
       - name: Build and publish the reviewed guide catalog
         shell: bash
+        env:
+          HELPER_GUIDES_DEPLOY_KEY: ${{ secrets.HELPER_GUIDES_DEPLOY_KEY }}
         run: |
           source_sha=$(git rev-parse HEAD)
           output="$RUNNER_TEMP/catalog.json"
@@ -74,4 +76,10 @@ jobs:
             exit 0
           fi
           commit=$(git commit-tree "$tree" "${parents[@]}" -m "Publish Zana Helper guides from $source_sha")
-          git push origin "$commit:$ref"
+          # GITHUB_TOKEN cannot bypass the branch ruleset. Push with the deploy
+          # key, which is the ruleset's only bypass actor.
+          key="$RUNNER_TEMP/helper-guides-deploy-key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$HELPER_GUIDES_DEPLOY_KEY" > "$key")
+          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git push "git@github.com:$GITHUB_REPOSITORY.git" "$commit:$ref"
