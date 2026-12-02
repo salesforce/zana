@@ -120,7 +120,7 @@ describe('kept-card trim set', () => {
     const others = [
       session('sh', { status: 'exited', finishedAt: 1, profile: 'shell' } as never),
       session('sc', { status: 'exited', finishedAt: 2, scheduled: true } as never),
-      session('co', { status: 'exited', finishedAt: 3, cohort: { role: 'orchestrator' } } as never)
+      session('co', { status: 'exited', finishedAt: 3, cohort: { role: 'worker', executionId: 'e1' } } as never)
     ];
     useData.setState({ cliFriendlyModeEnabled: true, terminals: { [PID]: [...others, ...keepers, session('live')] } });
     await useData.getState().closeTerminal('live', PID, { keepFinished: true });
