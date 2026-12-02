@@ -258,6 +258,13 @@ describe('isRecentlyFinished — finished-list auto-dismiss', () => {
     expect(isRecentlyFinished(session({ status: 'running' }), now, true)).toBe(false);
   });
 
+  it('keeps a finished non-worker cohort member (an orchestrator) but not a worker seat', () => {
+    const old = { status: 'exited' as const, finishedAt: 0 };
+    const now = FINISHED_LINGER_MS * 10;
+    expect(isRecentlyFinished(session({ ...old, cohort: { executionId: 'e', role: 'orchestrator' } as never }), now, true)).toBe(true);
+    expect(isRecentlyFinished(session({ ...old, cohort: { role: 'worker' } as never }), now, true)).toBe(true);
+  });
+
   it('never auto-dismisses a Done card kept across a restart (#853)', () => {
     const s = session({ status: 'exited', remembered: true, finishedAt: NOW - 10 * FINISHED_LINGER_MS });
     expect(isRecentlyFinished(s, NOW)).toBe(true);

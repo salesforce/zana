@@ -73,6 +73,9 @@ export async function startLoopbackSshd(): Promise<LoopbackSshd | string> {
     ].join('\n'));
     child = spawn(SSHD, ['-D', '-e', '-f', sshdConfig], { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
+    let spawnError = '';
+    // A missing sshd binary emits 'error' (ENOENT) rather than exiting; without a listener it would crash the worker.
+    child.once('error', (error) => { spawnError = error.message; });
     child.stderr?.on('data', (chunk) => { stderr += String(chunk); });
     const alias = 'zcc-e2e-loopback';
     const sshConfig = join(dir, 'ssh_config');
@@ -92,6 +95,7 @@ export async function startLoopbackSshd(): Promise<LoopbackSshd | string> {
     // Wait until a real login works; an early exit means sshd could not start.
     const deadline = Date.now() + 10_000;
     for (;;) {
+      if (spawnError) { stop(); return `sshd failed to start: ${spawnError}`; }
       if (child.exitCode !== null) { stop(); return `sshd exited: ${stderr.trim().slice(-300) || child.exitCode}`; }
       try {
         execFileSync('ssh', ['-F', sshConfig, alias, 'true'], { stdio: 'ignore', timeout: 5_000 });

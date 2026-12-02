@@ -79,3 +79,23 @@ describe('hydrateKeptFinished', () => {
     expect(ids()).not.toContain('s0');
   });
 });
+
+describe('markExited under CLI-friendly mode', () => {
+  const live = (id: string, over: Partial<TerminalSession> = {}) =>
+    ({ ...done(id), status: 'running', remembered: undefined, finishedAt: undefined, ...over }) as TerminalSession;
+
+  it('marks a kept CLI agent remembered so it outlives the setting being turned off', () => {
+    useData.setState({ cliFriendlyModeEnabled: true, terminals: { [PID]: [live('a'), live('sh', { profile: 'shell' }), live('w', { cohort: { executionId: 'e', role: 'worker' } as never })] } });
+    for (const id of ['a', 'sh', 'w']) useData.getState().markExited(id);
+    const by = (id: string) => useData.getState().terminals[PID]?.find((t) => t.id === id);
+    expect(by('a')?.remembered).toBe(true);
+    expect(by('sh')?.remembered).toBeUndefined();
+    expect(by('w')?.remembered).toBeUndefined();
+  });
+
+  it('does not mark anything remembered when the setting is off', () => {
+    useData.setState({ cliFriendlyModeEnabled: false, terminals: { [PID]: [live('a')] } });
+    useData.getState().markExited('a');
+    expect(useData.getState().terminals[PID]?.[0].remembered).toBeUndefined();
+  });
+});

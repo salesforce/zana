@@ -1303,8 +1303,13 @@ const launchAuthorization = new LaunchAuthorizationService({
 function isKeepableSession(sessionId: string): boolean {
   const entry = restoreCapabilities.findSession(sessionId);
   if (!entry) return false;
-  const cohort = entry.request?.cohort;
-  return !(cohort?.role === 'worker' && cohort.executionId);
+  const request = entry.request;
+  const cohort = request?.cohort;
+  if (cohort?.role === 'worker' && cohort.executionId) return false;
+  // Same set the Done list shows (isRememberedCapability): a shell, a scheduled run or a background run has no
+  // card to Dismiss, so keeping it would only eat the per-Project cap.
+  if (request?.scheduled || (request?.headless && cohort?.role !== 'worker')) return false;
+  return (entry.sessionProfile ?? request?.profile) !== 'shell';
 }
 
 /** Drops the oldest kept entries of a Project beyond the cap, so the ledger cannot grow without bound. */
@@ -11791,7 +11796,7 @@ app.on('before-quit', (event) => {
   try {
     if (isCliFriendlyMode(store.getConfig())) {
       for (const session of ptys.listEndingAtShutdown()) {
-        if (session.scheduled || session.profile === 'shell' || !isKeepableSession(session.id)) continue;
+        if (!isKeepableSession(session.id)) continue;
         refreshRestoreCapability({ ...session, status: 'exited' });
         keepAndTrim(session.id, session.projectId);
       }
