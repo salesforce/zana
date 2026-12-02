@@ -925,6 +925,9 @@ export interface CcApi {
      * isn't a blank buffer. Empty string when nothing is buffered.
      */
     backlog(sessionId: string): Promise<string>;
+    /** Local desktop lease for a native surface displaying this existing agent. */
+    openAttachment?(projectId: string, sessionId: string): Promise<{ id: string }>;
+    closeAttachment?(id: string): Promise<void>;
     /** Hosted terminals carry UTF-16 offsets across retained snapshots and events. */
     backlogSnapshot?(sessionId: string, signal?: AbortSignal): Promise<string | { text: string; startOffset: number; endOffset: number }>;
     /**

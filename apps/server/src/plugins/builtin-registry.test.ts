@@ -29,6 +29,7 @@ it('accepts the engine requirements of every automatically installed bundled plu
 
 const EXPECTED_CATEGORIES: Record<string, (typeof PLUGIN_CATALOG_CATEGORIES)[number]> = {
   'provider-usage': 'Agent interaction',
+  'herdr-preview': 'Interface',
   bots: 'Agent interaction',
   'slack-bridge-2ff2': 'Agent interaction',
   'ask-user-question': 'Agent interaction',
@@ -72,6 +73,7 @@ const EXPECTED_CATEGORIES: Record<string, (typeof PLUGIN_CATALOG_CATEGORIES)[num
 
 const EXPECTED_ICONS: Record<string, string> = {
   'provider-usage': 'Gauge',
+  'herdr-preview': 'Terminal',
   bots: 'Bot',
   'slack-bridge-2ff2': './icons/slack.png',
   'ask-user-question': 'CircleHelp',

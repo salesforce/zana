@@ -96,6 +96,18 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         firstParty: ['Library', 'Salesforce']
       },
       {
+        id: 'experimental_cliAgentTerminal',
+        title: 'CLI Agent terminal',
+        summary: 'Display an interactive local CLI Agent in its project tab or inspector.',
+        apiSymbols: ['PluginAppSlots.experimental_cliAgentTerminal', 'PluginCliAgentTerminalProps', 'PluginCliAgentTerminalRegistration'],
+        bullets: [
+          'Register a component with an id. The host supplies the CLI profile, title, projectId, sessionId and a scoped attachmentId.',
+          'The component stays mounted when the user moves between docks. Use active to manage focus and drawing, and release your client on unmount.',
+          'Call onUnavailable() if the client cannot attach. The host restores the standard terminal for the same running session.'
+        ],
+        experimental: true
+      },
+      {
         id: 'experimental_agentsView',
         title: 'Agents view',
         summary: 'Add a layout after Board, List and Flow in the global and project Agents view selectors.',

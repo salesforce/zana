@@ -16,6 +16,7 @@ import type {
   PluginThreadCardActionRegistration,
   PluginAgentsBoardActionRegistration,
   PluginAgentsBoardThreadToggleRegistration,
+  PluginCliAgentTerminalRegistration,
   PluginAgentsViewRegistration,
   PluginCommandPaletteActionRegistration,
   PluginMessageDirectiveRegistration,
@@ -79,6 +80,7 @@ function emptySnapshot() {
     threadCardActions: [] as PluginThreadCardActionRegistration[],
     agentsBoardActions: [] as PluginAgentsBoardActionRegistration[],
     agentsBoardThreadToggles: [] as PluginAgentsBoardThreadToggleRegistration[],
+    cliAgentTerminals: [] as PluginCliAgentTerminalRegistration[],
     agentsViews: [] as PluginAgentsViewRegistration[],
     timelineRenderers: [] as PluginTimelineRendererRegistration[],
     commandPaletteActions: [] as PluginCommandPaletteActionRegistration[],
@@ -117,6 +119,7 @@ function rebuildSnapshot(): void {
     threadCardActions: orderedSets.flatMap((set) => set.threadCardActions),
     agentsBoardActions: orderedSets.flatMap((set) => set.agentsBoardActions),
     agentsBoardThreadToggles: orderedSets.flatMap((set) => set.agentsBoardThreadToggles ?? []),
+    cliAgentTerminals: orderedSets.flatMap((set) => set.cliAgentTerminals ?? []),
     agentsViews: orderedSets.flatMap((set) => set.agentsViews),
     timelineRenderers: orderedSets.flatMap((set) => set.timelineRenderers),
     commandPaletteActions: orderedSets.flatMap((set) => set.commandPaletteActions),
@@ -320,6 +323,11 @@ export function arrangePluginNavPanels(
     else visible.push(panel);
   }
   return { visible, hidden, normalizedOrder };
+}
+
+/** Only one component may own a PTY display. Registrations are ordered by plugin id. */
+export function getCliAgentTerminal(): PluginCliAgentTerminalRegistration | undefined {
+  return snapshot.cliAgentTerminals[0];
 }
 
 export function listAgentsViews(): PluginAgentsViewRegistration[] {

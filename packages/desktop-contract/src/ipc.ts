@@ -85,6 +85,8 @@ export const IPC = {
      *  which mounts after the pty already printed) can replay it into a fresh
      *  xterm instead of showing a blank buffer. */
     backlog: 'terminals:backlog',
+    openAttachment: 'terminals:openAttachment',
+    closeAttachment: 'terminals:closeAttachment',
     /** Native CLI plan snapshot for a Plan-mode inspector (sessionId only). */
     cliPlan: 'terminals:cliPlan',
     cliPlanWatch: 'terminals:cliPlanWatch',

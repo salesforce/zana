@@ -1,5 +1,5 @@
 // Terminal color-theme registry (id + label only — the actual xterm ITheme
-// palettes live renderer-side in `apps/app/src/lib/terminalThemes.ts`, which
+// palettes live renderer-side in `packages/ui/src/terminal-palettes.ts`, which
 // paints the canvas). This shared module is the single source of truth for
 // WHICH terminal themes exist, so both the untrusted-renderer validation in
 // main's `normalizeConfig` (rule 1) and the Settings dropdown agree on the set

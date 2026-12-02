@@ -49,6 +49,7 @@ import {
 } from './runtime/host-plugin-gates.js';
 import { createInteractionResponder } from './interaction-proof.js';
 import { registerInteractionResponseIpc } from './ipc/interaction-response.js';
+import { registerTerminalAttachmentIpc } from './ipc/terminal-attachments.js';
 import { cliHostProblem, teamHostProblem } from './ipc/cli-host-guard.js';
 import { SHARED_PRODUCT_EVENTS } from '@zana-ai/zcc-contracts/shared-product';
 import { SharedClient, allowsSharedNavigation } from './window/shared-client.js';
@@ -9489,6 +9490,10 @@ const pluginApprovalHandler = createPluginApprovalHandler({
 });
 
 function registerIpc() {
+  const disposeAttachments = registerTerminalAttachmentIpc(safeHandleFromWindow, {
+    ptys, localProjects: () => localMetadataStore.listProjects(), localHostId
+  });
+  app.once('will-quit', disposeAttachments);
   registerInteractionResponseIpc(safeHandleFromWindow, createInteractionResponder({ serverUrl: productServerUrl, secret: ensureProductServerCredential }), {
     listApps: listApprovalApps,
     showSheet: showNativeApprovalSheet

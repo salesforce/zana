@@ -48,6 +48,7 @@ const SLOT_SURFACE_IDS = [
   'messageAction',
   'experimental_agentCardAction',
   'experimental_agentsBoardAction',
+  'experimental_cliAgentTerminal',
   'experimental_agentsView',
   'experimental_timelineRenderer',
   'commandPaletteAction',
