@@ -62,3 +62,12 @@ overrides:
   'minimatch@10': 11.0.9
   'minimatch@9': 11.0.9
   'esbuild@0.18': 0.25.12
+  'ws@7': 7.5.14
+  'terser@5': 5.51.3
+  'node-forge@1': 1.4.4
+  'ws@8': 8.23.1
+  # GHSA-25mm-r35j-6hgm affects tar 7.5.22 to 7.x and is fixed only in 8, but tar 8
+  # dropped the stream form of extract() that node-gyp and cmake-js call (it throws
+  # "extract needs input or file"). 7.5.21 is the newest 7.x release with no advisory.
+  # Drop this pin when those packages move to tar 8.
+  'tar@7': 7.5.21
