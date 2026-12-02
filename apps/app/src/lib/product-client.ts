@@ -508,6 +508,7 @@ function httpProduct(): Pick<
       verifyTmux: async () => ({ installed: false, installHint: 'tmux requires the desktop app' }),
       listTmuxRestoreCandidates: async () => [],
       listRememberedSessions: async () => [],
+      listKeptFinishedSessions: async () => [],
       list: async (projectId: string) => {
         const body = await terminalRoster();
         return body.sessions.filter((session) => session.projectId === projectId);

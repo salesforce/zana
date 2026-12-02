@@ -12,6 +12,7 @@ import { isClaudeProfile } from '../lib/launchProfile.js';
 import { resolveIcon } from '../lib/resolveIcon.js';
 import { getScopedProjectId } from '../lib/windowScope.js';
 import { getAgentSessionRoutePath } from '../lib/route-paths.js';
+import { inspectAgentSession } from '../lib/inspect-session.js';
 import { openAgentSessionInSplit } from '../lib/split-layout/openThreadInSplit.js';
 import { isCompactViewport } from '../hooks/useIsCompactViewport.js';
 import { useRouteState } from '../hooks/useRouteState.js';
@@ -144,6 +145,9 @@ export async function resumeFinishedAgent(
     toast: (message: string, kind: 'info' | 'error') => void;
   }
 ): Promise<void> {
+  // Single flight: a second click while the restore is pending would reserve the same entry and fail.
+  if (resumesInFlight.has(sessionId)) return;
+  resumesInFlight.add(sessionId);
   deps.toast('Resuming agent…', 'info');
   try {
     const created = await deps.restartTerminal(sessionId, projectId);
@@ -151,8 +155,12 @@ export async function resumeFinishedAgent(
   } catch (err) {
     console.error(`resume agent ${sessionId} failed`, err);
     deps.toast('Could not resume the agent', 'error');
+  } finally {
+    resumesInFlight.delete(sessionId);
   }
 }
+
+const resumesInFlight = new Set<string>();
 
 /** Live agents archive: the process stops and the conversation stays in History. Plain shells keep Delete. */
 export function cliAgentArchives(session: Pick<TerminalSession, 'status' | 'profile'>): boolean {
@@ -260,7 +268,7 @@ export function cliAgentRemoveTitle(
       return archives ? archiveBoardTitle(keepsHistory) : "Terminate the agent's process and close this view";
     case 'board':
     default:
-      if (exited) return 'Dismiss this finished agent from the board';
+      if (exited) return 'Dismiss this finished agent from the board. Its saved session is removed too.';
       return archives ? archiveBoardTitle(keepsHistory) : 'Terminate this agent and remove it from the board';
   }
 }
@@ -456,6 +464,8 @@ export function AgentCardMenu({ menu, setMenu, actions }: AgentCardMenuProps) {
     cliAgentKeepsHistory(card.session, s.projects.find((p) => p.id === card.projectId))
   );
   const canReconnect = exited && isRemote;
+  // CLI-friendly mode: a finished card has one way back, Open, which continues the conversation (same as clicking the card), so no separate Restart.
+  const resumes = useData((s) => opensByResuming(card.session, s.cliFriendlyModeEnabled));
   // "Mark as Idle" clears the "Needs you" lane. A card reaches that lane two ways
   // (see AgentBoard LANES): a real `blocked` overlay, OR a triage-promoted idle
   // agent (its state is `idle`, not `blocked`). Offer the action for BOTH so a
@@ -477,10 +487,18 @@ export function AgentCardMenu({ menu, setMenu, actions }: AgentCardMenuProps) {
         type="button"
         onClick={() => {
           setMenu(null);
+          if (resumes) {
+            void resumeFinishedAgent(card.session.id, card.projectId, {
+              restartTerminal: (sid, pid) => useData.getState().restartTerminal(sid, pid),
+              open: (newId) => inspectAgentSession(newId, card.projectId, navigate),
+              toast: (message, kind) => useUi.getState().pushToast(message, kind)
+            });
+            return;
+          }
           navigate(getAgentSessionRoutePath(card.session.id, menuProjectId));
         }}
       >
-        {exited ? 'View' : 'Open'}
+        {exited && !resumes ? 'View' : 'Open'}
       </button>
       <button
         type="button"
@@ -521,7 +539,7 @@ export function AgentCardMenu({ menu, setMenu, actions }: AgentCardMenuProps) {
           Mark as Idle
         </button>
       )}
-      <button
+      {!resumes && <button
         onClick={() => { setMenu(null); actions.restart(card); }}
         title={
           exited
@@ -530,7 +548,7 @@ export function AgentCardMenu({ menu, setMenu, actions }: AgentCardMenuProps) {
         }
       >
         {exited ? 'Restart' : 'Restart…'}
-      </button>
+      </button>}
       {!exited && (
         <button
           onClick={() => { setMenu(null); actions.toggleBackground(card); }}

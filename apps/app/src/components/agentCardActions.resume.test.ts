@@ -40,4 +40,18 @@ describe('resumeFinishedAgent', () => {
     expect(d.toast).toHaveBeenLastCalledWith('Could not resume the agent', 'error');
     spy.mockRestore();
   });
+  it('ignores a second Open while the first resume is pending', async () => {
+    let release!: (v: { id: string }) => void;
+    const d = mk(() => new Promise<{ id: string }>((resolve) => { release = resolve; }));
+    const first = resumeFinishedAgent('old', 'p', d);
+    await resumeFinishedAgent('old', 'p', d);
+    expect(d.restartTerminal).toHaveBeenCalledTimes(1);
+    release({ id: 'new' });
+    await first;
+    expect(d.open).toHaveBeenCalledTimes(1);
+    // Free again afterwards.
+    const again = mk(async () => ({ id: 'n2' }));
+    await resumeFinishedAgent('old', 'p', again);
+    expect(again.restartTerminal).toHaveBeenCalledTimes(1);
+  });
 });

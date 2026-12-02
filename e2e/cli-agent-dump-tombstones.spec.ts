@@ -16,6 +16,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { makeFakeAgentBinary } from './sdk/harness.js';
 import { isolateTmuxEnvironment } from './fixtures/tmux-isolation.js';
+import { stubNativeDialogs, nativeDialogCalls } from './sdk/native-dialog.js';
 
 test.setTimeout(180_000);
 
@@ -148,6 +149,77 @@ test('dead CLI ledger cards are not painted after reboot', async ({ home }) => {
 });
 
 /**
+ * Issue #853 — kept Done cards come back after a relaunch. Two-boot: register a project, stop, seed a
+ * `kept` ledger entry (and an unkept one) into the isolated userData, boot again.
+ */
+for (const modeOn of [true, false]) {
+  test(`kept Done card returns after relaunch with the setting ${modeOn ? 'on' : 'off'}; unkept entry stays hidden (#853)`, async ({ home }) => {
+    const projectDir = mkdtempSync(join(tmpdir(), 'zcc-kept-relaunch-'));
+    const keptTitle = `KEPT-${randomUUID().slice(0, 8)}`;
+    const unkeptTitle = `UNKEPT-${randomUUID().slice(0, 8)}`;
+    const keptCapId = randomUUID();
+    const hoursAgo = Date.now() - 4 * 60 * 60 * 1000;
+    let projectId = '';
+    const first = await launchApp(home);
+    try {
+      projectId = await first.window.evaluate(async (path) => {
+        const res = await window.cc.projects.add(path);
+        const proj = (res && 'ok' in res ? (res as { value: { id: string } }).value : res) as { id: string };
+        return proj.id;
+      }, projectDir);
+      await first.window.evaluate((on) => window.cc.config.set({ cliFriendlyModeEnabled: on } as never), modeOn);
+    } finally {
+      await stop(first);
+    }
+    const entry = (id: string, title: string, kept: boolean) => ({
+      id,
+      request: { projectId, profile: 'pi', cwd: projectDir, cols: 80, rows: 24, title },
+      sessionId: randomUUID(),
+      sessionProfile: 'pi',
+      sessionTitle: title,
+      createdAt: hoursAgo,
+      exitedAt: hoursAgo + 1_000,
+      ...(kept ? { kept: true } : {})
+    });
+    writeFileSync(
+      join(home, 'electron-user-data', 'restore-capabilities.json'),
+      JSON.stringify({ version: 1, entries: [entry(keptCapId, keptTitle, true), entry(randomUUID(), unkeptTitle, false)] })
+    );
+    const second = await launchApp(home);
+    try {
+      await expect
+        .poll(
+          async () => second.window.evaluate(async (pid) => (await window.cc.terminals.list(pid)).map((t) => t.title), projectId),
+          { timeout: 20_000 }
+        )
+        .toEqual([]);
+      const kept = await second.window.evaluate(() => window.cc.terminals.listKeptFinishedSessions());
+      expect(kept.map((s) => s.title)).toEqual([keptTitle]);
+      expect(kept[0]).toMatchObject({ status: 'exited', remembered: true });
+      const row = second.window.locator('.project-item').filter({ hasText: projectDir.split('/').pop()! }).first();
+      await row.click();
+      await second.window.locator('[data-testid="project-nav-agents"]').click();
+      await expect(second.window.locator('.agents-board')).toBeVisible({ timeout: 15_000 });
+      await expect(second.window.locator('.agent-card').filter({ hasText: keptTitle })).toHaveCount(1, { timeout: 15_000 });
+      await expect(second.window.getByText(unkeptTitle, { exact: true })).toHaveCount(0);
+      // Dismiss forgets the saved entry too.
+      await second.window.locator('.agent-card').filter({ hasText: keptTitle }).first().click({ button: 'right' });
+      await second.window.locator('.tab-context-menu').getByRole('button', { name: 'Dismiss', exact: true }).click();
+      await expect(second.window.locator('.agent-card').filter({ hasText: keptTitle })).toHaveCount(0);
+      await expect
+        .poll(() => {
+          const ledger = JSON.parse(readFileSync(join(home, 'electron-user-data', 'restore-capabilities.json'), 'utf8')).entries as Array<{ id: string }>;
+          return ledger.some((e) => e.id === keptCapId);
+        })
+        .toBe(false);
+    } finally {
+      await stop(second);
+      rmSync(projectDir, { recursive: true, force: true });
+    }
+  });
+}
+
+/**
  * Issue #852 — "Keep finished CLI agents on the board" (`cliFriendlyModeEnabled`, off by default).
  *
  * Built-Electron cases against a real fake CLI pty and the real restore ledger
@@ -256,6 +328,62 @@ async function cardMenu(f: KeepFixture, title: string, item: string): Promise<vo
 const listed = (f: KeepFixture) =>
   f.win.evaluate((pid) => window.cc.terminals.list(pid), f.projectId);
 
+test.describe('agents running at quit come back as Done cards (#853)', () => {
+  test('quit with a live agent and the setting on: dialog line, then a Done card after relaunch', async ({ home }) => {
+    // tmuxScope 'off': a tmux-backed agent survives the quit and reattaches, so only plain ptys end at quit.
+    const f = await keepFixture(home, true, { config: { confirmQuitOnLiveSessions: true, tmuxScope: 'off' } });
+    let second: AppHandle | undefined;
+    try {
+      await f.create('Quit Keep');
+      await f.openBoard();
+      await expect(f.card('Quit Keep')).toHaveCount(1);
+      await stubNativeDialogs(f.app.electron, [0]);
+      // The confirmed quit closes the app before recorded calls can be read, so persist the detail first.
+      const detailFile = join(home, 'quit-dialog-detail.txt');
+      await f.app.electron.evaluate(({ dialog }, file) => {
+        const record = dialog.showMessageBox;
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+          const options = (args.length === 2 ? args[1] : args[0]) as { detail?: string };
+          process.getBuiltinModule('node:fs').writeFileSync(file, options.detail ?? '');
+          return (record as (...a: unknown[]) => Promise<unknown>)(...args);
+        }) as typeof dialog.showMessageBox;
+      }, detailFile);
+      const closed = f.app.electron.waitForEvent('close');
+      await f.app.electron.evaluate(({ app }) => app.quit());
+      await closed;
+      expect(readFileSync(detailFile, 'utf8')).toContain('Running agents stay on the board and can be reopened when you relaunch Zana.');
+      second = await launchApp(home, { e2e: true, initialConfig: { sponsorPromptDismissed: true, agentsBoardView: 'board' } });
+      await dismissConsentOverlays(second.window);
+      const kept = await second.window.evaluate(() => window.cc.terminals.listKeptFinishedSessions());
+      expect(kept.map((row) => row.title)).toContain('Quit Keep');
+      await second.window.locator('.nav-item').filter({ hasText: 'Agents' }).first().click();
+      const done = second.window.locator('[data-board-column="done"]');
+      await expect(done.locator('.agent-card').filter({ hasText: 'Quit Keep' })).toHaveCount(1, { timeout: 15_000 });
+    } finally {
+      if (second) await stop(second);
+      await f.cleanup();
+    }
+  });
+
+  test('quit with a live agent and the setting off: no Done card after relaunch', async ({ home }) => {
+    const f = await keepFixture(home, false, { config: { confirmQuitOnLiveSessions: true, tmuxScope: 'off' } });
+    let second: AppHandle | undefined;
+    try {
+      await f.create('Quit Off');
+      await stubNativeDialogs(f.app.electron, [0]);
+      const closed = f.app.electron.waitForEvent('close');
+      await f.app.electron.evaluate(({ app }) => app.quit());
+      await closed;
+      second = await launchApp(home, { e2e: true, initialConfig: { sponsorPromptDismissed: true } });
+      const kept = await second.window.evaluate(() => window.cc.terminals.listKeptFinishedSessions());
+      expect(kept.map((row) => row.title)).not.toContain('Quit Off');
+    } finally {
+      if (second) await stop(second);
+      await f.cleanup();
+    }
+  });
+});
+
 test.describe('keep finished CLI agents on the board (#852)', () => {
   test('setting off: closing the agent tab removes the card', async ({ home }) => {
     const f = await keepFixture(home, false);
@@ -288,7 +416,7 @@ test.describe('keep finished CLI agents on the board (#852)', () => {
       const remembered = await f.win.evaluate(() => window.cc.terminals.listRememberedSessions());
       expect(remembered.some((s) => s.title === 'Keep On' && s.status === 'exited')).toBe(true);
 
-      await cardMenu(f, 'Keep On', 'Restart');
+      await cardMenu(f, 'Keep On', 'Open');
       await expect
         .poll(async () => (await listed(f)).filter((s) => s.title === 'Keep On' && s.status !== 'exited').length, { timeout: 20_000 })
         .toBe(1);
@@ -438,7 +566,7 @@ for (const enabled of [false, true]) {
           console.log(`[${path}/${label}] remembered: ${JSON.stringify(remembered.map((s) => ({ id: s.id === id, title: s.title, status: s.status })))}`);
           expect(remembered.some((s) => s.id === id && s.status === 'exited')).toBe(true);
           // Resume
-          await cardMenu(f, 'ready', 'Restart');
+          await cardMenu(f, 'ready', enabled ? 'Open' : 'Restart');
           await expect
             .poll(async () => (await listed(f)).filter((s) => s.status !== 'exited').length, { timeout: 20_000 })
             .toBe(1);

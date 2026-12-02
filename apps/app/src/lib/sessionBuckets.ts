@@ -15,8 +15,12 @@ export const FINISHED_LINGER_MS = 60_000;
  * stamp (shouldn't happen — store.ts stamps it on exit) counts as recent so a
  * missing timestamp never hides it prematurely.
  */
-export function isRecentlyFinished(session: TerminalSession, now: number): boolean {
+export function isRecentlyFinished(session: TerminalSession, now: number, keepFinished = false): boolean {
   if (session.status !== 'exited') return false;
+  // CLI-friendly mode keeps a finished, user-opened CLI agent until the user dismisses it (#852/#853); same set main keeps.
+  if (keepFinished && !session.scheduled && session.profile !== 'shell' && !session.cohort) return true;
+  // A Done card kept across a restart (#853) stays until the user dismisses it; the linger is for live-run tombstones.
+  if (session.remembered) return true;
   if (typeof session.finishedAt !== 'number') return true;
   return now - session.finishedAt <= FINISHED_LINGER_MS;
 }

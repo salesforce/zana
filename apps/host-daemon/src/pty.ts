@@ -4283,6 +4283,16 @@ export class PtyManager extends EventEmitter {
     return true;
   }
 
+  /**
+   * Live sessions {@link killAll} (with `preserveLocalTmux`) will terminate: not local-tmux-backed and
+   * not remote-tmux-wrapped, so they cannot be reattached after the app quits.
+   */
+  listEndingAtShutdown(): TerminalSession[] {
+    return [...this.live.values()]
+      .filter((l) => !l.localTmuxBacked && !l.session.remoteTmuxId && l.session.status !== 'exited')
+      .map((l) => l.session);
+  }
+
   killAll(opts?: { preserveLocalTmux?: boolean }) {
     for (const [id, live] of this.live) {
       if (opts?.preserveLocalTmux && live.localTmuxBacked) continue;
