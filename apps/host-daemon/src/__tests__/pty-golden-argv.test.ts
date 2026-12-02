@@ -165,7 +165,11 @@ const SESSION_ENV_KEYS = [
   'ZCC_PROJECT_ID',
   'ZCC_THREAD_ID',
   'CLAUDE_CODE_ENABLE_AUTO_MODE',
-  'MASTRACODE_YOLO'
+  'MASTRACODE_YOLO',
+  // The launcher defaults a UTF-8 locale when none was inherited (#857), so it
+  // is part of the launch contract. LC_ALL / LC_CTYPE are not listed: a user who
+  // set one is left alone and nothing is defaulted, which env.test.ts asserts.
+  'LANG'
   // NODE_OPTIONS deliberately excluded: it inherits the parent (vitest's own
   // --max-old-space-size), so it's machine-dependent. Covered separately via
   // the pure applyHeapCeiling assertions above.

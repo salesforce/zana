@@ -28,6 +28,7 @@ import {
   experimental_defineProviderBridge,
   mimeTypeFromExtension,
   runBridgeRequest,
+  withDefaultUtf8Locale,
   withoutBridgeRuntimeEnv,
 } from "@zana-ai/zcc-provider-bridge-protocol/bridge-kit";
 import type { BridgeJsonRpcResponse } from "@zana-ai/zcc-provider-bridge-protocol/bridge-kit";
@@ -755,7 +756,7 @@ async function loadAgentModelCatalog(
       {
         ...(listCommand.cwd !== undefined ? { cwd: listCommand.cwd } : {}),
         env: {
-          ...withoutBridgeRuntimeEnv(process.env),
+          ...withDefaultUtf8Locale(withoutBridgeRuntimeEnv(process.env)),
           ...(listCommand.envVars ?? {}),
         },
         timeout: MODEL_LIST_TIMEOUT_MS,
@@ -815,7 +816,7 @@ async function loadSessionDiscoveredModels(
   }
 
   const childEnv = {
-    ...withoutBridgeRuntimeEnv(process.env),
+    ...withDefaultUtf8Locale(withoutBridgeRuntimeEnv(process.env)),
     ...(agent.envVars ?? {}),
   };
   const connection = createAcpAgentConnection({
@@ -1786,7 +1787,7 @@ async function startAgentSession(
   const agentLabel = [params.agent.command, ...params.agent.args].join(" ");
   let session: AcpThreadSession;
   const childEnv = {
-    ...withoutBridgeRuntimeEnv(process.env),
+    ...withDefaultUtf8Locale(withoutBridgeRuntimeEnv(process.env)),
     ...params.envVars,
     ...dialect.launchEnv?.(params.permissionMode),
   };

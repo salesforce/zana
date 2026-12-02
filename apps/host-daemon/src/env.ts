@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NoShellFoundError, resolveDefaultShell, type ShellProbe } from '@zana-ai/zcc-process-utils';
+import { withDefaultUtf8Locale } from '@zana-ai/zcc-provider-bridge-protocol/bridge-kit';
 
 /**
  * PATH repair for GUI launches.
@@ -272,7 +273,16 @@ export function stripInheritedClaudeSession(env: Record<string, string>): void {
 }
 
 /**
- * Advertise a color-capable interactive TTY to agent CLIs.
+ * The UTF-8 locale given to a child whose environment names none. The rule
+ * lives in `@zana-ai/zcc-provider-bridge-protocol/bridge-kit` and is applied
+ * here for the PTY and in the ACP bridge for agent children, so the two paths
+ * cannot drift.
+ */
+export { DEFAULT_UTF8_LOCALE } from '@zana-ai/zcc-provider-bridge-protocol/bridge-kit';
+
+/**
+ * Advertise a color-capable interactive TTY to agent CLIs, and a UTF-8 locale
+ * when none was inherited.
  *
  * The host daemon inherits whatever launched it (`pnpm dev:web` from Cursor
  * often sets `CI=1` / `NO_COLOR`). Ink and Claude Code treat those as "dumb
@@ -280,14 +290,21 @@ export function stripInheritedClaudeSession(env: Record<string, string>): void {
  * in default foreground. Finder-launched Electron is unaffected. Always force
  * `TERM` + `COLORTERM` and drop the disable flags at the same choke point as
  * {@link stripInheritedClaudeSession}.
+ *
+ * A Finder or Dock launch may also hand the app no `LANG` / `LC_*` at all, and a
+ * CLI agent started that way mangles accented text (#857). tmux paths already
+ * force UTF-8 (`tmux -u`); the plain PTY gets it here. A locale the user set is
+ * never overridden. Windows is left alone: a POSIX locale is not verified there,
+ * and a WSL or Git Bash session brings its own.
  */
-export function ensureInteractiveTerminalEnv(env: Record<string, string>): void {
+export function ensureInteractiveTerminalEnv(env: Record<string, string>, platform: NodeJS.Platform = process.platform): void {
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   delete env.CI;
   delete env.NO_COLOR;
   const forceColor = env.FORCE_COLOR?.trim().toLowerCase();
   if (forceColor === '0' || forceColor === 'false') delete env.FORCE_COLOR;
+  withDefaultUtf8Locale(env, platform);
 }
 
 /** The PATH a Finder or Dock launch already hands to an app. */

@@ -17,8 +17,10 @@ import {
   nodePrefixBinDirs,
   stripInheritedClaudeSession,
   ensureInteractiveTerminalEnv,
+  DEFAULT_UTF8_LOCALE,
   INHERITED_CLAUDE_SESSION_VARS
 } from './env.js';
+import { withDefaultUtf8Locale, withoutBridgeRuntimeEnv } from '@zana-ai/zcc-provider-bridge-protocol/bridge-kit';
 
 // The probe gives a login shell 3s. Under a full parallel test run the first
 // exec of a freshly written fake shell can take longer than that, so the probe
@@ -485,6 +487,76 @@ describe('ensureInteractiveTerminalEnv', () => {
     ensureInteractiveTerminalEnv(env);
     expect(env.FORCE_COLOR).toBe('3');
     expect(env.COLORTERM).toBe('truecolor');
+  });
+});
+
+// A Finder or Dock launch can hand the app no locale at all, and a CLI agent
+// started that way mangles accented text (#857). tmux already forces UTF-8; the
+// plain PTY did not. The default is only a default: a locale the user set wins.
+describe('ensureInteractiveTerminalEnv locale', () => {
+  const run = (env: Record<string, string>, platform: NodeJS.Platform = 'darwin') =>
+    ensureInteractiveTerminalEnv(env, platform);
+
+  it('defaults to a UTF-8 locale when none is set', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin' };
+    run(env);
+    expect(env.LANG).toBe(DEFAULT_UTF8_LOCALE);
+    expect(env.LANG).toBe('C.UTF-8');
+  });
+
+  it('never overrides a LANG the user set, even a non-UTF-8 one', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin', LANG: 'de_DE.ISO8859-1' };
+    run(env);
+    expect(env.LANG).toBe('de_DE.ISO8859-1');
+    expect(env.LC_ALL).toBeUndefined();
+    expect(env.LC_CTYPE).toBeUndefined();
+  });
+
+  it('leaves the locale alone when only LC_CTYPE is set', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin', LC_CTYPE: 'fr_FR.UTF-8' };
+    run(env);
+    expect(env.LC_CTYPE).toBe('fr_FR.UTF-8');
+    expect(env.LANG).toBeUndefined();
+  });
+
+  it('leaves the locale alone when only LC_ALL is set', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin', LC_ALL: 'C' };
+    run(env);
+    expect(env.LC_ALL).toBe('C');
+    expect(env.LANG).toBeUndefined();
+  });
+
+  it('treats an empty LANG as unset, since an empty value names no locale', () => {
+    const env: Record<string, string> = { PATH: '/usr/bin', LANG: '' };
+    run(env);
+    expect(env.LANG).toBe(DEFAULT_UTF8_LOCALE);
+  });
+
+  it('sets no locale on Windows, where a POSIX locale is not verified', () => {
+    const env: Record<string, string> = { PATH: 'C:\\Windows' };
+    run(env, 'win32');
+    expect(env.LANG).toBeUndefined();
+    expect(env.LC_ALL).toBeUndefined();
+    expect(env.LC_CTYPE).toBeUndefined();
+  });
+
+  // The ACP bridge builds its agent children's env from the same helper. The PTY
+  // and a Modern thread must agree, or fixing one path would leave the other
+  // mangling accented text.
+  it('agrees with the locale the ACP bridge gives an agent child', () => {
+    const inherited: Record<string, string> = { PATH: '/usr/bin' };
+    const ptyEnv = { ...inherited };
+    const agentChildEnv = withDefaultUtf8Locale(withoutBridgeRuntimeEnv({ ...inherited }));
+    run(ptyEnv);
+    expect(ptyEnv.LANG).toBe(agentChildEnv.LANG);
+    expect(ptyEnv.LANG).toBe(DEFAULT_UTF8_LOCALE);
+
+    const setEnv: Record<string, string> = { PATH: '/usr/bin', LANG: 'de_DE.UTF-8' };
+    const ptySet = { ...setEnv };
+    const agentSet = withDefaultUtf8Locale(withoutBridgeRuntimeEnv({ ...setEnv }));
+    run(ptySet);
+    expect(ptySet.LANG).toBe(agentSet.LANG);
+    expect(ptySet.LANG).toBe('de_DE.UTF-8');
   });
 });
 
