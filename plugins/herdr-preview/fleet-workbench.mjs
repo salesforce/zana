@@ -24,7 +24,7 @@ const demoKind = r => r.workspaceKind ?? '';
 const agentKey = r => JSON.stringify([r.native ? 'native' : 'desktop', r.projectId, demoKind(r), r.native ? r.terminalId : r.sessionId]);
 
 function processFor(bin, args, env, cwd) {
-  const p = spawn(bin, args, { env, cwd, stdio: ['pipe', 'pipe', 'ignore'] });
+  const p = spawn(bin, args, { env, cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   p.on('error', () => {});
   p.stdin.on('error', () => {});
   return p;

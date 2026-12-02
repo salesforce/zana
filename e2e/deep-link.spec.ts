@@ -49,7 +49,7 @@ test('main delivers valid links to the renderer and drops everything else', asyn
   await expect.poll(() => deliveries(app)).toEqual([{ pluginId: 'docs', route: 'peer/join', payload: 'abc_-123' }]);
   // The host opens the plugin's view before handing the payload over.
   await openUrl(app, 'zana-e2e://plugin/plugin-guide/x');
-  await expect.poll(() => win.url()).toContain('plugin-guide');
+  await expect(win).toHaveURL(/\/extensions\/pages\/plugin-guide\/plugin-guide$/, { timeout: 50_000 });
 
   await secondInstance(app, ['/path/to/app', '--flag', 'zana-e2e://plugin/docs/second?d=x%2By']);
   await expect.poll(() => deliveries(app).then((rows) => rows.length)).toBe(3);
@@ -101,6 +101,6 @@ test.describe('an Inbox plugin link', () => {
     await app.window.getByRole('button', { name: /Plugin report/ }).click();
     await app.window.getByRole('link', { name: 'Open in Plugin Guide' }).click();
     await expect.poll(() => deliveries(app)).toContainEqual({ pluginId: 'plugin-guide', route: 'show', payload: 'one/two' });
-    await expect(app.window).toHaveURL(/plugin-guide/);
+    await expect(app.window).toHaveURL(/\/extensions\/pages\/plugin-guide\/plugin-guide$/, { timeout: 50_000 });
   });
 });

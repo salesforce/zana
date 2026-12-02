@@ -19,7 +19,7 @@ export type App = Awaited<ReturnType<typeof launchApp>>;
 
 export async function startFixture(home: string, cwd: string) {
   const binary = process.env.HERDR_E2E_BIN;
-  if (!binary) throw new Error('Run the fixture through e2e/run.mjs.');
+  if (!binary) throw new Error('Run the fixture through e2e/herdr/run.mjs.');
   // Keep both named and direct UNIX socket paths short even on macOS.
   const root = mkdtempSync('/tmp/herdr-e2e-');
   const config = join(root, 'demo.toml');

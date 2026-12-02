@@ -1,4 +1,3 @@
-// Run from the Zana checkout: node --test <plugin>/scripts/xterm-mouse.test.mjs
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';

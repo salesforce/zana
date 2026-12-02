@@ -2,7 +2,7 @@
 
 A deep link routes a click or paste to one plugin inside the running app. It never performs an action: it carries `(pluginId, route, payload)` to the plugin, which must confirm with the user itself.
 
-Plugin links in Inbox reports and thread messages open directly in the desktop app. Use a descriptive Markdown label such as **Open pane**. Main validates the destination when the user clicks.
+Plugin links in Inbox reports and thread messages open directly in the desktop app. Use a descriptive Markdown label such as **Open pane**. Main validates the destination when the user clicks. A link opened during startup waits for the installed plugin’s view to load. If the plugin is disabled, the app prompts the user to enable it.
 
 ## Link format
 

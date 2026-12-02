@@ -20,7 +20,6 @@ const checkout = resolve(positional[0] || process.env.ZCC_CHECKOUT || process.cw
 await access(join(checkout, 'e2e', 'fixtures', 'app.ts')).catch(() => {
   throw new Error('Pass the Zana Command Center checkout to this test runner.');
 });
-await access(join(plugin, 'app.js')).catch(() => { throw new Error('Build the Herdr plugin app.js before testing.'); });
 const binary = await findExecutable('herdr', process.env.HERDR_E2E_BIN);
 const pi = await findExecutable('pi', process.env.HERDR_E2E_PI_BIN);
 const codex = flags.has('--agent-terminal') ? await findExecutable('codex', process.env.HERDR_E2E_CODEX_BIN) : undefined;
