@@ -15,6 +15,11 @@ const project: Project = {
   lastActiveAt: 0
 };
 
+beforeEach(() => {
+  vi.stubGlobal('window', { cc: { sharedClient: { account: vi.fn() } } });
+});
+afterEach(() => vi.unstubAllGlobals());
+
 const h = vi.hoisted(() => {
   const state = {
     nav: 'projects',
@@ -70,7 +75,6 @@ vi.mock('../../store', () => ({
   SIDEBAR_MIN: 256,
   SIDEBAR_MAX: 480
 }));
-vi.mock('../../lib/app-surface.js', async (importOriginal) => ({ ...(await importOriginal<object>()), hasDesktopBridge: () => true }));
 vi.mock('../../modules', () => ({
   useProjectTabModules: () => h.modules
 }));
@@ -438,8 +442,6 @@ describe('ProjectScopedNav shortcut tooltips', () => {
     stubKeybindingStorage();
     vi.stubGlobal('navigator', { platform: 'Linux' });
   });
-  afterEach(() => vi.unstubAllGlobals());
-
   it.each(['focus', 'window'] as const)('adds shortcuts to New Chat, Explorer and Settings in the %s rail', (variant) => {
     const markup = renderNav(<ProjectScopedNav project={project} variant={variant} />);
     expect(anchorTag(markup, 'project-nav-home')).toContain('title="New chat in zana-command-center (Ctrl + N)"');
