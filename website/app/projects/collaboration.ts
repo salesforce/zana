@@ -13,6 +13,8 @@ export type Project = {
   visibility: 'organization' | 'private';
   canWrite: boolean;
   canManage: boolean;
+  canManageSharing?: boolean;
+  assetTeam?: { id: string; name: string };
 };
 export type Selection = {
   org?: string;
@@ -22,6 +24,7 @@ export type Selection = {
   workspace?: string;
   path?: string;
   kind?: string;
+  team?: string;
 };
 export type Navigate = (location: Selection) => void;
 export type Act = (action: () => Promise<void>) => Promise<void>;
@@ -30,7 +33,7 @@ export const roles: Role[] = ['owner', 'admin', 'operator', 'viewer'];
 export const label = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 export function locationFor(selection: Selection) {
   const query = new URLSearchParams();
-  for (const key of ['org', 'project', 'file', 'version', 'workspace', 'path', 'kind'] as const) {
+  for (const key of ['org', 'project', 'file', 'version', 'workspace', 'path', 'kind', 'team'] as const) {
     if (selection[key]) query.set(key, selection[key]);
   }
   return '/projects/' + (query.size ? '?' + query : '');
@@ -65,6 +68,11 @@ export class CollaborationError extends Error {
       workspace_busy: 'Other folder requests are in progress. Try again shortly.',
       workspace_check_pending: 'This folder is being checked. Refresh folders shortly.',
       already_a_member: 'This account already belongs to the organization.',
+      invalid_team_name: 'Enter a team name of 80 characters or fewer.',
+      team_name_conflict: 'A team with this name already exists.',
+      team_limit: 'This organization has reached its team limit.',
+      team_assets_unavailable: 'Team assets are available to current members of this team.',
+      team_lead_requires_operator: 'A Viewer can join a team as a member. Assign an organization role that permits writes before making them a lead.',
       invitation_conflict: 'Cancel the pending invitation before inviting this account with another role.',
       project_successor_required:
         'Choose a successor for the private Projects this member manages, then repeat your change.',

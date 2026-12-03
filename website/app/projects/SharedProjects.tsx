@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OrganizationPeople, ProjectAccess, VisibilityChoice } from './SharingAccess';
+import { OrganizationTeams, ProjectTeamAccess } from './Teams';
 import { ProjectAgentKeys } from './ProjectAgentKeys';
 import { ProjectFiles } from './ProjectFiles';
 import {
@@ -32,7 +33,8 @@ function currentSelection(): Selection {
     version: query.get('version') || undefined,
     workspace: query.get('workspace') || undefined,
     path: query.get('path') || undefined,
-    kind: query.get('kind') || undefined
+    kind: query.get('kind') || undefined,
+    team: query.get('team') || undefined
   };
 }
 
@@ -43,6 +45,7 @@ export function SharedProjects({ googleEnabled = false }: { googleEnabled?: bool
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const page = useRef<HTMLDivElement>(null);
   const refresh = useCallback(() => setEpoch((n) => n + 1), []);
   useEffect(() => {
     const read = () => {
@@ -64,6 +67,9 @@ export function SharedProjects({ googleEnabled = false }: { googleEnabled?: bool
     window.history.pushState(null, '', locationFor(next));
     setSelection(next);
     setError('');
+    if (next.project !== selection.project || next.org !== selection.org) {
+      page.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+    }
   };
   const home = useResource<Home>(signedOut ? null : endpoint('home'), epoch);
   const picked = useResource<Project>(
@@ -93,32 +99,13 @@ export function SharedProjects({ googleEnabled = false }: { googleEnabled?: bool
     typeof window === 'undefined' ? '/projects/' : '/projects/' + window.location.search
   );
   return (
-    <div className={s.page}>
+    <div className={s.page} ref={page}>
       <header className={s.header}>
-        <h1>Shared Projects</h1>
-        {home.data && !signIn && (
-          <div className={s.row}>
-            {home.data.organizations.length > 0 && (
-              <label>
-                Organization
-                <select
-                  aria-label="Organization"
-                  disabled={busy}
-                  value={organization?.id ?? ''}
-                  onChange={(e) => navigate({ org: e.target.value })}
-                >
-                  {!organization && <option value="">Select an organization</option>}
-                  {home.data.organizations.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <button onClick={refresh}>Refresh</button>
-          </div>
-        )}
+        <div>
+          <a className={s.backLink} href="/connect/">‹ Your Zana</a>
+          <h1>Shared Projects</h1>
+        </div>
+        {home.data && !signIn && <button className={s.refresh} onClick={refresh}>Refresh</button>}
       </header>
       <div className={s.stack}>
         {error && !signIn && (
@@ -148,104 +135,125 @@ export function SharedProjects({ googleEnabled = false }: { googleEnabled?: bool
         ) : !home.data ? (
           <p role="status">Loading shared Projects…</p>
         ) : (
-          <>
-            {home.data.invitations.length > 0 && (
-              <section className={s.card}>
-                <h2>Organization invitations</h2>
-                <ul className={s.rows}>
-                  {home.data.invitations.map((i) => (
-                    <li className={s.listRow} key={i.id}>
-                      <span>
-                        {i.organizationName} · {label(i.role)}
-                      </span>
-                      <div className={s.row}>
-                        {[true, false].map((accept) => (
-                          <button
-                            disabled={busy}
-                            key={String(accept)}
-                            onClick={() =>
-                              void act(async () => {
-                                await post('respond', { invitationId: i.id, accept });
-                                refresh();
-                              })
-                            }
-                          >
-                            {accept ? 'Accept' : 'Decline'}
-                          </button>
-                        ))}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {selection.project ? (
-              picked.error ? (
-                <section className={s.card} role="alert">
-                  <p>{errorMessage(picked.error)}</p>
-                  <button onClick={() => navigate({ org: organization?.id })}>Back to Projects</button>
+          <div className={s.workspace}>
+            <section className={s.organizationRail} aria-label="Organizations">
+              {home.data.organizations.length > 0 && (
+                <label className={s.organizationSelect}>
+                  Organization
+                  <select
+                    aria-label="Organization"
+                    disabled={busy}
+                    value={organization?.id ?? ''}
+                    onChange={(e) => navigate({ org: e.target.value })}
+                  >
+                    {!organization && <option value="">Select an organization</option>}
+                    {home.data.organizations.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <details className={s.newOrganization} open={!home.data.organizations.length || undefined}>
+                <summary>New organization</summary>
+                <form
+                  className={s.form}
+                  onSubmit={(event) =>
+                    submit(event, act, async (data) => {
+                      const created = await post<Organization>('org-create', { name: data.get('name') });
+                      refresh();
+                      navigate({ org: created.id });
+                    })
+                  }
+                >
+                  <label>
+                    Organization name
+                    <input name="name" maxLength={80} required />
+                  </label>
+                  <button className={s.primary} disabled={busy}>Create organization</button>
+                </form>
+              </details>
+            </section>
+            <div className={s.workspaceMain}>
+              {home.data.invitations.length > 0 && (
+                <section className={s.card}>
+                  <h2>Organization invitations</h2>
+                  <ul className={s.rows}>
+                    {home.data.invitations.map((i) => (
+                      <li className={s.listRow} key={i.id}>
+                        <span>
+                          {i.organizationName} · {label(i.role)}
+                        </span>
+                        <div className={s.row}>
+                          {[true, false].map((accept) => (
+                            <button
+                              disabled={busy}
+                              key={String(accept)}
+                              onClick={() =>
+                                void act(async () => {
+                                  await post('respond', { invitationId: i.id, accept });
+                                  refresh();
+                                })
+                              }
+                            >
+                              {accept ? 'Accept' : 'Decline'}
+                            </button>
+                          ))}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 </section>
-              ) : picked.data && organization ? (
-                <ProjectPane
-                  accountId={home.data.accountId}
-                  key={picked.data.id}
-                  project={picked.data}
-                  organization={organization}
-                  selection={selection}
-                  navigate={navigate}
-                  epoch={epoch}
-                  refresh={refresh}
-                  act={act}
-                  busy={busy}
-                />
-              ) : (
-                <p role="status">Loading Project…</p>
-              )
-            ) : (
-              <>
-                {organization ? (
-                  <OrganizationPane
-                    key={organization.id}
-                    organization={organization}
+              )}
+              {selection.project ? (
+                picked.error ? (
+                  <section className={s.card} role="alert">
+                    <p>{errorMessage(picked.error)}</p>
+                    <button onClick={() => navigate({ org: organization?.id })}>Back to Projects</button>
+                  </section>
+                ) : picked.data && organization ? (
+                  <ProjectPane
                     accountId={home.data.accountId}
+                    key={picked.data.id}
+                    project={picked.data}
+                    organization={organization}
+                    selection={selection}
+                    navigate={navigate}
                     epoch={epoch}
                     refresh={refresh}
                     act={act}
                     busy={busy}
-                    openProject={(id) => navigate({ org: organization.id, project: id })}
                   />
                 ) : (
-                  <p>
-                    {selection.org
-                      ? 'This organization is unavailable.'
-                      : 'Create an organization or accept an invitation to share Projects.'}
-                  </p>
-                )}
-                <details className={s.card} open={!home.data.organizations.length || undefined}>
-                  <summary>New organization</summary>
-                  <form
-                    className={s.inline}
-                    onSubmit={(event) =>
-                      submit(event, act, async (data) => {
-                        const created = await post<Organization>('org-create', { name: data.get('name') });
-                        refresh();
-                        navigate({ org: created.id });
-                      })
-                    }
-                  >
-                    <label>
-                      Organization name
-                      <input name="name" maxLength={80} required />
-                    </label>
-                    <button disabled={busy}>Create organization</button>
-                  </form>
-                </details>
-                <p className={s.muted}>
-                  Your Connect account ID · <code>{home.data.accountId}</code>
-                </p>
-              </>
-            )}
-          </>
+                  <p role="status">Loading Project…</p>
+                )
+              ) : organization ? (
+                <OrganizationPane
+                  key={organization.id}
+                  organization={organization}
+                  accountId={home.data.accountId}
+                  epoch={epoch}
+                  refresh={refresh}
+                  act={act}
+                  busy={busy}
+                  selection={selection}
+                  navigate={navigate}
+                  openProject={(id) => navigate({ org: organization.id, project: id })}
+                />
+              ) : (
+                <section className={s.card}>
+                  <h2>{selection.org ? 'This organization is unavailable.' : 'Join or create an organization'}</h2>
+                  {!selection.org && <p className={s.muted}>Create an organization or accept an invitation to share Projects.</p>}
+                </section>
+              )}
+            </div>
+            <section className={s.accountRail}>
+              <h2>Your Connect account ID</h2>
+              <code>{home.data.accountId}</code>
+              <p className={s.muted}>Share it to receive invitations.</p>
+            </section>
+          </div>
         )}
       </div>
     </div>
@@ -261,25 +269,45 @@ function OrganizationPane({
   act,
   busy,
   refresh,
+  selection,
+  navigate,
   openProject
-}: PaneProps & { accountId: string; openProject: (id: string) => void }) {
-  const [people, setPeople] = useState(false);
-  const projects = useResource<{ projects: Project[] }>(endpoint('projects', { orgId: organization.id }), epoch);
+}: PaneProps & { accountId: string; selection: Selection; navigate: (selection: Selection) => void; openProject: (id: string) => void }) {
+  const org = organization.id;
+  const view = selection.kind === 'people' || selection.kind === 'teams' ? selection.kind : 'projects';
+  const projects = useResource<{ projects: Project[] }>(view === 'projects' ? endpoint('projects', { orgId: org }) : null, epoch);
   return (
-    <>
-      <div className={s.row}>
-        <h2>{organization.name}</h2>
-        <span className={s.muted}>{label(organization.role)}</span>
+    <div className={s.workspaceView}>
+      <div className={s.viewHeader}>
+        <div className={s.viewTitle}>
+          <span className={s.organizationMark} aria-hidden="true">{Array.from(organization.name)[0]?.toUpperCase()}</span>
+          <h2>{organization.name}</h2>
+          <span className={s.badge}>{label(organization.role)}</span>
+        </div>
+        <div className={s.viewTabs} role="group" aria-label="Organization views">
+          {(['projects', 'people', 'teams'] as const).map(tab => (
+            <button key={tab} aria-pressed={view === tab} onClick={() => {
+              if (tab !== view) navigate({ org, kind: tab === 'projects' ? undefined : tab });
+            }}>
+              {label(tab)}
+            </button>
+          ))}
+        </div>
       </div>
-      <div className={s.tabs}>
-        <button aria-pressed={!people} onClick={() => setPeople(false)}>
-          Projects
-        </button>
-        <button aria-pressed={people} onClick={() => setPeople(true)}>
-          People
-        </button>
-      </div>
-      {people ? (
+      {view === 'teams' ? (
+        <OrganizationTeams
+          organization={organization}
+          teamId={selection.team}
+          selectTeam={team => navigate({ org, kind: 'teams', team })}
+          openProject={project => navigate({
+            org, project: project.id,
+            kind: project.canManage || project.canManageSharing ? 'access' : undefined,
+            team: selection.team
+          })}
+          openAssets={id => navigate({ org, project: id, team: selection.team })}
+          {...{ epoch, refresh, act, busy }}
+        />
+      ) : view === 'people' ? (
         <OrganizationPeople
           organization={organization}
           accountId={accountId}
@@ -289,28 +317,9 @@ function OrganizationPane({
           busy={busy}
         />
       ) : (
-        <section className={s.card}>
-          <h2>Projects</h2>
-          {projects.error ? (
-            <p role="alert">{errorMessage(projects.error)}</p>
-          ) : !projects.data ? (
-            <p role="status">Loading Projects…</p>
-          ) : projects.data.projects.length ? (
-            <ul className={s.rows}>
-              {projects.data.projects.map((p) => (
-                <li className={s.listRow} key={p.id}>
-                  <button className={s.link} onClick={() => openProject(p.id)}>
-                    {p.name}
-                  </button>
-                  <small>{label(p.visibility)}</small>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No shared Projects yet.</p>
-          )}
+        <section className={s.projectIndex} aria-label="Projects">
           {organization.role !== 'viewer' && (
-            <details>
+            <details className={s.newProject}>
               <summary>New Project</summary>
               <form
                 className={s.inline}
@@ -337,9 +346,34 @@ function OrganizationPane({
               </form>
             </details>
           )}
+          {projects.error ? (
+            <p role="alert">{errorMessage(projects.error)}</p>
+          ) : !projects.data ? (
+            <p role="status">Loading Projects…</p>
+          ) : projects.data.projects.length ? (
+            <>
+              <div className={s.projectColumns} aria-hidden="true">
+                <span>Project</span>
+                <span>Visibility</span>
+              </div>
+              <ul className={s.rows}>
+                {projects.data.projects.map((p) => (
+                  <li className={s.projectRow} key={p.id}>
+                    <button className={s.projectLink} onClick={() => openProject(p.id)}>
+                      <span className={s.folderMark} aria-hidden="true" />
+                      <span>{p.name}</span>
+                    </button>
+                    <small className={s.badge}>{label(p.visibility)}</small>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className={s.muted}>No shared Projects yet.</p>
+          )}
         </section>
       )}
-    </>
+    </div>
   );
 }
 
@@ -360,29 +394,37 @@ function ProjectPane({
   navigate: (selection: Selection) => void;
 }) {
   const [access, setAccess] = useState(selection.kind === 'access');
+  const canShare = project.canManage || project.canManageSharing === true;
+  const showingAccess = access && canShare;
+  const originTeam = project.assetTeam?.id ?? selection.team;
   return (
-    <>
-      <div>
-        <button className={s.link} onClick={() => navigate({ org: organization.id })}>
-          ‹ {organization.name}
+    <div className={s.workspaceView}>
+      <div className={s.viewHeader}>
+        <button className={`${s.link} ${s.viewBack}`} onClick={() => navigate({
+          org: organization.id, ...(originTeam ? { kind: 'teams', team: originTeam } : {})
+        })}>
+          ‹ {project.assetTeam?.name ?? organization.name}
         </button>
-        <h2>{project.name}</h2>
-        <p className={s.muted}>{project.visibility === 'private' ? 'Private' : 'Organization-visible'} Project</p>
-      </div>
-      <div className={s.tabs}>
-        <button aria-pressed={!access} onClick={() => setAccess(false)}>
-          Files
-        </button>
-        {project.canManage && (
-          <button aria-pressed={access} onClick={() => setAccess(true)}>
-            Project access
+        <div className={s.viewTitle}>
+          <h2>{project.name}</h2>
+          <span className={s.badge}>{project.assetTeam ? 'Team only' : project.visibility === 'private' ? 'Private Project' : 'Organization-visible Project'}</span>
+        </div>
+        <div className={s.viewTabs} role="group" aria-label="Project views">
+          <button aria-pressed={!showingAccess} onClick={() => setAccess(false)}>
+            Files
           </button>
-        )}
+          {canShare && (
+            <button aria-pressed={showingAccess} onClick={() => setAccess(true)}>
+              Project access
+            </button>
+          )}
+        </div>
       </div>
-      {access && project.canManage ? (
+      {showingAccess ? (
         <>
-          <ProjectAccess accountId={accountId} project={project} epoch={epoch} refresh={refresh} act={act} busy={busy} />
-          <ProjectAgentKeys projectId={project.id} act={act} busy={busy} />
+          {project.canManage && <ProjectAccess accountId={accountId} project={project} epoch={epoch} refresh={refresh} act={act} busy={busy} />}
+          <ProjectTeamAccess project={project} {...{ epoch, refresh, act, busy }} />
+          {project.canManage && <ProjectAgentKeys projectId={project.id} act={act} busy={busy} />}
         </>
       ) : (
         <ProjectFiles
@@ -395,6 +437,6 @@ function ProjectPane({
           busy={busy}
         />
       )}
-    </>
+    </div>
   );
 }

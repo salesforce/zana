@@ -145,23 +145,38 @@ export function ConnectAccount({ googleEnabled = false, artifactSharingEnabled =
       {setupEnrollment && <ComputerEnrollment enrollment={setupEnrollment} computers={computers} domain={account.domain} api={api} disabled={disabled} onApprove={approved => void action('/device/approve', { code, approved })} onChanged={refresh} onError={handleError} />}
       {addressServerId && !setupEnrollment && <section role="alert"><h2>This computer is no longer available</h2><p>Return to Remote access in the desktop app and sign in again.</p></section>}
       {!code && !addressServerId && <>
-      <p><a className="zcc-btn" href="/projects/">Organizations and shared Projects <Icon name="arrow" /></a></p>
-      {artifactSharingEnabled && <p><a className="zcc-btn" href="/artifacts/">Manage shared artifacts <Icon name="arrow" /></a></p>}
-      {googleEnabled && account.user.githubLinked && <Panel title="Google sign-in" icon="shield" description="Use Google to sign in to your existing Connect account.">
-        {linkGoogle ? <form method="post" action="/api/auth/google/login/"><button className="zcc-btn" type="submit">Continue to Google</button></form>
-          : <a className="zcc-btn" href="/api/auth/github/login/?returnTo=%2Fconnect%2F%3Flink%3Dgoogle">Link Google</a>}
-      </Panel>}
-      <div className={styles.instancePanel}>
-        <Panel title="Zana instances" count={computers.length} icon="computer" description="Open your personal address to reach your agents and projects." actions={
+      <div className={styles.dashboardTop}>
+        <Panel title="Zana instances" count={computers.length} icon="computer" description="Open an instance to reach its agents and projects." actions={
           <button className="zcc-btn zcc-btn-ghost zcc-btn-sm" aria-label="Refresh" title="Refresh devices and execution machines" disabled={disabled} onClick={() => void refresh()}><Icon name="refresh" className={refreshing ? styles.spinning : ''} /><span>{refreshing ? 'Refreshing…' : 'Refresh'}</span></button>
         }>
           {computers.length === 0 ? <div className={styles.empty}><span className={styles.emptyIcon}><Icon name="computer" /></span><h3>Connect your first computer</h3><p>Keep your agents close, even when you’re away from your desk.</p><a className={styles.textLink} href="#connect-setup" onClick={() => setSetupOpen(true)}>See how to connect <Icon name="arrow" /></a></div> : <ul className={styles.deviceList}>{computers.map(server => <li key={server.id} className={`${styles.device} ${styles.instance}`}>
-            <span className={styles.deviceIcon}><Icon name="computer" /></span><div className={styles.deviceInfo}><h3>{server.browserUrl ? <BrowserLink className={styles.domainLink} serverId={server.id} browserUrl={server.browserUrl} api={api} onError={handleError}><span>{server.browserUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span><Icon name="arrow" /></BrowserLink> : server.name}</h3>
-            {server.browserUrl && <p className={styles.instanceHost}>{server.name}</p>}
-            {!server.live && <p>{server.paired === false ? 'Address reserved. Paste its connect code in the desktop app.' : 'Open Zana on this computer to reconnect'}</p>}<InstanceMachines serverId={server.id} api={api} refreshRevision={refreshRevision} /></div><span className={`${styles.status} ${server.live ? styles.online : ''}`}><span />{server.live ? 'Online' : server.paired === false ? 'Not connected yet' : 'Offline'}</span>
+            <span className={styles.deviceIcon}><Icon name="computer" /></span>
+            <div className={styles.deviceInfo}>
+              <h3>{server.browserUrl ? <BrowserLink className={styles.domainLink} serverId={server.id} browserUrl={server.browserUrl} api={api} onError={handleError}>
+                <span>{server.browserUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span><Icon name="arrow" />
+              </BrowserLink> : server.name}</h3>
+              {server.browserUrl && <p>{server.name}</p>}
+              {!server.live && <p>{server.paired === false ? 'Address reserved. Paste its connect code in the desktop app.' : 'Open Zana on this computer to reconnect'}</p>}
+            </div>
+            <span className={`${styles.status} ${server.live ? styles.online : ''}`}><span />{server.live ? 'Online' : server.paired === false ? 'Not connected yet' : 'Offline'}</span>
+            <InstanceMachines serverId={server.id} api={api} refreshRevision={refreshRevision} />
             <button className={styles.remove} disabled={disabled} aria-label={`Disconnect computer ${server.name}`} onClick={() => void action('/revoke', { kind: 'server', id: server.id })}>Disconnect</button>
           </li>)}</ul>}
         </Panel>
+        <section className={`${styles.panel} ${styles.accountPanel}`} aria-labelledby="connect-account">
+          <h2 id="connect-account">Account</h2>
+          <ul className={styles.accountLinks}>
+            <li><a href="/projects/">Organizations and shared Projects <Icon name="arrow" /></a></li>
+            {artifactSharingEnabled && <li><a href="/artifacts/">Manage shared artifacts <Icon name="arrow" /></a></li>}
+          </ul>
+          {googleEnabled && account.user.githubLinked && <div className={styles.googleLink}>
+            <h3>Google sign-in</h3>
+            <p>Use Google to sign in to your existing Connect account.</p>
+            {linkGoogle
+              ? <form method="post" action="/api/auth/google/login/"><button className="zcc-btn zcc-btn-sm" type="submit" autoFocus>Continue to Google</button></form>
+              : <a className="zcc-btn zcc-btn-sm" href="/api/auth/github/login/?returnTo=%2Fconnect%2F%3Flink%3Dgoogle">Link Google</a>}
+          </div>}
+        </section>
       </div>
       {!browserCode && (computers.length > 0 && computers.every(server => server.paired !== false)
         ? <details className={styles.instanceSetup}><summary>Create a separate Zana instance <Icon name="chevron" className={styles.chevron} /></summary><ComputerCode api={api} onError={handleError} onChanged={refresh} domain={account.domain ?? 'zana-ide.com'} computers={computers} /></details>
@@ -187,7 +202,7 @@ export function ConnectAccount({ googleEnabled = false, artifactSharingEnabled =
       </div>
       </>}
       </>}
-      <p className={styles.footnote}><Icon name="shield" />You’re in control. Disconnect a computer or revoke a phone’s access at any time.</p>
+      {!desktopCode && <p className={styles.footnote}><Icon name="shield" />You’re in control. Disconnect a computer or revoke a phone’s access at any time.</p>}
     </>}
   </div>;
 }

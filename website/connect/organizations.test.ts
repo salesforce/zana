@@ -29,6 +29,79 @@ beforeEach(async () => {
 });
 afterEach(async () => { await db.close(); });
 
+it('keeps team administration and access inside the organization and revokes group access on removal', async () => {
+  const org = await service.createOrganization('owner', 'Product');
+  const other = await service.createOrganization('outsider', 'Other');
+  await joinOrg(org.id, 'admin', 'admin');
+  await joinOrg(org.id, 'operator', 'operator');
+  await joinOrg(org.id, 'viewer', 'viewer');
+  const team = await service.createTeam('admin', org.id, '  Release  ');
+  const otherTeam = await service.createTeam('outsider', other.id, 'Release');
+  const project = await service.createProject('owner', org.id, { name: 'Brief', memberId: 'operator' });
+  await expect(service.createTeam('operator', org.id, 'Another')).rejects.toThrow('organization_management_required');
+  await expect(service.createTeam('owner', org.id, 'release')).rejects.toThrow('team_name_conflict');
+  await expect(service.createTeam('owner', org.id, ' ')).rejects.toThrow('invalid_team_name');
+  await expect(service.teams('outsider', org.id)).rejects.toThrow('organization_unavailable');
+  await expect(service.team('owner', org.id, otherTeam.id)).rejects.toThrow('team_unavailable');
+  await expect(service.grantTeam('owner', project.id, otherTeam.id, 'access')).rejects.toThrow('team_unavailable');
+  await expect(service.setTeamMember('owner', org.id, team.id, { userId: 'outsider', role: 'member' })).rejects.toThrow('organization_unavailable');
+  await expect(service.setTeamMember('owner', org.id, team.id, { userId: 'viewer', role: 'lead' })).rejects.toThrow('team_lead_requires_operator');
+  await expect(service.setTeamMember('owner', org.id, team.id, { userId: 'viewer', role: 'invalid' })).rejects.toThrow('invalid_team_role');
+  await expect(service.grantTeam('owner', project.id, team.id, 'write')).rejects.toThrow('invalid_team_permission');
+
+  for (const userId of ['operator', 'viewer', 'admin']) {
+    await service.setTeamMember('owner', org.id, team.id, { userId, role: 'member' });
+  }
+  expect(await service.teams('viewer', org.id)).toEqual([{ ...team, memberCount: 3 }]);
+  await service.grantTeam('owner', project.id, team.id, 'access');
+  expect(await service.project('viewer', project.id)).toMatchObject({ canWrite: false, canManage: false });
+  expect(await service.project('admin', project.id)).toMatchObject({ canWrite: true, canManage: false });
+  expect(await service.desktopProjects('operator')).toEqual([expect.objectContaining({ id: project.id })]);
+  expect((await service.team('viewer', org.id, team.id)).projects).toEqual([expect.objectContaining({ id: project.id, permission: 'access' })]);
+  await service.removeTeamMember('owner', org.id, team.id, 'viewer');
+  await expect(service.project('viewer', project.id)).rejects.toThrow('project_unavailable');
+  expect((await service.team('viewer', org.id, team.id)).projects).toEqual([]);
+  expect(await service.renameTeam('admin', org.id, team.id, 'Release Engineering')).toEqual({ id: team.id, name: 'Release Engineering' });
+  expect(await service.teamGrants('owner', project.id)).toEqual([{ teamId: team.id, name: 'Release Engineering', permission: 'access' }]);
+  await service.deleteTeam('admin', org.id, team.id);
+  expect(await service.teamGrants('owner', project.id)).toEqual([]);
+  expect(await service.projects('operator', org.id)).toHaveLength(1);
+  await expect(service.project('admin', project.id)).rejects.toThrow('project_unavailable');
+});
+
+it('delegates sharing only to eligible leads and keeps full management and delegation changes scoped', async () => {
+  const org = await service.createOrganization('owner', 'Engineering');
+  await joinOrg(org.id, 'operator', 'operator');
+  await joinOrg(org.id, 'viewer', 'viewer');
+  const leads = await service.createTeam('owner', org.id, 'Release');
+  const readers = await service.createTeam('owner', org.id, 'Review');
+  await service.setTeamMember('owner', org.id, leads.id, { userId: 'operator', role: 'lead' });
+  await service.setTeamMember('owner', org.id, readers.id, { userId: 'viewer', role: 'member' });
+  const project = await service.createProject('owner', org.id, { name: 'Private' });
+  await service.grantTeam('owner', project.id, leads.id, 'access');
+  await expect(service.teamGrants('operator', project.id)).rejects.toThrow('project_permission_required');
+  await service.grantTeam('owner', project.id, leads.id, 'manage_sharing');
+  expect(await service.project('operator', project.id)).toMatchObject({ canManage: false, canManageSharing: true });
+  await expect(service.grantTeam('operator', project.id, readers.id, 'manage_sharing')).rejects.toThrow('project_permission_required');
+  await expect(service.grantTeam('operator', project.id, leads.id, 'access')).rejects.toThrow('project_permission_required');
+  await expect(service.revokeTeam('operator', project.id, leads.id)).rejects.toThrow('project_permission_required');
+  await expect(service.setVisibility('operator', project.id, 'organization')).rejects.toThrow('project_permission_required');
+  await expect(service.grantProject('operator', project.id, 'viewer')).rejects.toThrow('project_permission_required');
+  await expect(service.setTeamMember('operator', org.id, leads.id, { userId: 'viewer', role: 'member' })).rejects.toThrow('organization_management_required');
+  await service.grantTeam('operator', project.id, readers.id, 'access');
+  expect(await service.project('viewer', project.id)).toMatchObject({ canWrite: false });
+  await service.revokeTeam('operator', project.id, readers.id);
+  await expect(service.project('viewer', project.id)).rejects.toThrow('project_unavailable');
+  await service.setRole('owner', org.id, { userId: 'operator', role: 'viewer' });
+  expect((await service.team('operator', org.id, leads.id)).members[0]).toMatchObject({ role: 'member' });
+  await service.setRole('owner', org.id, { userId: 'operator', role: 'operator' });
+  await expect(service.teamGrants('operator', project.id)).rejects.toThrow('project_permission_required');
+  await service.removeMember('owner', org.id, 'operator');
+  await joinOrg(org.id, 'operator', 'operator');
+  expect((await service.team('owner', org.id, leads.id)).members).toEqual([]);
+  await expect(service.project('operator', project.id)).rejects.toThrow('project_unavailable');
+});
+
 it('binds a local project once and exposes only the published project to its named teammate', async () => {
   const org = await service.createOrganization('owner', 'Sales');
   await joinOrg(org.id, 'viewer', 'viewer');
@@ -293,6 +366,23 @@ it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('serializes role changes, 
     expect(await second.desktopProjects(member)).toContainEqual(expect.objectContaining({ id: project.id, localId }));
     expect(await second.desktopProjects(owner)).toContainEqual(expect.objectContaining({ id: project.id, localId: null }));
     expect(await second.project(owner, project.id)).toMatchObject({ canManage: true });
+    const teamProject = await first.createProject(owner, orgId, { name: 'Team review' });
+    const concurrentTeams = await Promise.allSettled([
+      first.createTeam(owner, orgId, 'Review'), second.createTeam(editor, orgId, 'review')
+    ]);
+    expect(concurrentTeams.filter(entry => entry.status === 'fulfilled')).toHaveLength(1);
+    const [team] = await second.teams(member, orgId);
+    await first.setTeamMember(owner, orgId, team.id, { userId: member, role: 'lead' });
+    await first.grantTeam(owner, teamProject.id, team.id, 'manage_sharing');
+    expect(await second.project(member, teamProject.id)).toMatchObject({ canManageSharing: true, canManage: false });
+    const [assets, reopened] = await Promise.all([
+      first.openTeamAssets(member, orgId, team.id), second.openTeamAssets(member, orgId, team.id)
+    ]);
+    expect(reopened).toEqual(assets);
+    expect((await second.project(member, assets.id)).assetTeam?.id).toBe(team.id);
+    await second.removeTeamMember(editor, orgId, team.id, member);
+    await expect(first.project(member, teamProject.id)).rejects.toThrow('project_unavailable');
+    await expect(first.project(member, assets.id)).rejects.toThrow('project_unavailable');
     await second.setRole(editor, orgId, { userId: member, role: 'viewer' });
     expect(await first.project(member, project.id)).toMatchObject({ canWrite: false });
     const competing = await Promise.allSettled([first.removeMember(editor, orgId, editor), second.removeMember(owner, orgId, owner, editor)]);

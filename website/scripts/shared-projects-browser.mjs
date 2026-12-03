@@ -71,7 +71,7 @@ function createAccounts(dir, secret) {
       .filter((f) => f.endsWith('.sql'))
       .sort())
       db.exec(readFileSync(join(migrations, name), 'utf8'));
-    return ['Owner', 'Reviewer'].map((name) => {
+    return ['Owner', 'Reviewer', 'Team Reader'].map((name) => {
       const id = randomUUID();
       const session = randomUUID();
       db.prepare('INSERT INTO users (id,github_login,created_at) VALUES (?,?,?)').run(id, name, Date.now());
@@ -292,7 +292,7 @@ async function startNext(dir, app, secret, storageEnv) {
 }
 
 test(
-  'two Connect accounts share, revise and revoke a private Project file through the website',
+  'Connect shares private Project files, delegates team sharing, and keeps team assets on the roster',
   { timeout: 360_000 },
   async () => {
     const dir = mkdtempSync(join(tmpdir(), 'zana-project-sharing-'));
@@ -322,7 +322,7 @@ test(
         await visit(page, server.origin + '/projects/');
         return page;
       };
-      const [owner, reviewer] = await Promise.all(users.map(openAccount));
+      const [owner, reviewer, teamReader] = await Promise.all(users.map(openAccount));
       await owner.getByLabel('Organization name').fill('Harbor Engineering');
       await owner.getByRole('button', { name: 'Create organization' }).click();
       await owner.getByRole('button', { name: 'People', exact: true }).click();
@@ -436,6 +436,98 @@ test(
       assert.equal((await reviewer.request.get(revisedFileUrl)).status(), 404);
       if (largeUrl) assert.equal((await reviewer.request.get(largeUrl)).status(), 404);
       await expect(link).toHaveCount(0);
+
+      await owner.getByRole('button', { name: '‹ Harbor Engineering', exact: true }).click();
+      await owner.getByRole('button', { name: 'People', exact: true }).click();
+      await owner.getByLabel('Connect account ID').fill(users[2].id);
+      await owner.getByLabel('Invitation role').selectOption('viewer');
+      await owner.getByRole('button', { name: 'Send invitation' }).click();
+      await expect(owner.getByText(new RegExp(users[2].id))).toBeVisible();
+      await teamReader.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await teamReader.getByRole('button', { name: 'Accept', exact: true }).click();
+      await expect(teamReader.getByRole('heading', { name: 'Harbor Engineering' })).toBeVisible();
+
+      await owner.getByRole('button', { name: 'Teams', exact: true }).click();
+      const createTeam = async (name, memberId) => {
+        const nameField = owner.getByLabel('Team name', { exact: true }).first();
+        if (!(await nameField.isVisible())) await owner.getByText('New team', { exact: true }).click();
+        await nameField.fill(name);
+        await owner.getByRole('button', { name: 'Create team', exact: true }).click();
+        const team = owner.getByRole('region', { name, exact: true });
+        await team.getByLabel('Add an organization member').selectOption(memberId);
+        await team.getByRole('button', { name: 'Add member', exact: true }).click();
+        return team;
+      };
+      const leads = await createTeam('Release Engineering', users[1].id);
+      await leads.getByRole('button', { name: 'Make Reviewer a team lead' }).click();
+      await expect(leads.getByText('Lead', { exact: true })).toBeVisible();
+      const readers = await createTeam('Reviewers', users[2].id);
+      await expect(readers.locator('strong', { hasText: /^Team Reader$/ })).toBeVisible();
+
+      await owner.getByRole('button', { name: 'Projects', exact: true }).click();
+      await owner.getByRole('button', { name: 'Private release review', exact: true }).click();
+      await owner.getByRole('button', { name: 'Project access', exact: true }).click();
+      const ownerTeamAccess = owner.getByRole('region', { name: 'Team sharing' });
+      await ownerTeamAccess.getByRole('combobox', { name: 'Team', exact: true }).selectOption({ label: 'Release Engineering' });
+      await ownerTeamAccess.getByLabel('Team permission').selectOption('manage_sharing');
+      await ownerTeamAccess.getByRole('button', { name: 'Share with team' }).click();
+      await expect(ownerTeamAccess.getByRole('button', { name: 'Revoke team grant for Release Engineering' })).toBeVisible();
+
+      await visit(reviewer, sharedLink);
+      await reviewer.getByRole('button', { name: 'Project access', exact: true }).click();
+      const leadAccess = reviewer.getByRole('region', { name: 'Team sharing' });
+      await expect(leadAccess.getByText('Release Engineering', { exact: true })).toBeVisible();
+      await expect(reviewer.getByRole('button', { name: 'Save visibility' })).toHaveCount(0);
+      await expect(reviewer.getByRole('button', { name: 'Create agent key' })).toHaveCount(0);
+      await leadAccess.getByRole('combobox', { name: 'Team', exact: true }).selectOption({ label: 'Reviewers' });
+      await leadAccess.getByRole('button', { name: 'Share with team' }).click();
+      await expect(leadAccess.getByRole('button', { name: 'Revoke team grant for Reviewers' })).toBeVisible();
+      await visit(teamReader, sharedLink);
+      await expect(teamReader.getByLabel('Version', { exact: true })).toHaveValue('1');
+      await expect(teamReader.getByRole('button', { name: 'Project access', exact: true })).toHaveCount(0);
+      assert.equal((await teamReader.request.get(fileUrl)).status(), 200);
+      await leadAccess.getByRole('button', { name: 'Revoke team grant for Reviewers' }).click();
+      await expect(leadAccess.getByRole('button', { name: 'Revoke team grant for Reviewers' })).toHaveCount(0);
+      assert.equal((await teamReader.request.get(fileUrl)).status(), 404);
+      await ownerTeamAccess.getByRole('button', { name: 'Revoke team grant for Release Engineering' }).click();
+      await expect(ownerTeamAccess.getByRole('button', { name: 'Revoke team grant for Release Engineering' })).toHaveCount(0);
+      assert.equal((await reviewer.request.get(fileUrl)).status(), 404);
+
+      await owner.getByRole('button', { name: '‹ Harbor Engineering', exact: true }).click();
+      await owner.getByRole('button', { name: 'Teams', exact: true }).click();
+      await owner.getByRole('button', { name: /^Release Engineering/ }).click();
+      const releaseTeam = owner.getByRole('region', { name: 'Release Engineering', exact: true });
+      await releaseTeam.getByLabel('Add an organization member').selectOption(users[2].id);
+      await releaseTeam.getByRole('button', { name: 'Add member', exact: true }).click();
+      const removeTeamReader = releaseTeam.getByRole('button', { name: 'Remove Team Reader from team' });
+      await expect(removeTeamReader).toBeVisible();
+      await expect(releaseTeam.getByRole('button', { name: 'Assets', exact: true })).toHaveCount(0);
+      const releaseTeamUrl = owner.url();
+
+      await visit(reviewer, releaseTeamUrl);
+      await reviewer.getByRole('button', { name: 'Assets', exact: true }).click();
+      await expect(reviewer.getByRole('heading', { name: 'Release Engineering assets' })).toBeVisible();
+      await expect(reviewer.getByRole('heading', { name: 'Team files' })).toBeVisible();
+      await expect(reviewer.getByRole('button', { name: 'Project access', exact: true })).toHaveCount(0);
+      await reviewer.getByText('Upload a file', { exact: true }).click();
+      await reviewer.getByLabel(/Local file/).setInputFiles({
+        name: 'team-notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Team release notes.')
+      });
+      await reviewer.getByRole('button', { name: 'Publish file' }).click();
+      await reviewer.getByRole('button', { name: 'Copy version link' }).click();
+      await expect(reviewer.getByRole('button', { name: 'Version link copied' })).toBeVisible();
+      const teamAssetLink = await reviewer.evaluate(() => navigator.clipboard.readText());
+      await visit(teamReader, teamAssetLink);
+      await expect(teamReader.getByLabel('Version', { exact: true })).toHaveValue('1');
+      const assetUrl = new URL(await teamReader.getByRole('link', { name: 'Download file' }).getAttribute('href'), server.origin).href;
+      assert.equal(await (await teamReader.request.get(assetUrl)).text(), 'Team release notes.');
+      await visit(owner, teamAssetLink);
+      await expect(owner.getByRole('alert').filter({ hasText: 'unavailable' })).toBeVisible();
+      await visit(owner, releaseTeamUrl);
+      await removeTeamReader.click();
+      await expect(removeTeamReader).toHaveCount(0);
+      assert.equal((await teamReader.request.get(assetUrl)).status(), 404);
+      assert.equal(await (await reviewer.request.get(assetUrl)).text(), 'Team release notes.');
     } finally {
       try {
         await browser?.close();

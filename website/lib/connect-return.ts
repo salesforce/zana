@@ -8,14 +8,14 @@ function projectReturn(value: string): boolean {
     if (seen.has(key)) return false;
     seen.add(key);
     switch (key) {
-      case 'organization': case 'org': case 'project': case 'file': case 'workspace':
+      case 'organization': case 'org': case 'project': case 'file': case 'workspace': case 'team':
         if (!projectId.test(field)) return false;
         break;
       case 'version':
         if (!/^[1-9]\d{0,2}$/.test(field)) return false;
         break;
       case 'kind':
-        if (!['file', 'dir'].includes(field)) return false;
+        if (!['file', 'dir', 'people', 'teams', 'access'].includes(field)) return false;
         break;
       case 'path':
         if (field.length > 1024 || /[\\:\x00-\x1f\x7f]/u.test(field) ||

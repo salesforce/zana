@@ -30,17 +30,38 @@ A key grants file access to one Project. It works with the desktop offline and g
 
 1. Create an organization. You become its first Owner. A teammate can find their Connect account ID on the shared Projects page.
 2. In the organization's **People** view, invite that account and choose a role. The recipient opens **Organizations and shared Projects** in their own account to accept or decline. An invitation expires after seven days. An organization manager can cancel a pending invitation.
-3. Create a Project. **Private** shares it with named organization members. **Organization** makes it accessible to everyone in the organization, including members who join later. Change visibility or individual grants from the Project's **Access** view.
-4. Use the organization selector to switch between memberships. A copied file link opens the specified Project and checks the signed-in reader's current access.
+3. In **Projects**, choose **New Project**. **Private** shares it with the people and teams you select. **Organization** makes it accessible to everyone in the organization, including members who join later. Change visibility and grants from **Project access**.
+4. Use the **Organization** selector to switch memberships. **Projects** shows the Projects you can open, and **People** lists organization members and their roles. A copied file link opens the specified Project and checks the signed-in reader's current access.
 
 | Organization role | What the member can do |
 | --- | --- |
 | Owner | Manage membership and roles, including other Owners. The organization retains at least one Owner. |
-| Admin | Invite and manage non-Owner members. Manage sharing for Projects they can open. |
+| Admin | Invite and manage non-Owner members, manage teams, and administer organization-visible Projects and private Projects shared with them individually. |
 | Operator | Create Projects, publish files and comment on file versions in Projects they can open. Manage sharing for Projects they create or take over. |
 | Viewer | Open accessible Projects, read version history and comments, browse linked folders, and download files. |
 
-Owners and Admins can also create Projects and publish files. A private Project requires a named grant, including for an organization Owner or Admin. Sharing a Project grants access to its shared content. Computer pairing, terminals, agent runs and local checkout writes retain their separate permissions.
+Owners and Admins can also create Projects and publish files. A private Project requires either an individual grant or membership in a team that has access. Private Project administration requires an individual grant and an eligible organization role. Sharing a Project grants access to its shared content. Computer pairing, terminals, agent runs and local checkout writes retain their separate permissions.
+
+## Teams and Project sharing
+
+Organization Owners and Admins can create a team in **Teams**, add organization members, and appoint team leads. A Viewer can join a team as a member. An Operator, Admin, or Owner can serve as a lead.
+
+### Team Assets
+
+Open your organization’s **Teams** view, select a team you belong to, and choose **Assets**. Teammates can use it to share files directly, including handoff notes, design exports, and release checklists. Members can download files and open links to specific revisions. The organization role determines who can publish new files or revisions and leave comments.
+
+Team Assets follow the current roster. Use **Project access** on a shared Project for a different audience. Deleting a team deletes its Assets and revokes its grants to other Projects. The files in those Projects are kept.
+
+### Share a Project with a team
+
+Open a Project’s **Project access** view and use **Team sharing** to select a team and grant a permission.
+
+| Team permission | What it grants |
+| --- | --- |
+| Access | Current team members can open the Project. Each person’s organization role determines whether they can publish changes. |
+| Access and manage sharing | Eligible team leads can also grant and revoke basic access for other teams on this Project. |
+
+Project managers control visibility, individual grants, sharing delegations, agent keys, and linked folders. Team grants follow the current roster, including people added after the grant. Organization Owners and Admins control that roster. Removing a teammate, revoking a grant, or deleting the team removes the access that came from it. Access granted through another team, an individual grant, or organization-wide visibility still applies. Use individual grants for a fixed set of recipients.
 
 ## Publish a version for review
 

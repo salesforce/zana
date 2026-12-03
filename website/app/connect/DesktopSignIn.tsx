@@ -24,13 +24,16 @@ export function DesktopSignIn({ code, api, onError }: {
     catch (error) { onError(error); }
     finally { submitting.current = false; setBusy(false); }
   }
-  if (!info) return <p role="status">Checking desktop sign-in…</p>;
-  return <section className={styles.card} aria-label="Desktop sign-in">
+  const cardClass = `${styles.card} ${styles.desktopSignIn}`;
+  if (!info) return <div className={cardClass} role="status">Checking desktop sign-in…</div>;
+  return <section className={cardClass} aria-label="Desktop sign-in">
     <h2>{info.approved ? 'Desktop sign-in approved' : info.denied ? 'Desktop sign-in declined' : 'Sign in to Zana Desktop?'}</h2>
     {info.approved || info.denied ? <p>{info.approved ? 'Return to Zana. Your shared instances will appear automatically.' : 'Return to Zana to start again.'}</p> : <>
       <p>Approve only if you clicked Sign in in the Zana desktop app. This gives that app access to your account and shared instances.</p>
-      <button className="zcc-btn zcc-btn-primary" disabled={busy} onClick={() => void approve(true)}>Approve desktop sign-in</button>{' '}
-      <button className="zcc-btn" disabled={busy} onClick={() => void approve(false)}>Decline</button>
+      <div className={styles.desktopActions}>
+        <button className="zcc-btn zcc-btn-primary" disabled={busy} onClick={() => void approve(true)}>Approve desktop sign-in</button>
+        <button className="zcc-btn zcc-btn-ghost" disabled={busy} onClick={() => void approve(false)}>Decline</button>
+      </div>
     </>}
   </section>;
 }
