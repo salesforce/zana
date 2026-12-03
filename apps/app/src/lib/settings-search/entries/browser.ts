@@ -7,7 +7,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'browser',
     anchor: 'browsers',
     label: 'Browsers',
-    help: 'Bring signed-in sessions from a browser on this machine into the in-app browser, so previews and agent tabs open already logged in. Cookie values never leave the desktop main process.',
+    help: 'Import cookies from another browser on this machine. Manual and agent-opened tabs in the desktop app use the same sign-ins.',
     keywords: ['import cookies', 'chrome', 'safari', 'firefox', 'edge', 'brave', 'logged in', 'sessions', 'in-app browser', 'refresh', 'rescan', 'detect browsers'],
     kind: 'subsection'
   }
