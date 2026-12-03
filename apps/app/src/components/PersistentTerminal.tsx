@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { TerminalView } from './TerminalView.js';
+import { CliAgentTerminal } from './CliAgentTerminal.js';
+import type { TerminalView } from './TerminalView.js';
 import './thread/secondary-panel/thread-tool-dock.css';
 
 /** One portal container per session for its entire lifetime, even across docks. */
@@ -15,5 +16,5 @@ export function PersistentTerminal({ target, ...props }: ComponentProps<typeof T
     if (parent && node.parentElement !== parent) parent.appendChild(node);
   });
   useLayoutEffect(() => () => { container.current?.remove(); }, []);
-  return <><span ref={parking} style={{ display: 'contents' }} />{createPortal(<TerminalView {...props} area={target ? 'a' : props.area} />, container.current)}</>;
+  return <><span ref={parking} style={{ display: 'contents' }} />{createPortal(<CliAgentTerminal {...props} area={target ? 'a' : props.area} />, container.current)}</>;
 }

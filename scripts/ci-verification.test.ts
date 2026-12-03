@@ -294,11 +294,12 @@ it('leaves compiled plugin bundles and declared runtime assets to their sources'
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-it('leaves only the generated Agent City snapshot to its parity-checked sources', () => {
+it('leaves only the byte-verified Agent City and Herdr artifacts to their tested sources', () => {
   const root = mkdtempSync(join(tmpdir(), 'zcc-city-coverage-'));
   const files = [
     ...['scene', 'theme-scene', 'model', 'themes', 'commuters', 'interior', 'interior-scene', 'use-city'].map(name => `website/lib/agent-city/${name}.js`),
-    'website/lib/agent-city/custom.js', 'website/app/components/AgentCityDemo.tsx', 'plugins/agent-city/scene.js'
+    'website/lib/agent-city/custom.js', 'website/app/components/AgentCityDemo.tsx', 'plugins/agent-city/scene.js',
+    'plugins/herdr-preview/vendor/xterm.js', 'plugins/herdr-preview/vendor/handwritten.js', 'plugins/herdr-preview/scripts/build-xterm.mjs'
   ];
   for (const file of files) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -308,7 +309,9 @@ it('leaves only the generated Agent City snapshot to its parity-checked sources'
     expect(coverageFailures(new Map(files.map(file => [file, new Set([1])])), {}, root)).toEqual([
       'website/lib/agent-city/custom.js: missing coverage',
       'website/app/components/AgentCityDemo.tsx: missing coverage',
-      'plugins/agent-city/scene.js: missing coverage'
+      'plugins/agent-city/scene.js: missing coverage',
+      'plugins/herdr-preview/vendor/handwritten.js: missing coverage',
+      'plugins/herdr-preview/scripts/build-xterm.mjs: missing coverage'
     ]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

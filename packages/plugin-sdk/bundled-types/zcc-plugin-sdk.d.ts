@@ -12,7 +12,7 @@ declare module '@zana-ai/zcc-plugin-sdk' {
   export { PluginThreadInteractionError } from '@zana-ai/zcc-plugin-sdk/server';
   export type { PluginRelayedHumanActor, PluginThreadInteraction, PluginThreadInteractionErrorCode, PluginThreadInteractionResolution, PluginThreadInteractions } from '@zana-ai/zcc-plugin-sdk/server';
   export type { PluginViewProfileBinding, PluginWorkModeRegistration, PluginWorkModeSidebarProps, PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk/app';
-  export type { PluginNotificationSoundProviderRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
+  export type { PluginNotificationSoundProviderRegistration, PluginCliAgentTerminalProps, PluginCliAgentTerminalRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
 
 /** A JSON-safe path segment reported by a Standard Schema validation issue. */
 export type PluginRpcIssuePathSegment = string | number;
@@ -101,7 +101,9 @@ export function defineRpcContract<const Contract extends PluginRpcContract>(
   export const PLUGIN_SDK_API_MAJOR: number;
   export function derivePluginId(packageName: string): string;
   export function definePluginApp(
-    setup: (app: { slots: Record<string, (registration: Record<string, unknown>) => void> }) => void
+    setup: (app: { slots: Record<string, (registration: Record<string, unknown>) => void> & {
+      experimental_cliAgentTerminal(registration: Omit<import('@zana-ai/zcc-plugin-sdk/app').PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
+    } }) => void
   ): unknown;
   export function callPluginRpc(pluginId: string, method: string, args?: unknown): Promise<unknown>;
 }
@@ -1245,6 +1247,22 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     state: string;
     needsAttention: boolean;
   }
+  export interface PluginCliAgentTerminalProps {
+    pluginId: string;
+    projectId: string;
+    sessionId: string;
+    attachmentId: string;
+    profile: string;
+    title: string;
+    active: boolean;
+    onUnavailable(): void;
+  }
+  export interface PluginCliAgentTerminalRegistration {
+    pluginId: string;
+    generation: number;
+    id: string;
+    component: import('react').ComponentType<PluginCliAgentTerminalProps>;
+  }
   export interface PluginAgentsViewProps {
     projectId: string | null;
     projects: readonly { id: string; name: string; color?: string }[];
@@ -1275,6 +1293,7 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     setup: (app: {
       slots: Record<string, (registration: Record<string, unknown>) => void> & {
         navPanel(registration: Omit<PluginNavPanelRegistration, 'generation' | 'pluginId'>): void;
+        experimental_cliAgentTerminal(registration: Omit<PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
         notificationSoundProvider(registration: PluginNotificationSoundProviderRegistration): void;
       };
       contentScripts: { register(registration: { id: string; mount(context: PluginContentScriptContext): void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)> }): void };

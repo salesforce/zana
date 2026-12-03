@@ -39,6 +39,16 @@ across every project, grouped by status — *needs you*, *working*, *idle*,
 *done*. It's the answer to "which of my agents is stuck?" without tabbing
 through terminals.
 
+On macOS or Linux with Herdr and Python 3 installed, add **Herdr** from Plugins
+or run `zcc plugin install builtin:herdr-preview`. Click **Herdr view** (the
+split-pane icon) in Agents. Herdr opens across the work area. Its native
+sidebar lists Zana projects under **spaces** and their running CLI sessions
+under **agents**. Choose a space to see its tabs, or click an agent to type in
+its existing terminal. Use the tab bar to switch agents within a project.
+The monitor’s search narrows the native agent list. A project's Agents page
+opens just that project's space. Conversation threads appear in Board and List.
+The full **Herdr** project tab includes the pane browser and chat actions.
+
 From the board you can:
 
 - **Jump to** any session's terminal in one click.
@@ -140,6 +150,14 @@ behind.
 - **Agent automation** now holds only **Agent launch-squad**.
 
 ---
+
+On macOS and Linux, a terminal plugin such as Herdr can display a local CLI
+Agent inside its usual tab. Open the agent from the project sidebar. Its first
+pane shows the running harness and accepts input immediately. In Herdr, choose
+**Split right** or **Split below** to open a shell beside it. You can switch
+agents and return to the original prompt. Zana’s agent controls still operate
+on that same process. If the plugin cannot attach, the tab opens the built-in
+terminal.
 
 ## Inbox
 

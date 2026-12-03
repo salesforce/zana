@@ -1330,6 +1330,12 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.4
         version: 19.3.0(@types/react@19.3.0)
+      '@xterm/xterm':
+        specifier: 6.0.0
+        version: 6.0.0(patch_hash=6721661ba29928915c7236363b955d092d968b088de72b08d95cba86a7a2b515)
+      '@zana-ai/zcc-domain':
+        specifier: workspace:*
+        version: link:../domain
       lucide-react:
         specifier: ^1.35.0
         version: 1.47.0(react@19.3.0)
@@ -1564,6 +1570,24 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+
+  plugins/herdr-preview:
+    dependencies:
+      '@xterm/addon-fit':
+        specifier: 0.11.0
+        version: 0.11.0
+      '@xterm/xterm':
+        specifier: 6.0.0
+        version: 6.0.0(patch_hash=6721661ba29928915c7236363b955d092d968b088de72b08d95cba86a7a2b515)
+      '@zana-ai/zcc-domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@zana-ai/zcc-ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      smol-toml:
+        specifier: 1.9.1
+        version: 1.9.1
 
   plugins/inline-vis: {}
 

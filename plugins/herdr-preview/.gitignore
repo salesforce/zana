@@ -1,0 +1,5 @@
+node_modules/
+coverage/
+trial.json
+*.js.map
+__pycache__/

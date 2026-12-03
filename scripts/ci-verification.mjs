@@ -34,9 +34,11 @@ export function changedLines(diff) {
  * the compiled `app.js`/`server.mjs` and anything the manifest ships as
  * `zcc.extra.runtimeAssets`. The Agent City website snapshot is also generated;
  * sync-agent-city.test.ts verifies byte parity with the tested plugin sources.
- * The build scripts and authored website controls still need coverage.
+ * Herdr's generated xterm is byte-compared to a rebuild from the locked xterm
+ * dependency and mouse patch. Both generators and handwritten code need coverage.
  */
 function pluginBuildFile(path, root) {
+  if (path === 'plugins/herdr-preview/vendor/xterm.js') return true;
   if (/^website\/lib\/agent-city\/(?:scene|theme-scene|model|themes|commuters|interior|interior-scene|use-city)\.js$/.test(path)) return true;
   const match = /^plugins\/([^/]+)\/(.+)$/.exec(path);
   if (!match) return false;

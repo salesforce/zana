@@ -18,8 +18,10 @@ import { getPluginRegistrationSets, listNavPanels, listProjectTabs, subscribePlu
 export const DEEP_LINK_QUEUE_LIMIT = 16;
 /** How long a link waits for its handler to register. */
 export const DEEP_LINK_QUEUE_TTL_MS = 60_000;
-/** How long to wait for a plugin to finish loading before calling it not installed. */
+/** Startup grace before checking the installed inventory. */
 export const DEEP_LINK_PLUGIN_WAIT_MS = 8_000;
+/** Bound the wait for a known plugin whose UI is still starting. */
+const DEEP_LINK_STARTUP_LIMIT_MS = 45_000;
 
 const PLUGIN_ID = /^[a-z0-9-]+$/;
 const ROUTE = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
@@ -105,35 +107,54 @@ function openPluginView(pluginId: string): void {
   if (hasTab && projectId) appNavigate(hrefForPluginProjectTab(pluginId, projectId));
 }
 
-/** Resolve once the plugin has registered, or false after the wait. */
-function whenPluginLoaded(pluginId: string, timeoutMs: number): Promise<boolean> {
-  if (pluginIsLoaded(pluginId)) return Promise.resolve(true);
+type PluginReadiness = 'ready' | 'missing' | 'disabled' | 'unavailable';
+
+/** The installed inventory can be ready before the renderer has imported every plugin. */
+function whenPluginLoaded(pluginId: string, graceMs: number): Promise<PluginReadiness> {
+  if (pluginIsLoaded(pluginId)) return Promise.resolve('ready');
   return new Promise((resolve) => {
-    const finish = (loaded: boolean) => {
-      clearTimeout(timer);
+    const finish = (result: PluginReadiness) => {
+      clearTimeout(inventoryTimer);
+      clearTimeout(deadline);
       off();
-      resolve(loaded);
+      resolve(result);
     };
     const off = subscribePluginSlots(() => {
-      if (pluginIsLoaded(pluginId)) finish(true);
+      if (pluginIsLoaded(pluginId)) finish('ready');
     });
-    const timer = setTimeout(() => finish(false), timeoutMs);
+    const deadline = setTimeout(() => finish('unavailable'), DEEP_LINK_STARTUP_LIMIT_MS);
+    const inventoryTimer = setTimeout(async () => {
+      try {
+        const entries = await window.cc?.pluginApps?.list();
+        const entry = entries?.find((row) => row.id === pluginId);
+        if (!entry) finish('missing');
+        else if (!entry.enabled || entry.status === 'disabled') finish('disabled');
+        else if (entry.status === 'degraded' || !entry.appUrl) finish('unavailable');
+        // A running plugin may still be importing. Its registration completes the wait.
+      } catch {
+        finish('unavailable');
+      }
+    }, graceMs);
   });
 }
 
-/**
- * Route one delivery from main: unknown or not-installed plugins get a toast and
- * nothing else; otherwise open the plugin's view and deliver the payload.
- */
+/** Open the registered view, then deliver the validated payload to that plugin. */
 export async function routeDeepLink(
   delivery: unknown,
   options: { pluginWaitMs?: number } = {}
-): Promise<'delivered' | 'unknown-plugin' | 'invalid'> {
+): Promise<'delivered' | 'unknown-plugin' | 'unavailable' | 'invalid'> {
   if (!isDelivery(delivery)) return 'invalid';
-  const loaded = await whenPluginLoaded(delivery.pluginId, options.pluginWaitMs ?? DEEP_LINK_PLUGIN_WAIT_MS);
-  if (!loaded) {
+  const readiness = await whenPluginLoaded(delivery.pluginId, options.pluginWaitMs ?? DEEP_LINK_PLUGIN_WAIT_MS);
+  if (readiness === 'missing') {
     useUi.getState().pushToast("That link is for a plugin that isn't installed.", 'error');
     return 'unknown-plugin';
+  }
+  if (readiness !== 'ready') {
+    const message = readiness === 'disabled'
+      ? 'Enable this plugin in Plugins to open the link.'
+      : 'This plugin could not open the link. Check its status in Plugins.';
+    useUi.getState().pushToast(message, 'error');
+    return 'unavailable';
   }
   openPluginView(delivery.pluginId);
   deliverDeepLink(delivery);

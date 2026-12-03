@@ -357,6 +357,28 @@ describe('host bootstrap wiring', () => {
     project = project.project;
   }, 30000);
 
+  it.skipIf(process.platform === 'win32')('rejects a terminal attachment claimed under a different project', async () => {
+    const { BrowserWindow } = await import('electron');
+    const renderer = 'http://127.0.0.1:5173';
+    vi.stubEnv('ELECTRON_RENDERER_URL', renderer);
+    const owner = vi.spyOn(BrowserWindow, 'fromWebContents').mockReturnValue(h.lastWin);
+    const listed = vi.spyOn(store, 'listProjects');
+    const sender = { mainFrame: {}, getURL: () => renderer };
+    const session = sessionFixture({ id: 'owned-cli', projectId: project.id, profile: 'pi' });
+    h.ptys.sessions.set(session.id, session);
+    try {
+      const open = h.ipcHandlers.get(IPC.terminals.openAttachment)!;
+      await expect(open({ sender, senderFrame: sender.mainFrame }, 'another-project', session.id))
+        .rejects.toThrow('A running CLI Agent in this local project is required');
+      expect(listed).toHaveBeenCalled();
+    } finally {
+      h.ptys.sessions.delete(session.id);
+      listed.mockRestore();
+      owner.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('dismisses the companion through window focus, both Dock activation handlers and explicit app opens', () => {
     const opened = vi.mocked(h.companionHost!.onAppOpened);
     const win = h.lastWin;

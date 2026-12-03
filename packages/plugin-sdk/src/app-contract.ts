@@ -646,6 +646,22 @@ export interface PluginFleetExecution {
   state: string;
   needsAttention: boolean;
 }
+/** A host-owned, live CLI Agent terminal. The attachment is scoped to this session. */
+export interface PluginCliAgentTerminalProps {
+  pluginId: string;
+  projectId: string;
+  sessionId: string;
+  attachmentId: string;
+  profile: string;
+  title: string;
+  active: boolean;
+  /** Relinquish this surface and let the host show its standard terminal. */
+  onUnavailable(): void;
+}
+export interface PluginCliAgentTerminalRegistration extends PluginSlotBase {
+  component: ComponentType<PluginCliAgentTerminalProps>;
+}
+
 export interface PluginAgentsViewProps {
   projectId: string | null;
   projects: readonly { id: string; name: string; color?: string }[];
@@ -966,6 +982,7 @@ export interface PluginAppSlots {
   experimental_agentCardAction(
     registration: Omit<PluginAgentCardActionRegistration, 'generation' | 'pluginId'>
   ): void;
+  experimental_cliAgentTerminal(registration: Omit<PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
   experimental_agentsView(registration: Omit<PluginAgentsViewRegistration, 'generation' | 'pluginId'>): void;
   experimental_threadCardAction(
     registration: Omit<PluginThreadCardActionRegistration, 'generation' | 'pluginId'>
@@ -1023,6 +1040,7 @@ export interface PluginRegistrationSet {
   threadCardActions: PluginThreadCardActionRegistration[];
   agentsBoardActions: PluginAgentsBoardActionRegistration[];
   agentsBoardThreadToggles: PluginAgentsBoardThreadToggleRegistration[];
+  cliAgentTerminals: PluginCliAgentTerminalRegistration[];
   agentsViews: PluginAgentsViewRegistration[];
   timelineRenderers: PluginTimelineRendererRegistration[];
   commandPaletteActions: PluginCommandPaletteActionRegistration[];
@@ -1474,6 +1492,7 @@ export function emptyRegistrationSet(pluginId: string, generation: number): Plug
     threadCardActions: [],
     agentsBoardActions: [],
     agentsBoardThreadToggles: [],
+    cliAgentTerminals: [],
     agentsViews: [],
     timelineRenderers: [],
     commandPaletteActions: [],
@@ -1633,6 +1652,7 @@ export function collectPluginApp(
     threadCardAction: new Set<string>(),
     agentsBoardAction: new Set<string>(),
     agentsBoardThreadToggle: new Set<string>(),
+    cliAgentTerminal: new Set<string>(),
     agentsView: new Set<string>(),
     timelineRenderer: new Set<string>(),
     commandPaletteAction: new Set<string>(),
@@ -1932,6 +1952,12 @@ export function collectPluginApp(
             ...(registration.run !== undefined ? { run: registration.run } : {})
           })
         );
+      },
+      experimental_cliAgentTerminal: (registration) => {
+        const kind = 'slots.experimental_cliAgentTerminal';
+        const id = requireSlotId(kind, registration.id);
+        requireUniqueId(kind, seen.cliAgentTerminal, id);
+        set.cliAgentTerminals.push(stamp({ id, component: requireComponent(kind, 'component', registration.component) }));
       },
       experimental_agentsView: (registration) => {
         const kind = 'slots.experimental_agentsView';

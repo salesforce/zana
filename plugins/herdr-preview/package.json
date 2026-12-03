@@ -1,0 +1,33 @@
+{
+  "name": "@zcc-ext/herdr-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "zcc": ">=1.0.0",
+    "zccPluginSdk": ">=0.1.0"
+  },
+  "zcc": {
+    "name": "Herdr",
+    "description": "Split project terminals, follow a live pane, and bring selected output into a Zana chat.",
+    "branding": {
+      "icon": "Terminal"
+    },
+    "server": "./server.mjs",
+    "app": "./app.tsx",
+    "extra": {
+      "runtimeAssets": [
+        "agent-pty.py",
+        "fleet-host.py",
+        "licenses"
+      ]
+    }
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "@zana-ai/zcc-domain": "workspace:*",
+    "@zana-ai/zcc-ui": "workspace:*",
+    "smol-toml": "1.9.1"
+  }
+}

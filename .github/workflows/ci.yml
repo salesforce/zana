@@ -156,6 +156,18 @@ jobs:
       - name: Pi provider tests with package configuration and coverage
         run: pnpm --dir plugins/provider-pi exec vitest run --config vitest.config.ts --coverage --coverage.reportOnFailure --coverage.reporter=json --coverage.reportsDirectory="$GITHUB_WORKSPACE/coverage/pi"
 
+      - name: Exercise native Herdr terminals with coverage
+        env:
+          HERDR_VERSION: v0.9.5
+          HERDR_SHA256: 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
+        run: |
+          export HERDR_E2E_BIN="$RUNNER_TEMP/herdr"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://github.com/herdrdev/herdr/releases/download/$HERDR_VERSION/herdr-linux-x86_64" --output "$HERDR_E2E_BIN"
+          echo "$HERDR_SHA256  $HERDR_E2E_BIN" | sha256sum --check
+          chmod +x "$HERDR_E2E_BIN"
+          pnpm exec vitest run plugins/herdr-preview/agent-workbench.test.mjs plugins/herdr-preview/fleet-workbench.test.mjs plugins/herdr-preview/server.test.mjs plugins/herdr-preview/workbench-recovery.test.mjs --coverage --coverage.reportOnFailure --coverage.reporter=json --coverage.reportsDirectory=coverage/herdr
+
       # build-plugin-server.test.ts bundles from the SDK's built dist. The old
       # single job built it as a side effect of earlier steps; do it explicitly.
       - name: Build plugin SDK runtime
@@ -265,7 +277,7 @@ jobs:
           merge-multiple: true
 
       - name: Enforce changed-code coverage
-        run: node scripts/ci-verification.mjs --coverage coverage/root-1/coverage-final.json coverage/root-2/coverage-final.json coverage/root-3/coverage-final.json coverage/root-4/coverage-final.json coverage/root-5/coverage-final.json coverage/tasks/coverage-final.json coverage/pi/coverage-final.json coverage/release/coverage-final.json
+        run: node scripts/ci-verification.mjs --coverage coverage/root-1/coverage-final.json coverage/root-2/coverage-final.json coverage/root-3/coverage-final.json coverage/root-4/coverage-final.json coverage/root-5/coverage-final.json coverage/tasks/coverage-final.json coverage/pi/coverage-final.json coverage/release/coverage-final.json coverage/herdr/coverage-final.json
         env:
           CI_BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

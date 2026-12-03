@@ -1,4 +1,6 @@
 import { test, expect, type AppHandle } from './fixtures/app.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /**
  * Plugin deep links through the REAL main handlers of the built app. E2E never
@@ -47,7 +49,7 @@ test('main delivers valid links to the renderer and drops everything else', asyn
   await expect.poll(() => deliveries(app)).toEqual([{ pluginId: 'docs', route: 'peer/join', payload: 'abc_-123' }]);
   // The host opens the plugin's view before handing the payload over.
   await openUrl(app, 'zana-e2e://plugin/plugin-guide/x');
-  await expect.poll(() => win.url()).toContain('plugin-guide');
+  await expect(win).toHaveURL(/\/extensions\/pages\/plugin-guide\/plugin-guide$/, { timeout: 50_000 });
 
   await secondInstance(app, ['/path/to/app', '--flag', 'zana-e2e://plugin/docs/second?d=x%2By']);
   await expect.poll(() => deliveries(app).then((rows) => rows.length)).toBe(3);
@@ -82,4 +84,23 @@ test('a link for a plugin that is not installed toasts and does nothing', async 
   await openUrl(app, 'zana-e2e://plugin/not-installed/x');
   await expect(win.getByText("That link is for a plugin that isn't installed.")).toBeVisible({ timeout: 20_000 });
   expect(new URL(win.url()).pathname).not.toContain('not-installed');
+});
+
+test.describe('an Inbox plugin link', () => {
+  test.beforeEach(async ({ home }) => {
+    const inbox = join(home, '.zcc', 'inbox');
+    mkdirSync(inbox, { recursive: true });
+    writeFileSync(join(inbox, 'entries.jsonl'), JSON.stringify({
+      id: 'linked-report', projectId: 'p1', ts: Date.now(), subject: 'Plugin report', report: true,
+      comments: '[Open in Plugin Guide](zana://plugin/plugin-guide/show?d=one%2Ftwo)'
+    }) + '\n');
+  });
+  test('opens the installed plugin and delivers the decoded reference through main', async ({ app }) => {
+    await recordDeliveries(app);
+    await app.window.getByTestId('nav-inbox').click();
+    await app.window.getByRole('button', { name: /Plugin report/ }).click();
+    await app.window.getByRole('link', { name: 'Open in Plugin Guide' }).click();
+    await expect.poll(() => deliveries(app)).toContainEqual({ pluginId: 'plugin-guide', route: 'show', payload: 'one/two' });
+    await expect(app.window).toHaveURL(/\/extensions\/pages\/plugin-guide\/plugin-guide$/, { timeout: 50_000 });
+  });
 });

@@ -163,6 +163,54 @@ describe('routeDeepLink', () => {
     await expect(pending).resolves.toBe('delivered');
   });
 
+  it('delivers a cold-start link once the installed plugin registers, even after the startup grace', async () => {
+    vi.useFakeTimers();
+    const list = vi.fn(async () => [{ id: 'docs-like', enabled: true, status: 'running', appUrl: '/app.js' }]);
+    Object.assign(window, { cc: { pluginApps: { list } } });
+    const handler = vi.fn();
+    onPluginDeepLink('docs-like', 'join', handler);
+    const pending = routeDeepLink({ pluginId: 'docs-like', route: 'join', payload: 'cold' });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(list).toHaveBeenCalledOnce();
+    expect(handler).not.toHaveBeenCalled();
+    loadPlugin('docs-like', { navPanels: [navPanel('docs-like')] });
+    await expect(pending).resolves.toBe('delivered');
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(handler).toHaveBeenCalledExactlyOnceWith('cold');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    { status: 'disabled', enabled: false, appUrl: null, message: 'Enable' },
+    { status: 'degraded', enabled: true, appUrl: '/app.js', message: 'Check its status' },
+    { status: 'running', enabled: true, appUrl: null, message: 'Check its status' }
+  ])('reports an installed $status plugin with app URL $appUrl accurately', async ({ status, enabled, appUrl, message }) => {
+    Object.assign(window, { cc: { pluginApps: { list: async () => [{ id: 'docs-like', status, enabled, appUrl }] } } });
+    const push = vi.fn();
+    useUi.setState({ pushToast: push } as never);
+    await expect(routeDeepLink({ pluginId: 'docs-like', route: 'join', payload: null }, { pluginWaitMs: 0 })).resolves.toBe('unavailable');
+    expect(push).toHaveBeenCalledWith(expect.stringContaining(message), 'error');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['catalog failed', async () => { throw Error('offline'); }],
+    ['catalog unresponsive', () => new Promise(() => {})],
+    ['renderer unresponsive', async () => [{ id: 'docs-like', status: 'running', enabled: true, appUrl: '/app.js' }]]
+  ] as const)('bounds lookup and reports an unavailable plugin when %s', async (_reason, list) => {
+    vi.useFakeTimers();
+    Object.assign(window, { cc: { pluginApps: { list } } });
+    const push = vi.fn();
+    useUi.setState({ pushToast: push } as never);
+    const pending = routeDeepLink({ pluginId: 'docs-like', route: 'join', payload: null });
+    await vi.runAllTimersAsync();
+    await expect(pending).resolves.toBe('unavailable');
+    expect(push).toHaveBeenCalledWith(expect.stringContaining('Check its status'), 'error');
+    loadPlugin('docs-like');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each([null, 'x', { pluginId: 'A', route: 'r', payload: null }, { pluginId: 'a', route: '../x', payload: null }, { pluginId: 'a', route: 'r', payload: 5 }])(
     'ignores a malformed delivery %j',
     async (bad) => {
