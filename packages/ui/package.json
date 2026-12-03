@@ -26,6 +26,11 @@
       "types": "./src/popover-picklist.tsx",
       "source": "./src/popover-picklist.tsx",
       "default": "./src/popover-picklist.tsx"
+    },
+    "./terminal-palettes": {
+      "types": "./src/terminal-palettes.ts",
+      "source": "./src/terminal-palettes.ts",
+      "default": "./src/terminal-palettes.ts"
     }
   },
   "scripts": {
@@ -39,6 +44,8 @@
   "devDependencies": {
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
+    "@xterm/xterm": "6.0.0",
+    "@zana-ai/zcc-domain": "workspace:*",
     "lucide-react": "^1.35.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

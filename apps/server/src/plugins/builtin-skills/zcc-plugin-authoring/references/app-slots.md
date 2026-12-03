@@ -20,6 +20,8 @@ The composer displays a removable, inspectable file-and-line chip; Shift-paste k
 
 ## Agents Views
 
+Use `experimental_cliAgentTerminal?.({ id, component })` to render a running local CLI Agent. The host provides `PluginCliAgentTerminalProps` with the session and project ids, profile, title, scoped attachment id, visibility and an `onUnavailable()` fallback. Dispose the client when the component unmounts.
+
 `experimental_agentsView` contributes a selectable Agents layout. Its component receives `PluginAgentsViewProps`; render scoped `projects`, `members`, `schedules`, and `executions`, then call `onInspect(key)` with the opaque item key. `includeScheduled` and `searchQuery` already filter supplied data. Reloading remounts the view, so clean up timers, observers, and subscriptions. This experimental slot is absent on older hosts; optional chaining makes registration a no-op there.
 
 ## Background activity and sound plugins

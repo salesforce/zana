@@ -71,6 +71,24 @@ const SURFACES: Array<[interfaceName: string, prefix: string]> = [
 ];
 
 describe('bundled SDK types and reference doc cover the public API', () => {
+  it('types the scoped CLI Agent terminal renderer on both public SDK entries', () => {
+    const diagnostics = pageContextTypeDiagnostics(`
+      import { definePluginApp as app } from '@zana-ai/zcc-plugin-sdk/app';
+      import { definePluginApp as root } from '@zana-ai/zcc-plugin-sdk';
+      app(host => host.slots.experimental_cliAgentTerminal({ id: 'surface', component(props) {
+        const id: string = props.attachmentId;
+        const visible: boolean = props.active;
+        props.onUnavailable();
+        return null;
+      } }));
+      root(host => host.slots.experimental_cliAgentTerminal({ id: 'surface', component(props) {
+        const id: string = props.sessionId;
+        return null;
+      } }));
+    `);
+    expect(diagnostics).toEqual([]);
+  });
+
   it('typechecks scoped thread interactions from standalone plugin declarations', () => {
     expect(pageContextTypeDiagnostics(`
       import { PluginThreadInteractionError } from '@zana-ai/zcc-plugin-sdk';

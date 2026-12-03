@@ -1,6 +1,8 @@
 import { Children, createContext, isValidElement, memo, useCallback, useContext, useMemo, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type ExtraProps } from 'react-markdown';
 import type { ProjectFileScope } from '@zana-ai/zcc-desktop-contract';
+import { DEEP_LINK_KNOWN_SCHEMES, parseDeepLink } from '@zana-ai/zcc-desktop-contract';
+import { openDeepLink } from '../plugins/plugin-deep-links.js';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -54,8 +56,23 @@ const MarkdownLinkScope = createContext<{
   onTaskChange?: (bodyOffset: number, checked: boolean) => void;
 }>({ exportable: false, rewriteLocalhost: REWRITE_LOCALHOST_LINKS_DEFAULT });
 
+const isPluginLink = (href: string | undefined) =>
+  parseDeepLink(href, { acceptSchemes: DEEP_LINK_KNOWN_SCHEMES }).ok;
+
+function PluginLink({ href, children, title }: { href: string; children: ReactNode; title?: string }) {
+  const [unavailable, setUnavailable] = useState(false);
+  return <>
+    <a href={href} title={title} onClick={(event) => {
+      event.preventDefault();
+      void openDeepLink(href).then(result => setUnavailable(!result.ok));
+    }}>{children}</a>
+    {unavailable && <span role="status"> This plugin link is unavailable here.</span>}
+  </>;
+}
+
 function MarkdownAnchor({ node: _node, ...props }: ComponentPropsWithoutRef<'a'> & { node?: unknown }) {
   const { threadId, projectId, filePathHints, hostname, rewriteLocalhost, documentLinks, fileLinksAsAnchors } = useContext(MarkdownLinkScope);
+  if (props.href && isPluginLink(props.href)) return <PluginLink href={props.href} title={props.title}>{props.children}</PluginLink>;
   if (documentLinks) return <a {...props} />;
   const mentionId = parseThreadMentionHref(props.href);
   if (mentionId) {
@@ -404,7 +421,7 @@ export const MarkdownContent = memo(function MarkdownContent({
       <div className="inbox-md" data-auto-direction={autoDirection || undefined}>
         <ReactMarkdown
         remarkPlugins={remarkPlugins}
-        urlTransform={(url, key) => key === 'href' && classifyMarkdownFileTarget(url)
+        urlTransform={(url, key) => key === 'href' && (isPluginLink(url) || classifyMarkdownFileTarget(url))
           ? url : transformMarkdownMediaUrl(url, defaultUrlTransform)}
         rehypePlugins={[
           ...(autoDirection ? [rehypeThreadDirection] : []),

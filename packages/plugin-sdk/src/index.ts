@@ -266,6 +266,8 @@ export type {
   PluginAgentsBoardActionRegistration,
   PluginAgentsBoardThreadToggleRegistration,
   PluginAgentsViewRegistration,
+  PluginCliAgentTerminalProps,
+  PluginCliAgentTerminalRegistration,
   PluginAgentsViewProps,
   PluginFleetMember,
   PluginFleetSchedule,

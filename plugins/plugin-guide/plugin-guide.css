@@ -519,6 +519,18 @@
   gap: 8px;
 }
 
+.plugin-guide-cli-terminal {
+  display: grid;
+  gap: 4px;
+  margin: 0 12px 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
 .plugin-guide-ws-statusbar {
   display: flex;
   align-items: center;

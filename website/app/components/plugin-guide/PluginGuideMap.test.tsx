@@ -58,18 +58,23 @@ describe('Plugin Guide explorer', () => {
     expect((search as HTMLInputElement).value).toBe('');
   });
 
-  it('keeps six Project shell markers available after selecting Library or the statusbar', () => {
+  it('keeps seven Project shell markers available after selecting Library or the statusbar', () => {
     const { container } = render(<PluginGuideMap />);
     fireEvent.click(screen.getByRole('button', { name: 'Project shell', exact: true }));
     const markerNumbers = () => [...new Set(
       [...container.querySelectorAll('.guide-live-map [data-guide-badge]')].map(marker => marker.textContent)
     )].sort();
-    expect(markerNumbers()).toEqual(['1', '2', '3', '4', '5', '6']);
+    expect(markerNumbers()).toEqual(['1', '2', '3', '4', '5', '6', '7']);
+
+    const terminal = screen.getByRole('link', { name: 'CLI Agent terminal — jump to details' });
+    expect(terminal.querySelector('[data-guide-badge="experimental_cliAgentTerminal"]')?.textContent).toBe('2');
+    fireEvent.click(terminal);
+    expect(screen.getByRole('heading', { name: 'CLI Agent terminal' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('link', { name: 'Project tab — jump to details' }));
     expect(screen.getByRole('heading', { name: 'Project tab' })).toBeTruthy();
     fireEvent.click(options('Project shell surfaces').getByRole('button', { name: 'Project statusbar' }));
-    expect(markerNumbers()).toEqual(['1', '2', '3', '4', '5', '6']);
+    expect(markerNumbers()).toEqual(['1', '2', '3', '4', '5', '6', '7']);
 
     fireEvent.click(container.querySelector('[data-guide-badge="experimental_threadCardAction"]')!);
     expect(screen.getByRole('heading', { name: 'Modern agent card action' })).toBeTruthy();

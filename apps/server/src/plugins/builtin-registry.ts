@@ -154,6 +154,7 @@ export const BUILTIN_PLUGINS: BundledPluginDefinition[] = [
 
 /** Bundled but store-only until `zcc plugin install <name>`. */
 export const OFFICIAL_PLUGINS: BundledPluginDefinition[] = [
+  { name: 'herdr-preview', pluginId: 'herdr-preview', autoInstall: false, defaultEnabled: true, category: 'Interface' },
   { name:'provider-usage', pluginId:'provider-usage', autoInstall:false, defaultEnabled:true, category:'Agent interaction' },
   { name: 'prompt-library', pluginId: 'prompt-library', autoInstall: false, defaultEnabled: true, category: 'Context & knowledge' },
   {

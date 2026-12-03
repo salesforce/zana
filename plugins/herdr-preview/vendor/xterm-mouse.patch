@@ -1,0 +1,68 @@
+--- a/src/browser/CoreBrowserTerminal.ts
++++ b/src/browser/CoreBrowserTerminal.ts
+@@ -695,17 +695,21 @@
+       mousedrag: null,
+       mousemove: null
+     };
++    // Document listeners belong to a physical press. A terminal may briefly
++    // clear and re-enable mouse reporting on focus or resize during that press.
++    const releaseMouse = () => {
++      this._document!.removeEventListener('mouseup', eventListeners.mouseup);
++      this._document!.removeEventListener('mousemove', eventListeners.mousedrag);
++    };
+     const eventListeners: { [key: string]: (ev: any) => void | boolean } = {
+       mouseup: (ev: MouseEvent) => {
+-        sendEvent(ev);
+         if (!ev.buttons) {
+-          // if no other button is held remove global handlers
+-          this._document!.removeEventListener('mouseup', requestedEvents.mouseup!);
+-          if (requestedEvents.mousedrag) {
+-            this._document!.removeEventListener('mousemove', requestedEvents.mousedrag);
+-          }
++          releaseMouse();
+         }
+-        return this.cancel(ev);
++        if (requestedEvents.mouseup) {
++          sendEvent(ev);
++          return this.cancel(ev);
++        }
+       },
+       wheel: (ev: WheelEvent) => {
+         sendEvent(ev);
+@@ -713,7 +717,9 @@
+       },
+       mousedrag: (ev: MouseEvent) => {
+         // deal only with move while a button is held
+-        if (ev.buttons) {
++        if (!ev.buttons) {
++          releaseMouse();
++        } else if (requestedEvents.mousedrag) {
+           sendEvent(ev);
+         }
+       },
+@@ -724,6 +730,10 @@
+         }
+       }
+     };
++    this._register(toDisposable(releaseMouse));
++    if (this._document!.defaultView) {
++      this._register(addDisposableListener(this._document!.defaultView, 'blur', releaseMouse));
++    }
+     this._register(this.coreMouseService.onProtocolChange(events => {
+       // apply global changes on events
+       if (events) {
+@@ -757,14 +767,12 @@
+       }
+
+       if (!(events & CoreMouseEventType.UP)) {
+-        this._document!.removeEventListener('mouseup', requestedEvents.mouseup!);
+         requestedEvents.mouseup = null;
+       } else if (!requestedEvents.mouseup) {
+         requestedEvents.mouseup = eventListeners.mouseup;
+       }
+
+       if (!(events & CoreMouseEventType.DRAG)) {
+-        this._document!.removeEventListener('mousemove', requestedEvents.mousedrag!);
+         requestedEvents.mousedrag = null;
+       } else if (!requestedEvents.mousedrag) {
+         requestedEvents.mousedrag = eventListeners.mousedrag;

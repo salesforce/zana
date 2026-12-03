@@ -722,6 +722,13 @@ export function ProjectShellWireframe(): ReactNode {
                 </div>
               </div>
             )}
+            {workspace === 'agents' && (
+              <Mark id="experimental_cliAgentTerminal" label="CLI Agent terminal" chip="side"
+                className="plugin-guide-cli-terminal">
+                <span className="plugin-guide-tl-meta"><Icon name="term" /> Pairing relay · CLI Agent terminal</span>
+                <code>› Review the pairing flow</code>
+              </Mark>
+            )}
             <Mark
               id="projectStatusbarItem"
               label="Project statusbar"

@@ -195,6 +195,7 @@ into `website/lib/plugin-guide/`; do not hand-edit that folder).
     return () => setPageContext?.(null);
   }, [setPageContext, document?.id, document?.title, activePath]);
   ```
+- `experimental_cliAgentTerminal` displays a running local CLI Agent in its project terminal or inspector. Register an `id` and a React `component`. Its `PluginCliAgentTerminalProps` include `pluginId`, `projectId`, `sessionId`, `profile`, `title`, and the scoped `attachmentId` for this PTY. The host mounts one renderer on first display and passes `active` as visibility changes. Call `onUnavailable()` if the client cannot attach. Zana then restores the standard terminal for the same agent. Release the plugin client on unmount. The host owns the attachment and the running process.
 - `experimental_agentsView` — add a layout after Board, List and Flow in the global and project Agents view selectors. See [Adding an Agents view](#adding-an-agents-view).
 - `experimental_agentsBoardAction` — toolbar control on the Agents board (`projectId` is `null` on the cross-project Agents nav)
 - `experimental_agentCardAction` — right-click item on an Agents board card
