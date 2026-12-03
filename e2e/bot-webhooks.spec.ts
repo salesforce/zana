@@ -58,7 +58,7 @@ test('Connect queues a signed event while Zana is offline and the Bot runs it af
       await db.close();
     }
     hosted = await createHostedConnect({ CONNECT_DOMAIN: domain, PUBLIC_BASE_URL: origin, DATABASE_URL: database,
-      SESSION_SECRET: 'webhook-test-only', NODE_ENV: 'test' });
+      SESSION_SECRET: 'webhook-test-only', NODE_ENV: 'test' }, { relayEnabledForTests: true });
     app = await launchApp(home, {
       caCertPath: cert,
       env: { ...await phonePortEnv(), ZCC_FAKE_PROVIDER: '1', ZCC_E2E_PEER_BOOT_KEY_HEX: randomBytes(32).toString('hex') },

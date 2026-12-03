@@ -235,7 +235,7 @@ it('keeps an offline delivery across hosted restart and forwards it over the aut
     }
     const start = () => createHostedConnect({
       CONNECT_DOMAIN: domain, PUBLIC_BASE_URL: origin, SESSION_SECRET: sessionSecret, NODE_ENV: 'test', DATABASE_URL: database
-    });
+    }, { relayEnabledForTests: true });
     let runtime = await start();
     if (!runtime) throw new Error('Test runtime did not start');
     const server = createServer((req, res) => void runtime!.handleHttp(req, res));

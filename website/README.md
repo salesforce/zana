@@ -162,13 +162,16 @@ skips the seed). The seed is fail-soft if the feed is unreachable.
 
 ### Shared mobile accounts (Zana Connect)
 
-Set `CONNECT_DOMAIN` to enable per-account laptop enrollment, phone pairing and
-server discovery in this same Docker app. It requires persistent Postgres, the
-website GitHub OAuth credentials, a stable session secret, and wildcard DNS/TLS
-for the laptop namespace. Keep one always-on web dyno. See
+The hosted gateway rejects computer and preview traffic. During rollout,
+replace the old web process to close its existing relay connections.
+
+Set `CONNECT_DOMAIN` to enable Connect account services in this Docker app.
+Connect requires persistent Postgres, GitHub OAuth credentials for the website,
+a stable session secret, and wildcard DNS/TLS for the laptop namespace. Keep one
+always-on web dyno. See
 [the Connect deployment and verification guide](../docs/mobile-connect.md).
-Account-based internet access, including personal browser addresses, is
-covered by `e2e/phone-connect-account.spec.ts`.
+`e2e/phone-connect-account.spec.ts` tests personal browser addresses with a
+relay-enabled fixture and verifies that replacing the gateway stops remote access.
 Leaving `CONNECT_DOMAIN` empty serves only the website.
 
 Set `CONNECT_BROWSER_DOMAIN=zana-ide.com` to offer personal addresses such as
