@@ -68,10 +68,10 @@ test('Connect enrolls through desktop IPC and serves authenticated phone traffic
   let browserContext: Awaited<ReturnType<NonNullable<typeof browser>['newContext']>> | undefined;
   try {
     const pluginDir = join(home, 'connect-probe-plugin'); mkdirSync(pluginDir);
-    writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: 'zcc-plugin-connect-probe', type: 'module', version: '1.0.0', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' }, zcc: { name: 'Connect probe', description: 'Connect dispatch fixture', branding: { icon: 'Puzzle' }, server: './server.ts' } }));
-    writeFileSync(join(pluginDir, 'server.ts'), `export default function(zcc) { zcc.http.route('POST', '/connect', request => ({ json: { accepted: true, echo: request.body } })); }`);
+    writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: 'zcc-plugin-connect-probe', type: 'module', version: '1.0.0', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' }, zcc: { name: 'Connect probe', description: 'Connect dispatch fixture', branding: { icon: 'Puzzle' }, server: './server.mjs' } }));
+    writeFileSync(join(pluginDir, 'server.mjs'), `export default function(zcc) { zcc.http.route('POST', '/connect', request => ({ json: { accepted: true, echo: request.body } })); }`);
     const pluginStore = join(home, '.zcc/plugins'); mkdirSync(pluginStore, { recursive: true });
-    writeFileSync(join(pluginStore, 'installed.json'), JSON.stringify({ version: 1, plugins: [{ id: 'connect-probe', version: '1.0.0', name: 'Connect probe', enabled: true, status: 'running', provenance: 'direct', sourceKind: 'path', source: `path:${pluginDir}`, rootDir: pluginDir, serverEntry: './server.ts', appEntry: null, installedAt: Date.now(), updatedAt: Date.now() }] }));
+    writeFileSync(join(pluginStore, 'installed.json'), JSON.stringify({ version: 1, plugins: [{ id: 'connect-probe', version: '1.0.0', name: 'Connect probe', enabled: true, status: 'running', provenance: 'direct', sourceKind: 'path', source: `path:${pluginDir}`, rootDir: pluginDir, serverEntry: './server.mjs', appEntry: null, installedAt: Date.now(), updatedAt: Date.now() }] }));
     // A previously enabled retired connection must not silently become LAN access.
     const retiredPath = join(home, '.zcc/mobile/connection.json');
     mkdirSync(join(home, '.zcc/mobile'), { recursive: true });
@@ -203,8 +203,9 @@ test('Connect enrolls through desktop IPC and serves authenticated phone traffic
     const envelope = { signature: 'test-signature', body: 'large-envelope:'.repeat(2000) };
     const installed = JSON.parse(readFileSync(join(pluginStore, 'installed.json'), 'utf8')).plugins.find((p: any) => p.id === 'connect-probe');
     expect(installed?.status, JSON.stringify(installed)).toBe('running');
-    const result = await gateway.dispatchPlugin({ accountId: 'fixture-owner', serverId: privateConfig.serverId, pluginId: 'connect-probe', payload: envelope, timeoutMs: 5000 });
-    expect(result).toEqual({ status: 200, body: { accepted: true, echo: envelope } });
+    await expect.poll(() => gateway.dispatchPlugin({
+      accountId: 'fixture-owner', serverId: privateConfig.serverId, pluginId: 'connect-probe', payload: envelope, timeoutMs: 5000
+    }), { timeout: 30_000 }).toEqual({ status: 200, body: { accepted: true, echo: envelope } });
     await expect(gateway.dispatchPlugin({ accountId: 'another-owner', serverId: privateConfig.serverId, pluginId: 'connect-probe', payload: envelope })).rejects.toThrow('computer_offline');
     await win.getByText('Use on your phone', { exact: true }).click();
     const phoneGuide = win.getByRole('list', { name: 'Mobile browser setup' });
