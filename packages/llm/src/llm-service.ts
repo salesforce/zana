@@ -50,8 +50,17 @@ export class RunGate {
   }
 }
 
-/** Shared by every LlmService in the process unless a test injects its own. */
-const processRunGate = new RunGate();
+/**
+ * One gate per provider id, shared by every LlmService in the process unless a
+ * test injects its own. Keyed so slow HTTP providers (openai/gemini) never queue
+ * behind `claude-cli` spawns, which are the ones competing for local quota.
+ */
+const processRunGates = new Map<LlmProviderId, RunGate>();
+function processRunGate(id: LlmProviderId): RunGate {
+  let gate = processRunGates.get(id);
+  if (!gate) processRunGates.set(id, (gate = new RunGate()));
+  return gate;
+}
 
 /** Execution policy is supplied by the trusted caller, separately from the on-disk prompt. */
 type PromptRun = LlmPromptEntry & { allowTools?: true };
@@ -83,7 +92,7 @@ export class LlmService {
   constructor(
     private readonly providers: LlmProviderMap,
     private readonly refreshProviderIdentity: () => void = () => {},
-    private readonly gate: RunGate = processRunGate
+    private readonly gate?: RunGate
   ) {}
 
   /** Register or replace a provider after construction (e.g. config reload). */
@@ -176,7 +185,8 @@ export class LlmService {
     user: string
   ): Promise<LlmRunResult> {
     // Fast path keeps the provider call synchronous when a slot is free.
-    const release = this.gate.tryAcquire() ?? (await this.gate.acquire());
+    const gate = this.gate ?? processRunGate(providerId);
+    const release = gate.tryAcquire() ?? (await gate.acquire());
     if (!release) {
       return { ok: false, text: '', error: 'llm run queue full', provider: providerId, model: entry.model, ms: 0 };
     }

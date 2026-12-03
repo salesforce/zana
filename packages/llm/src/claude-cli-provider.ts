@@ -52,7 +52,7 @@ export class ClaudeCliProvider implements LlmProvider {
     const args = ['--print'];
     // Lean by default: a micro-call is text-in/text-out, so no tools, no MCP,
     // no hooks, no transcript on disk, no extended thinking. Measured on Haiku
-    // (tab-namer, "hi"): $0.0145 → $0.0021/call. The heavy agentic harness is an
+    // (tab-namer, "hi"): ~$0.0165 → ~$0.0030/call. The heavy agentic harness is an
     // explicit caller opt-in (`allowTools`), never something a prompt file can set.
     if (!req.allowTools) args.push(...LEAN_ARGS);
     if (model) args.push('--model', resolveModelAlias(model));

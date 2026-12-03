@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { LlmService, RunGate, fillTemplate, DEFAULT_MAX_CONCURRENT_RUNS, DEFAULT_MAX_QUEUED_RUNS } from './llm-service.js';
 import type { LlmProvider, LlmRunRequest } from './provider.js';
-import type { LlmPromptEntry, LlmRunResult } from '@zana-ai/zcc-domain/llm';
+import type { LlmPromptEntry, LlmProviderId, LlmRunResult } from '@zana-ai/zcc-domain/llm';
 
 const entry = (over: Partial<LlmPromptEntry> = {}): LlmPromptEntry => ({
   id: 'test',
@@ -269,6 +269,18 @@ describe('LlmService run concurrency cap', () => {
     g.open.shift()!.settle();
     await a;
     expect(g.stats().started).toBe(1);
+  });
+
+  it('default gates are per provider: saturated claude-cli does not block openai', async () => {
+    const cli = gatedProvider();
+    const http = { id: 'openai' as const, run: vi.fn(async () => ({ ok: true, text: 'ok', provider: 'openai' as const, ms: 1 })) };
+    const svc = new LlmService(new Map<LlmProviderId, LlmProvider>([['claude-cli', cli.provider], ['openai', http]]));
+    const held = Array.from({ length: DEFAULT_MAX_CONCURRENT_RUNS + 1 }, (_, i) => svc.run(entry(), { name: `c${i}` }));
+    await tick();
+    expect(cli.stats().started).toBe(DEFAULT_MAX_CONCURRENT_RUNS);
+    await expect(svc.run(entry({ provider: 'openai' }), { name: 'h' })).resolves.toMatchObject({ ok: true });
+    for (let i = 0; i < held.length; i++) { cli.open.shift()!.settle(); await tick(); }
+    await Promise.all(held);
   });
 
   it('RunGate release is idempotent', async () => {

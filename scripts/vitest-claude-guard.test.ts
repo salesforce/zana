@@ -17,7 +17,8 @@ function resolveClaude(args: string[]) {
   return { result, log };
 }
 
-describe('vitest claude guard', () => {
+// A native claude.exe spawned with shell:false bypasses PATH stubs on Windows; the stub is POSIX/cmd-shim only.
+describe.skipIf(process.platform === 'win32')('vitest claude guard', () => {
   it('puts the refusing stub first on PATH for every test worker', () => {
     expect(process.env.PATH!.split(delimiter)[0]).toBe(CLAUDE_GUARD_DIR);
     const env: NodeJS.ProcessEnv = { PATH: ['/usr/bin', CLAUDE_GUARD_DIR].join(delimiter) };
