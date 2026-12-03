@@ -191,7 +191,8 @@ it('preserves output below configured byte cap', async () => {
   });
 
   it('kills timed out process groups and cleans files', async () => {
-    const { root, run } = await fixture('sleep 10 & echo $! > child.pid; wait', { timeoutMs: 100 });
+    // 100ms raced shell startup under a loaded full run: the timeout fired before child.pid was written.
+    const { root, run } = await fixture('sleep 10 & echo $! > child.pid; wait', { timeoutMs: 2_000 });
     expect(await run()).toMatchObject({ status: 'timeout', exitCode: null });
     const pid = Number(await readFile(join(root, 'child.pid'), 'utf8'));
     let alive = true;
