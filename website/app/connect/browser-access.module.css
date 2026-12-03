@@ -14,4 +14,11 @@
 .card .status { min-height: 1.6em; margin: 12px 0; font-size: .9rem; }
 .card button { width: 100%; min-height: 44px; }
 .card button:disabled { opacity: .55; cursor: default; }
+.card.desktopSignIn { max-width: 520px; margin: 24px auto; }
+.card.desktopSignIn h2 { margin: 0 0 12px; }
+.desktopActions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+.card .desktopActions button { width: auto; }
+@media (max-width: 480px) {
+  .desktopActions { flex-direction: column; }
+}
 @media (max-width: 540px) { .address { flex-wrap: wrap; gap: 8px; } .address input { flex-basis: 100%; } .address span { margin-left: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; } }

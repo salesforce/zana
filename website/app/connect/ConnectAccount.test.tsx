@@ -41,6 +41,7 @@ it('preserves desktop sign-in through GitHub and shows its approval instead of c
   render(<ConnectAccount />);
   await screen.findByRole('button', { name: 'Approve desktop sign-in' });
   expect(screen.queryByRole('heading', { name: 'Connect your first computer' })).toBeNull();
+  expect(screen.queryByText(/Disconnect a computer or revoke a phone/)).toBeNull();
 });
 it('sends signed-out users through GitHub with the approval return path', async () => {
   window.history.replaceState({}, '', `/connect/?code=${'x'.repeat(22)}`);
@@ -63,6 +64,22 @@ it('offers branded provider links with the same return path and keeps local use 
   expect(github.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
   expect(screen.getByText('Zana works locally without a Connect account.')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Privacy Policy' }).getAttribute('href')).toBe('/privacy/');
+});
+it('groups signed-in account links and keeps the Google linking continuation reachable', async () => {
+  stubFetch(vi.fn(async () => Response.json({ ...account, user: { ...account.user, githubLinked: true } })));
+  const view = render(<ConnectAccount googleEnabled artifactSharingEnabled />);
+  const links = within(await screen.findByRole('region', { name: 'Account' }));
+  expect(links.getByRole('link', { name: 'Organizations and shared Projects' }).getAttribute('href')).toBe('/projects/');
+  expect(links.getByRole('link', { name: 'Manage shared artifacts' }).getAttribute('href')).toBe('/artifacts/');
+  const linkGoogle = links.getByRole('link', { name: 'Link Google' });
+  expect(new URL((linkGoogle as HTMLAnchorElement).href).searchParams.get('returnTo')).toBe('/connect/?link=google');
+  view.unmount();
+  window.history.replaceState({}, '', '/connect/?link=google');
+  render(<ConnectAccount googleEnabled />);
+  const continueButton = await screen.findByRole('button', { name: 'Continue to Google' });
+  expect(continueButton.closest('form')?.getAttribute('action')).toBe('/api/auth/google/login/');
+  expect(continueButton.closest('form')?.method).toBe('post');
+  expect(document.activeElement).toBe(continueButton);
 });
 it('requires explicit approval and keeps the continuation focused on this computer', async () => {
   const code = 'x'.repeat(22); window.history.replaceState({}, '', `/connect/?code=${code}`);

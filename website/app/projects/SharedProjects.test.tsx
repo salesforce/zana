@@ -52,6 +52,8 @@ function setup(
       ]
     },
     grants: { grants: [{ userId: 'me' }] },
+    teams: { teams: [] },
+    'team-grants': { grants: [] },
     pending: { invitations: [] }
   };
   const requests: { action: string; body: Record<string, any>; query: URLSearchParams }[] = [];
@@ -74,6 +76,120 @@ const click = async (name: string) => fireEvent.click(await screen.findByRole('b
 const changed = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
 const details = (name: string) => fireEvent.click(screen.getByText(name, { selector: 'summary' }));
+
+it('creates a team, manages its roster and deletes it through the organization view', async () => {
+  let teams: { id: string; name: string; memberCount: number }[] = [];
+  let members: { id: string; name: string; role: string }[] = [];
+  const { requests } = setup({
+    teams: () => ({ teams }),
+    team: () => ({ ...teams[0], members, projects: [] }),
+    'team-create': body => {
+      const team = { id: 'release-team', name: body.name, memberCount: 0 };
+      teams = [team];
+      return team;
+    },
+    'team-member-set': body => {
+      members = [{ id: body.userId, name: 'Alex', role: body.role }];
+      teams[0].memberCount = 1;
+      return members[0];
+    },
+    'team-member-remove': () => { members = []; teams[0].memberCount = 0; return {}; },
+    'team-rename': body => { teams[0].name = body.name; return teams[0]; },
+    'team-delete': () => { teams = []; return { deleted: true }; }
+  });
+  await click('Teams');
+  await screen.findByText('No teams yet.');
+  details('New team');
+  changed('Team name', 'Release');
+  await click('Create team');
+  const team = await screen.findByRole('region', { name: 'Release', exact: true });
+  const memberToAdd = await within(team).findByRole('combobox', { name: 'Add an organization member' });
+  fireEvent.change(memberToAdd, { target: { value: 'friend' } });
+  await click('Add member');
+  await click('Make Alex a team lead');
+  await within(team).findByText('Lead');
+  await click('Remove Alex from team');
+  await within(team).findByText('No team members yet.');
+  details('Team settings');
+  fireEvent.change(within(team).getByLabelText('Team name'), { target: { value: 'Release engineering' } });
+  await click('Save name');
+  await screen.findByRole('region', { name: 'Release engineering', exact: true });
+  details('Delete team');
+  await click('Delete team and its assets');
+  await screen.findByText('No teams yet.');
+  expect(location.search).toBe('?org=studio&kind=teams');
+  expect(requests.find(r => r.action === 'team-delete')?.body).toEqual({ orgId: 'studio', teamId: 'release-team' });
+});
+
+it.each([null, 'team-assets'])('opens team assets from the roster and returns to the same team (%s)', async assetProjectId => {
+  const team = { id: 'release-team', name: 'Release', memberCount: 1 };
+  const { requests } = setup({
+    teams: () => ({ teams: [team] }),
+    team: () => ({ ...team, members: [], projects: [], assets: { projectId: assetProjectId } }),
+    'team-assets-open': () => ({ id: 'team-assets' }),
+    project: () => ({
+      ...project, id: 'team-assets', name: 'Release assets', canManage: false, assetTeam: { id: team.id, name: team.name }
+    })
+  }, '/projects/?org=studio&kind=teams&team=release-team');
+  await click('Assets');
+  await screen.findByRole('heading', { name: 'Release assets' });
+  await screen.findByRole('heading', { name: 'Team files' });
+  expect(screen.getByText('Team only')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Project access' })).toBeNull();
+  expect(screen.queryByText(/Server files for/)).toBeNull();
+  expect(requests.find(r => r.action === 'team-assets-open')?.body).toEqual(
+    assetProjectId ? undefined : { orgId: 'studio', teamId: team.id }
+  );
+  await click('‹ Release');
+  await screen.findByRole('region', { name: 'Release' });
+  expect(location.search).toBe('?org=studio&kind=teams&team=release-team');
+});
+
+it.each(['private', 'organization'] as const)('lets a delegated team lead share basic access for a %s Project', async visibility => {
+  type Grant = { teamId: string; name: string; permission: string };
+  let grants: Grant[] = [{ teamId: 'lead', name: 'Release', permission: 'manage_sharing' }];
+  const { requests } = setup({
+    project: () => ({ ...project, visibility, canManage: false, canManageSharing: true }),
+    teams: () => ({ teams: [{ id: 'lead', name: 'Release' }, { id: 'readers', name: 'Reviewers' }] }),
+    'team-grants': () => ({ grants }),
+    'team-grant': body => {
+      grants = [...grants, { teamId: body.teamId, name: 'Reviewers', permission: body.permission }];
+      return {};
+    },
+    'team-revoke': body => { grants = grants.filter(grant => grant.teamId !== body.teamId); return {}; }
+  }, '/projects/?org=studio&project=release&kind=access');
+  const sharing = await screen.findByRole('region', { name: 'Team sharing' });
+  await within(sharing).findByRole('combobox', { name: 'Team', exact: true });
+  expect(Boolean(within(sharing).queryByText(/Every organization member can still open/))).toBe(visibility === 'organization');
+  expect(screen.queryByRole('button', { name: 'Save visibility' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Revoke team grant for Release' })).toBeNull();
+  expect(screen.queryByLabelText('Team permission')).toBeNull();
+  await click('Share with team');
+  await click('Revoke team grant for Reviewers');
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Revoke team grant for Reviewers' })).toBeNull());
+  expect(requests.find(r => r.action === 'team-grant')?.body).toEqual({ projectId: 'release', teamId: 'readers', permission: 'access' });
+  expect(requests.some(r => r.action === 'agent-keys' || r.action === 'grants')).toBe(false);
+});
+
+it('lets a Project manager change an existing team grant and choose a permission for a new grant', async () => {
+  let permission = 'manage_sharing';
+  const { requests } = setup({
+    teams: () => ({ teams: [{ id: 'lead', name: 'Release' }, { id: 'review', name: 'Reviewers' }] }),
+    'team-grants': () => ({ grants: [{ teamId: 'lead', name: 'Release', permission }] }),
+    'team-grant': body => { if (body.teamId === 'lead') permission = body.permission; return {}; }
+  }, '/projects/?project=release&kind=access');
+  await screen.findByText('An individual grant also lets an organization Owner or Admin manage this private Project.');
+  await click('Limit to access');
+  await click('Let leads manage sharing');
+  await screen.findByRole('button', { name: 'Limit to access' });
+  changed('Team permission', 'manage_sharing');
+  await click('Share with team');
+  await waitFor(() => expect(requests.filter(r => r.action === 'team-grant').map(r => r.body)).toEqual([
+    { projectId: 'release', teamId: 'lead', permission: 'access' },
+    { projectId: 'release', teamId: 'lead', permission: 'manage_sharing' },
+    { projectId: 'release', teamId: 'review', permission: 'manage_sharing' }
+  ]));
+});
 
 it('lets a manager issue a scoped key, hide its secret and revoke it', async () => {
   const key = { id: 'key1', name: 'Account analyst', scope: 'read', expiresAt: Date.now() + 86400_000 };
@@ -200,21 +316,23 @@ it('keeps invitations and role management tied to an organization and hands off 
     }
   });
   await click('People');
-  await screen.findByText('Jamie · Owner');
+  const jamie = (await screen.findByText('Jamie', { exact: true })).closest('li')!;
+  expect(within(jamie).getByText('Owner')).toBeTruthy();
   changed('Connect account ID', 'pat');
   await click('Send invitation');
   await screen.findByText(/pat · Viewer · Expires/);
   await click('Cancel invitation');
   await waitFor(() => expect(screen.queryByRole('heading', { name: 'Pending invitations' })).toBeNull());
-  details('Manage Alex');
+  const alex = screen.getByText('Alex (you)').closest('li')!;
+  fireEvent.click(within(alex).getByLabelText('Manage Alex'));
   changed('Role for Alex', 'admin');
   await click('Save role');
-  await screen.findByText('Alex (you) · Admin');
+  await within(alex).findByText('Admin');
   await click('Remove Alex from organization');
   await screen.findByRole('alert');
   changed('Private Project successor', 'me');
   await click('Remove Alex from organization');
-  await waitFor(() => expect(screen.queryByText('Alex (you) · Admin')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('Alex (you)')).toBeNull());
   expect(requests.filter((r) => r.action === 'member-remove').map((r) => r.body.successorId)).toEqual([
     undefined,
     'me'

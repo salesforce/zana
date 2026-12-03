@@ -48,11 +48,14 @@ export function createCollaborationHttp(deps) {
         case 'home': return json({ accountId: user, organizations: await orgs.organizations(user), invitations: await orgs.invitations(user) });
         case 'desktop-projects': return json({ accountId: user, organizations: await orgs.organizations(user), projects: await orgs.desktopProjects(user) });
         case 'members': return json({ members: await orgs.members(user, org) });
+        case 'teams': return json({ teams: await orgs.teams(user, org) });
+        case 'team': return json(await orgs.team(user, org, params.get('teamId')));
         case 'pending': return json({ invitations: await orgs.pendingInvitations(user, org) });
         case 'projects': return json({ projects: await orgs.projects(user, org) });
         case 'project': return json(await orgs.project(user, project));
         case 'agent-keys': return json({ keys: await keys.list(user, project) });
         case 'grants': return json({ grants: await orgs.grants(user, project) });
+        case 'team-grants': return json({ grants: await orgs.teamGrants(user, project) });
         case 'files': return json({ ...await files.list(user, project, params.get('directory') ?? ''), uploadLimits: files.limits() });
         case 'file': return json(await files.details(user, project, file, version));
         case 'file-history': return json(await files.history(user, project, file));
@@ -67,7 +70,7 @@ export function createCollaborationHttp(deps) {
     } else if (request.method === 'POST') {
       deps.rate(`collaboration-write:${agent?.agentId ?? user}`);
       const body = await readJson(request, action === 'publish' ? 4 * Math.ceil(MAX_PROJECT_FILE_BYTES / 3) + 16_384 : 16_384);
-      const { orgId, projectId = agent?.id, userId, fileId } = body;
+      const { orgId, projectId = agent?.id, userId, fileId, teamId } = body;
       switch (action) {
         case 'org-create': return json(await orgs.createOrganization(user, body.name), 201);
         case 'invite': return json(await orgs.invite(user, orgId, body), 201);
@@ -75,12 +78,20 @@ export function createCollaborationHttp(deps) {
         case 'cancel-invite': return json(await orgs.cancelInvitation(user, orgId, body.invitationId));
         case 'role': return json(await orgs.setRole(user, orgId, body));
         case 'member-remove': return json(await orgs.removeMember(user, orgId, userId, body.successorId));
+        case 'team-create': return json(await orgs.createTeam(user, orgId, body.name), 201);
+        case 'team-assets-open': return json(await orgs.openTeamAssets(user, orgId, teamId));
+        case 'team-rename': return json(await orgs.renameTeam(user, orgId, teamId, body.name));
+        case 'team-delete': return json(await orgs.deleteTeam(user, orgId, teamId));
+        case 'team-member-set': return json(await orgs.setTeamMember(user, orgId, teamId, body));
+        case 'team-member-remove': return json(await orgs.removeTeamMember(user, orgId, teamId, userId));
         case 'project-create': return json(await orgs.createProject(user, orgId, body), 201);
         case 'visibility': return json(await orgs.setVisibility(user, projectId, body.visibility));
         case 'agent-key-create': return json(await keys.issue(user, projectId, body), 201);
         case 'agent-key-revoke': return json(await keys.revoke(user, projectId, body.keyId));
         case 'grant': return json(await orgs.grantProject(user, projectId, userId));
         case 'revoke': return json(await orgs.revokeProject(user, projectId, userId));
+        case 'team-grant': return json(await orgs.grantTeam(user, projectId, teamId, body.permission));
+        case 'team-revoke': return json(await orgs.revokeTeam(user, projectId, teamId));
         case 'upload-begin': return json(await files.beginUpload(user, projectId, body), 201);
         case 'upload-complete': return json(await files.completeUpload(user, projectId, body), 201);
         case 'upload-cancel': return json(await files.cancelUpload(user, projectId, body));

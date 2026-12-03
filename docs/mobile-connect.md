@@ -9,9 +9,12 @@ in `website/connect/NOTICE.md` and `BB-LICENSE`.
 ## Zana account in the sidebar
 
 On desktop, open **Zana account** beside the Settings gear in Basic or Advanced.
-Choose **Sign in to Zana**, select Google or GitHub in your browser, and approve
-desktop sign-in. The icon changes to your initials. The menu shows linked
-sign-in methods and provides **Manage account** and **Sign out**.
+Choose **Sign in to Zana**, select Google or GitHub in your browser, and select
+**Approve desktop sign-in** on the confirmation card. Return to the desktop app
+when the browser confirms approval. The icon changes to your initials. The menu
+shows linked sign-in methods and provides **Manage account** and **Sign out**.
+In the browser dashboard, **Zana instances** shows which computers are online.
+Shared Projects and Google sign-in are in **Account**.
 
 You can use local projects and artifacts while signed out. Turn on Remote access
 separately in **Settings → Remote access** when you want to reach this computer

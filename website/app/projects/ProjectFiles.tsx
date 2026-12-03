@@ -236,7 +236,7 @@ export function ProjectFiles(props: Props) {
     <div className={s.stack}>
       <div className={s.split}>
         <section className={s.card}>
-          <h2>Project files</h2>
+          <h2>{project.assetTeam ? 'Team files' : 'Project files'}</h2>
           <nav aria-label="Folder path" className={s.row}>
             <button className={s.link} onClick={() => go('')}>
               Root
@@ -309,13 +309,13 @@ export function ProjectFiles(props: Props) {
           />
         )}
       </div>
-      <ServerFiles
+      {!project.assetTeam && <ServerFiles
         key={project.id}
         projectId={project.id}
         canManage={project.canManage}
         canPublish={project.canWrite}
         onPublished={refresh}
-      />
+      />}
     </div>
   );
 }

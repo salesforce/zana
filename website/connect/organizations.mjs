@@ -7,6 +7,7 @@ const MAX_CREATED_ORGANIZATIONS = 10;
 const MAX_MEMBERSHIPS = 100;
 const MAX_MEMBERS = 100;
 const MAX_PROJECTS = 100;
+const MAX_TEAMS = 100;
 
 const uuid = value => typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 const isManager = role => role === 'owner' || role === 'admin';
@@ -45,17 +46,44 @@ async function requireMembership(query, organizationId, user, manage = false) {
   return member.role;
 }
 
-const accessibleProjects = `SELECT p.id,p.organization_id,p.name,p.visibility,m.role,g.project_manager
+const hasTeamGrant = (leadsOnly = false) => `EXISTS (
+    SELECT 1 FROM connect_project_team_grants tg JOIN connect_team_members tm
+      ON tm.organization_id=tg.organization_id AND tm.team_id=tg.team_id
+    WHERE tg.project_id=p.id AND tm.user_id=m.user_id
+      ${leadsOnly ? "AND tg.permission='manage_sharing' AND tm.role='lead'" : ''}
+  )`;
+
+const accessibleProjects = `SELECT p.id,p.organization_id,p.name,p.visibility,m.role,g.project_manager,
+    g.user_id AS direct_grantee,${hasTeamGrant(true)} AS team_sharing,
+    a.team_id AS asset_team_id,t.name AS asset_team_name
   FROM connect_shared_projects p
   JOIN connect_organization_members m ON m.organization_id=p.organization_id AND m.user_id=$1
   LEFT JOIN connect_project_grants g ON g.project_id=p.id AND g.user_id=m.user_id
-  WHERE (p.visibility='organization' OR g.user_id IS NOT NULL)`;
+  LEFT JOIN connect_team_asset_projects a ON a.project_id=p.id
+  LEFT JOIN connect_teams t ON t.id=a.team_id
+  WHERE (
+    (a.team_id IS NULL AND (p.visibility='organization' OR g.user_id IS NOT NULL OR ${hasTeamGrant()}))
+    OR (a.team_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM connect_team_members tm WHERE tm.team_id=a.team_id AND tm.user_id=m.user_id
+    ))
+  )`;
 
 function projectSummary(row) {
   const canWrite = row.role !== 'viewer';
+  if (row.asset_team_id) {
+    return {
+      id: row.id, organizationId: row.organization_id, name: row.asset_team_name + ' assets', visibility: 'private',
+      canWrite, canManage: false, assetTeam: { id: row.asset_team_id, name: row.asset_team_name }
+    };
+  }
+  // A group grant opens the content. Private Project administration still
+  // requires a direct grant, even for an organization administrator.
+  const canManage = canWrite && (row.project_manager === 1 ||
+    (isManager(row.role) && (row.visibility === 'organization' || row.direct_grantee !== null)));
   return {
     id: row.id, organizationId: row.organization_id, name: row.name, visibility: row.visibility,
-    canWrite, canManage: canWrite && (isManager(row.role) || row.project_manager === 1)
+    canWrite, canManage,
+    ...(!canManage && canWrite && row.team_sharing ? { canManageSharing: true } : {})
   };
 }
 
@@ -64,11 +92,37 @@ export async function requireProjectAccess(query, user, projectId, action = 'rea
   const [row] = uuid(projectId) ? await query(`${accessibleProjects} AND p.id=$2`, [user, projectId]) : [];
   if (!row) throw missingProject();
   const project = projectSummary(row);
-  if (action === 'read' || (action === 'write' && project.canWrite) || (action === 'manage' && project.canManage)) return project;
+  if (action === 'read' || (action === 'write' && project.canWrite) || (action === 'manage' && project.canManage) ||
+    (action === 'share' && (project.canManage || project.canManageSharing))) return project;
   throw new ConnectError('project_permission_required', 403);
 }
 
 const memberAccount = user => boundedText(user, 128, 'invalid_account');
+
+async function requireTeam(query, orgId, teamId) {
+  const [team] = uuid(teamId)
+    ? await query('SELECT id,name FROM connect_teams WHERE organization_id=$1 AND id=$2', [orgId, teamId])
+    : [];
+  if (!team) throw new ConnectError('team_unavailable', 404);
+  return team;
+}
+
+async function checkTeamName(query, orgId, name, exceptId = '') {
+  const [existing] = await query('SELECT id FROM connect_teams WHERE organization_id=$1 AND LOWER(name)=LOWER($2) AND id<>$3', [orgId, name, exceptId]);
+  if (existing) throw new ConnectError('team_name_conflict', 409);
+}
+
+async function requireTeamSharingChange(query, user, projectId, teamId, permission) {
+  const project = await requireProjectAccess(query, user, projectId, 'share');
+  await requireTeam(query, project.organizationId, teamId);
+  if (!project.canManage) {
+    const [grant] = await query('SELECT permission FROM connect_project_team_grants WHERE project_id=$1 AND team_id=$2', [projectId, teamId]);
+    if (permission === 'manage_sharing' || grant?.permission === 'manage_sharing') {
+      throw new ConnectError('project_permission_required', 403);
+    }
+  }
+  return project;
+}
 
 async function ensureEnrollmentCapacity(query, user) {
   const [count] = await query('SELECT COUNT(*) AS n FROM connect_organization_members WHERE user_id=$1', [user]);
@@ -93,7 +147,7 @@ function incomingInvitation(row) {
 
 async function managedPrivateProjects(query, orgId, user) {
   const rows = await query(`${accessibleProjects} AND p.organization_id=$2 AND p.visibility='private'
-    AND (m.role IN ('owner','admin') OR (m.role='operator' AND g.project_manager=1))`, [user, orgId]);
+    AND g.user_id IS NOT NULL AND (m.role IN ('owner','admin') OR (m.role='operator' AND g.project_manager=1))`, [user, orgId]);
   return new Set(rows.map(row => row.id));
 }
 
@@ -178,6 +232,112 @@ export function createOrganizations({ db, now = Date.now }) {
         await requireMembership(query, orgId, user);
         return query(`SELECT m.user_id AS id,COALESCE(u.github_login,m.user_id) AS name,m.role FROM connect_organization_members m
           JOIN users u ON u.id=m.user_id WHERE m.organization_id=$1 ORDER BY m.user_id LIMIT 100`, [orgId]);
+      });
+    },
+
+    async teams(user, orgId) {
+      return transaction(async query => {
+        await requireMembership(query, orgId, user);
+        const rows = await query(`SELECT t.id,t.name,
+          (SELECT COUNT(*) FROM connect_team_members tm WHERE tm.team_id=t.id) AS member_count
+          FROM connect_teams t WHERE t.organization_id=$1 ORDER BY t.name,t.id LIMIT $2`, [orgId, MAX_TEAMS]);
+        return rows.map(row => ({ id: row.id, name: row.name, memberCount: Number(row.member_count) }));
+      });
+    },
+
+    async team(user, orgId, teamId) {
+      return transaction(async query => {
+        await requireMembership(query, orgId, user);
+        const team = await requireTeam(query, orgId, teamId);
+        const members = await query(`SELECT tm.user_id AS id,COALESCE(u.github_login,tm.user_id) AS name,tm.role
+          FROM connect_team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.team_id=$1
+          ORDER BY LOWER(COALESCE(u.github_login,tm.user_id)),tm.user_id`, [team.id]);
+        const projects = await query(`SELECT visible.*,tg.permission FROM (${accessibleProjects}) visible
+          JOIN connect_project_team_grants tg ON tg.project_id=visible.id WHERE tg.team_id=$2
+          AND visible.asset_team_id IS NULL ORDER BY visible.name,visible.id`, [user, team.id]);
+        const isMember = members.some(member => member.id === user);
+        const [asset] = isMember
+          ? await query('SELECT project_id FROM connect_team_asset_projects WHERE team_id=$1', [team.id])
+          : [];
+        return {
+          ...team, members, projects: projects.map(row => ({ ...projectSummary(row), permission: row.permission })),
+          ...(isMember ? { assets: { projectId: asset?.project_id ?? null } } : {})
+        };
+      });
+    },
+
+    async openTeamAssets(user, orgId, teamId) {
+      return transaction(async query => {
+        await requireMembership(query, orgId, user);
+        const team = await requireTeam(query, orgId, teamId);
+        const [member] = await query('SELECT user_id FROM connect_team_members WHERE team_id=$1 AND user_id=$2', [team.id, user]);
+        if (!member) throw new ConnectError('team_assets_unavailable', 404);
+        const [existing] = await query('SELECT project_id FROM connect_team_asset_projects WHERE team_id=$1', [team.id]);
+        if (existing) return { id: existing.project_id };
+        const id = randomUUID();
+        await query("INSERT INTO connect_shared_projects(id,organization_id,name,visibility) VALUES($1,$2,'Team assets','private')", [id, orgId]);
+        await query('INSERT INTO connect_team_asset_projects(organization_id,team_id,project_id) VALUES($1,$2,$3)', [orgId, team.id, id]);
+        return { id };
+      });
+    },
+
+    async createTeam(user, orgId, value) {
+      const name = boundedText(value, 80, 'invalid_team_name');
+      return transaction(async query => {
+        await requireMembership(query, orgId, user, true);
+        await checkTeamName(query, orgId, name);
+        const [count] = await query('SELECT COUNT(*) AS n FROM connect_teams WHERE organization_id=$1', [orgId]);
+        if (Number(count.n) >= MAX_TEAMS) throw new ConnectError('team_limit', 409);
+        const id = randomUUID();
+        await query('INSERT INTO connect_teams(id,organization_id,name) VALUES($1,$2,$3)', [id, orgId, name]);
+        return { id, name };
+      });
+    },
+
+    async renameTeam(user, orgId, teamId, value) {
+      const name = boundedText(value, 80, 'invalid_team_name');
+      return transaction(async query => {
+        await requireMembership(query, orgId, user, true);
+        await requireTeam(query, orgId, teamId);
+        await checkTeamName(query, orgId, name, teamId);
+        await query('UPDATE connect_teams SET name=$1 WHERE organization_id=$2 AND id=$3', [name, orgId, teamId]);
+        return { id: teamId, name };
+      });
+    },
+
+    async deleteTeam(user, orgId, teamId) {
+      return transaction(async query => {
+        await requireMembership(query, orgId, user, true);
+        await requireTeam(query, orgId, teamId);
+        await query(`DELETE FROM connect_shared_projects WHERE id IN (
+          SELECT project_id FROM connect_team_asset_projects WHERE organization_id=$1 AND team_id=$2
+        )`, [orgId, teamId]);
+        await query('DELETE FROM connect_teams WHERE organization_id=$1 AND id=$2', [orgId, teamId]);
+        return { deleted: true };
+      });
+    },
+
+    async setTeamMember(user, orgId, teamId, { userId, role }) {
+      const target = memberAccount(userId);
+      if (role !== 'member' && role !== 'lead') throw new ConnectError('invalid_team_role');
+      return transaction(async query => {
+        await requireMembership(query, orgId, user, true);
+        await requireTeam(query, orgId, teamId);
+        const orgRole = await requireMembership(query, orgId, target);
+        if (role === 'lead' && orgRole === 'viewer') throw new ConnectError('team_lead_requires_operator', 409);
+        await query(`INSERT INTO connect_team_members(organization_id,team_id,user_id,role) VALUES($1,$2,$3,$4)
+          ON CONFLICT(team_id,user_id) DO UPDATE SET role=EXCLUDED.role`, [orgId, teamId, target, role]);
+        return { id: target, role };
+      });
+    },
+
+    async removeTeamMember(user, orgId, teamId, userId) {
+      const target = memberAccount(userId);
+      return transaction(async query => {
+        await requireMembership(query, orgId, user, true);
+        await requireTeam(query, orgId, teamId);
+        await query('DELETE FROM connect_team_members WHERE organization_id=$1 AND team_id=$2 AND user_id=$3', [orgId, teamId, target]);
+        return { removed: true };
       });
     },
 
@@ -270,6 +430,9 @@ export function createOrganizations({ db, now = Date.now }) {
             AND (role='owner' OR $3<>'admin')`, [orgId, target, role]);
         }
         await query('UPDATE connect_organization_members SET role=$1 WHERE organization_id=$2 AND user_id=$3', [role, orgId, target]);
+        if (role === 'viewer') {
+          await query("UPDATE connect_team_members SET role='member' WHERE organization_id=$1 AND user_id=$2 AND role='lead'", [orgId, target]);
+        }
         await preservePrivateManagers(query, orgId, user, target, successorId, previous);
         await revokeInvalidDelegations(query, orgId);
         return { id: target, role };
@@ -294,7 +457,7 @@ export function createOrganizations({ db, now = Date.now }) {
     async projects(user, orgId) {
       return transaction(async query => {
         await requireMembership(query, orgId, user);
-        const rows = await query(`${accessibleProjects} AND p.organization_id=$2 ORDER BY p.name,p.id LIMIT 100`, [user, orgId]);
+        const rows = await query(`${accessibleProjects} AND p.organization_id=$2 AND a.team_id IS NULL ORDER BY p.name,p.id LIMIT 100`, [user, orgId]);
         return rows.map(projectSummary);
       });
     },
@@ -303,6 +466,7 @@ export function createOrganizations({ db, now = Date.now }) {
       return transaction(async query => {
         const rows = await query(`SELECT visible.*,b.local_id FROM (${accessibleProjects}) visible
           LEFT JOIN connect_project_bindings b ON b.project_id=visible.id AND b.user_id=$1
+          WHERE visible.asset_team_id IS NULL
           ORDER BY visible.organization_id,visible.name,visible.id LIMIT $2`, [user, MAX_MEMBERSHIPS * MAX_PROJECTS]);
         return rows.map(row => ({ ...projectSummary(row), localId: uuid(row.local_id) ? row.local_id : null }));
       });
@@ -329,7 +493,8 @@ export function createOrganizations({ db, now = Date.now }) {
           }
         }
         if (memberId !== undefined) await requireMembership(query, orgId, memberAccount(memberId));
-        const [count] = await query('SELECT COUNT(*) AS n FROM connect_shared_projects WHERE organization_id=$1', [orgId]);
+        const [count] = await query(`SELECT COUNT(*) AS n FROM connect_shared_projects p
+          LEFT JOIN connect_team_asset_projects a ON a.project_id=p.id WHERE p.organization_id=$1 AND a.team_id IS NULL`, [orgId]);
         if (Number(count.n) >= MAX_PROJECTS) throw new ConnectError('project_limit', 409);
         const id = randomUUID();
         await query('INSERT INTO connect_shared_projects(id,organization_id,name,visibility) VALUES($1,$2,$3,$4)', [id, orgId, name, visibility]);
@@ -360,6 +525,33 @@ export function createOrganizations({ db, now = Date.now }) {
         await requireProjectAccess(query, user, projectId, 'manage');
         const rows = await query('SELECT user_id FROM connect_project_grants WHERE project_id=$1 ORDER BY user_id LIMIT 100', [projectId]);
         return rows.map(row => ({ userId: row.user_id }));
+      });
+    },
+
+    async teamGrants(user, projectId) {
+      return transaction(async query => {
+        await requireProjectAccess(query, user, projectId, 'share');
+        const rows = await query(`SELECT t.id,t.name,g.permission FROM connect_project_team_grants g
+          JOIN connect_teams t ON t.id=g.team_id WHERE g.project_id=$1 ORDER BY t.name,t.id`, [projectId]);
+        return rows.map(row => ({ teamId: row.id, name: row.name, permission: row.permission }));
+      });
+    },
+
+    async grantTeam(user, projectId, teamId, permission) {
+      if (permission !== 'access' && permission !== 'manage_sharing') throw new ConnectError('invalid_team_permission');
+      return transaction(async query => {
+        const project = await requireTeamSharingChange(query, user, projectId, teamId, permission);
+        await query(`INSERT INTO connect_project_team_grants(organization_id,project_id,team_id,permission) VALUES($1,$2,$3,$4)
+          ON CONFLICT(project_id,team_id) DO UPDATE SET permission=EXCLUDED.permission`, [project.organizationId, projectId, teamId, permission]);
+        return { teamId, permission };
+      });
+    },
+
+    async revokeTeam(user, projectId, teamId) {
+      return transaction(async query => {
+        await requireTeamSharingChange(query, user, projectId, teamId);
+        await query('DELETE FROM connect_project_team_grants WHERE project_id=$1 AND team_id=$2', [projectId, teamId]);
+        return { revoked: true };
       });
     },
 

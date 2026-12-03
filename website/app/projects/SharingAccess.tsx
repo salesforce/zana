@@ -70,64 +70,8 @@ export function OrganizationPeople({
     }
   };
   return (
-    <div className={s.stack}>
-      {manager && (
-        <section className={s.card}>
-          <h2>Invite a teammate</h2>
-          <p className={s.muted}>
-            They can find their account ID on their Shared Projects page. Their invitation appears there when they sign
-            in.
-          </p>
-          <form
-            className={s.inline}
-            onSubmit={(e) =>
-              submit(e, act, (data) => update('invite', { userId: data.get('userId'), role: data.get('role') }))
-            }
-          >
-            <label>
-              Connect account ID
-              <input required name="userId" maxLength={128} />
-            </label>
-            <RoleChoice initial="viewer" owner={owner} name="Invitation role" />
-            <button className={s.primary} disabled={busy}>
-              Send invitation
-            </button>
-          </form>
-          <details>
-            <summary>What each role can do</summary>
-            <ul>
-              <li>Viewers read files in accessible Projects.</li>
-              <li>Operators can also create Projects, publish versions, and leave review comments.</li>
-              <li>Admins manage memberships and access for Projects they can open.</li>
-              <li>Owners can also appoint or remove other owners.</li>
-            </ul>
-          </details>
-          {pending.error && <p role="alert">{errorMessage(pending.error)}</p>}
-          {Boolean(pending.data?.invitations.length) && (
-            <>
-              <h3>Pending invitations</h3>
-              <ul className={s.rows}>
-                {pending.data?.invitations.map((i) => (
-                  <li className={s.listRow} key={i.id}>
-                    <span>
-                      {i.userId} · {label(i.role)} · Expires {new Date(i.expiresAt).toLocaleDateString()}
-                    </span>
-                    {(owner || i.role !== 'owner') && (
-                      <button
-                        disabled={busy}
-                        onClick={() => void act(() => update('cancel-invite', { invitationId: i.id }))}
-                      >
-                        Cancel invitation
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </section>
-      )}
-      <section className={s.card}>
+    <div className={s.people}>
+      <section className={s.members}>
         <h2>Organization members</h2>
         {members.error ? (
           <p role="alert">{errorMessage(members.error)}</p>
@@ -136,14 +80,15 @@ export function OrganizationPeople({
         ) : (
           <ul className={s.rows}>
             {members.data.members.map((m) => (
-              <li className={s.listRow} key={m.id}>
-                <span>
-                  {m.name}
-                  {m.id === accountId && ' (you)'} · {label(m.role)}
+              <li className={`${s.listRow} ${s.memberRow}`} key={m.id}>
+                <span className={s.memberIdentity}>
+                  <span className={s.memberMark} aria-hidden="true">{Array.from(m.name)[0]?.toUpperCase()}</span>
+                  <strong>{m.name}{m.id === accountId && ' (you)'}</strong>
+                  <span className={s.badge}>{label(m.role)}</span>
                 </span>
                 {manager && (m.role !== 'owner' || (owner && !lastOwner)) && (
                   <details>
-                    <summary>Manage {m.name}</summary>
+                    <summary aria-label={'Manage ' + m.name}>Manage</summary>
                     <div className={s.stack}>
                       {needsSuccessor === m.id && (
                         <label>
@@ -189,6 +134,62 @@ export function OrganizationPeople({
           </ul>
         )}
       </section>
+      {manager && (
+        <section className={`${s.card} ${s.invitePanel}`}>
+          <h2>Invite a teammate</h2>
+          <p className={s.muted}>
+            They can find their account ID on their Shared Projects page. Their invitation appears there when they sign
+            in.
+          </p>
+          <form
+            className={s.form}
+            onSubmit={(e) =>
+              submit(e, act, (data) => update('invite', { userId: data.get('userId'), role: data.get('role') }))
+            }
+          >
+            <label>
+              Connect account ID
+              <input required name="userId" maxLength={128} />
+            </label>
+            <RoleChoice initial="viewer" owner={owner} name="Invitation role" />
+            <button className={s.primary} disabled={busy}>
+              Send invitation
+            </button>
+          </form>
+          <details>
+            <summary>What each role can do</summary>
+            <ul>
+              <li>Viewers read files in accessible Projects.</li>
+              <li>Operators can also create Projects, publish versions, and leave review comments.</li>
+              <li>Admins manage non-Owner memberships, teams, and access to organization-visible Projects. They can administer private Projects shared with them individually.</li>
+              <li>Owners can also appoint or remove other owners.</li>
+            </ul>
+          </details>
+          {pending.error && <p role="alert">{errorMessage(pending.error)}</p>}
+          {Boolean(pending.data?.invitations.length) && (
+            <>
+              <h3>Pending invitations</h3>
+              <ul className={s.rows}>
+                {pending.data?.invitations.map((i) => (
+                  <li className={s.listRow} key={i.id}>
+                    <span>
+                      {i.userId} · {label(i.role)} · Expires {new Date(i.expiresAt).toLocaleDateString()}
+                    </span>
+                    {(owner || i.role !== 'owner') && (
+                      <button
+                        disabled={busy}
+                        onClick={() => void act(() => update('cancel-invite', { invitationId: i.id }))}
+                      >
+                        Cancel invitation
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }
@@ -198,7 +199,7 @@ export function VisibilityChoice({ initial = 'private' }: { initial?: Project['v
     <label>
       Visibility
       <select name="visibility" defaultValue={initial} aria-label="Visibility">
-        <option value="private">Private · named members</option>
+        <option value="private">Private · selected people and teams</option>
         <option value="organization">Organization · all members</option>
       </select>
     </label>
@@ -233,8 +234,8 @@ export function ProjectAccess({
       </form>
       <p className={s.muted}>
         {project.visibility === 'organization'
-          ? 'Every organization member can open these files. Named grants also apply if you make the Project private.'
-          : 'Only named members can open these files. Their organization role determines whether they can publish changes.'}
+          ? 'Every organization member can open these files. Individual and team grants also apply if you make the Project private.'
+          : 'Share with individual members, teams, or both. A person keeps access through any remaining grant. Their organization role determines whether they can publish changes.'}
       </p>
       {grants.error || people.error ? (
         <p role="alert">{errorMessage(grants.error ?? people.error)}</p>
@@ -243,6 +244,9 @@ export function ProjectAccess({
       ) : (
         <>
           <h3>Named members</h3>
+          {project.visibility === 'private' && (
+            <p className={s.muted}>An individual grant also lets an organization Owner or Admin manage this private Project.</p>
+          )}
           <ul className={s.rows}>
             {grants.data.grants.map((g) => {
               const name = people.data?.members.find((m) => m.id === g.userId)?.name ?? g.userId;

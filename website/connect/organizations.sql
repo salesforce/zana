@@ -16,6 +16,25 @@ CREATE TABLE IF NOT EXISTS connect_organization_members (
 );
 CREATE INDEX IF NOT EXISTS connect_organization_members_user ON connect_organization_members(user_id,organization_id);
 
+CREATE TABLE IF NOT EXISTS connect_teams (
+  id TEXT PRIMARY KEY,
+  organization_id TEXT NOT NULL REFERENCES connect_organizations(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  UNIQUE (organization_id,id),
+  UNIQUE (organization_id,name)
+);
+
+CREATE TABLE IF NOT EXISTS connect_team_members (
+  organization_id TEXT NOT NULL,
+  team_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('member','lead')),
+  PRIMARY KEY (team_id,user_id),
+  FOREIGN KEY (organization_id,team_id) REFERENCES connect_teams(organization_id,id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id,user_id) REFERENCES connect_organization_members(organization_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS connect_team_members_org_member ON connect_team_members(organization_id,user_id);
+
 CREATE TABLE IF NOT EXISTS connect_organization_invitations (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL REFERENCES connect_organizations(id) ON DELETE CASCADE,
@@ -37,6 +56,15 @@ CREATE TABLE IF NOT EXISTS connect_shared_projects (
   UNIQUE (organization_id,id)
 );
 
+-- Team collections reuse Project file storage with a separate, roster-only ACL.
+CREATE TABLE IF NOT EXISTS connect_team_asset_projects (
+  organization_id TEXT NOT NULL,
+  team_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL UNIQUE,
+  FOREIGN KEY (organization_id,team_id) REFERENCES connect_teams(organization_id,id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id,project_id) REFERENCES connect_shared_projects(organization_id,id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS connect_project_grants (
   organization_id TEXT NOT NULL,
   project_id TEXT NOT NULL,
@@ -47,6 +75,17 @@ CREATE TABLE IF NOT EXISTS connect_project_grants (
   FOREIGN KEY (organization_id,user_id) REFERENCES connect_organization_members(organization_id,user_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS connect_project_grants_member ON connect_project_grants(organization_id,user_id);
+
+CREATE TABLE IF NOT EXISTS connect_project_team_grants (
+  organization_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  team_id TEXT NOT NULL,
+  permission TEXT NOT NULL CHECK (permission IN ('access','manage_sharing')),
+  PRIMARY KEY (project_id,team_id),
+  FOREIGN KEY (organization_id,project_id) REFERENCES connect_shared_projects(organization_id,id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id,team_id) REFERENCES connect_teams(organization_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS connect_project_team_grants_team ON connect_project_team_grants(team_id);
 
 CREATE TABLE IF NOT EXISTS connect_project_agent_keys (
   id TEXT PRIMARY KEY,

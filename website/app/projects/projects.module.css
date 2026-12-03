@@ -3,11 +3,11 @@
   padding: clamp(1rem, 3vw, 2.5rem) 1rem 4rem;
   margin: auto;
 }
-.page :is(h1, h2, h3, p, pre, ul) {
+.page :is(h1, h2, h3, h4, p, pre, ul) {
   margin: 0;
 }
 .page h1 {
-  font-size: clamp(1.75rem, 4vw, 2.65rem);
+  font-size: clamp(1.65rem, 3.4vw, 2.15rem);
   letter-spacing: -0.04em;
 }
 .page h2 {
@@ -17,6 +17,7 @@
 .page h3 {
   font-size: 1rem;
 }
+.page h4 { font-size: 0.9rem; }
 .page :is(h1, h2, h3, code, p, li, button) {
   overflow-wrap: anywhere;
 }
@@ -66,7 +67,6 @@
 }
 .header,
 .row,
-.tabs,
 .inline,
 .listRow {
   display: flex;
@@ -76,11 +76,282 @@
 }
 .header {
   justify-content: space-between;
-  padding-bottom: 1rem;
+}
+.page .refresh {
+  min-height: 40px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.backLink {
+  display: inline-block;
+  margin-bottom: 0.3rem;
+  color: var(--accent);
+  font-size: 0.85rem;
+}
+.workspace {
+  --rail-width: 14.5rem;
+  --rail-bg: color-mix(in srgb, var(--bg-elevated) 48%, var(--bg-panel));
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  grid-template-areas: "organization main" "account main";
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  min-height: 29rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(90deg, var(--rail-bg) calc(var(--rail-width) - 1px), var(--border) calc(var(--rail-width) - 1px) var(--rail-width), var(--bg-panel) var(--rail-width));
+}
+.organizationRail { grid-area: organization; }
+.organizationRail,
+.accountRail {
+  padding: 1.2rem;
+  min-width: 0;
+}
+.accountRail {
+  grid-area: account;
+  align-self: end;
+  display: grid;
+  gap: 0.45rem;
+}
+.workspaceMain {
+  grid-area: main;
+  min-width: 0;
+}
+.workspaceMain > :is(.card, [role='status']) {
+  margin: 1rem 1.5rem;
+}
+.organizationRail .organizationSelect {
+  color: var(--text);
+  font-weight: 650;
+}
+.organizationSelect select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  text-overflow: ellipsis;
+}
+.organizationSelect + .newOrganization {
+  margin-top: 0.85rem;
+}
+.newOrganization summary { color: var(--text-muted); font-size: 0.85rem; }
+.newOrganization input {
+  width: 100%;
+  min-width: 0;
+}
+.accountRail h2 { font-size: 0.9rem; }
+.accountRail p { font-size: 0.8rem; }
+.accountRail code {
+  padding: 0.4rem 0.55rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 0.78rem;
+  user-select: all;
+}
+.workspaceView,
+.people {
+  display: grid;
+  min-width: 0;
+}
+.teamPanels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.teamPanels:has(> :nth-child(2)) {
+  grid-template-columns: minmax(12rem, 0.68fr) minmax(0, 1fr);
+}
+.page .teamChoice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  width: 100%;
+  min-height: 44px;
+  border-color: transparent;
+  text-align: left;
+  font-weight: 600;
+}
+.teamDetailHeading { justify-content: space-between; }
+.teamSettings {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+.teamSettings > details { margin-top: 0.85rem; }
+.teamSettings p { margin-bottom: 0.65rem; }
+.workspaceView > :is(.stack, .card) { margin: 1rem 1.5rem; }
+.workspaceView > .card + .card { margin-top: 0; }
+.viewHeader {
+  padding: 1.5rem 1.5rem 0;
   border-bottom: 1px solid var(--border);
 }
-.header select {
-  min-width: 11rem;
+.viewTitle,
+.memberIdentity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.65rem;
+  min-width: 0;
+}
+.viewTitle h2 { font-size: clamp(1.12rem, 3vw, 1.55rem); }
+.organizationMark,
+.memberMark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+.memberMark {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  font-size: 0.75rem;
+}
+.badge {
+  padding: 0.18rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.page .viewBack { font-size: 0.85rem; margin-bottom: 0.3rem; }
+.viewTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.15rem;
+  margin-top: 0.45rem;
+}
+.page .viewTabs button {
+  padding: 0.55rem 0.1rem;
+  min-height: 44px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-bottom: -1px;
+}
+.page .viewTabs button[aria-pressed='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+.page .viewTabs button:hover {
+  color: var(--accent);
+}
+.projectIndex {
+  padding: 1rem 1.5rem 1.5rem;
+  min-width: 0;
+}
+.projectColumns,
+.projectRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.6rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 0.75rem;
+}
+.projectColumns {
+  padding-block: 0.45rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+.projectRow + .projectRow { border-top: 1px solid var(--border); }
+.projectRow .badge { justify-self: start; }
+.page .projectLink {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 54px;
+  min-width: 0;
+  border: 0;
+  padding: 0.35rem 0;
+  background: transparent;
+  color: var(--text);
+  font-weight: 650;
+  text-align: left;
+}
+.page .projectLink:hover {
+  background: transparent;
+  color: var(--accent);
+}
+.page .projectLink:hover span:last-child {
+  text-decoration: underline;
+}
+.folderMark {
+  display: block;
+  position: relative;
+  flex: none;
+  width: 1rem;
+  height: 0.73rem;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  color: var(--accent);
+}
+.folderMark::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: -1px;
+  width: 0.43rem;
+  height: 4px;
+  border: 1px solid currentColor;
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
+}
+.newProject { margin-bottom: 0.8rem; }
+.page .newProject > summary {
+  list-style: none;
+  min-height: 36px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  padding: 0.35rem 0.72rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.85rem;
+}
+.newProject > summary::-webkit-details-marker { display: none; }
+.newProject > summary::before { content: ''; width: 12px; height: 12px; margin-right: 0.45rem; background: linear-gradient(currentColor, currentColor) center / 12px 1px no-repeat, linear-gradient(currentColor, currentColor) center / 1px 12px no-repeat; }
+.newProject[open] > form {
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--rail-bg);
+}
+.people {
+  grid-template-columns: minmax(0, 1fr) minmax(13rem, 0.72fr);
+  align-items: start;
+  gap: 1.15rem;
+  padding: 1rem 1.5rem 1.5rem;
+}
+.members { min-width: 0; padding: 0; }
+.members h2 { margin-bottom: 0.45rem; }
+.card.invitePanel { background: var(--rail-bg); gap: 0.75rem; }
+.invitePanel .form :is(label, input, select) {
+  width: 100%;
+  min-width: 0;
+}
+.memberRow summary { color: var(--text-muted); font-size: 0.875rem; }
+.memberRow details[open] { flex-basis: 100%; }
+.memberRow details[open] > .stack {
+  margin-top: 0;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
 }
 .stack,
 .card,
@@ -130,10 +401,6 @@
   justify-items: start;
   gap: 0.75rem;
 }
-.tabs {
-  padding-bottom: 0.6rem;
-  border-bottom: 1px solid var(--border);
-}
 .page details > summary {
   font-weight: 600;
   width: fit-content;
@@ -154,6 +421,7 @@
 }
 .preview {
   background: var(--code-bg);
+  color: var(--code-text);
   border: 1px solid var(--border);
   padding: 1rem;
   border-radius: var(--radius-sm);
@@ -173,11 +441,26 @@
   text-decoration: none;
   align-items: center;
 }
-@media (max-width: 720px) {
+@media (max-width: 920px) {
   .split {
     grid-template-columns: 1fr;
   }
+  .people, .teamPanels:has(> :nth-child(2)) { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "organization" "main" "account";
+    grid-template-rows: auto;
+    min-height: 0;
+    background: var(--bg-panel);
+  }
+  .organizationRail, .accountRail { padding: 0.9rem; background: var(--rail-bg); }
+  .organizationRail { border-bottom: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .accountRail { border-top: 1px solid var(--border); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+  .workspaceMain > :is(.card, [role='status']), .workspaceView > :is(.stack, .card) { margin-inline: 0.9rem; }
+  .viewHeader, .projectIndex, .people { padding-inline: 0.9rem; }
   .header {
-    align-items: flex-start;
+    align-items: end;
   }
 }
