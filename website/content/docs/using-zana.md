@@ -42,12 +42,14 @@ through terminals.
 On macOS or Linux with Herdr and Python 3 installed, add **Herdr** from Plugins
 or run `zcc plugin install builtin:herdr-preview`. Click **Herdr view** (the
 split-pane icon) in Agents. Herdr opens across the work area. Its native
-sidebar lists Zana projects under **spaces** and their running CLI sessions
-under **agents**. Choose a space to see its tabs, or click an agent to type in
-its existing terminal. Use the tab bar to switch agents within a project.
-The monitor’s search narrows the native agent list. A project's Agents page
-opens just that project's space. Conversation threads appear in Board and List.
-The full **Herdr** project tab includes the pane browser and chat actions.
+sidebar lists only projects with a running CLI agent under **spaces**. When a
+project’s last agent exits, its space disappears. Choose a space to see its
+tabs, or click a session under **agents** to type in its existing terminal.
+Use the tab bar to switch agents within a project. The monitor’s search
+narrows the native agent list. A project’s Agents page shows its own running
+agents. Conversation threads appear in Board and List.
+In the **Herdr** project tab, select a pane in the live workbench to follow
+its output or use a selection in a chat draft.
 
 From the board you can:
 

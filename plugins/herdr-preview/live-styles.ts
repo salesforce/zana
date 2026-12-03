@@ -15,12 +15,6 @@ export default `
   background:var(--herdr-hover); color:var(--herdr-text);
 }
 .herdr-live .agent-workbench-label { margin-inline-end:auto; color:var(--herdr-muted); font-size:12px; font-weight:600; }
-.herdr-live .live-picker { min-width:0; max-width:50%; }
-.herdr-live .live-toolbar .live-choose {
-  max-width:100%; border:1px solid var(--herdr-line); color:var(--herdr-text); background:var(--herdr-chrome);
-}
-.herdr-live .live-choose > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.herdr-live .live-toolbar .live-new { margin-inline-start:auto; flex:none; }
 .herdr-compact .live-toolbar { flex-wrap:nowrap; flex:none; gap:4px; padding:4px 8px; }
 .herdr-fleet .live-toolbar { justify-content:flex-end; }
 .herdr-compact .live-toolbar .pane-actions { border:0; padding:0; }
@@ -41,7 +35,5 @@ export default `
 .herdr-live .live-connecting { position:absolute; top:8px; left:12px; z-index:1; color:var(--herdr-muted); }
 @container herdr-panel (max-width:420px) {
   .herdr-live .live-toolbar { gap:4px; padding-inline:6px; }
-  .herdr-live .live-back span, .herdr-live .live-new span { display:none; }
-  .herdr-live .live-picker { max-width:32%; }
 }
 `;

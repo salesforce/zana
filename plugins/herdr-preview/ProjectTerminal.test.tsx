@@ -52,9 +52,8 @@ const inputWrite = vi.fn();
 const resize = vi.fn();
 const detach = vi.fn();
 const disconnect = vi.fn();
-const back = vi.fn();
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
-const start = (preferredSessionId?: string) => render(<ProjectTerminal projectId="p1" preferredSessionId={preferredSessionId} onBack={back} />);
+const start = (sessionId = demo.id) => render(<ProjectTerminal projectId="p1" sessionId={sessionId} />);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -63,7 +62,6 @@ beforeEach(() => {
   inputWrite.mockReset().mockResolvedValue(undefined);
   resize.mockReset().mockResolvedValue(undefined);
   calls.list.mockReset().mockResolvedValue([main, demo]);
-  calls.create.mockReset().mockResolvedValue({ id: 'other', title: 'New shell', source: 'product' });
   calls.connect.mockReset().mockImplementation((_shell: Shell, callbacks: Events) => {
     events = callbacks;
     return { ready: ready.promise, write: inputWrite, resize, dispose: detach };
@@ -115,8 +113,9 @@ it('attaches to the requested project shell, focuses, resizes, writes data, and 
   expect(inputWrite).toHaveBeenCalledWith('multiline λ\r\npaste\x03');
   events.onData('live output');
   expect(calls.write).toHaveBeenCalledWith('live output', undefined);
-  click('Back to Herdr');
-  expect(back).toHaveBeenCalledWith(demo.id);
+  for (const name of ['Pane browser', 'Back to Herdr', 'Choose terminal', 'New terminal']) {
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  }
   panel.unmount();
   expect(detach).toHaveBeenCalledOnce();
   expect(disconnect).toHaveBeenCalledOnce();
@@ -125,7 +124,7 @@ it('attaches to the requested project shell, focuses, resizes, writes data, and 
   expect(calls.write).not.toHaveBeenCalledWith('stale output', undefined);
 });
 
-it('recolors an ordinary project shell and returns keyboard input to the same terminal connection', async () => {
+it('recolors the bound project terminal and returns keyboard input to the same terminal connection', async () => {
   const set = vi.fn(async patch => patch);
   vi.stubGlobal('cc', { config: { get: async () => ({ terminalTheme: 'auto' }), set, onChanged: () => () => {} } });
   const view = start(main.id);
@@ -168,52 +167,13 @@ it('requests a full redraw after a clipped replay and restores the visible grid 
   expect(inputWrite).not.toHaveBeenCalled();
 });
 
-it('falls back to the first running shell, switches with the shared picker and reattaches to a new project', async () => {
-  const panel = start('gone');
-  await connected();
-  expect(calls.connect.mock.calls[0][0]).toEqual(main);
-  click('Choose terminal');
-  fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', {name:'Herdr demo'}));
-  await waitFor(() => expect(calls.connect).toHaveBeenCalledWith(demo, expect.any(Object), { cols: 80, rows: 22 }));
-  expect(detach).toHaveBeenCalledTimes(1);
-  click('Choose terminal');
-  fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', {name:'Herdr demo'}));
-  expect(calls.connect).toHaveBeenCalledTimes(2);
-  expect(calls.focus).toHaveBeenCalled();
-  panel.rerender(<ProjectTerminal projectId="p2" onBack={back} />);
-  await waitFor(() => expect(calls.connect).toHaveBeenCalledTimes(3));
-  expect(createTerminalTransport).toHaveBeenLastCalledWith('p2');
-});
-
-it('creates a terminal only on request in an empty project and blocks repeated clicks while creating', async () => {
-  calls.list.mockResolvedValue([]);
-  const newShell = deferred<Shell>();
-  calls.create.mockReturnValue(newShell.promise);
-  start();
-  await screen.findByText('No terminals are running in this project.');
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', {name:'New terminal'})));
-  expect(calls.create).not.toHaveBeenCalled();
-  click('Back to Herdr');
-  expect(back).toHaveBeenCalledWith(undefined);
-  click('New terminal'); click('New terminal');
-  expect(calls.create).toHaveBeenCalledTimes(1);
-  await act(async () => newShell.resolve(main));
-  await connected();
-  expect(calls.connect).toHaveBeenCalledWith(main, expect.any(Object), { cols: 80, rows: 22 });
-});
-
-it('recovers from listing and creation failures and leaves the selected shell attached', async () => {
-  calls.list.mockRejectedValueOnce('bad list');
-  calls.create.mockRejectedValueOnce(Error('Shell could not start'));
+it('retries a failed terminal lookup and attaches only to the bound workbench', async () => {
+  calls.list.mockRejectedValueOnce(Error('Could not load project terminals.'));
   start();
   expect((await screen.findByRole('alert')).textContent).toBe('Could not load project terminals.');
   click('Retry');
   await connected();
-  click('New terminal');
-  expect((await screen.findByRole('alert')).textContent).toBe('Shell could not start');
-  expect(detach).not.toHaveBeenCalled();
-  click('New terminal');
-  await waitFor(() => expect(calls.connect.mock.calls.at(-1)![0].title).toBe('New shell'));
+  expect(calls.connect).toHaveBeenCalledExactlyOnceWith(demo, expect.any(Object), { cols: 80, rows: 22 });
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -228,7 +188,7 @@ it('preserves output on exit, disables writes, then rechecks which shells still 
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('shows attach and write errors, ignores stale promises after leaving', async () => {
+it('shows attach and write errors and detaches when the user leaves', async () => {
   const panel = start();
   await waitFor(() => expect(calls.connect).toHaveBeenCalled());
   await act(async () => ready.reject(Error('Terminal unavailable')));
@@ -240,10 +200,8 @@ it('shows attach and write errors, ignores stale promises after leaving', async 
   const terminal = vi.mocked(Terminal).mock.instances.at(-1)! as unknown as {onData: ReturnType<typeof vi.fn>};
   await act(async () => terminal.onData.mock.calls[0][0]('x'));
   expect(screen.getByRole('alert').textContent).toBe('The terminal connection closed.');
-  const creating = deferred<Shell>();
-  calls.create.mockReturnValueOnce(creating.promise);
-  click('New terminal'); panel.unmount();
-  await act(async () => creating.resolve(demo));
+  panel.unmount();
+  expect(detach).toHaveBeenCalledTimes(2);
   expect(calls.connect).toHaveBeenCalledTimes(2);
 });
 
@@ -269,48 +227,43 @@ it('drops stale list responses after the project changes', async () => {
   const old = deferred<Shell[]>();
   calls.list.mockReturnValueOnce(old.promise);
   const view = start();
-  view.rerender(<ProjectTerminal projectId="other" onBack={back}/>);
+  view.rerender(<ProjectTerminal projectId="other" sessionId={demo.id}/>);
   await connected();
   await act(async () => old.resolve([demo]));
   expect(calls.connect).toHaveBeenCalledTimes(1);
+  expect(createTerminalTransport).toHaveBeenLastCalledWith('other');
 });
 
-it('places workbench actions on the selected terminal and reads its selection without remounting', async () => {
-  const { rerender } = render(<ProjectTerminal projectId="p1" preferredSessionId="demo" onBack={back} onBackLabel="Pane browser"
-    renderToolbarActions={({ sessionId, selection, focus }) => <button onClick={() => { back(selection()); focus(); }}>{sessionId}</button>} />);
+it('uses the terminal selection for pane actions and detaches when the bound session changes', async () => {
+  const picked = vi.fn();
+  const report = vi.fn();
+  const { rerender } = render(<ProjectTerminal projectId="p1" sessionId="demo" onVisibleSessionChange={report}
+    renderToolbarActions={({ sessionId, selection, focus }) => <button onClick={() => { picked(selection()); focus(); }}>{sessionId}</button>} />);
   await connected();
+  expect(report).toHaveBeenLastCalledWith(demo.id);
   click('demo');
-  expect(back).toHaveBeenCalledWith('selected text');
-  click('Pane browser');
-  expect(back).toHaveBeenCalledWith('demo');
-  rerender(<ProjectTerminal projectId="p1" preferredSessionId="main" onBack={back} />);
+  expect(picked).toHaveBeenCalledWith('selected text');
+  rerender(<ProjectTerminal projectId="p1" sessionId="main" onVisibleSessionChange={report} />);
   await waitFor(() => expect(calls.connect).toHaveBeenLastCalledWith(main, expect.anything(), { cols: 80, rows: 22 }));
+  expect(detach).toHaveBeenCalledTimes(1);
+  expect(report).toHaveBeenLastCalledWith(main.id);
+  act(() => events.onExit('Herdr stopped'));
+  expect(report).toHaveBeenLastCalledWith(undefined);
 });
 
-it('waits for a choice when a required workbench session is missing', async () => {
-  render(<ProjectTerminal projectId="p1" preferredSessionId="stale" requirePreferredSession onBack={back} />);
-  expect(await screen.findByText('Choose a running terminal.')).toBeTruthy();
-  expect(calls.connect).not.toHaveBeenCalled();
-  click('Choose terminal');
-  fireEvent.click(screen.getByRole('option', {name: 'Shell'}));
-  await connected();
-});
-
-it('keeps an unrelated shell out of the compact view when the bound Herdr PTY disappears or listing fails', async () => {
+it('keeps unrelated terminals out of the workbench and reconnects when its bound session appears', async () => {
   const retry = vi.fn();
-  const props = {compact:true, projectId:'p1', onBack:back, onReconnectWorkbench:retry};
-  const view = render(<ProjectTerminal {...props} preferredSessionId="missing" />);
+  const recovered = { ...demo, id: 'replacement' };
+  calls.list.mockResolvedValueOnce([main]).mockResolvedValueOnce([]).mockResolvedValueOnce([main, recovered]);
+  render(<ProjectTerminal projectId="p1" sessionId={recovered.id} onReconnectWorkbench={retry} />);
   expect(await screen.findByText('The Herdr session has ended.')).toBeTruthy();
   expect(calls.connect).not.toHaveBeenCalled();
-  for (const name of ['Choose terminal','New terminal','Back to Herdr']) {
-    expect(screen.queryByRole('button',{name})).toBeNull();
-  }
   click('Reconnect');
   expect(retry).toHaveBeenCalledOnce();
-  calls.list.mockRejectedValueOnce(new Error('Shell list unavailable'));
-  view.rerender(<ProjectTerminal {...props} preferredSessionId="replacement" />);
-  expect((await screen.findByRole('alert')).textContent).toBe('Shell list unavailable');
-  click('Retry');
+  expect(await screen.findByText('The Herdr session has ended.')).toBeTruthy();
+  click('Reconnect');
+  await connected();
   expect(retry).toHaveBeenCalledTimes(2);
+  expect(calls.connect).toHaveBeenCalledExactlyOnceWith(recovered, expect.any(Object), { cols: 80, rows: 22 });
   expect(calls.create).not.toHaveBeenCalled();
 });

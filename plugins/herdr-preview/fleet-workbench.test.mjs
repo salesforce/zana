@@ -3,8 +3,10 @@ import { test as unixTest } from 'vitest';
 import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { once } from 'node:events';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import xterm from '@xterm/xterm';
 import { herdrRequest } from './herdr-socket.mjs';
 import { createFleetWorkbenches } from './fleet-workbench.mjs';
 import { findExecutable } from './workbench.mjs';
@@ -50,6 +52,121 @@ const input={cols:100,rows:32,desktop};
 const inspect=async e=>(await herdrRequest(e,'session.snapshot')).snapshot;
 const readPane=async(e,p)=>(await herdrRequest(e,'pane.read',{pane_id:p,source:'visible',format:'text',strip_ansi:true})).read.text;
 
+test('native space filtering preserves workspace drag order and unrelated protocol frames',{skip:process.platform==='win32'},async t=>{
+  const python=await findExecutable('python3').catch(()=>undefined);
+  if(!python) {t.skip('Python 3 is required for the native display protocol.');return;}
+  const suite=fileURLToPath(new URL('./scripts/test_fleet_display.py',import.meta.url));
+  execFileSync(python,['-I','-B',suite],{stdio:'pipe',timeout:10000});
+});
+
+test('spaces follow the first and last agent through empty inventories',{timeout:20000}, async t=>{
+  const f=await fixture(t);if(!f)return;
+  const {api}=f;
+  const ignored=[{...desktop[0],projectId:'c',profile:'shell'},{...desktop[0],projectId:'unregistered'}];
+  const session=await api.start({...input,desktop:ignored}), e=f.endpoints[0];
+  const read=(cursor=0)=>api.read({...session,cursor});
+  const sync=rows=>api.sync({...session,desktop:[...ignored,...rows]});
+  await until(async()=>(await read()).text.includes('No running CLI agents'));
+  assert.deepEqual((await inspect(e)).workspaces,[]);
+  await api.send({...session,cols:220,rows:100});
+  const sibling={...desktop[0],sessionId:'second-a',title:'Second review'};
+  await sync([desktop[0],sibling]);
+  // Herdr reserves cells for its sidebar and controls. This pane fits the
+  // empty-view resize and exceeds both dimensions of the original 100x32 grid.
+  await until(async()=>{
+    const {bridge}=await read();
+    return bridge?.cols>=180 && bridge.rows>=90;
+  });
+  const both=await inspect(e);
+  assert.deepEqual(both.workspaces.map(w=>w.label),['Accounting']);
+  assert.equal(both.agents.length,2);
+  await sync([sibling]);
+  const remaining=await inspect(e);
+  assert.equal(remaining.workspaces.length,1);
+  assert.equal(remaining.workspaces[0].workspace_id,both.workspaces[0].workspace_id);
+  assert.equal(remaining.agents.length,1);
+  assert.equal((await read()).bridge?.sessionId,sibling.sessionId);
+  await sync([desktop[0]]);
+  const replacement=await inspect(e);
+  assert.deepEqual(replacement.workspaces.map(w=>w.workspace_id),[both.workspaces[0].workspace_id]);
+  assert.equal((await read()).bridge?.sessionId,desktop[0].sessionId);
+  const {cursor}=await read();
+  await sync([]);
+  await until(async()=>(await read(cursor)).text.includes('No running CLI agents'));
+  assert.deepEqual((await inspect(e)).workspaces,[]);
+  assert.equal((await read()).bridge,undefined);
+  await sync([desktop[0]]);
+  assert.deepEqual((await inspect(e)).workspaces.map(w=>w.label),['Accounting']);
+  assert.equal((await read()).bridge?.sessionId,desktop[0].sessionId);
+});
+
+test('a space with only a companion shell leaves the sidebar and returns with its next agent',{timeout:30000},async t=>{
+  const f=await fixture(t);if(!f)return;
+  const {api}=f;
+  const session=await api.start({...input,includeScheduled:true}), e=f.endpoints[0];
+  const terminal=new xterm.Terminal({cols:input.cols,rows:input.rows});
+  t.onTestFinished(()=>terminal.dispose());
+  let cursor=0;
+  async function spaces() {
+    const frame=await api.read({...session,cursor});
+    cursor=frame.cursor;
+    if(frame.reset) terminal.reset();
+    if(frame.text) await new Promise(done=>terminal.write(frame.text,done));
+    const buffer=terminal.buffer.active;
+    const lines=Array.from({length:terminal.rows},(_,i)=>buffer.getLine(buffer.viewportY+i)?.translateToString(true)??'');
+    const footer=lines.findIndex(line=>/^\s*new\s+menu\b/.test(line));
+    if(footer<0) return '';
+    const width=lines[footer].indexOf('menu')+'menu'.length;
+    return lines.slice(1,footer).map(line=>line.slice(0,width)).join('\n');
+  }
+  await until(async()=>{
+    const labels=await spaces();return labels.includes('Accounting')&&labels.includes('Cloud');
+  });
+  const initial=await inspect(e);
+  const accounting=initial.agents.find(agent=>agent.agent==='codex');
+  const cloud=initial.agents.find(agent=>agent.agent==='pi');
+  const {pane:shell}=await herdrRequest(e,'pane.split',{target_pane_id:accounting.pane_id,direction:'right',focus:true});
+  const shellPid=async()=>(await herdrRequest(e,'pane.process_info',{pane_id:shell.pane_id})).process_info.shell_pid;
+  const pid=await until(shellPid);
+  await herdrRequest(e,'pane.send_input',{pane_id:shell.pane_id,text:"printf 'companion-%s\\n' ready",keys:['Enter']});
+  await until(async()=>(await readPane(e,shell.pane_id)).includes('companion-ready'));
+  assert.equal((await inspect(e)).focused_pane_id,shell.pane_id);
+
+  await api.sync({...session,desktop:[desktop[1]],includeScheduled:true});
+  await until(async()=>{
+    const labels=await spaces();return labels.includes('Cloud')&&!labels.includes('Accounting');
+  });
+  const hidden=await inspect(e);
+  assert.equal(hidden.focused_pane_id,cloud.pane_id);
+  assert.ok(hidden.panes.some(p=>p.terminal_id===shell.terminal_id));
+  assert.equal(await shellPid(),pid);
+
+  await api.sync({...session,desktop:[{...desktop[0],sessionId:'new-review'},desktop[1]],includeScheduled:true});
+  await until(async()=>{
+    const labels=await spaces();return labels.includes('Accounting')&&labels.includes('Cloud');
+  });
+  assert.ok((await inspect(e)).panes.some(p=>p.terminal_id===shell.terminal_id));
+  assert.equal(await shellPid(),pid);
+  assert.ok((await readPane(e,shell.pane_id)).includes('companion-ready'));
+
+  const report={pane_id:shell.pane_id,source:'fleet-companion-test',agent:'pi'};
+  await herdrRequest(e,'pane.report_agent',{...report,state:'working'});
+  await api.sync({...session,desktop:[],includeScheduled:true});
+  await until(async()=>{
+    const labels=await spaces();return labels.includes('Accounting')&&!labels.includes('Cloud');
+  });
+  const local=await inspect(e);
+  assert.deepEqual(local.agents.map(agent=>agent.terminal_id),[shell.terminal_id]);
+  assert.equal(local.focused_pane_id,shell.pane_id);
+
+  await herdrRequest(e,'pane.release_agent',report);
+  await api.sync({...session,desktop:[],includeScheduled:true});
+  await until(async()=>(await api.read({...session,cursor})).text.includes('No running CLI agents'));
+  assert.equal((await inspect(e)).agents.length,0);
+  assert.equal(await shellPid(),pid);
+  assert.ok((await readPane(e,shell.pane_id)).includes('companion-ready'));
+});
+
 test('actual native spaces own original CLI bridges, filters, splits, search, scoped views, and graceful re-entry', {timeout:60000}, async t=>{
   const f=await fixture(t);if(!f)return;
   const {api}=f;
@@ -59,8 +176,8 @@ test('actual native spaces own original CLI bridges, filters, splits, search, sc
   const read=()=>api.read({viewId,cursor:0});
   await until(async()=>(await read()).text.includes('spaces'));
   let state=await inspect(e);
-  assert.deepEqual(state.workspaces.map(w=>w.label),['Accounting','Cloud','Local']);
-  assert.equal(state.panes.length,3);
+  assert.deepEqual(state.workspaces.map(w=>w.label),['Accounting','Cloud']);
+  assert.equal(state.panes.length,2);
   assert.deepEqual(state.agents.map(a=>a.agent).sort(),['codex','pi']);
   const first=await until(async()=>(await read()).bridge);
   assert.equal(first.sessionId,'original-a');
@@ -113,12 +230,14 @@ test('actual native spaces own original CLI bridges, filters, splits, search, sc
   assert.equal(f.endpoints.length,2);
   state=await inspect(e);
   assert.equal(state.focused_pane_id,split);
-  assert.equal(state.panes.length,4);
+  assert.equal(state.panes.length,3);
   await api.sync({viewId:again.viewId,desktop:[],incomplete:true});
-  assert.equal((await inspect(e)).agents.length,2);
+  state=await inspect(e);
+  assert.deepEqual(state.workspaces.map(w=>w.label),['Accounting','Cloud']);
+  assert.equal(state.agents.length,2);
   await api.sync({viewId:again.viewId,desktop:[]});
   state=await inspect(e);
-  assert.equal(state.workspaces.length,3);
+  assert.ok(!state.workspaces.some(w=>w.label==='Cloud'));
   assert.equal(state.agents.length,0);
   assert.ok(state.panes.some(p=>p.pane_id===split));
   assert.equal((await inspect(f.endpoints[1])).agents.length,1);
@@ -182,19 +301,23 @@ test('a real native source terminal retries busy attachment and stays live after
   assert.equal((await inspect(source)).focused_pane_id,originalFocus);
   f.partial(true);f.setNative([],source);
   await f.api.sync({...session,desktop:[]});
-  assert.equal((await inspect(e)).agents.length,1);
+  const partial=await inspect(e);
+  assert.equal(partial.agents.length,1);
+  assert.deepEqual(partial.workspaces.map(w=>w.label),['Accounting']);
   f.partial(false);await f.api.sync({...session,desktop:[]});
-  assert.equal((await inspect(e)).agents.length,0);
+  const empty=await inspect(e);
+  assert.equal(empty.agents.length,0);
+  assert.deepEqual(empty.workspaces,[]);
   await herdrRequest(source,'pane.send_input',{pane_id:original.pane_id,text:'after-close',keys:['Enter']});
   await until(async()=>(await readPane(source,original.pane_id)).includes('done-after-close'));
 });
 
-test('colliding titles retain their origins, incomplete discovery is visible, and empty projects load incrementally',{timeout:40000},async t=>{
+test('only occupied projects use space capacity while colliding agent titles retain their origins',{timeout:40000},async t=>{
   const f=await fixture(t);if(!f)return;
   const {api,projects}=f;
   const notDir=join(f.home,'former-checkout');
   await writeFile(notDir,'moved');
-  for(let i=0;i<15;i++)projects.push({id:'extra-'+i,name:'Extra '+i,path:notDir,local:true});
+  for(let i=0;i<513;i++)projects.push({id:'extra-'+i,name:'Extra '+i,path:notDir,local:true});
   const source={projectId:'a',paneId:'w1:p1',terminalId:'term_same',title:'Invoice work',harness:'pi',status:'idle'};
   f.setNative([{...source,workspaceKind:'named'},{...source,workspaceKind:'demo'}],undefined);
   f.partial(true);
@@ -202,7 +325,8 @@ test('colliding titles retain their origins, incomplete discovery is visible, an
   const session=await api.start({...input,desktop:names});
   assert.equal(session.incomplete,true);
   const e=f.endpoints[0];
-  const state=await until(async()=>{const st=await inspect(e);return st.workspaces.length===projects.length&&st;});
+  const state=await inspect(e);
+  assert.deepEqual(state.workspaces.map(w=>w.label),['Accounting']);
   assert.equal(state.agents.length,4);
   const labels=state.tabs.map(t=>t.label).filter(l=>l.startsWith('Invoice work'));
   assert.equal(new Set(labels).size,4);
@@ -216,13 +340,16 @@ test('colliding titles retain their origins, incomplete discovery is visible, an
   await api.action({...session,action:'toggleZoom'});
   assert.equal((await inspect(e)).layouts.find(l=>l.tab_id===next.focused_tab_id).zoomed,true);
   await api.action({...session,action:'toggleZoom'});
-  const extra=state.workspaces.find(w=>w.label==='Extra 0');
-  const empty=state.panes.find(p=>p.workspace_id===extra.workspace_id);
-  await until(async()=>(await readPane(e,empty.pane_id)).includes('No running CLI agents'));
-  const {pane:split}=await herdrRequest(e,'pane.split',{target_pane_id:empty.pane_id,direction:'right',focus:true});
+  const moved={...desktop[0],projectId:'extra-0'};
+  await api.sync({...session,desktop:[...names,moved]});
+  const added=await inspect(e);
+  assert.deepEqual(added.workspaces.map(w=>w.label),['Accounting','Extra 0']);
+  const extra=added.workspaces.find(w=>w.label==='Extra 0');
+  const original=added.panes.find(p=>p.workspace_id===extra.workspace_id);
+  const {pane:split}=await herdrRequest(e,'pane.split',{target_pane_id:original.pane_id,direction:'right',focus:true});
   await until(async()=>(await readPane(e,split.pane_id)).includes('No local shell'));
   projects[0].name='Accounts';
-  assert.equal((await api.sync({...session,desktop:names,searchQuery:'invoice'})).incomplete,true);
+  assert.equal((await api.sync({...session,desktop:[...names,moved],searchQuery:'invoice'})).incomplete,true);
   assert.ok((await inspect(e)).workspaces.some(w=>w.label==='Accounts'));
   await api.stop();
   await assert.rejects(api.start(input),/unavailable/);
