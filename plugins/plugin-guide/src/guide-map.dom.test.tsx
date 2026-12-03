@@ -59,15 +59,17 @@ describe('palette demo', () => {
 });
 
 describe('ProductMap click-away', () => {
-  it('shows the contributed Agents selector only in the Agents workspace on both guides', async () => {
+  it('shows the contributed Agents selector and CLI terminal only in the Agents workspace on both guides', async () => {
     const { ProjectShellWireframe: PluginProjectShell } = await import('./wireframes.js');
     for (const [Component, Context] of [[ProjectShellWireframe, WebsiteSurfaceMap], [PluginProjectShell, SurfaceMapContext]] as const) {
       const host = mount(createElement(Context.Provider, { value: { activeId: null, expandedId: null, setActiveId: () => {}, numberOf: () => null } }, createElement(Component)));
       expect(host.querySelector('[aria-label="Agents view selector"]')).toBeTruthy();
+      expect(host.querySelector('[data-guide-region="experimental_cliAgentTerminal"]')?.textContent).toContain('Pairing relay');
       const library = host.querySelector<HTMLAnchorElement>('a[data-guide-region="projectTab"]');
       expect(library).toBeTruthy();
       act(() => { library?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
       expect(host.querySelector('[aria-label="Agents view selector"]')).toBeNull();
+      expect(host.querySelector('[data-guide-region="experimental_cliAgentTerminal"]')).toBeNull();
       (host as HTMLElement & { unmount(): void }).unmount();
     }
   });
