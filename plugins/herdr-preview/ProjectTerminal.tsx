@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, type ReactNode } from 'react';
 import { Terminal } from './vendor/xterm.js';
 import { FitAddon } from '@xterm/addon-fit';
-import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { TerminalThemePicker } from './TerminalThemePicker';
 import { createTerminalTransport, type ProjectShell, type TerminalHandlers } from './transport';
 import xtermStyles from './xterm-styles';
 import styles from './live-styles';
+import { useRead } from './workbench-read';
 import { terminalFont, watchTerminalAppearance } from './terminal-appearance';
 
 export type ToolbarContext = {
@@ -15,25 +15,13 @@ export type ToolbarContext = {
 };
 type ProjectProps = {
   projectId: string;
-  preferredSessionId?: string;
-  requirePreferredSession?: boolean;
-  compact?: boolean;
+  sessionId: string;
   toolbarStart?: ReactNode;
   onReconnectWorkbench?: () => void;
-  onBack: (selectedSessionId?: string) => void;
-  onBackLabel?: string;
   onVisibleSessionChange?: (sessionId: string | undefined) => void;
   renderToolbarActions?: (context: ToolbarContext) => ReactNode;
 };
 type Transport = ReturnType<typeof createTerminalTransport>;
-
-function Arrow({ plus = false }: { plus?: boolean }) {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={plus ? 'M5 12h14M12 5v14' : 'M19 12H5m6-6-6 6 6 6'} />
-    </svg>
-  );
-}
 
 function messageOf(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -178,115 +166,50 @@ export function TerminalScreen({ shell, transport, emulator, onRetry, onUnavaila
   );
 }
 
-function ProjectSession({ projectId, preferredSessionId, requirePreferredSession, compact, toolbarStart, onReconnectWorkbench,
-  onBack, onBackLabel, onVisibleSessionChange, renderToolbarActions }: ProjectProps) {
+function ProjectSession({ projectId, sessionId, toolbarStart, onReconnectWorkbench, onVisibleSessionChange, renderToolbarActions }: ProjectProps) {
   const transport = useMemo(() => createTerminalTransport(projectId), [projectId]);
-  const [shells, setShells] = useState<ProjectShell[]>([]);
-  const [selected, setSelected] = useState<ProjectShell>();
-  const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [problem, setProblem] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [disconnected, setDisconnected] = useState(false);
   const markDisconnected = useCallback(() => setDisconnected(true), []);
-  const mounted = useRef(false);
-  const creatingRef = useRef(false);
   const emulator = useRef<Terminal | null>(null);
-  const newButton = useRef<HTMLButtonElement>(null);
-  const visibleSessionId = loading || disconnected ? undefined : selected?.id;
+  const { value: shell, error } = useRead('session/' + attempt, async () => {
+    const sessions = await transport.list();
+    return sessions.find(item => item.id === sessionId) ?? null;
+  });
+  const visibleSessionId = disconnected ? undefined : shell?.id;
   useEffect(() => {
     onVisibleSessionChange?.(visibleSessionId);
     return () => onVisibleSessionChange?.(undefined);
   }, [onVisibleSessionChange, visibleSessionId]);
-  useEffect(() => {
-    const target = newButton.current;
-    if (target && !selected && !loading && !problem && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
-  }, [selected, loading, problem]);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setProblem('');
-    void transport.list().then(items => {
-      if (!active) return;
-      setShells(items);
-      const preferred = items.find(item => item.id === preferredSessionId);
-      setSelected(previous => compact ? preferred : items.find(item => item.id === previous?.id)
-        ?? preferred ?? (requirePreferredSession ? undefined : items[0]));
-      setLoading(false);
-    }).catch(error => {
-      if (!active) return;
-      setProblem(messageOf(error, 'Could not load project terminals.'));
-      setLoading(false);
-    });
-    return () => { active = false; };
-  }, [transport, preferredSessionId, requirePreferredSession, compact, attempt]);
-
-  function reload() {
-    setLoading(true);
+  function reconnect() {
     setDisconnected(false);
     setAttempt(previous => previous + 1);
-  }
-  const retry = compact && onReconnectWorkbench ? onReconnectWorkbench : reload;
-
-  async function create() {
-    if (creatingRef.current) return;
-    creatingRef.current = true;
-    setCreating(true);
-    setProblem('');
-    try {
-      const shell = await transport.create();
-      if (mounted.current) {
-        setShells(previous => [...previous.filter(item => item.id !== shell.id), shell]);
-        setSelected(shell);
-      }
-    } catch (error) {
-      if (mounted.current) setProblem(messageOf(error, 'Could not start a terminal.'));
-    } finally {
-      creatingRef.current = false;
-      if (mounted.current) setCreating(false);
-    }
+    onReconnectWorkbench?.();
   }
 
   return (
-    <section className="herdr-project-terminal" aria-label="Project terminals">
+    <section className="herdr-project-terminal" aria-label="Herdr project terminal">
       <style>{styles}</style>
       <div className="live-toolbar">
-        {compact ? toolbarStart : <button type="button" className="live-back" aria-label={onBackLabel ?? 'Back to Herdr'} title={onBackLabel ?? 'Back to Herdr'} onClick={() => onBack(selected?.id)}><Arrow /><span>{onBackLabel ?? 'Herdr'}</span></button>}
-        {!compact && shells.length > 0 && <div className="live-picker">
-          <PopoverPicklist ariaLabel="Choose terminal" title="Choose terminal" value={selected?.id ?? ''}
-            options={shells.map(shell => ({ value: shell.id, label: shell.title }))}
-            onChange={(id: string) => {
-              const next = shells.find(shell => shell.id === id);
-              if (next) {
-                setSelected(next);
-                if (next.id === selected?.id) emulator.current?.focus();
-              }
-            }} searchable={shells.length > 6} minWidth={190} triggerClassName="live-choose" />
-        </div>}
+        {toolbarStart}
         {renderToolbarActions?.({
           sessionId: visibleSessionId,
           selection: () => emulator.current?.getSelection() ?? '',
           focus: () => emulator.current?.focus(),
         })}
         <TerminalThemePicker onChoose={() => emulator.current?.focus()} />
-        {!compact && <button type="button" title="Start a separate project terminal" aria-label="New terminal" className="live-new" ref={newButton} disabled={creating || loading} onClick={create}><Arrow plus /><span>New terminal</span></button>}
       </div>
-      {problem && <div className="live-notice"><p role="alert">{problem}</p><button type="button" onClick={retry}>Retry</button></div>}
-      {selected && !loading
-        ? <TerminalScreen key={selected.source + selected.id + ':' + attempt} transport={transport} shell={selected} emulator={emulator} onRetry={retry} onUnavailable={compact ? markDisconnected : undefined} />
-        : compact && !loading && !problem ? <div className="live-notice"><p role="status">The Herdr session has ended.</p><button type="button" onClick={retry}>Reconnect</button></div>
-        : <div className="live-empty">{loading ? <p role="status">Loading terminals…</p> : !problem && <p>{shells.length ? 'Choose a running terminal.' : 'No terminals are running in this project.'}</p>}</div>}
+      {error ? <div className="live-notice"><p role="alert">{error}</p><button type="button" onClick={reconnect}>Retry</button></div>
+        : shell ? <TerminalScreen transport={transport} shell={shell} emulator={emulator} onRetry={reconnect} onUnavailable={markDisconnected} />
+        : shell === null ? <div className="live-notice"><p role="status">The Herdr session has ended.</p><button type="button" onClick={reconnect}>Reconnect</button></div>
+        : <div className="live-empty"><p role="status">Connecting to Herdr…</p></div>}
     </section>
   );
 }
 
 export function ProjectTerminal(props: ProjectProps) {
-  return <ProjectSession key={props.projectId + ':' + (props.preferredSessionId ?? '')} {...props} />;
+  return <ProjectSession key={props.projectId + ':' + props.sessionId} {...props} />;
 }
 
 export default ProjectTerminal;
