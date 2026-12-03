@@ -43,6 +43,7 @@ import {
 } from "./composer-customization-validation.js";
 
 import { validateProfileBotDirectory } from './profile-bot-directory.js';
+import { validateBasicSidebarPathPrefix } from '../app-contract.js';
 
 export type ExperimentalSidebarFooterCommandKind = "open" | "close" | "toggle";
 
@@ -256,6 +257,7 @@ const NAV_PANEL_REGISTRATION_KEYS: ReadonlySet<string> = new Set(
     experimental_sidebarAccessory: true,
     experimental_profileBots: true,
     experimental_basicSidebarSection: true,
+    experimental_basicSidebarPathPrefix: true,
     experimental_sidebarSection: true,
     experimental_activityPanel: true,
     headerContent: true,
@@ -475,6 +477,7 @@ export function collectPluginAppRegistrations(
             `${kind}: "experimental_basicSidebarSection" must be a React component function when set`,
           );
         }
+        validateBasicSidebarPathPrefix(kind, registration.experimental_basicSidebarPathPrefix, registration.experimental_basicSidebarSection);
         if (registration.experimental_sidebarSection !== undefined && typeof registration.experimental_sidebarSection !== "function") {
           throw new Error(`${kind}: "experimental_sidebarSection" must be a React component function when set`);
         }
@@ -556,6 +559,9 @@ export function collectPluginAppRegistrations(
           ...(directory ? { experimental_profileBots: directory } : {}),
           ...(registration.experimental_basicSidebarSection !== undefined
             ? { experimental_basicSidebarSection: registration.experimental_basicSidebarSection }
+            : {}),
+          ...(registration.experimental_basicSidebarPathPrefix
+            ? { experimental_basicSidebarPathPrefix: registration.experimental_basicSidebarPathPrefix }
             : {}),
           ...(registration.experimental_sidebarSection !== undefined
             ? { experimental_sidebarSection: registration.experimental_sidebarSection }

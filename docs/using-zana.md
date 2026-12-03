@@ -16,6 +16,10 @@ and **F11** on Windows and Linux.
 The expanded desktop sidebar uses narrow gutters to give names more room.
 Drag its right edge to resize it.
 
+Use **View → Toggle Full Screen** to enter or leave full screen in the
+current desktop window. The shortcut is **Control+Command+F** on macOS
+and **F11** on Windows and Linux.
+
 With one machine, the expanded desktop sidebar lists projects directly under
 **Projects**. Click the machine name in the header for its actions, or use **+**
 to add a project on that machine. With multiple machines, the sidebar groups
@@ -48,47 +52,69 @@ context** for the full project and machine details.
 ## Custom views
 
 Turn on **Settings → Experimental → Custom views** to choose a view from the
-top bar. In **Customize view**, use **On sidebar** to reorder or remove pages,
-bots, and project sections. Search **Available to add** to find more items. Use
-**Available in Basic** to choose shortcuts for Basic. **Default for new windows**
-is next to the save controls.
+top bar. In **Customize view**, the **Advanced sidebar** and **Available in
+Basic** sections sit side by side and stack when the editor is narrow. In the
+Advanced column, use **On sidebar** to reorder or remove pages, bots, and project
+sections. Search **Available to add** to find more items. In the Basic column,
+choose shortcuts and set the Basic home page. Each eligible page can appear in
+Basic, Advanced, both, or neither. Changing the Advanced sidebar does not remove
+its Basic shortcut. **Default for new windows** is next to the save controls.
+
+**Customize view** opens in the center panel. Select **Customize with AI** in
+the editor or **Ask an agent** on the right to open the Agent tab. You can ask
+the agent to rename the view, choose a home page, reorder or hide sidebar items,
+or pin bots. Review its proposal and select **Apply to draft** to update the form.
+**Undo AI changes** restores the previous draft while it is still current.
+**Save view** keeps the edits. **Cancel** returns to the previous page and
+discards the draft.
 
 In Advanced, expand **Bots** alongside **Machines** and **Projects**. In Basic,
 expand **Bots** above **Conversations**. In a custom View, check **Show Bots in
-Basic** to add that list. Open the full Bots page from **Organize bots**.
-
+Basic** to add that list and open the full Bots page from **Organize bots**.
 In Basic, **Search chats and bots** searches both lists and opens collapsed
-sections while you type. Clear the search to restore their previous state. In
-Advanced, use **Filter bots** to search the Bots list. Select a bot’s name to
-open its chat or use its star to pin or unpin it. Pinned bots stay at the top in
-each sort order.
-
-With Custom views enabled, each View keeps its own pins. Use **Edit view pins**
-in the Bots menu or **Customize view** to manage those pins and their order.
-**Reset to suggested pins** replaces the View’s custom pin list with the bots
-installed plugins recommend for that View. Select **Save view** to keep the
-change.
+sections while you type. In Advanced, use **Filter bots** to search the Bots
+list. Select a bot’s name to open its channel or its star to pin or unpin it.
+Pinned bots stay at the top under every sort. With Custom views enabled, each view
+keeps its own pins. Use **Edit view pins** in the Bots menu or **Customize
+view** to manage those pins and their order. **Reset to suggested pins** replaces
+the View’s custom pin list with the bots installed plugins recommend for that
+View. Select **Save view** to keep the change.
 
 To run a Bot when another app sends an event, add a [webhook routine](./bot-webhooks.md).
+
+### Bot channels
+
+Each bot has a channel with one post per conversation. Use the standard thread
+composer to write a message, add any attachments or references, and select
+**Send**. The bot’s answer appears
+in that post’s thread. Use the thread composer for follow-up questions and the
+channel composer for a new topic.
+
+Routine updates can also start a thread. Open the thread from the update to
+ask about it. Select **Open as thread** at the top of the side panel to
+continue the same conversation in the main view. You can return to it from
+the original post. If the bot has an existing chat, **Earlier
+conversation** opens that history.
+
+In Basic, use the chevron on **View shortcuts** to collapse or reopen your
+selected pages.
 
 If a view needs a plugin, its setup screen offers **Open plugin** and
 **Back to Engineering**. You can collapse or reopen the sidebar from that screen.
 
-To build a personal page, open **Customize with AI** and describe what you need
-in the multiline request field. For example, ask “Build a launch checklist with
-a completion counter.”
-Select **Build page**, try it in the preview, then choose **Add to** your view
-or **Make Basic home**. Select **Save view** to keep that placement. Open the
-same page and use **Customize with AI** again to request an edit.
+To build a personal page, open **Build or edit a plugin page** in the editor and
+describe what you need. You could ask for a launch checklist with a completion
+counter.
+Select **Build page** and try it in the preview. **Add to** your view adds the
+page to the interface you’re using. **Make Basic home** adds the page to Basic
+and makes it Basic’s home. Select **Save view** to keep that placement. Open
+the same page and use **Build or edit a plugin page** again to request an edit.
 
 Turning off Custom views restores standard navigation and keeps your saved views.
 
 ---
 
 ## New Chat
-
-When you open a bot chat for the first time, the bot’s avatar appears above the
-message composer.
 
 **New Chat** is the home composer. Pick a launch mode, then describe the work:
 
@@ -144,6 +170,18 @@ pane shows the running harness and accepts input immediately. In Herdr, choose
 agents and return to the original prompt. Zana’s agent controls still operate
 on that same process. If the plugin cannot attach, the tab opens the built-in
 terminal.
+
+### Split a project terminal
+
+In Advanced on desktop, open the project’s **Terminals** tab or a project shell.
+Choose **Split right** or **Split below** in its header. Zana starts another shell in the same project.
+Each pane accepts its own input and keeps its scrollback. You can split any
+shell again until the workspace has eight panes. Drag a divider to resize it,
+or focus the divider and use the arrow keys.
+
+Choose **Maximize pane** to work in one shell and **Restore pane** to return.
+**Close pane** removes the pane from the layout and keeps its shell available
+in the project sidebar.
 
 ### Open threads in a split
 

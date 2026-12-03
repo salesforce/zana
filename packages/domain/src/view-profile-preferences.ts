@@ -25,7 +25,7 @@ const profileSchema = z.object({
   providerSettings: viewProviderSettingsSchema.optional(),
   source: z.object({ catalog: z.string().min(1).max(4096), templateId: id, version: z.string().min(1).max(200) }).optional(),
 }).refine(row => new Set(row.destinations.map(item => item.id)).size === row.destinations.length
-  && (!row.basicHome || (row.basicHome !== 'app:new' && isViewPage(row.basicHome) && row.destinations.some(item => item.id === row.basicHome && item.visible && item.basic)))
+  && (!row.basicHome || (row.basicHome !== 'app:new' && isViewPage(row.basicHome) && row.destinations.some(item => item.id === row.basicHome && item.basic)))
   && isViewPage(row.home) && row.destinations.some(item => item.id === row.home && item.visible));
 
 export type SavedViewProfile = z.infer<typeof profileSchema>;

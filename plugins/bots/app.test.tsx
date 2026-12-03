@@ -2,10 +2,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
+import type { NewThreadComposerProps } from '@zana-ai/zcc-plugin-sdk/app';
 
 const state = vi.hoisted(() => ({
   rpc: { call: vi.fn() },
-  navigate: { toThread: vi.fn(), toPluginPanel: vi.fn(), openPanelAgent: vi.fn((_options: unknown) => true) as ReturnType<typeof vi.fn> | undefined },
+  navigate: { toThread: vi.fn(), toPluginPanel: vi.fn(), setPanelScope: vi.fn(), openPanelAgent: vi.fn((_options: unknown) => true) as ReturnType<typeof vi.fn> | undefined },
+  newThreadComposer: vi.fn<(props: NewThreadComposerProps) => void>(),
   realtime: [] as Array<(payload?: unknown) => void>,
   guideRefresh: undefined as (() => void) | undefined,
   activeSubscriptions: new Set<(payload?: unknown) => void>(),
@@ -17,6 +19,10 @@ vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
     setup({ slots: { settingsSection: (row: unknown) => state.registered.push(row), navPanel: (row: unknown) => state.registered.push(row), threadPanelAction: (row: unknown) => state.registered.push(row), experimental_agentsBoardThreadToggle: (row: unknown) => state.registered.push(row) } }),
   callPluginRpc: (...args: unknown[]) => memoryRpc(...args),
   useRpc: () => state.rpc,
+  experimental_NewThreadComposer: (props: NewThreadComposerProps) => {
+    state.newThreadComposer(props);
+    return null;
+  },
   Markdown: ({ content, editor, className }: import('@zana-ai/zcc-plugin-sdk/app').MarkdownProps) => editor
     ? <textarea aria-label={editor.label} value={content} disabled={editor.disabled} onChange={event => editor.onChange(event.target.value)} />
     : <div className={className}>{content}</div>,
@@ -63,13 +69,14 @@ beforeEach(() => {
   memoryRpc.mockReset().mockResolvedValue({ memories: [], hasMore: false });
   state.realtime.length = 0;
   state.guideRefresh = undefined;
+  state.newThreadComposer.mockClear();
   state.navigate.openPanelAgent = vi.fn(() => true);
 });
-afterEach(() => { cleanup(); state.rpc.call.mockReset(); state.navigate.toThread.mockReset(); state.navigate.toPluginPanel.mockReset(); });
+afterEach(() => { cleanup(); state.rpc.call.mockReset(); state.navigate.toThread.mockReset(); state.navigate.toPluginPanel.mockReset(); state.navigate.setPanelScope.mockReset(); });
 
 it('registers the Bots nav panel', () => {
   expect(state.registered).toEqual(expect.arrayContaining([
-    expect.objectContaining({ id: 'bots', title: 'Bots', icon: 'Bot', experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel }),
+    expect.objectContaining({ id: 'bots', title: 'Bots', icon: 'Bot', experimental_basicSidebarPathPrefix: 'channel', experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel }),
     { id: 'threads', title: 'Bots', icon: 'Bot' },
     expect.objectContaining({ id: 'profile', experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile })
   ]));
@@ -124,7 +131,7 @@ it('shows working and recent rows, links to threads or the bot profile, and reco
   expect(await screen.findByText('No recent bot activity.')).toBeTruthy();
 });
 
-it('filters the full Advanced sidebar roster and preserves the thread and panel destinations', async () => {
+it('filters the full Advanced sidebar roster and opens the matching channel', async () => {
   const bots = Array.from({ length: 12 }, (_, index) => ({ ...scout, id: `bot-${index}`, name: `Bot ${index + 1}`,
     mainThreadId: `thread-${index}`, pinnedAt: index === 11 ? 10 : undefined }));
   route({ list: () => bots, openThread: () => ({ threadId: 'thread-4' }) });
@@ -152,7 +159,8 @@ it('filters the full Advanced sidebar roster and preserves the thread and panel 
   const match = section.getByRole('button', { name: 'Open Bot 5' });
   expect(botRows()).toEqual([match]);
   fireEvent.click(match);
-  await waitFor(() => expect(openThread).toHaveBeenCalledWith('thread-4'));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'channel/bot-4' });
+  expect(openThread).not.toHaveBeenCalled();
   fireEvent.change(filter, { target: { value: 'missing' } });
   expect(section.getByRole('status').textContent).toContain('missing');
   fireEvent.click(section.getByRole('button', { name: 'Clear filter' }));
@@ -207,7 +215,7 @@ it('organizes the bot roster, reloads it and creates a bot from the sidebar', as
   expect(openThread).not.toHaveBeenCalled();
 });
 
-it('opens the bot row menu, pins the bot and opens its chat or profile', async () => {
+it('opens the bot row menu, pins the bot and opens its channel or profile', async () => {
   let pinnedAt: number | undefined;
   const openThread = vi.fn();
   route({ list: () => [scout, { ...fresh, pinnedAt }], openThread: () => ({ threadId: 'fresh-thread' }), update: ({ patch }) => {
@@ -220,7 +228,7 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
   const choose = (name: string) => fireEvent.click(within(menu()).getByRole('button', { name }));
 
   fireEvent.contextMenu(row);
-  expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' }));
+  expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open channel' }));
   fireEvent.keyDown(menu(), { key: 'Escape' });
   expect(document.activeElement).toBe(actions);
   fireEvent.click(actions);
@@ -244,8 +252,9 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'fresh' });
   expect(openThread).not.toHaveBeenCalled();
   fireEvent.click(actions);
-  choose('Open chat');
-  await waitFor(() => expect(openThread).toHaveBeenCalledWith('fresh-thread'));
+  choose('Open channel');
+  expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith('bots', { subPath: 'channel/fresh' });
+  expect(openThread).not.toHaveBeenCalled();
 });
 
 it('uses view pins and their order without overwriting global bot pins', async () => {
@@ -312,17 +321,16 @@ it('shows a pin failure by the bot row and selects the profile named by the pane
   expect(await screen.findByRole('heading', { name: 'Scout' })).toBeTruthy();
 });
 
-it('recovers from a sidebar list failure and reports a failed open', async () => {
+it('recovers from an Advanced sidebar list failure and opens the channel', async () => {
   let retry = false;
-  route({ list: () => { if (!retry) throw new Error('offline'); return [fresh]; },
-    openThread: () => { throw new Error('Thread unavailable'); } });
+  route({ list: () => { if (!retry) throw new Error('offline'); return [fresh]; } });
   const openThread = vi.fn();
   render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
   await screen.findByRole('alert');
   retry = true;
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Open Fresh' }));
-  expect((await screen.findByRole('alert')).textContent).toBe('Thread unavailable');
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'channel/fresh' });
   expect(openThread).not.toHaveBeenCalled();
 });
 
@@ -354,7 +362,7 @@ it('shows the create form when there are no bots and creates one with a color', 
   fireEvent.change(screen.getByRole('textbox', { name: 'Personality and role' }), { target: { value: 'Be **concise**.' } });
   fireEvent.click(screen.getByRole('radio', { name: 'Purple' }));
   fireEvent.click(screen.getByText('Create bot'));
-  await screen.findByText(/Ada has no thread yet/);
+  await screen.findByRole('heading', { name: 'Ada' });
   expect(state.rpc.call).toHaveBeenCalledWith('create', { name: 'Ada', color: '#a855f7', personality: 'Be **concise**.' });
 });
 
@@ -403,7 +411,7 @@ it('loads the roster when a plugin update held the first list request', async ()
     return [scout];
   } });
   render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} />);
-  await screen.findByRole('button', { name: 'Scout Idle · Thread' });
+  await screen.findByRole('button', { name: 'Open Scout' });
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -426,60 +434,176 @@ it('lets a user personalize a starter role before creating the bot', async () =>
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({ name: 'My assistant', personality: 'Use my agenda and draft a brief.' })));
 });
 
-it('opens the main thread in the host side panel and starts a fresh bot there', async () => {
-  route({ list: () => [scout, fresh], send: () => ({ threadId: 't9' }) });
+it('opens channels from both existing and fresh bot profiles', async () => {
+  route({ list: () => [scout, fresh] });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Chat' }));
-  expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 't1', title: 'Scout' });
-  expect(state.navigate.toThread).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: 'Open channel' }));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'channel/scout' });
+  expect(state.navigate.openPanelAgent).not.toHaveBeenCalled();
   expect(screen.queryByRole('textbox', { name: 'Personality and role' })).toBeNull();
   expect(screen.getAllByText('Asleep').length).toBeGreaterThan(0);
   expect(screen.getByText('Full access in Home')).toBeTruthy();
   expect(screen.queryByLabelText(/^Message /)).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: /^Fresh/ }));
-  const box = await screen.findByLabelText('Message Fresh');
-  expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(false);
-  fireEvent.change(box, { target: { value: 'hi' } });
-  fireEvent.click(screen.getByText('Start conversation'));
-  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('send', { bot: 'fresh', message: 'hi' }));
-  await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 't9', title: 'Fresh' }));
-  state.rpc.call.mockRejectedValueOnce(new Error('spawn failed'));
-  fireEvent.change(box, { target: { value: 'again' } });
-  fireEvent.click(screen.getByText('Start conversation'));
-  expect((await screen.findByRole('alert')).textContent).toBe('spawn failed');
-  fireEvent.click(screen.getByText('＋ New bot'));
-  await screen.findByText('Create a bot');
-  fireEvent.click(screen.getByText('Cancel'));
-  await screen.findByLabelText('Message Fresh');
-  state.realtime[0]!();
+  fireEvent.click(await screen.findByRole('button', { name: 'Open channel' }));
+  expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith('bots', { subPath: 'channel/fresh' });
+});
+
+const routinePost = { id: 'routine', text: '**Release scan**\nWindows is pending.', author: 'bot', source: 'routine', createdAt: 2 };
+const channelPost = { id: 'question', text: 'Review the rollout', author: 'user', createdAt: 3, threadId: 'question-thread' };
+
+it('opens the channel beside its native reply thread and preserves the earlier chat and profile', async () => {
+  route({
+    'channel.list': () => ({ bot: scout, posts: [channelPost, routinePost] }),
+    'channel.open': ({ postId }) => ({ threadId: postId === 'routine' ? 'run-reply' : 'question-thread' }),
+    list: () => [scout, fresh]
+  });
+  const rendered = render(<BotsPanel subPath="channel/scout" />);
+  const region = within(await screen.findByRole('region', { name: 'Scout channel' }));
+  const [routine, question] = region.getAllByRole('article').map(post => within(post));
+  expect(routine!.getByText('Routine')).toBeTruthy();
+  expect(question!.getByText('You')).toBeTruthy();
+  expect(state.navigate.setPanelScope).toHaveBeenLastCalledWith({ id: 'channel/scout', view: 'channel/scout', projectId: 'p1' });
+  fireEvent.click(routine!.getByRole('button', { name: 'Reply in thread' }));
+  await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenLastCalledWith({ threadId: 'run-reply', title: 'Release scan' }));
+  expect(state.rpc.call).toHaveBeenCalledWith('channel.open', { bot: 'scout', postId: 'routine' });
+  fireEvent.click(question!.getByRole('button', { name: 'Open thread' }));
+  await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenLastCalledWith({ threadId: 'question-thread', title: 'Review the rollout' }));
+  fireEvent.click(region.getByRole('button', { name: 'Earlier conversation' }));
+  expect(state.navigate.openPanelAgent).toHaveBeenLastCalledWith({ threadId: 't1', title: 'Earlier conversation' });
+  fireEvent.click(region.getByRole('button', { name: 'Bot profile' }));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'channel/scout/profile' });
+  rendered.rerender(<BotsPanel subPath="channel/scout/profile" />);
+  await screen.findByRole('button', { name: 'Open channel' });
+  expect(state.navigate.setPanelScope).toHaveBeenLastCalledWith(null);
+});
+
+it('posts native text, attachments and execution settings, retaining the request ID on retry', async () => {
+  let posts: unknown[] = [];
+  const post = vi.fn().mockRejectedValueOnce(new Error('Connection interrupted')).mockImplementation(() => {
+    posts = [channelPost];
+    return { post: channelPost };
+  });
+  const bot = { ...fresh, providerId: 'codex', model: 'default-model', hostId: 'workstation' };
+  route({ 'channel.list': () => ({ bot, posts }), 'channel.post': post });
+  render(<BotsPanel subPath="channel/fresh" />);
+  expect(await screen.findByText('No posts yet. Start a thread to talk with Fresh.')).toBeTruthy();
+  const composer = state.newThreadComposer.mock.lastCall![0];
+  expect(composer).toMatchObject({
+    fixedTarget: true,
+    draftKey: 'bot-channel:fresh',
+    defaultProjectId: 'p1',
+    defaultProviderId: 'codex',
+    defaultModel: 'default-model',
+    defaultHostId: 'workstation',
+    defaultPermissionMode: 'full'
+  });
+  expect(composer.placeholder).toBeUndefined();
+  const draft = {
+    projectId: 'p1',
+    providerId: 'codex',
+    input: [{ type: 'text', text: ' Review the rollout ' }, { type: 'localImage', path: 'attachments/rollout.png' }],
+    execution: { model: 'selected-model', reasoningLevel: 'high', permissionMode: 'auto', acpMode: 'plan', serviceTier: 'priority' }
+  } satisfies Parameters<NewThreadComposerProps['onSubmit']>[0];
+  await expect(composer.onSubmit({ ...draft, input: [] })).rejects.toThrow('Enter a message first');
+  expect(post).not.toHaveBeenCalled();
+  await act(async () => {
+    await expect(composer.onSubmit(draft)).rejects.toThrow('Connection interrupted');
+  });
+  await act(async () => { await composer.onSubmit(draft); });
+  await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'question-thread', title: 'Review the rollout' }));
+  expect(post.mock.calls[0]).toEqual([{
+    bot: 'fresh',
+    requestId: expect.any(String),
+    input: draft.input,
+    execution: { ...draft.execution, providerId: 'codex' }
+  }]);
+  expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+  expect(await screen.findByText(channelPost.text)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Earlier conversation' })).toBeNull();
+});
+
+it('accepts an attachment-only message from the native composer', async () => {
+  const post = vi.fn().mockResolvedValue({ post: { ...channelPost, text: 'rollout.png' } });
+  route({ 'channel.list': () => ({ bot: fresh, posts: [] }), 'channel.post': post });
+  render(<BotsPanel subPath="channel/fresh" />);
+  await screen.findByRole('region', { name: 'Fresh channel' });
+  const composer = state.newThreadComposer.mock.lastCall![0];
+  const input = [{ type: 'localImage', path: 'attachments/rollout.png' }];
+  await act(async () => { await composer.onSubmit({ projectId: 'p1', providerId: 'codex', input }); });
+  expect(post).toHaveBeenCalledWith({ bot: 'fresh', requestId: expect.any(String), input, execution: { providerId: 'codex' } });
+  expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'question-thread', title: 'rollout.png' });
+});
+
+it('loads older posts, preserves posts across page boundaries, and updates a linked thread', async () => {
+  let head: unknown[] = [channelPost, routinePost];
+  let fail = true;
+  const oldPost = { ...routinePost, id: 'old', text: 'Previous update', createdAt: 1 };
+  const list = vi.fn(({ before }) => {
+    if (!before) return { bot: scout, posts: head, nextCursor: 'cursor', olderPostsRemoved: true };
+    if (fail) throw new Error('Older posts offline');
+    return { bot: scout, posts: [oldPost] };
+  });
+  route({ 'channel.list': list, 'channel.open': () => ({ threadId: 'older-thread' }) });
+  render(<BotsPanel subPath="channel/scout" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Load older posts' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Older posts offline');
+  fail = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Load older posts' }));
+  const post = within((await screen.findByText(oldPost.text)).closest('article')!);
+  expect(list).toHaveBeenCalledWith({ bot: 'scout', before: 'cursor' });
+  expect(screen.queryByRole('button', { name: 'Load older posts' })).toBeNull();
+  expect(screen.getByText('Some earlier posts expired. You can find their conversations in History.')).toBeTruthy();
+  head = [{ ...routinePost, id: 'latest', text: 'Latest update', createdAt: 4 }, channelPost];
+  state.realtime.at(-1)?.({ botId: 'fresh' });
+  expect(list).toHaveBeenCalledTimes(3);
+  state.realtime.at(-1)?.({ botId: 'scout' });
+  await screen.findByText('Latest update');
+  expect(screen.getByText(/Windows is pending/)).toBeTruthy();
+  fireEvent.click(post.getByRole('button', { name: 'Reply in thread' }));
+  await post.findByRole('button', { name: 'Open thread' });
+});
+
+it('recovers from channel and thread loading errors, falling back to the full thread page', async () => {
+  const list = vi.fn().mockRejectedValueOnce(new Error('Channel offline')).mockResolvedValue({ bot: scout, posts: [channelPost] });
+  const open = vi.fn().mockRejectedValueOnce(new Error('Thread offline')).mockResolvedValue({ threadId: 'question-thread' });
+  route({ 'channel.list': list, 'channel.open': open });
+  state.navigate.openPanelAgent = vi.fn(() => false);
+  render(<BotsPanel subPath="channel/scout" />);
+  expect(screen.getByRole('status').textContent).toBe('Loading channel…');
+  expect(await screen.findByText('Channel offline', { exact: false })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open thread' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Thread offline');
+  fireEvent.click(screen.getByRole('button', { name: 'Open thread' }));
+  await waitFor(() => expect(state.navigate.toThread).toHaveBeenCalledWith('question-thread'));
+});
+
+it('marks the active Basic channel and opens another bot through the sidebar host', async () => {
+  route({ list: () => [scout, fresh] });
+  const openPanel = vi.fn();
+  render(<BasicBots searchQuery="" activeThreadId={null} activePanelSubPath="channel/scout" projectIds={['p1']}
+    openThread={vi.fn()} openPanel={openPanel} registerThreads={vi.fn()} />);
+  expect((await screen.findByRole('button', { name: 'Scout', exact: true })).getAttribute('aria-current')).toBe('page');
+  fireEvent.click(screen.getByRole('button', { name: 'Fresh', exact: true }));
+  expect(openPanel).toHaveBeenCalledWith('channel/fresh');
+  expect(state.rpc.call).not.toHaveBeenCalledWith('openThread', expect.anything());
 });
 
 it('falls back to the thread page without a side panel', async () => {
   route({ list: () => [scout], jobs: () => [{ threadId: 'j1', botId: 'scout', title: 'Sweep', startedAt: 1, status: 'idle', archived: false }] });
   state.navigate.openPanelAgent = vi.fn(() => false);
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Chat' }));
-  expect(state.navigate.toThread).toHaveBeenCalledWith('t1');
-  state.navigate.openPanelAgent = undefined;
-  fireEvent.click(screen.getByRole('tab', { name: 'Library' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
   fireEvent.click(await screen.findByRole('button', { name: /Sweep/ }));
   expect(state.navigate.toThread).toHaveBeenLastCalledWith('j1');
-});
-
-it('ignores a start result without a thread id', async () => {
-  route({ list: () => [fresh], send: () => null });
-  render(<BotsPanel />);
-  fireEvent.change(await screen.findByLabelText('Message Fresh'), { target: { value: 'hi' } });
-  fireEvent.click(screen.getByText('Start conversation'));
-  await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('send', { bot: 'fresh', message: 'hi' }));
-  expect(state.navigate.openPanelAgent).not.toHaveBeenCalled();
 });
 
 it('wakes the bot and recolors it from settings', async () => {
   route({ list: () => [scout], send: () => ({ threadId: 't1' }), update: () => scout });
   render(<BotsPanel />);
-  await screen.findByRole('button', { name: 'Chat' });
+  await screen.findByRole('button', { name: 'Open channel' });
   expect(screen.getByRole('heading', { name: 'Recent activity' })).toBeTruthy();
   fireEvent.click(screen.getByText('Wake'));
   expect((await screen.findByRole('status')).textContent).toBe('Scout is waking up');
@@ -1000,12 +1124,14 @@ it('accepts a custom model ID when the catalog is unavailable', async () => {
 it('handles missing and unreachable main threads', async () => {
   route({ list: () => [{ ...scout, mainThreadStatus: null }, { ...scout, id: 'lost', name: 'Lost', mainThreadStatus: 'unknown' }] });
   render(<BotsPanel />);
-  await screen.findByText(/main thread was deleted/);
-  expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(false);
+  expect(await screen.findAllByText('Thread missing')).not.toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Open channel' }));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'channel/scout' });
   expect(screen.queryByText('Wake')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /^Lost/ }));
-  await screen.findByText(/Can't reach Lost/);
-  expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(await screen.findAllByText('Status unavailable')).not.toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Open channel' }));
+  expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'channel/lost' });
 });
 
 it('keeps tab panels mounted and supports arrow keys', async () => {
@@ -1258,14 +1384,14 @@ it('pins and unpins a bot from its Basic row menu', async () => {
 });
 
 
-it('creates the first bot from the Basic header within the current project', async () => {
+it('creates the first bot from the Basic header and opens its channel', async () => {
   let bots: typeof fresh[] = [];
   route({ list: () => bots, openThread: () => ({ threadId: 'guide-thread' }), create: ({ name }) => {
     const bot = { ...fresh, id: 'new-bot', name };
     bots = [bot];
     return bot;
   } });
-  const props = { searchQuery: '', activeThreadId: null, projectIds: ['p1'], openThread: vi.fn(), registerThreads: vi.fn() };
+  const props = { searchQuery: '', activeThreadId: null, projectIds: ['p1'], openThread: vi.fn(), openPanel: vi.fn(), registerThreads: vi.fn() };
   render(<BasicBots {...props} />);
   const add = await screen.findByRole('button', { name: /New bot/ });
   fireEvent.click(add);
@@ -1278,7 +1404,8 @@ it('creates the first bot from the Basic header within the current project', asy
   fireEvent.click(add);
   fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Guide' } });
   fireEvent.click(screen.getByRole('button', { name: 'Create bot' }));
-  await waitFor(() => expect(props.openThread).toHaveBeenCalledWith('guide-thread'));
+  await waitFor(() => expect(props.openPanel).toHaveBeenCalledWith('channel/new-bot'));
+  expect(props.openThread).not.toHaveBeenCalled();
   expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({ name: 'Guide', projectId: 'p1' }));
   expect(screen.queryByRole('dialog')).toBeNull();
 });

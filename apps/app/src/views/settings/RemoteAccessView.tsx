@@ -167,7 +167,16 @@ export function RemoteAccessView({ config, onConfigDraft }: {
         </SearchTarget>}
         {mode === 'connected' && <SearchTarget searchId="phone.browser-guide" block><details className="remote-access-phone" id="phone"><summary><Smartphone size={15} aria-hidden="true" />Use on your phone<ChevronRight size={13} aria-hidden="true" /></summary><ol aria-label="Mobile browser setup"><li>Open <strong>{browserUrl}</strong> in your phone’s browser.</li><li>Sign in with the same GitHub account to open this Zana.</li></ol></details></SearchTarget>}
       </div>
-      {linked && ['connected', 'off', 'reconnecting', 'address-error'].includes(mode) && <SearchTarget searchId="remote-access.account-links" block><footer className="remote-access-account"><span>Account connected</span><a href={`${accountUrl}/connect/`} target="_blank" rel="noreferrer">Manage account <ExternalLink size={12} aria-hidden="true" /></a></footer></SearchTarget>}
+      {accountUrl && ['connected', 'off', 'reconnecting', 'address-error'].includes(mode) &&
+        <SearchTarget searchId="remote-access.account-links" block>
+          <footer className="remote-access-account">
+            <span>Account connected</span>
+            <nav aria-label="Connect account links">
+              <a href={`${accountUrl}/projects/`} target="_blank" rel="noreferrer">Shared Projects <ExternalLink size={12} aria-hidden="true" /></a>
+              <a href={`${accountUrl}/connect/`} target="_blank" rel="noreferrer">Manage account <ExternalLink size={12} aria-hidden="true" /></a>
+            </nav>
+          </footer>
+        </SearchTarget>}
     </section>
     <p className="remote-access-scope"><ShieldCheck size={15} aria-hidden="true" />Keep this computer awake and Zana running. Remote access requires your Zana account.</p>
     {linked && <details className="remote-access-options"><summary>Connection options</summary><p className="settings-help">Remove this computer’s saved account connection.</p><button type="button" className="remote-access-quiet danger" disabled={busy || !!enrollment} onClick={() => setConfirmation('unlink')}>Unlink this computer…</button></details>}

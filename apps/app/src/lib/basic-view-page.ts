@@ -1,12 +1,33 @@
 import type { ProfileDestination } from './profile-destinations.js';
 import { getPluginsRoutePath, getSettingsRoutePath } from './route-paths.js';
+import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
+import { registeredPluginNavPanelHref } from '../plugins/plugin-nav-href.js';
 
 export function canShowInBasic(row: ProfileDestination): boolean {
   return row.id !== 'app:new' && row.available && !!row.href;
 }
 
 export function isBasicShortcut(row: ProfileDestination): boolean {
-  return row.basic === true && row.visible && canShowInBasic(row);
+  return row.basic === true && canShowInBasic(row);
+}
+
+export function basicSidebarSections(panels: readonly PluginNavPanelRegistration[], view?: {
+  destinations: readonly ProfileDestination[];
+  useProfileRail: boolean;
+}) {
+  const selected = new Map(view?.destinations.filter(isBasicShortcut).map(row => [row.id, row]));
+  return panels.flatMap(panel => {
+    const Section = panel.experimental_basicSidebarSection;
+    const destination = selected.get(`panel:${panel.pluginId}/${panel.id}`);
+    return Section && (!view?.useProfileRail || destination) ? [{ panel, Section, destination }] : [];
+  });
+}
+
+export function isBasicSidebarResourcePath(pathname: string, panel: PluginNavPanelRegistration): boolean {
+  const prefix = panel.experimental_basicSidebarPathPrefix;
+  if (!prefix) return false;
+  const root = registeredPluginNavPanelHref(panel, prefix) + '/';
+  return pathname.startsWith(root) && pathname.length > root.length;
 }
 
 /** Match the destination before checking its selection so sibling pages stay independent. */

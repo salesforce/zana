@@ -11,7 +11,7 @@ export function portableViewProfile(profile: ViewProfile, metadata: { id: string
   const dependencies = new Set<string>();
   if (profile.provider !== 'engineering') dependencies.add(profile.provider.split('/')[0]!);
   for (const row of profile.destinations) {
-    if (!row.visible) continue;
+    if (!row.visible && !row.basic) continue;
     const owner = viewDestinationPluginId(row.id);
     if (owner) dependencies.add(owner);
   }

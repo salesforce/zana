@@ -32,7 +32,7 @@ export const viewProfileListingSchema = z.object({
     ctx.addIssue({ code: 'custom', path: ['destinations'], message: 'Duplicate destinations' });
   if (!isViewPage(value.home) || !value.destinations.some(item => item.id === value.home && item.visible))
     ctx.addIssue({ code: 'custom', path: ['home'], message: 'Home must be a visible page' });
-  if (value.basicHome && (value.basicHome === 'app:new' || !isViewPage(value.basicHome) || !value.destinations.some(item => item.id === value.basicHome && item.visible && item.basic)))
+  if (value.basicHome && (value.basicHome === 'app:new' || !isViewPage(value.basicHome) || !value.destinations.some(item => item.id === value.basicHome && item.basic)))
     ctx.addIssue({ code: 'custom', path: ['basicHome'], message: 'Basic home must be a Basic shortcut' });
   const dependencies = new Set(value.requires.map(item => item.pluginId));
   const referencedPlugins = value.destinations.filter(item => item.visible).flatMap(item => {

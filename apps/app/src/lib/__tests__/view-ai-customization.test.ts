@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { viewAiContextSchema } from '@zana-ai/zcc-domain/view-customization';
-import { buildViewAiContext, parseViewAiProposal, viewAiDraftKey, type ViewAiDraft, type ViewAiOptions } from '../view-ai-customization.js';
+import { buildViewAiContext, parseViewAiProposal, reviewViewEditorProposal, viewAiDraftKey, type ViewAiDraft, type ViewAiOptions } from '../view-ai-customization.js';
 import type { ProfileBot } from '../profile-bots.js';
 import type { ProfileDestination } from '../profile-destinations.js';
 
@@ -28,6 +28,37 @@ const options: ViewAiOptions = { provider, supportsRecordContext: true, director
   bots: [{ ...bot('secret-bot-1', 'Research'), suggestedProfiles: [provider] }, bot('secret-bot-2', 'Meeting prep')],
 } };
 const patch = (value: unknown, draft = initial, opts = options) => parseViewAiProposal(JSON.stringify(value), draft, opts);
+const review = (value: unknown, draft = initial, opts = options) =>
+  reviewViewEditorProposal(JSON.stringify(value), { draft: initial, options }, { draft, options: opts });
+
+it('keeps Basic shortcut selections when an AI suggestion changes Advanced visibility', () => {
+  const draft = { ...initial, rows: initial.rows.map(item => ({ ...item, basic: item.id === 'private-scheduler' })) };
+  const proposal = patch({ hide: ['d2'], show: ['d1'] }, draft);
+  expect(proposal.draft.rows.find(item => item.id === 'private-scheduler')).toMatchObject({ visible: false, basic: true });
+  expect(proposal.draft.rows.find(item => item.id === 'private-pipeline')).toMatchObject({ visible: true, basic: false });
+});
+
+it('reviews against the live draft without losing asynchronously added destinations', () => {
+  const newRow = row('new-tool', 'New tool', false);
+  const draft = { ...initial, rows: [...initial.rows, newRow] };
+  const refreshed = { ...options, directory: { ...options.directory, loading: true } };
+  expect(review({ name: 'Renewal desk' }, draft, refreshed).draft).toEqual({ ...draft, name: 'Renewal desk' });
+  const relocated = review({ home: 'd1' }, draft, refreshed).draft;
+  expect(relocated.home).toBe('private-pipeline');
+  expect(relocated.rows.at(-1)).toEqual(newRow);
+});
+
+it('rejects changed alias bindings and conflicting edits to the same part of the draft', () => {
+  const changedRows = { ...initial, rows: initial.rows.map((item, index) => index === 1 ? { ...item, available: false } : item) };
+  expect(() => review({ home: 'd1' }, changedRows)).toThrow('draft changed');
+  const changedMetadata = { ...options, directory: { ...options.directory,
+    bots: [options.directory.bots[0]!, bot('new-instance', 'Meeting prep')] } };
+  expect(() => review({ pin: ['b1'] }, initial, changedMetadata)).toThrow('draft changed');
+  expect(() => review({ pin: ['b1'] }, { ...initial, pins: [] })).toThrow('draft changed');
+  expect(() => review({ showContext: false }, { ...initial, contextProvider: 'other-provider' })).toThrow('draft changed');
+  expect(() => review({ createPage: 'New page' })).toThrow('Build or edit a plugin page');
+  expect(review({ pin: ['b1'] }).draft.pins).toContainEqual(ref('secret-bot-2'));
+});
 
 it('projects only editable display data and aliases into the entire outbound context', () => {
   const draft = { ...initial, source: { catalog: 'secret-catalog' }, connectionId: 'secret-connection', extraRecord: 'secret-account' };

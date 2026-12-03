@@ -59,7 +59,7 @@ function normalize(template: ViewProfileTemplate): ViewProfileTemplate {
       ...(row.basic !== undefined ? { basic: row.basic } : {}) };
   });
   if (!seen.has(template.home)) throw new Error('Choose a home from the view destinations.');
-  const basicHome = destinations.find(item => item.id === template.basicHome && item.id !== 'app:new' && isViewPage(item.id) && item.visible && item.basic)?.id;
+  const basicHome = destinations.find(item => item.id === template.basicHome && item.id !== 'app:new' && isViewPage(item.id) && item.basic)?.id;
   const pins = template.pinnedBots === undefined ? undefined : profileBotPinsSchema.parse(template.pinnedBots);
   return { ...(basicHome && { basicHome }), ...(pins !== undefined ? { pinnedBots: pins } : {}), name: template.name.trim(), provider: template.provider, home: template.home, destinations, showContext: template.showContext };
 }

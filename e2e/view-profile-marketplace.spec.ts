@@ -52,7 +52,7 @@ test('adds a profile catalog, installs offline, and keeps a personal edit across
 
     await switcher.click();
     await page.getByRole('button', { name: 'Customize view' }).click();
-    const editor = page.getByRole('dialog', { name: 'Customize view' });
+    const editor = page.getByRole('region', { name: 'Customize view', exact: true });
     await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('My Review Desk');
     await editor.getByRole('button', { name: 'Save view' }).click();
     await expect(switcher).toHaveAccessibleName('View: My Review Desk');

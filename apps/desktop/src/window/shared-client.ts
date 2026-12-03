@@ -5,6 +5,42 @@ import { accountInstances, readSharedTarget, writeSharedTarget, type SharedInsta
 import { SHARED_ACCOUNT as ACCOUNT, signInWithBrowser } from './shared-sign-in.js';
 import { SharedInstanceChrome } from './shared-instance-chrome.js';
 import { sharedBrowserOpen } from './shared-browser-open.js';
+import type { CcApi } from '@zana-ai/zcc-desktop-contract';
+
+type AccountProfile = Awaited<ReturnType<CcApi['sharedClient']['account']>>;
+
+async function readAccountJson(response: Response, limit: number): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Empty account response');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) {
+        await reader.cancel();
+        throw new Error('Account response too large');
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function accountProfile(value: unknown): AccountProfile {
+  if (!value || typeof value !== 'object' || !('user' in value)) throw new Error('Invalid account response');
+  const user = value.user;
+  if (user === null) return null;
+  if (!user || typeof user !== 'object' || !('username' in user) ||
+    (user.username !== null && (typeof user.username !== 'string' || user.username.length > 128))) {
+    throw new Error('Invalid account response');
+  }
+  const linked = 'providers' in user && Array.isArray(user.providers) ? user.providers : user.username ? ['github'] : [];
+  const providers = (['google', 'github'] as const).filter(provider => linked.includes(provider));
+  return { name: user.username?.trim() || 'Zana account', providers };
+}
 
 const ownedContents = new Map<number, Set<string>>();
 /** Exemption is scoped to isolated, preload-free web clients created by main. */
@@ -22,6 +58,7 @@ export class SharedClient {
   private window: BrowserWindow | null = null;
   private login: { controller: AbortController; promise: Promise<void> } | null = null;
   private generation = 0;
+  private accountGeneration = 0;
   private signingOut: Promise<void> | null = null;
   private navigation: Promise<unknown> = Promise.resolve();
   private readonly file = join(electronZccDataDir(), 'shared-target.json');
@@ -46,11 +83,23 @@ export class SharedClient {
     if (this.signingOut) throw new Error('Sign-out is in progress');
     const response = await this.clientSession().fetch(`${ACCOUNT}/api/connect/account`, { redirect: 'error', credentials: 'include', signal: AbortSignal.timeout(12_000) });
     if (!response.ok) { await response.body?.cancel(); throw new Error(response.status === 401 ? 'Sign in to your Zana account, then refresh the instances.' : 'Connect is unavailable. Try again.'); }
-    const reader = response.body?.getReader(); if (!reader) throw new Error('Empty account response');
-    const chunks: Uint8Array[] = []; let size = 0;
-    try { for (;;) { const { value, done } = await reader.read(); if (done) break; size += value.length; if (size > 128 * 1024) { await reader.cancel(); throw new Error('Account response too large'); } chunks.push(value); } }
-    finally { reader.releaseLock(); }
-    return accountInstances(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    return accountInstances(await readAccountJson(response, 128 * 1024));
+  }
+  async account(): Promise<AccountProfile> {
+    const generation = this.accountGeneration;
+    if (this.signingOut) return null;
+    const client = this.clientSession();
+    if (!(await client.cookies.get({ url: ACCOUNT, name: 'zcc_session' })).length) return null;
+    const response = await client.fetch(`${ACCOUNT}/api/auth/session/?details=1`, {
+      redirect: 'error', credentials: 'include', signal: AbortSignal.timeout(12_000)
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 401) return null;
+      throw new Error('Could not check your Zana account. Try again.');
+    }
+    const profile = accountProfile(await readAccountJson(response, 4096));
+    return generation === this.accountGeneration ? profile : null;
   }
   signIn(): Promise<void> {
     if (this.signingOut) return Promise.reject(new Error('Sign-out is in progress'));
@@ -62,10 +111,19 @@ export class SharedClient {
         controller.signal.throwIfAborted();
         await this.clientSession().cookies.set({ url: ACCOUNT, name: 'zcc_session', value: result.cookieValue,
           path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: result.expiresAt / 1000 });
+        ++this.accountGeneration;
       } finally { this.login = null; }
     })();
     this.login = { controller, promise };
     return promise;
+  }
+  async cancelSignIn(): Promise<void> {
+    const login = this.login;
+    login?.controller.abort();
+    await login?.promise.catch(() => {});
+  }
+  async openAccount(): Promise<void> {
+    await shell.openExternal(`${ACCOUNT}/connect/`);
   }
   private browserNavigation(selected: SharedInstance, generation: number): Promise<string> {
     // The account's one-use intent cookie belongs to this session. Serialize
@@ -130,6 +188,7 @@ export class SharedClient {
   local(): void { ++this.generation; writeSharedTarget(this.file, { kind: 'local' }); this.window?.destroy(); this.window = null; if (process.platform === 'darwin') app.dock?.setMenu(Menu.buildFromTemplate([])); this.showLocal(); }
   async signOut(): Promise<void> {
     if (this.signingOut) return this.signingOut;
+    ++this.accountGeneration;
     this.local(); this.login?.controller.abort();
     const login = this.login?.promise;
     this.signingOut = (async () => {

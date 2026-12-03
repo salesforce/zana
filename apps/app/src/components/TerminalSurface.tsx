@@ -116,6 +116,10 @@ export function TerminalSurface() {
   // the DOM.
   const modalSessionId = agentModal?.sessionId ?? null;
   const agentSessionId = !modalSessionId ? agentSession?.sessionId ?? null : null;
+  // Split shells each own a dock. Keep the focused xterm in its own pane too:
+  // moving its textarea during pointer focus can drop the first keystroke.
+  const sessionOwnsDock = !!agentSessionId &&
+    dockTargets.get(agentSessionId)?.id === agentSessionAnchorId(agentSessionId);
   const monitorSessionId = agentMonitor?.sessionId ?? null;
   const threadPanelSessionId =
     !modalSessionId && !agentSessionId && !monitorSessionId
@@ -132,7 +136,7 @@ export function TerminalSurface() {
       ? document.getElementById(AGENT_MODAL_TERMINAL_ANCHOR_ID)
       : null;
     const agentSessionAnchor =
-      !modalAnchor && agentSessionId
+      !modalAnchor && agentSessionId && !sessionOwnsDock
         ? document.getElementById(agentSessionAnchorId(agentSessionId))
         : null;
     const monitorAnchor =
@@ -165,6 +169,7 @@ export function TerminalSurface() {
   }, [
     modalSessionId,
     agentSessionId,
+    sessionOwnsDock,
     monitorSessionId,
     threadPanelSessionId,
     projectTerminalsPaneId,
@@ -251,7 +256,8 @@ export function TerminalSurface() {
               ? areaByTabId.get(s.id)
               : undefined;
           const primarySessionId = modalSessionId ?? agentSessionId ?? monitorSessionId;
-          const target = s.id !== primarySessionId ? dockTargets.get(s.id) ?? null : null;
+          const target = s.id !== primarySessionId || (s.id === agentSessionId && sessionOwnsDock)
+            ? dockTargets.get(s.id) ?? null : null;
           return <PersistentTerminal key={s.id} session={s} area={area} target={target} scrollbackLimit={scrollbackLimit} />;
         })
       )}

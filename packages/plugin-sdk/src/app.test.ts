@@ -9,6 +9,24 @@ import { collectPluginAppRegistrations } from './internal/plugin-app-collector.j
 import { shimLegacyExtensionManifest } from './legacy-shim.js';
 
 describe('definePluginApp', () => {
+  it('keeps Basic resource routes tied to an explicit sidebar registration', () => {
+    const Section = () => null;
+    const definition = (prefix: string | undefined, section: typeof Section | undefined) => definePluginApp(app => {
+      app.slots.navPanel({
+        id: 'updates', path: 'updates', title: 'Updates', icon: 'MessageSquare', component: Section,
+        experimental_basicSidebarSection: section, experimental_basicSidebarPathPrefix: prefix
+      });
+    });
+    for (const collect of [collectPluginAppRegistrations, (def: ReturnType<typeof definition>) => collectPluginApp('example', 1, def)]) {
+      expect(collect(definition('channel', Section)).navPanels[0]?.experimental_basicSidebarPathPrefix).toBe('channel');
+      expect(collect(definition(undefined, Section)).navPanels[0]?.experimental_basicSidebarPathPrefix).toBeUndefined();
+      expect(() => collect(definition('channel', undefined))).toThrow(/requires.*experimental_basicSidebarSection/);
+      for (const prefix of ['', 'a/b', '..', 'channel?open']) {
+        expect(() => collect(definition(prefix, Section))).toThrow(/single URL segment/);
+      }
+    }
+  });
+
   it('collects and validates a Notifications section in both app hosts', () => {
     const Section = () => null;
     const definition = (component: typeof Section) => definePluginApp(app => app.slots.navPanel({

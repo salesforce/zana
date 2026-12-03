@@ -470,6 +470,16 @@ function beginTurn(threadId: string, input: unknown, clientRequestId?: string, o
       : `# Converter plan\n\n1. Implement Celsius and Fahrenheit conversions.\n2. ${plainPlan === 'revised' ? 'Add Kelvin and reject values below absolute zero.' : 'Test round trips.'}\n3. Run node:test.\n\nFixture: plain_plan:${plainPlan}`;
   }
 
+  const viewDraft = /(?:^|\s)view_draft_fixture:(save|cancel)(?:\s|$)/.exec(inputText)?.[1];
+  if (viewDraft) {
+    const token = /(?:^|\s)VIEW_DRAFT_TOKEN:\s+([0-9a-f-]{36})(?:\s|$)/i.exec(inputText)?.[1];
+    const draftName = viewDraft === 'save' ? 'My unsaved draft' : 'Focus desk';
+    const name = viewDraft === 'save' ? 'Focus desk' : 'Discarded desk';
+    plan.responseText = token && inputText.includes('Current View draft:') && inputText.includes(draftName)
+      ? 'Here is a change for the draft.\n\n```view-draft\n' + JSON.stringify({ token, patch: { name } }) + '\n```'
+      : 'The provider did not receive the current View draft snapshot.';
+  }
+
   const planSnapshot = /(?:^|\s)plan_snapshot:(initial|revised|done|empty)(?:\s|$)/.exec(inputText)?.[1];
   if (planSnapshot) {
     const steps = planSnapshot === 'initial'

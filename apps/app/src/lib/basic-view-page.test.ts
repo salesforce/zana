@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { canShowInBasic, isBasicViewPage } from './basic-view-page.js';
+import { basicSidebarSections, canShowInBasic, isBasicSidebarResourcePath, isBasicViewPage } from './basic-view-page.js';
+import { pluginSidebarPanelHref } from '../plugins/plugin-nav-href.js';
+import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import type { ProfileDestination } from './profile-destinations.js';
 import type { PluginWorkMode } from './work-mode.js';
 
@@ -18,10 +20,10 @@ const destination = (id: string, props: Partial<ProfileDestination> = {}): Profi
   id, label: id, icon: 'Box', available: true, visible: true, ...props
 });
 const destinations = [
-  destination('clients', { href: root + '/clients', owner, localPageId: 'clients', basic: true }),
+  destination('clients', { href: root + '/clients', owner, localPageId: 'clients', basic: true, visible: false }),
   destination('pipeline', { href: root + '/pipeline', owner, localPageId: 'pipeline' }),
   destination('inbox', { href: '/inbox?item=5', basic: true }),
-  destination('hidden', { href: '/scheduler', basic: true, visible: false }),
+  destination('basic-only', { href: '/scheduler', basic: true, visible: false }),
   destination('unavailable', { href: '/projects', basic: true, available: false }),
 ];
 const shell = { destinations, enabled: true };
@@ -38,12 +40,12 @@ describe('Basic view pages', () => {
     expect(allowed('/extensions/plugins')).toBe(false);
   });
 
-  it('shows only selected pages and their descendants or registered related routes', () => {
-    for (const path of [root + '/clients', root + '/clients/acme', root + '/record~123', '/inbox']) {
+  it('uses Basic selection for pages and their descendants or registered related routes', () => {
+    for (const path of [root + '/clients', root + '/clients/acme', root + '/record~123', '/inbox', '/scheduler']) {
       expect(allowed(path), path).toBe(true);
     }
     for (const path of [root + '/pipeline', root + '/pipeline~123', root + '/clients-other',
-      root + '/throw', root + '/%X', '/inboxes', '/scheduler', '/projects']) {
+      root + '/throw', root + '/%X', '/inboxes', '/projects']) {
       expect(allowed(path), path).toBe(false);
     }
   });
@@ -58,5 +60,42 @@ describe('Basic view pages', () => {
     expect(canShowInBasic(destination('app:new', { href: '/' }))).toBe(false);
     expect(canShowInBasic(destination('collection:projects'))).toBe(false);
     expect(canShowInBasic(destinations[4]!)).toBe(false);
+  });
+});
+
+describe('Basic sidebar resources', () => {
+  const Section = () => null;
+  const panel: PluginNavPanelRegistration = {
+    id: 'updates', path: 'updates', pluginId: 'example', title: 'Updates', icon: 'Box', generation: 1,
+    component: Section, experimental_basicSidebarSection: Section, experimental_basicSidebarPathPrefix: 'channel'
+  };
+
+  it('supports the registered resource subtree without enabling sibling pages', () => {
+    const path = '/plugins/example/updates';
+    expect(basicSidebarSections([panel])).toEqual([{ Section, panel, destination: undefined }]);
+    expect(isBasicSidebarResourcePath(path + '/channel/new', panel)).toBe(true);
+    expect(isBasicSidebarResourcePath(path + '/channel/new/profile', panel)).toBe(true);
+    for (const rejected of [path, path + '/profile', path + '/channel', path + '/channel/', path + '/channels/new', '/plugins/other/updates/channel/new']) {
+      expect(isBasicSidebarResourcePath(rejected, panel), rejected).toBe(false);
+    }
+    expect(isBasicSidebarResourcePath(path + '/channel/new', { ...panel, experimental_basicSidebarPathPrefix: undefined })).toBe(false);
+  });
+
+  it('offers the section only when selected in a custom View that owns the rail', () => {
+    const selected = destination('panel:example/updates', { basic: true, href: '/plugins/example/updates' });
+    expect(basicSidebarSections([panel], { destinations: [selected], useProfileRail: true })[0]?.destination).toBe(selected);
+    expect(basicSidebarSections([panel], { destinations: [{ ...selected, basic: false }], useProfileRail: true })).toEqual([]);
+    expect(basicSidebarSections([{ ...panel, experimental_basicSidebarSection: undefined }])).toEqual([]);
+  });
+
+  it('builds panel-bound resource links for both placements and rejects invalid segments', () => {
+    expect(pluginSidebarPanelHref(panel, 'channel/account name')).toBe('/plugins/example/updates/channel/account%20name');
+    const extensions = { ...panel, placement: 'extensions' as const };
+    const path = '/extensions/pages/example/updates/channel/new';
+    expect(pluginSidebarPanelHref(extensions, 'channel/new')).toBe(path);
+    expect(isBasicSidebarResourcePath(path, extensions)).toBe(true);
+    for (const subPath of ['', 'channel/../settings', 'channel//new', 'channel/' + 'x'.repeat(2048)]) {
+      expect(pluginSidebarPanelHref(panel, subPath)).toBeUndefined();
+    }
   });
 });

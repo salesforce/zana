@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest';
 import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
 import { cronMatches, nextRoutineRun, zonedCronMatches } from './cron.js';
 import { BotService } from './service.js';
+import { BotChannelStore } from './channel.js';
+import { channelTestDatabase } from './channel-test-db.js';
 import { newRoutine, patchRoutine } from './model.js';
 import { BotStore } from './store.js';
 
@@ -32,7 +34,8 @@ it('delivers an absolute one-shot after an early manual run at the first copy of
     const { zcc } = createFakePluginHost({ pluginId: 'bots', postThreadMessageOnce: post,
       getThread: async ({ threadId }) => ({ id: threadId, projectId: 'p', hostId: 'local', providerId: 'codex', environmentId: null, status: 'idle' }) });
     const store = new BotStore(zcc.storage.kv, undefined, () => now);
-    const service = new BotService(zcc, store, cronMatches, () => now, zcc.storage.kv);
+    const db = channelTestDatabase();
+    const service = new BotService(zcc, store, cronMatches, new BotChannelStore(db), () => now, zcc.storage.kv);
     const bot = await store.create({ name: 'Clock', projectId: 'p' });
     await store.setMainThread(bot.id, 'home');
     const { routine } = await store.addRoutine(bot.id, { ...base, runAt: new Date(due).toISOString() });

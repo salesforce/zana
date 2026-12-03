@@ -14,6 +14,7 @@ import { ComposerDraftProvider } from './composer/ComposerDraft.js';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { PluginAssistantPageContext } from '../plugins/plugin-assistant-context.js';
+import { PanelAgentDraftContext } from './thread/secondary-panel/PanelAgentDraftContext.js';
 import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
 import { getBasicUiMode, setBasicUiMode } from '../lib/basic-ui.js';
 
@@ -196,6 +197,24 @@ afterEach(cleanup);
 function composer(props: Partial<ThreadCommandComposerProps> = {}) {
   return <MemoryRouter><ThreadCommandComposer project={h.project} threadId="t1" {...props} /></MemoryRouter>;
 }
+
+it('uses the same native settings and uploads when a channel receives the new thread submission', async () => {
+  h.images = [{ id: 'screenshot', name: 'checks.png' }];
+  const submit = vi.fn().mockRejectedValueOnce(new Error('Connection interrupted')).mockResolvedValueOnce(undefined);
+  render(composer({ threadId: undefined, onSubmitNewThread: submit }));
+
+  fireEvent.click(screen.getByTestId('thread-command-send'));
+  expect((await screen.findByTestId('thread-command-error')).textContent).toBe('Connection interrupted');
+  fireEvent.click(screen.getByTestId('thread-command-send'));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+  expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    projectId: 'p1', providerId: 'codex', model: 'model-a', reasoningLevel: 'high',
+    input: [{ type: 'text', text: 'Draft', mentions: [] }, { type: 'localImage', path: '/tmp/uploaded.png' }]
+  }));
+  expect(h.persistImages).toHaveBeenCalledOnce();
+  expect(h.create).not.toHaveBeenCalled();
+});
 async function transcribeAndSend(text = 'Spoken words') {
   fireEvent.click(screen.getByRole('button', { name: 'Transcribe and send recording' }));
   expect(h.frozenSend).not.toBeNull();
@@ -383,6 +402,59 @@ describe('Modern composer beside a plugin page', () => {
     h.threads = [];
     render(composer({ threadId: undefined }));
     expect(screen.getByTestId('plugin-chrome').dataset.createPlugin).toBe('true');
+  });
+});
+
+describe('Modern composer beside an editable draft', () => {
+  const contextPart = (text: string) => ({ type: 'text', visibility: 'agent-only', mentions: [], text });
+  const capturePromptContext = vi.fn<() => string | undefined>();
+  const assistantContext = { capturePromptContext, onAssistantReply: vi.fn() };
+  const draftComposer = (props: Partial<ThreadCommandComposerProps> = {}) =>
+    <PanelAgentDraftContext.Provider value={assistantContext}>{composer(props)}</PanelAgentDraftContext.Provider>;
+
+  it('captures a fresh agent-only snapshot once for each first and follow-up submission', async () => {
+    capturePromptContext.mockReturnValueOnce('Original layout').mockReturnValueOnce('Updated layout');
+    const view = render(draftComposer({ threadId: undefined }));
+    fireEvent.click(screen.getByTestId('thread-command-send'));
+    await waitFor(() => expect(h.create).toHaveBeenCalledWith(expect.objectContaining({
+      input: [{ type: 'text', mentions: [], text: 'Draft' }, contextPart('Original layout')]
+    })));
+    view.rerender(draftComposer());
+    fireEvent.click(screen.getByTestId('thread-command-send'));
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1',
+      [{ type: 'text', mentions: [], text: 'Draft' }, contextPart('Updated layout')], 'queue-if-active', expect.anything()));
+    expect(capturePromptContext).toHaveBeenCalledTimes(2);
+  });
+
+  it('freezes the view context when voice send starts', async () => {
+    h.voice.state = 'recording';
+    capturePromptContext.mockReturnValue('Original layout');
+    render(draftComposer());
+    fireEvent.click(screen.getByRole('button', { name: 'Transcribe and send recording' }));
+    capturePromptContext.mockReturnValue('Updated layout');
+    await act(async () => { await h.frozenSend!('Explain it'); });
+    expect(h.send).toHaveBeenCalledWith('t1',
+      [{ type: 'text', mentions: [], text: 'Draft\nExplain it' }, contextPart('Original layout')], 'queue-if-active', expect.anything());
+    expect(capturePromptContext).toHaveBeenCalledOnce();
+  });
+
+  it('reports an unbounded editor context without sending or clearing the prompt', async () => {
+    capturePromptContext.mockReturnValue('X'.repeat(65_537));
+    render(draftComposer());
+    fireEvent.click(screen.getByTestId('thread-command-send'));
+    await screen.findByText('The page draft is too large to send.');
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.clear).not.toHaveBeenCalled();
+  });
+
+  it('does not capture editor context for a local terminal command', async () => {
+    h.text = '/terminal pwd';
+    const onRunTerminal = vi.fn(async () => undefined);
+    render(draftComposer({ onRunTerminal }));
+    fireEvent.click(screen.getByTestId('thread-command-send'));
+    await waitFor(() => expect(onRunTerminal).toHaveBeenCalledWith('pwd'));
+    expect(capturePromptContext).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
   });
 });
 

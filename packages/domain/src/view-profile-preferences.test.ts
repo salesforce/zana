@@ -44,8 +44,9 @@ it('normalizes local settings, drops unknown fields and rejects unbounded or mal
   expect(mergeViewProfilePreferences(full,{entries:{'0':null,another:entry}}).entries.another).toEqual(entry);
 });
 
-it('keeps the independent Basic home only when it is a visible Basic page', () => {
-  const saved = {...entry, basicHome:'panel:renewals/main', destinations:[...entry.destinations,{id:'panel:renewals/main',visible:true,basic:true}]};
+it('keeps Basic home when it is selected only in Basic', () => {
+  const saved = {...entry, basicHome:'panel:renewals/main', destinations:[...entry.destinations,{id:'panel:renewals/main',visible:false,basic:true}]};
   expect(parseViewProfilePreferences({entries:{one:saved}})?.entries.one?.basicHome).toBe(saved.basicHome);
   expect(parseViewProfilePreferences({entries:{one:{...saved,basicHome:'unknown'}}})).toBeUndefined();
+  expect(parseViewProfilePreferences({entries:{one:{...saved,destinations:[...entry.destinations,{id:saved.basicHome,visible:true}]}}})).toBeUndefined();
 });

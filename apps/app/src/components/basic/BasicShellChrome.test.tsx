@@ -401,15 +401,18 @@ it('mounts Basic sections above history, deduplicates their threads and closes t
 });
 
 it('replaces a checked Basic View shortcut with its section, scoped navigation and View pins', () => {
-  function Section({ registerThreads, openThread, viewBotPins, panelLink, compact }: BasicSidebarSectionProps) {
+  function Section({ registerThreads, openThread, openPanel, activePanelSubPath, viewBotPins, panelLink, compact }: BasicSidebarSectionProps) {
     useEffect(() => registerThreads(['one']), [registerThreads]);
     return <section aria-label="Sample directory">
       <button onClick={() => openThread('one')}>Open {compact ? 'compact' : 'wide'} row {viewBotPins?.ids[0]}</button>
+      <button onClick={() => openPanel?.('channel/weekly')} aria-current={activePanelSubPath === 'channel/weekly' ? 'page' : undefined}>Open weekly updates</button>
+      <button onClick={() => openPanel?.('settings')}>Open outside section</button>
       {panelLink}
     </section>;
   }
   slots.panels = [{ id: 'directory', path: 'panel', pluginId: 'sample', title: 'Sample', icon: 'List', generation: 1,
-    component: () => null, experimental_basicSidebarSection: Section, experimental_sidebarSection: () => null,
+    component: () => null, experimental_basicSidebarSection: Section, experimental_basicSidebarPathPrefix: 'channel',
+    experimental_sidebarSection: () => null,
     experimental_profileBots: { inlineSidebarPins: true, list: async () => [], open: async () => 'one' } }];
   data.threads = [thread('one')];
   const dismiss = vi.fn();
@@ -442,6 +445,16 @@ it('replaces a checked Basic View shortcut with its section, scoped navigation a
   expect(route.textContent).toBe('/plugins/sample/panel');
   expect(route.getAttribute('data-view-profile-id')).toBe('custom');
   expect(onNavigate).toHaveBeenCalledTimes(2);
+
+  const resource = section.getByRole('button', { name: 'Open weekly updates' });
+  fireEvent.click(resource);
+  expect(resource.getAttribute('aria-current')).toBe('page');
+  expect(route.textContent).toBe('/plugins/sample/panel/channel/weekly');
+  expect(route.getAttribute('data-view-profile-id')).toBe('custom');
+  expect(onNavigate).toHaveBeenCalledTimes(3);
+  fireEvent.click(section.getByRole('button', { name: 'Open outside section' }));
+  expect(route.textContent).toBe('/plugins/sample/panel/channel/weekly');
+  expect(onNavigate).toHaveBeenCalledTimes(3);
 
   app.rerender(sidebarInView(false));
   expect(screen.queryByRole('region', { name: 'Sample directory' })).toBeNull();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { PanelRight } from 'lucide-react';
 import type { AgentState, CliPlanFile, SessionStats, TerminalSession } from '@zana-ai/zcc-domain/product';
 import { product } from '../lib/product-client.js';
@@ -38,6 +38,8 @@ import { useBasicUi } from '../lib/basic-ui.js';
 import { useOptionalPaneContext } from '../views/thread-detail/PaneContext.js';
 import { agentSessionPanelOwnerId, ThreadPanelOwnerProvider } from '../plugins/thread-panel-owner.js';
 import { SplitPaneHeaderActions } from '../views/thread-detail/SplitPaneHeaderActions.js';
+import { TerminalSplitActions } from '../views/project/TerminalSplitActions.js';
+import { registerTerminalDock } from '../lib/terminal-dock-targets.js';
 
 /**
  * CLI-agent inspector split: live PTY on the left, the same secondary-panel
@@ -192,9 +194,14 @@ function DesktopAgentSessionView({
   const compact = useCompactLayout();
   const pane = useOptionalPaneContext();
   const viewRef = useRef<HTMLElement>(null);
+  const terminalAnchor = useRef<HTMLDivElement>(null);
+  const splitShell = !modal && session.profile === 'shell' && pane?.isSplitPane;
+  useLayoutEffect(() => {
+    if (splitShell && terminalAnchor.current) return registerTerminalDock(session.id, terminalAnchor.current);
+  }, [splitShell, session.id]);
   const panelOwnerId = agentSessionPanelOwnerId(session.id, modal);
   const panel = useSecondaryPanel(panelOwnerId, {
-    defaultOpen: !modal,
+    defaultOpen: !modal && session.profile !== 'shell',
     modal,
     getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0
   });
@@ -354,6 +361,7 @@ function DesktopAgentSessionView({
       <div className="thread-detail-main agent-session-main">
         <AgentSessionHeader title={session.title}
           useShellTitle={mobileTitleInShell && !modal && pane?.isFocused !== false}>
+            {pane && !modal && session.profile === 'shell' && <TerminalSplitActions session={session} />}
             <SplitPaneHeaderActions />
             {!panelOpen && compact && <MobileMoreMenu title="Agent">
               <button type="button" onClick={panel.open}><PanelRight size={16} aria-hidden="true" /> Agent tools</button>
@@ -372,7 +380,7 @@ function DesktopAgentSessionView({
             ) : null}
         </AgentSessionHeader>
         {stageChrome}
-        <div className="agent-session-terminal" id={terminalAnchorId} />
+        <div className="agent-session-terminal" id={terminalAnchorId} ref={terminalAnchor} />
         {stageOverlay}
       </div>
       {panelOpen ? (

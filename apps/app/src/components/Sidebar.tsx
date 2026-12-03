@@ -25,7 +25,7 @@ import {
 } from '../store.js';
 import { resolveIcon } from '../lib/resolveIcon.js';
 import { DEFAULT_PLUGIN_PANEL_PATH, getNavRoutePath, getThreadRoutePath } from '../lib/route-paths.js';
-import { hrefForPluginNavPanel } from '../plugins/plugin-nav-href.js';
+import { hrefForPluginNavPanel, pluginSidebarPanelHref } from '../plugins/plugin-nav-href.js';
 import { inlineProfileBotPanels } from '../lib/profile-destinations.js';
 import { useMergedModules } from '../modules/index.js';
 import { useAppSettingsRouteMemory } from '../hooks/useAppSettingsRouteMemory.js';
@@ -91,7 +91,7 @@ function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, .
   id: string;
   viewProfileId?: string;
 } & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewBotPins'>) {
-  const { threadId } = useRouteState();
+  const { threadId, pluginSubPath } = useRouteState();
   const navigate = useNavigate();
   const label = `Open ${panel.title} panel`;
   function openThread(id: string) {
@@ -101,6 +101,14 @@ function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, .
   }
   return <PluginSlotBoundary pluginId={panel.pluginId} generation={panel.generation}>
     <Section {...sectionProps} activeThreadId={threadId} openThread={openThread}
+      activePanelSubPath={active ? pluginSubPath : undefined}
+      openPanel={subPath => {
+        const target = pluginSidebarPanelHref(panel, subPath);
+        if (!target) return;
+        let prevented = false;
+        sectionProps.onNavigate?.({ preventDefault: () => { prevented = true; } });
+        if (!prevented) void navigate(target, { state: viewProfileId ? { viewProfileId } : undefined });
+      }}
       panelLink={<Link to={to} state={viewProfileId ? { viewProfileId } : undefined}
         aria-current={active ? 'page' : undefined}
         data-sidebar-nav-id={id} onClick={sectionProps.onNavigate}>

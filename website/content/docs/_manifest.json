@@ -10,6 +10,11 @@
     "group": "Start"
   },
   {
+    "slug": "shared-projects",
+    "title": "Organizations and shared Project files",
+    "group": "Start"
+  },
+  {
     "slug": "multiple-devices",
     "title": "Using Zana on multiple machines",
     "group": "Start"
@@ -62,6 +67,11 @@
   {
     "slug": "extensions",
     "title": "Plugins overview",
+    "group": "Plugins"
+  },
+  {
+    "slug": "artifacts",
+    "title": "Save and share artifacts",
     "group": "Plugins"
   },
   {

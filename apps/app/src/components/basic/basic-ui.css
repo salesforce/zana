@@ -288,5 +288,4 @@
 .basic-view-group > summary { list-style: none; }
 .basic-view-group > summary::-webkit-details-marker { display: none; }
 .basic-view-shortcuts { display: grid; gap: 2px; }
-.basic-ui-sidebar > .sidebar-utility-button--settings { flex: none; }
 .mobile-nav-dialog .basic-view-shortcuts .nav-item { min-height: 44px; align-content: center; }

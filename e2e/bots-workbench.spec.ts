@@ -10,6 +10,7 @@ import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { makeFakeAgentBinary } from './sdk/harness.js';
 
 const exec = promisify(execFile);
+const botChannelRoute = /\/plugins\/bots\/bots\/channel\/[^/?#]+/;
 const harness = makeFakeAgentBinary({ profile: 'claude', sequence: 'work-then-idle' });
 test.afterAll(() => harness.cleanup());
 const initialConfig = { sponsorPromptDismissed: true, claudeBinary: harness.path, defaultHarness: 'claude', defaultThreadProviderId: 'fake' };
@@ -157,7 +158,7 @@ test('Advanced sidebar displays and filters bots like Projects', async ({ app })
   await botsHeading.click();
   const firstBot = rows.first().locator('.project-select');
   await firstBot.click();
-  await expect(page).toHaveURL(/\/threads\//);
+  await expect(page).toHaveURL(botChannelRoute);
   await expect(firstBot).toHaveAttribute('aria-current', 'true');
 
   const menu = page.getByRole('dialog', { name: 'Organize bots' });
@@ -326,7 +327,7 @@ test('Advanced bot row actions appear on hover and keyboard focus', async ({ app
   await expect(actions).toHaveCSS('opacity', '1');
   await page.keyboard.press('Enter');
   const menu = section.getByRole('dialog', { name: 'Actions for Menu Bot' });
-  await expect(menu.getByRole('button', { name: 'Open chat' })).toBeFocused();
+  await expect(menu.getByRole('button', { name: 'Open channel' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(actions).toBeFocused();
@@ -474,7 +475,7 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   await expect(settingsVault.getByRole('region', { name: 'Connections' })).toHaveCount(0);
 });
 
-test('Basic sidebar opens bot conversations and leaves Advanced navigation intact', async ({ app, home }) => {
+test('Basic sidebar opens bot channels and earlier conversations keep their native controls', async ({ app, home }) => {
   const page = app.window;
   const path = join(home, 'sidebar-bot-project');
   mkdirSync(path);
@@ -567,7 +568,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await overflow.hover();
   await expect(actions).toHaveCSS('opacity', '1');
   await actions.click();
-  await expect(botMenu.getByRole('button', { name: 'Open chat' })).toBeFocused();
+  await expect(botMenu.getByRole('button', { name: 'Open channel' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(botMenu).toHaveCount(0);
   await expect(actions).toBeFocused();
@@ -587,13 +588,22 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(row).toHaveCount(0);
   await search.fill('coach');
   await row.click();
-  await expect(page).toHaveURL(/\/threads\/[^/?#]+/);
+  await expect(page).toHaveURL(botChannelRoute);
+  await expect(page.getByLabel('Demo Coach channel', { exact: true })).toBeVisible();
   await expect(row).toHaveAttribute('aria-current', 'page');
   await expect(row.locator('.project-name')).toHaveCSS('font-weight', nameWeight);
   await search.hover();
   const selectedRow = row.locator('xpath=../..');
   await expect(selectedRow).toHaveCSS('box-shadow', 'none');
   await expect(selectedRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const legacy = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
+    data: { method: 'openThread', args: { bot: 'Demo Coach' } }
+  });
+  expect(legacy.ok()).toBe(true);
+  const { value: { threadId: legacyId } } = await legacy.json();
+  const legacyPath = '/threads/' + legacyId;
+  await route(page, legacyPath);
+  await expect(page).toHaveURL(new RegExp(legacyPath + '$'));
   await expect(page.locator('.thread-detail-main > .aurora-grid')).toHaveCount(0);
   const chat = page.url();
   const api = new URL('/api/v1' + new URL(chat).pathname, chat).href;
@@ -630,7 +640,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const threadRead = (url: URL) => url.href === api || url.href.split('?')[0] === api + '/timeline';
   await page.route(threadRead, async route => { await gate; await route.continue(); });
   try {
-    await row.click();
+    await route(page, legacyPath);
     const detail = page.getByTestId('thread-detail');
     await expect(detail.getByRole('status').filter({ hasText: 'Loading conversation' })).toBeVisible();
     await expect(detail.locator('h1')).toHaveText('');
@@ -809,6 +819,86 @@ test('Library saves a reviewed reply and opens a file from the selected bot conv
   await library.getByRole('button', { name: 'reports/briefing.md' }).click();
   await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
   await expect(page.getByTestId('thread-file-preview')).toContainText('Prepared by the bot for this conversation.');
+});
+
+test('a bot channel posts and resumes independent native reply threads', async ({ app, home }) => {
+  test.setTimeout(120_000);
+  const page = app.window;
+  const rpc = async (method: string, args: Record<string, unknown>) => {
+    const response = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
+      data: { method, args }
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).value;
+  };
+  const path = join(home, 'channel-project');
+  mkdirSync(path);
+  const project = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(project.ok()).toBe(true);
+  const { project: { id: projectId } } = await project.json();
+  const bot = 'Channel Scout';
+  await rpc('create', { name: bot, projectId, providerId: 'fake' });
+  await rpc('addRoutine', { bot, routine: {
+    name: 'Rollout reminder', kind: 'reminder', cron: '*/10 * * * *', enabled: false,
+    prompt: 'Review the rollout checklist.'
+  } });
+
+  await advancedBots(page).getByRole('button', { name: 'Open Channel Scout', exact: true }).click();
+  await expect(page).toHaveURL(botChannelRoute);
+  const channel = page.getByLabel('Channel Scout channel', { exact: true });
+  const composer = channel.getByTestId('thread-command-input');
+  await expect(composer).toHaveAttribute('aria-label', 'Message');
+  await expect(composer).toHaveAttribute('contenteditable', 'true');
+  await expect(channel.getByRole('button', { name: 'Attach files', exact: true })).toBeVisible();
+  const panel = page.getByTestId('panel-agent-tab-chat');
+  const transcript = panel.getByTestId('thread-timeline');
+  const first = 'Check the Windows rollout.';
+  const second = 'Check the macOS rollout.';
+  const followUp = 'Which runner will retry it?';
+  const post = (text: string) => channel.getByRole('article').filter({ hasText: text });
+  const submitPost = async (text: string) => {
+    await composer.fill(text);
+    await channel.getByTestId('thread-command-send').click();
+    await expect(post(text)).toBeVisible();
+    const response = transcript.locator('.thread-timeline-row.is-assistant').filter({ hasText: 'Response to:' }).filter({ hasText: text });
+    await expect(response).toBeVisible({ timeout: 30_000 });
+    await expect(channel).not.toContainText('Response to:');
+  };
+
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO3+JmQAAAAASUVORK5CYII=', 'base64');
+  await channel.getByLabel('Attach images', { exact: true }).setInputFiles({ name: 'checks.png', mimeType: 'image/png', buffer: image });
+  await submitPost(first);
+  await expect(transcript.locator('img[src*="/attachments/content"]')).toBeVisible();
+  await panel.getByTestId('thread-command-input').fill(followUp);
+  await panel.getByTestId('thread-command-send').click();
+  await expect(transcript).toContainText(`Response to: ${followUp}`);
+  await expect(channel).not.toContainText(followUp);
+  await submitPost(second);
+  await expect(transcript).not.toContainText(first);
+
+  await page.reload();
+  await expect(channel.getByRole('article')).toHaveCount(2);
+  await post(first).getByRole('button', { name: /reply|replies|Open thread/ }).click();
+  await expect(transcript).toContainText(`Response to: ${followUp}`);
+  await expect(transcript).not.toContainText(second);
+
+  await rpc('runRoutine', { bot, routineId: 'rollout-reminder' });
+  const reminder = post('Review the rollout checklist.');
+  await expect(reminder).toBeVisible();
+  await reminder.getByRole('button', { name: 'Reply in thread' }).click();
+  await expect(transcript).toContainText('Review the rollout checklist.');
+  await expect(panel.getByTestId('thread-command-input')).toBeVisible();
+  await panel.getByTestId('thread-command-input').fill('What should I review first?');
+  await panel.getByTestId('thread-command-send').click();
+  await expect(transcript).toContainText('Response to: What should I review first?');
+  await expect(transcript).not.toContainText(followUp);
+  await expect(page).toHaveURL(botChannelRoute);
+
+  await panel.getByRole('button', { name: 'Open as thread', exact: true }).click();
+  await expect(page).toHaveURL(/\/threads\/[^/?#]+/);
+  const mainTranscript = page.getByRole('main').getByTestId('thread-timeline');
+  await expect(mainTranscript).toContainText('Review the rollout checklist.');
+  await expect(mainTranscript).toContainText('Response to: What should I review first?');
 });
 
 test('a ten-minute direct routine posts in the main chat without starting a provider turn', async ({ app, home }) => {
@@ -1011,9 +1101,11 @@ test.describe('Custom views', () => {
     const advancedRow = advanced.getByRole('button', { name: 'Open Release Scout', exact: true });
     await expect(advanced.locator('.project-name')).toHaveText(['Release Scout', 'Build Reviewer']);
     await advancedRow.click();
-    await expect(page).toHaveURL(/\/threads\//);
-    const botChat = page.url();
-    const botThreadId = new URL(botChat).pathname.split('/').at(-1);
+    await expect(page).toHaveURL(botChannelRoute);
+    const botChannel = page.url();
+    const legacy = await page.request.post(endpoint, { data: { method: 'openThread', args: { bot: 'Release Scout' } } });
+    expect(legacy.ok()).toBe(true);
+    const { value: { threadId: botThreadId } } = await legacy.json();
     const avatar = advancedRow.locator('.bt-av svg');
     await expect(avatar).toHaveCSS('width', '20px');
     const advancedAvatar = await avatar.evaluate(node => node.outerHTML);
@@ -1029,7 +1121,7 @@ test.describe('Custom views', () => {
 
     await page.getByLabel('View: Engineering', { exact: true }).click();
     await page.getByRole('button', { name: 'Customize view', exact: true }).click();
-    const editor = page.getByRole('dialog', { name: 'Customize view', exact: true });
+    const editor = page.getByRole('region', { name: 'Customize view', exact: true });
     await editor.getByRole('checkbox', { name: 'Show Bots in Basic', exact: true }).check();
     await editor.getByRole('button', { name: 'Save view', exact: true }).click();
     await expect(editor).toHaveCount(0);
@@ -1110,7 +1202,7 @@ test.describe('Custom views', () => {
     await bots.getByRole('link', { name: 'Open Bots panel', exact: true }).click();
     await expect(page.locator('.bt-root')).toBeVisible();
     await row.click();
-    await expect(page).toHaveURL(botChat);
+    await expect(page).toHaveURL(botChannel);
     await expect(row).toHaveAttribute('aria-current', 'page');
     await expect(sidebar.getByTestId(`basic-chat-row-${botThreadId}`)).toHaveCount(0);
   });
@@ -1192,7 +1284,7 @@ test.describe('Custom views', () => {
     const edit = menu.getByRole('button', { name: 'Edit view pins' });
     await organizeBots(page).press('Enter');
     await edit.press('Enter');
-    const editor = page.getByRole('dialog', { name: 'Customize view', exact: true });
+    const editor = page.getByRole('region', { name: 'Customize view', exact: true });
     await expect(editor.getByRole('searchbox', { name: 'Find bots to pin' })).toBeFocused();
     await editor.getByRole('button', { name: 'Pin First Bot', exact: true }).click();
     await editor.getByRole('button', { name: 'Pin Second Bot', exact: true }).click();

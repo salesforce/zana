@@ -120,6 +120,10 @@ test('Connect enrolls through desktop IPC and serves authenticated phone traffic
     expect(await win.evaluate(() => window.cc.mobile.browserAddress())).toBe(browserUrl);
     await win.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(win.getByRole('link', { name: 'Open in browser', exact: true })).toHaveAttribute('href', browserUrl);
+    const projectsLink = win.getByRole('link', { name: 'Shared Projects', exact: true });
+    await expect(projectsLink).toHaveAttribute('href', `${origin}/projects/`);
+    await projectsLink.click();
+    await expect.poll(() => app!.electron.evaluate(() => (globalThis as any).__connectApprovalUrl)).toBe(`${origin}/projects/`);
     await win.getByRole('button', { name: 'Turn off', exact: true }).click();
     await win.getByRole('dialog').getByRole('button', { name: 'Turn off', exact: true }).click();
     await expect.poll(() => win.evaluate(() => window.cc.mobile.status())).toMatchObject({ running: false });

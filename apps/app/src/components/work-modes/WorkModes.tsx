@@ -21,10 +21,6 @@ import type { ProfileShell } from './use-view-profiles.js';
 import './work-modes.css';
 export { useWorkModes } from './use-view-profiles.js';
 
-export function WorkModeSwitch(shell: ProfileShell) {
-  return <><WorkModeMenu {...shell} /><WorkModeEditor {...shell} /></>;
-}
-
 export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) {
   const { profile, profiles, select, modes } = shell;
   const menu = useRef<HTMLDetailsElement>(null);
@@ -38,6 +34,11 @@ export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) 
   }, []);
   function close() {
     if (menu.current) { menu.current.open = false; menu.current.querySelector('summary')?.focus(); }
+  }
+  function openEditor(kind: 'customize' | 'duplicate') {
+    close();
+    shell.setEditor(kind);
+    shell.onNavigate?.();
   }
   const iconFor = (provider: string) => {
     const mode = modes.find(row => row.key === provider);
@@ -62,8 +63,8 @@ export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) 
           </button>;
         })}</div>
         <div className="work-mode-menu-actions">
-          <button type="button" onClick={() => { close(); shell.setEditor('customize'); }}><SlidersHorizontal size={15} />Customize view</button>
-          <button type="button" onClick={() => { close(); shell.setEditor('duplicate'); }}><Copy size={15} />Duplicate view</button>
+          <button type="button" onClick={() => openEditor('customize')}><SlidersHorizontal size={15} />Customize view</button>
+          <button type="button" onClick={() => openEditor('duplicate')}><Copy size={15} />Duplicate view</button>
           <button type="button" onClick={() => { close(); void navigate(PROFILE_MARKETPLACE); shell.onNavigate?.(); }}><Store size={15} />Browse views</button>
         </div>
       </div>
@@ -82,10 +83,12 @@ export function WorkModeEditor(shell: ProfileShell) {
   const { profile } = shell;
   const route = useRouteState();
   const routePageId = route.pluginPanelPath === 'main' ? route.extensionsHubPluginId ?? route.nav : undefined;
-  return shell.editor ? <ProfileEditor key={profile.id} initial={profile} mode={shell.mode} destinations={shell.destinations} pageBuilder={pageBuilder} routePageId={routePageId} basic={shell.basic}
+  return shell.editor ? <div className="profile-editor-page" data-testid="profile-editor-page">
+    <ProfileEditor key={profile.id + ':' + shell.editor} initial={profile} mode={shell.mode} destinations={shell.destinations} pageBuilder={pageBuilder} routePageId={routePageId} basic={shell.basic}
       layoutSources={shell.layoutSources} copyLayout={shell.copyLayout} modes={shell.modes}
       directory={shell.botDirectory} focusPins={shell.editor === 'pins'} duplicate={shell.editor === 'duplicate'} defaultId={shell.defaultId} onCancel={() => shell.setEditor(undefined)}
-      onDelete={shell.remove} onSave={shell.edit} /> : null;
+      onDelete={shell.remove} onSave={shell.edit} />
+  </div> : null;
 }
 
 export function profileBotFallback(shell: ProfileShell) {

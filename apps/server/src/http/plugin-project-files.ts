@@ -1,10 +1,13 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
+import { FILE_RANGE_MAX_BYTES } from '@zana-ai/zcc-domain';
 import { getConversationThread, getEnvironment, getPrimaryHost } from '@zana-ai/zcc-db';
 import type { HostReadPathResult, HostWriteFileResult } from '@zana-ai/zcc-contracts/host-rpc';
 import type { ProductHttpContext } from './product-context.js';
 import { projectFileRoot } from './project-fs-via-host.js';
 import { isSafeRelPath } from './library-via-host.js';
 import { confinePathToRoot, threadPathApi } from '../services/threads/thread-path-confine.js';
+import { previewFileReader, previewFileSize } from './video-preview.js';
 
 // BB monaco-editor resolveTarget, with Zana's authoritative project/source gate.
 const id = z.string().min(1).max(256);
@@ -39,8 +42,30 @@ function resolveTarget(ctx: ProductHttpContext, input: z.infer<typeof file>) {
 }
 
 export async function readPluginProjectFile(ctx: ProductHttpContext, input: unknown): Promise<HostReadPathResult> {
-  const target = resolveTarget(ctx, file.parse(input));
+  const args = file.parse(input);
+  if (args.source.kind === 'thread-storage') return readThreadStorageFile(ctx, args);
+  const target = resolveTarget(ctx, args);
   return ctx.hostHub.callHostOnlineRpc({ hostId: target.hostId, command: { type: 'host.read_path', path: target.path, rootPath: target.rootPath } });
+}
+
+async function readThreadStorageFile(ctx: ProductHttpContext, { path, source }: z.infer<typeof file>): Promise<HostReadPathResult> {
+  const { threadId, projectId, environmentId, hostId } = source;
+  const thread = threadId ? getConversationThread(ctx.db, threadId) : null;
+  if (!threadId || !projectId || !thread || thread.projectId !== projectId || !ctx.toProjects().some(project => project.id === projectId)) {
+    throw unsupported('Thread storage requires a thread in the selected project');
+  }
+  if ((environmentId && thread.environmentId !== environmentId) || (hostId && thread.hostId !== hostId)) {
+    throw unsupported('The file source does not match the owning thread');
+  }
+  const read = await previewFileReader(ctx, new URLSearchParams({ path, source: 'thread-storage', threadId, projectId }));
+  const sizeBytes = await previewFileSize(read, 'thread-storage');
+  if (sizeBytes > FILE_RANGE_MAX_BYTES) throw unsupported('Thread storage file exceeds the 1 MiB plugin read limit');
+  const { content, totalBytes, encoding } = await read(0, sizeBytes);
+  const bytes = Buffer.from(content, 'base64');
+  if (encoding !== 'base64' || totalBytes !== sizeBytes || bytes.length !== sizeBytes) {
+    throw unsupported('Thread storage file changed while reading');
+  }
+  return { path, sizeBytes, content, contentEncoding: 'base64', sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
 export async function writePluginProjectFile(ctx: ProductHttpContext, input: unknown): Promise<HostWriteFileResult> {

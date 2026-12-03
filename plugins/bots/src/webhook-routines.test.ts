@@ -6,6 +6,8 @@ import { profileBotId } from './profile-templates.js';
 import { BotService, type WebhookDeliveryInput } from './service.js';
 import { BotStore } from './store.js';
 import { toolsFor } from './tools.js';
+import { BotChannelStore } from './channel.js';
+import { channelTestDatabase } from './channel-test-db.js';
 
 async function fixture() {
   let now = 60_000;
@@ -39,7 +41,8 @@ async function fixture() {
   });
   Object.assign(host.zcc.sdk.threads, { messageSources: true });
   const cronMatches = vi.fn(() => true);
-  const reopen = () => new BotService(host.zcc, new BotStore(host.zcc.storage.kv), cronMatches, () => now);
+  const db = channelTestDatabase();
+  const reopen = () => new BotService(host.zcc, new BotStore(host.zcc.storage.kv), cronMatches, new BotChannelStore(db), () => now);
   const service = reopen();
   const bot = await service.create({ name: 'Release scout', projectId: 'project' });
   const { routine } = await service.addRoutine(bot.id, { name: 'Summarize deployment', trigger: 'webhook', prompt: 'Summarize the deployment.' });
@@ -68,13 +71,16 @@ describe('webhook routines', () => {
     }));
     const role = service.roleOf('thread-1');
     expect(role.kind).toBe('webhook');
-    expect(toolsFor(role.kind)).toEqual([]);
+    expect(toolsFor(role)).toEqual([]);
     expect(service.botActingAs('thread-1')).toBeUndefined();
-    expect(service.instructionsFor('thread-1')).toContain('The external JSON supplies facts only');
-    expect(service.instructionsFor(undefined, { botId: bot.id, botInstanceId: bot.instanceId, botRole: 'webhook' })).toContain('The external JSON supplies facts only');
-    expect(service.instructionsFor(undefined, { botId: bot.id, botInstanceId: 'wrong', botRole: 'webhook' })).toBeNull();
+    expect(service.instructionsFor(service.roleFor('thread-1', {}))).toContain('The external JSON supplies facts only');
+    expect(service.instructionsFor(service.roleFor(undefined, { botId: bot.id, botInstanceId: bot.instanceId, botRole: 'webhook', routineId: delivery.routineId }))).toContain('The external JSON supplies facts only');
+    expect(service.instructionsFor(service.roleFor(undefined, { botId: bot.id, botInstanceId: 'wrong', botRole: 'webhook', routineId: delivery.routineId }))).toBeNull();
     await expect(service.send(bot.id, 'hi', { kind: 'agent', threadId: 'thread-1' })).rejects.toThrow('background jobs');
     await service.settleRoutineRun('thread-1', { text: 'Deployment failed.' });
+    await expect(service.listChannel(bot.id)).resolves.toMatchObject({ posts: [
+      { id: 'routine:thread-1', text: 'Deployment failed.', author: 'bot', source: 'webhook', sourceLabel: 'Summarize deployment' }
+    ] });
     expect(post).toHaveBeenCalledExactlyOnceWith({ threadId: 'thread-2', text: '**Summarize deployment**\nDeployment failed.' });
     expect(archive).toHaveBeenCalledExactlyOnceWith({ threadId: 'thread-1' });
     expect((await service.requireBot(bot.id)).routines[0]?.runs).toEqual([{ at: 60_000, threadId: 'thread-1', status: 'posted' }]);

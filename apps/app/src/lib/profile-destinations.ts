@@ -86,7 +86,7 @@ function modePages(profile: ViewProfile, owner: PluginWorkMode): ProfileDestinat
 /** Hidden discovery entries need no saved position when the catalogue outgrows a layout. */
 export function layoutDestinations(rows: readonly ProfileDestination[], home: string): ViewProfile['destinations'] {
   const retained = rows.length > 128
-    ? rows.filter(row => row.visible || row.id === home || row.defaultVisible || (!row.available && row.defaultVisible === undefined))
+    ? rows.filter(row => row.visible || row.basic || row.id === home || row.defaultVisible || (!row.available && row.defaultVisible === undefined))
     : rows;
   if (retained.length > 128) throw new RangeError('A view can save up to 128 sidebar choices. Remove some items to save this view.');
   return retained.map(row => ({ id: row.id, label: row.label.slice(0, 80), visible: row.visible || row.id === home,

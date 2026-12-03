@@ -12,6 +12,13 @@ describe('portable profile manifests', () => {
     const cockpit = { ...layout, destinations: layout.destinations.map(row => ({ ...row, basic: row.id === layout.home })) };
     expect(viewProfileListingSchema.parse(cockpit)).toEqual(cockpit);
   });
+  it('round trips a Basic-only home across older and newer portable dependency lists', () => {
+    const basicHome = 'panel:notes/main';
+    const cockpit = { ...layout, basicHome, destinations: [...layout.destinations, { id: basicHome, visible: false, basic: true }] };
+    expect(viewProfileListingSchema.parse(cockpit)).toEqual(cockpit);
+    expect(viewProfileListingSchema.parse({ ...cockpit, requires: [...layout.requires, { pluginId: 'notes', name: 'Notes' }] }).basicHome).toBe(basicHome);
+    expect(viewProfileListingSchema.safeParse({ ...cockpit, basicHome: layout.home }).success).toBe(false);
+  });
   it('declares each visible contributor once, including foreign pages and provider sidebars', () => {
     const borrowed = { ...layout, home:'mode:reports/Manager/Daily', destinations:[
       { id:'mode:reports/Manager/Daily', visible:true }, { id:'section:logs/Team', visible:true },

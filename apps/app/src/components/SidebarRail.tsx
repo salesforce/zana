@@ -30,6 +30,7 @@ import { appNavigate } from '../lib/app-navigate.js';
 import { SidebarResizer } from './SidebarResizer.js';
 import { NewWindowButton } from './sidebar/NewWindowButton.js';
 import { SidebarFooterSlot } from './sidebar/SidebarFooterSlot.js';
+import { SidebarAccountButton } from './sidebar/SidebarAccountButton.js';
 import {
   SortableNavItem,
   SortableSidebarSection,
@@ -348,6 +349,7 @@ export function SidebarRail({
         onCollapseBehaviorChange={(b) => useUi.getState().setSidebarCollapseBehavior(b)} />}
       {storageKey !== PROJECT_NAV_ORDER_KEY && <SidebarFooterSlot />}
       <div className="sidebar-utility-bar" aria-label="Sidebar utilities">
+        <SidebarAccountButton />
         <Link
           to={settingsRoutePath ?? routeMemory.settingsRoutePath}
           className={`sidebar-utility-button sidebar-utility-button--settings ${nav === 'settings' ? 'active' : ''}`}

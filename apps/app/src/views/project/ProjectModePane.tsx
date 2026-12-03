@@ -19,6 +19,7 @@ import { useNavigate } from 'react-router-dom';
 import { SplitPaneHeaderActions } from '@/views/thread-detail/SplitPaneHeaderActions';
 import { PluginPanelHostLayout } from '@/views/thread-detail/PluginPanelHostLayout';
 import { ExplorerPanelLayout } from './ExplorerPanelLayout.js';
+import { TerminalSplitActions } from './TerminalSplitActions.js';
 import {
   DetachedPluginTab,
   OpenInWindowButton,
@@ -211,6 +212,7 @@ export function ProjectModePane({
                 </span>
               </div>
             )}
+            {isTerminals && activeTab && <TerminalSplitActions key={activeTab.id} session={activeTab} />}
             {slotTab && !slotTabDetached ? <OpenInWindowButton tab={slotTab} projectId={project.id} /> : null}
             <SplitPaneHeaderActions />
           </div>

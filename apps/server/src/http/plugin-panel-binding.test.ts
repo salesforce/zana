@@ -142,6 +142,14 @@ describe('pluginPanelThreads', () => {
 describe('revealPluginPanelThread', () => {
   const db = {} as ZccDatabase;
 
+  it('opens an already visible plugin conversation without changing it', () => {
+    const thread = { id: 'visible-1', originPluginId: 'tasks', visibility: 'visible' };
+    db$.getConversationThread.mockReturnValueOnce(thread);
+    expect(revealPluginPanelThread(db, thread.id)).toEqual({ ok: true, thread });
+    expect(db$.getThreadPluginMetadata).not.toHaveBeenCalledWith(db, thread.id, 'tasks');
+    expect(db$.revealConversationThread).not.toHaveBeenCalledWith(db, thread.id);
+  });
+
   it('opens a side-panel conversation as a visible thread', () => {
     db$.getConversationThread.mockReturnValueOnce({ id: 'thr-1', originPluginId: 'tasks' });
     db$.getThreadPluginMetadata.mockReturnValueOnce({ metadata: { panelAgent: { panel: 'board' } }, corrupt: false });

@@ -1,0 +1,81 @@
+import { createOrganizations } from './organizations.mjs';
+import { createProjectFiles, MAX_PROJECT_FILE_BYTES } from './project-files.mjs';
+import { createWorkspaceLinks } from './workspace-links.mjs';
+import { ConnectError } from './registry.mjs';
+import { readJson, json } from './http.mjs';
+
+function attachment({ fileName, bytes, stream, byteCount }) {
+  const encoded = encodeURIComponent(fileName).replace(/['()*]/gu, char => '%' + char.charCodeAt(0).toString(16));
+  return new Response(bytes ?? stream, { headers: {
+    'content-length': String(byteCount ?? bytes.byteLength),
+    'content-type': 'application/octet-stream',
+    'content-disposition': "attachment; filename*=UTF-8''" + encoded,
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox",
+    'referrer-policy': 'no-referrer',
+  } });
+}
+
+export function createCollaborationHttp(deps) {
+  const orgs = createOrganizations(deps);
+  const files = deps.projectFiles ?? createProjectFiles(deps);
+  const workspaces = createWorkspaceLinks(deps);
+  return async (request, url, path) => {
+    const { id: user } = await deps.account(request);
+    const action = path.slice('/api/connect/collaboration/'.length);
+    const params = url.searchParams;
+    if (request.method === 'GET') {
+      const org = params.get('orgId'), project = params.get('projectId'), file = params.get('fileId');
+      const version = params.has('version') ? Number(params.get('version')) : undefined;
+      const server = params.get('serverId'), live = params.get('linkId'), relative = params.get('path') ?? '';
+      switch (action) {
+        case 'home': return json({ accountId: user, organizations: await orgs.organizations(user), invitations: await orgs.invitations(user) });
+        case 'members': return json({ members: await orgs.members(user, org) });
+        case 'pending': return json({ invitations: await orgs.pendingInvitations(user, org) });
+        case 'projects': return json({ projects: await orgs.projects(user, org) });
+        case 'project': return json(await orgs.project(user, project));
+        case 'grants': return json({ grants: await orgs.grants(user, project) });
+        case 'files': return json({ ...await files.list(user, project, params.get('directory') ?? ''), uploadLimits: files.limits() });
+        case 'file': return json(await files.details(user, project, file, version));
+        case 'download': return attachment(await files.download(user, project, file, version));
+        case 'workspaces': return json({ links: await workspaces.list(user, project) });
+        case 'servers': return json({ servers: await workspaces.servers(user, project) });
+        case 'sources': return json({ projects: await workspaces.sources(user, project, server) });
+        case 'folders': return json({ entries: await workspaces.folders(user, project, server, params.get('sourceId')) });
+        case 'browse': return json(await workspaces.open(user, project, live, relative, false));
+        case 'live-download': return attachment(await workspaces.open(user, project, live, relative, true));
+      }
+    } else if (request.method === 'POST') {
+      deps.rate(`collaboration-write:${user}`);
+      const body = await readJson(request, action === 'publish' ? 4 * Math.ceil(MAX_PROJECT_FILE_BYTES / 3) + 16_384 : 16_384);
+      const { orgId, projectId, userId, fileId } = body;
+      switch (action) {
+        case 'org-create': return json(await orgs.createOrganization(user, body.name), 201);
+        case 'invite': return json(await orgs.invite(user, orgId, body), 201);
+        case 'respond': return json(await orgs.respond(user, body.invitationId, body.accept));
+        case 'cancel-invite': return json(await orgs.cancelInvitation(user, orgId, body.invitationId));
+        case 'role': return json(await orgs.setRole(user, orgId, body));
+        case 'member-remove': return json(await orgs.removeMember(user, orgId, userId, body.successorId));
+        case 'project-create': return json(await orgs.createProject(user, orgId, body), 201);
+        case 'visibility': return json(await orgs.setVisibility(user, projectId, body.visibility));
+        case 'grant': return json(await orgs.grantProject(user, projectId, userId));
+        case 'revoke': return json(await orgs.revokeProject(user, projectId, userId));
+        case 'upload-begin': return json(await files.beginUpload(user, projectId, body), 201);
+        case 'upload-complete': return json(await files.completeUpload(user, projectId, body), 201);
+        case 'upload-cancel': return json(await files.cancelUpload(user, projectId, body));
+        case 'publish': return json(await files.publish(user, projectId, body), 201);
+        case 'comment': return json(await files.comment(user, projectId, fileId, body), 201);
+        case 'remove': return json(await files.remove(user, projectId, fileId, body));
+        case 'capture': {
+          if (!(await orgs.project(user, projectId)).canWrite) throw new ConnectError('project_permission_required', 403);
+          const { bytes } = await workspaces.open(user, projectId, body.linkId, body.path, true);
+          return json(await files.publish(user, projectId, { path: body.destinationPath, contentBase64: bytes.toString('base64'), expectedVersion: body.expectedVersion, fileId }), 201);
+        }
+        case 'link-folder': return json(await workspaces.link(user, body), 201);
+        case 'unlink-folder': return json(await workspaces.unlink(user, projectId, body.linkId));
+      }
+    }
+    throw new ConnectError('not_found', 404);
+  };
+}

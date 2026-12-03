@@ -18,6 +18,29 @@ vi.mock('./TerminalView.js', () => ({ TerminalView: ({ session }: { session: { i
 import { TerminalSurface, AGENT_MODAL_TERMINAL_ANCHOR_ID, AGENT_MONITOR_TERMINAL_ANCHOR_ID, PROJECTS_TERMINAL_ANCHOR_ID } from './TerminalSurface.js';
 import { registerTerminalDock } from '../lib/terminal-dock-targets.js';
 afterEach(cleanup);
+it('keeps the focused split terminal at its own dock and lends the same xterm to the inspector', () => {
+  const pageDock = document.createElement('div');
+  pageDock.id = 'page-anchor';
+  document.body.appendChild(pageDock);
+  const release = registerTerminalDock('primary', pageDock);
+  const tree = () => <MemoryRouter><div id={PROJECTS_TERMINAL_ANCHOR_ID} /><div id={AGENT_MODAL_TERMINAL_ANCHOR_ID} /><TerminalSurface /></MemoryRouter>;
+  try {
+    h.kind = 'page';
+    const view = render(tree());
+    const terminal = pageDock.querySelector('[data-session="primary"]');
+    expect(terminal).toBeTruthy();
+    expect(pageDock.querySelector('.terminal-surface-portal')).toBeNull();
+    h.kind = 'none';
+    view.rerender(tree());
+    expect(pageDock.contains(terminal)).toBe(true);
+    h.kind = 'modal';
+    view.rerender(tree());
+    expect(document.getElementById(AGENT_MODAL_TERMINAL_ANCHOR_ID)?.contains(terminal)).toBe(true);
+    h.kind = 'page';
+    view.rerender(tree());
+    expect(pageDock.contains(terminal)).toBe(true);
+  } finally { release(); pageDock.remove(); }
+});
 it.each(['modal', 'page', 'monitor', 'none'] as const)('keeps a sidecar live while the %s owns the primary agent', kind => {
   h.kind = kind;
   const primaryDock = document.createElement('div'); const shellDock = document.createElement('div');

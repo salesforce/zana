@@ -25,6 +25,7 @@ const REPO_ROOT = join(WEBSITE, '..');
 export const DOCS = [
   { slug: 'getting-started', title: 'Getting started', source: 'docs/getting-started.md', group: 'Start' },
   { slug: 'using-zana', title: 'Using Zana Command Center', source: 'docs/using-zana.md', group: 'Start' },
+  { slug: 'shared-projects', title: 'Organizations and shared Project files', source: 'docs/shared-projects.md', group: 'Start' },
   { slug: 'multiple-devices', title: 'Using Zana on multiple machines', source: 'docs/multiple-devices.md', group: 'Start' },
   { slug: 'cli', title: 'The zcc CLI', source: 'docs/cli.md', group: 'Start' },
   { slug: 'control-sdk', title: 'Control SDK', source: 'docs/control-sdk.md', group: 'Start' },
@@ -36,6 +37,7 @@ export const DOCS = [
   { slug: 'squads-customize', title: 'Personas and custom Squads', group: 'Squads' },
   { slug: 'extensions-quickstart', title: 'Build your first plugin', source: 'docs/extensions-quickstart.md', group: 'Plugins' },
   { slug: 'extensions', title: 'Plugins overview', source: 'docs/extensions.md', group: 'Plugins' },
+  { slug: 'artifacts', title: 'Save and share artifacts', source: 'docs/artifacts.md', group: 'Plugins' },
   { slug: 'extensions-authoring', title: 'Authoring plugins', source: 'docs/extensions-authoring.md', group: 'Plugins' },
   { slug: 'extensions-sdk-reference', title: 'Plugin SDK reference', source: 'docs/extensions-sdk-reference.md', group: 'Plugins' },
   { slug: 'harness-authoring', title: 'Author a harness', source: 'docs/harness-authoring.md', group: 'Harnesses' }

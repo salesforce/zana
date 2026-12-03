@@ -6,6 +6,8 @@ import {
   BotValidationError,
   MAX_ACTIVE_JOBS_PER_BOT,
   MAX_ROUTINE_RESULT_LENGTH,
+  MAX_PROMPT_LENGTH,
+  displayLabel,
   inboundDelivery,
   isNoChange,
   routineRunDelivery,
@@ -34,6 +36,8 @@ import { BotStore, findRoutine, type BotJob, type WebhookReceipt } from './store
 import { createTopic, recoverTopics, scheduledTopicOptions, topicJobOptions, topicTitle, type TopicItem } from './topics.js';
 import { submitJob } from './job-submissions.js';
 import { readJobStatus, unrelatedJob } from './job-status.js';
+import { channelPostView, type BotChannelStore, type StoredChannelPost } from './channel.js';
+import { parseChannelSubmission } from './channel-submission.js';
 
 export const BOTS_CHANGED_CHANNEL = 'bots:changed';
 /** Routine minutes re-checked after a late or skipped tick (or a restart). */
@@ -42,6 +46,7 @@ const LAST_TICK_KEY = 'routines:lastTickAt';
 const TOPIC_PERMISSION_RANK: Record<TopicExecution['permissionMode'], number> = { 'accept-edits': 0, auto: 1, full: 2 };
 const WEBHOOK_DELIVERY_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 const MAX_WEBHOOK_PAYLOAD_BYTES = 16 * 1024;
+const CHANNEL_REQUEST_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 
 export interface WebhookDeliveryInput {
   botId: string;
@@ -78,7 +83,7 @@ export type Approver = (request: { bot: Bot; summary: string }) => Promise<boole
 export type Sender = { kind: 'user'; via: string } | { kind: 'agent'; threadId: string; approve?: Approver };
 
 export type ThreadRole =
-  | { kind: 'main'; bot: Bot }
+  | { kind: 'main'; bot: Bot; channelPost?: StoredChannelPost }
   | { kind: 'topic'; bot: Bot; title: string }
   | { kind: 'job'; bot: Bot; fromTopic?: boolean }
   | { kind: 'routine'; bot: Bot }
@@ -120,6 +125,7 @@ export class BotService {
     private readonly zcc: BotsApi,
     readonly store: BotStore,
     private readonly cronMatches: (expr: string, date: Date) => boolean,
+    private readonly channels: BotChannelStore,
     private readonly now: () => number = Date.now,
     private readonly kv: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void> } = memoryKv()
   ) {
@@ -137,6 +143,13 @@ export class BotService {
   roleFor(threadId: string | undefined, metadata: Record<string, unknown>): SessionRole {
     const bots = this.store.snapshot();
     const tagged = typeof metadata.botId === 'string' ? bots.find((bot) => bot.id === metadata.botId) : undefined;
+    if (metadata.botRole === 'channel') {
+      if (!tagged || metadata.botInstanceId !== webhookBotInstanceId(tagged) || typeof metadata.postId !== 'string') return { kind: 'thread' };
+      const post = this.channels.find(webhookBotInstanceId(tagged), metadata.postId);
+      return post && (!post.threadId || !threadId || post.threadId === threadId)
+        ? { kind: 'main', bot: tagged, channelPost: post }
+        : { kind: 'thread' };
+    }
     if (metadata.botRole === 'record') {
       const bot = tagged && metadata.botCreatedAt === tagged.createdAt && metadata.botInstanceId === tagged.instanceId
         ? tagged : undefined;
@@ -159,12 +172,15 @@ export class BotService {
     if (tagged && metadata.botRole === 'main') return { kind: 'main', bot: tagged };
     if (tagged && metadata.botRole === 'job') return { kind: 'job', bot: tagged };
     if (tagged && metadata.botRole === 'routine') return { kind: 'routine', bot: tagged };
+    const channelPost = threadId ? this.channels.byThread(threadId) : undefined;
+    const channelBot = channelPost && this.botForChannelPost(channelPost);
+    if (channelBot && channelPost) return { kind: 'main', bot: channelBot, channelPost };
     return threadId ? this.roleOf(threadId) : { kind: 'thread' };
   }
 
   instructionsFor(role: SessionRole): string | null {
     if (role.kind === 'record') return role.bot ? recordThreadInstructions(role.bot) : null;
-    if (role.kind === 'main') return mainThreadInstructions(role.bot);
+    if (role.kind === 'main') return role.channelPost ? this.channelInstructions(role.bot, role.channelPost) : mainThreadInstructions(role.bot);
     if (role.kind === 'topic') return topicThreadInstructions(role.bot);
     if (role.kind === 'job') return jobThreadInstructions(role.bot, role.fromTopic);
     if (role.kind === 'routine') return routineThreadInstructions(role.bot);
@@ -177,9 +193,24 @@ export class BotService {
     return this.store.snapshot().find((bot) => bot.mainThreadId === threadId);
   }
 
+  private botForChannelPost(post: StoredChannelPost): Bot | undefined {
+    return this.store.snapshot().find(bot => webhookBotInstanceId(bot) === post.botInstanceId);
+  }
+
+  private interactiveBot(threadId: string): Bot | undefined {
+    const main = this.botForMainThread(threadId);
+    if (main) return main;
+    const post = this.channels.byThread(threadId);
+    return post && this.botForChannelPost(post);
+  }
+
+  private channelInstructions(bot: Bot, post: StoredChannelPost): string {
+    return mainThreadInstructions(bot, { ...(post.author === 'bot' && { postedText: post.text }) });
+  }
+
   /** Whether `threadId` is a bot's main thread, one of its jobs, or any other thread. */
   roleOf(threadId: string): ThreadRole {
-    const main = this.botForMainThread(threadId);
+    const main = this.interactiveBot(threadId);
     if (main) return { kind: 'main', bot: main };
     for (const bot of this.store.snapshot()) {
       const topic = bot.topics?.find(row => row.threadId === threadId);
@@ -280,8 +311,9 @@ export class BotService {
     const bot = await this.requireBot(id);
     const jobs = await this.store.jobs(id);
     await this.store.remove(id);
+    const channelThreads = this.channels.remove(webhookBotInstanceId(bot));
     if (options.archiveThreads) {
-      for (const threadId of [bot.mainThreadId, ...(bot.topics ?? []).map(row => row.threadId), ...jobs.map((job) => job.threadId)]) {
+      for (const threadId of [bot.mainThreadId, ...(bot.topics ?? []).map(row => row.threadId), ...channelThreads, ...jobs.map((job) => job.threadId)]) {
         if (!threadId) continue;
         await this.zcc.sdk.threads.archive({ threadId }).catch((error: unknown) => {
           this.zcc.log.warn(`could not archive ${threadId}: ${errorMessage(error)}`);
@@ -325,6 +357,120 @@ export class BotService {
   async recordThread(ref: string, page: import('@zana-ai/zcc-domain/thread-runtime').PluginPageContext, send?: { prompt: string; requestId: string }): Promise<string | null> {
     const target = await this.profileBotById(ref);
     return this.serialize(target.id, async () => this.openRecordThread(await this.profileBotById(ref), page, send));
+  }
+
+  async listChannel(ref: string, before?: string) {
+    const bot = await this.requireBot(ref);
+    const { id, name, color, mainThreadId, projectId, hostId, providerId, model } = bot;
+    return { bot: { id, name, color, mainThreadId, projectId, hostId, providerId, model }, ...this.channels.list(webhookBotInstanceId(bot), before) };
+  }
+
+  async postInChannel(ref: string, requestId: string, draft: { text?: unknown; input?: unknown; execution?: unknown }) {
+    if (!CHANNEL_REQUEST_ID.test(requestId)) throw new BotValidationError('Invalid post request ID.');
+    if (draft.input !== undefined && draft.text !== undefined) throw new BotValidationError('Send one channel message format.');
+    const { text, submission } = draft.input === undefined
+      ? { text: validatePrompt(draft.text, 'message'), submission: undefined }
+      : parseChannelSubmission(draft.input, draft.execution);
+    if (submission && !this.zcc.sdk.threads.sendInput) {
+      throw new BotValidationError('Update Zana to send from the thread composer.');
+    }
+    const target = await this.requireBot(ref);
+    return this.serialize(target.id, async () => {
+      const bot = await this.requireBot(target.id);
+      const post = this.channels.add(webhookBotInstanceId(bot), {
+        id: 'user:' + requestId, text, author: 'user', createdAt: this.now()
+      }, submission);
+      this.changed(bot.id);
+      return { post: channelPostView(await this.openChannelPostNow(bot, post)) };
+    });
+  }
+
+  async openChannelPost(ref: string, postId: string): Promise<{ threadId: string }> {
+    const target = await this.requireBot(ref);
+    return this.serialize(target.id, async () => {
+      const bot = await this.requireBot(target.id);
+      const post = this.channels.find(webhookBotInstanceId(bot), postId);
+      if (!post) throw new BotValidationError('This post is unavailable in this bot channel.');
+      const { threadId } = await this.openChannelPostNow(bot, post);
+      return { threadId };
+    });
+  }
+
+  private async openChannelPostNow(bot: Bot, post: StoredChannelPost): Promise<StoredChannelPost & { threadId: string }> {
+    const threads = this.zcc.sdk.threads;
+    const submission = post.startState === 'pending' ? this.channels.pendingSubmission(post) : undefined;
+    const sendInput = threads.sendInput;
+    if (submission && !sendInput) throw new BotValidationError('Update Zana to send from the thread composer.');
+    const existing = post.threadId ? await this.thread(post.threadId) : null;
+    let threadId;
+    if (existing && existing.deletedAt == null) {
+      if (existing.originPluginId != null && existing.originPluginId !== this.zcc.pluginId) {
+        throw new BotValidationError('This conversation no longer belongs to the bot channel.');
+      }
+      if (existing.archivedAt != null) await threads.unarchive({ threadId: existing.id });
+      threadId = existing.id;
+    } else {
+      const target = await this.executionTarget(bot);
+      const providerId = submission?.execution?.providerId ?? bot.providerId;
+      const model = submission?.execution?.model ?? (providerId === bot.providerId ? bot.model : undefined);
+      if (post.threadId) this.channels.unlink(post.threadId);
+      const { id } = await threads.spawn({
+        ...target,
+        deferFirstTurn: true,
+        title: `${bot.name} · ${displayLabel(post.text, 'Thread')}`,
+        permissionMode: submission?.execution?.permissionMode ?? 'full',
+        visibility: 'visible',
+        ...(providerId ? { providerId } : { harness: 'project-default' }),
+        ...(model && { model }),
+        ...(submission?.execution?.reasoningLevel && { reasoningLevel: submission.execution.reasoningLevel }),
+        ...(submission?.execution?.serviceTier && { serviceTier: submission.execution.serviceTier }),
+        pluginMetadata: { botId: bot.id, botInstanceId: webhookBotInstanceId(bot), botRole: 'channel', postId: post.id }
+      });
+      try {
+        if (post.startState !== 'pending') await threads.postMessage?.({ threadId: id, text: post.text });
+        this.channels.bind(post, id);
+      } catch (error) {
+        await threads.archive({ threadId: id }).catch(() => undefined);
+        throw error;
+      }
+      threadId = id;
+      this.changed(bot.id);
+    }
+    if (post.startState === 'pending') {
+      // Persist the binding before dispatch. An uncertain dispatch must never start a second turn on retry.
+      this.channels.start(post, 'dispatching');
+      try {
+        const delivery = inboundDelivery(post.text, { kind: 'user', via: 'Bot channel' });
+        if (submission && sendInput) {
+          const { providerId: _, ...execution } = submission.execution ?? {};
+          await sendInput({
+            threadId,
+            input: submission.input,
+            execution,
+            source: delivery.source,
+            agentContext: delivery.agentContext,
+            mode: 'queue-if-active'
+          });
+        } else {
+          await threads.send({ threadId, ...this.wire(delivery), mode: 'queue-if-active' });
+        }
+        this.channels.start(post, 'started');
+      } catch (error) {
+        this.zcc.log.warn(`could not confirm the first turn of bot channel thread ${threadId}: ${errorMessage(error)}`);
+        throw new BotValidationError('The post was saved. Open its thread to check whether the bot received it.');
+      }
+      this.changed(bot.id);
+    }
+    return { ...post, threadId };
+  }
+
+  private publishRoutinePost(bot: Bot, routine: BotRoutine, id: string, text: string): void {
+    if (routine.topicThreadId) return;
+    this.channels.add(webhookBotInstanceId(bot), {
+      id, text: text.slice(0, MAX_PROMPT_LENGTH), author: 'bot', createdAt: this.now(),
+      source: routine.trigger === 'webhook' ? 'webhook' : 'routine', sourceLabel: routine.name
+    });
+    this.changed(bot.id);
   }
 
   private async openRecordThread(bot: Bot, page: import('@zana-ai/zcc-domain/thread-runtime').PluginPageContext, send?: { prompt: string; requestId: string }): Promise<string | null> {
@@ -514,7 +660,7 @@ export class BotService {
 
   /** A bot answering a thread that messaged it recently. */
   async reply(fromThreadId: string, targetThreadId: string, message: string): Promise<{ threadId: string }> {
-    const bot = this.botForMainThread(fromThreadId);
+    const bot = this.interactiveBot(fromThreadId);
     if (!bot) throw new BotValidationError('bot_reply can only be called from a bot main thread');
     const target = targetThreadId.trim();
     if (!target) throw new BotValidationError('threadId is required');
@@ -528,7 +674,7 @@ export class BotService {
     if (!thread || thread.deletedAt) throw new BotValidationError(`unknown thread "${target}"`);
     if (thread.archivedAt != null) throw new BotValidationError('that thread is archived');
     // Land in the running turn (or start one) instead of waiting in the queue for "Send now".
-    await this.zcc.sdk.threads.send({ threadId: target, ...this.wire(replyDelivery(bot, text)), mode: 'steer-if-active' });
+    await this.zcc.sdk.threads.send({ threadId: target, ...this.wire(replyDelivery({ ...bot, mainThreadId: fromThreadId }, text)), mode: 'steer-if-active' });
     return { threadId: target };
   }
 
@@ -871,6 +1017,7 @@ export class BotService {
           await this.store.stageDirectDelivery(botId, routineId, delivery);
         } else {
           await threads.postMessage({ threadId, text: result.text });
+          this.publishRoutinePost(bot, routine, 'routine:' + routine.id + ':' + at, result.text);
         }
       }
     } catch (error) {
@@ -891,6 +1038,9 @@ export class BotService {
     // A lost acknowledgement may follow a committed event. Keep the original
     // key, destination and prices until the host confirms the same message.
     await threads.postMessageOnce({ requestId, threadId, text });
+    const bot = await this.store.get(botId);
+    const routine = bot?.routines.find(row => row.id === routineId);
+    if (bot && routine) this.publishRoutinePost(bot, routine, 'routine:' + routineId + ':' + delivery.at, text);
     await this.store.finishDirectDelivery(botId, routineId, requestId);
     this.changed(botId);
     return { threadId };
@@ -999,6 +1149,7 @@ export class BotService {
       await this.store.removeJob(run.threadId);
       await threads.postMessage!({ threadId, text });
     }
+    this.publishRoutinePost(bot, routine, 'routine:' + run.threadId, result);
     await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'posted', { result });
   }
 
@@ -1057,6 +1208,11 @@ export class BotService {
       await this.store.forgetTopic(role.bot.id, threadId);
       this.changed(role.bot.id);
       return;
+    }
+    const channel = this.channels.byThread(threadId);
+    if (channel) {
+      this.channels.unlink(threadId);
+      this.changed(this.botForChannelPost(channel)?.id);
     }
     if (await this.store.removeJob(threadId)) this.changed();
     const bot = this.botForMainThread(threadId);

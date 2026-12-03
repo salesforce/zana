@@ -11,7 +11,7 @@ import { ComputerEnrollment, type Enrollment } from './ComputerEnrollment';
 
 interface Computer { id: string; name: string; serverUrl: string; browserUrl?: string | null; paired?: boolean; live: boolean; revoked: boolean }
 interface Device { id: string; label: string; revoked: boolean }
-interface Account { user: { name: string }; domain?: string; servers: Computer[]; devices: Device[] }
+interface Account { user: { name: string; githubLinked?: boolean }; domain?: string; servers: Computer[]; devices: Device[] }
 const icons = {
   computer: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>,
   phone: <><rect x="6" y="2" width="12" height="20" rx="3" /><path d="M11 18h2M10 5h4" /></>,
@@ -26,9 +26,9 @@ const icons = {
 function Icon({ name, className = '' }: { name: keyof typeof icons; className?: string }) {
   return <svg className={className} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icons[name]}</svg>;
 }
-function Panel({ title, count, icon, description, actions, children }: { title: string; count: number; icon: 'computer' | 'phone'; description: string; actions?: ReactNode; children: ReactNode }) {
+function Panel({ title, count, icon, description, actions, children }: { title: string; count?: number; icon: 'computer' | 'phone' | 'shield'; description: string; actions?: ReactNode; children: ReactNode }) {
   return <section className={styles.panel} aria-label={title}>
-    <header className={styles.panelHeader}><span className={styles.panelIcon}><Icon name={icon} /></span><div><h2>{title} <span className={styles.count}>{count}</span></h2><p>{description}</p></div>{actions && <div className={styles.panelActions}>{actions}</div>}</header>
+    <header className={styles.panelHeader}><span className={styles.panelIcon}><Icon name={icon} /></span><div><h2>{title}{count !== undefined && <> <span className={styles.count}>{count}</span></>}</h2><p>{description}</p></div>{actions && <div className={styles.panelActions}>{actions}</div>}</header>
     {children}
   </section>;
 }
@@ -46,7 +46,7 @@ async function api(path: string, body?: unknown) {
   if (!response.ok) throw new Error(response.status === 503 ? 'Connect is not available on this service yet.' : response.status === 409 || response.status === 410 ? 'This approval has expired or was already used. Start again from the app where you began.' : 'Could not complete this action. Please try again.');
   return response.json();
 }
-export function ConnectAccount() {
+export function ConnectAccount({ googleEnabled = false, artifactSharingEnabled = false }: { googleEnabled?: boolean; artifactSharingEnabled?: boolean }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [signIn, setSignIn] = useState(false);
   const [code, setCode] = useState('');
@@ -55,6 +55,7 @@ export function ConnectAccount() {
   const [phoneCode, setPhoneCode] = useState('');
   const [desktopCode, setDesktopCode] = useState('');
   const [browserCode, setBrowserCode] = useState('');
+  const [linkGoogle, setLinkGoogle] = useState(false);
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -68,13 +69,15 @@ export function ConnectAccount() {
     setRefreshing(true); setError('');
     try {
       const value = await api('/account'); setAccount(value); setSignIn(false);
-      const pending = new URL(window.location.href).searchParams.get('code') ?? '';
+      const params = new URL(window.location.href).searchParams;
+      const pending = params.get('code') ?? '';
       setCode(pending);
-      setAddressServerId(new URL(window.location.href).searchParams.get('server') ?? '');
-      setPhoneCode(new URL(window.location.href).searchParams.get('phone') ?? '');
-      setDesktopCode(new URL(window.location.href).searchParams.get('desktop') ?? '');
+      setAddressServerId(params.get('server') ?? '');
+      setPhoneCode(params.get('phone') ?? '');
+      setDesktopCode(params.get('desktop') ?? '');
       setRefreshRevision(value => value + 1);
-      setBrowserCode(new URL(window.location.href).searchParams.get('browser') ?? '');
+      setBrowserCode(params.get('browser') ?? '');
+      setLinkGoogle(params.get('link') === 'google');
       if (pending) setEnrollment(await api(`/device/info?code=${encodeURIComponent(pending)}`));
     } catch (err) { handleError(err); }
     finally { setRefreshing(false); }
@@ -98,6 +101,7 @@ export function ConnectAccount() {
   const devices = account?.devices.filter(d => !d.revoked) ?? [];
   const online = computers.filter(s => s.live).length;
   const disabled = busy || refreshing;
+  const signInReturnTo = encodeURIComponent(typeof window === 'undefined' ? '/connect/' : `/connect/${window.location.search}`);
   return <div className={`wrap ${styles.dashboard}`}>
     <header className={styles.heading}>
       <div><h1>{code || addressServerId ? 'Set up remote access' : 'Your Zana'}</h1><p className={styles.subtitle}>{code || addressServerId ? 'Connect this computer, choose its address, and check when it’s ready.' : 'Your agents and projects, reachable anywhere.'}</p></div>
@@ -106,10 +110,32 @@ export function ConnectAccount() {
     {error && <div className={styles.error} role="alert"><span>{error}</span><button className="zcc-btn" disabled={disabled} onClick={() => void refresh()}>Try again</button></div>}
     {!account && refreshing && <div className={styles.loading} role="status"><Icon name="refresh" className={styles.spinning} />Loading your devices…</div>}
     {signIn && <section className={styles.signIn} aria-labelledby="connect-sign-in">
-      <div className={styles.deviceBridge} aria-hidden="true"><Icon name="computer" /><span /><Icon name="shield" /><span /><Icon name="phone" /></div>
-      <h2 id="connect-sign-in">A home for your connected devices</h2><p>Sign in to connect your computers, pair your phone, and manage access in one place.</p>
-      <a className="zcc-btn zcc-btn-primary" href={`/api/auth/github/login/?returnTo=${encodeURIComponent(typeof window === 'undefined' ? '/connect/' : `/connect/${window.location.search}`)}`}>Sign in with GitHub <Icon name="arrow" /></a>
-      <small>Uses your GitHub profile. No repository access required.</small>
+      <div className={styles.deviceBridge} aria-hidden="true">
+        <Icon name="computer" /><span /><div className={styles.signInEmblem}><Icon name="shield" /></div><span /><Icon name="phone" />
+      </div>
+      <h2 id="connect-sign-in">Your devices, connected</h2>
+      <p className={styles.signInDescription}>Connect your computers, pair your phone, and manage access in one place.</p>
+      <div className={styles.signInProviders}>
+        {googleEnabled && <a className={`${styles.providerLink} ${styles.googleSignIn}`} href={`/api/auth/google/login/?returnTo=${signInReturnTo}`}>
+          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" />
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65Z" />
+            <path fill="#FBBC05" d="M10.53 28.59a14.45 14.45 0 0 1 0-9.18l-7.98-6.19a24.03 24.03 0 0 0 0 21.56l7.98-6.19Z" />
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z" />
+          </svg>
+          <span>Continue with Google</span>
+        </a>}
+        <a className={styles.providerLink} href={`/api/auth/github/login/?returnTo=${signInReturnTo}`}>
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.47 7.59c-.4.07-.55-.17-.55-.38 0-.19.01-.82.01-1.6 0-.54-.18-.88-.39-1.06 1.31-.15 2.69-.64 2.69-2.96 0-.66-.23-1.2-.62-1.62.06-.15.27-.76-.06-1.58 0 0-.51-.16-1.66.62A5.83 5.83 0 0 0 8 6.75a5.83 5.83 0 0 0-1.5.21c-1.15-.78-1.66-.62-1.66-.62-.33.82-.12 1.43-.06 1.58-.39.42-.62.96-.62 1.62 0 2.31 1.38 2.81 2.69 2.96-.17.15-.32.41-.37.79-.33.15-1.18.41-1.7-.49-.11-.18-.45-.62-.93-.61-.51 0-.21.29 0 .4.26.15.55.71.61.84.11.31.48.9 1.99.62 0 .49.01.96.01 1.11 0 .21-.15.45-.54.38A8.01 8.01 0 0 1 0 8c0-4.42 3.58-8 8-8Z" />
+          </svg>
+          <span>Sign in with GitHub</span>
+        </a>
+      </div>
+      <div className={styles.signInFooter}>
+        <p>Zana works locally without a Connect account.</p>
+        <a className={styles.textLink} href="/privacy/">Privacy Policy</a>
+      </div>
     </section>}
     {account && <>
       {desktopCode && <DesktopSignIn key={refreshRevision} code={desktopCode} api={api} onError={handleError} />}
@@ -119,6 +145,12 @@ export function ConnectAccount() {
       {setupEnrollment && <ComputerEnrollment enrollment={setupEnrollment} computers={computers} domain={account.domain} api={api} disabled={disabled} onApprove={approved => void action('/device/approve', { code, approved })} onChanged={refresh} onError={handleError} />}
       {addressServerId && !setupEnrollment && <section role="alert"><h2>This computer is no longer available</h2><p>Return to Remote access in the desktop app and sign in again.</p></section>}
       {!code && !addressServerId && <>
+      <p><a className="zcc-btn" href="/projects/">Organizations and shared Projects <Icon name="arrow" /></a></p>
+      {artifactSharingEnabled && <p><a className="zcc-btn" href="/artifacts/">Manage shared artifacts <Icon name="arrow" /></a></p>}
+      {googleEnabled && account.user.githubLinked && <Panel title="Google sign-in" icon="shield" description="Use Google to sign in to your existing Connect account.">
+        {linkGoogle ? <form method="post" action="/api/auth/google/login/"><button className="zcc-btn" type="submit">Continue to Google</button></form>
+          : <a className="zcc-btn" href="/api/auth/github/login/?returnTo=%2Fconnect%2F%3Flink%3Dgoogle">Link Google</a>}
+      </Panel>}
       <div className={styles.instancePanel}>
         <Panel title="Zana instances" count={computers.length} icon="computer" description="Open your personal address to reach your agents and projects." actions={
           <button className="zcc-btn zcc-btn-ghost zcc-btn-sm" aria-label="Refresh" title="Refresh devices and execution machines" disabled={disabled} onClick={() => void refresh()}><Icon name="refresh" className={refreshing ? styles.spinning : ''} /><span>{refreshing ? 'Refreshing…' : 'Refresh'}</span></button>

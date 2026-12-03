@@ -21,6 +21,20 @@ const desk = () => profileCatalogue(modes).find(row => row.provider === 'records
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 
 describe('profile persistence and routing', () => {
+  it('persists Basic-only home and shortcuts alongside an independent Advanced layout', () => {
+    const destinations = [
+      { id: ENGINEERING.home, visible: true },
+      { id: 'app:inbox', visible: false, basic: true },
+      { id: 'app:scheduler', visible: true, basic: false },
+    ];
+    saveViewProfile({ ...ENGINEERING, destinations, basicHome: 'app:inbox' });
+    const stored = localProfilePreferences();
+    expect(stored.entries.engineering).toMatchObject({ destinations, basicHome: 'app:inbox' });
+    localStorage.clear();
+    replaceLocalProfilePreferences(stored);
+    expect(profileCatalogue([])[0]).toMatchObject({ destinations, basicHome: 'app:inbox' });
+  });
+
   it('registers portable profiles and preserves independent personal copies and update provenance', () => {
     expect(profileCatalogue([]).map(row => row.name)).toEqual(['Engineering','Sales','Support','Salesforce FDE']);
     expect(readDefaultProfile()).toBe('engineering');
@@ -226,14 +240,15 @@ describe('profile destinations', () => {
     expect(unavailable.find(row => row.id === 'collection:bot-shortcuts')).toMatchObject({ visible: true, section: 'bots' });
     expect(unavailable.find(row => row.id === inlineBotId)).toMatchObject({ visible: false, available: false });
   });
-  it('saves large discovery catalogues without dropping visible order, hidden starter overrides or missing items', () => {
+  it('saves large discovery catalogues without dropping Basic shortcuts, Advanced order, hidden defaults or missing items', () => {
     const rows = profileDestinations(desk(), modes[0], [panel], []);
     const queue = rows.find(row => row.id === 'queue')!;
     const optional = Array.from({ length:150 }, (_, i) => ({ ...queue, id:'extra-' + i, defaultVisible:false, visible:false }));
     const hidden = { ...queue, id:'hidden', visible:false };
     const orphan = { ...hidden, id:'orphan', defaultVisible:undefined, available:false };
-    const layout = layoutDestinations([hidden, orphan, optional[0]!, { ...optional[1]!, visible:true }, queue, ...optional.slice(2)], 'queue');
-    expect(layout.map(row => row.id)).toEqual(['hidden','orphan','extra-1','queue']);
+    const layout = layoutDestinations([hidden, orphan, { ...optional[0]!, basic: true }, { ...optional[1]!, visible:true }, queue, ...optional.slice(2)], 'queue');
+    expect(layout.map(row => row.id)).toEqual(['hidden','orphan','extra-0','extra-1','queue']);
+    expect(layout.find(row => row.id === 'extra-0')).toMatchObject({ basic: true, visible: false });
     expect(() => layoutDestinations(optional.map(row => ({ ...row, visible:true })), 'queue')).toThrow(/128/);
   });
   it('adds the project tree to pre-existing FDE views while respecting an explicit visibility choice', () => {

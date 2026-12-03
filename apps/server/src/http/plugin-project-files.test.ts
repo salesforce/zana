@@ -22,10 +22,33 @@ function setup() {
   const project = { id: 'p', path: a, hostId: 'a', name: 'P', createdAt: 1, lastActiveAt: 1, sources: [{ id: 'b', hostId: 'b', path: b }] };
   const runtime = createCommandRuntime({ dataDir: join(root, 'daemon') });
   const rpc = vi.fn(async ({ command }: any) => dispatchHostCommand(runtime, HostRpcCommandSchema.parse(command)));
-  const ctx = { db, toProjects: () => [project], hostHub: { callHostOnlineRpc: rpc } } as unknown as ProductHttpContext;
+  const ctx = { db, dataDir: join(root, 'data'), toProjects: () => [project], hostHub: { callHostOnlineRpc: rpc } } as unknown as ProductHttpContext;
   const source = { kind: 'workspace', projectId: 'p', environmentId: null, threadId: null };
   return { root, a, b, ctx, rpc, project, source };
 }
+
+it('reads bounded thread storage from its registered owner without granting writes', async () => {
+  const { ctx, source, a, rpc } = setup();
+  const environment = createEnvironment(ctx.db, { projectId: 'p', hostId: 'a', path: a, status: 'ready' });
+  const thread = createConversationThread(ctx.db, { projectId: 'p', hostId: 'a', environmentId: environment.id, providerId: 'test' });
+  const root = join(ctx.dataDir, 'thread-storage', thread.id);
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'report.html'), '<h1>Orbit</h1>');
+  writeFileSync(join(root, 'large.html'), Buffer.alloc(1024 * 1024 + 1));
+  symlinkSync(join(a, 'file.ts'), join(root, 'linked.html'));
+  const scope = { ...source, kind: 'thread-storage', threadId: thread.id, environmentId: environment.id };
+  const report = await readPluginProjectFile(ctx, { path: 'report.html', source: scope });
+  expect(Buffer.from(report.content, 'base64').toString()).toBe('<h1>Orbit</h1>');
+  expect(report.sha256).toMatch(/^[a-f0-9]{64}$/);
+  for (const path of ['../report.html', 'linked.html', 'large.html', 'missing.html']) {
+    await expect(readPluginProjectFile(ctx, { path, source: scope })).rejects.toThrow();
+  }
+  for (const override of [{ projectId: 'wrong' }, { threadId: null }, { hostId: 'b' }, { environmentId: 'wrong' }]) {
+    await expect(readPluginProjectFile(ctx, { path: 'report.html', source: { ...scope, ...override } })).rejects.toThrow();
+  }
+  await expect(writePluginProjectFile(ctx, { path: 'report.html', source: scope, content: 'new', expectedSha256: report.sha256 })).rejects.toThrow();
+  expect(rpc).not.toHaveBeenCalled();
+});
 
 it('edits the selected machine through real confined host handlers and preserves newer edits', async () => {
   const { a, b, ctx, rpc, source } = setup();

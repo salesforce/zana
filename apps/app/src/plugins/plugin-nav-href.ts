@@ -7,6 +7,7 @@ import {
 } from '../lib/route-paths.js';
 import type {
   PluginCreateProjectActionContext,
+  PluginNavPanelRegistration,
   PluginProjectMenuActionContext,
   PluginProjectStatusbarItemContext,
   PluginProjectStatusbarMenuItem
@@ -22,10 +23,24 @@ export function hrefForPluginNavPanel(
   const panel = listNavPanels().find(
     (row) => row.pluginId === pluginId && (row.path ?? row.id) === path
   );
-  if (panel?.placement === 'extensions') {
-    return getExtensionsHubPageRoutePath({ pluginId, pageId: path, subPath });
-  }
-  return getPluginPanelRoutePath({ pluginId, path, subPath });
+  return panel
+    ? registeredPluginNavPanelHref(panel, subPath)
+    : getPluginPanelRoutePath({ pluginId, path, subPath });
+}
+
+export function registeredPluginNavPanelHref(panel: PluginNavPanelRegistration, subPath?: string): string {
+  const { pluginId } = panel;
+  const path = panel.path ?? panel.id;
+  return panel.placement === 'extensions'
+    ? getExtensionsHubPageRoutePath({ pluginId, pageId: path, subPath })
+    : getPluginPanelRoutePath({ pluginId, path, subPath });
+}
+
+/** Resource links stay in the contributing panel's own route. */
+export function pluginSidebarPanelHref(panel: PluginNavPanelRegistration, subPath: string): string | undefined {
+  if (typeof subPath !== 'string' || !subPath || subPath.length > 2048
+    || subPath.split('/').some(part => !part || part === '.' || part === '..')) return undefined;
+  return registeredPluginNavPanelHref(panel, subPath);
 }
 
 /** Project workspace URL for a plugin `projectTab`, or the project home when none is registered. */

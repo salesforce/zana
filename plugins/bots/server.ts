@@ -10,6 +10,7 @@ import { registerHelper } from './src/helper/register.js';
 import { registerProfileMemory } from './src/profile-memory.js';
 import { registerBotFiles } from './src/bot-files.js';
 import { BotStore } from './src/store.js';
+import { BotChannelStore } from './src/channel.js';
 import { registerBotTools, toolsFor } from './src/tools.js';
 import { BotWebhookEndpoints } from './src/webhook-endpoints.js';
 
@@ -85,6 +86,18 @@ export function registerRpc(
     const args = record(raw);
     return service.openTopic(ref(args), ref(args, 'threadId'));
   });
+  zcc.rpc.method('channel.list', raw => {
+    const args = record(raw);
+    return service.listChannel(ref(args), args.before === undefined ? undefined : ref(args, 'before'));
+  });
+  zcc.rpc.method('channel.post', raw => {
+    const args = record(raw);
+    return service.postInChannel(ref(args), ref(args, 'requestId'), { text: args.text, input: args.input, execution: args.execution });
+  });
+  zcc.rpc.method('channel.open', raw => {
+    const args = record(raw);
+    return service.openChannelPost(ref(args), ref(args, 'postId'));
+  });
   zcc.rpc.method('send', async (raw) => {
     const args = record(raw);
     const result = await service.send(ref(args), String(args.message ?? ''), { kind: 'user', via: 'Bots panel' });
@@ -159,7 +172,7 @@ export function registerRpc(
 
 export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   const store = new BotStore(zcc.storage.kv);
-  const service = new BotService(zcc, store, cronMatches, () => Date.now(), zcc.storage.kv);
+  const service = new BotService(zcc, store, cronMatches, new BotChannelStore(zcc.storage.database()), () => Date.now(), zcc.storage.kv);
   const webhooks = new BotWebhookEndpoints(zcc, service);
   service.onWebhookRemoved((bot, routineId) => webhooks.revoke(bot, routineId));
   service.onWebhookEnabledChanged((botId, routineId) => webhooks.syncEnabled(botId, routineId));
@@ -208,7 +221,7 @@ function registerThreadEvents(zcc: ZccPluginApi, service: BotService): void {
     zcc.events.on(name, async (event) => {
       const role = service.roleOf(event.threadId);
       if (role.kind === 'thread') return;
-      service.changed();
+      service.changed(role.bot.id);
       // A quiet routine run finished: post its result (or nothing) to the main chat.
       if ((role.kind === 'routine' || role.kind === 'webhook') && name !== 'thread.active') {
         await service.settleRoutineRun(event.threadId, name === 'thread.failed'

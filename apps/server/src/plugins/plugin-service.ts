@@ -475,6 +475,7 @@ export interface PluginServiceOptions {
     visibility?: 'visible' | 'agent-only';
     mode?: 'start' | 'auto' | 'steer' | 'queue-if-active' | 'steer-if-active';
   } & import('./plugin-message-source.js').PluginMessageAttribution) => Promise<{ id: string }>;
+  sendThreadInput?: NonNullable<Parameters<typeof createPluginApi>[2]>['sendThreadInput'];
   stopThread?: (args: { pluginId: string; threadId: string }) => Promise<{ ok: true }>;
   threadOutput?: (args: { pluginId: string; threadId: string }) => Promise<
     import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadOutput
@@ -1801,6 +1802,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       listThreadEvents: opts.listThreadEvents,
       postThreadMessage: opts.postThreadMessage,
       sendThread: opts.sendThread,
+      sendThreadInput: opts.sendThreadInput,
       stopThread: opts.stopThread,
       threadOutput: opts.threadOutput,
       defaultExecutionOptions: opts.defaultExecutionOptions,

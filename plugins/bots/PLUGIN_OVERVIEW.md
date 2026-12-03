@@ -1,10 +1,11 @@
-Give your bot a name and a role. Choose a starter role or write your own. Other bots, threads and the CLI can message its **Home**. Use **New chat** to start a local topic with its own conversation history.
+Give an agent a name, a personality and a schedule. Open its channel to start a topic or follow up on a post. Each topic has its own conversation with the bot.
 
 Bots are always available. In the sidebar’s **Bots** section, choose **New bot** to create your first bot.
 
 ## What you get
 
-- **Conversations.** Open a bot’s profile to start or reopen a topic. A new topic uses the personality saved when you create it and the local provider’s permissions.
+- **Channels.** Post a question to start a thread. The bot answers in the side panel, where you can continue that discussion. Use **Bot profile** to edit its routines, see its background jobs, and change its personality.
+- **Local topics.** Open a bot’s profile to start or reopen a topic. A new topic uses the personality saved when you create it and the local provider’s permissions.
 - **Routines.** Schedule a one-time reminder with a date and time, or choose a recurring schedule and time zone. Routines created in a topic report back there. Fixed reminders and price checks use zero model calls and can recur every ten minutes. AI routines can recur every fifteen minutes and report new results. Expand **Recent runs** to check delivery. A missed one-time reminder runs when Zana is next running.
 - **Background jobs.** A bot can delegate independent work to a hidden thread. It returns its result to the conversation that requested it. A request ID lets the bot recover an existing job after a lost acknowledgement. Home and topics can check their own jobs with `bot_job_status`. An already-open conversation can use `zcc bots job status <child-thread-id> --file <relative-path> --json` to read the same result.
 - **Memory and files.** Open **Library** to review and correct memories, remember a completed reply, or open a file from its producing conversation. File browsing and reviewed memory use the matching desktop and Memory plugin versions.
@@ -25,7 +26,7 @@ zcc bots routine add scout --name "Bitcoin price" --kind price --asset BTC --cur
 
 Open **Settings → Plugins → Bots → Vault** to manage the whole Vault, or open **Vault** in a bot’s profile to see items shared with that bot. Zana uses this device’s protected key storage. If you created a Vault with a passphrase, enter it once in the desktop app to migrate your existing items.
 
-Save a login, card or contact and choose the bots that may use it. Select **All current and future bots** to share an item with every bot. Editing a saved login or card lets you replace its secret fields. A bot’s main thread can use `bot_vault_list` to read its shared contacts and identify masked logins and cards. Passwords, card numbers, expiry dates and security codes are write-only.
+Save a login, card or contact and choose the bots that may use it. Select **All current and future bots** to share an item with every bot. Editing a saved login or card lets you replace its secret fields. A bot can use `bot_vault_list` in a conversation to read its shared contacts and identify masked logins and cards. Passwords, card numbers, expiry dates and security codes are write-only.
 
 ## How it works
 
@@ -39,7 +40,7 @@ Home and each topic can check their own background assignments with `bot_job_sta
 
 In a conversation that was open before the tool became available, its shell exposes the same check through `zcc bots job status <child-thread-id> --file reports/brief.pdf --json`. The originating conversation supplies the caller identity automatically.
 
-Click a bot in the Basic sidebar to open its main thread. The first click creates an empty chat. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.
+Click a bot in the sidebar to open its channel. **Earlier conversation** opens the bot’s legacy chat, which also receives messages sent by other bots or the CLI. A bot can run at most 3 background jobs at once and keeps the last 50 job records.
 
 ## Zana Helper
 

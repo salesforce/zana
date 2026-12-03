@@ -7,6 +7,16 @@ import type { ProjectColor } from '@zana-ai/zcc-domain/project-colors';
 export const PLUGIN_SLOT_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const PLUGIN_MESSAGE_DIRECTIVE_ID_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
+export function validateBasicSidebarPathPrefix(kind: string, prefix: unknown, section: unknown): void {
+  if (prefix === undefined) return;
+  if (typeof prefix !== 'string' || !PLUGIN_SLOT_ID_PATTERN.test(prefix)) {
+    throw new Error(`${kind}: "experimental_basicSidebarPathPrefix" must be a single URL segment matching ${PLUGIN_SLOT_ID_PATTERN}`);
+  }
+  if (typeof section !== 'function') {
+    throw new Error(`${kind}: "experimental_basicSidebarPathPrefix" requires "experimental_basicSidebarSection"`);
+  }
+}
+
 export interface PluginSlotBase {
   id: string;
   pluginId: string;
@@ -86,6 +96,9 @@ export interface BasicSidebarSectionProps {
   activeThreadId: string | null;
   projectIds: readonly string[];
   openThread(threadId: string): void;
+  /** Open a resource in this section's own panel. */
+  openPanel?(subPath: string): void;
+  activePanelSubPath?: string;
   /** Omit these threads from ordinary history while the section represents them. */
   registerThreads(threadIds: readonly string[]): () => void;
   /** Access to the full panel when this section replaces a checked Basic shortcut. */
@@ -97,6 +110,9 @@ export interface BasicSidebarSectionProps {
 export interface PluginSidebarSectionProps {
   activeThreadId: string | null;
   openThread(threadId: string): void;
+  /** Open a resource in this section's own panel. */
+  openPanel?(subPath: string): void;
+  activePanelSubPath?: string;
   /** Opens the plugin’s full panel from its expanded sidebar section. */
   panelLink: ReactNode;
   dragHandle?: HTMLAttributes<HTMLElement>;
@@ -139,6 +155,8 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
   component: ComponentType<PluginNavPanelProps>;
   experimental_sidebarAccessory?: ComponentType;
   experimental_basicSidebarSection?: ComponentType<BasicSidebarSectionProps>;
+  /** First subpath segment for resource routes reachable from the Basic sidebar section. */
+  experimental_basicSidebarPathPrefix?: string;
   /** Replaces the destination row in the expanded desktop sidebar. */
   experimental_sidebarSection?: ComponentType<PluginSidebarSectionProps>;
   /** Contributes recent or live bot activity to the titlebar's Bot activity tab. */
@@ -1339,16 +1357,31 @@ export interface MarkdownProps {
 }
 
 export interface NewThreadComposerProps {
+  /** Embed the native thread composer for a destination with a fixed project and machine. */
+  fixedTarget?: boolean;
   defaultProjectId?: string;
+  defaultHostId?: string;
   defaultProviderId?: string;
   defaultModel?: string;
+  defaultPermissionMode?: 'accept-edits' | 'auto' | 'full';
   initialPrompt?: string;
   placeholder?: string;
   layout?: 'contained' | 'document';
   focusRequest?: number;
   className?: string;
   draftKey?: string;
-  onSubmit: (request: { projectId: string; providerId: string; input: unknown[] }) => void | Promise<void>;
+  onSubmit: (request: {
+    projectId: string;
+    providerId: string;
+    input: unknown[];
+    execution?: {
+      model?: string;
+      reasoningLevel?: string;
+      permissionMode?: 'accept-edits' | 'auto' | 'full';
+      serviceTier?: string;
+      acpMode?: string;
+    };
+  }) => void | Promise<void>;
 }
 
 export type HarnessRoutingEditorPatch = {
@@ -1739,6 +1772,7 @@ export function collectPluginApp(
         ) {
           throw new Error(`${kind}: "experimental_basicSidebarSection" must be a React component function when set`);
         }
+        validateBasicSidebarPathPrefix(kind, registration.experimental_basicSidebarPathPrefix, registration.experimental_basicSidebarSection);
         if (registration.experimental_sidebarSection !== undefined && typeof registration.experimental_sidebarSection !== 'function') {
           throw new Error(`${kind}: "experimental_sidebarSection" must be a React component function when set`);
         }
@@ -1766,6 +1800,7 @@ export function collectPluginApp(
             ...(registration.placement ? { placement: registration.placement } : {}),
             component: requireComponent(kind, 'component', registration.component),
             ...(registration.experimental_basicSidebarSection ? { experimental_basicSidebarSection: registration.experimental_basicSidebarSection } : {}),
+            ...(registration.experimental_basicSidebarPathPrefix ? { experimental_basicSidebarPathPrefix: registration.experimental_basicSidebarPathPrefix } : {}),
             ...(registration.experimental_sidebarSection ? { experimental_sidebarSection: registration.experimental_sidebarSection } : {}),
             ...(registration.experimental_activityPanel ? { experimental_activityPanel: registration.experimental_activityPanel } : {}),
             ...(registration.experimental_sidebarAccessory

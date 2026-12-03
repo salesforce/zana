@@ -88,9 +88,8 @@ export function pluginPanelThreads(
 }
 
 /**
- * "Open as thread": a panel conversation that grew into real work joins the
- * Agents list. Only host-bound panel threads qualify, so this cannot surface
- * other hidden threads (side-chat forks, plugin workers).
+ * "Open as thread" reuses visible conversations and promotes hidden
+ * conversations only when they have a host-authored panel binding.
  */
 export function revealPluginPanelThread(
   db: ZccDatabase,
@@ -98,6 +97,7 @@ export function revealPluginPanelThread(
 ): { ok: true; thread: ConversationThreadRow } | { ok: false; status: number; message: string } {
   const thread = getConversationThread(db, threadId);
   if (!thread) return { ok: false, status: 404, message: 'thread is not registered' };
+  if (thread.visibility === 'visible') return { ok: true, thread };
   const binding = thread.originPluginId
     ? getThreadPluginMetadata(db, thread.id, thread.originPluginId).metadata.panelAgent
     : undefined;

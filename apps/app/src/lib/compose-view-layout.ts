@@ -3,9 +3,12 @@ import { modeDestinationId, type ProfileDestination } from './profile-destinatio
 import { ENGINEERING, type ViewProfile } from './view-profiles.js';
 
 /** A link inside a contributed page can open any record belonging to that provider. */
-export function includesViewProvider(view: ViewProfile, provider: string): boolean {
-  return view.provider === provider || view.destinations.some(row => row.visible &&
-    (row.id === 'section:' + provider || row.id === 'panel:' + provider || row.id.startsWith('mode:' + provider + '/')));
+export function includesViewProvider(view: ViewProfile, provider: string, includeBasic = false): boolean {
+  return view.provider === provider || view.destinations.some(row => {
+    if (row.id === 'section:' + provider) return row.visible;
+    return (row.visible || includeBasic && row.basic)
+      && (row.id === 'panel:' + provider || row.id.startsWith('mode:' + provider + '/'));
+  });
 }
 
 export function settingsForViewProvider(view: ViewProfile, provider: string) {

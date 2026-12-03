@@ -9531,7 +9531,10 @@ function registerIpc() {
   /* v8 ignore next -- registered at built-Electron boot; registerThreadViewIpc is unit-tested */
   registerThreadViewIpc(safeHandle, threadViews);
   safeHandleFromWindow(IPC.sharedClient.list, () => sharedClient.instances(), err => { throw err; });
+  safeHandleFromWindow(IPC.sharedClient.account, () => sharedClient.account(), err => { throw err; });
   safeHandleFromWindow(IPC.sharedClient.signIn, () => sharedClient.signIn(), err => { throw err; });
+  safeHandleFromWindow(IPC.sharedClient.cancelSignIn, () => sharedClient.cancelSignIn(), err => { throw err; });
+  safeHandleFromWindow(IPC.sharedClient.openAccount, () => sharedClient.openAccount(), err => { throw err; });
   safeHandleFromWindow(IPC.sharedClient.select, (_win, id: unknown) => sharedClient.select(id), err => { throw err; });
   safeHandleFromWindow(IPC.sharedClient.local, () => sharedClient.local(), err => { throw err; });
   safeHandleFromWindow(IPC.sharedClient.signOut, () => sharedClient.signOut(), err => { throw err; });

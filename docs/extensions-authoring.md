@@ -218,6 +218,16 @@ export default definePluginApp((app) => {
 Fill the host `.module-panel-slot` (height 100%, own overflow). Shared `gus-*` /
 `zana-*` CSS classes live in core `global.css` and cascade into plugin panels.
 
+## Save a previewed file
+
+Register a `fileOpener` for each supported extension. To keep the host preview
+visible, render `experimental_Original` inside your opener and add your save
+action beside it. Send `path` and `source` to the plugin server. Read the file
+with `zcc.sdk.files.readProject`, which enforces the Project and thread boundary
+for both workspace and thread-storage sources. Store a copy of the text if the
+saved item should outlive the original file or thread. The Artifacts plugin in
+`plugins/artifacts/` uses this pattern.
+
 ## Custom notification sounds
 
 Users can choose their own MP3, WAV, or OGG directly in **Settings → Notifications**

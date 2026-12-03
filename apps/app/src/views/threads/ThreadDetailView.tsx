@@ -16,6 +16,7 @@ import { mergeTimelinePages, type ThreadContextWindowUsage, type TimelineRow } f
 import { type TimelineViewWorkflowWorkRow } from '@zana-ai/zcc-thread-view';
 import { product } from '../../lib/product-client.js';
 import { ThreadCommandComposer } from '../../components/ThreadCommandComposer.js';
+import { usePanelAgentDraftReply } from '../../components/thread/secondary-panel/PanelAgentDraftContext.js';
 import { useMobileThreadControlsTarget, useMobileThreadTitleTarget } from '../../components/useMobileThreadTitleTarget.js';
 import { ThreadTimeline } from '../../components/thread/ThreadTimeline.js';
 import { ThreadDiffPanel } from '../../components/thread/ThreadDiffPanel.js';
@@ -933,6 +934,8 @@ function ThreadDetailBody({
   );
 
   const awaitingUser = pendingInteractions.length > 0 || timelineRowsAwaitUser(rows);
+  usePanelAgentDraftReply(threadId, rows, maxSeqRef.current, embedded && timelineEnabled
+    && status === 'idle' && !timelineLoading && !awaitingUser && !loadError && !archivedAt);
 
   const loadOlderHistory = async () => {
     const cursor = olderCursorRef.current;

@@ -3,7 +3,7 @@ import { usePluginAssistantPageContext } from '../plugins/plugin-assistant-conte
 import { z } from 'zod';
 import { promptInputSchema, type PluginPageContext, type PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowUp, Laptop, Minimize2, Paperclip, Square } from 'lucide-react';
 import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 import { useNavigate } from 'react-router-dom';
@@ -91,8 +91,10 @@ import { COMPOSER_TERMINAL_COMMAND, parseComposerTerminalCommand, submitComposer
 import '../styles/mobile-composer.css';
 import { setBasicUiMode, useBasicUi } from '../lib/basic-ui.js';
 import { BasicProjectPicker } from './basic/BasicProjectPicker.js';
+import { capturePanelAgentPromptContext, PanelAgentDraftContext } from './thread/secondary-panel/PanelAgentDraftContext.js';
 
 export type ThreadSendMode = 'start' | 'auto' | 'steer' | 'queue-if-active' | 'steer-if-active';
+type NewThreadRequest = Omit<Parameters<typeof product.threads.create>[0], 'input'> & { input: PromptInput[] };
 
 export interface ThreadCommandComposerProps extends ComposerProjectSelectionProps {
   project?: Project;
@@ -119,6 +121,9 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
   /** Focus the prompt after mounting (hub/browse create-plugin seed). */
   autoFocus?: boolean;
   onCreated?: (threadId: string) => void;
+  /** Let the destination create the thread from the same prepared prompt and run settings. */
+  onSubmitNewThread?: (request: NewThreadRequest) => void | Promise<void>;
+  promptPlaceholder?: string;
   /** Overrides the "open new threads" preference; side-panel composers stay put. */
   navigateOnCreate?: boolean;
   /**
@@ -173,6 +178,8 @@ function ThreadComposerContent({
   initialReferences,
   autoFocus = false,
   onCreated,
+  onSubmitNewThread,
+  promptPlaceholder,
   navigateOnCreate: navigateOnCreateOverride,
   pluginPanel,
   onRunTerminal,
@@ -184,6 +191,7 @@ function ThreadComposerContent({
 }: ThreadCommandComposerProps) {
   const basic = useBasicUi();
   const capturePageContext = usePluginAssistantPageContext();
+  const panelAgentDraftContext = useContext(PanelAgentDraftContext);
   const session = useComposerSession(threadId ? JSON.stringify(['thread', threadId]) : undefined);
   const compact = useCompactLayout();
   const navigate = useNavigate();
@@ -216,7 +224,8 @@ function ThreadComposerContent({
   const hosts = useHosts();
   const threads = useThreads((s) => s.threads);
   const currentThread = threadId ? threads.find((row) => row.id === threadId) : undefined;
-  const [hostId, setHostId] = useComposerSetting(session, 'modern.hostId', () => initialHostId ?? defaultHostId(hosts, selectedProject));
+  const [draftHostId, setHostId] = useComposerSetting(session, 'modern.hostId', () => initialHostId ?? defaultHostId(hosts, selectedProject));
+  const hostId = onSubmitNewThread && initialHostId ? initialHostId : draftHostId;
   // A thread's catalogue scope (project + host + environment) must come from one record;
   // the composer project can still be the preferred fallback while the thread view loads.
   const scopeProject = currentThread?.projectId
@@ -436,9 +445,9 @@ function ThreadComposerContent({
   const localCommands = useMemo(() => onRunTerminal ? [COMPOSER_TERMINAL_COMMAND] : [], [onRunTerminal]);
   const field = useComposerPromptField({
     ariaLabel: 'Message',
-    placeholder: threadId
+    placeholder: promptPlaceholder ?? (threadId
       ? 'Ask for a follow-up. @ to mention files, folders, or threads'
-      : 'Ask anything. @ to mention files, folders, or threads',
+      : 'Ask anything. @ to mention files, folders, or threads'),
     testId: 'thread-command-input',
     hostId: catalogHostId,
     hostConnected: catalogHostConnected,
@@ -632,11 +641,38 @@ function ThreadComposerContent({
   }, [hostAction, hostBusy, hosts, runPeerDaemon]);
 
   const currentVoiceOwner = useRef<string | null>(voiceOwner);
+  const preparedImages = useRef<{ key: string; paths: string[] } | null>(null);
   currentVoiceOwner.current = voiceOwner;
   useEffect(() => {
     currentVoiceOwner.current = voiceOwner;
     return () => { currentVoiceOwner.current = null; };
   }, [voiceOwner]);
+  const persistPromptImages = useCallback(async (...args: [
+    projectId: string,
+    images: (Parameters<typeof persistComposerImages>[1][number] & { id: string })[],
+    onProgress?: (ratio: number) => void
+  ]) => {
+    if (!onSubmitNewThread) return persistComposerImages(...args);
+    const [projectId, images] = args;
+    const key = JSON.stringify([projectId, ...images.map(image => image.id)]);
+    if (preparedImages.current?.key === key) return preparedImages.current.paths;
+    // Reuse the uploaded paths on retry so the destination can recognize the same submission.
+    const paths = await persistComposerImages(...args);
+    preparedImages.current = { key, paths };
+    return paths;
+  }, [onSubmitNewThread]);
+  const createNewThread = useCallback(async (request: NewThreadRequest, failureMessage: string) => {
+    if (onSubmitNewThread) {
+      await onSubmitNewThread(request);
+      preparedImages.current = null;
+      return null;
+    }
+    const created = await product.threads.create(request);
+    if (!created.ok) throw new Error(created.message ?? failureMessage);
+    upsertThread(created.value);
+    return created.value;
+  }, [onSubmitNewThread, upsertThread]);
+
   const sendRecording = () => {
     if (basicLaunchNeedsAdvanced) return;
     if (composerModeError) { setError(composerModeError); return; }
@@ -650,12 +686,20 @@ function ThreadComposerContent({
     const selected = pinnedProject ?? projects.find(row => row.id === projectId);
     if (busy || sendBlocked || hostSendBlocked || providerCliBlocked || followUpSubmitBlocked) return;
     if (!threadId && (!selected || !resolvedProviderId || !options.rosterReady || !isOfferedModernProvider(options.registeredProviderIds, resolvedProviderId))) return;
+    let draftContext: PromptInput | undefined;
+    try {
+      draftContext = capturePanelAgentPromptContext(panelAgentDraftContext);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not capture the page draft');
+      return;
+    }
     voice.stop(async transcript => {
       const applied = applyComposerWorkMode({ ...snapshot, text: [snapshot.text, transcript].filter(Boolean).join('\n') }, selectedComposerMode?.usesSlashPlan ? 'plan' : 'agent');
       const text = applied.text;
       try {
-        const paths = images.length ? await persistComposerImages(selected?.id ?? projectId!, images) : [];
-        const input = [{type:'text' as const, text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
+        const paths = images.length ? await persistPromptImages(selected?.id ?? projectId!, images) : [];
+        const input: PromptInput[] = [{type:'text', text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
+        if (draftContext) input.push(draftContext);
         if (threadId) {
           await product.threads.send(threadId, input, resolveThreadSendMode({pickerMode:composerSendMode, modifierEnter:false}), {
             ...(pageContext ? { pageContext } : {}),
@@ -664,15 +708,13 @@ function ThreadComposerContent({
           });
           dispatchThreadMessageSent(threadId);
         } else {
-          const created = await product.threads.create({projectId:selected!.id, providerId:resolvedProviderId!, input,
+          const created = await createNewThread({projectId:selected!.id, providerId:resolvedProviderId!, input,
             hostId, environment:selected!.quickAgent && foreignHost ? {kind:'personal'} : workspace,
             cwd:foreignHost ? undefined : selected!.path, permissionMode, serviceTier, model:options.model, reasoningLevel:options.reasoningLevel,
-            acpMode:selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue, pluginPanel: panelAtSubmission(pluginPanel, pageContext), ...(pageContext ? { pageContext } : {})});
-          if (!created.ok) throw new Error(created.message ?? 'Could not send voice message');
-          upsertThread(created.value);
-          if (currentVoiceOwner.current === voiceOwner) {
-            onCreated?.(created.value.id);
-            if (navigateOnCreate) navigate(getThreadRoutePath(created.value.id, route.isProjectFocused ? route.focusedProjectId : undefined));
+            acpMode:selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue, pluginPanel: panelAtSubmission(pluginPanel, pageContext), ...(pageContext ? { pageContext } : {})}, 'Could not send voice message');
+          if (created && currentVoiceOwner.current === voiceOwner) {
+            onCreated?.(created.id);
+            if (navigateOnCreate) navigate(getThreadRoutePath(created.id, route.isProjectFocused ? route.focusedProjectId : undefined));
           }
         }
         if (field.clearIfRevision(revision) && !threadId) options.resetForNewThread();
@@ -762,13 +804,14 @@ function ThreadComposerContent({
     setBusy(true);
     setUploadProgress(field.images.length > 0 ? 0 : null);
     try {
+      const draftContext = capturePanelAgentPromptContext(panelAgentDraftContext);
       const imagePaths = field.images.length === 0
         ? []
-        : await persistComposerImages(persistProjectId!, field.images, (ratio) => {
+        : await persistPromptImages(persistProjectId!, field.images, (ratio) => {
           setUploadProgress(ratio);
         });
       setUploadProgress(null);
-      const input = [
+      const input: PromptInput[] = [
         ...(text.trim() ? [{ type: 'text' as const, text, mentions: applied.mentions, ...(applied.references ? { references: applied.references } : {}) }] : []),
         ...imagePaths.map((path) => ({ type: 'localImage' as const, path })),
         ...field.restoredAttachments
@@ -777,6 +820,7 @@ function ThreadComposerContent({
         setError('Enter a message first');
         return;
       }
+      if (draftContext) input.push(draftContext);
       if (threadId) {
         // Queued messages belong in the queue card until the server starts them.
         if (sendMode !== 'queue-if-active') dispatchOptimisticUserMessage(threadId, text, imagePaths);
@@ -798,7 +842,7 @@ function ThreadComposerContent({
         }
         return;
       }
-      const created = await product.threads.create({
+      const created = await createNewThread({
         projectId: selected!.id,
         providerId: resolvedProviderId!,
         input,
@@ -812,18 +856,13 @@ function ThreadComposerContent({
         acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue,
         pluginPanel: panelAtSubmission(pluginPanel, pageContext),
         ...(pageContext ? { pageContext } : {})
-      });
-      if (!created.ok) {
-        setError(created.message ?? 'Could not create thread');
-        return;
-      }
-      upsertThread(created.value);
+      }, 'Could not create thread');
       if (field.clearIfRevision(revision)) options.resetForNewThread();
-      if (currentVoiceOwner.current !== voiceOwner) return;
-      onCreated?.(created.value.id);
+      if (!created || currentVoiceOwner.current !== voiceOwner) return;
+      onCreated?.(created.id);
       if (navigateOnCreate) {
         navigate(getThreadRoutePath(
-          created.value.id,
+          created.id,
           route.isProjectFocused ? route.focusedProjectId : undefined
         ));
       }
@@ -835,6 +874,7 @@ function ThreadComposerContent({
     }
   }, [
     capturePageContext,
+    panelAgentDraftContext,
     permissionSelectionError,
     composerModeError,
     busy,
@@ -850,6 +890,8 @@ function ThreadComposerContent({
     navigate,
     navigateOnCreate,
     onCreated,
+    createNewThread,
+    persistPromptImages,
     onRunTerminal,
     serviceTier,
     options.model,    options.reasoningLevel,
@@ -870,7 +912,6 @@ function ThreadComposerContent({
     composerSendMode,
     followUpSubmitBlocked,
     threadId,
-    upsertThread,
     workspace,
     hostId,
     foreignHost,

@@ -6,6 +6,7 @@ import { ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, Panel
 import { ZanaIcon } from '../icons/ZanaIcon.js';
 import { SidebarResizer } from '../SidebarResizer.js';
 import { SidebarFooterSlot } from '../sidebar/SidebarFooterSlot.js';
+import { SidebarAccountButton } from '../sidebar/SidebarAccountButton.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { MobileActionSheet } from '../MobilePageHeader.js';
 import { useData } from '../../store.js';
@@ -15,8 +16,9 @@ import { useHosts, primaryHost } from '../../hooks/useHosts.js';
 import { getScopedProjectId } from '../../lib/windowScope.js';
 import { getNewThreadRoutePath, getRootRoutePath, getSettingsRoutePath, getThreadRoutePath, threadIdFromPath } from '../../lib/route-paths.js';
 import { isBasicUiRouteSupported, setBasicUiMode, useBasicUi, type BasicUiMode } from '../../lib/basic-ui.js';
-import { basicPageDestination, isBasicShortcut } from '../../lib/basic-view-page.js';
+import { basicPageDestination, basicSidebarSections, isBasicSidebarResourcePath } from '../../lib/basic-view-page.js';
 import { inlineProfileBotPanels } from '../../lib/profile-destinations.js';
+import { useRouteState } from '../../hooks/useRouteState.js';
 import { threadRailStatus } from '../fleet-item.js';
 import { isUnreadThread } from '../../lib/unread-threads.js';
 import { basicConversationRows, groupBasicConversationRows, type BasicConversationRow } from './basic-conversation-rows.js';
@@ -27,6 +29,7 @@ import { product } from '../../lib/product-client.js';
 import { useBasicConversationView } from './basic-conversation-view.js';
 import { useArchivedConversations } from './useArchivedConversations.js';
 import { listNavPanels, subscribePluginSlots } from '../../plugins/plugin-slots.js';
+import { pluginSidebarPanelHref, registeredPluginNavPanelHref } from '../../plugins/plugin-nav-href.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
 import './basic-ui.css';
 
@@ -127,17 +130,13 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   const pathname = useRef(location.pathname);
   pathname.current = location.pathname;
   const activeId = threadIdFromPath(location.pathname) ?? null;
+  const { pluginSubPath } = useRouteState();
   const scopedProjectId = getScopedProjectId();
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const panels = useSyncExternalStore(subscribePluginSlots, listNavPanels, listNavPanels);
   const basicDestinations = views?.destinations;
-  const selectedDestinations = new Map(basicDestinations?.filter(isBasicShortcut).map(row => [row.id, row]));
-  const sectionPanels = panels.flatMap(panel => {
-    const Section = panel.experimental_basicSidebarSection;
-    const destination = selectedDestinations.get(`panel:${panel.pluginId}/${panel.id}`);
-    return Section && (!views?.useProfileRail || destination) ? [{ panel, Section, destination }] : [];
-  });
+  const sectionPanels = basicSidebarSections(panels, views);
   const inlineDestinationIds = new Set(sectionPanels.flatMap(({ destination }) => destination ? [destination.id] : []));
   const searchLabel = sectionPanels.length ? 'Search chats and bots' : 'Search chats';
   const activeDestinationId = inlineDestinationIds.size > 0 && basicDestinations
@@ -260,6 +259,13 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
           pluginId={panel.pluginId} generation={panel.generation}>
           <Section searchQuery={query} compact={Boolean(dismissMobileNav)} activeThreadId={activeId} projectIds={eligibleProjectIds}
             openThread={openThread} registerThreads={registerThreads}
+            activePanelSubPath={location.pathname.startsWith(registeredPluginNavPanelHref(panel) + '/') ? pluginSubPath : undefined}
+            openPanel={!scopedProjectId && panel.experimental_basicSidebarPathPrefix ? subPath => {
+              const target = pluginSidebarPanelHref(panel, subPath);
+              if (!target || !isBasicSidebarResourcePath(target, panel)) return;
+              void navigate(target, { state: viewState });
+              onNavigate();
+            } : undefined}
             viewBotPins={inlinePinPanels.has(panel) ? views?.viewBotPinsFor(panel.pluginId) : undefined}
             panelLink={destination?.href && <Link to={destination.href} state={viewState}
               aria-current={activeDestinationId === destination.id ? 'page' : undefined} onClick={onNavigate}>
@@ -291,14 +297,17 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       </nav>
     </div>
     <SidebarFooterSlot />
-    {!scopedProjectId && <Link className="sidebar-utility-button sidebar-utility-button--settings" to={getSettingsRoutePath()}
-      aria-label="Settings" title="Settings" onClick={event => {
-        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        setBasicUiMode('advanced');
-        onNavigate();
-      }}>
-      <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
-    </Link>}
+    {!scopedProjectId && <div className="basic-ui-account-actions">
+      <SidebarAccountButton />
+      <Link className="sidebar-utility-button sidebar-utility-button--settings" to={getSettingsRoutePath()}
+        aria-label="Settings" title="Settings" onClick={event => {
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          setBasicUiMode('advanced');
+          onNavigate();
+        }}>
+        <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
+      </Link>
+    </div>}
     {!views && <p className="basic-ui-sidebar-note">More tools are available in Advanced.</p>}
     {!dismissMobileNav && <SidebarResizer />}
   </aside>;

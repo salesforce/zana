@@ -325,6 +325,20 @@ export function createAttachedProductPluginService(
       );
       return { id: thread.id };
     },
+    sendThreadInput: async ({ pluginId, threadId, input, mode, execution, messageSource, agentContext }) => {
+      const existing = getConversationThread(ctx.db, threadId);
+      if (!existing || existing.originPluginId !== pluginId || existing.archivedAt != null) {
+        throw new Error('Sending structured input requires an active conversation owned by the plugin');
+      }
+      const attributed: typeof input = agentContext
+        ? [{ type: 'text', text: agentContext, mentions: [], visibility: 'agent-only' }, ...input]
+        : input;
+      const thread = await sendConversationTurn(ctx, threadId, attributed, mode ?? 'start', execution, {
+        origin: 'user',
+        ...(messageSource ? { messageSource } : {})
+      });
+      return { id: thread.id };
+    },
     stopThread: async ({ threadId }) => {
       await stopConversation(ctx, threadId);
       return { ok: true as const };

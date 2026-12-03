@@ -83,13 +83,13 @@ test('builds, previews, adds and updates the same authored page from the view ed
   const page = app.window;
   await page.setViewportSize({width: 1440, height: 950});
   await page.evaluate(binary => window.cc.config.set({claudeBinary: binary}), installIntentProvider(home));
-  const editor = page.getByRole('dialog', {name: 'Customize view', exact:true});
+  const editor = page.getByRole('region', {name: 'Customize view', exact:true});
   const switcher = page.locator('.work-mode-switch > summary:visible').first();
   async function propose(instruction: string, action: string) {
     await switcher.click();
     await page.getByRole('button', {name:'Customize view', exact:true}).click();
-    await editor.getByRole('button', {name:'Customize with AI'}).click();
-    await editor.getByRole('textbox', {name:'What would you like to change?'}).fill(instruction);
+    await editor.getByRole('button', {name:'Build or edit a plugin page'}).click();
+    await editor.getByRole('textbox', {name:'Describe the page or changes'}).fill(instruction);
     await editor.getByRole('button', {name:'Suggest changes'}).click();
     await expect(editor.getByRole('button', {name:action, exact:true})).toBeVisible();
   }

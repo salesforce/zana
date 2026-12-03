@@ -1,0 +1,73 @@
+# Organizations and shared Project files
+
+Open **Organizations and shared Projects** on your Zana Connect account page. From a connected desktop, open **Settings → Remote access → Shared Projects**. A shared Project gives people a place to publish files, review a particular version and browse folders someone has linked from a paired Zana server. Team members use their own Connect accounts.
+
+## Invite teammates and choose access
+
+1. Create an organization. You become its first Owner. A teammate can find their Connect account ID on the shared Projects page.
+2. In the organization's **People** view, invite that account and choose a role. The recipient opens **Organizations and shared Projects** in their own account to accept or decline. An invitation expires after seven days. An organization manager can cancel a pending invitation.
+3. Create a Project. **Private** shares it with named organization members. **Organization** makes it accessible to everyone in the organization, including members who join later. Change visibility or individual grants from the Project's **Access** view.
+4. Use the organization selector to switch between memberships. A copied file link opens the specified Project and checks the signed-in reader's current access.
+
+| Organization role | What the member can do |
+| --- | --- |
+| Owner | Manage membership and roles, including other Owners. The organization retains at least one Owner. |
+| Admin | Invite and manage non-Owner members. Manage sharing for Projects they can open. |
+| Operator | Create Projects, publish files and comment on file versions in Projects they can open. Manage sharing for Projects they create or take over. |
+| Viewer | Open accessible Projects, read version history and comments, browse linked folders, and download files. |
+
+Owners and Admins can also create Projects and publish files. A private Project requires a named grant, including for an organization Owner or Admin. Sharing a Project grants access to its shared content. Computer pairing, terminals, agent runs and local checkout writes retain their separate permissions.
+
+## Publish a version for review
+
+In a Project's **Files** view choose **Upload a file**. Keep its name or enter a relative destination such as `releases/demo.zip`. You can publish a single source file, a full-stack source archive, an image, a PDF, or an exported HTML or Markdown artifact. Export a local task attachment or artifact to share it through the same flow.
+
+Open a file to download it, preview supported text, copy a link to its selected version, or leave a review comment. Paste the version link into a Task comment when a review or assignment depends on those exact bytes. **Publish a new version** keeps earlier downloads and discussions available. A concurrent publication prompts the writer to refresh before replacing the current version. An optional HTTPS preview URL opens the running app at its own host with that host's access rules.
+
+Connect keeps saved versions available when the original computer is offline. The upload form shows your deployment’s file limit. With large-file storage enabled, the default is **100 MiB per version** and **1 GiB across all versions in a Project**. Files up to 4 MiB are saved in the database. Larger files upload directly to private object storage. The form shows transfer progress and lets you cancel during preparation or transfer, or retry after an interruption. Connect checks the size, SHA-256 checksum, current write access and expected revision before publishing the version.
+
+A Project holds up to 256 files and a file holds up to 32 versions. On a database-only deployment the limits are 4 MiB per version and 64 MiB per Project. A Project manager can remove a file and its history. Removing a person's access stops future reads, including through copied links. A person who already downloaded a file keeps that copy.
+
+## Link a live folder from a Zana server
+
+A Project manager can choose a paired server they own, one of its registered Projects, and a top-level folder to share. Choose a folder intended for your teammates. New and changed files under it become available as the checkout changes. Readers can browse subfolders, download supported files or copy a live file link. The server and its execution machine must be reachable. Live downloads support files up to 4 MiB. The Project browser skips hidden entries and selected dependency and build directories, and lists up to 2,000 entries per folder. You can upload a build output directly as a saved file.
+
+Use **Save version to Project files** on a live file to review an exact copy and comment on it even after the source computer goes offline. **Unlink** ends live access to the folder. Saved versions remain in the Project until a manager removes them. Removing the publisher's Project management access also removes their folder grant.
+
+## Deployment
+
+Use the same Connect deployment as your accounts, with its database migrations applied. The Connect database holds organizations, grants, paths, version metadata, small files and upload reservations. Each download checks Project access in Connect. Large files stream through the server to the authorized reader. Live folders additionally require the updated Zana product server, an enrolled execution machine, and the Connect front door that serves the server's active tunnel. The standalone Next development site can serve saved files without that tunnel. Existing personal Projects and artifact publication groups keep their original membership and sharing scope.
+
+### Enable large saved files on Heroku
+
+1. Deploy the updated Connect server and website to every dyno, allowing the additive database migration to finish. Existing saved files and version links continue to work. Enable storage after all dynos run this release. Once a Project has external revisions, keep the bucket and use a server version that supports them.
+2. Create a private general-purpose Amazon S3 bucket with Block Public Access enabled. Give the Connect service credentials for `s3:PutObject`, `s3:GetObject`, `s3:PutObjectTagging` and `s3:DeleteObject` on `arn:aws:s3:::YOUR_BUCKET/project-files/*`. The deployment uses the standard AWS SDK credential chain. Set any required KMS key permissions when using a customer-managed encryption key. Keep credentials on the server.
+3. Configure bucket CORS for the exact HTTPS origin of the signed-in Connect website. For example, a deployment at `https://zana-ide.com` uses the policy below. Substitute your origin before applying it.
+4. Add a bucket lifecycle expiration rule with **both** prefix `project-files/` and object tag `zana-state=pending`, expiring pending objects after two days. Each signed URL allows 15 minutes to start a PUT. A reservation allows up to 24 hours to finish the transfer and publish its version. Retrying an interrupted transfer can send the file again, while retrying after the transfer was acknowledged can finish publication without resending the bytes. Connect tags a verified object as published before recording its version. The hosted process periodically deletes abandoned and removed objects and retries on failure. The lifecycle rule also expires a PUT that finishes after cleanup. On a versioned bucket configure an appropriate noncurrent-version expiration policy for the prefix to reclaim storage after deletions.
+5. Set the following Heroku config vars. Configure the same values and credentials on every Connect dyno. S3-compatible providers must support signed conditional PUT, SHA-256 checksums on PUT, HEAD and GET, and object tagging. A bucket can serve several Projects. Connect assigns each upload a unique key under its Project ID.
+
+| Config var | Value |
+| --- | --- |
+| `PROJECT_FILES_USE_BUCKETEER` | Set to `1` to use the Heroku Bucketeer attachment. Connect reads its bucket, region and credentials directly from the add-on. |
+| `PROJECT_FILES_S3_BUCKET` | Private bucket name when configuring your own S3 storage |
+| `PROJECT_FILES_S3_REGION` | Bucket region for your own S3 storage |
+| `PROJECT_FILES_S3_ENDPOINT` | Optional HTTPS endpoint for an S3-compatible provider. AWS S3 uses its regional endpoint by default. |
+| `PROJECT_FILES_MAX_FILE_MIB` | Optional whole MiB per version, default 100, maximum 2047 |
+| `PROJECT_FILES_MAX_PROJECT_MIB` | Optional whole MiB across versions and reservations, default 1024, at least the file limit |
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://zana-ide.com"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["content-type", "if-none-match", "x-amz-checksum-sha256", "x-amz-tagging"],
+    "MaxAgeSeconds": 300
+  }
+]
+```
+
+Organization and Project permissions apply to small and large files alike. The browser receives a short-lived PUT URL bound to one object, size and checksum. Anyone opening a saved link signs in with their own account. The bucket needs no public-read policy. Cancellation holds the reservation for up to 15 more minutes to account for an already issued URL. Removed large revisions can count toward the Project quota until cleanup runs. Back up the database and bucket together. [Amazon S3 presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
+
+To check the invitation, file review and revocation flow locally, run `node --test website/scripts/shared-projects-browser.mjs` from the repository root. The check uses two isolated browser sessions and a temporary SQLite database. Use a Node runtime compatible with the installed SQLite addon and an installed Playwright Chromium or Chrome browser.
+
+To include a full 100 MiB upload, download, checksum and access revocation through two browser sessions, run `ZCC_CONNECT_TEST_LARGE_FILES=1 node --test website/scripts/shared-projects-browser.mjs`. This opt-in check requires Docker and the cached image `minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e`. It creates and removes a disposable loopback object store with generated test credentials.

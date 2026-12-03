@@ -8,6 +8,7 @@ import { BotMemory } from './src/BotMemory.js';
 import { HelperLibrary } from './src/helper/HelperLibrary.js';
 import { BotFiles } from './src/BotFiles.js';
 import { BotConversations } from './src/BotConversations.js';
+import { BotChannel, botChannelPath } from './src/BotChannel.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
@@ -409,7 +410,8 @@ const sidebarDialogCss = `
 .bt-basic-dialog .bt-create { min-width: 0; }
 `;
 
-function useOpenBotThread(activeThreadId: string | null, openThread: (threadId: string) => void) {
+/** Hosts without Basic sidebar panel navigation still expose the earlier chat. */
+function useOpenLegacyChat(activeThreadId: string | null, openThread: (threadId: string) => void) {
   const rpc = useRpc();
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState('');
@@ -419,7 +421,7 @@ function useOpenBotThread(activeThreadId: string | null, openThread: (threadId: 
     setOpenError('');
     return () => { attempt.current++; };
   }, [activeThreadId]);
-  async function openBot(botId: string) {
+  async function open(botId: string) {
     const current = ++attempt.current;
     setOpening(botId);
     setOpenError('');
@@ -432,7 +434,7 @@ function useOpenBotThread(activeThreadId: string | null, openThread: (threadId: 
       if (current === attempt.current) setOpening(null);
     }
   }
-  return { openBot, opening, openError };
+  return { open, opening, openError };
 }
 
 const railListCss = `
@@ -538,8 +540,8 @@ function BotRailOrganize({ basic, pinnedOnly, sort, onShow, onSort, panelLink, e
   </>;
 }
 
-function BotSidebarRow({ bot, basic, current, opening, pinned, toggleViewPin, onOpen, onUpdate, onPinnedRowRemoved }: {
-  bot: BotView; basic: boolean; current: boolean; opening: boolean; pinned: boolean;
+function BotSidebarRow({ bot, basic, current, opening, openLabel, pinned, toggleViewPin, onOpen, onUpdate, onPinnedRowRemoved }: {
+  bot: BotView; basic: boolean; current: boolean; opening: boolean; openLabel: string; pinned: boolean;
   toggleViewPin?(botId: string): void;
   onOpen(): void; onUpdate(): Promise<void>; onPinnedRowRemoved?(): void;
 }) {
@@ -608,7 +610,7 @@ function BotSidebarRow({ bot, basic, current, opening, pinned, toggleViewPin, on
         role="dialog" aria-label={label} onKeyDown={event => {
           if (event.key === 'Escape') { event.stopPropagation(); close(); }
         }}>
-        <button type="button" disabled={opening} onClick={() => { close(); onOpen(); }}>Open chat</button>
+        <button type="button" disabled={opening} onClick={() => { close(); onOpen(); }}>{openLabel}</button>
         {!basic && <button type="button" onClick={() => { close(); navigate.toPluginPanel('bots', { subPath: bot.id }); }}>Open bot profile</button>}
         <button type="button" disabled={busy} onClick={() => { close(); void togglePinned(trigger.current); }}>
           {pinned ? 'Unpin bot' : 'Pin bot'}
@@ -619,19 +621,28 @@ function BotSidebarRow({ bot, basic, current, opening, pinned, toggleViewPin, on
   </>;
 }
 
-export function BasicBots({ activeThreadId, openThread, panelLink, viewBotPins, ...scope }: BasicSidebarSectionProps) {
-  return <BotSidebar activeThreadId={activeThreadId} openThread={openThread} panelLink={panelLink} viewBotPins={viewBotPins} basic={scope} />;
+export function BasicBots({ activeThreadId, activePanelSubPath, openThread, openPanel, panelLink, viewBotPins, ...scope }: BasicSidebarSectionProps) {
+  return <BotSidebar activeThreadId={activeThreadId} activePanelSubPath={activePanelSubPath} openThread={openThread}
+    openPanel={openPanel} panelLink={panelLink} viewBotPins={viewBotPins} basic={scope} />;
 }
 
 export function AdvancedBots(props: PluginSidebarSectionProps) {
   return <BotSidebar {...props} />;
 }
 
-function BotSidebar({ activeThreadId, openThread, panelLink, dragHandle, onNavigate, viewBotPins, basic }: PluginSidebarSectionProps & {
+function BotSidebar({ activeThreadId, activePanelSubPath, openThread, openPanel, panelLink, dragHandle, onNavigate, viewBotPins, basic }: PluginSidebarSectionProps & {
   basic?: Pick<BasicSidebarSectionProps, 'compact' | 'projectIds' | 'registerThreads' | 'searchQuery'>;
 }) {
   const { bots, loaded, error, refresh } = useBotList();
-  const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
+  const navigate = useZccNavigate();
+  const legacy = useOpenLegacyChat(activeThreadId, openThread);
+  const legacyNavigation = Boolean(basic && !openPanel);
+  const openBot = (botId: string) => {
+    const subPath = botChannelPath(botId);
+    if (openPanel) openPanel(subPath);
+    else if (legacyNavigation) void legacy.open(botId);
+    else navigate.toPluginPanel('bots', { subPath });
+  };
   const [expandedOverride, setExpanded] = useState<boolean>();
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [sort, setSort] = useState<BotRailSort>('pinned');
@@ -716,7 +727,7 @@ function BotSidebar({ activeThreadId, openThread, panelLink, dragHandle, onNavig
       setFilter('');
       if (basic) {
         setShowAll(true);
-        void openBot(id);
+        openBot(id);
       }
       void refresh();
     }} />}
@@ -740,14 +751,15 @@ function BotSidebar({ activeThreadId, openThread, panelLink, dragHandle, onNavig
     </div>}
     <div id={branchId} className="sidebar-projects-body" hidden={!expanded}>
       {error && <p className="bt-rail-note" role="alert">Couldn’t load bots. <button type="button" onClick={() => void refresh()}>Retry</button></p>}
-      {openError && <p className="bt-rail-note" role="alert">{openError}</p>}
+      {legacyNavigation && legacy.openError && <p className="bt-rail-note" role="alert">{legacy.openError}</p>}
       {!error && !matches.length && <div className="list-empty" role="status">
         {!loaded ? 'Loading bots…' : query ? <>No bots match &ldquo;{filter}&rdquo;.</> : pinnedOnly ? 'No pinned bots.' : 'No bots yet.'}
       </div>}
       <div id={listId}>
         {expanded && visible.map(({ bot, pin }) => <BotSidebarRow key={bot.id} bot={bot} basic={Boolean(basic)} pinned={pin !== undefined}
-          current={!!activeThreadId && activeThreadId === bot.mainThreadId} opening={opening === bot.id}
-          toggleViewPin={viewBotPins?.toggle} onOpen={() => void openBot(bot.id)} onUpdate={refresh}
+          current={activePanelSubPath === botChannelPath(bot.id) || Boolean(activeThreadId && activeThreadId === bot.mainThreadId)}
+          opening={legacyNavigation && legacy.opening === bot.id} openLabel={legacyNavigation ? 'Open chat' : 'Open channel'}
+          toggleViewPin={viewBotPins?.toggle} onOpen={() => openBot(bot.id)} onUpdate={refresh}
           onPinnedRowRemoved={onlyPinned ? () => (basic ? headingRef : filterInput).current?.focus() : undefined} />)}
       </div>
       {canShowMore && <button type="button" className="bt-basic-more" aria-expanded={showAll} aria-controls={listId}
@@ -759,7 +771,13 @@ function BotSidebar({ activeThreadId, openThread, panelLink, dragHandle, onNavig
 }
 
 export function BotsPanel({ subPath = '' }: { subPath?: string } = {}) {
-  return <BotsPanelView key={subPath} initialBotId={subPath || null} />;
+  const [, botId, profile] = /^channel\/([^/]+)(\/profile)?$/.exec(subPath) ?? [];
+  if (botId && !profile) {
+    return <div className="bt-root"><style>{CSS}</style>
+      <BotChannel key={botId} botId={botId} avatar={(bot, size) => <BotAvatar bot={bot} size={size} />} />
+    </div>;
+  }
+  return <BotsPanelView key={subPath} initialBotId={(botId || subPath) || null} />;
 }
 
 function BotsPanelView({ initialBotId }: { initialBotId: string | null }) {
@@ -870,7 +888,7 @@ function CreateBot(props: CreateBotProps & { canCancel: boolean; nameField?: Ref
         <BotAvatar bot={preview} size={64} live />
         <div className="bt-hero-text">
           <h2>Create a bot</h2>
-          <p>Give your bot a role. Message it in Home, or open a separate chat for a task.</p>
+          <p>Give this bot a personality and a channel for conversations. Routines post updates on a schedule, and the bot can run background jobs.</p>
         </div>
       </div>
       <div className="bt-chips"><span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats follow local provider permissions.">Full access in Home</span></div>
@@ -1027,6 +1045,7 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
   const rpc = useRpc();
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState('');
+  const navigate = useZccNavigate();
   const wake = useAction(bot.id);
   const catalog = useCatalog('');
   const machines = useMachines(bot.projectId, active);
@@ -1035,12 +1054,11 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
     : bot.hostId && machines ? 'Machine unavailable' : null;
   const jobs = useJobs(bot.id, active);
   const state = botState(bot);
-  const hasThread = Boolean(bot.mainThreadId) && (state === 'working' || state === 'asleep');
   const projectName = catalog.data?.projects.find((row) => row.id === bot.projectId)?.name ?? (catalog.data || catalog.error ? bot.projectId : '…');
 
   async function chat() {
-    if (hasThread) {
-      openChat(bot, bot.mainThreadId!);
+    if (bot.mainThreadId && state !== 'missing') {
+      openChat(bot, bot.mainThreadId);
       return;
     }
     setOpening(true);
@@ -1068,7 +1086,8 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
           <span className="bt-meta">{projectName}{machineLabel && ` · ${machineLabel}`} · <span className="bt-chip is-warn" title="Home and its background work use full access. Topic chats use the local provider’s permission settings.">{topicThreadId ? 'Topic permissions' : 'Full access in Home'}</span></span>
         </div>
         {!profile && <div className="bt-actions">
-          <button type="button" className="bt-btn is-primary" disabled={opening || state === 'unknown'}
+          <button type="button" className="bt-btn is-primary" onClick={() => navigate.toPluginPanel('bots', { subPath: botChannelPath(bot.id) })}>Open channel</button>
+          <button type="button" className="bt-btn" disabled={opening || state === 'unknown'}
             onClick={() => void chat()}>{opening ? 'Opening…' : 'Chat'}</button>
           {state === 'asleep' && (
             <button type="button" className="bt-btn" disabled={wake.busy}
@@ -1089,7 +1108,6 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
       </div>
       {/* Every panel stays mounted so unsaved edits and scroll survive a tab switch. */}
       <div role="tabpanel" id={`${tabsId}-panel-details`} aria-labelledby={`${tabsId}-tab-details`} hidden={tab !== 'details'}>
-        {!profile && !hasThread && <StartConversation bot={bot} state={state} onStarted={(threadId) => openChat(bot, threadId)} />}
         <BotConversations key={bot.id} botId={bot.id} visible={active && tab === 'details'}
           open={(threadId, title) => openChat({ name: title ? bot.name + ' · ' + title : bot.name }, threadId)} />
         <Details bot={bot} jobs={jobs} topicThreadId={topicThreadId} openLibrary={() => setTab('library')} visible={active && tab === 'details'} />
@@ -1105,45 +1123,6 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
         <Settings bot={bot} onDeleted={onDeleted} visible={active && tab === 'settings'} />
       </div>
     </div>
-  );
-}
-
-function StartConversation({ bot, state, onStarted }: { bot: BotView; state: BotState; onStarted(threadId: string): void }) {
-  const rpc = useRpc();
-  const [text, setText] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  if (state === 'unknown') {
-    return <Section label="Conversation"><p role="status" className="bt-empty-line">Can&apos;t reach {bot.name}&apos;s thread right now. It will reappear when the host responds.</p></Section>;
-  }
-  const start = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    try {
-      const result = (await rpc.call('send', { bot: bot.id, message: text })) as { threadId?: string } | null;
-      setText('');
-      if (result?.threadId) onStarted(result.threadId);
-    } catch (err) {
-      setError(message(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Section label="Conversation">
-      <form className="bt-form settings-field" aria-label={`Start ${bot.name}`} onSubmit={(event) => void start(event)}>
-        <p className="bt-empty-line">{state === 'missing'
-          ? `${bot.name}'s main thread was deleted. Your next message starts a fresh main thread; routines and memory are kept.`
-          : `${bot.name} has no thread yet. The first message wakes it up and opens the chat beside this page.`}</p>
-        <label className="bt-form-row">Message
-          <textarea aria-label={`Message ${bot.name}`} value={text} rows={3}
-            onChange={(e) => { setText(e.target.value); setError(''); }} placeholder="Introduce yourself and tell me what you can do." />
-        </label>
-        {error && <p role="alert" className="bt-empty-line bt-alert">{error}</p>}
-        <div className="bt-form-footer"><button type="submit" className="bt-btn is-primary" disabled={busy || !text.trim()}>{busy ? 'Starting…' : 'Start conversation'}</button></div>
-      </form>
-    </Section>
   );
 }
 
@@ -1800,5 +1779,7 @@ export default definePluginApp((app) => {
     experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile
   });
   app.slots.experimental_agentsBoardThreadToggle({ id: 'threads', title: 'Bots', icon: 'Bot' });
-  app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarSection: BasicBots, experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel, experimental_profileBots: profileDirectory });
+  app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarPathPrefix: 'channel',
+    experimental_basicSidebarSection: BasicBots, experimental_sidebarSection: AdvancedBots,
+    experimental_activityPanel: BotActivityPanel, experimental_profileBots: profileDirectory });
 });

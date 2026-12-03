@@ -19,6 +19,8 @@ import {
   rememberWindowProfile, saveViewProfile, subscribeViewProfiles, type ViewProfile
 } from '../../lib/view-profiles.js';
 
+type ViewEditorKind = 'customize' | 'duplicate' | 'pins';
+
 export function useWorkModes(displayProfiles: boolean, providersReady: boolean, basic = false) {
   const host = desktopProfileHost();
   const [hydrated, setHydrated] = useState(!host);
@@ -31,10 +33,10 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   useEffect(() => displayProfiles ? subscribeViewProfiles(refresh) : undefined, [displayProfiles]);
   const profiles = useMemo(() => displayProfiles ? profileCatalogue(modes) : [ENGINEERING], [displayProfiles, modes, revision]);
   const [requested, setRequested] = useState(currentWindowProfile);
-  const [editor, setEditor] = useState<'customize' | 'duplicate' | 'pins'>();
+  const [editing, setEditing] = useState<{ kind: ViewEditorKind; profileId: string; href: string; locationKey: string }>();
   useEffect(() => {
     if (!displayProfiles) {
-      setEditor(undefined);
+      setEditing(undefined);
       setHydrated(!host);
       return;
     }
@@ -50,7 +52,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const historyId: unknown = location.state?.viewProfileId ?? historyEntries.current.get(location.key);
   const historical = profiles.find(row => row.id === historyId);
   const desired = historical ?? profiles.find(row => row.id === requested);
-  const activeProfile = (owner && !historical && (!desired || !includesViewProvider(desired, owner.key))
+  const activeProfile = (owner && !historical && (!desired || !includesViewProvider(desired, owner.key, basic))
     ? profiles.find(row => row.id === owner.key) : desired) ?? profiles[0]!;
   const mode = modes.find(row => row.key === activeProfile.provider);
   const suggestions = useData(state => state.suggestionsEnabled);
@@ -68,7 +70,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   }, [modes]);
   // A plugin can unload while its page is open, including when its registered path differs from its id.
   const missingContributor = !owner && location.pathname.startsWith('/plugins/') && destinations.find(row => {
-    if (row.available || !row.visible) return false;
+    if (row.available || !(row.visible || basic && row.basic)) return false;
     const key = /^(?:mode:|section:|panel:)([\w-]+\/[\w-]+)(?:\/|$)/.exec(row.id)?.[1];
     if (!key) return false;
     const [pluginId, path] = key.split('/');
@@ -76,6 +78,14 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     return location.pathname === root || location.pathname.startsWith(root + '/');
   });
   const href = location.pathname + location.search + location.hash;
+  const editor = enabled && editing && editing.profileId === activeProfile.id
+    && editing.href === href && editing.locationKey === location.key ? editing.kind : undefined;
+  useEffect(() => {
+    if (editing && !editor) setEditing(undefined);
+  }, [editing, editor]);
+  function setEditor(kind: ViewEditorKind | undefined) {
+    setEditing(kind && enabled ? { kind, profileId: activeProfile.id, href, locationKey: location.key } : undefined);
+  }
   const missingId = location.pathname === '/extensions/plugins' && new URLSearchParams(location.search).get('profileDestination');
   const missingDestination = missingId ? destinations.find(row => row.id === missingId) : undefined;
 
@@ -104,6 +114,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
       }
     }
     // Consumers outside this React tree may read the window's selection before providers finish loading.
+    setEditing(undefined);
     rememberWindowProfile(profile.id);
     setRequested(profile.id);
     void navigate(target, { state: { viewProfileId: profile.id } });
@@ -125,7 +136,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
         return;
       }
     }
-    if (historical && owner && !includesViewProvider(historical, owner.key)) {
+    if (historical && owner && !includesViewProvider(historical, owner.key, basic)) {
       void navigate(homeOf(historical), { replace: true, state: { viewProfileId: historical.id } });
       return;
     }
@@ -243,8 +254,8 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const binding = useMemo(() => ({
     provider: activeProfile.provider, binding: bindings.get(activeProfile.provider)!,
     destinationsFor: rowsFor,
-    contributors: new Map([...bindings].filter(([key]) => includesViewProvider(activeProfile, key))),
-  }), [activeProfile, bindings, rowsFor]);
+    contributors: new Map([...bindings].filter(([key]) => includesViewProvider(activeProfile, key, basic))),
+  }), [activeProfile, bindings, rowsFor, basic]);
   const layoutSources = profiles.filter(profile => profile.id !== activeProfile.id);
   function copyLayout(sourceId: string) {
     const source = profiles.find(profile => profile.id === sourceId);
@@ -261,7 +272,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
       const duplicate = editor === 'duplicate';
       const next = duplicate ? { ...value, id: 'local-' + crypto.randomUUID(), source: undefined } : value;
       saveViewProfile(next, makeDefault);
-      setEditor(undefined);
+      setEditing(undefined);
       const before = { enabled, destinations };
       const after = { enabled, destinations: rowsFor(next) };
       if (duplicate) {
@@ -276,13 +287,13 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
       } else if (owner && settingsForViewProvider(next, owner.key).connectionId !== settingsForViewProvider(activeProfile, owner.key).connectionId) {
         // A record URL may embed the previous connection. Re-open the matching page in the new one.
         const prior = destinations.find(row => row.owner?.key === owner.key && row.href === location.pathname);
-        const pages = rowsFor(next).filter(row => row.owner?.key === owner.key && row.visible && row.href && row.available);
+        const pages = after.destinations.filter(row => row.owner?.key === owner.key
+          && (basic ? isBasicShortcut(row) : row.visible && row.href && row.available));
         select(next, pages.find(row => row.id === prior?.id)?.href ?? pages[0]?.href ?? homeOf(next));
       }
     },
     remove() {
       deleteViewProfile(activeProfile.id);
-      setEditor(undefined);
       select(profiles.find(row => row.id === ENGINEERING.id)!);
     }
   };

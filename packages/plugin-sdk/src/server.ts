@@ -1,5 +1,6 @@
 import type { ProjectIcon } from '@zana-ai/zcc-domain';
 import type { ProjectColor } from '@zana-ai/zcc-domain/project-colors';
+import type { PromptInput, ThreadExecutionOptions } from '@zana-ai/zcc-domain/thread-runtime';
 import type { PluginSshConnections } from './ssh-connections.js';
 export type { PluginSshConnections, PluginSshConnectionProvider, PluginSshIdentity } from './ssh-connections.js';
 export { PROJECT_ICONS, type ProjectIcon } from '@zana-ai/zcc-domain';
@@ -422,6 +423,13 @@ export interface PluginSdkThreadSendArgs extends PluginSdkMessageAttribution {
   mode?: 'start' | 'auto' | 'steer' | 'queue-if-active' | 'steer-if-active';
 }
 
+export interface PluginSdkThreadSendInputArgs extends PluginSdkMessageAttribution {
+  threadId: string;
+  input: PromptInput[];
+  mode?: PluginSdkThreadSendArgs['mode'];
+  execution?: Pick<ThreadExecutionOptions, 'model' | 'reasoningLevel' | 'permissionMode' | 'serviceTier' | 'acpMode'>;
+}
+
 /** How `threads.spawn` picks a harness when no `providerId` is given. */
 export type PluginSdkThreadSpawnHarness = 'project-default';
 
@@ -579,6 +587,8 @@ export interface PluginSdkThreads {
   /** True when `send` / `spawn` honor `source` and `agentContext`. Older hosts drop them. */
   readonly messageSources?: true;
   send(args: PluginSdkThreadSendArgs): Promise<{ id: string }>;
+  /** Submit native user composer input to a conversation owned by this plugin. */
+  sendInput?(args: PluginSdkThreadSendInputArgs): Promise<{ id: string }>;
   stop(args: PluginSdkThreadIdArgs): Promise<{ ok: true }>;
   output(args: PluginSdkThreadIdArgs): Promise<PluginSdkThreadOutput>;
   defaultExecutionOptions(args: PluginSdkThreadIdArgs): Promise<PluginSdkExecutionOptions>;
@@ -611,7 +621,7 @@ export interface PluginSdkEnvironments {
 }
 
 export interface PluginSdkFiles {
-  /** Resolve a file opener's saved project/source/environment on its owner host. */
+  /** Read a confined workspace file or up to 1 MiB from the owning thread's storage. */
   readProject(args: { path: string; source: import('./app-contract.js').PluginFileOpenerSource }): Promise<PluginSdkFileReadResult & { sha256: string }>;
   writeProject(args: { path: string; source: import('./app-contract.js').PluginFileOpenerSource; content: string; expectedSha256: string | null }): Promise<
     { outcome: 'written'; sha256: string } | { outcome: 'conflict'; currentSha256: string | null }

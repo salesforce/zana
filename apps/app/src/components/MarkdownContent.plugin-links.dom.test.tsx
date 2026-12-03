@@ -23,6 +23,7 @@ it('exposes an unavailable desktop route and keeps malformed links out of the ha
   open.mockResolvedValue({ ok: false, reason: 'unavailable' });
   render(<MarkdownContent text={'[Valid](zana://plugin/notes/open) [Invalid](zana://plugin/notes/open?other=value)'} />);
   expect(screen.getByText('Invalid').getAttribute('href')).toBe('');
+  fireEvent.click(screen.getByText('Invalid'));
   expect(open).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Valid'));
   expect((await screen.findByRole('status')).textContent).toMatch(/unavailable/);

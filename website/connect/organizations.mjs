@@ -1,0 +1,363 @@
+import { randomUUID } from 'node:crypto';
+import { ConnectError } from './registry.mjs';
+
+const ROLES = new Set(['owner', 'admin', 'operator', 'viewer']);
+const INVITATION_TTL = 7 * 24 * 60 * 60_000;
+const MAX_CREATED_ORGANIZATIONS = 10;
+const MAX_MEMBERSHIPS = 100;
+const MAX_MEMBERS = 100;
+const MAX_PROJECTS = 100;
+
+const uuid = value => typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
+const isManager = role => role === 'owner' || role === 'admin';
+const canAssign = (actorRole, targetRole) => isManager(actorRole) && (targetRole !== 'owner' || actorRole === 'owner');
+const missingProject = () => new ConnectError('project_unavailable', 404);
+const missingInvitation = () => new ConnectError('invitation_unavailable', 404);
+
+function boundedText(value, max, error) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > max || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new ConnectError(error);
+  }
+  return value.trim();
+}
+
+function validRole(role) {
+  if (!ROLES.has(role)) throw new ConnectError('invalid_role');
+  return role;
+}
+
+function validVisibility(visibility) {
+  if (visibility !== 'private' && visibility !== 'organization') throw new ConnectError('invalid_visibility');
+  return visibility;
+}
+
+// Hold the same transaction lock while changing authority or consuming it. In
+// particular, a remove-and-reinvite must never leave an earlier Project grant.
+export const collaborationTransaction = (db, work) => db.transaction('connect-collaboration', work);
+
+async function requireMembership(query, organizationId, user, manage = false) {
+  const [member] = uuid(organizationId) ? await query(
+    'SELECT role FROM connect_organization_members WHERE organization_id=$1 AND user_id=$2',
+    [organizationId, user]
+  ) : [];
+  if (!member) throw new ConnectError('organization_unavailable', 404);
+  if (manage && !isManager(member.role)) throw new ConnectError('organization_management_required', 403);
+  return member.role;
+}
+
+const accessibleProjects = `SELECT p.id,p.organization_id,p.name,p.visibility,m.role,g.project_manager
+  FROM connect_shared_projects p
+  JOIN connect_organization_members m ON m.organization_id=p.organization_id AND m.user_id=$1
+  LEFT JOIN connect_project_grants g ON g.project_id=p.id AND g.user_id=m.user_id
+  WHERE (p.visibility='organization' OR g.user_id IS NOT NULL)`;
+
+function projectSummary(row) {
+  const canWrite = row.role !== 'viewer';
+  return {
+    id: row.id, organizationId: row.organization_id, name: row.name, visibility: row.visibility,
+    canWrite, canManage: canWrite && (isManager(row.role) || row.project_manager === 1)
+  };
+}
+
+/** Authorize inside the same transaction as the file or grant operation. */
+export async function requireProjectAccess(query, user, projectId, action = 'read') {
+  const [row] = uuid(projectId) ? await query(`${accessibleProjects} AND p.id=$2`, [user, projectId]) : [];
+  if (!row) throw missingProject();
+  const project = projectSummary(row);
+  if (action === 'read' || (action === 'write' && project.canWrite) || (action === 'manage' && project.canManage)) return project;
+  throw new ConnectError('project_permission_required', 403);
+}
+
+const memberAccount = user => boundedText(user, 128, 'invalid_account');
+
+async function ensureEnrollmentCapacity(query, user) {
+  const [count] = await query('SELECT COUNT(*) AS n FROM connect_organization_members WHERE user_id=$1', [user]);
+  if (Number(count.n) >= MAX_MEMBERSHIPS) throw new ConnectError('membership_limit', 409);
+}
+
+async function ensureMemberMayChange(query, orgId, actorRole, target, nextRole) {
+  const [member] = await query('SELECT role FROM connect_organization_members WHERE organization_id=$1 AND user_id=$2', [orgId, target]);
+  if (!member) throw new ConnectError('member_unavailable', 404);
+  if (!canAssign(actorRole, member.role) || (nextRole && !canAssign(actorRole, nextRole))) {
+    throw new ConnectError('owner_required', 403);
+  }
+  if (member.role === 'owner' && nextRole !== 'owner') {
+    const others = await query("SELECT user_id FROM connect_organization_members WHERE organization_id=$1 AND role='owner' AND user_id<>$2 LIMIT 1", [orgId, target]);
+    if (!others.length) throw new ConnectError('last_owner', 409);
+  }
+}
+
+function incomingInvitation(row) {
+  return { id: row.id, organizationId: row.organization_id, organizationName: row.name, role: row.role, expiresAt: Number(row.expires_at) };
+}
+
+async function managedPrivateProjects(query, orgId, user) {
+  const rows = await query(`${accessibleProjects} AND p.organization_id=$2 AND p.visibility='private'
+    AND (m.role IN ('owner','admin') OR (m.role='operator' AND g.project_manager=1))`, [user, orgId]);
+  return new Set(rows.map(row => row.id));
+}
+
+async function preservePrivateManagers(query, orgId, actor, departing, successorId, previouslyManaged) {
+  if (!previouslyManaged.size) return;
+  // Prefer someone who already has permission to read this Project. Only an
+  // explicit handoff can give the private files to a new reader.
+  const rows = await query(`SELECT p.id,(
+      SELECT g.user_id FROM connect_project_grants g JOIN connect_organization_members m
+        ON m.organization_id=g.organization_id AND m.user_id=g.user_id
+      WHERE g.project_id=p.id AND m.role='operator' AND m.user_id<>$2 ORDER BY g.user_id LIMIT 1
+    ) AS candidate
+    FROM connect_shared_projects p WHERE p.organization_id=$1 AND p.visibility='private' AND NOT EXISTS (
+      SELECT 1 FROM connect_project_grants g JOIN connect_organization_members m
+        ON m.organization_id=g.organization_id AND m.user_id=g.user_id
+      WHERE g.project_id=p.id AND (m.role IN ('owner','admin') OR (m.role='operator' AND g.project_manager=1))
+    )`, [orgId, departing]);
+  const orphans = rows.filter(project => previouslyManaged.has(project.id));
+  if (orphans.some(project => !project.candidate)) {
+    // An actor who managed the private Project and kept their membership would
+    // still be a manager. Only the departing manager can name a new reader here.
+    if (actor === departing) {
+      if (!successorId) throw new ConnectError('project_successor_required', 409);
+      const [successor] = await query('SELECT role FROM connect_organization_members WHERE organization_id=$1 AND user_id=$2', [orgId, memberAccount(successorId)]);
+      if (!successor || successorId === departing || successor.role === 'viewer') throw new ConnectError('invalid_project_successor');
+    } else if (successorId) {
+      throw new ConnectError('private_project_handoff_required', 403);
+    }
+  }
+  for (const project of orphans) {
+    if (!project.candidate && !successorId) {
+      // Offboarding always works. Existing readers retain their files and can
+      // manage if later promoted to an organization role that permits writes.
+      // A Project with no remaining named reader stays closed.
+      await query('UPDATE connect_project_grants SET project_manager=1 WHERE project_id=$1 AND user_id<>$2', [project.id, departing]);
+      continue;
+    }
+    await query(`INSERT INTO connect_project_grants(organization_id,project_id,user_id,project_manager) VALUES($1,$2,$3,1)
+      ON CONFLICT(project_id,user_id) DO UPDATE SET project_manager=1`, [orgId, project.id, project.candidate ?? successorId]);
+  }
+}
+
+// Remove the live host grant before committing an ACL change. Restoring a
+// member or a Project grant later requires a new opt-in from the publisher.
+async function revokeInvalidWorkspaceLinks(query, orgId) {
+  await query(`DELETE FROM connect_workspace_links WHERE project_id IN (
+      SELECT id FROM connect_shared_projects WHERE organization_id=$1
+    ) AND NOT EXISTS (
+      SELECT 1 FROM connect_shared_projects p
+      JOIN connect_organization_members m ON m.organization_id=p.organization_id AND m.user_id=connect_workspace_links.publisher_id
+      LEFT JOIN connect_project_grants g ON g.project_id=p.id AND g.user_id=m.user_id
+      WHERE p.id=connect_workspace_links.project_id AND (p.visibility='organization' OR g.user_id IS NOT NULL)
+        AND (m.role IN ('owner','admin') OR (m.role='operator' AND g.project_manager=1))
+    )`, [orgId]);
+}
+
+export function createOrganizations({ db, now = Date.now }) {
+  const transaction = work => collaborationTransaction(db, work);
+
+  return {
+    async organizations(user) {
+      return db.query(`SELECT o.id,o.name,m.role FROM connect_organizations o JOIN connect_organization_members m ON m.organization_id=o.id
+        WHERE m.user_id=$1 ORDER BY o.name,o.id LIMIT 100`, [user]);
+    },
+
+    async createOrganization(user, value) {
+      const name = boundedText(value, 80, 'invalid_organization_name');
+      return transaction(async query => {
+        await ensureEnrollmentCapacity(query, user);
+        const [count] = await query('SELECT COUNT(*) AS n FROM connect_organizations WHERE created_by=$1', [user]);
+        if (Number(count.n) >= MAX_CREATED_ORGANIZATIONS) throw new ConnectError('organization_limit', 409);
+        const id = randomUUID();
+        await query('INSERT INTO connect_organizations(id,name,created_by,created_at) VALUES($1,$2,$3,$4)', [id, name, user, now()]);
+        await query("INSERT INTO connect_organization_members(organization_id,user_id,role) VALUES($1,$2,'owner')", [id, user]);
+        return { id, name, role: 'owner' };
+      });
+    },
+
+    async members(user, orgId) {
+      return transaction(async query => {
+        await requireMembership(query, orgId, user);
+        return query(`SELECT m.user_id AS id,COALESCE(u.github_login,m.user_id) AS name,m.role FROM connect_organization_members m
+          JOIN users u ON u.id=m.user_id WHERE m.organization_id=$1 ORDER BY m.user_id LIMIT 100`, [orgId]);
+      });
+    },
+
+    async invitations(user) {
+      const rows = await db.query(`SELECT i.id,i.organization_id,o.name,i.role,i.expires_at FROM connect_organization_invitations i
+        JOIN connect_organizations o ON o.id=i.organization_id WHERE i.user_id=$1 AND i.expires_at>$2
+        ORDER BY i.expires_at,i.id LIMIT 100`, [user, now()]);
+      return rows.map(incomingInvitation);
+    },
+
+    async pendingInvitations(user, orgId) {
+      return transaction(async query => {
+        await requireMembership(query, orgId, user, true);
+        const rows = await query(`SELECT id,user_id,role,expires_at FROM connect_organization_invitations
+          WHERE organization_id=$1 AND expires_at>$2 ORDER BY expires_at,id LIMIT 100`, [orgId, now()]);
+        return rows.map(row => ({ id: row.id, userId: row.user_id, role: row.role, expiresAt: Number(row.expires_at) }));
+      });
+    },
+
+    async invite(user, orgId, { userId, role }) {
+      const target = memberAccount(userId);
+      validRole(role);
+      return transaction(async query => {
+        const actor = await requireMembership(query, orgId, user, true);
+        if (!canAssign(actor, role)) throw new ConnectError('owner_required', 403);
+        if (!(await query('SELECT id FROM users WHERE id=$1', [target])).length) throw new ConnectError('account_unavailable', 404);
+        if ((await query('SELECT user_id FROM connect_organization_members WHERE organization_id=$1 AND user_id=$2', [orgId, target])).length) {
+          throw new ConnectError('already_a_member', 409);
+        }
+        const time = now();
+        await query('DELETE FROM connect_organization_invitations WHERE organization_id=$1 AND expires_at<=$2', [orgId, time]);
+        const [pending] = await query('SELECT id,role,expires_at FROM connect_organization_invitations WHERE organization_id=$1 AND user_id=$2', [orgId, target]);
+        if (pending) {
+          if (pending.role !== role) throw new ConnectError('invitation_conflict', 409);
+          return { id: pending.id, userId: target, role, expiresAt: Number(pending.expires_at) };
+        }
+        // Reserve a seat until this invitation is used, declined or expires.
+        const [capacity] = await query(`SELECT
+          (SELECT COUNT(*) FROM connect_organization_members WHERE organization_id=$1) +
+          (SELECT COUNT(*) FROM connect_organization_invitations WHERE organization_id=$1) AS n`, [orgId]);
+        if (Number(capacity.n) >= MAX_MEMBERS) throw new ConnectError('member_limit', 409);
+        const [inbox] = await query('SELECT COUNT(*) AS n FROM connect_organization_invitations WHERE user_id=$1 AND expires_at>$2', [target, time]);
+        if (Number(inbox.n) >= MAX_MEMBERSHIPS) throw new ConnectError('invitation_limit', 409);
+        const id = randomUUID();
+        const expiresAt = time + INVITATION_TTL;
+        await query('INSERT INTO connect_organization_invitations(id,organization_id,user_id,role,invited_by,expires_at) VALUES($1,$2,$3,$4,$5,$6)',
+          [id, orgId, target, role, user, expiresAt]);
+        return { id, userId: target, role, expiresAt };
+      });
+    },
+
+    async respond(user, invitationId, accept) {
+      if (typeof accept !== 'boolean') throw new ConnectError('invalid_response');
+      if (!uuid(invitationId)) throw missingInvitation();
+      return transaction(async query => {
+        const [row] = await query(`SELECT i.organization_id,i.role,o.name FROM connect_organization_invitations i
+          JOIN connect_organizations o ON o.id=i.organization_id WHERE i.id=$1 AND i.user_id=$2 AND i.expires_at>$3`,
+        [invitationId, user, now()]);
+        if (!row) throw missingInvitation();
+        if (accept) {
+          await ensureEnrollmentCapacity(query, user);
+          await query('INSERT INTO connect_organization_members(organization_id,user_id,role) VALUES($1,$2,$3)', [row.organization_id, user, row.role]);
+        }
+        await query('DELETE FROM connect_organization_invitations WHERE id=$1', [invitationId]);
+        return { accepted: accept, organizationId: row.organization_id };
+      });
+    },
+
+    async cancelInvitation(user, orgId, invitationId) {
+      return transaction(async query => {
+        const role = await requireMembership(query, orgId, user, true);
+        const [row] = uuid(invitationId) ? await query('SELECT role FROM connect_organization_invitations WHERE organization_id=$1 AND id=$2', [orgId, invitationId]) : [];
+        if (!row) throw missingInvitation();
+        if (!canAssign(role, row.role)) throw new ConnectError('owner_required', 403);
+        await query('DELETE FROM connect_organization_invitations WHERE organization_id=$1 AND id=$2', [orgId, invitationId]);
+        return { revoked: true };
+      });
+    },
+
+    async setRole(user, orgId, { userId, role, successorId }) {
+      const target = memberAccount(userId);
+      validRole(role);
+      return transaction(async query => {
+        const actor = await requireMembership(query, orgId, user, true);
+        await ensureMemberMayChange(query, orgId, actor, target, role);
+        const previous = await managedPrivateProjects(query, orgId, target);
+        // Outstanding invitations retain only authority the issuer still holds.
+        if (role !== 'owner') {
+          await query(`DELETE FROM connect_organization_invitations WHERE organization_id=$1 AND invited_by=$2
+            AND (role='owner' OR $3<>'admin')`, [orgId, target, role]);
+        }
+        await query('UPDATE connect_organization_members SET role=$1 WHERE organization_id=$2 AND user_id=$3', [role, orgId, target]);
+        await preservePrivateManagers(query, orgId, user, target, successorId, previous);
+        await revokeInvalidWorkspaceLinks(query, orgId);
+        return { id: target, role };
+      });
+    },
+
+    async removeMember(user, orgId, userId, successorId) {
+      const target = memberAccount(userId);
+      return transaction(async query => {
+        const actor = await requireMembership(query, orgId, user, true);
+        await ensureMemberMayChange(query, orgId, actor, target, null);
+        const previous = await managedPrivateProjects(query, orgId, target);
+        // Foreign keys remove direct Project grants and invitations issued by
+        // the departing account before it can ever accept a fresh invitation.
+        await query('DELETE FROM connect_organization_members WHERE organization_id=$1 AND user_id=$2', [orgId, target]);
+        await preservePrivateManagers(query, orgId, user, target, successorId, previous);
+        await revokeInvalidWorkspaceLinks(query, orgId);
+        return { revoked: true };
+      });
+    },
+
+    async projects(user, orgId) {
+      return transaction(async query => {
+        await requireMembership(query, orgId, user);
+        const rows = await query(`${accessibleProjects} AND p.organization_id=$2 ORDER BY p.name,p.id LIMIT 100`, [user, orgId]);
+        return rows.map(projectSummary);
+      });
+    },
+
+    project(user, projectId) { return transaction(query => requireProjectAccess(query, user, projectId)); },
+
+    async createProject(user, orgId, input) {
+      const name = boundedText(input.name, 120, 'invalid_project_name');
+      const visibility = validVisibility(input.visibility === undefined ? 'private' : input.visibility);
+      return transaction(async query => {
+        const role = await requireMembership(query, orgId, user);
+        if (role === 'viewer') throw new ConnectError('project_permission_required', 403);
+        const [count] = await query('SELECT COUNT(*) AS n FROM connect_shared_projects WHERE organization_id=$1', [orgId]);
+        if (Number(count.n) >= MAX_PROJECTS) throw new ConnectError('project_limit', 409);
+        const id = randomUUID();
+        await query('INSERT INTO connect_shared_projects(id,organization_id,name,visibility) VALUES($1,$2,$3,$4)', [id, orgId, name, visibility]);
+        await query('INSERT INTO connect_project_grants(organization_id,project_id,user_id,project_manager) VALUES($1,$2,$3,1)', [orgId, id, user]);
+        return requireProjectAccess(query, user, id);
+      });
+    },
+
+    async setVisibility(user, projectId, value) {
+      const visibility = validVisibility(value);
+      return transaction(async query => {
+        const project = await requireProjectAccess(query, user, projectId, 'manage');
+        if (visibility === 'private') {
+          // The manager making a Project private retains explicit access.
+          await query(`INSERT INTO connect_project_grants(organization_id,project_id,user_id) VALUES($1,$2,$3)
+            ON CONFLICT(project_id,user_id) DO NOTHING`, [project.organizationId, projectId, user]);
+        }
+        await query('UPDATE connect_shared_projects SET visibility=$1 WHERE id=$2', [visibility, projectId]);
+        await revokeInvalidWorkspaceLinks(query, project.organizationId);
+        return { ...project, visibility };
+      });
+    },
+
+    async grants(user, projectId) {
+      return transaction(async query => {
+        await requireProjectAccess(query, user, projectId, 'manage');
+        const rows = await query('SELECT user_id FROM connect_project_grants WHERE project_id=$1 ORDER BY user_id LIMIT 100', [projectId]);
+        return rows.map(row => ({ userId: row.user_id }));
+      });
+    },
+
+    async grantProject(user, projectId, userId) {
+      const target = memberAccount(userId);
+      return transaction(async query => {
+        const project = await requireProjectAccess(query, user, projectId, 'manage');
+        await requireMembership(query, project.organizationId, target);
+        await query(`INSERT INTO connect_project_grants(organization_id,project_id,user_id) VALUES($1,$2,$3)
+          ON CONFLICT(project_id,user_id) DO NOTHING`, [project.organizationId, projectId, target]);
+        return { userId: target };
+      });
+    },
+
+    async revokeProject(user, projectId, userId) {
+      const target = memberAccount(userId);
+      return transaction(async query => {
+        const project = await requireProjectAccess(query, user, projectId, 'manage');
+        if (target === user) throw new ConnectError('cannot_revoke_own_project_grant', 409);
+        await query('DELETE FROM connect_project_grants WHERE project_id=$1 AND user_id=$2', [projectId, target]);
+        await revokeInvalidWorkspaceLinks(query, project.organizationId);
+        return { revoked: true };
+      });
+    }
+  };
+}

@@ -102,13 +102,60 @@
 .approval p:not(.eyebrow) { color: var(--text-muted); font-size: 13px; line-height: 1.6; margin-top: 10px; max-width: 640px; }
 .approval .actions { margin-top: 18px; }
 .approval .eyebrow { color: var(--accent); margin-bottom: 6px; }
-.signIn { max-width: 600px; padding: 52px 36px; margin: 48px auto; border: 1px solid var(--border); border-radius: 18px; background: var(--bg-panel); text-align: center; }
-.signIn h2 { font-size: 23px; letter-spacing: -.03em; }
-.signIn p { color: var(--text-muted); font-size: 14px; line-height: 1.7; margin: 14px 0 24px; }
-.signIn small { display: block; color: var(--text-dim); font-size: 11px; margin-top: 20px; }
-.deviceBridge { display: flex; align-items: center; justify-content: center; color: var(--accent); margin-bottom: 30px; }
-.deviceBridge svg { width: 42px; height: 42px; padding: 9px; box-sizing: content-box; background: var(--accent-soft); border-radius: 15px; }
-.deviceBridge > span { width: 36px; border-top: 1px dashed var(--border-strong); }
+.signIn {
+  max-width: 500px;
+  padding: 36px clamp(20px, 5vw, 48px) 24px;
+  margin: 40px auto;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: radial-gradient(ellipse 75% 155px at top, var(--accent-soft), transparent), var(--bg-panel);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+}
+.signIn h2 { font-size: clamp(23px, 4vw, 28px); font-weight: 650; line-height: 1.2; letter-spacing: -.035em; text-wrap: balance; }
+.signIn .signInDescription { max-width: 320px; margin: 12px auto 24px; color: var(--text-muted); font-size: 14px; line-height: 1.6; text-wrap: balance; }
+.deviceBridge { display: flex; align-items: center; justify-content: center; color: var(--accent); margin-bottom: 22px; }
+.deviceBridge > svg { width: 23px; height: 23px; }
+.deviceBridge > span { width: 18px; border-top: 1px dashed var(--accent-border); margin-inline: 8px; }
+.signInEmblem {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--accent-border);
+  border-radius: 16px;
+  background: var(--accent-soft);
+}
+.signInEmblem svg { width: 27px; height: 27px; }
+.signInProviders { display: grid; gap: 10px; max-width: 290px; margin-inline: auto; }
+.providerLink {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text-bright);
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.providerLink:hover { background: var(--bg-hover); border-color: var(--accent-border); color: var(--text-bright); text-decoration: none; }
+.googleSignIn {
+  border-color: light-dark(#747775, #8e918f);
+  background: light-dark(#fff, #131314);
+  color: light-dark(#1f1f1f, #e3e3e3);
+}
+.googleSignIn:hover {
+  border-color: light-dark(#747775, #8e918f);
+  background: light-dark(#f8faff, #252526);
+  color: light-dark(#1f1f1f, #e3e3e3);
+}
+.signInFooter { display: grid; justify-items: center; gap: 4px; border-top: 1px solid var(--border); margin-top: 24px; padding-top: 16px; }
+.signInFooter p { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
 .error { display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 7%, var(--bg-panel)); padding: 16px 20px; margin-bottom: 24px; border-radius: 12px; font-size: 13px; color: var(--text); }
 .loading { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 260px; color: var(--text-muted); font-size: 14px; border: 1px solid var(--border); background: var(--bg-panel); border-radius: 14px; }
 .spinning { animation: spin 1s linear infinite; }
@@ -150,9 +197,7 @@
   .overview dt svg { width: 14px; height: 14px; }
   .device { grid-template-columns: 26px minmax(0, 1fr); }
   .device .status { grid-column: 2; justify-self: start; }
-  .signIn { padding: 32px 20px; margin-top: 24px; }
-  .deviceBridge svg { width: 30px; height: 30px; }
-  .deviceBridge > span { width: 20px; }
+  .signIn { padding-block: 28px 16px; margin-top: 24px; }
 }
 
 .computerCode { display: grid; gap: 14px; padding: 24px; margin-bottom: 24px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-panel); }

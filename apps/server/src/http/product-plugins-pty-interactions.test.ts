@@ -100,7 +100,7 @@ describe('attached plugin service: requestPluginInteraction routing', () => {
   });
 });
 
-describe('attached plugin service: plugin-driven turns are tagged origin system', () => {
+describe('attached plugin service: routes thread operations and message attribution', () => {
   it('publishes only the first keyed display event, rechecking the plugin owner on each call', async () => {
     const { ctx, options } = attach();
     const args = { threadId: 't1', pluginId: 'owner', text: 'A routine result', requestId: 'r1' };
@@ -166,6 +166,35 @@ describe('attached plugin service: plugin-driven turns are tagged origin system'
     expect(input).toHaveLength(1);
     expect(input[0]).toMatchObject({ visibility: 'hidden' });
     expect(String(input[0]!.text)).toContain('design it');
+  });
+
+  it('sends native input and options through the normal user turn path for an owned active thread', async () => {
+    const { ctx, options } = attach();
+    getConversationThread.mockReturnValue({ id: 't1', originPluginId: 'plug' });
+    const input = [{ type: 'text', text: 'Review this screenshot', mentions: [] }, { type: 'localImage', path: 'screenshot.png' }];
+    const execution = { model: 'pick', permissionMode: 'auto', reasoningLevel: 'high', serviceTier: 'fast', acpMode: 'agent' };
+    const messageSource = { pluginId: 'plug', kind: 'user', label: 'You' };
+    await expect(options.sendThreadInput({
+      pluginId: 'plug', threadId: 't1', input, execution, messageSource,
+      agentContext: 'From the channel', mode: 'queue-if-active'
+    })).resolves.toEqual({ id: 'thread-sent' });
+    expect(sendConversationTurn).toHaveBeenCalledWith(ctx, 't1', [
+      { type: 'text', text: 'From the channel', mentions: [], visibility: 'agent-only' },
+      ...input
+    ], 'queue-if-active', execution, { origin: 'user', messageSource });
+    await options.sendThreadInput({ pluginId: 'plug', threadId: 't1', input });
+    expect(sendConversationTurn).toHaveBeenLastCalledWith(ctx, 't1', input, 'start', undefined, { origin: 'user' });
+  });
+
+  it('refuses native input for missing, foreign and archived conversations', async () => {
+    const { options } = attach();
+    for (const row of [null, { originPluginId: 'other' }, { originPluginId: 'plug', archivedAt: 1 }]) {
+      getConversationThread.mockReturnValue(row);
+      await expect(options.sendThreadInput({
+        pluginId: 'plug', threadId: 't1', input: [{ type: 'text', text: 'Hi', mentions: [] }]
+      })).rejects.toThrow('owned by the plugin');
+    }
+    expect(sendConversationTurn).not.toHaveBeenCalled();
   });
 
   it('forkThread tags the fork system and records the originating plugin', async () => {

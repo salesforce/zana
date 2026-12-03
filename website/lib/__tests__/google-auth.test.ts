@@ -1,0 +1,116 @@
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { requireSession, upsertGithubUser } from '../auth';
+import { beginGoogleAuth, completeGoogleLogin, exchangeGoogleIdentity, googleAuthConfig, readGoogleIntent } from '../google-auth';
+
+const origin = 'http://localhost:4321';
+const callback = `${origin}/api/auth/google/callback/`;
+const dir = mkdtempSync(join(tmpdir(), 'zcc-google-auth-'));
+
+beforeAll(() => {
+  const website = join(__dirname, '../..');
+  const file = join(dir, 'google.db');
+  const db = `file:${file}`;
+  const oldMigrations = join(dir, 'legacy');
+  cpSync(join(website, 'drizzle/sqlite'), oldMigrations, { recursive: true });
+  const journal = join(oldMigrations, 'meta/_journal.json');
+  const oldJournal = JSON.parse(readFileSync(journal, 'utf8'));
+  oldJournal.entries.pop();
+  writeFileSync(journal, JSON.stringify(oldJournal));
+  const legacy = new Database(file);
+  try {
+    migrate(drizzle(legacy), { migrationsFolder: oldMigrations });
+    legacy.prepare('INSERT INTO users(id,github_id,github_login,created_at) VALUES(?,?,?,?)').run('legacy-user', 42, 'publisher', Date.now());
+    legacy.prepare('INSERT INTO sessions(id,user_id,created_at,expires_at) VALUES(?,?,?,?)').run('legacy-session', 'legacy-user', Date.now(), Date.now() + 3_600_000);
+  } finally { legacy.close(); }
+  execFileSync(process.execPath, [join(website, 'lib/db/migrate.mjs')], { cwd: website, env: { ...process.env, DATABASE_URL: db } });
+  vi.stubEnv('DATABASE_URL', db);
+  vi.stubEnv('SESSION_SECRET', 'fixture-session-secret');
+  vi.stubEnv('PUBLIC_BASE_URL', origin);
+  vi.stubEnv('GOOGLE_CLIENT_ID', 'google-fixture-client');
+  vi.stubEnv('GOOGLE_CLIENT_SECRET', 'google-fixture-secret');
+});
+afterEach(() => vi.unstubAllGlobals());
+afterAll(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+
+function intentFor(returnTo: string) {
+  const config = googleAuthConfig()!;
+  const started = beginGoogleAuth(config, returnTo);
+  const state = started.url.searchParams.get('state')!;
+  const cookie = started.cookie.split(';')[0];
+  const request = (value: string, header = cookie) => new Request(`${callback}?state=${value}`, { headers: { cookie: header } });
+  return { config, started, state, cookie, request, intent: readGoogleIntent(request(state))! };
+}
+
+it('requires a configured canonical origin and binds a scoped callback to signed state and PKCE', () => {
+  const original = process.env.GOOGLE_CLIENT_ID;
+  delete process.env.GOOGLE_CLIENT_ID;
+  expect(googleAuthConfig()).toBeNull();
+  process.env.GOOGLE_CLIENT_ID = original;
+  const { started, config, state, cookie, request, intent } = intentFor('/connect/?link=google');
+  expect(config.redirectUri).toBe(callback);
+  expect(started.cookie).toContain('HttpOnly; SameSite=Lax; Path=/api/auth/google/callback/');
+  expect(started.url.searchParams.get('scope')).toBe('openid');
+  expect(started.url.searchParams.get('code_challenge_method')).toBe('S256');
+  expect(started.url.searchParams.get('nonce')).toBe(intent.nonce);
+  expect(intent.returnTo).toBe('/connect/?link=google');
+  expect(readGoogleIntent(request('other-state'))).toBeNull();
+  expect(readGoogleIntent(request(state, `${cookie}tampered`))).toBeNull();
+  expect(intentFor('//foreign.example/').intent.returnTo).toBe('/dashboard');
+});
+
+it('checks a real RSA signature, issuer, audience, nonce and authorized party', async () => {
+  const { config, intent } = intentFor('/connect/');
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const key = { ...await exportJWK(publicKey), kid: 'fixture', alg: 'RS256' };
+  const sign = (nonce: string, audience: string | string[] = config.clientId, issuer = 'https://accounts.google.com') =>
+    new SignJWT({ nonce }).setProtectedHeader({ alg: 'RS256', kid: key.kid }).setIssuer(issuer)
+      .setAudience(audience).setSubject('google-subject').setIssuedAt().setExpirationTime('2m').sign(privateKey);
+  let token = await sign(intent.nonce);
+  const fetchStub = vi.fn(async (input: string | URL, options?: RequestInit) => {
+    if (String(input) === 'https://www.googleapis.com/oauth2/v3/certs') return Response.json({ keys: [key] });
+    expect(String(input)).toBe('https://oauth2.googleapis.com/token');
+    expect((options?.body as URLSearchParams).get('code_verifier')).toBe(intent.verifier);
+    return Response.json({ id_token: token });
+  });
+  vi.stubGlobal('fetch', fetchStub);
+  await expect(exchangeGoogleIdentity(config, intent, 'fixture-code')).resolves.toBe('google-subject');
+  token = await sign('different-nonce');
+  await expect(exchangeGoogleIdentity(config, intent, 'fixture-code')).rejects.toThrow('did not match');
+  token = await sign(intent.nonce, 'other-audience');
+  await expect(exchangeGoogleIdentity(config, intent, 'fixture-code')).rejects.toThrow('aud');
+  token = await sign(intent.nonce, [config.clientId, 'other-audience']);
+  await expect(exchangeGoogleIdentity(config, intent, 'fixture-code')).rejects.toThrow('did not match');
+  token = await sign(intent.nonce, config.clientId, 'https://example.test');
+  await expect(exchangeGoogleIdentity(config, intent, 'fixture-code')).rejects.toThrow('iss');
+});
+
+it('keeps GitHub attribution and user IDs when linking and rejects identity conflicts', async () => {
+  const current = (cookie: string) => requireSession(new Request(`${origin}/connect/`, { headers: { cookie: `zcc_session=${cookie}` } }));
+  const { buildSessionCookieValue } = await import('../auth');
+  expect(await current(buildSessionCookieValue('legacy-session'))).toMatchObject({ id: 'legacy-user', githubLogin: 'publisher' });
+  const db = new Database(join(dir, 'google.db'), { readonly: true });
+  try { expect(db.prepare('SELECT user_id FROM auth_identities WHERE issuer=? AND subject=?').get('https://github.com', '42')).toEqual({ user_id: 'legacy-user' }); }
+  finally { db.close(); }
+  const github = await upsertGithubUser({ githubId: 42, login: 'publisher' });
+  expect(github.id).toBe('legacy-user');
+  const other = await upsertGithubUser({ githubId: 43, login: 'publisher-two' });
+  const linked = await completeGoogleLogin('linked-google', github.id);
+  const { hasGoogleIdentity } = await import('../google-auth');
+  expect(await hasGoogleIdentity(github.id)).toBe(true);
+  expect(await hasGoogleIdentity(other.id)).toBe(false);
+  expect(await current(linked.cookieValue)).toMatchObject({ id: github.id, githubLogin: 'publisher' });
+  expect(await current((await completeGoogleLogin('linked-google')).cookieValue)).toMatchObject({ id: github.id });
+  await expect(completeGoogleLogin('linked-google', other.id)).rejects.toThrow('different link');
+  await expect(completeGoogleLogin('second-google', github.id)).rejects.toThrow('different link');
+  const googleOnly = await current((await completeGoogleLogin('new-google')).cookieValue);
+  expect(googleOnly).toMatchObject({ githubId: null, githubLogin: null });
+  expect(await current((await completeGoogleLogin('new-google')).cookieValue)).toMatchObject({ id: googleOnly?.id });
+});

@@ -628,6 +628,24 @@ export interface PluginSdkProjectMachine {
       actor: PluginRelayedHumanActor;
     }): Promise<PluginThreadInteraction>;
   }
+  export interface PluginSdkThreadSendInputArgs {
+    threadId: string;
+    input: Array<
+      | { type: 'text'; text: string; mentions?: unknown[]; references?: unknown[] }
+      | { type: 'image'; url: string }
+      | { type: 'localImage' | 'localFile'; path: string; name?: string; sizeBytes?: number; mimeType?: string; sourceProjectId?: string; hostId?: string }
+    >;
+    mode?: 'start' | 'auto' | 'steer' | 'queue-if-active' | 'steer-if-active';
+    execution?: {
+      model?: string;
+      reasoningLevel?: PluginProviderReasoningLevel;
+      permissionMode?: 'accept-edits' | 'auto' | 'full';
+      serviceTier?: string;
+      acpMode?: string;
+    };
+    source?: { kind: 'bot' | 'thread' | 'user' | 'routine' | 'job'; label: string; color?: string; threadId?: string; detail?: string };
+    agentContext?: string;
+  }
 
   /** Live descriptor from main's registered wiring; an unwired surface reports `available: false` with a reason. */
   export interface PluginCapabilityDescriptor { id: string; available: boolean; reason?: string }
@@ -908,6 +926,8 @@ export interface PluginSdkProjectMachine {
           visibility?: 'visible' | 'agent-only';
           mode?: string;
         }): Promise<{ id: string }>;
+        /** Submit native user composer input to a conversation owned by this plugin. */
+        sendInput?(args: PluginSdkThreadSendInputArgs): Promise<{ id: string }>;
         stop(args: { threadId: string }): Promise<{ ok: true }>;
         output(args: { threadId: string }): Promise<{ output: string }>;
         defaultExecutionOptions(args: { threadId: string }): Promise<{
@@ -993,6 +1013,33 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     editor?: { label: string; onChange(markdown: string): void; disabled?: boolean; placeholder?: string };
   }
   export function Markdown(props: MarkdownProps): import('react').ReactElement | null;
+  export interface NewThreadComposerProps {
+    fixedTarget?: boolean;
+    defaultProjectId?: string;
+    defaultHostId?: string;
+    defaultProviderId?: string;
+    defaultModel?: string;
+    defaultPermissionMode?: 'accept-edits' | 'auto' | 'full';
+    initialPrompt?: string;
+    placeholder?: string;
+    layout?: 'contained' | 'document';
+    focusRequest?: number;
+    className?: string;
+    draftKey?: string;
+    onSubmit(request: {
+      projectId: string;
+      providerId: string;
+      input: unknown[];
+      execution?: {
+        model?: string;
+        reasoningLevel?: string;
+        permissionMode?: 'accept-edits' | 'auto' | 'full';
+        serviceTier?: string;
+        acpMode?: string;
+      };
+    }): void | Promise<void>;
+  }
+  export function experimental_NewThreadComposer(props: NewThreadComposerProps): import('react').ReactElement | null;
   export interface PluginOwnedThreadIconProps {
     threadId: string;
     size: number;
@@ -1064,6 +1111,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     headerContent?: import('react').ComponentType<PluginNavPanelProps>;
     experimental_sidebarAccessory?: import('react').ComponentType;
     experimental_basicSidebarSection?: import('react').ComponentType<BasicSidebarSectionProps>;
+    /** Resource subpath prefix available from the Basic sidebar section. */
+    experimental_basicSidebarPathPrefix?: string;
     experimental_sidebarSection?: import('react').ComponentType<PluginSidebarSectionProps>;
     experimental_activityPanel?: import('react').ComponentType<PluginActivityPanelProps>;
     experimental_workMode?: PluginWorkModeRegistration;
@@ -1075,6 +1124,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     activeThreadId: string | null;
     projectIds: readonly string[];
     openThread(threadId: string): void;
+    openPanel?(subPath: string): void;
+    activePanelSubPath?: string;
     registerThreads(threadIds: readonly string[]): () => void;
     /** Access to the full panel when this section replaces a checked Basic shortcut. */
     panelLink?: import('react').ReactNode;
@@ -1084,6 +1135,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   export interface PluginSidebarSectionProps {
     activeThreadId: string | null;
     openThread(threadId: string): void;
+    openPanel?(subPath: string): void;
+    activePanelSubPath?: string;
     panelLink: import('react').ReactNode;
     dragHandle?: import('react').HTMLAttributes<HTMLElement>;
     onNavigate?: (event: { preventDefault(): void }) => void;

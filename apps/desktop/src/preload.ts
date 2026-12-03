@@ -451,7 +451,10 @@ const api: CcApi = {
   },
   sharedClient: {
     list: () => ipcRenderer.invoke(IPC.sharedClient.list),
+    account: () => ipcRenderer.invoke(IPC.sharedClient.account),
     signIn: () => ipcRenderer.invoke(IPC.sharedClient.signIn),
+    cancelSignIn: () => ipcRenderer.invoke(IPC.sharedClient.cancelSignIn),
+    openAccount: () => ipcRenderer.invoke(IPC.sharedClient.openAccount),
     select: (id: string) => ipcRenderer.invoke(IPC.sharedClient.select, id),
     local: () => ipcRenderer.invoke(IPC.sharedClient.local),
     signOut: () => ipcRenderer.invoke(IPC.sharedClient.signOut)

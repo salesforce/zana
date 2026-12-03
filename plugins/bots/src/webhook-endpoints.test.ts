@@ -3,6 +3,7 @@ import type { PluginSdkConnectWebhooks } from '@zana-ai/zcc-plugin-sdk/server';
 import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
 import { describe, expect, it, vi } from 'vitest';
 import plugin from '../server.js';
+import { channelTestDatabase } from './channel-test-db.js';
 import { newBot } from './model.js';
 import { BotWebhookError } from './service.js';
 import { BotWebhookEndpoints } from './webhook-endpoints.js';
@@ -171,7 +172,7 @@ describe('Bot webhook Connect transport', () => {
   });
 
   it('commits a local pause without waiting for Connect and retries it on the routine tick', async () => {
-    const { zcc, harness } = createFakePluginHost({ pluginId: 'bots',
+    const { zcc, harness } = createFakePluginHost({ pluginId: 'bots', database: channelTestDatabase(),
       listProjects: async () => [{ id: 'project', name: 'Project' }] });
     const { promise: sync, reject } = Promise.withResolvers<never>();
     const manage = vi.fn<PluginSdkConnectWebhooks['manage']>().mockResolvedValueOnce({ url, secret })

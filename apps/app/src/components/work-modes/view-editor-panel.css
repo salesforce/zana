@@ -1,0 +1,52 @@
+.view-editor-agent {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.view-editor-agent > .panel-agent-tab {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.view-editor-agent-review {
+  flex: 0 0 auto;
+  margin: 8px 10px 0;
+  padding: 10px;
+  max-height: 40%;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
+}
+
+.view-editor-agent-review h2,
+.view-editor-agent-review ul {
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+
+.view-editor-agent-review ul {
+  padding-inline-start: 18px;
+}
+
+.view-editor-agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.view-editor-agent-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 8px 10px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.view-editor-agent-status .link-btn {
+  font: inherit;
+}

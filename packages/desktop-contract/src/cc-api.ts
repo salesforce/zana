@@ -487,7 +487,10 @@ export interface CcApi {
    */
   sharedClient: {
     list(): Promise<Array<{ id: string; instanceId: string; name: string; url: string; online: boolean }>>;
+    account(): Promise<{ name: string; providers: ('google' | 'github')[] } | null>;
     signIn(): Promise<void>;
+    cancelSignIn(): Promise<void>;
+    openAccount(): Promise<void>;
     select(serverId: string): Promise<void>;
     local(): Promise<void>;
     signOut(): Promise<void>;

@@ -7,7 +7,7 @@ import { HostRpcCommandSchema } from '@zana-ai/zcc-contracts/host-rpc';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PLUGIN_INTERACTION_MAX_TIMEOUT_MS } from '@zana-ai/zcc-domain/thread-runtime';
+import { contextReferencePrompt, PLUGIN_INTERACTION_MAX_TIMEOUT_MS } from '@zana-ai/zcc-domain/thread-runtime';
 import { createPluginApprovalVerifier, signPluginApproval, type PluginToolApprovalScope } from '../http/plugin-approval-proof.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -827,6 +827,50 @@ describe('plugin CLI, HTTP, events, and sdk', () => {
     }
   });
 
+  it('validates native prompts and stamps structured thread input with the calling plugin', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-sdk-send-input-'));
+    const sendThreadInput = vi.fn(async () => ({ id: 'thread' }));
+    const handle = createPluginApi('demo', dir, { sendThreadInput });
+    try {
+      const reference = { version: 1 as const, label: 'Summary', text: 'The release is ready.' };
+      const text = '@report\n' + contextReferencePrompt(reference);
+      const input = [
+        {
+          type: 'text' as const, text,
+          mentions: [{ start: 0, end: 7, resource: { kind: 'thread' as const, threadId: 'report', label: 'report' } }],
+          references: [{ start: 8, end: text.length, reference }]
+        },
+        { type: 'localImage' as const, path: 'screenshot.png' }
+      ];
+      const execution = { model: 'test-model', permissionMode: 'auto' as const, reasoningLevel: 'high' as const, serviceTier: 'fast', acpMode: 'agent' };
+      const submit = handle.api.sdk.threads.sendInput!;
+      await expect(submit({
+        threadId: ' thread ', input, execution, mode: 'queue-if-active',
+        source: { kind: 'user', label: 'You', pluginId: 'other' } as never, agentContext: ' From the channel '
+      })).resolves.toEqual({ id: 'thread' });
+      expect(sendThreadInput).toHaveBeenCalledWith({
+        pluginId: 'demo', threadId: 'thread', input, execution, mode: 'queue-if-active',
+        messageSource: { pluginId: 'demo', kind: 'user', label: 'You' }, agentContext: 'From the channel'
+      });
+
+      for (const invalid of [
+        { threadId: ' ' },
+        { input: [] },
+        { input: [{ type: 'text', text: ' ' }] },
+        { input: [{ type: 'system', text: 'user message' }] },
+        { input: [{ type: 'text', text: 'hidden message', visibility: 'agent-only' }] },
+        { execution: { permissionMode: 'unrecognized' } },
+        { mode: 'unrecognized' }
+      ]) {
+        await expect(submit({ threadId: 'thread', input, ...invalid } as never)).rejects.toThrow();
+      }
+      expect(sendThreadInput).toHaveBeenCalledTimes(1);
+    } finally {
+      await handle.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('wires sdk.threads.get, events.list, and send when callbacks are provided', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-sdk-threads-'));
     try {
@@ -906,6 +950,7 @@ describe('plugin CLI, HTTP, events, and sdk', () => {
         agentContextSeed: [{ type: 'text', text: 'seed', mentions: [], visibility: 'agent-only' }]
       });
       const bare = createPluginApi('bare', dir);
+      expect(bare.api.sdk.threads.sendInput).toBeUndefined();
       await expect(bare.api.sdk.threads.postMessage!({ threadId: 't', text: 'hi' })).rejects.toThrow('unavailable');
       await expect(bare.api.sdk.threads.get({ threadId: 'thr-1' })).rejects.toThrow(/not available/);
       await handle.dispose();

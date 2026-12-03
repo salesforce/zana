@@ -8,6 +8,11 @@ Selected content copied from participating plugin/module surfaces should paste a
 
 ## Shared contract
 
+To let someone return to a plugin resource from its badge, put a registered
+deep link for the same plugin in `source.path`. **Open source** appears in
+the badge preview in both a draft and a sent message. Zana opens the link
+after the user clicks it and keeps the copied text as it was captured.
+
 A versioned ContextReference contains label, text, and an optional file or plugin source locator. The domain owns validation, bounds and prompt serialization. The SDK exposes writeContextReference(copyEvent, reference), copyContextSelection(copyEvent, root, metadata), parsing helpers, and composer.insertContextReference(reference). Panel assistant drafts accept references arrays. Existing EditorSelection clipboard producers and the single-selection assistant draft API remain compatible.
 
 The host owns the renderer, preview, conversion, limits and provider serialization. Plugin payloads contain data, never executable clipboard callbacks or custom HTML. Source labels are descriptive; they grant no filesystem access. Plain text from external sources is not automatically attributed or collapsed.

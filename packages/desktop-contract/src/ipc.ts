@@ -1,6 +1,10 @@
 export const IPC = {
   uiSend: 'threads:sendNextTurnFromUi',
-  sharedClient: { list: 'sharedClient:list', signIn: 'sharedClient:signIn', select: 'sharedClient:select', local: 'sharedClient:local', signOut: 'sharedClient:signOut' },
+  sharedClient: {
+    list: 'sharedClient:list', account: 'sharedClient:account', signIn: 'sharedClient:signIn',
+    cancelSignIn: 'sharedClient:cancelSignIn', openAccount: 'sharedClient:openAccount',
+    select: 'sharedClient:select', local: 'sharedClient:local', signOut: 'sharedClient:signOut'
+  },
   startup: {
     state: 'startup:state',
     retry: 'startup:retry',

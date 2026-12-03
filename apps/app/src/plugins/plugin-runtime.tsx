@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import type {
   HarnessRoutingEditorProps as PluginHarnessRoutingEditorProps,
   MarkdownProps,
+  NewThreadComposerProps,
   PluginComposerApi,
   PluginSdkApp,
   PluginSettingsState,
@@ -58,6 +59,11 @@ const ThreadDetailLazy = lazy(async () => {
 const NewThreadViewLazy = lazy(async () => {
   const mod = await import('../views/threads/NewThreadView.js');
   return { default: mod.NewThreadView };
+});
+
+const PluginNewThreadComposerLazy = lazy(async () => {
+  const mod = await import('./PluginNewThreadComposer.js');
+  return { default: mod.PluginNewThreadComposer };
 });
 
 function useRpcImpl() {
@@ -353,18 +359,10 @@ function MarkdownImpl({ content, className, editor }: MarkdownProps) {
   );
 }
 
-function NewThreadComposerImpl({
-  defaultProjectId,
-  initialPrompt
-}: {
-  defaultProjectId?: string;
-  initialPrompt?: string;
-}) {
-  void defaultProjectId;
-  void initialPrompt;
+function NewThreadComposerImpl(props: NewThreadComposerProps) {
   return (
     <Suspense fallback={null}>
-      <NewThreadViewLazy />
+      {props.fixedTarget ? <PluginNewThreadComposerLazy {...props} /> : <NewThreadViewLazy />}
     </Suspense>
   );
 }
@@ -416,7 +414,7 @@ export function installPluginRuntime(): void {
     experimental_useSidebarThreadSplit: useSidebarThreadSplit,
     ThreadChat: ThreadChatImpl,
     Markdown: MarkdownImpl,
-    experimental_NewThreadComposer: NewThreadComposerImpl as never,
+    experimental_NewThreadComposer: NewThreadComposerImpl,
     experimental_HarnessRoutingEditor: HarnessRoutingEditorImpl,
     toast: (message, kind = 'info') => {
       void import('../store.js').then((mod) => {

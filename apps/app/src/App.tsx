@@ -15,7 +15,7 @@ import './styles/macos-floating-chrome.css';
 import './styles/macos-floating-agents.css';
 import './styles/macos-floating-panes.css';
 import { useModalTitleBarDim } from './hooks/useModalTitleBarDim.js';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Bell, PlayCircle } from 'lucide-react';
 import { TitlebarControls } from './components/TitlebarControls.js';
@@ -23,9 +23,9 @@ import { HelpProvider } from './components/help/HelpProvider.js';
 import { HelpToggle } from './components/help/HelpToggle.js';
 import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
-import { isBasicViewPage } from './lib/basic-view-page.js';
+import { basicSidebarSections, isBasicSidebarResourcePath, isBasicViewPage } from './lib/basic-view-page.js';
 import { Sidebar } from './components/Sidebar.js';
-import { profileBotFallback, ProfileSetup, WorkModeSidebar, WorkModeSwitch, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
+import { profileBotFallback, ProfileSetup, WorkModeSidebar, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
 import { ProfileBinding } from './components/work-modes/profile-binding.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
 import { isBasicUiRouteSupported, useBasicUi } from './lib/basic-ui.js';
@@ -83,7 +83,7 @@ import { initExtensionModules, reconcileExtensionModules } from './modules/loade
 import { initPluginApps, usePluginAppModules } from './plugins/plugin-app-loader.js';
 import { watchPluginApps } from './plugins/watch-plugin-apps.js';
 import { installDeepLinkBridge } from './plugins/plugin-deep-links.js';
-import { listNavPanels } from './plugins/plugin-slots.js';
+import { listNavPanels, subscribePluginSlots } from './plugins/plugin-slots.js';
 import {
   CORE_NAV_IDS,
   scheduleGitRefresh,
@@ -312,7 +312,11 @@ function AppShell() {
   const scopedProjectId = getScopedProjectId();
   const customViewsEnabled = useData(state => state.customViewsEnabled);
   const workModes = useWorkModes(customViewsEnabled && !scopedProjectId, pluginAppsReconciled, basicUi);
-  const basicPageAvailable = isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
+  const pluginNavPanels = useSyncExternalStore(subscribePluginSlots, listNavPanels, listNavPanels);
+  const viewEditorOpen = Boolean(workModes.editor);
+  const basicPageAvailable = viewEditorOpen || isBasicUiRouteSupported(location.pathname)
+    || (!scopedProjectId && (isBasicViewPage(location.pathname, location.search, workModes)
+      || basicSidebarSections(pluginNavPanels, workModes).some(({ panel }) => isBasicSidebarResourcePath(location.pathname, panel))));
   const basicUnsupported = basicUi && !basicPageAvailable;
   const { isCompact, setDrawerOpen } = mobileNavigation;
   useEffect(() => {
@@ -838,10 +842,10 @@ function AppShell() {
             project={titlebarProject}
             profileHome={profilesEnabled ? workModes.home : undefined}
             profileId={profilesEnabled ? workModes.profile.id : undefined}
-            leading={profilesEnabled && !basicUi ? <WorkModeSwitch {...workModes} /> : undefined}
+            leading={profilesEnabled && !basicUi ? <WorkModeMenu {...workModes} /> : undefined}
           />
         ) : (<>
-          {profilesEnabled && !basicUi && !isCompact && <WorkModeSwitch {...workModes} />}
+          {profilesEnabled && !basicUi && !isCompact && <WorkModeMenu {...workModes} />}
           <ShellTitlebarTitle
             project={titlebarProject}
             label={titlebarLabel}
@@ -914,17 +918,18 @@ function AppShell() {
       </MobileAgentNavigation>
       </>}
       </MobileNavDrawer>
-      {profilesEnabled && (basicUi || isCompact) && <WorkModeEditor {...workModes} />}
       <MobileShellReporter unread={unreadInbox} />
       {/* One persistent landmark. display:contents on .shell-main so route
           panels still participate in the app-shell grid. Workspace stays
           mounted (CSS-hidden) so the terminal portal always has its park
           anchor. TerminalSurface must stay mounted across nav — this landmark
           already does that; it must not sit beside the shell as a host node. */}
-      <main className="shell-main" inert={basicUnsupported || (mobileNavigation.isCompact && mobileNavigation.drawerOpen)}>
+      <main className="shell-main" data-view-editor-open={viewEditorOpen || undefined}
+        inert={basicUnsupported || (mobileNavigation.isCompact && mobileNavigation.drawerOpen)}>
         <HashNavigationScroll />
         <ProfileBinding.Provider value={profilesEnabled ? workModes.binding : undefined}>
           <AppRoutes suggestionsEnabled={suggestionsEnabled} profileSetup={workModes.showSetup ? <ProfileSetup shell={workModes} /> : undefined} />
+          {viewEditorOpen && <WorkModeEditor {...workModes} />}
         </ProfileBinding.Provider>
       </main>
       {basicUnsupported && <BasicUnsupportedDestination />}

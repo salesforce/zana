@@ -5,7 +5,9 @@ import { Node, mergeAttributes } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
 import { FileCode2, X } from 'lucide-react';
 import { Link, useInRouterContext } from 'react-router-dom';
+import { DEEP_LINK_KNOWN_SCHEMES, parseDeepLink } from '@zana-ai/zcc-desktop-contract';
 import { contextReferenceFromEditorSelection, contextReferenceLocation, contextReferencePrompt, parseContextReference, parseEditorSelection, type ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
+import { openDeepLink } from '../../plugins/plugin-deep-links.js';
 import './editor-selection-chip.css';
 
 export function contextReferenceForNode(node: { attrs?: Record<string, unknown> }): ContextReference | null {
@@ -20,6 +22,7 @@ export function ContextReferenceBadge({ reference: selection, onRemove, onConver
 }) {
   const [open, setOpen] = useState(false);
   const [comment, setComment] = useState(selection.comment ?? '');
+  const [sourceState, setSourceState] = useState<'ready' | 'opening' | 'unavailable'>('ready');
   const inRouter = useInRouterContext();
   const chip = useRef<HTMLButtonElement>(null);
   const preview = useRef<HTMLDivElement>(null);
@@ -38,11 +41,18 @@ export function ContextReferenceBadge({ reference: selection, onRemove, onConver
     return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape, true); };
   }, [open]);
   const label = selection.label;
+  const source = selection.source;
+  const link = source?.kind === 'plugin' && source.path
+    ? parseDeepLink(source.path, { acceptSchemes: DEEP_LINK_KNOWN_SCHEMES }) : null;
+  const sourcePath = source?.kind === 'plugin' && link?.ok && link.link.pluginId === source.pluginId ? source.path : undefined;
+  const location = sourcePath && source?.kind === 'plugin'
+    ? contextReferenceLocation({ ...selection, source: { ...source, path: undefined } })
+    : contextReferenceLocation(selection);
   const close = () => { setOpen(false); chip.current?.focus(); };
   return (
     <span className="editor-selection-node" contentEditable={false}>
       <span className="editor-selection-chip">
-        <button ref={chip} type="button" className="editor-selection-label" title={contextReferenceLocation(selection)} aria-label={`Inspect ${label}`} aria-expanded={open}
+        <button ref={chip} type="button" className="editor-selection-label" title={location} aria-label={`Inspect ${label}`} aria-expanded={open}
           onClick={() => {
             const box = chip.current!.getBoundingClientRect();
             const above = box.top >= 180;
@@ -51,7 +61,7 @@ export function ContextReferenceBadge({ reference: selection, onRemove, onConver
               ...(above ? { bottom: window.innerHeight - box.top + 8, maxHeight: box.top - 16 }
                 : { top: box.bottom + 8, maxHeight: Math.max(80, window.innerHeight - box.bottom - 16) })
             });
-            setComment(selection.comment ?? ''); setOpen(value => !value);
+            setSourceState('ready'); setComment(selection.comment ?? ''); setOpen(value => !value);
           }}>
           <FileCode2 size={13} aria-hidden /> <span>{label}{selection.comment ? ` · ${selection.comment}` : ''}</span>
         </button>
@@ -60,7 +70,7 @@ export function ContextReferenceBadge({ reference: selection, onRemove, onConver
       {open && createPortal(
         <div ref={preview} tabIndex={-1} role="dialog" aria-label={`Copied selection: ${label}`} className="editor-selection-preview" style={position}>
           <div className="editor-selection-preview-heading"><strong>{label}</strong><button type="button" aria-label="Close selection preview" onClick={close}><X size={14} /></button></div>
-          <div className="editor-selection-path">{contextReferenceLocation(selection)}</div>
+          <div className="editor-selection-path">{location}</div>
           <pre tabIndex={0}>{selection.text}</pre>
           {onUpdate && (selection.source?.kind === 'thread' || selection.comment !== undefined) ? <label>Your change
             <textarea aria-label="Edit annotation comment" maxLength={4000} value={comment} onChange={event => setComment(event.target.value)} onKeyDown={event => {
@@ -71,6 +81,18 @@ export function ContextReferenceBadge({ reference: selection, onRemove, onConver
           {selection.source?.kind === 'thread' && <div className="editor-selection-annotation-actions">{inRouter
             ? <Link to={`/threads/${encodeURIComponent(selection.source.threadId)}?message=${selection.source.sourceSeqEnd}`} onClick={close}>Show in thread</Link>
             : <a href={`/threads/${encodeURIComponent(selection.source.threadId)}?message=${selection.source.sourceSeqEnd}`}>Show in thread</a>}</div>}
+          {sourcePath && <div className="editor-selection-annotation-actions">
+            <button type="button" className="editor-selection-convert" disabled={sourceState === 'opening'}
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
+              onClick={async event => {
+                event.stopPropagation();
+                setSourceState('opening');
+                const result = await openDeepLink(sourcePath);
+                if (result.ok) setOpen(false);
+                else setSourceState('unavailable');
+              }}>Open source</button>
+            {sourceState === 'unavailable' && <span role="status">This source is unavailable here.</span>}
+          </div>}
           <small>Copied selection · includes edits at copy time</small>
           {onConvert ? <button type="button" className="editor-selection-convert" onClick={() => { setOpen(false); onConvert(); }}>Convert to text</button> : null}
         </div>, document.body

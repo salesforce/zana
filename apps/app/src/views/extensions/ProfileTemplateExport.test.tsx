@@ -9,25 +9,26 @@ vi.mock('../../lib/mermaidExport.js', () => ({ downloadBlob: vi.fn() }));
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
 
 const edited: ViewProfile = {
-  id: 'local-personal', name: 'Service team', home: 'assigned', provider: 'desk/cases',
+  id: 'local-personal', name: 'Service team', home: 'assigned', basicHome: 'panel:notes/pad', provider: 'desk/cases',
   connectionId: 'private-org-id', source: { catalog: 'path:/internal/team', templateId: 'team-desk', version: '2.0.0' },
   providerSettings: { 'crm/sales': { connectionId: 'private-sales-id', showContext: false } },
   showContext: true, destinations: [
-    { id: 'assigned', label: 'Assigned cases', visible: true }, { id: 'panel:notes/pad', visible: true },
+    { id: 'assigned', label: 'Assigned cases', visible: true }, { id: 'panel:notes/pad', visible: false, basic: true },
     { id: 'module:articles', visible: true }, { id: 'panel:optional/a', visible: false },
     { id: 'mode:crm/sales/pipeline', visible:true }, { id:'section:crm/sales', visible:true },
     { id: 'section:calendar/team', visible:true }, { id: 'mode:other/tools/summary', visible:false }
   ]
 };
-it('round trips layout and visible dependencies, excluding local identifiers and provenance', () => {
+it('round trips Basic and Advanced layout and dependencies, excluding local identifiers and provenance', () => {
   const portable = portableViewProfile(edited, { id: 'desk', description: 'Case triage', version: '3.2.1' }, new Map([['desk', 'Service Desk']]));
   const parsed = viewProfileCatalogSchema.parse(JSON.parse(JSON.stringify(portable))).profiles[0]!;
   expect(parsed.requires).toEqual([{ pluginId: 'desk', name: 'Service Desk' }, { pluginId: 'notes', name: 'notes' }, { pluginId: 'articles', name: 'articles' },
     { pluginId:'crm', name:'crm' }, { pluginId:'calendar', name:'calendar' }]);
   for (const privateValue of ['private-org-id', 'private-sales-id', 'providerSettings', 'path:/internal/team', 'local-personal', 'team-desk']) expect(JSON.stringify(portable)).not.toContain(privateValue);
   expect(parsed.destinations).toEqual(edited.destinations);
+  expect(parsed.basicHome).toBe(edited.basicHome);
   const id = installViewProfile(parsed);
-  expect(profileCatalogue([]).find(p => p.id === id)).toMatchObject({ provider: edited.provider, name: edited.name, home: edited.home, destinations: edited.destinations });
+  expect(profileCatalogue([]).find(p => p.id === id)).toMatchObject({ provider: edited.provider, name: edited.name, home: edited.home, basicHome: edited.basicHome, destinations: edited.destinations });
   expect(profileCatalogue([]).find(p => p.id === id)?.connectionId).toBeUndefined();
 });
 it('keeps edits when reselecting a view and resets the form if that view is removed', () => {

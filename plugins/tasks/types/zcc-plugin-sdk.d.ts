@@ -9,7 +9,10 @@ declare module '@zana-ai/zcc-plugin-sdk' {
   export type { PluginSshConnections, PluginSshConnectionProvider, PluginSshIdentity } from '@zana-ai/zcc-plugin-sdk/server';
 
   export type { PluginSdk, PluginSdkInbox, PluginSdkInboxEntry, PluginSdkInboxSearchArgs, PluginSdkInboxSearchResult, PluginSdkInboxReport, PluginSdkAssistant } from '@zana-ai/zcc-plugin-sdk/server';
-  export type { PluginNotificationSoundProviderRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
+  export { PluginThreadInteractionError } from '@zana-ai/zcc-plugin-sdk/server';
+  export type { PluginRelayedHumanActor, PluginThreadInteraction, PluginThreadInteractionErrorCode, PluginThreadInteractionResolution, PluginThreadInteractions } from '@zana-ai/zcc-plugin-sdk/server';
+  export type { PluginViewProfileBinding, PluginWorkModeRegistration, PluginWorkModeSidebarProps, PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk/app';
+  export type { PluginNotificationSoundProviderRegistration, PluginCliAgentTerminalProps, PluginCliAgentTerminalRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
 
 /** A JSON-safe path segment reported by a Standard Schema validation issue. */
 export type PluginRpcIssuePathSegment = string | number;
@@ -98,7 +101,9 @@ export function defineRpcContract<const Contract extends PluginRpcContract>(
   export const PLUGIN_SDK_API_MAJOR: number;
   export function derivePluginId(packageName: string): string;
   export function definePluginApp(
-    setup: (app: { slots: Record<string, (registration: Record<string, unknown>) => void> }) => void
+    setup: (app: { slots: Record<string, (registration: Record<string, unknown>) => void> & {
+      experimental_cliAgentTerminal(registration: Omit<import('@zana-ai/zcc-plugin-sdk/app').PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
+    } }) => void
   ): unknown;
   export function callPluginRpc(pluginId: string, method: string, args?: unknown): Promise<unknown>;
 }
@@ -263,7 +268,34 @@ export interface PluginSdkAssistant {
 }
 
 export type PluginSdk = ZccPluginApi['sdk'];
+  export interface PluginSdkConnectWebhookQueueStatus {
+    queued: number;
+    delivered: number;
+    failed: number;
+  }
+  /** Zana Connect management, scoped to the calling plugin. */
+  export interface PluginSdkConnectWebhooks {
+    manage(input: { action: 'create'; id: string; relayKey: string; enabled?: boolean } | {
+      action: 'set-enabled'; id: string; enabled: boolean
+    } | {
+      action: 'rotate' | 'delete' | 'test' | 'status'; id: string
+    }): Promise<{ url: string; secret: string } | { deleted: true } | { status: 'test' } | { enabled: boolean } | PluginSdkConnectWebhookQueueStatus>;
+  }
+  export type PluginSdkRecordThreadArgs = Pick<Parameters<ZccPluginApi['sdk']['threads']['spawn']>[0],
+    'projectId' | 'hostId' | 'providerId' | 'model' | 'harness' | 'title'> & {
+    assistantId: string;
+    pluginMetadata?: { [key: string]: JsonValue };
+    page: Parameters<NonNullable<import('@zana-ai/zcc-plugin-sdk/app').PluginProfileBotDirectory['recordThread']>>[2];
+    send?: { prompt: string; requestId: string };
+  };
 export type PluginSdkInbox = PluginSdk['inbox'];
+
+export interface PluginSdkProjectMachine {
+  id: string;
+  name: string;
+  connected: boolean;
+  isDefault: boolean;
+}
 
   export { PROJECT_ICONS, type ProjectIcon } from '@zana-ai/zcc-plugin-sdk';
   export const PLUGIN_CLI_OUTPUT_MAX_BYTES: number;
@@ -543,6 +575,74 @@ export type PluginSdkInbox = PluginSdk['inbox'];
     cancel(request: { interactionId: string; generation: number }): Promise<PluginInteractionContract>;
   }
 
+  /** Plugin-authenticated external human action; never native human proof. */
+  export interface PluginRelayedHumanActor {
+    kind: 'plugin-relayed-human';
+    pluginId: string;
+    externalUser: string;
+  }
+  export type PluginThreadInteractionErrorCode =
+    | 'invalid_request' | 'not_found' | 'forbidden' | 'conflict'
+    | 'native_confirmation_required' | 'unsupported_interaction' | 'unavailable';
+  /** Match name/code across workers, where Error prototypes are not preserved. */
+  export class PluginThreadInteractionError extends Error {
+    readonly name: 'PluginThreadInteractionError';
+    readonly code: PluginThreadInteractionErrorCode;
+    readonly status: number;
+    constructor(code: PluginThreadInteractionErrorCode, message: string, status: number);
+  }
+  export type PluginThreadInteractionResolution =
+    | { decision: 'deny' }
+    | { decision: 'allow_once' | 'allow_for_session'; grantedPermissions: {
+        network: { enabled: boolean | null } | null;
+        fileSystem: { read: string[]; write: string[] } | null;
+      } | null };
+  export interface PluginThreadInteraction {
+    id: string;
+    threadId: string;
+    kind: string;
+    subjectKind: string | null;
+    summary: string;
+    summaryTruncated: boolean;
+    tool: string | null;
+    allowedDecisions: Array<'allow_once' | 'allow_for_session' | 'deny'>;
+    grantPermissions: {
+      network: { enabled: boolean | null } | null;
+      fileSystem: { read: string[]; write: string[] } | null;
+    } | null;
+    status: 'pending' | 'resolving' | 'resolved' | 'interrupted';
+    createdAt: number;
+    resolvedAt: number | null;
+    resolution: PluginThreadInteractionResolution | null;
+    refusalReason: 'native_confirmation_required' | 'unsupported_interaction' | null;
+  }
+  export interface PluginThreadInteractions {
+    list(args: { threadId: string }): Promise<PluginThreadInteraction[]>;
+    resolve(args: {
+      threadId: string; interactionId: string;
+      resolution: PluginThreadInteractionResolution;
+      actor: PluginRelayedHumanActor;
+    }): Promise<PluginThreadInteraction>;
+  }
+  export interface PluginSdkThreadSendInputArgs {
+    threadId: string;
+    input: Array<
+      | { type: 'text'; text: string; mentions?: unknown[]; references?: unknown[] }
+      | { type: 'image'; url: string }
+      | { type: 'localImage' | 'localFile'; path: string; name?: string; sizeBytes?: number; mimeType?: string; sourceProjectId?: string; hostId?: string }
+    >;
+    mode?: 'start' | 'auto' | 'steer' | 'queue-if-active' | 'steer-if-active';
+    execution?: {
+      model?: string;
+      reasoningLevel?: PluginProviderReasoningLevel;
+      permissionMode?: 'accept-edits' | 'auto' | 'full';
+      serviceTier?: string;
+      acpMode?: string;
+    };
+    source?: { kind: 'bot' | 'thread' | 'user' | 'routine' | 'job'; label: string; color?: string; threadId?: string; detail?: string };
+    agentContext?: string;
+  }
+
   /** Live descriptor from main's registered wiring; an unwired surface reports `available: false` with a reason. */
   export interface PluginCapabilityDescriptor { id: string; available: boolean; reason?: string }
   export interface PluginCapabilityIntrospection {
@@ -606,6 +706,8 @@ export type PluginSdkInbox = PluginSdk['inbox'];
       ): void;
     };
     readonly storage: {
+      /** Server-only, scoped to this plugin and protected by this device. */
+      deviceKey(): Promise<Uint8Array>;
       kv: {
         get<T>(key: string): Promise<T | undefined>;
         set(key: string, value: unknown): Promise<void>;
@@ -757,12 +859,18 @@ export type PluginSdkInbox = PluginSdk['inbox'];
     };
     readonly status: { needsConfiguration(message: string): void; configured(): void };
     readonly sdk: {
+      experimental_connectWebhooks?: PluginSdkConnectWebhooks;
       system: { defaultHost(): Promise<{ id: string } | null> };
       threads: {
+        /** Detect support using sdk.capabilities.forThread and the thread-interactions descriptor. */
+        readonly interactions: PluginThreadInteractions;
+        recordConversation?(args: PluginSdkRecordThreadArgs): Promise<string | null>;
         search(args: { query: string; archived?: boolean; limit?: number }): Promise<Array<NonNullable<Awaited<ReturnType<ZccPluginApi['sdk']['threads']['get']>>>>>;
         spawn(args: {
           projectId: string;
-          prompt: string;
+          /** Required unless deferFirstTurn creates an empty conversation. */
+          prompt?: string;
+          deferFirstTurn?: boolean;
           /** Exact thread provider id; wins over `harness`. With neither, the host's first provider is used (legacy). */
           providerId?: string;
           /**
@@ -808,6 +916,8 @@ export type PluginSdkInbox = PluginSdk['inbox'];
           visibility?: 'visible' | 'agent-only';
           mode?: string;
         }): Promise<{ id: string }>;
+        /** Submit native user composer input to a conversation owned by this plugin. */
+        sendInput?(args: PluginSdkThreadSendInputArgs): Promise<{ id: string }>;
         stop(args: { threadId: string }): Promise<{ ok: true }>;
         output(args: { threadId: string }): Promise<{ output: string }>;
         defaultExecutionOptions(args: { threadId: string }): Promise<{
@@ -860,11 +970,11 @@ export type PluginSdkInbox = PluginSdk['inbox'];
       inbox: {
         search(args: PluginSdkInboxSearchArgs): Promise<PluginSdkInboxSearchResult>;
         read(args: { projectIds: string[]; entryId: string; documentIndex?: number }): Promise<PluginSdkInboxReport>;
-        push(args: { projectId: string; comments: string }): Promise<{ id: string }>;
+        push(args: { projectId: string; comments: string; offerAgentFix?: true }): Promise<{ id: string }>;
       };
       capabilities: PluginCapabilityIntrospection;
       projects: {
-        list(): Promise<Array<{ id: string; name: string; path?: string; icon?: import('@zana-ai/zcc-plugin-sdk').ProjectIcon; color?: '#2f81f7' | '#3fb950' | '#d4a017' | '#bc8cff' | '#39c5cf' | '#f85149' | '#ff7b72' | '#8b949e' }>>;
+        list(): Promise<Array<{ id: string; name: string; path?: string; icon?: import('@zana-ai/zcc-plugin-sdk').ProjectIcon; color?: '#2f81f7' | '#3fb950' | '#d4a017' | '#bc8cff' | '#39c5cf' | '#f85149' | '#ff7b72' | '#8b949e'; executionMachines?: PluginSdkProjectMachine[] }>>;
         setIcon(args: { projectId: string; icon: import('@zana-ai/zcc-plugin-sdk').ProjectIcon }): Promise<void>;
       };
     };
@@ -887,6 +997,152 @@ export type PluginSdkInbox = PluginSdk['inbox'];
 }
 
 declare module '@zana-ai/zcc-plugin-sdk/app' {
+  export interface MarkdownProps {
+    content: string;
+    className?: string;
+    editor?: { label: string; onChange(markdown: string): void; disabled?: boolean; placeholder?: string };
+  }
+  export function Markdown(props: MarkdownProps): import('react').ReactElement | null;
+  export interface NewThreadComposerProps {
+    fixedTarget?: boolean;
+    defaultProjectId?: string;
+    defaultHostId?: string;
+    defaultProviderId?: string;
+    defaultModel?: string;
+    defaultPermissionMode?: 'accept-edits' | 'auto' | 'full';
+    initialPrompt?: string;
+    placeholder?: string;
+    layout?: 'contained' | 'document';
+    focusRequest?: number;
+    className?: string;
+    draftKey?: string;
+    onSubmit(request: {
+      projectId: string;
+      providerId: string;
+      input: unknown[];
+      execution?: {
+        model?: string;
+        reasoningLevel?: string;
+        permissionMode?: 'accept-edits' | 'auto' | 'full';
+        serviceTier?: string;
+        acpMode?: string;
+      };
+    }): void | Promise<void>;
+  }
+  export function experimental_NewThreadComposer(props: NewThreadComposerProps): import('react').ReactElement | null;
+  export interface PluginOwnedThreadIconProps {
+    threadId: string;
+    size: number;
+    fallback: import('react').ReactNode;
+  }
+  export interface PluginOwnedThreadTitleProps {
+    threadId: string;
+    title: string;
+    openPanel(): void;
+  }
+
+  export interface PluginProfileBot {
+    id: string;
+    name: string;
+    projectId: string;
+    color?: string;
+    /** Stable template identity within this contributor's namespace. */
+    templateKey?: string;
+    suggestedProfiles?: readonly string[];
+    recordKinds?: readonly string[];
+  }
+
+  export interface PluginProfileBotDirectory {
+    list(pluginId: string): Promise<readonly PluginProfileBot[]>;
+    open(pluginId: string, botId: string): Promise<string>;
+    changeChannel?: string;
+    /** The panel's sidebar section renders View pins from `viewBotPins`. */
+    inlineSidebarPins?: true;
+    /** Resolve an existing record thread, or send an explicit first message to it. */
+    recordThread?(pluginId: string, botId: string, page: { pluginId: string; panel: string; projectId?: string; view?: string; page?: ZccPageContext },
+      send?: { prompt: string; requestId: string }): Promise<string | null>;
+  }
+
+  export interface PluginViewProfileBinding {
+    /** Installed pins currently available for this profile. The host verifies record access on use. */
+    pinnedBots?: readonly { contributorId: string; botId: string; name: string; projectId: string; recordKinds?: readonly string[] }[];
+    id: string;
+    connectionId?: string;
+    showContext: boolean;
+    setConnection(id: string | undefined): void;
+  }
+  export interface PluginNavPanelProps {
+    pluginId: string;
+    subPath: string;
+    viewProfile?: PluginViewProfileBinding;
+  }
+  export interface PluginWorkModeSidebarProps extends PluginNavPanelProps {
+    active?: boolean;
+    openPage(subPath?: string): void;
+  }
+  export interface PluginWorkModeRegistration {
+    sidebar: import('react').ComponentType<PluginWorkModeSidebarProps>;
+    sidebarLabel?: string;
+    supportsRecordContext?: boolean;
+    destinations?: readonly { id: string; label: string; icon?: string; visible?: boolean }[];
+    destinationPath?(id: string, connectionId?: string): string;
+    destinationForPath?(subPath: string): string | readonly string[] | undefined;
+    listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
+  }
+  export interface PluginNavPanelRegistration {
+    id: string;
+    pluginId: string;
+    generation: number;
+    title: string;
+    icon: string;
+    path?: string;
+    placement?: 'sidebar' | 'extensions' | 'unlisted';
+    component: import('react').ComponentType<PluginNavPanelProps>;
+    headerContent?: import('react').ComponentType<PluginNavPanelProps>;
+    experimental_sidebarAccessory?: import('react').ComponentType;
+    experimental_basicSidebarSection?: import('react').ComponentType<BasicSidebarSectionProps>;
+    /** Resource subpath prefix available from the Basic sidebar section. */
+    experimental_basicSidebarPathPrefix?: string;
+    experimental_sidebarSection?: import('react').ComponentType<PluginSidebarSectionProps>;
+    experimental_activityPanel?: import('react').ComponentType<PluginActivityPanelProps>;
+    experimental_workMode?: PluginWorkModeRegistration;
+    experimental_profileBots?: PluginProfileBotDirectory;
+  }
+  export interface BasicSidebarSectionProps {
+    searchQuery: string;
+    compact?: boolean;
+    activeThreadId: string | null;
+    projectIds: readonly string[];
+    openThread(threadId: string): void;
+    openPanel?(subPath: string): void;
+    activePanelSubPath?: string;
+    registerThreads(threadIds: readonly string[]): () => void;
+    /** Access to the full panel when this section replaces a checked Basic shortcut. */
+    panelLink?: import('react').ReactNode;
+    /** Ordered pins for this panel's directory in the active View, when supported. */
+    viewBotPins?: PluginSidebarSectionProps['viewBotPins'];
+  }
+  export interface PluginSidebarSectionProps {
+    activeThreadId: string | null;
+    openThread(threadId: string): void;
+    openPanel?(subPath: string): void;
+    activePanelSubPath?: string;
+    panelLink: import('react').ReactNode;
+    dragHandle?: import('react').HTMLAttributes<HTMLElement>;
+    onNavigate?: (event: { preventDefault(): void }) => void;
+    /** Ordered pins for this panel's directory in the active View, when supported. */
+    viewBotPins?: {
+      ids: readonly string[];
+      toggle(botId: string): void;
+      edit(): void;
+    };
+  }
+  export interface PluginActivityPanelProps {
+    projectId: string | null;
+    onNavigate(): void;
+    onWorkingCountChange(count: number): void;
+  }
+
   export function useRpc(): { call<T = unknown>(method: string, input?: unknown): Promise<T> };
   export function useRealtime(channel: string, handler: (payload: unknown) => void): void;
   export interface PluginAgentActivity {
@@ -954,7 +1210,7 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   }
   export type ZccPanelAgentOptions =
     | { threadId: string; title?: string }
-    | { draft: { prompt: string; projectId?: string; view?: string; references?: readonly ContextReference[]; selection?: { version: 1; path: string; text: string; startLine?: number; endLine?: number } }; title?: string };
+    | { draft: { prompt: string; bot?: { contributorId: string; botId: string; recordKind: string; connectionLabel: string }; projectId?: string; view?: string; references?: readonly ContextReference[]; selection?: { version: 1; path: string; text: string; startLine?: number; endLine?: number } }; title?: string };
   export interface ZccPanelToolOptions {
     actionId: string;
     /** Tab label. Defaults to the action's title. */
@@ -1001,6 +1257,9 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     toCompose(options?: { initialPrompt?: string; focusPrompt?: boolean }): void;
     supportsContextReferences?: true;
     addThreadContext?(reference: ContextReference): boolean;
+  /** Conversations linked to the record currently published by this mounted plugin page. */
+  recordConversations?(view: string): Promise<readonly { id: string; title: string | null; projectId: string }[]>;
+  onRecordConversationsChanged?(listener: () => void): () => void;
     openPanelAgent(options: ZccPanelAgentOptions): boolean;
     /** Open one of this plugin's `threadPanelAction` tabs in this page's side panel. False when there is no side panel or the action does not match. */
     openPanelTool?(options: ZccPanelToolOptions): boolean;
@@ -1057,6 +1316,22 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     state: string;
     needsAttention: boolean;
   }
+  export interface PluginCliAgentTerminalProps {
+    pluginId: string;
+    projectId: string;
+    sessionId: string;
+    attachmentId: string;
+    profile: string;
+    title: string;
+    active: boolean;
+    onUnavailable(): void;
+  }
+  export interface PluginCliAgentTerminalRegistration {
+    pluginId: string;
+    generation: number;
+    id: string;
+    component: import('react').ComponentType<PluginCliAgentTerminalProps>;
+  }
   export interface PluginAgentsViewProps {
     projectId: string | null;
     projects: readonly { id: string; name: string; color?: string }[];
@@ -1086,6 +1361,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   export function definePluginApp(
     setup: (app: {
       slots: Record<string, (registration: Record<string, unknown>) => void> & {
+        navPanel(registration: Omit<PluginNavPanelRegistration, 'generation' | 'pluginId'>): void;
+        experimental_cliAgentTerminal(registration: Omit<PluginCliAgentTerminalRegistration, 'generation' | 'pluginId'>): void;
         notificationSoundProvider(registration: PluginNotificationSoundProviderRegistration): void;
       };
       contentScripts: { register(registration: { id: string; mount(context: PluginContentScriptContext): void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)> }): void };

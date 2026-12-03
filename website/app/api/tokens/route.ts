@@ -16,6 +16,7 @@ const CreateTokenBody = z.object({
 export async function POST(req: Request) {
   const user = await requireSession(req);
   if (!user) return unauthorized();
+  if (!user.githubLogin) return jsonError('github_identity_required', 'Marketplace publishing requires a linked GitHub identity', 403);
 
   let body: unknown;
   try {

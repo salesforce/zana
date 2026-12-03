@@ -1,0 +1,23 @@
+{
+  "name": "@zcc-ext/artifacts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "zcc": ">=1.0.0", "zccPluginSdk": ">=0.1.0" },
+  "zcc": {
+    "name": "Artifacts",
+    "description": "Save, revise and export project artifacts without an account.",
+    "branding": { "icon": "Archive" },
+    "app": "./app.tsx",
+    "server": "./server.ts"
+  },
+  "dependencies": {
+    "@zana-ai/zcc-ui": "workspace:*",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@zana-ai/zcc-plugin-sdk": "workspace:*",
+    "@types/react": "^19.2.18",
+    "react": "^19.2.4"
+  }
+}

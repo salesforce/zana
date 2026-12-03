@@ -130,6 +130,11 @@ overrides.
 
 `sdk.files.read` and `sdk.files.write` resolve an omitted `hostId` to the
 primary host and retain the host file service's path confinement.
+`sdk.files.readProject({ path, source })` reads a single project-relative path
+from `workspace` or `thread-storage` and returns base64 content, a byte count,
+and a SHA-256 digest. The host checks the registered project and, for thread
+storage, the thread's project, environment, and host. Thread-storage reads are
+capped at 1 MiB. `sdk.files.writeProject` accepts workspace targets.
 `sdk.environments.pullRequest({ environmentId })` returns `pullRequest` or
 `unavailableReason`. Thread summaries include titles and update timestamps,
 plus `pinnedAt` (epoch ms, or null when the thread is not pinned).

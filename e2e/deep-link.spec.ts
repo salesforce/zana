@@ -104,3 +104,30 @@ test.describe('an Inbox plugin link', () => {
     await expect(app.window).toHaveURL(/\/extensions\/pages\/plugin-guide\/plugin-guide$/, { timeout: 50_000 });
   });
 });
+
+test('a copied plugin badge opens its source through main without sending the draft', async ({ app }) => {
+  const win = app.window;
+  await recordDeliveries(app);
+  await win.evaluate(() => {
+    history.pushState({}, '', '/threads/new');
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  const input = win.getByTestId('thread-command-input');
+  await input.fill('Check this output');
+  await input.evaluate(el => {
+    const data = new DataTransfer();
+    const reference = { version: 1, label: 'Shell output', text: 'ready', source: {
+      kind: 'plugin', pluginId: 'plugin-guide', resourceId: 'shell-3', path: 'zana://plugin/plugin-guide/show?d=shell-3'
+    } };
+    data.setData('text/plain', reference.text);
+    data.setData('application/x-zcc-context-reference', JSON.stringify(reference));
+    el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+  });
+  await input.getByRole('button', { name: 'Inspect Shell output' }).click();
+  await win.getByRole('dialog').getByRole('button', { name: 'Open source' }).press('Enter');
+  await expect.poll(() => deliveries(app)).toContainEqual({ pluginId: 'plugin-guide', route: 'show', payload: 'shell-3' });
+  await expect(win).toHaveURL(/plugin-guide/);
+  await win.evaluate(() => history.back());
+  await expect(input).toContainText('Check this output');
+  await expect(input.getByRole('button', { name: 'Inspect Shell output' })).toBeVisible();
+});

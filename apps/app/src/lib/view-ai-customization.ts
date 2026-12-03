@@ -31,6 +31,11 @@ export interface ViewAiOptions {
 export type ViewAiPageIntent = { kind: 'create'; name: string } | { kind: 'edit'; id: string; name: string };
 export interface ViewAiProposal { draft: ViewAiDraft; changes: string[]; page?: ViewAiPageIntent }
 
+export interface ViewAiSnapshot {
+  draft: ViewAiDraft;
+  options: ViewAiOptions;
+}
+
 const noChanges = 'No changes to suggest. Try naming a home page, sidebar item, or bot.';
 
 function aliasList(alias: typeof viewDestinationAlias, limit: number) {
@@ -170,7 +175,46 @@ function rejectOverlap<T>(first: T[], second: T[]) {
 }
 
 export function parseViewAiProposal(raw: string, draft: ViewAiDraft, options: ViewAiOptions): ViewAiProposal {
+  return applyViewAiPatch(parseResponse(raw), draft, options);
+}
+
+/** Recheck the parts a side-panel proposal would change and any aliases it uses. */
+export function reviewViewEditorProposal(raw: string, submitted: ViewAiSnapshot, current: ViewAiSnapshot): ViewAiProposal {
   const patch = parseResponse(raw);
+  if ('createPage' in patch || 'editPage' in patch) throw new Error('Choose “Build or edit a plugin page” in the View editor.');
+  const before = submitted.draft;
+  const after = current.draft;
+  const changed = () => new Error('The draft changed after this request. Ask the agent again for an updated proposal.');
+  if (patch.name !== undefined && before.name !== after.name) throw changed();
+  if (patch.showContext !== undefined && (before.context !== after.context || before.contextProvider !== after.contextProvider)) throw changed();
+
+  const destinationAliases = [...(patch.home ? [patch.home] : []), ...(patch.show ?? []), ...(patch.hide ?? []), ...(patch.order ?? [])];
+  const botAliases = [...(patch.pin ?? []), ...(patch.unpin ?? [])];
+  if (destinationAliases.length || botAliases.length) {
+    const offered = viewInventory(before, submitted.options);
+    const live = viewInventory(after, current.options);
+    if (destinationAliases.length) {
+      const oldRows = new Set(before.rows.map(row => row.id));
+      const liveRows = new Set(after.rows.map(row => row.id));
+      const choices = (rows: readonly ProfileDestination[], scope: ReadonlySet<string>) =>
+        JSON.stringify(rows.filter(row => scope.has(row.id)).map(row => [row.id, row.visible, row.basic]));
+      if (before.home !== after.home || choices(before.rows, liveRows) !== choices(after.rows, oldRows)) throw changed();
+      for (const alias of destinationAliases) {
+        if (lookup(offered.destinations, alias).row.id !== live.destinations.get(alias)?.row.id) throw changed();
+      }
+    }
+    if (botAliases.length) {
+      if (JSON.stringify(before.pins) !== JSON.stringify(after.pins)) throw changed();
+      for (const alias of botAliases) {
+        const ref = live.bots.get(alias)?.ref;
+        if (!ref || botRefKey(lookup(offered.bots, alias).ref) !== botRefKey(ref)) throw changed();
+      }
+    }
+  }
+  return applyViewAiPatch(patch, after, current.options);
+}
+
+function applyViewAiPatch(patch: ReturnType<typeof parseResponse>, draft: ViewAiDraft, options: ViewAiOptions): ViewAiProposal {
   if (Object.keys(patch).length === 0) throw new Error(noChanges);
   const { destinations, bots, pages, canEditBots, pins, supportsContext } = viewInventory(draft, options);
   if ('createPage' in patch || 'editPage' in patch) {

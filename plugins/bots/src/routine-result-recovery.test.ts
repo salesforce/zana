@@ -3,6 +3,8 @@ import { expect, it, vi } from 'vitest';
 import { cronMatches } from './cron.js';
 import { BotStore } from './store.js';
 import { BotService } from './service.js';
+import { BotChannelStore } from './channel.js';
+import { channelTestDatabase } from './channel-test-db.js';
 
 it('settles a disabled one-time AI schedule after restart and replays an unacknowledged result to its original Home', async () => {
   const at = Date.parse('2032-12-02T12:00Z');
@@ -17,9 +19,10 @@ it('settles a disabled one-time AI schedule after restart and replays an unackno
   const { zcc } = createFakePluginHost({ pluginId: 'bots', postThreadMessageOnce: send, threadOutput: output,
     archiveThread: archive, getThread: async ({ threadId }) => ({ id: threadId, status: 'idle',
       hostId: 'local', projectId: 'p', providerId: 'codex', environmentId: null }) });
+  const db = channelTestDatabase();
   const runtime = () => {
     const store = new BotStore(zcc.storage.kv, undefined, () => time);
-    return { store, service: new BotService(zcc, store, cronMatches, () => time, zcc.storage.kv) };
+    return { store, service: new BotService(zcc, store, cronMatches, new BotChannelStore(db), () => time, zcc.storage.kv) };
   };
   const original = runtime();
   await original.store.create({ name: 'Secretary', projectId: 'p' });

@@ -5,6 +5,8 @@ import { serializeSshPreparation } from './ssh-connection-providers.js';
 import { redactPromptText } from './admission-prompt.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { promptInputSchema, threadExecutionOptionsSchema } from '@zana-ai/zcc-domain/thread-runtime';
 import { captureStablePluginToolApprovalIdentity, isPluginToolApprovalScopeLive, parsePluginApprovalBinding, parsePluginToolApprovalRequest, type PluginApprovalResult, type PluginToolApprovalIdentity, type PluginToolApprovalRequest, type PluginToolApprovalScope } from '../http/plugin-approval-proof.js';
 import { validatePluginHostValue } from './plugin-host-rpc.js';
 import { searchPluginInbox, readPluginInbox } from './plugin-inbox.js';
@@ -80,6 +82,7 @@ import type {
   PluginSdkProviderInfo,
   PluginSdkThreadEventRow,
   PluginSdkThreadOutput,
+  PluginSdkThreadSendInputArgs,
   PluginSdkThreadSpawnArgs,
   PluginSdkThreadSummary,
   PluginDispatchAdmissionRequest,
@@ -292,6 +295,23 @@ async function invokeMentionSearch(
 const DISPOSE_HOOK_BUDGET_MS = 2_000;
 const DISPOSE_TOTAL_BUDGET_MS = 5_000;
 
+const structuredThreadInputSchema = z.object({
+  threadId: z.string().trim().min(1, 'threadId is required'),
+  input: z.array(promptInputSchema).min(1)
+    .refine(parts => parts.every(part => part.visibility === undefined), 'Use agentContext for hidden context')
+    .refine(parts => parts.some(part =>
+      part.type === 'text' ? part.text.trim() : part.type === 'image' || part.path.trim()
+    ), 'A prompt or attachment is required'),
+  mode: z.enum(['start', 'auto', 'steer', 'queue-if-active', 'steer-if-active']).optional(),
+  execution: threadExecutionOptionsSchema.pick({
+    model: true,
+    reasoningLevel: true,
+    permissionMode: true,
+    serviceTier: true,
+    acpMode: true
+  }).optional()
+});
+
 export function createPluginApi(
   pluginId: string,
   kvDir: string,
@@ -341,6 +361,9 @@ export function createPluginApi(
       prompt: string;
       visibility?: 'visible' | 'agent-only';
       mode?: 'start' | 'auto' | 'steer' | 'queue-if-active' | 'steer-if-active';
+    } & PluginMessageAttribution) => Promise<{ id: string }>;
+    sendThreadInput?: (args: Omit<PluginSdkThreadSendInputArgs, 'source' | 'agentContext'> & {
+      pluginId: string;
     } & PluginMessageAttribution) => Promise<{ id: string }>;
     stopThread?: (args: { pluginId: string; threadId: string }) => Promise<{ ok: true }>;
     threadOutput?: (args: { pluginId: string; threadId: string }) => Promise<PluginSdkThreadOutput>;
@@ -1449,6 +1472,17 @@ export function createPluginApi(
             ...parsePluginMessageAttribution(pluginId, args)
           });
         },
+        ...(options?.sendThreadInput && {
+          sendInput: async (args: PluginSdkThreadSendInputArgs) => {
+            assertLive();
+            const draft = structuredThreadInputSchema.parse(args);
+            return options.sendThreadInput!({
+              pluginId,
+              ...draft,
+              ...parsePluginMessageAttribution(pluginId, args)
+            });
+          }
+        }),
         stop: async (args) => {
           assertLive();
           if (!options?.stopThread) {

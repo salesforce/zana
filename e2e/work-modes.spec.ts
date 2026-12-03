@@ -81,8 +81,8 @@ test('Custom views is opt-in and restores a saved view after disabling it and re
     await expect(switcher).toHaveAccessibleName('View: Engineering');
     await switcher.click();
     await page.getByRole('button', { name: 'Duplicate view' }).click();
-    const editor = page.getByRole('dialog');
-    const editorFooter = editor.locator('.modal-footer');
+    const editor = page.getByRole('region', { name: 'Duplicate view', exact: true });
+    const editorFooter = editor.locator('.profile-editor-footer');
     await expect(editorFooter.getByRole('checkbox', { name: 'Default for new windows' })).toBeInViewport();
     await expect(editorFooter.getByRole('button', { name: 'Create view' })).toBeInViewport();
     const homePicker = editor.getByRole('button', { name: 'Home', exact: true });
@@ -92,24 +92,61 @@ test('Custom views is opt-in and restores a saved view after disabling it and re
     await page.keyboard.press('Escape');
     await expect(homeOptions).toHaveCount(0);
     await expect(homePicker).toBeFocused();
-    const ai = editor.getByRole('button', { name: 'Customize with AI' });
-    await ai.click();
-    const request = editor.getByRole('textbox', { name: 'What would you like to change?' });
-    await expect(request).toBeFocused();
-    await request.fill('Move Inbox higher.\nKeep my Basic shortcuts.');
-    await expect(request).toHaveValue('Move Inbox higher.\nKeep my Basic shortcuts.');
-    await ai.click();
+    const panel = page.getByTestId('view-editor-panel-layout').getByTestId('thread-secondary-panel');
+    await editor.getByRole('button', { name: 'Customize with AI', exact: true }).click();
+    const request = panel.getByTestId('thread-command-input');
+    await expect(request).toBeEditable();
+    const advanced = editor.getByRole('group', { name: 'Advanced sidebar', exact: true });
+    const basic = editor.getByRole('group', { name: 'Available in Basic', exact: true });
+    const layoutBounds = () => Promise.all([
+      advanced.locator('legend').boundingBox(),
+      basic.locator('legend').boundingBox(),
+      advanced.locator('.profile-composer-panes').boundingBox(),
+      basic.locator('.profile-basic-choices').boundingBox(),
+    ]);
+    const [advancedTitle, basicTitle, advancedCards, basicCard] = await layoutBounds();
+    expect(basicTitle!.y).toBeCloseTo(advancedTitle!.y, 0);
+    expect(basicCard!.y).toBeCloseTo(advancedCards!.y, 0);
+    expect(basicCard!.x).toBeGreaterThan(advancedCards!.x + advancedCards!.width);
+
+    await page.setViewportSize({ width: 900, height: 850 });
+    const [narrowAdvancedTitle, narrowBasicTitle, narrowAdvancedCards, narrowBasicCard] = await layoutBounds();
+    expect(narrowBasicTitle!.y).toBeGreaterThan(narrowAdvancedCards!.y + narrowAdvancedCards!.height);
+    expect(narrowBasicTitle!.x).toBeCloseTo(narrowAdvancedTitle!.x, 0);
+    expect(narrowBasicCard!.x).toBeCloseTo(narrowAdvancedCards!.x, 0);
+    expect(narrowBasicCard!.width).toBeCloseTo(narrowAdvancedCards!.width, 0);
+
+    await page.setViewportSize({ width: 1440, height: 850 });
+    await panel.getByTestId('thread-secondary-hide').click();
+    const advancedInbox = advanced.getByRole('checkbox', { name: 'Show Inbox in sidebar', exact: true });
+    const basicInbox = basic.getByRole('checkbox', { name: 'Show Inbox in Basic', exact: true });
+    await advancedInbox.uncheck();
+    await basicInbox.check();
+    await expect(advancedInbox).not.toBeChecked();
+    await basic.getByRole('button', { name: 'Basic home', exact: true }).click();
+    await page.getByRole('listbox', { name: 'Basic home', exact: true })
+      .getByRole('option', { name: 'Inbox', exact: true }).click();
+    const advancedScheduler = advanced.getByRole('checkbox', { name: 'Show Scheduler in sidebar', exact: true });
+    await advancedScheduler.uncheck();
+    await advancedScheduler.check();
+    await expect(basic.getByRole('checkbox', { name: 'Show Scheduler in Basic', exact: true })).not.toBeChecked();
     await editor.getByLabel('Name', { exact: true }).fill('My desk');
     await editor.getByRole('button', { name: 'Create view' }).click();
     await expect(switcher).toHaveAccessibleName('View: My desk');
     await expect.poll(() => page.evaluate(async () =>
-      Object.values((await window.cc.config.get()).viewProfilePreferences?.entries ?? {}).some(view => view?.name === 'My desk')
-    )).toBe(true);
+      Object.values((await window.cc.config.get()).viewProfilePreferences?.entries ?? {}).find(view => view?.name === 'My desk')
+    )).toMatchObject({
+      basicHome: 'app:inbox',
+      destinations: expect.arrayContaining([
+        expect.objectContaining({ id: 'app:inbox', visible: false, basic: true }),
+        expect.objectContaining({ id: 'app:scheduler', visible: true }),
+      ]),
+    });
     await route('/settings/experimental');
     await expect(switcher).toHaveAccessibleName('View: My desk');
     await toggle.click();
     await expect(switcher).toHaveCount(0);
-    await page.reload();
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(toggle).toBeVisible();
     await expect(toggle).not.toBeChecked();
     await expect(switcher).toHaveCount(0);
@@ -119,6 +156,19 @@ test('Custom views is opt-in and restores a saved view after disabling it and re
     await route('/settings/experimental');
     await toggle.click();
     await expect(switcher).toHaveAccessibleName('View: My desk');
+    await route('/agents');
+    const advancedNav = page.getByRole('navigation', { name: 'My desk navigation', exact: true });
+    await expect(advancedNav).toBeVisible();
+    await expect(page.getByTestId('nav-inbox')).toHaveCount(0);
+    await page.getByTestId('nav-scheduler').click();
+    await expect(page).toHaveURL(/\/scheduler(?:[?#]|$)/);
+    await route('/');
+    await expect(page).toHaveURL(/\/$/);
+    await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+    const basicNav = page.getByTestId('basic-ui-sidebar').getByRole('navigation', { name: 'My desk navigation', exact: true });
+    await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
+    await expect(basicNav.getByRole('link', { name: /^Inbox\b/ })).toBeVisible();
+    await expect(basicNav.getByRole('link', { name: /^Scheduler\b/ })).toHaveCount(0);
   } finally { await closeApp(app.electron); }
 });
 
@@ -188,7 +238,7 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await expect(page.getByRole('heading', { name: 'Record detail' })).toBeVisible();
     await selector('Records').click();
     await page.getByRole('button', { name: 'Duplicate view' }).click();
-    const editor = page.getByRole('dialog');
+    const editor = page.getByRole('region', { name: 'Duplicate view', exact: true });
     await editor.getByLabel('Name', { exact: true }).fill('Review desk');
     await editor.getByLabel('Show Machines and Projects in sidebar').check();
     await editor.getByRole('button', { name: 'Pin Fixture triage' }).click();
@@ -251,10 +301,29 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await expect(sidebar.getByText('View shortcuts')).toHaveCount(0);
     await picker.click();
     await page.getByRole('button', { name: 'Customize view', exact: true }).click();
-    const customize = page.getByRole('dialog', { name: 'Customize view' });
+    const customize = page.getByRole('region', { name: 'Customize view', exact: true });
     await customize.getByRole('checkbox', { name: 'Show Records in Basic', exact: true }).check();
     await customize.getByRole('button', { name: 'Save view' }).click();
     const nav = sidebar.getByRole('navigation', { name: 'Records navigation' });
+    const shortcuts = sidebar.locator('.basic-view-group > summary');
+    const conversations = sidebar.getByRole('button', { name: 'Conversations', exact: true });
+    const shortcutChevron = shortcuts.locator('svg.lucide-chevron-right');
+    const conversationChevron = conversations.locator('svg.lucide-chevron-right');
+    const expandedChevron = 'matrix(0, 1, -1, 0, 0, 0)';
+    await expect(shortcutChevron).toHaveCSS('transform', expandedChevron);
+    await expect(conversationChevron).toHaveCSS('transform', expandedChevron);
+    const [shortcutIcon, conversationIcon] = await Promise.all([shortcutChevron.boundingBox(), conversationChevron.boundingBox()]);
+    expect(shortcutIcon!.x).toBeCloseTo(conversationIcon!.x, 0);
+    expect(shortcutIcon!.width).toBeCloseTo(conversationIcon!.width, 0);
+    await shortcuts.press('Enter');
+    await conversations.click();
+    await expect(nav).toHaveCount(0);
+    await expect(conversations).toHaveAttribute('aria-expanded', 'false');
+    await expect(shortcutChevron).toHaveCSS('transform', 'none');
+    await expect(conversationChevron).toHaveCSS('transform', 'none');
+    await conversations.click();
+    await shortcuts.press('Enter');
+    await expect(nav).toBeVisible();
     await expect(nav.getByRole('button', { name: 'Fixture prep' })).toHaveCount(0);
     await nav.getByRole('link', { name: 'Records', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Record home' })).toBeVisible();
@@ -273,7 +342,7 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await expect(picker).toHaveAccessibleName('View: Records');
     await picker.click();
     await page.getByRole('button', { name: 'Duplicate view' }).click();
-    const editor = page.getByRole('dialog', { name: 'Duplicate view' });
+    const editor = page.getByRole('region', { name: 'Duplicate view', exact: true });
     await editor.getByLabel('Name', { exact: true }).fill('Customer desk');
     await editor.getByRole('button', { name: 'Create view' }).click();
     await expect(picker).toHaveAccessibleName('View: Customer desk');
@@ -329,7 +398,7 @@ test('adds a borrowed record sidebar to Engineering in the paired phone drawer',
         await picker.click();
         await expect(drawer.getByRole('button', { name: 'Records', exact: true })).toBeVisible();
         await drawer.getByRole('button', { name: 'Customize view', exact: true }).click();
-        const editor = phone.getByRole('dialog', { name: 'Customize view', exact: true });
+        const editor = phone.getByRole('region', { name: 'Customize view', exact: true });
         await expect(drawer).toBeHidden();
         await editor.getByLabel('Show Records sidebar in sidebar', { exact: true }).check();
         await editor.getByRole('button', { name: 'Save view' }).click();

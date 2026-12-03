@@ -2,6 +2,8 @@ import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cronMatches } from './cron.js';
 import { BotService } from './service.js';
+import { BotChannelStore } from './channel.js';
+import { channelTestDatabase } from './channel-test-db.js';
 import { BotStore } from './store.js';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -18,9 +20,10 @@ it.each(['acknowledgement', 'save'])('recovers the same quote, thread and baseli
     getThread: async ({ threadId }) => ({ id: threadId, projectId: 'p', hostId: 'local', environmentId: null, providerId: 'codex', status: 'idle' })
   });
   let now = new Date(2026, 0, 2, 9, 10).getTime();
+  const db = channelTestDatabase();
   const restart = () => {
     const store = new BotStore(zcc.storage.kv);
-    return { store, service: new BotService(zcc, store, cronMatches, () => now, zcc.storage.kv) };
+    return { store, service: new BotService(zcc, store, cronMatches, new BotChannelStore(db), () => now, zcc.storage.kv) };
   };
   const first = restart();
   await first.store.create({ name: 'Quotes', projectId: 'p' });
