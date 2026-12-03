@@ -1,4 +1,6 @@
-import { test, expect } from './fixtures/app.js';
+import { test, expect, launchApp } from './fixtures/app.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { nativeDialogCalls, stubNativeDialogs } from './sdk/native-dialog.js';
 
 test.use({
@@ -75,4 +77,45 @@ test('quits after the dev launcher disconnects its output pipes', async ({ app }
   // With stderr closed, close() explicitly detaches its inspector after app.quit().
   await app.electron.close();
   await closed;
+});
+
+test('CLI-friendly mode: the quit dialog promises the board, and a running Modern thread is still listed after relaunch (#853)', async ({ app, home }) => {
+  await app.window.evaluate(() => window.cc.config.set({ cliFriendlyModeEnabled: true } as never));
+  const thread = await app.window.evaluate(async () => {
+    const project = (await (await fetch('/api/v1/projects')).json()).projects[0];
+    const response = await fetch('/api/v1/threads', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectId: project.id, providerId: 'fake', title: 'Quit relaunch agent', input: 'delay:60000 quit relaunch' })
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(JSON.stringify(body));
+    return body.thread as { id: string };
+  });
+  await expect.poll(() => app.window.evaluate(async (id) =>
+    (await (await fetch(`/api/v1/threads/${id}`)).json()).thread.status, thread.id)).toBe('active');
+  await stubNativeDialogs(app.electron, [0]);
+  // Quit confirmed, so the app closes before the recorded calls can be read back: persist the detail first.
+  const detailFile = join(home, 'quit-dialog-detail.txt');
+  await app.electron.evaluate(({ dialog }, file) => {
+    const record = dialog.showMessageBox;
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      const options = (args.length === 2 ? args[1] : args[0]) as { detail?: string };
+      process.getBuiltinModule('node:fs').writeFileSync(file, options.detail ?? '');
+      return (record as (...a: unknown[]) => Promise<unknown>)(...args);
+    }) as typeof dialog.showMessageBox;
+  }, detailFile);
+  const closed = app.electron.waitForEvent('close');
+  await app.electron.evaluate(({ app }) => app.quit());
+  await closed;
+  expect(readFileSync(detailFile, 'utf8')).toContain('Running agents stay on the board and can be reopened when you relaunch Zana.');
+  const second = await launchApp(home, { env: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPromptDismissed: true } });
+  try {
+    const listed = await second.window.evaluate(async (id) => {
+      const response = await fetch(`/api/v1/threads/${id}`);
+      return response.ok ? (await response.json()).thread as { id: string; title: string } : null;
+    }, thread.id);
+    expect(listed).toMatchObject({ id: thread.id, title: 'Quit relaunch agent' });
+  } finally {
+    await second.electron.close().catch(() => undefined);
+  }
 });

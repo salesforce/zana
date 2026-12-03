@@ -302,6 +302,7 @@ export function AgentsListPane() {
   // blocked remaps to Working) and a triaged idle one stays Idle.
   const promoteTriage = useData((s) => s.agentListNeedsYouFromTriage);
   const sensitivity = useData((s) => s.idleAttentionSensitivity);
+  const keepFinished = useData((s) => s.cliFriendlyModeEnabled);
   const organization = useData((s) => s.agentsListOrganization);
   // Durable Job Team executions surfaced on this list (mirrors AgentsBoard's
   // own polling), so a Job-backed cohort collapses into one host row here too.
@@ -455,7 +456,7 @@ export function AgentsListPane() {
   // Exited agents linger here only briefly, then auto-dismiss: once a finished
   // run is older than FINISHED_LINGER_MS it drops out of the list (the 1s tick
   // above re-renders, so the row disappears on its own ~60s after it ends).
-  const finished = topRows.filter((r) => isRecentlyFinished(r.session, now));
+  const finished = topRows.filter((r) => isRecentlyFinished(r.session, now, keepFinished));
   // Live, foreground agents are the ones you're actively driving — they get the
   // status grouping up top. Background (headless) runs are detached and don't
   // need your attention moment-to-moment, so they sink to their own section at

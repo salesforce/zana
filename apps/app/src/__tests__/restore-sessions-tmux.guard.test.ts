@@ -13,6 +13,8 @@ describe('launch restore does not use an open-sessions snapshot', () => {
     expect(source).toContain('listTmuxRestoreCandidates');
     expect(source).not.toContain('listRememberedSessions');
     expect(source).not.toContain('hydrateRememberedSessions');
+    // #853: the only finished-card source is the narrow kept-finished channel, never the broad dump.
+    expect(source).toContain('listKeptFinishedSessions');
     expect(source).not.toContain('hydrateHostThreads');
   });
 

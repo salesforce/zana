@@ -7,6 +7,7 @@ import { AgentSoundFiles } from './native/agent-sound-files.js';
 import { registerAgentSoundIpc } from './native/agent-sound-ipc.js';
 import { createThreadPeerRuntime } from './runtime/thread-peer-runtime.js';
 import { createQuitGuard, readQuitThreadCount } from './runtime/quit-guard.js';
+import { olderKeptSameConversation } from '@zana-ai/zcc-host-daemon/remembered-sessions';
 import { createHostCliDiscovery } from './runtime/cli-discovery.js';
 import { ProjectCatalogs } from './runtime/project-catalogs.js';
 import { runtimeLibraryAgentApi } from './runtime/library-agent-api.js';
@@ -153,7 +154,7 @@ import { resolveModernMcpAllowlist } from '@zana-ai/zcc-server/services/threads/
 import { narrowAutomatedSkillIds, providerSkillAllowlist, resolvePersonaSkillSelection } from '@zana-ai/zcc-server/services/threads/persona-skill-selection';
 import { resolveSkillSettings } from '@zana-ai/zcc-host-daemon/skill-allowlist-settings';
 import type { SkillSettings } from '@zana-ai/zcc-host-daemon/harness/registration';
-import { effectiveRoles, effectiveSkills, isOrchestratorSlotId, KEPT_FINISHED_CLI_CAP, TEAM_PLAN_TEXT_MAX_CHARS } from '@zana-ai/zcc-domain/product';
+import { effectiveRoles, effectiveSkills, isCliFriendlyMode, isOrchestratorSlotId, KEPT_FINISHED_CLI_CAP, TEAM_PLAN_TEXT_MAX_CHARS } from '@zana-ai/zcc-domain/product';
 import { PtyManager } from '@zana-ai/zcc-host-daemon/pty';
 import { AgentLivenessCache } from '@zana-ai/zcc-host-daemon/harness/agent-liveness';
 import { resolveMaxLiveSessions } from '@zana-ai/zcc-host-daemon/capacity';
@@ -1302,8 +1303,13 @@ const launchAuthorization = new LaunchAuthorizationService({
 function isKeepableSession(sessionId: string): boolean {
   const entry = restoreCapabilities.findSession(sessionId);
   if (!entry) return false;
-  const cohort = entry.request?.cohort;
-  return !(cohort?.role === 'worker' && cohort.executionId);
+  const request = entry.request;
+  const cohort = request?.cohort;
+  if (cohort?.role === 'worker' && cohort.executionId) return false;
+  // Same set the Done list shows (isRememberedCapability): a shell, a scheduled run or a background run has no
+  // card to Dismiss, so keeping it would only eat the per-Project cap.
+  if (request?.scheduled || (request?.headless && cohort?.role !== 'worker')) return false;
+  return (entry.sessionProfile ?? request?.profile) !== 'shell';
 }
 
 /** Drops the oldest kept entries of a Project beyond the cap, so the ledger cannot grow without bound. */
@@ -1316,8 +1322,14 @@ function trimKeptResumable(projectId: string): void {
   }
 }
 
+/** One Done card per conversation (#853): a resume leaves the older kept entry behind; drop it. */
+function dropOlderKeptWithSameConversation(sessionId: string): void {
+  for (const id of olderKeptSameConversation(restoreCapabilities.list(), sessionId)) restoreCapabilities.remove(id);
+}
+
 function keepAndTrim(sessionId: string, projectId: string): void {
   restoreCapabilities.markExited(sessionId, Date.now(), { kept: true });
+  dropOlderKeptWithSameConversation(sessionId);
   trimKeptResumable(projectId);
 }
 
@@ -9030,6 +9042,12 @@ function wireBridgeListeners() {
       liveSessionStats.delete(sessionId);
       retainExitedSessionStats(exitedSession, finalRead, cachedEntry?.value, cachedEntry?.pending);
       refreshRestoreCapability(exitedSession);
+      // CLI-friendly mode (#853): an agent that finishes by itself stays resumable, like one closed
+      // from the board. A deliberate close that is not kept already dropped its entry, so it is
+      // not keepable here (isKeepableSession is false once the ledger entry is gone).
+      if (isCliFriendlyMode(store.getConfig()) && isKeepableSession(exitedSession.id)) {
+        keepAndTrim(exitedSession.id, exitedSession.projectId);
+      }
     }
     // Remote-agent reap bookkeeping. The pty layer already best-effort SIGKILLs
     // the captured remote PID on its close/exit paths; here we CONFIRM the kill
@@ -11659,6 +11677,10 @@ const quitGuard = createQuitGuard({
         ? 'Agent activity could not be checked. Quitting will interrupt any running agents and terminate terminals.'
         : 'Quitting will interrupt running agents and terminate terminals, including background sessions.'
     };
+    // CLI-friendly mode (#853): finished and quit-time agents come back as Done cards on relaunch.
+    if (isCliFriendlyMode(store.getConfig())) {
+      opts.detail += '\n\nRunning agents stay on the board and can be reopened when you relaunch Zana.';
+    }
     const result = await onVisibleParent(mainWindow(), (win) => dialog.showMessageBox(win, opts), () => dialog.showMessageBox(opts));
     return result.response === 0;
   },
@@ -11769,6 +11791,19 @@ app.on('before-quit', (event) => {
   // Local tmux owns persistent inner processes. Let process teardown close our
   // client naturally; explicitly killing it emits a false terminal exit that
   // marks Team lifecycle state dead before next launch can reattach.
+  // CLI-friendly mode (#853): the pty exit event may not run before the process ends, so mark the agents
+  // about to be killed as kept Done cards now. Tmux-backed agents survive and reattach, so they are skipped.
+  try {
+    if (isCliFriendlyMode(store.getConfig())) {
+      for (const session of ptys.listEndingAtShutdown()) {
+        if (!isKeepableSession(session.id)) continue;
+        refreshRestoreCapability({ ...session, status: 'exited' });
+        keepAndTrim(session.id, session.projectId);
+      }
+    }
+  } catch (error) {
+    logMainError('keep agents at quit', error);
+  }
   ptys.killAll({ preserveLocalTmux: true });
   desktopBrowserBrokerClient.stop();
   desktopBrowserBroker.dispose();

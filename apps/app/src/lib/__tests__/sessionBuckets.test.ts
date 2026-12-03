@@ -247,6 +247,29 @@ describe('isRecentlyFinished — finished-list auto-dismiss', () => {
     expect(isRecentlyFinished(session({ status: 'starting' }), NOW)).toBe(false);
   });
 
+  it('with CLI-friendly mode on, keeps a finished CLI agent past the linger but not shells, scheduled runs or Squad members', () => {
+    const old = { status: 'exited' as const, finishedAt: 0 };
+    const now = FINISHED_LINGER_MS * 10;
+    expect(isRecentlyFinished(session(old), now)).toBe(false);
+    expect(isRecentlyFinished(session(old), now, true)).toBe(true);
+    expect(isRecentlyFinished(session({ ...old, profile: 'shell' }), now, true)).toBe(false);
+    expect(isRecentlyFinished(session({ ...old, scheduled: true }), now, true)).toBe(false);
+    expect(isRecentlyFinished(session({ ...old, cohort: { executionId: 'e', role: 'worker' } as never }), now, true)).toBe(false);
+    expect(isRecentlyFinished(session({ status: 'running' }), now, true)).toBe(false);
+  });
+
+  it('keeps a finished non-worker cohort member (an orchestrator) but not a worker seat', () => {
+    const old = { status: 'exited' as const, finishedAt: 0 };
+    const now = FINISHED_LINGER_MS * 10;
+    expect(isRecentlyFinished(session({ ...old, cohort: { executionId: 'e', role: 'orchestrator' } as never }), now, true)).toBe(true);
+    expect(isRecentlyFinished(session({ ...old, cohort: { role: 'worker' } as never }), now, true)).toBe(true);
+  });
+
+  it('never auto-dismisses a Done card kept across a restart (#853)', () => {
+    const s = session({ status: 'exited', remembered: true, finishedAt: NOW - 10 * FINISHED_LINGER_MS });
+    expect(isRecentlyFinished(s, NOW)).toBe(true);
+  });
+
   it('is true for an exited session finished within the linger window', () => {
     const s = session({ status: 'exited', finishedAt: NOW - 1000 });
     expect(isRecentlyFinished(s, NOW)).toBe(true);

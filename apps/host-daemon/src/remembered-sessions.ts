@@ -70,3 +70,51 @@ export function listRememberedTombstones(
 ): TerminalSession[] {
   return entries.filter((entry) => isRememberedCapability(entry, ctx)).map(tombstoneFromCapability);
 }
+
+/**
+ * Identity of the provider conversation a ledger entry belongs to, or undefined when none is
+ * recorded. A resume spawns a fresh session around the same conversation, so two entries that
+ * share a key are one conversation shown twice. Scoped by Project so unrelated conversations never
+ * merge; native ids are unique per provider.
+ */
+export function capabilityConversationKey(capability: RestoreCapability): string | undefined {
+  const request = capability.request as CreateTerminalRequest;
+  if (!request?.projectId) return undefined;
+  const nativeId = request.resumeSessionId ?? extractPinnedSessionId(request.extraArgs ?? []);
+  if (!nativeId) return undefined;
+  // No profile in the key: a Codex resume relaunches under a different profile id than the original.
+  return `${request.projectId}\u0000${nativeId}`;
+}
+
+/** Kept, finished, user-visible entries for hydration on relaunch (#853). Newest first. */
+export function listKeptTombstones(
+  entries: readonly RestoreCapability[],
+  ctx: RememberedFilterContext
+): TerminalSession[] {
+  return entries
+    .filter((entry) =>
+      entry.kept === true &&
+      entry.exitedAt != null &&
+      !entry.followUpExecutionId &&
+      !(entry.request?.cohort?.role === 'worker' && entry.request.cohort.executionId) &&
+      isRememberedCapability(entry, ctx))
+    .sort((a, b) => (b.exitedAt ?? 0) - (a.exitedAt ?? 0))
+    .map(tombstoneFromCapability);
+}
+
+/**
+ * Ids of older kept entries that show the same conversation as the entry for `sessionId` (#853).
+ * Entries with no recorded conversation are never merged, nor are other Projects' or profiles'.
+ */
+export function olderKeptSameConversation(entries: readonly RestoreCapability[], sessionId: string): string[] {
+  const current = entries.find((entry) => entry.sessionId === sessionId);
+  const key = current ? capabilityConversationKey(current) : undefined;
+  if (!current || !key) return [];
+  return entries
+    .filter((entry) =>
+      entry.id !== current.id &&
+      entry.kept === true &&
+      !entry.followUpExecutionId &&
+      capabilityConversationKey(entry) === key)
+    .map((entry) => entry.id);
+}

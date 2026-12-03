@@ -1,3 +1,4 @@
+import { isKeepableFinishedAgent } from './lib/sessionBuckets.js';
 import { KEPT_FINISHED_CLI_CAP, EXPLORER_FILE_ICON_THEME_DEFAULT, EXPLORER_MINIMAP_DEFAULTS, isAgentsViewId, PROJECT_EXPANDED_CAP, resolveExplorerFileIconTheme, resolveExplorerMinimap, type AgentsViewId, type CloseFollowupKeptOpen, type ExplorerFileIconTheme, type ExplorerMinimapConfig, type ExplorerMinimapPrefs } from '@zana-ai/zcc-domain/product';
 import { withAgentTabReplace } from './lib/agent-tab-resume.js';
 import { useApplicationTabs } from './lib/application-tabs.js';
@@ -2086,6 +2087,8 @@ interface DataState {
    * not a localStorage tab snapshot.
    */
   restoreSessions: (skipProjectIds?: Set<string>) => Promise<void>;
+  /** Shows finished agents kept by CLI-friendly mode (#853) as Done cards once per launch. */
+  hydrateKeptFinished: () => Promise<void>;
   loadProjects: () => Promise<void>;
   loadClaudeSessions: (projectId: string) => Promise<void>;
   addProject: () => Promise<Project | null>;
@@ -2416,11 +2419,21 @@ export function _resetMinimapSyncForTesting(initial: ExplorerMinimapPrefs = EXPL
   }
 }
 
+/** Ledger entries the user dismissed this launch; a late hydration must not bring them back. */
+const forgottenKeptCapabilityIds = new Set<string>();
+let keptFinishedHydrated = false;
+
+/** Test seam: lets a spec run hydration again. */
+export function _resetKeptFinishedHydrationForTesting(): void {
+  keptFinishedHydrated = false;
+  forgottenKeptCapabilityIds.clear();
+}
+
 /** Drops the oldest finished cards of a Project beyond the safety cap (main trims the matching ledger entries). */
 function trimKeptFinished(projectId: string): void {
   const finished = (useData.getState().terminals[projectId] ?? [])
     // Same set main keeps: finished, user-opened CLI agents (not shells, scheduled runs or Squad members).
-    .filter((t) => t.status === 'exited' && !t.scheduled && t.profile !== 'shell' && !t.cohort)
+    .filter((t) => t.status === 'exited' && isKeepableFinishedAgent(t))
     .sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
   const drop = new Set(finished.slice(0, Math.max(0, finished.length - KEPT_FINISHED_CLI_CAP)).map((t) => t.id));
   if (drop.size === 0) return;
@@ -2992,6 +3005,9 @@ export const useData = create<DataState>((set, get) => ({
       // no project, so it is checked on its own.
       if (!isScopedWindow() && !isThreadViewSurface() && hasDesktopBridge() && !window.cc.windows?.secondary) {
         await get().restoreSessions(hydrationFailed);
+      }
+      if (!isScopedWindow() && !isThreadViewSurface() && hasDesktopBridge() && !window.cc.windows?.secondary) {
+        await get().hydrateKeptFinished();
       }
     } catch (err) {
       pushErrorToast(errorMessage(err, 'Failed to initialize app state'));
@@ -3851,9 +3867,36 @@ export const useData = create<DataState>((set, get) => ({
     }
   },
 
+  async hydrateKeptFinished() {
+    if (keptFinishedHydrated) return; // once per app launch
+    keptFinishedHydrated = true;
+    let kept: TerminalSession[];
+    try {
+      kept = await product.terminals.listKeptFinishedSessions();
+    } catch {
+      return; // best-effort: the board just starts without past cards
+    }
+    if (!Array.isArray(kept) || kept.length === 0) return;
+    set((s) => {
+      const terminals = { ...s.terminals };
+      let changed = false;
+      for (const card of kept) {
+        if (card.restoreCapabilityId && forgottenKeptCapabilityIds.has(card.restoreCapabilityId)) continue;
+        const list = terminals[card.projectId] ?? [];
+        if (list.some((t) => t.id === card.id)) continue;
+        terminals[card.projectId] = [...list, card];
+        changed = true;
+      }
+      return changed ? { terminals } : s;
+    });
+    for (const projectId of new Set(kept.map((card) => card.projectId))) trimKeptFinished(projectId);
+  },
+
   async closeTerminal(sessionId, projectId, opts) {
     const list = get().terminals[projectId] || [];
     const closing = list.find((t) => t.id === sessionId);
+    // Dismissing a finished card forgets its saved entry too (main drops it with the session).
+    if (closing?.restoreCapabilityId && closing.status === 'exited') forgottenKeptCapabilityIds.add(closing.restoreCapabilityId);
     // Keep only a live, user-opened CLI agent, and only when the setting is on. Main still
     // decides whether the session is restorable; the card stays either way.
     const keepFinished = opts?.keepFinished === true && get().cliFriendlyModeEnabled
@@ -4555,7 +4598,10 @@ export const useData = create<DataState>((set, get) => ({
                   exitCode: exitCode ?? t.exitCode,
                   // Stamp the run-end once (don't overwrite if a duplicate exit
                   // fires) so the Agents view can show an exact run length.
-                  finishedAt: t.finishedAt ?? Date.now()
+                  finishedAt: t.finishedAt ?? Date.now(),
+                  // Main keeps this card while the setting is on; mark it so it outlives the setting being
+                  // turned off later (#853), like a card restored from the ledger.
+                  ...(s.cliFriendlyModeEnabled && isKeepableFinishedAgent(t) ? { remembered: true } : {})
                 }
               : t
           );

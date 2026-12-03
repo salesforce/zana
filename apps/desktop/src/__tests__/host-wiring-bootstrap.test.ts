@@ -180,6 +180,7 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => {
     getSession(id: string) { return this.sessions.get(id) ?? null; }
     getRememberedSession(id: string) { return this.sessions.get(id) ?? null; }
     list() { return [...this.sessions.values()]; }
+    listEndingAtShutdown() { return [...this.sessions.values()].filter((x) => x.status !== 'exited' && !x.remoteTmuxId); }
     listAll() { return [...this.sessions.values()]; }
     liveCount() { return 0; }
     reapRemoteProcess() { return Promise.resolve(true); }
@@ -843,6 +844,68 @@ describe('host bootstrap wiring', () => {
     await exit(sessionFixture({ id: 'o-exit', status: 'exited', cohort: { executionId: 'e-o', role: 'orchestrator', slotId: 'sl', cohortId: 'c2', teamId: 't', teamName: 'T' } }));
     h.ptys.emit('exit', 'never-seen', 0);
     await settle();
+  });
+
+  describe('CLI-friendly mode keeps agents that finish by themselves (#853)', () => {
+    const putKept = (c: any, id: string, resume?: string, projectId = project.id) => c.restoreCapabilities.put({
+      id, request: { projectId, cols: 80, rows: 24, profile: 'codex', resumeSessionId: resume }, sessionId: `${id}-s`, sessionProfile: 'codex', sessionTitle: 'T', createdAt: Date.now()
+    });
+    const exitSession = async (id: string, capId: string, extra: Record<string, unknown> = {}) => {
+      h.ptys.sessions.set(id, sessionFixture({ id, projectId: project.id, profile: 'codex', status: 'exited', restoreCapabilityId: capId, ...extra }));
+      h.ptys.emit('exit', id, 0);
+      await settle();
+    };
+
+    it('marks a finished agent kept when the mode is on', async () => {
+      const c = ctx();
+      const real = store.getConfig.bind(store);
+      const spy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...real(), cliFriendlyModeEnabled: true }));
+      try {
+        putKept(c, 'nat-on');
+        await exitSession('nat-on-s', 'nat-on');
+        expect(c.restoreCapabilities.get('nat-on')).toMatchObject({ kept: true, exitedAt: expect.any(Number) });
+      } finally { spy.mockRestore(); }
+    });
+
+    it('does not keep it when the mode is off, nor a Squad worker seat', async () => {
+      const c = ctx();
+      putKept(c, 'nat-off');
+      await exitSession('nat-off-s', 'nat-off');
+      expect(c.restoreCapabilities.get('nat-off').kept).toBeUndefined();
+      const real = store.getConfig.bind(store);
+      const spy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...real(), cliFriendlyModeEnabled: true }));
+      try {
+        c.restoreCapabilities.put({
+          id: 'nat-seat', request: { projectId: project.id, cols: 80, rows: 24, profile: 'codex', cohort: { executionId: 'e1', role: 'worker', slotId: 's', cohortId: 'c', teamId: 't', teamName: 'T' } },
+          sessionId: 'nat-seat-s', sessionProfile: 'codex', sessionTitle: 'T', createdAt: Date.now()
+        });
+        await exitSession('nat-seat-s', 'nat-seat');
+        expect(c.restoreCapabilities.get('nat-seat').kept).toBeUndefined();
+      } finally { spy.mockRestore(); }
+    });
+
+    it('leaves one Done card per conversation when a resumed agent is kept again', async () => {
+      const c = ctx();
+      const real = store.getConfig.bind(store);
+      const spy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...real(), cliFriendlyModeEnabled: true }));
+      try {
+        putKept(c, 'dd-old', 'conv-1');
+        c.restoreCapabilities.markExited('dd-old-s', 1, { kept: true });
+        putKept(c, 'dd-other', 'conv-2');
+        c.restoreCapabilities.markExited('dd-other-s', 1, { kept: true });
+        putKept(c, 'dd-none-a');
+        c.restoreCapabilities.markExited('dd-none-a-s', 1, { kept: true });
+        putKept(c, 'dd-none-b');
+        putKept(c, 'dd-new', 'conv-1');
+        await exitSession('dd-new-s', 'dd-new', { codexSessionId: 'conv-1' });
+        await exitSession('dd-none-b-s', 'dd-none-b');
+        expect(c.restoreCapabilities.get('dd-old')).toBeUndefined();
+        expect(c.restoreCapabilities.get('dd-new')).toBeDefined();
+        expect(c.restoreCapabilities.get('dd-other')).toBeDefined();
+        expect(c.restoreCapabilities.get('dd-none-a')).toBeDefined();
+        expect(c.restoreCapabilities.get('dd-none-b')).toBeDefined();
+      } finally { spy.mockRestore(); }
+    });
   });
 
   it('closes remaining cohort members when a non-execution orchestrator exits', async () => {
@@ -1977,6 +2040,28 @@ describe('host bootstrap wiring', () => {
       Object.defineProperty(process, 'platform', platform);
       settings.mockRestore();
     }
+  });
+
+  it('quit marks live agents kept when CLI-friendly mode is on and leaves them alone when off (#853)', async () => {
+    const c = ctx();
+    for (const id of ['q-on', 'q-seat']) {
+      c.restoreCapabilities.put({
+        id, request: { projectId: project.id, cols: 80, rows: 24, profile: 'codex', ...(id === 'q-seat' ? { cohort: { executionId: 'e1', role: 'worker', slotId: 's', cohortId: 'c', teamId: 't', teamName: 'T' } } : {}) },
+        sessionId: `${id}-s`, sessionProfile: 'codex', sessionTitle: 'T', createdAt: Date.now()
+      });
+      h.ptys.sessions.set(`${id}-s`, sessionFixture({ id: `${id}-s`, projectId: project.id, profile: 'codex', status: 'running', restoreCapabilityId: id }));
+    }
+    const real = store.getConfig.bind(store);
+    const spy = vi.spyOn(store, 'getConfig').mockImplementation(() => ({ ...real(), cliFriendlyModeEnabled: true, confirmQuitOnLiveSessions: false }));
+    try {
+      const beforeQuit = h.appHandlers.get('before-quit')![0];
+      beforeQuit({ preventDefault: vi.fn() });
+      await settle();
+      beforeQuit({ preventDefault: vi.fn() });
+      await settle();
+      expect(c.restoreCapabilities.get('q-on')).toMatchObject({ kept: true, exitedAt: expect.any(Number) });
+      expect(c.restoreCapabilities.get('q-seat').kept).toBeUndefined();
+    } finally { spy.mockRestore(); }
   });
 
   it('quits without confirmation when configured and releases services and timers', async () => {

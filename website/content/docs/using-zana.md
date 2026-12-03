@@ -108,12 +108,19 @@ the board** is **off by default**. Turn it on and a finished CLI Agent stays in
 **Done** until you **Archive** or **Dismiss** it. Opening the card continues it, as opening a Modern thread
 does, by relaunching the same conversation.
 
+- A finished card's right-click menu offers **Open**, which continues the
+  conversation, and no separate **Restart**.
 - Closing the tab or choosing **Close with follow-up** keeps the card.
 - **Archive**, **Dismiss**, and dragging the card to **Done** (after 60
   seconds) remove it from the board. It stays in History.
 - Cards are bounded by a safety cap of about 50 per Project.
-- Cards are cleared when you quit Zana for now. Keeping them across restarts is
-  coming.
+- Cards survive quitting and relaunching Zana. Agents that finish by
+  themselves, and agents still running when you quit, come back in **Done**
+  and **Open** resumes them. A conversation shows one card, not one per resume.
+- **Dismiss** also forgets the saved session. Turning the setting off leaves
+  existing cards in place; it only stops new agents being kept.
+- Quitting with the setting on says running agents stay on the board and can
+  be reopened when you relaunch Zana.
 - Modern threads already stay until you archive them, so this setting applies
   to CLI Agents only.
 

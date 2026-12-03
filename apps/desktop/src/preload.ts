@@ -661,6 +661,7 @@ const api: CcApi = {
     verifyTmux: () => ipcRenderer.invoke(IPC.terminals.verifyTmux),
     listTmuxRestoreCandidates: () => ipcRenderer.invoke(IPC.terminals.listTmuxRestoreCandidates),
     listRememberedSessions: () => ipcRenderer.invoke(IPC.terminals.listRememberedSessions),
+    listKeptFinishedSessions: () => ipcRenderer.invoke(IPC.terminals.listKeptFinishedSessions),
     create: (req: CreateTerminalRequest) => ipcRenderer.invoke(IPC.terminals.create, req),
     restore: (input) => ipcRenderer.invoke(IPC.terminals.restore, input),
     reconnectRemote: (input) => ipcRenderer.invoke(IPC.terminals.reconnectRemote, input),
