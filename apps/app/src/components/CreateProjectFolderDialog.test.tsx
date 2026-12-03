@@ -37,6 +37,13 @@ it('uses remote HOME, browses the fixed host and creates with a stable request I
   expect(h.create.mock.calls[1][0]).toEqual(request);
   expect(h.loadProjects).toHaveBeenCalled(); expect(onClose).toHaveBeenCalledOnce();
 });
+it('states the parent folder rule up front, before any submit', () => {
+  setup();
+  const rule = screen.getByTestId('parent-folder-rule').textContent ?? '';
+  expect(rule).toContain('home folder or inside a project you have already added');
+  expect(rule).toContain('Open existing folder');
+  expect(h.create).not.toHaveBeenCalled();
+});
 it('keeps typed paths during late initialization and preserves errors and inputs', async () => {
   let resolve!: (value: any) => void;
   h.directory.mockReturnValueOnce(new Promise(done => { resolve = done; }));

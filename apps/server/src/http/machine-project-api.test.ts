@@ -113,6 +113,15 @@ it('confines creation after resolving parent symlinks, and never overwrites exis
   expect((await call('/projects/create-folder', input('existing'))).status).toBe(409);
   expect(existsSync(join(root, 'remote', 'existing', 'keep'))).toBe(true);
 });
+it('explains how to proceed when the parent is outside HOME and every registered project', async () => {
+  const outside = join(root, 'outside'); mkdirSync(outside);
+  const response = await call('/projects/create-folder', { ...input(), parentPath: outside });
+  expect(response.status).toBe(409);
+  const message = (await response.json()).error as string;
+  expect(message).toContain('home folder or inside a project you have already added');
+  expect(message).toContain('Open existing folder');
+  expect(existsSync(join(outside, 'new-project'))).toBe(false);
+});
 it('permits a registered canonical anchor outside HOME', async () => {
   const outside = join(root, 'outside'); mkdirSync(outside);
   await server.ctx.projects.add(outside, { hostId });

@@ -17,7 +17,8 @@ const createInput = z.object({
   operationId: z.string().uuid()
 }).strict();
 const operations = new WeakMap<ProductHttpContext, Map<string, { input: string; createdAt: number; result: Promise<Project> }>>();
-const pathTools = (path: string) => /^[A-Za-z]:[\\/]|^\\\\/.test(path) ? win32 : posix;
+const PARENT_OUTSIDE_ALLOWED_MESSAGE = 'Choose a parent folder inside this machine’s home folder or inside a project you have already added. To use another location, create the folder yourself and add it with Open existing folder.';
+const pathTools =(path: string) => /^[A-Za-z]:[\\/]|^\\\\/.test(path) ? win32 : posix;
 function contains(root: string, path: string): boolean {
   const tools = pathTools(root), rel = tools.relative(root, path);
   return rel === '' || (!rel.startsWith(`..${tools.sep}`) && rel !== '..' && !tools.isAbsolute(rel));
@@ -60,7 +61,7 @@ async function createFolder(ctx: ProductHttpContext, input: z.infer<typeof creat
       if (contains(canonical, parent)) { root = canonical; break; }
     } catch (error) { if (error instanceof HostUnavailableError) throw error; }
   }
-  if (!root) throw new Error('Choose a parent folder inside this machine’s home folder or a registered project');
+  if (!root) throw new Error(PARENT_OUTSIDE_ALLOWED_MESSAGE);
   const target = pathTools(parent).join(parent, input.name);
   await ctx.hostHub.callHostOnlineRpc({ hostId,
     command: { type: 'host.mkdir', path: target, rootPath: root, boundaryPath: parent, recursive: false } });
