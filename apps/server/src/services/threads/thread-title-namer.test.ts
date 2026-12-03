@@ -26,6 +26,17 @@ describe('createThreadTitleNamer', () => {
     await vi.waitFor(() => expect(applyTitle).toHaveBeenCalledWith('thr-1', 'Named'));
     expect(run).toHaveBeenCalledWith(entry, { prompt }, 'thr-1');
   });
+  it('spends no call on a greeting, then still names the thread from a later task', async () => {
+    const run = vi.fn(async () => ok('Fix Login Redirect'));
+    const applyTitle = vi.fn();
+    const namer = createThreadTitleNamer({ autoRenameEnabled: () => true, getEntry: () => entry, run, applyTitle });
+    namer.request('thr-g', 'hi');
+    await Promise.resolve();
+    expect(run).not.toHaveBeenCalled();
+    namer.request('thr-g', 'fix the login redirect');
+    await vi.waitFor(() => expect(applyTitle).toHaveBeenCalledWith('thr-g', 'Fix Login Redirect'));
+    expect(run).toHaveBeenCalledTimes(1);
+  });
   it('persists a successful namer result', async () => {
     const applyTitle = vi.fn();
     const namer = createThreadTitleNamer({

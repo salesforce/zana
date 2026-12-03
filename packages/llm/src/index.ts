@@ -9,6 +9,7 @@ export {
 export {
   TAB_NAMER_PROMPT_ID,
   resolveNamedTitle,
+  isNonTaskInstruction,
   runTabNamerOnce,
   type RunTabNamerOnceArgs
 } from './tab-namer.js';

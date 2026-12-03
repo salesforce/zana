@@ -138,6 +138,8 @@ export default defineConfig({
     // so a git-spawning test can never operate on the OUTER repo under the
     // pre-push hook (see vitest.setup.ts for the full rationale).
     setupFiles: [resolve(__dirname, './vitest.setup.ts')],
+    // Fails the run if a test spawns the real `claude --print` (PATH stub, see vitest.claude-guard.ts).
+    globalSetup: [resolve(__dirname, './vitest.global-setup.ts')],
     environmentOptions: {
       jsdom: {
         localStorage: true,

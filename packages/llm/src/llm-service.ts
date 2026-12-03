@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const DEFAULT_PROVIDER: LlmProviderId = 'claude-cli';
 
 /** Execution policy is supplied by the trusted caller, separately from the on-disk prompt. */
-type PromptRun = LlmPromptEntry & { disableTools?: true };
+type PromptRun = LlmPromptEntry & { allowTools?: true };
 
 /**
  * Fill `{{var}}` placeholders in a template from a vars map. Unknown
@@ -53,7 +53,7 @@ export class LlmService {
     this.refreshProviderIdentity();
     const provider = entry.provider ?? DEFAULT_PROVIDER;
     const payload = JSON.stringify({ generation: this.providerGeneration, provider, model: entry.model,
-      disableTools: entry.disableTools,
+      allowTools: entry.allowTools,
       system: entry.systemPrompt, user: fillTemplate(entry.userTemplate, vars),
       maxOutputChars: entry.maxOutputChars, timeoutMs: entry.timeoutMs });
     return createHash('sha256').update(payload).digest('hex');
@@ -111,7 +111,7 @@ export class LlmService {
       model: entry.model,
       maxOutputChars: entry.maxOutputChars,
       timeoutMs: entry.timeoutMs,
-      disableTools: entry.disableTools
+      allowTools: entry.allowTools
     });
 
     if (inflightKey) {

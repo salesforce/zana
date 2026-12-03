@@ -8,6 +8,18 @@ import { resolveModelAlias } from './model-resolve.js';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_CHARS = 2_000;
 
+/** Flags that turn `claude --print` into a bare one-shot text call. */
+export const LEAN_ARGS: readonly string[] = [
+  '--tools',
+  '',
+  '--strict-mcp-config',
+  '--mcp-config',
+  '{"mcpServers":{}}',
+  '--no-session-persistence',
+  '--settings',
+  '{"disableAllHooks":true,"alwaysThinkingEnabled":false}'
+];
+
 /**
  * v1 transport: a headless `claude --print` spawn. This reuses the user's
  * existing Claude Code login (no API key to store) and is the literal
@@ -16,7 +28,7 @@ const DEFAULT_MAX_OUTPUT_CHARS = 2_000;
  * Deliberately NOT node-pty: we want clean, un-decorated stdout, not a TTY with
  * spinner frames and OSC titles. And deliberately run in {@link tmpdir} with no
  * `--mcp-config` / `--settings` so the call can't touch a project, load the
- * zcc-inbox server, or fire hooks — it's a pure one-shot text call.
+ * zcc-inbox server, or fire hooks — it's a pure one-shot text call (see {@link LEAN_ARGS}).
  *
  * The provider contract is "never throw": every failure path (spawn error,
  * non-zero exit, timeout) resolves to an `ok:false` {@link LlmRunResult} so the
@@ -38,7 +50,11 @@ export class ClaudeCliProvider implements LlmProvider {
     const maxOutputChars = req.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS;
     const model = req.model?.trim() || undefined;
     const args = ['--print'];
-    if (req.disableTools) args.push('--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--no-session-persistence', '--settings', '{"disableAllHooks":true}');
+    // Lean by default: a micro-call is text-in/text-out, so no tools, no MCP,
+    // no hooks, no transcript on disk, no extended thinking. Measured on Haiku
+    // (tab-namer, "hi"): $0.0145 → $0.0021/call. The heavy agentic harness is an
+    // explicit caller opt-in (`allowTools`), never something a prompt file can set.
+    if (!req.allowTools) args.push(...LEAN_ARGS);
     if (model) args.push('--model', resolveModelAlias(model));
     // `--system-prompt` REPLACES Claude Code's default agentic system prompt —
     // critical for a sub-agent-style micro-call. `--append-system-prompt` (the
