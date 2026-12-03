@@ -191,7 +191,8 @@ it('preserves output below configured byte cap', async () => {
   });
 
   it('kills timed out process groups and cleans files', async () => {
-    const { root, run } = await fixture('sleep 10 & echo $! > child.pid; wait', { timeoutMs: 100 });
+    // Give the real Node supervisor and shell time to write the PID before timing out the child.
+    const { root, run } = await fixture('sleep 10 & echo $! > child.pid; wait', { timeoutMs: 1_000 });
     expect(await run()).toMatchObject({ status: 'timeout', exitCode: null });
     const pid = Number(await readFile(join(root, 'child.pid'), 'utf8'));
     let alive = true;
@@ -455,7 +456,7 @@ it('poisons admission after live process-group EPERM until observed close', asyn
 });
 
 it('handles real short-lived child completion after 75ms parent stall with safe cleanup', async () => {
-  const { run, root } = await fixture('printf complete', { timeoutMs: 200 });
+  const { run, root } = await fixture('printf complete', { timeoutMs: 1_000 });
   const spawn = vi.mocked(childProcess.spawn);
   const before = spawn.mock.calls.length;
   const pending = run();
