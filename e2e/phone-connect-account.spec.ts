@@ -36,7 +36,7 @@ test('Connect enrolls through desktop IPC and serves authenticated phone traffic
   await db.query('INSERT INTO sessions VALUES($1,$2,$3)', ['browser-fixture', 'fixture-owner', Date.now() + 180_000]);
   const accountCookie = `zcc_session=browser-fixture.${createHmac('sha256', 'test-account-secret').update('browser-fixture').digest('base64url')}`;
   const registry = createRegistry(db, { domain: `connect.zana.localhost:${port}`, browserDomain: `zana.localhost:${port}`, accountUrl: origin });
-  gateway = createConnectGateway({ db, registry, sessionSecret: 'test-account-secret' });
+  gateway = createConnectGateway({ db, registry, sessionSecret: 'test-account-secret', relayEnabled: true });
   const lookup = (_hostname: string, options: any, callback: any) => callback(null, options?.all ? [{ address: '127.0.0.1', family: 4 }] : '127.0.0.1', 4);
   function remote(url: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: string; headers: Record<string, string | string[] | undefined> }> {
     return new Promise((resolve, reject) => {
@@ -298,6 +298,17 @@ test('Connect enrolls through desktop IPC and serves authenticated phone traffic
     await claimBrowserAddress('browser-setup');
     await expect(win.getByRole('link', { name: 'Open in browser' })).toHaveAttribute('href', `https://browser-setup.zana.localhost:${port}`);
     await captureElectronScreenshot(app.electron, win, testInfo.outputPath('remote-access-browser-setup.png'));
+
+    // Replacing the edge with the disabled default cuts off this already-linked
+    // desktop even while its saved setting still requests remote access.
+    await expect.poll(() => win.evaluate(() => window.cc.mobile.status())).toMatchObject({ relayState: 'connected' });
+    await gateway.close();
+    gateway = createConnectGateway({ db, registry, sessionSecret: 'test-account-secret' });
+    await expect.poll(() => win.evaluate(async () => (await window.cc.mobile.status()).relayState)).not.toBe('connected');
+    expect(await remote(`https://browser-setup.zana.localhost:${port}/api/v1/projects`))
+      .toMatchObject({ status: 503, body: '{"error":"remote_access_disabled"}' });
+    expect(gateway.connectionCount()).toBe(0);
+    expect(await win.evaluate(async () => (await fetch('/api/v1/projects')).status)).toBe(200);
     await unlinkComputer();
   } catch (error) {
     const page = browserContext?.pages()[0];

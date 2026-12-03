@@ -1,5 +1,10 @@
 # Using Zana on multiple machines
 
+**Zana Connect Remote access is disabled in the hosted gateway.** This
+affects browser and phone access, shared previews, and connections to execution
+machines through Connect. Local Projects and [SSH connections](#legacy-installer-and-ssh-enrollment)
+are available for work during the shutdown.
+
 Use one Zana address, such as `your-name.zana-ide.com`, to work across your
 laptops. Your **primary computer** runs the shared Zana instance and stores its
 projects and history. A **second machine** can run work in its own project

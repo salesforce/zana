@@ -32,7 +32,7 @@ export async function createHostedConnect(env) {
       slack = await createSlackService({ ...deps, connect: deps.registry, dispatchPlugin: gateway.dispatchPlugin, pluginId: 'slack-bridge-2ff2', signingSecret: env.SLACK_SIGNING_SECRET, identity: { app: env.SLACK_APP_ID, team: auth.team_id, bot: auth.user_id, teamName: auth.team }, call });
     }
   } catch {
-    // A Slack outage must not prevent mobile connections from starting.
+    // A Slack outage must not prevent the account service from starting.
     console.error('Slack integration unavailable. Check its configuration and restart the service.');
   }
   return {
