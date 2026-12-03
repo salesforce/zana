@@ -59,6 +59,39 @@ test('native space filtering preserves workspace drag order and unrelated protoc
   execFileSync(python,['-I','-B',suite],{stdio:'pipe',timeout:10000});
 });
 
+test('an empty fleet keeps a stable output cursor and never opens a terminal client', { skip: process.platform === 'win32' }, async () => {
+  const home = await mkdtemp('/tmp/herdr-empty-fleet-');
+  // Record each requested subprocess role and keep its pipe open until the view closes.
+  const subprocess = join(home, 'record-role');
+  await writeFile(subprocess, '#!/bin/sh\necho "$4" >> "$HOME/roles"\nexec /bin/cat > /dev/null\n', { mode: 0o700 });
+  const api = createFleetWorkbenches({
+    zcc: { sdk: { projects: { list: async () => [{ id: 'empty', name: 'Empty project' }] } } },
+    env: { HOME: home, PATH: '/usr/bin:/bin' },
+    executable: async () => subprocess,
+    workbench: { nativeAgents: async () => ({ agents: [], incomplete: false }) },
+    request: async (_endpoint, method) => {
+      assert.equal(method, 'session.snapshot');
+      return { snapshot: { workspaces: [], tabs: [], panes: [], agents: [] } };
+    },
+  });
+  try {
+    const view = await api.start({ cols: 100, rows: 32, desktop: [] });
+    const first = await api.read({ ...view, cursor: 0 });
+    assert.match(first.text, /No running CLI agents/);
+    await api.sync({ ...view, desktop: [] });
+    await api.send({ ...view, data: 'x' });
+    await api.send({ ...view, cols: 140, rows: 50 });
+    await assert.rejects(api.action({ ...view, action: 'splitRight' }), /No running CLI agents/);
+    const next = await api.read({ ...view, cursor: first.cursor });
+    assert.deepEqual(next, { text: '', cursor: first.cursor, reset: false });
+    await api.stop();
+    assert.equal(await readFile(join(home, 'roles'), 'utf8'), 'server\n');
+  } finally {
+    await api.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('spaces follow the first and last agent through empty inventories',{timeout:20000}, async t=>{
   const f=await fixture(t);if(!f)return;
   const {api}=f;
