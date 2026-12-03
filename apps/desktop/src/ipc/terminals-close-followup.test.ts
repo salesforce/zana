@@ -11,12 +11,14 @@ vi.mock('./shared-product-registration.js', () => ({
 const config: { closeWrapUpEnabled?: boolean; cliFriendlyModeEnabled?: boolean } = {};
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [], getConfig: () => config } }));
 vi.mock('@zana-ai/zcc-host-daemon/tmux', () => ({ listLocalTmuxSessionIds: vi.fn(), verifyTmux: vi.fn() }));
-vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn() }));
+vi.mock('@zana-ai/zcc-host-daemon/remembered-sessions', () => ({ listRememberedTombstones: vi.fn(), listKeptTombstones: vi.fn(() => [{ id: 'kept-1' }]) }));
 vi.mock('@zana-ai/zcc-host-daemon/harness/cli-plan-watch', () => ({ CliPlanWatcher: class { onSessionExit() {} } }));
 
 import { IPC } from '@zana-ai/zcc-desktop-contract';
 import { bindIpcCtx } from './ctx.js';
 import { registerTerminalsIpc } from './terminals.js';
+import { listLocalTmuxSessionIds } from '@zana-ai/zcc-host-daemon/tmux';
+import { listKeptTombstones } from '@zana-ai/zcc-host-daemon/remembered-sessions';
 
 const closeSummary = { summarizeAndFollowUp: vi.fn(async () => ({ summarized: 1, followedUp: 1 })) };
 const wrapUpClose = { run: vi.fn(async () => ({ summarized: 2, followedUp: 0, keptOpen: [{ sessionId: 'a', reason: 'asks-you' }] })) };
@@ -88,5 +90,31 @@ describe('terminals close handler keepResumable', () => {
     await handler('s4', { other: true });
     expect(terminateSession).toHaveBeenLastCalledWith('s4', true, { keepResumable: false });
     expect(fallback!()).toBe(false);
+  });
+});
+
+describe('terminals listKeptFinishedSessions handler (#853)', () => {
+  const restoreCapabilities = { list: vi.fn(() => [{ id: 'c1' }]) };
+  beforeEach(() => {
+    handlers.clear();
+    vi.clearAllMocks();
+    vi.mocked(listLocalTmuxSessionIds).mockResolvedValue(['tmux-1'] as never);
+    bindIpcCtx({ ptys: { on: vi.fn(), listAll: () => [{ id: 'live-1' }] }, safeSend: vi.fn(), restoreCapabilities } as never);
+    registerTerminalsIpc();
+  });
+
+  it('lists kept tombstones whatever the CLI-friendly setting is, with live ids excluded', async () => {
+    for (const on of [true, false]) {
+      config.cliFriendlyModeEnabled = on;
+      const { handler } = handlers.get(IPC.terminals.listKeptFinishedSessions)!;
+      expect(await handler()).toEqual([{ id: 'kept-1' }]);
+    }
+    const ctx = vi.mocked(listKeptTombstones).mock.calls[0][1];
+    expect([...ctx.liveTmuxIds]).toEqual(['tmux-1']);
+    expect([...ctx.livePtyIds]).toEqual(['live-1']);
+  });
+
+  it('falls back to an empty list when the read fails', () => {
+    expect(handlers.get(IPC.terminals.listKeptFinishedSessions)!.fallback!()).toEqual([]);
   });
 });

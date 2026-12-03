@@ -1,27 +1,45 @@
 /**
- * Issue #852, remote close path. Needs a real SSH host with tmux and a `claude` on PATH, so it is
- * opt-in: `ZCC_LIVE_SSH_HOST=<alias> pnpm test:e2e -- e2e/remote-keep-finished.live.spec.ts`.
- * The isolated app HOME hides ~/.ssh, so a wrapper `ssh` restores the real config and HOME.
+ * Issues #852 / #853, remote close path and relaunch. Needs tmux and a `claude` on PATH. With no setup it
+ * starts a throwaway loopback sshd (e2e/fixtures/loopback-sshd.ts); set `ZCC_LIVE_SSH_HOST=<alias>` to use a
+ * real host from ~/.ssh/config instead. The isolated app HOME hides ~/.ssh, so a wrapper `ssh` restores
+ * the config and HOME.
  */
 import { test, expect, launchApp, dismissConsentOverlays } from './fixtures/app.js';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { startLoopbackSshd, type LoopbackSshd } from './fixtures/loopback-sshd.js';
 
-const HOST = process.env.ZCC_LIVE_SSH_HOST;
-test.skip(!HOST, 'set ZCC_LIVE_SSH_HOST to an ssh alias with tmux and claude');
+let HOST = process.env.ZCC_LIVE_SSH_HOST;
+let SSH_CONFIG = join(homedir(), '.ssh', 'config');
+let loopback: LoopbackSshd | undefined;
 test.setTimeout(240_000);
 
+test.beforeAll(async () => {
+  for (const tool of ['tmux', 'claude']) {
+    try { execFileSync('which', [tool], { stdio: 'ignore' }); } catch { test.skip(true, `${tool} not on PATH`); }
+  }
+  if (HOST) return;
+  const started = await startLoopbackSshd();
+  if (typeof started === 'string') test.skip(true, started);
+  else {
+    loopback = started;
+    HOST = started.alias;
+    SSH_CONFIG = started.sshConfig;
+  }
+});
+test.afterAll(() => loopback?.stop());
+
 const remote = (cmd: string) =>
-  execFileSync('ssh', ['-o', 'BatchMode=yes', HOST!, cmd], { encoding: 'utf8', timeout: 30_000 });
+  execFileSync('ssh', ['-F', SSH_CONFIG, '-o', 'BatchMode=yes', HOST!, cmd], { encoding: 'utf8', timeout: 30_000 });
 
 for (const keep of [true, false]) {
   test(`remote tmux session closed with keepResumable=${keep}`, async ({ home }) => {
     const bin = join(home, 'bin');
     mkdirSync(bin, { recursive: true });
     const realHome = homedir();
-    writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nHOME=${JSON.stringify(realHome)} exec /usr/bin/ssh -F ${JSON.stringify(join(realHome, '.ssh', 'config'))} "$@"\n`);
+    writeFileSync(join(bin, 'ssh'), `#!/bin/sh\nHOME=${JSON.stringify(realHome)} exec /usr/bin/ssh -F ${JSON.stringify(SSH_CONFIG)} "$@"\n`);
     chmodSync(join(bin, 'ssh'), 0o755);
     const remoteHome = remote('echo $HOME').trim();
     const app = await launchApp(home, {
@@ -68,6 +86,22 @@ for (const keep of [true, false]) {
       expect(await win.evaluate(() => window.cc.terminals.list())).not.toEqual(
         expect.arrayContaining([expect.objectContaining({ id })])
       );
+      if (keep) {
+        // #853: the kept remote card survives a relaunch and lists as a Done, resumable session.
+        await app.electron.close().catch(() => undefined);
+        const second = await launchApp(home, {
+          allowLiveClaude: true,
+          env: { PATH: `${bin}:${process.env.PATH}` },
+          initialConfig: { sponsorPromptDismissed: true, tmuxScope: 'remote', remoteMcpEnabled: false, defaultHarness: 'claude' }
+        });
+        try {
+          const kept = await second.window.evaluate(() => window.cc.terminals.listKeptFinishedSessions());
+          expect(kept.map((row) => row.title)).toContain('REMOTE-KEEP');
+          expect(kept.find((row) => row.title === 'REMOTE-KEEP')).toMatchObject({ status: 'exited', projectId });
+        } finally {
+          await second.electron.close().catch(() => undefined);
+        }
+      }
     } finally {
       await app.electron.close().catch(() => undefined);
     }

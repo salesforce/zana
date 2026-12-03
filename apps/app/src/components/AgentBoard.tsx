@@ -820,6 +820,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
   // Advisory per CLAUDE.md rule 1 — main owns/normalizes the value.
   const sensitivity = useData((s) => s.idleAttentionSensitivity);
   const includeScheduled = useData((s) => s.includeScheduledAgentsInAgentView);
+  const keepFinished = useData((s) => s.cliFriendlyModeEnabled);
   const dismissedWorkerExits = useUi((s) => s.dismissedWorkerExits);
   const dismissWorkerExit = useUi((s) => s.dismissWorkerExit);
   const projects = useData((s) => s.projects);
@@ -972,7 +973,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
         cards: laneCards.filter(
           (item) =>
             pendingDone[boardItemKey(item)] !== undefined || (item.kind === 'agent' &&
-            (item.card.isSyntheticExecutionHost || isRecentlyFinished(item.card.session, now)
+            (item.card.isSyntheticExecutionHost || isRecentlyFinished(item.card.session, now, keepFinished)
               || isRetainedWorkerExit(item.card.session, dismissedWorkerExits)))
         )
       };

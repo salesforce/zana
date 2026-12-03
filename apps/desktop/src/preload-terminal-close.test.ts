@@ -29,3 +29,12 @@ it('requests the attachment for the selected session and releases the handle ret
   await api.terminals.closeAttachment(attachment.id);
   expect(electron.invoke).toHaveBeenLastCalledWith(IPC.terminals.closeAttachment, 'granted-display');
 });
+
+it('lists kept finished sessions over IPC', async () => {
+  const { IPC } = await import('@zana-ai/zcc-desktop-contract');
+  await import('./preload.js');
+  const api = electron.expose.mock.calls.find(([name]) => name === 'cc')![1];
+  electron.invoke.mockClear();
+  await api.terminals.listKeptFinishedSessions();
+  expect(electron.invoke).toHaveBeenCalledWith(IPC.terminals.listKeptFinishedSessions);
+});

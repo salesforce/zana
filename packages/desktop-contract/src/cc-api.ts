@@ -887,6 +887,8 @@ export interface CcApi {
     listTmuxRestoreCandidates(): Promise<TmuxRestoreCandidate[]>;
     /** Ledger-backed exited CLI cards (no spawn). Desktop-only. */
     listRememberedSessions(): Promise<TerminalSession[]>;
+    /** Finished agents kept on the board by CLI-friendly mode (#853), newest first. */
+    listKeptFinishedSessions(): Promise<TerminalSession[]>;
     list(projectId: string): Promise<TerminalSession[]>;
     create(req: CreateTerminalRequest): Promise<Result<TerminalSession>>;
     /** Recreate a persisted tab from a main-owned capability. Legacy recipes require native confirmation. */

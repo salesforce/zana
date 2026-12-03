@@ -51,3 +51,7 @@ it('forwards cancellation to hosted snapshot requests', async () => {
   await expect(product.terminals.backlogSnapshot!('one', controller.signal)).resolves.toMatchObject({ text: 'tail' });
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+it('lists no kept finished sessions without the desktop bridge', async () => {
+  await expect(product.terminals.listKeptFinishedSessions()).resolves.toEqual([]);
+});

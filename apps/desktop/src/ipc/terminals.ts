@@ -4,7 +4,7 @@ import { IPC } from '@zana-ai/zcc-desktop-contract';
 import { ctx } from './ctx.js';
 import { store } from '@zana-ai/zcc-server/services/projects/store';
 import { listLocalTmuxSessionIds, verifyTmux } from '@zana-ai/zcc-host-daemon/tmux';
-import { listRememberedTombstones } from '@zana-ai/zcc-host-daemon/remembered-sessions';
+import { listKeptTombstones, listRememberedTombstones } from '@zana-ai/zcc-host-daemon/remembered-sessions';
 import { CliPlanWatcher } from '@zana-ai/zcc-host-daemon/harness/cli-plan-watch';
 import { isRepliable } from '../menu.js';
 import {
@@ -125,6 +125,18 @@ export function registerTerminalsIpc(): void {
         livePtyIds,
         knownProjectIds
       });
+    },
+    () => []
+  );
+  // Not gated on CLI-friendly mode (D11): cards kept while the mode was on stay visible after it is
+  // turned off. Read-only; main filters, the renderer only receives tombstones.
+  safeProductHandle(
+    IPC.terminals.listKeptFinishedSessions,
+    async () => {
+      const liveTmuxIds = new Set(await listLocalTmuxSessionIds());
+      const livePtyIds = new Set(ctx.ptys.listAll().map((session: { id: string }) => session.id));
+      const knownProjectIds = new Set(store.listProjects().map((project) => project.id));
+      return listKeptTombstones(ctx.restoreCapabilities.list(), { liveTmuxIds, livePtyIds, knownProjectIds });
     },
     () => []
   );

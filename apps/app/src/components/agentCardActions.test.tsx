@@ -229,7 +229,7 @@ describe('AgentCardMenu remove item', () => {
   it('keeps Dismiss for an exited card', () => {
     const button = removeButton({ status: 'exited' });
     expect(button.label).toBe('Dismiss');
-    expect(button.title).toBe('Dismiss this finished agent from the board');
+    expect(button.title).toBe('Dismiss this finished agent from the board. Its saved session is removed too.');
   });
 });
 
@@ -286,7 +286,7 @@ describe('cliAgentRemoveTitle', () => {
     expect(cliAgentRemoveTitle(live, 'board', true)).toBe(HISTORY_TITLE);
     expect(cliAgentRemoveTitle(live, 'board')).toBe(NEUTRAL_TITLE);
     expect(cliAgentRemoveTitle(shell, 'board')).toBe('Terminate this agent and remove it from the board');
-    expect(cliAgentRemoveTitle(exited, 'board')).toBe('Dismiss this finished agent from the board');
+    expect(cliAgentRemoveTitle(exited, 'board')).toBe('Dismiss this finished agent from the board. Its saved session is removed too.');
   });
 
   it('modal: archive and shell wording', () => {
