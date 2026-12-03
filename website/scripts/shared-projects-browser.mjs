@@ -45,7 +45,6 @@ function prepareWebsite(dir) {
     'public',
     'package.json',
     'tsconfig.json',
-    'next-env.d.ts',
     'next.config.mjs',
     'middleware.ts'
   ]) {
