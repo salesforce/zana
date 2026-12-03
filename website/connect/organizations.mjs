@@ -136,18 +136,19 @@ async function preservePrivateManagers(query, orgId, actor, departing, successor
   }
 }
 
-// Remove the live host grant before committing an ACL change. Restoring a
-// member or a Project grant later requires a new opt-in from the publisher.
-async function revokeInvalidWorkspaceLinks(query, orgId) {
-  await query(`DELETE FROM connect_workspace_links WHERE project_id IN (
+// Restoring a membership or Project grant requires a fresh delegation.
+async function revokeInvalidDelegations(query, orgId) {
+  for (const [table, issuer] of [['connect_workspace_links', 'publisher_id'], ['connect_project_agent_keys', 'issuer_id']]) {
+    await query(`DELETE FROM ${table} WHERE project_id IN (
       SELECT id FROM connect_shared_projects WHERE organization_id=$1
     ) AND NOT EXISTS (
       SELECT 1 FROM connect_shared_projects p
-      JOIN connect_organization_members m ON m.organization_id=p.organization_id AND m.user_id=connect_workspace_links.publisher_id
+      JOIN connect_organization_members m ON m.organization_id=p.organization_id AND m.user_id=${table}.${issuer}
       LEFT JOIN connect_project_grants g ON g.project_id=p.id AND g.user_id=m.user_id
-      WHERE p.id=connect_workspace_links.project_id AND (p.visibility='organization' OR g.user_id IS NOT NULL)
+      WHERE p.id=${table}.project_id AND (p.visibility='organization' OR g.user_id IS NOT NULL)
         AND (m.role IN ('owner','admin') OR (m.role='operator' AND g.project_manager=1))
     )`, [orgId]);
+  }
 }
 
 export function createOrganizations({ db, now = Date.now }) {
@@ -270,7 +271,7 @@ export function createOrganizations({ db, now = Date.now }) {
         }
         await query('UPDATE connect_organization_members SET role=$1 WHERE organization_id=$2 AND user_id=$3', [role, orgId, target]);
         await preservePrivateManagers(query, orgId, user, target, successorId, previous);
-        await revokeInvalidWorkspaceLinks(query, orgId);
+        await revokeInvalidDelegations(query, orgId);
         return { id: target, role };
       });
     },
@@ -285,7 +286,7 @@ export function createOrganizations({ db, now = Date.now }) {
         // the departing account before it can ever accept a fresh invitation.
         await query('DELETE FROM connect_organization_members WHERE organization_id=$1 AND user_id=$2', [orgId, target]);
         await preservePrivateManagers(query, orgId, user, target, successorId, previous);
-        await revokeInvalidWorkspaceLinks(query, orgId);
+        await revokeInvalidDelegations(query, orgId);
         return { revoked: true };
       });
     },
@@ -298,6 +299,15 @@ export function createOrganizations({ db, now = Date.now }) {
       });
     },
 
+    async desktopProjects(user) {
+      return transaction(async query => {
+        const rows = await query(`SELECT visible.*,b.local_id FROM (${accessibleProjects}) visible
+          LEFT JOIN connect_project_bindings b ON b.project_id=visible.id AND b.user_id=$1
+          ORDER BY visible.organization_id,visible.name,visible.id LIMIT $2`, [user, MAX_MEMBERSHIPS * MAX_PROJECTS]);
+        return rows.map(row => ({ ...projectSummary(row), localId: uuid(row.local_id) ? row.local_id : null }));
+      });
+    },
+
     project(user, projectId) { return transaction(query => requireProjectAccess(query, user, projectId)); },
 
     async createProject(user, orgId, input) {
@@ -306,11 +316,26 @@ export function createOrganizations({ db, now = Date.now }) {
       return transaction(async query => {
         const role = await requireMembership(query, orgId, user);
         if (role === 'viewer') throw new ConnectError('project_permission_required', 403);
+        const { localId, memberId } = input;
+        if (localId !== undefined && !uuid(localId)) throw new ConnectError('invalid_local_project');
+        if (input.creationId !== undefined && !uuid(input.creationId)) throw new ConnectError('invalid_creation_id');
+        const binding = localId ?? (input.creationId && 'new/' + input.creationId);
+        if (binding) {
+          const [prior] = await query('SELECT project_id FROM connect_project_bindings WHERE user_id=$1 AND local_id=$2', [user, binding]);
+          if (prior) {
+            const project = await requireProjectAccess(query, user, prior.project_id, 'manage');
+            if (project.organizationId !== orgId) throw new ConnectError('project_already_shared', 409);
+            return project;
+          }
+        }
+        if (memberId !== undefined) await requireMembership(query, orgId, memberAccount(memberId));
         const [count] = await query('SELECT COUNT(*) AS n FROM connect_shared_projects WHERE organization_id=$1', [orgId]);
         if (Number(count.n) >= MAX_PROJECTS) throw new ConnectError('project_limit', 409);
         const id = randomUUID();
         await query('INSERT INTO connect_shared_projects(id,organization_id,name,visibility) VALUES($1,$2,$3,$4)', [id, orgId, name, visibility]);
         await query('INSERT INTO connect_project_grants(organization_id,project_id,user_id,project_manager) VALUES($1,$2,$3,1)', [orgId, id, user]);
+        if (binding) await query('INSERT INTO connect_project_bindings(user_id,local_id,project_id) VALUES($1,$2,$3)', [user, binding, id]);
+        if (memberId && memberId !== user) await query('INSERT INTO connect_project_grants(organization_id,project_id,user_id) VALUES($1,$2,$3)', [orgId, id, memberId]);
         return requireProjectAccess(query, user, id);
       });
     },
@@ -325,7 +350,7 @@ export function createOrganizations({ db, now = Date.now }) {
             ON CONFLICT(project_id,user_id) DO NOTHING`, [project.organizationId, projectId, user]);
         }
         await query('UPDATE connect_shared_projects SET visibility=$1 WHERE id=$2', [visibility, projectId]);
-        await revokeInvalidWorkspaceLinks(query, project.organizationId);
+        await revokeInvalidDelegations(query, project.organizationId);
         return { ...project, visibility };
       });
     },
@@ -355,7 +380,7 @@ export function createOrganizations({ db, now = Date.now }) {
         const project = await requireProjectAccess(query, user, projectId, 'manage');
         if (target === user) throw new ConnectError('cannot_revoke_own_project_grant', 409);
         await query('DELETE FROM connect_project_grants WHERE project_id=$1 AND user_id=$2', [projectId, target]);
-        await revokeInvalidWorkspaceLinks(query, project.organizationId);
+        await revokeInvalidDelegations(query, project.organizationId);
         return { revoked: true };
       });
     }

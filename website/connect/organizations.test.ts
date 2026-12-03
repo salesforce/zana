@@ -29,6 +29,29 @@ beforeEach(async () => {
 });
 afterEach(async () => { await db.close(); });
 
+it('binds a local project once and exposes only the published project to its named teammate', async () => {
+  const org = await service.createOrganization('owner', 'Sales');
+  await joinOrg(org.id, 'viewer', 'viewer');
+  const localId = randomUUID();
+  const input = { localId, name: 'Northstar', memberId: 'viewer' };
+  const [first, retry] = await Promise.all([service.createProject('owner', org.id, input), service.createProject('owner', org.id, input)]);
+  expect(first.id).toBe(retry.id);
+  expect(await service.desktopProjects('owner')).toEqual([expect.objectContaining({ id: first.id, localId, canWrite: true })]);
+  expect(await service.desktopProjects('viewer')).toEqual([expect.objectContaining({ id: first.id, localId: null, canWrite: false })]);
+  expect(await service.desktopProjects('outsider')).toEqual([]);
+  await service.revokeProject('owner', first.id, 'viewer');
+  expect(await service.desktopProjects('viewer')).toEqual([]);
+  const other = await service.createOrganization('owner', 'Other');
+  await expect(service.createProject('owner', other.id, input)).rejects.toThrow('project_already_shared');
+  await expect(service.createProject('owner', org.id, { ...input, localId: 'invalid' })).rejects.toThrow('invalid_local_project');
+  await expect(service.createProject('owner', org.id, { ...input, localId: randomUUID(), memberId: 'outsider' })).rejects.toThrow('organization_unavailable');
+  expect(await service.projects('owner', org.id)).toHaveLength(1);
+  const cloud = { name: 'Retail', creationId: randomUUID() };
+  const created = await service.createProject('owner', org.id, cloud);
+  expect((await service.createProject('owner', org.id, cloud)).id).toBe(created.id);
+  expect(await service.desktopProjects('owner')).toContainEqual(expect.objectContaining({ id: created.id, localId: null }));
+});
+
 it('isolates artifact-publication membership, Connect registration and organization membership', async () => {
   const legacy = randomUUID();
   await db.query("INSERT INTO artifact_organizations VALUES($1,'Reports','owner',1)", [legacy]);
@@ -264,8 +287,11 @@ it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('serializes role changes, 
     const accepted = await Promise.allSettled([first.respond(editor, invitation.id, true), second.respond(editor, invitation.id, true)]);
     expect(accepted.filter(entry => entry.status === 'fulfilled')).toHaveLength(1);
     await second.respond(member, (await first.invite(editor, orgId, { userId: member, role: 'operator' })).id, true);
-    const project = await first.createProject(member, orgId, { name: 'Release' });
-    await first.grantProject(member, project.id, owner);
+    const localId = randomUUID(), share = { name: 'Release', localId, memberId: owner };
+    const [project, retry] = await Promise.all([first.createProject(member, orgId, share), second.createProject(member, orgId, share)]);
+    expect(retry.id).toBe(project.id);
+    expect(await second.desktopProjects(member)).toContainEqual(expect.objectContaining({ id: project.id, localId }));
+    expect(await second.desktopProjects(owner)).toContainEqual(expect.objectContaining({ id: project.id, localId: null }));
     expect(await second.project(owner, project.id)).toMatchObject({ canManage: true });
     await second.setRole(editor, orgId, { userId: member, role: 'viewer' });
     expect(await first.project(member, project.id)).toMatchObject({ canWrite: false });

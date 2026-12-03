@@ -77,6 +77,9 @@ import { ExtensionConsent } from './components/ExtensionConsent.js';
 import { PluginContentScriptsHost } from './plugins/PluginContentScriptsHost.js';
 import { PluginThemesHost } from './plugins/PluginThemesHost.js';
 import { ModulePanelHost } from './modules/ModulePanelHost.js';
+import { ProjectAssetsView } from './views/project/ProjectAssetsView.js';
+import { useAssetUpdates } from './lib/project-assets.js';
+import { PROJECT_ASSETS_ROUTE_PATH } from './lib/route-paths.js';
 import { ModuleBackgroundHost } from './modules/ModuleBackgroundHost.js';
 import { useMergedModules } from './modules/index.js';
 import { initExtensionModules, reconcileExtensionModules } from './modules/loader.js';
@@ -199,6 +202,7 @@ function AppRoutes({ suggestionsEnabled, profileSetup }: { suggestionsEnabled: b
   return (
     <>
       <Routes>
+        <Route path={PROJECT_ASSETS_ROUTE_PATH} element={<ProjectAssetsView />} />
         <Route path={APP_ROOT_ROUTE_PATH} element={null} />
         <Route path={SETUP_ROUTE_PATH} element={null} />
         <Route path={INBOX_ROUTE_PATH} element={null} />
@@ -256,6 +260,7 @@ export function App() {
 }
 
 function AppShell() {
+  useAssetUpdates();
   const basicUi = useBasicUi();
   const [basicSidebarCollapsed, setBasicSidebarCollapsed] = useState(false);
   const hasSetupPages = useSetupPages(s => s.pages.length > 0);

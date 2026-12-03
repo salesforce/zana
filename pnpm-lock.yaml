@@ -377,6 +377,9 @@ importers:
       '@zana-ai/zcc-contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@zana-ai/zcc-control':
+        specifier: workspace:*
+        version: link:../../packages/control-sdk
       '@zana-ai/zcc-desktop-contract':
         specifier: workspace:*
         version: link:../../packages/desktop-contract
@@ -744,6 +747,9 @@ importers:
         specifier: workspace:*
         version: link:../plugin-templates
     devDependencies:
+      '@zana-ai/zcc-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@types/node':
         specifier: ^26.2.0
         version: 26.6.1

@@ -1,3 +1,4 @@
+import { assetKeyHash, createAssetKeys } from './project-agent-keys.mjs';
 import { createOrganizations } from './organizations.mjs';
 import { createProjectFiles, MAX_PROJECT_FILE_BYTES } from './project-files.mjs';
 import { createWorkspaceLinks } from './workspace-links.mjs';
@@ -17,27 +18,44 @@ function attachment({ fileName, bytes, stream, byteCount }) {
   } });
 }
 
+const agentReads = new Set(['files', 'file', 'file-history', 'download']);
+const agentWrites = new Set(['publish', 'upload-begin', 'upload-complete', 'upload-cancel', 'comment']);
+
 export function createCollaborationHttp(deps) {
+  const keys = createAssetKeys(deps);
   const orgs = createOrganizations(deps);
   const files = deps.projectFiles ?? createProjectFiles(deps);
   const workspaces = createWorkspaceLinks(deps);
   return async (request, url, path) => {
-    const { id: user } = await deps.account(request);
     const action = path.slice('/api/connect/collaboration/'.length);
+    let user, agent;
+    if (request.headers.has('authorization')) {
+      const keyHash = assetKeyHash(request.headers.get('authorization'));
+      if (request.method === 'GET' && action === 'agent-project') return json(await keys.identify(keyHash));
+      agent = await keys.route(keyHash);
+      const allowed = request.method === 'GET' ? agentReads : request.method === 'POST' && agent.scope === 'write' ? agentWrites : null;
+      if (!allowed?.has(action)) throw new ConnectError('asset_key_permission_required', 403);
+      user = { keyHash };
+    } else {
+      user = (await deps.account(request)).id;
+    }
     const params = url.searchParams;
     if (request.method === 'GET') {
-      const org = params.get('orgId'), project = params.get('projectId'), file = params.get('fileId');
+      const org = params.get('orgId'), project = params.get('projectId') ?? agent?.id, file = params.get('fileId');
       const version = params.has('version') ? Number(params.get('version')) : undefined;
       const server = params.get('serverId'), live = params.get('linkId'), relative = params.get('path') ?? '';
       switch (action) {
         case 'home': return json({ accountId: user, organizations: await orgs.organizations(user), invitations: await orgs.invitations(user) });
+        case 'desktop-projects': return json({ accountId: user, organizations: await orgs.organizations(user), projects: await orgs.desktopProjects(user) });
         case 'members': return json({ members: await orgs.members(user, org) });
         case 'pending': return json({ invitations: await orgs.pendingInvitations(user, org) });
         case 'projects': return json({ projects: await orgs.projects(user, org) });
         case 'project': return json(await orgs.project(user, project));
+        case 'agent-keys': return json({ keys: await keys.list(user, project) });
         case 'grants': return json({ grants: await orgs.grants(user, project) });
         case 'files': return json({ ...await files.list(user, project, params.get('directory') ?? ''), uploadLimits: files.limits() });
         case 'file': return json(await files.details(user, project, file, version));
+        case 'file-history': return json(await files.history(user, project, file));
         case 'download': return attachment(await files.download(user, project, file, version));
         case 'workspaces': return json({ links: await workspaces.list(user, project) });
         case 'servers': return json({ servers: await workspaces.servers(user, project) });
@@ -47,9 +65,9 @@ export function createCollaborationHttp(deps) {
         case 'live-download': return attachment(await workspaces.open(user, project, live, relative, true));
       }
     } else if (request.method === 'POST') {
-      deps.rate(`collaboration-write:${user}`);
+      deps.rate(`collaboration-write:${agent?.agentId ?? user}`);
       const body = await readJson(request, action === 'publish' ? 4 * Math.ceil(MAX_PROJECT_FILE_BYTES / 3) + 16_384 : 16_384);
-      const { orgId, projectId, userId, fileId } = body;
+      const { orgId, projectId = agent?.id, userId, fileId } = body;
       switch (action) {
         case 'org-create': return json(await orgs.createOrganization(user, body.name), 201);
         case 'invite': return json(await orgs.invite(user, orgId, body), 201);
@@ -59,6 +77,8 @@ export function createCollaborationHttp(deps) {
         case 'member-remove': return json(await orgs.removeMember(user, orgId, userId, body.successorId));
         case 'project-create': return json(await orgs.createProject(user, orgId, body), 201);
         case 'visibility': return json(await orgs.setVisibility(user, projectId, body.visibility));
+        case 'agent-key-create': return json(await keys.issue(user, projectId, body), 201);
+        case 'agent-key-revoke': return json(await keys.revoke(user, projectId, body.keyId));
         case 'grant': return json(await orgs.grantProject(user, projectId, userId));
         case 'revoke': return json(await orgs.revokeProject(user, projectId, userId));
         case 'upload-begin': return json(await files.beginUpload(user, projectId, body), 201);

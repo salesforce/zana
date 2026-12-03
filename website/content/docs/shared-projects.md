@@ -2,6 +2,30 @@
 
 Open **Organizations and shared Projects** on your Zana Connect account page. From a connected desktop, open **Settings → Remote access → Shared Projects**. A shared Project gives people a place to publish files, review a particular version and browse folders someone has linked from a paired Zana server. Team members use their own Connect accounts.
 
+## Share from the desktop Projects sidebar
+
+Sign in with the account button in the desktop sidebar. Open the menu on an existing Project and choose **Share project…**. Choose an organization and optionally a teammate. The Project keeps its threads and gains an **Assets** row. Sharing publishes the Project name and the files you choose. A checkout, terminal, and thread retain their existing access rules.
+
+To start with documents alone, choose **New shared project** (the **+** beside **Shared with me**). Teammates open **Projects → Shared with me → Project name → Assets** on their own desktop. This works without a local folder or the publisher's computer being online.
+
+Use **Upload file** in Assets, or open an individual file in a thread's preview and choose **Add to Assets**. The latter publishes a snapshot of that file. Select a published file to open its version history and review it in Connect. To replace an existing file, use **Publish a new version** there. **Manage access** opens the Project's named grants and visibility controls.
+
+## Use shared files from an agent
+
+In **Project access → Agent access**, a Project manager can create a named key with **Read files** or **Read, publish, and comment**. Give the key to the intended agent through its secret environment as `ZCC_ASSET_TOKEN`. Connect shows the secret once. Keys last 30 days. A manager can revoke a key from the same panel. Removing the issuer’s management access also revokes their keys.
+
+```sh
+zcc assets project --json
+zcc assets list --directory sales --json
+zcc assets history <file-id> --json
+zcc assets download <file-id> --version 1 --out ./brief.pdf
+zcc assets publish ./proposal.pdf --path sales/proposal.pdf --json
+zcc assets revise <file-id> ./proposal.pdf --expected-version 1 --json
+zcc assets comment <file-id> --version 2 --body "Reviewed the updated pricing"
+```
+
+A key grants file access to one Project. It works with the desktop offline and gives each agent its own author ID in version history and comments. Downloads verify the saved file’s SHA-256. If another teammate published first, inspect the latest version before revising. For self-hosted Connect, supply the issuing deployment’s HTTPS origin as `ZCC_ASSET_ORIGIN`. Run `zcc guide assets` for the full command list.
+
 ## Invite teammates and choose access
 
 1. Create an organization. You become its first Owner. A teammate can find their Connect account ID on the shared Projects page.
@@ -69,5 +93,7 @@ Use the same Connect deployment as your accounts, with its database migrations a
 Organization and Project permissions apply to small and large files alike. The browser receives a short-lived PUT URL bound to one object, size and checksum. Anyone opening a saved link signs in with their own account. The bucket needs no public-read policy. Cancellation holds the reservation for up to 15 more minutes to account for an already issued URL. Removed large revisions can count toward the Project quota until cleanup runs. Back up the database and bucket together. [Amazon S3 presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 
 To check the invitation, file review and revocation flow locally, run `node --test website/scripts/shared-projects-browser.mjs` from the repository root. The check uses two isolated browser sessions and a temporary SQLite database. Use a Node runtime compatible with the installed SQLite addon and an installed Playwright Chromium or Chrome browser.
+
+To test the installed-style agent CLI against the website, build it with `pnpm run build:cli` and set `ZCC_CONNECT_TEST_ASSET_CLI=1` when running the browser check. This issues read and write keys in the UI and tests both through the executable. Combine both flags to include a 100 MiB CLI revision and download.
 
 To include a full 100 MiB upload, download, checksum and access revocation through two browser sessions, run `ZCC_CONNECT_TEST_LARGE_FILES=1 node --test website/scripts/shared-projects-browser.mjs`. This opt-in check requires Docker and the cached image `minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e`. It creates and removes a disposable loopback object store with generated test credentials.

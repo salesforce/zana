@@ -109,12 +109,17 @@ export async function runCli(argv: string[], deps?: Partial<CliDeps>): Promise<C
   if (argsNoData.length === 0 || argsNoData[0] === '--help' || argsNoData[0] === '-h') {
     return help();
   }
+  const assetsCommand = argsNoData.find(arg => arg !== '--json') === 'assets';
   if (argsNoData.includes('--help') || argsNoData.includes('-h')) {
+    if (assetsCommand) {
+      const { assetsUsage } = await import('./commands/assets.js');
+      return { exitCode: 0, stdout: assetsUsage + '\n' };
+    }
     const { pluginProxyCandidate } = await import('./plugin-cli-proxy.js');
     if (!pluginProxyCandidate(argsNoData[0])) return help();
   }
 
-  if (argsNoData.includes('--version') || argsNoData.includes('-v')) {
+  if (!assetsCommand && (argsNoData.includes('--version') || argsNoData.includes('-v'))) {
     return { exitCode: 0, stdout: `zcc version ${VERSION}\n` };
   }
 
@@ -138,6 +143,9 @@ export async function runCli(argv: string[], deps?: Partial<CliDeps>): Promise<C
     } else if (command === 'guide') {
       const { runGuideCommand } = await import('./commands/guide.js');
       return await runGuideCommand(subcommand, jsonOutput);
+    } else if (command === 'assets') {
+      const { runAssetsCommand } = await import('./commands/assets.js');
+      return await runAssetsCommand(subcommand, rest, jsonOutput, deps?.fetchImpl);
     } else if (command === 'connect') {
       const { runConnectCommand } = await import('./commands/connect.js');
       return await runConnectCommand(subcommand, rest, jsonOutput, httpDeps);
@@ -320,11 +328,15 @@ USAGE:
 OFFLINE (no app required):
   guide [chapter]          Print a chapter (overview, threads, projects, machines,
                            terminals, plugins, automations, agent-configuration,
-                           environments, browser)
+                           environments, browser, connect, assets)
   plugin new <name>        Scaffold a TypeScript plugin (package.json zcc)
        [--dir PATH] [--app] [--kind panel|main-panel|mcp-consumer|agent-preset]
   plugin types [dir]       Sync bundled SDK .d.ts into the plugin [--check]
   plugin build [dir]       Bundle zcc.app / zcc.server for CI
+
+SHARED PROJECT FILES (Zana Connect with ZCC_ASSET_TOKEN)
+  assets project|list|show|history|download|publish|revise|comment
+  Run zcc guide assets for setup and examples.
 
 PRODUCT API (app must be running — ZCC_SERVER_URL, default http://127.0.0.1:8780):
   plugin reload <id>       Reload a plugin (rebuild is not implied)

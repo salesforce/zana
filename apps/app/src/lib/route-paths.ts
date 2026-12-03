@@ -1,6 +1,7 @@
 import { matchPath } from 'react-router-dom';
 
 export const APP_ROOT_ROUTE_PATH = '/';
+export const PROJECT_ASSETS_ROUTE_PATH = '/project-assets/:assetProjectId';
 export const INBOX_ROUTE_PATH = '/inbox';
 export const AGENTS_ROUTE_PATH = '/agents';
 export const NEW_THREAD_ROUTE_PATH = '/threads/new';

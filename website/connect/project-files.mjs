@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { collaborationTransaction, requireProjectAccess } from './organizations.mjs';
+import { authorizeAssetKey } from './project-agent-keys.mjs';
 import { ConnectError } from './registry.mjs';
 
 export const MAX_PROJECT_FILE_BYTES = 4 * 1024 * 1024;
@@ -134,9 +135,13 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
   const projectCap = storage ? maxProjectBytes : MAX_PROJECT_BYTES;
   if (!Number.isSafeInteger(fileCap) || fileCap < 1 || fileCap > 2147483647 ||
       !Number.isSafeInteger(projectCap) || projectCap < fileCap) throw new Error('Invalid Project file storage limits');
-  const authorize = (user, projectId, permission, operation) => collaborationTransaction(db, async query => {
-    await requireProjectAccess(query, user, projectId, permission);
-    return operation(query);
+  const authorize = (actor, projectId, permission, operation) => collaborationTransaction(db, async query => {
+    if (typeof actor === 'string') {
+      await requireProjectAccess(query, actor, projectId, permission);
+      return operation(query, actor);
+    }
+    const { authorId } = await authorizeAssetKey(query, actor.keyHash, projectId, permission, now());
+    return operation(query, authorId);
   });
 
   async function checkQuota(query, projectId, byteCount, excluding = '', newReservation = false) {
@@ -180,8 +185,8 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
       return { inlineBytes: Math.min(MAX_PROJECT_FILE_BYTES, fileCap), maxFileBytes: fileCap, maxProjectBytes: projectCap, directUpload: Boolean(storage) };
     },
 
-    publish(user, projectId, input) {
-      return authorize(user, projectId, 'write', async query => {
+    publish(actor, projectId, input) {
+      return authorize(actor, projectId, 'write', async (query, user) => {
         const info = revisionInput(input);
         const bytes = snapshotBytes(input.contentBase64);
         if (bytes.length > fileCap) throw new ConnectError('file_too_large', 413);
@@ -197,8 +202,8 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
       });
     },
 
-    async beginUpload(user, projectId, input) {
-      const reserved = await authorize(user, projectId, 'write', async query => {
+    async beginUpload(actor, projectId, input) {
+      const reserved = await authorize(actor, projectId, 'write', async (query, user) => {
         if (!storage) throw storageUnavailable();
         const info = revisionInput(input);
         if (typeof input.requestId !== 'string' || !uuid.test(input.requestId) ||
@@ -237,7 +242,7 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
       if (expiresIn < 1) throw new ConnectError('upload_expired', 410);
       const expiresAt = signedAt + expiresIn * 1000;
       const upload = await storage.prepareUpload({ ...objectDescriptor(reserved), expiresIn, signedAt });
-      return authorize(user, projectId, 'write', async query => {
+      return authorize(actor, projectId, 'write', async (query, user) => {
         const row = await ownedUpload(query, projectId, user, reserved.id);
         const published = await publishedUpload(query, row);
         if (published) return { uploadId: row.id, published };
@@ -248,8 +253,8 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
       });
     },
 
-    async completeUpload(user, projectId, { uploadId }) {
-      const status = () => authorize(user, projectId, 'write', async query => {
+    async completeUpload(actor, projectId, { uploadId }) {
+      const status = () => authorize(actor, projectId, 'write', async (query, user) => {
         const row = await ownedUpload(query, projectId, user, uploadId);
         const published = await publishedUpload(query, row);
         if (published) return { published };
@@ -265,7 +270,7 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
       const verified = await status();
       if (verified.published) return verified.published;
       await storage.retain(uploadKey(reserved));
-      return authorize(user, projectId, 'write', async query => {
+      return authorize(actor, projectId, 'write', async (query, user) => {
         const row = await ownedUpload(query, projectId, user, uploadId);
         const published = await publishedUpload(query, row);
         if (published) return published;
@@ -287,8 +292,8 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
       });
     },
 
-    cancelUpload(user, projectId, { uploadId }) {
-      return authorize(user, projectId, 'write', async query => {
+    cancelUpload(actor, projectId, { uploadId }) {
+      return authorize(actor, projectId, 'write', async (query, user) => {
         const row = await ownedUpload(query, projectId, user, uploadId);
         if (row.committed_version !== null) throw versionConflict();
         const time = now();
@@ -325,6 +330,18 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
         }
       }
       return { removed, failed: rows.length - removed };
+    },
+
+    history(user, projectId, fileId) {
+      return authorize(user, projectId, 'read', async query => {
+        const { file } = await locate(query, projectId, fileId);
+        const rows = await query(`SELECT version,author_id,created_at,byte_count,sha256 FROM connect_project_file_versions
+          WHERE file_id=$1 ORDER BY version DESC LIMIT $2`, [fileId, MAX_VERSIONS]);
+        return { id: file.id, path: file.path, versions: rows.map(row => ({
+          version: row.version, authorId: row.author_id, updatedAt: Number(row.created_at),
+          byteCount: row.byte_count, sha256: row.sha256
+        })) };
+      });
     },
 
     details(user, projectId, fileId, version) {
@@ -366,8 +383,8 @@ export function createProjectFiles({ db, storage, maxFileBytes = DIRECT_FILE_BYT
       }
     },
 
-    comment(user, projectId, fileId, input) {
-      return authorize(user, projectId, 'write', async query => {
+    comment(actor, projectId, fileId, input) {
+      return authorize(actor, projectId, 'write', async (query, user) => {
         const version = versionNumber(input.version, 1);
         await locate(query, projectId, fileId, version);
         if (typeof input.body !== 'string' || !input.body.trim() || input.body.length > 2_000 || input.body.includes('\0')) {

@@ -75,6 +75,27 @@ const changed = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
 const details = (name: string) => fireEvent.click(screen.getByText(name, { selector: 'summary' }));
 
+it('lets a manager issue a scoped key, hide its secret and revoke it', async () => {
+  const key = { id: 'key1', name: 'Account analyst', scope: 'read', expiresAt: Date.now() + 86400_000 };
+  let issued = false;
+  const { requests } = setup({
+    'agent-keys': () => ({ keys: issued ? [key] : [] }),
+    'agent-key-create': () => { issued = true; return { ...key, token: 'once-only' }; },
+    'agent-key-revoke': () => { issued = false; return { revoked: true }; }
+  }, '/projects/?org=studio&project=release&kind=access');
+  await screen.findByLabelText('Agent name');
+  changed('Agent name', key.name);
+  expect((screen.getByLabelText('File permissions') as HTMLSelectElement).value).toBe('read');
+  await click('Create agent key');
+  expect((await screen.findByLabelText('Key for Account analyst') as HTMLInputElement).value).toBe('once-only');
+  expect(requests.find(r => r.action === 'agent-key-create')?.body).toEqual({ projectId: 'release', name: key.name, scope: 'read' });
+  await click('Hide key');
+  expect(screen.queryByDisplayValue('once-only')).toBeNull();
+  await click('Revoke key for Account analyst');
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Revoke key for Account analyst' })).toBeNull());
+  expect(requests.find(r => r.action === 'agent-key-revoke')?.body).toEqual({ projectId: 'release', keyId: 'key1' });
+});
+
 it('returns the visitor to a specific file after sign-in and surfaces temporary connection errors', async () => {
   const failure = vi
     .fn()

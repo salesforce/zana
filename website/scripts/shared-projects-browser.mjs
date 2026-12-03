@@ -162,6 +162,69 @@ async function testLargeFile(owner, reviewer, storage, dir, projectId, origin) {
   return url.href;
 }
 
+// Opt in after building the CLI. Browser-issued keys are the only credentials the child receives.
+async function testAssetCli(owner, dir, origin, projectId, hasLargeFile) {
+  const run = promisify(execFile);
+  const issue = async (name, scope) => {
+    await owner.getByLabel('Agent name', { exact: true }).fill(name);
+    await owner.getByLabel('File permissions').selectOption(scope);
+    await owner.getByRole('button', { name: 'Create agent key' }).click();
+    const field = owner.getByLabel('Key for ' + name, { exact: true });
+    await expect(field).toBeVisible();
+    const key = await field.inputValue();
+    await owner.getByRole('button', { name: 'Hide key' }).click();
+    return async (...args) => {
+      const env = { HOME: dir, PATH: process.env.PATH, ZCC_ASSET_TOKEN: key, ZCC_ASSET_ORIGIN: origin };
+      const result = await run(process.execPath, [join(repo, 'packages/cli/dist/bin/zcc'), 'assets', ...args, '--json'],
+        { cwd: dir, env, timeout: 120_000 });
+      return JSON.parse(result.stdout);
+    };
+  };
+  const writer = await issue('Account writer', 'write');
+  const reader = await issue('Account reader', 'read');
+  const project = await reader('project');
+  assert.equal(project.id, projectId);
+  assert.equal(project.scope, 'read');
+  const source = join(dir, 'proposal.bin');
+  const bytes = Buffer.from([0, 255, 4]);
+  writeFileSync(source, bytes);
+  const file = await writer('publish', source, '--path', 'sales/proposal.bin');
+  assert.equal((await reader('list', '--directory', 'sales')).files[0].id, file.id);
+  await assert.rejects(reader('publish', source, '--path', 'denied.bin'), { code: 5 });
+  writeFileSync(source, 'updated');
+  const next = await writer('revise', file.id, source, '--expected-version', '1');
+  assert.equal(next.version, 2);
+  writeFileSync(source, 'stale');
+  await assert.rejects(writer('revise', file.id, source, '--expected-version', '1'), { code: 4 });
+  const detail = await writer('comment', file.id, '--version', '2', '--body', 'Pricing reviewed');
+  const history = await reader('history', file.id);
+  assert.deepEqual(history.versions.map(v => v.version), [2, 1]);
+  assert.equal(history.versions[0].authorId, detail.authorId);
+  const latest = await reader('show', file.id);
+  assert.equal(latest.comments[0].body, 'Pricing reviewed');
+  const output = join(dir, 'original.bin');
+  await reader('download', file.id, '--version', '1', '--out', output);
+  assert.deepEqual(readFileSync(output), bytes);
+  await assert.rejects(reader('download', file.id, '--out', output), { code: 1 });
+  assert.deepEqual(readFileSync(output), bytes);
+  if (hasLargeFile) {
+    const id = randomUUID();
+    const publish = () => writer('revise', file.id, join(dir, 'release-assets.bin'), '--expected-version', '2', '--request-id', id);
+    const large = await publish();
+    assert.equal(large.version, 3);
+    assert.equal(large.byteCount, 100 * 1024 * 1024);
+    assert.equal((await publish()).version, 3);
+    const result = await reader('download', file.id, '--version', '3', '--out', join(dir, 'verified-100mib.bin'));
+    const digest = createHash('sha256');
+    for await (const chunk of createReadStream(join(dir, 'release-assets.bin'))) digest.update(chunk);
+    assert.equal(result.sha256, digest.digest('hex'));
+  }
+  await owner.getByRole('button', { name: 'Revoke key for Account reader' }).click();
+  await expect(owner.getByRole('button', { name: 'Revoke key for Account reader' })).toHaveCount(0);
+  await assert.rejects(reader('show', file.id), { code: 5 });
+  assert.equal((await writer('show', file.id)).id, file.id);
+}
+
 async function startNext(dir, app, secret, storageEnv) {
   const socket = createServer();
   await new Promise((resolve, reject) => {
@@ -362,6 +425,9 @@ test(
 
       const largeUrl = storage && await testLargeFile(owner, reviewer, storage, dir, original.get('project'), server.origin);
       await owner.getByRole('button', { name: 'Project access', exact: true }).click();
+      if (process.env.ZCC_CONNECT_TEST_ASSET_CLI === '1') {
+        await testAssetCli(owner, dir, server.origin, original.get('project'), Boolean(storage));
+      }
       await revoke.click();
       await expect(revoke).toHaveCount(0);
       await visit(reviewer, sharedLink);

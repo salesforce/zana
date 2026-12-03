@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openConnectDatabase } from './database.mjs';
+import { assetKeyHash, createAssetKeys } from './project-agent-keys.mjs';
 import { createOrganizations } from './organizations.mjs';
 import { createProjectFiles, MAX_PROJECT_FILE_BYTES } from './project-files.mjs';
 
@@ -55,6 +56,27 @@ beforeEach(async () => {
   files = createProjectFiles({ db, storage, now: () => time });
 });
 afterEach(async () => { await db.close(); });
+
+it('binds large uploads to the individual key and checks revocation again before committing', async () => {
+  const keys = createAssetKeys({ db, now: () => time });
+  const issue = async (name: string) => {
+    const key = await keys.issue('owner', projectId, { name, scope: 'write' });
+    return { ...key, actor: { keyHash: assetKeyHash('Bearer ' + key.token) } };
+  };
+  const first = await issue('one'), second = await issue('two');
+  const bytes = Buffer.from('private');
+  const input = uploadInput('brief', bytes);
+  const ticket = await files.beginUpload(first.actor, projectId, input);
+  storage.objects.set(storage.prepareUpload.mock.calls[0][0].key, bytes);
+  await expect(files.completeUpload(second.actor, projectId, ticket)).rejects.toThrow('upload_unavailable');
+  await expect(files.cancelUpload(second.actor, projectId, ticket)).rejects.toThrow('upload_unavailable');
+  storage.verify.mockImplementationOnce(async () => {
+    await keys.revoke('owner', projectId, first.id);
+    return true;
+  });
+  await expect(files.completeUpload(first.actor, projectId, ticket)).rejects.toThrow('invalid_asset_key');
+  expect((await files.list('owner', projectId)).files).toHaveLength(0);
+});
 
 it('keeps inline and object revisions in one history, with stable completion after a lost response', async () => {
   const legacy = createProjectFiles({ db });
@@ -332,8 +354,14 @@ it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('holds a reservation acros
     storage.objects.set(storage.prepareUpload.mock.calls[0][0].key, bytes);
     const [file, replay] = await Promise.all([clientA.completeUpload(owner, project, reservation), clientB.completeUpload(owner, project, retry)]);
     expect(file).toEqual(replay);
-    const download = await clientB.download(owner, project, file.id, file.version);
+    const keys = createAssetKeys({ db: first });
+    const reader = await keys.issue(owner, project, { name: 'Release reader', scope: 'read' });
+    const actor = { keyHash: assetKeyHash('Bearer ' + reader.token) };
+    expect((await clientB.history(actor, project, file.id)).versions[0]).toMatchObject({ authorId: owner, version: 1 });
+    const download = await clientB.download(actor, project, file.id, file.version);
     expect(Buffer.from(await new Response(download.stream).arrayBuffer())).toEqual(bytes);
+    await keys.revoke(owner, project, reader.id);
+    await expect(clientB.download(actor, project, file.id)).rejects.toThrow('invalid_asset_key');
     await first.query('DELETE FROM connect_shared_projects WHERE id=$1', [project]);
     const detached = await first.query('SELECT id,committed_file_id,committed_version FROM connect_project_file_uploads WHERE project_id=$1', [project]);
     expect(detached).toEqual([{ id: reservation.uploadId, committed_file_id: null, committed_version: file.version }]);

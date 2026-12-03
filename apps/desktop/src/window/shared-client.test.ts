@@ -48,6 +48,26 @@ beforeEach(() => {
   cookieList.mockReset().mockResolvedValue([]);
 });
 afterEach(() => { client.close(); rmSync(state.dir, { recursive: true, force: true }); });
+it('confines collaboration to the fixed account origin and fences a signed-out transfer', async () => {
+  expect(await client.assetAccount()).toBeNull();
+  cookieList.mockResolvedValue([{value:'fixture-cookie'}]);
+  const transport=vi.fn().mockResolvedValueOnce(Response.json({ok:true}));
+  vi.stubGlobal('fetch',transport);
+  try {
+    const live=(await client.assetAccount())!;
+    expect(await live.request('project-create',{}, {name:'Demo'})).toEqual({ok:true});
+    expect(String(transport.mock.calls[0][0])).toBe('https://zana-ide.com/api/connect/collaboration/project-create/');
+    expect(transport.mock.calls[0][1]).toMatchObject({method:'POST',redirect:'error',headers:{Origin:'https://zana-ide.com',Cookie:'zcc_session=fixture-cookie'}});
+    for (const [status,text] of [[401,'Sign in'],[403,'unavailable'],[409,'changed'],[500,'Connect']] as const) {
+      transport.mockResolvedValueOnce(new Response(null,{status}));await expect(live.request('files')).rejects.toThrow(text);
+    }
+    await client.openAssets(new URLSearchParams({project:'p'}));
+    const win=state.windows.at(-1);expect(win.url).toBe('https://zana-ide.com/projects/?project=p');
+    expect(win.options.webPreferences).toMatchObject({sandbox:true,contextIsolation:true,nodeIntegration:false});
+    await client.signOut();expect(win.destroyed).toBe(true);expect(live.signal.aborted).toBe(true);
+  } finally {vi.unstubAllGlobals();}
+});
+
 it('selects owned identities, destroys prior documents, and restricts navigation to registered isolated windows', async () => {
   await expect(client.select({ url: 'https://evil' })).rejects.toThrow('account-owned');
   await expect(client.select(randomUUID())).rejects.toThrow('unavailable');

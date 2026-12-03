@@ -59,6 +59,7 @@ export class CollaborationError extends Error {
       503: 'Connect is unavailable. Try again later.'
     };
     const specific: Record<string, string> = {
+      asset_key_limit: 'This Project has 32 active agent keys. Revoke an unused key before creating another.',
       last_owner: 'Assign another owner before removing the last owner.',
       account_unavailable: 'Enter an existing Connect account ID.',
       workspace_busy: 'Other folder requests are in progress. Try again shortly.',

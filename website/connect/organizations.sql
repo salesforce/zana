@@ -47,3 +47,26 @@ CREATE TABLE IF NOT EXISTS connect_project_grants (
   FOREIGN KEY (organization_id,user_id) REFERENCES connect_organization_members(organization_id,user_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS connect_project_grants_member ON connect_project_grants(organization_id,user_id);
+
+CREATE TABLE IF NOT EXISTS connect_project_agent_keys (
+  id TEXT PRIMARY KEY,
+  key_hash TEXT NOT NULL UNIQUE,
+  organization_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  issuer_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('read','write')),
+  expires_at BIGINT NOT NULL,
+  FOREIGN KEY (organization_id,project_id) REFERENCES connect_shared_projects(organization_id,id) ON DELETE CASCADE,
+  FOREIGN KEY (organization_id,issuer_id) REFERENCES connect_organization_members(organization_id,user_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS connect_project_agent_keys_project ON connect_project_agent_keys(project_id);
+
+-- The publishing account alone can correlate a registered checkout with its shared assets.
+CREATE TABLE IF NOT EXISTS connect_project_bindings (
+  user_id TEXT NOT NULL,
+  local_id TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES connect_shared_projects(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id,local_id),
+  UNIQUE (project_id)
+);

@@ -53,6 +53,64 @@ beforeEach(async () => {
 });
 afterEach(async () => db.close());
 
+const agentCall = (token: string, action: string, input?: object) => api.dispatch(new Request(
+  origin + '/api/connect/collaboration/' + action, {
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    method: input ? 'POST' : 'GET', ...(input && { body: JSON.stringify(input) })
+  }
+));
+
+it('issues non-enumerable single-Project credentials and enforces scope at every file entry point', async () => {
+  await invite('reader', 'viewer');
+  const issue = (name: string, scope: string) => call('owner', 'agent-key-create', { projectId, name, scope });
+  expect((await call('reader', 'agent-key-create', { projectId, name: 'mine', scope: 'read' })).status).toBe(403);
+  expect((await call('owner', 'agent-key-create', { projectId, name: 'agent', scope: 'write' }, 'https://other.example')).status).toBe(403);
+  expect((await issue('   ', 'read')).status).toBe(400);
+  expect((await issue('agent', 'manage')).status).toBe(400);
+  const reader = await (await issue('Reader', 'read')).json();
+  const writer = await (await issue('Writer', 'write')).json();
+  const catalog = await (await call('owner', 'agent-keys?projectId=' + projectId)).json();
+  expect(catalog.keys.map((k: { name: string }) => k.name)).toEqual(['Reader', 'Writer']);
+  expect(JSON.stringify(catalog)).not.toContain(reader.token);
+  const [row] = await db.query('SELECT * FROM connect_project_agent_keys WHERE id=$1', [reader.id]);
+  expect(JSON.stringify(row)).not.toContain(reader.token);
+  expect(row.key_hash).toMatch(/^[a-f0-9]{64}$/);
+  expect(await (await agentCall(reader.token, 'agent-project')).json()).toMatchObject({ id: projectId, organizationId: orgId, scope: 'read', agentId: 'agent:' + reader.id });
+  for (const action of ['home', 'desktop-projects', 'grants', 'members', 'workspaces', 'sources', 'agent-keys']) {
+    expect((await agentCall(writer.token, action + '?projectId=' + projectId)).status).toBe(403);
+  }
+  for (const action of ['agent-key-create', 'agent-key-revoke', 'grant', 'invite', 'project-create', 'link-folder', 'capture', 'remove']) {
+    expect((await agentCall(writer.token, action, { projectId })).status).toBe(403);
+  }
+  for (const action of ['publish', 'comment', 'upload-begin', 'upload-complete', 'upload-cancel']) {
+    expect((await agentCall(reader.token, action, { projectId })).status).toBe(403);
+  }
+  const other = (await (await call('owner', 'project-create', { orgId, name: 'Private' })).json()).id;
+  expect((await agentCall(writer.token, 'files?projectId=' + other)).status).toBe(404);
+  expect((await agentCall(writer.token, 'publish', { projectId: other, path: 'x', expectedVersion: 0, contentBase64: '' })).status).toBe(404);
+  const file = await (await agentCall(writer.token, 'publish', { path: 'proposal.txt', contentBase64: 'YWJj', expectedVersion: 0 })).json();
+  expect((await agentCall(reader.token, 'download?fileId=' + file.id)).status).toBe(200);
+  expect(await (await call('reader', 'file-history?projectId=' + projectId + '&fileId=' + file.id)).json()).toMatchObject({
+    versions: [{ authorId: 'agent:' + writer.id, version: 1, byteCount: 3 }]
+  });
+  expect((await call('owner', 'agent-key-revoke', { projectId: other, keyId: reader.id })).status).toBe(404);
+  await call('owner', 'agent-key-revoke', { projectId, keyId: reader.id });
+  expect((await agentCall(reader.token, 'download?fileId=' + file.id)).status).toBe(401);
+  await db.query('UPDATE connect_project_agent_keys SET expires_at=0 WHERE id=$1', [writer.id]);
+  expect((await agentCall(writer.token, 'file-history?fileId=' + file.id)).status).toBe(401);
+  expect((await agentCall(serverId, 'agent-project')).status).toBe(401);
+});
+
+it('retires a delegation permanently when its issuer loses management access', async () => {
+  await invite('writer', 'admin');
+  const key = await (await call('writer', 'agent-key-create', { projectId, name: 'Review', scope: 'write' })).json();
+  const action = (role: string) => call('owner', 'role', { orgId, userId: 'writer', role });
+  expect((await action('viewer')).status).toBe(200);
+  expect((await agentCall(key.token, 'files')).status).toBe(401);
+  expect((await action('admin')).status).toBe(200);
+  expect((await agentCall(key.token, 'files')).status).toBe(401);
+});
+
 it('serves the full shared review flow through independently authenticated accounts', async () => {
   expect((await call('unknown', 'home')).status).toBe(401);
   expect((await call('reader', 'org-create', { name: 'Other' }, 'https://elsewhere.example')).status).toBe(403);

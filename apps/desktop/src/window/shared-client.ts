@@ -59,6 +59,8 @@ export class SharedClient {
   private login: { controller: AbortController; promise: Promise<void> } | null = null;
   private generation = 0;
   private accountGeneration = 0;
+  private assetsSession = new AbortController();
+  private assetsWindow: BrowserWindow | null = null;
   private signingOut: Promise<void> | null = null;
   private navigation: Promise<unknown> = Promise.resolve();
   private readonly file = join(electronZccDataDir(), 'shared-target.json');
@@ -101,6 +103,59 @@ export class SharedClient {
     const profile = accountProfile(await readAccountJson(response, 4096));
     return generation === this.accountGeneration ? profile : null;
   }
+  /** A multi-request transfer stays bound to the account that started it. */
+  async assetAccount() {
+    if (this.signingOut) return null;
+    const signal = this.assetsSession.signal;
+    const [cookie] = await this.clientSession().cookies.get({ url: ACCOUNT, name: 'zcc_session' });
+    signal.throwIfAborted();
+    if (!cookie) return null;
+    return {
+      signal,
+      request: async <T>(action: string, params: Record<string, string> = {}, body?: unknown): Promise<T> => {
+        const url = new URL('/api/connect/collaboration/' + action + '/', ACCOUNT);
+        url.search = new URLSearchParams(params).toString();
+        const response = await fetch(url, {
+          method: body === undefined ? 'GET' : 'POST', redirect: 'error',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+          headers: { Cookie: 'zcc_session=' + cookie.value, Origin: ACCOUNT, 'Content-Type': 'application/json' },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) })
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (response.status === 401) throw new Error('Sign in to your Zana account.');
+          if ([403, 404].includes(response.status)) throw new Error('This project or action is unavailable for your account.');
+          if (response.status === 409) throw new Error('A project or file changed, or reached its limit. Refresh and try again.');
+          throw new Error('Connect could not complete this request (' + response.status + ').');
+        }
+        const value = await readAccountJson(response, action === 'desktop-projects' ? 6 * 1024 * 1024 : 512 * 1024);
+        signal.throwIfAborted();
+        return value as T;
+      }
+    };
+  }
+  async openAssets(params: URLSearchParams) {
+    const url = new URL('/projects/', ACCOUNT);
+    url.search = params.toString();
+    if (this.signingOut) throw new Error('Sign-out is in progress');
+    let win = this.assetsWindow;
+    if (!win || win.isDestroyed()) {
+      win = new BrowserWindow({ width: 1050, height: 780, title: 'Project assets · Zana',
+        webPreferences: { session: this.clientSession(), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false } });
+      this.assetsWindow = win;
+      register(win, [ACCOUNT]);
+      win.once('closed', () => { if (this.assetsWindow === win) this.assetsWindow = null; });
+    }
+    await win.loadURL(url.href);
+    win.show();
+    win.focus();
+  }
+  private resetAssets() {
+    this.assetsSession.abort();
+    this.assetsSession = new AbortController();
+    this.assetsWindow?.destroy();
+    this.assetsWindow = null;
+  }
   signIn(): Promise<void> {
     if (this.signingOut) return Promise.reject(new Error('Sign-out is in progress'));
     if (this.login) return this.login.promise;
@@ -111,6 +166,7 @@ export class SharedClient {
         controller.signal.throwIfAborted();
         await this.clientSession().cookies.set({ url: ACCOUNT, name: 'zcc_session', value: result.cookieValue,
           path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: result.expiresAt / 1000 });
+        this.resetAssets();
         ++this.accountGeneration;
       } finally { this.login = null; }
     })();
@@ -189,6 +245,7 @@ export class SharedClient {
   async signOut(): Promise<void> {
     if (this.signingOut) return this.signingOut;
     ++this.accountGeneration;
+    this.resetAssets();
     this.local(); this.login?.controller.abort();
     const login = this.login?.promise;
     this.signingOut = (async () => {
@@ -236,5 +293,5 @@ export class SharedClient {
     this.chrome(win, undefined, true);
     void win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>Shared Zana</title><body style="font:18px system-ui;padding:64px 48px"><h1>Shared Zana</h1><p>${message}</p><p>Use the switcher above to sign in, retry, or return to this computer.</p></body>`));
   }
-  close(): void { ++this.generation; this.window?.destroy(); this.login?.controller.abort(); }
+  close(): void { ++this.generation; this.resetAssets(); this.window?.destroy(); this.login?.controller.abort(); }
 }

@@ -21,7 +21,7 @@ Core concepts:
 Prefer --json when command output will drive follow-up work.
 Run zcc guide <chapter> for command details.
 
-Chapters: threads, projects, machines, terminals, plugins, automations, agent-configuration, environments, browser, connect.
+Chapters: threads, projects, machines, terminals, plugins, automations, agent-configuration, environments, browser, connect, assets.
 
 Live control (attach to a running app, no Playwright): zcc thread spawn and zcc agent launch share @zana-ai/zcc-control. Operator launches are untagged. Flags: thread --provider --model --acp-mode --reasoning-level --permission-mode; agent --execution-state --model-level --role (XOR model-level) --wait. zcc agent wait|reply|stop drive a CLI Agent. zcc browser instances|tabs|create|acquire|connection|release|reveal|capture|close|import-sources share the same client (pnpm live:browser). zcc live cleanup --stale janitors tagged [zcc-live:<runId>] test sessions. See docs/control-sdk.md.
 `
@@ -42,6 +42,22 @@ hours; expose renews them. Stop removes all leases on that machine/port.
 Enrolled execution machines need compatible desktop, daemon and Connect versions.
 Open desktop previews in the in-app browser; give the private URL for phone access.
 `
+  },
+  {
+    id: 'assets',
+    title: 'Shared Project Assets',
+    content: `A project manager opens Manage access → Project access → Agent access, names a key, and chooses Read files or Read, publish, and comment. Supply the key as ZCC_ASSET_TOKEN through the agent’s secret environment. Each key works for one shared Project and expires after 30 days. Run from a shell or agent with access to Connect. A local checkout and a running desktop are optional.
+
+  zcc assets project --json
+  zcc assets list [--directory <folder>] --json
+  zcc assets show <file-id> [--version N] --json
+  zcc assets history <file-id> --json
+  zcc assets download <file-id> [--version N] --out <new-local-file>
+  zcc assets publish ./brief.pdf --path sales/brief.pdf --json
+  zcc assets revise <file-id> ./brief.pdf --expected-version 1 --json
+  zcc assets comment <file-id> --version 2 --body "Reviewed for the account team"
+
+Use list to get file IDs. History lists each version’s author, timestamp, size and SHA-256. Download verifies the checksum and creates a new file. For an edit, pass the version you read. On a conflict, inspect the latest version before retrying. A job retrying a large upload can reuse the same --request-id UUID with the same bytes and expected version. The default Connect origin is https://zana-ide.com. For self-hosted Connect, set ZCC_ASSET_ORIGIN to the trusted deployment that issued the key.`
   },
   {
     id: 'threads',

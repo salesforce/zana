@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OrganizationPeople, ProjectAccess, VisibilityChoice } from './SharingAccess';
+import { ProjectAgentKeys } from './ProjectAgentKeys';
 import { ProjectFiles } from './ProjectFiles';
 import {
   CollaborationError,
@@ -358,7 +359,7 @@ function ProjectPane({
   selection: Selection;
   navigate: (selection: Selection) => void;
 }) {
-  const [access, setAccess] = useState(false);
+  const [access, setAccess] = useState(selection.kind === 'access');
   return (
     <>
       <div>
@@ -379,7 +380,10 @@ function ProjectPane({
         )}
       </div>
       {access && project.canManage ? (
-        <ProjectAccess accountId={accountId} project={project} epoch={epoch} refresh={refresh} act={act} busy={busy} />
+        <>
+          <ProjectAccess accountId={accountId} project={project} epoch={epoch} refresh={refresh} act={act} busy={busy} />
+          <ProjectAgentKeys projectId={project.id} act={act} busy={busy} />
+        </>
       ) : (
         <ProjectFiles
           project={project}
