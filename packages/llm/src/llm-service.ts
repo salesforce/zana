@@ -4,6 +4,55 @@ import { createHash } from 'node:crypto';
 
 const DEFAULT_PROVIDER: LlmProviderId = 'claude-cli';
 
+/** Max provider runs in flight at once, process-wide. */
+export const DEFAULT_MAX_CONCURRENT_RUNS = 2;
+/** Max runs waiting for a slot; beyond this a call fails fast without spawning. */
+export const DEFAULT_MAX_QUEUED_RUNS = 20;
+
+/**
+ * Counting gate with a bounded FIFO wait queue. `acquire` resolves to an
+ * idempotent release function, or `null` when the queue is full (caller must
+ * not run). A released slot is handed straight to the next waiter.
+ */
+export class RunGate {
+  private active = 0;
+  private readonly waiters: Array<(release: () => void) => void> = [];
+
+  constructor(
+    private readonly limit = DEFAULT_MAX_CONCURRENT_RUNS,
+    private readonly maxQueue = DEFAULT_MAX_QUEUED_RUNS
+  ) {}
+
+  /** Take a free slot synchronously, or `null` when all are busy. */
+  tryAcquire(): (() => void) | null {
+    if (this.active >= this.limit) return null;
+    this.active++;
+    return this.makeRelease();
+  }
+
+  /** Wait for a slot; resolves `null` at once when the queue is full. */
+  acquire(): Promise<(() => void) | null> {
+    const free = this.tryAcquire();
+    if (free) return Promise.resolve(free);
+    if (this.waiters.length >= this.maxQueue) return Promise.resolve(null);
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  private makeRelease(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = this.waiters.shift();
+      if (next) next(this.makeRelease());
+      else this.active--;
+    };
+  }
+}
+
+/** Shared by every LlmService in the process unless a test injects its own. */
+const processRunGate = new RunGate();
+
 /** Execution policy is supplied by the trusted caller, separately from the on-disk prompt. */
 type PromptRun = LlmPromptEntry & { allowTools?: true };
 
@@ -33,7 +82,8 @@ export class LlmService {
 
   constructor(
     private readonly providers: LlmProviderMap,
-    private readonly refreshProviderIdentity: () => void = () => {}
+    private readonly refreshProviderIdentity: () => void = () => {},
+    private readonly gate: RunGate = processRunGate
   ) {}
 
   /** Register or replace a provider after construction (e.g. config reload). */
@@ -105,14 +155,7 @@ export class LlmService {
     }
 
     const user = fillTemplate(entry.userTemplate, vars);
-    const call = provider.run({
-      system: entry.systemPrompt,
-      user,
-      model: entry.model,
-      maxOutputChars: entry.maxOutputChars,
-      timeoutMs: entry.timeoutMs,
-      allowTools: entry.allowTools
-    });
+    const call = this.runGated(provider, providerId, entry, user);
 
     if (inflightKey) {
       this.inFlight.set(inflightKey, call);
@@ -123,5 +166,31 @@ export class LlmService {
     }
 
     return call;
+  }
+
+  /** Wait for a slot, run, and release it on every path (settle, reject, throw). */
+  private async runGated(
+    provider: LlmProvider,
+    providerId: LlmProviderId,
+    entry: PromptRun,
+    user: string
+  ): Promise<LlmRunResult> {
+    // Fast path keeps the provider call synchronous when a slot is free.
+    const release = this.gate.tryAcquire() ?? (await this.gate.acquire());
+    if (!release) {
+      return { ok: false, text: '', error: 'llm run queue full', provider: providerId, model: entry.model, ms: 0 };
+    }
+    try {
+      return await provider.run({
+        system: entry.systemPrompt,
+        user,
+        model: entry.model,
+        maxOutputChars: entry.maxOutputChars,
+        timeoutMs: entry.timeoutMs,
+        allowTools: entry.allowTools
+      });
+    } finally {
+      release();
+    }
   }
 }

@@ -153,3 +153,18 @@ describe('ClaudeCliProvider binary resolution', () => {
     expect(spawnMock.mock.calls[0][0]).toBe('claude');
   });
 });
+
+it('caps claude API retries at 1 in the spawn env, overriding an inherited value', async () => {
+  const prev = process.env.CLAUDE_CODE_MAX_RETRIES;
+  process.env.CLAUDE_CODE_MAX_RETRIES = '10';
+  try {
+    const child = makeFakeChild(); spawnMock.mockReturnValue(child);
+    const pending = new ClaudeCliProvider('claude').run({ system: 's', user: 'u' });
+    const opts = spawnMock.mock.calls.at(-1)![2] as { env: Record<string, string> };
+    expect(opts.env.CLAUDE_CODE_MAX_RETRIES).toBe('1');
+    expect(opts.env.PATH).toBe(process.env.PATH);
+    child.emitClose(0); await pending;
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_CODE_MAX_RETRIES; else process.env.CLAUDE_CODE_MAX_RETRIES = prev;
+  }
+});

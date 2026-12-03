@@ -96,7 +96,11 @@ export class ClaudeCliProvider implements LlmProvider {
         const binary = (typeof this.binary === 'function' ? this.binary() : this.binary)?.trim() || 'claude';
         proc = spawn(binary, args, {
           cwd: tmpdir(),
-          env: { ...(process.env as Record<string, string>) },
+          // One retry, not claude's default 10: during gateway trouble a micro-call
+          // that retries 10x per spawn piles load onto the team quota and competes
+          // with the user's real sessions. A failed title is cheap; the next
+          // message retries.
+          env: { ...(process.env as Record<string, string>), CLAUDE_CODE_MAX_RETRIES: '1' },
           // No shell — argv is passed verbatim, so prompt text needs no escaping.
           shell: false,
           windowsHide: true

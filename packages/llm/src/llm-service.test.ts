@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { LlmService, fillTemplate } from './llm-service.js';
+import { LlmService, RunGate, fillTemplate, DEFAULT_MAX_CONCURRENT_RUNS, DEFAULT_MAX_QUEUED_RUNS } from './llm-service.js';
 import type { LlmProvider, LlmRunRequest } from './provider.js';
 import type { LlmPromptEntry, LlmRunResult } from '@zana-ai/zcc-domain/llm';
 
@@ -156,5 +156,134 @@ describe('LlmService.availableProviders', () => {
     expect(ids).toContain('claude-cli');
     expect(ids).toContain('openai');
     expect(ids).not.toContain('gemini');
+  });
+});
+
+describe('LlmService run concurrency cap', () => {
+  type Deferred = { req: LlmRunRequest; settle: (r?: Partial<LlmRunResult>) => void; fail: (e: Error) => void };
+
+  /** Provider whose runs stay open until the test settles them. */
+  function gatedProvider() {
+    const open: Deferred[] = [];
+    let started = 0;
+    let maxActive = 0;
+    let active = 0;
+    const provider: LlmProvider = {
+      id: 'claude-cli',
+      run: (req: LlmRunRequest) => {
+        started++;
+        active++;
+        maxActive = Math.max(maxActive, active);
+        return new Promise<LlmRunResult>((resolve, reject) => {
+          open.push({
+            req,
+            settle: (r = {}) => {
+              active--;
+              resolve({ ok: true, text: 'ok', provider: 'claude-cli', ms: 1, ...r });
+            },
+            fail: (e) => {
+              active--;
+              reject(e);
+            }
+          });
+        });
+      }
+    };
+    return { provider, open, stats: () => ({ started, maxActive }) };
+  }
+
+  const service = (provider: LlmProvider, gate: RunGate) =>
+    new LlmService(new Map([['claude-cli', provider]]), undefined, gate);
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  it('defaults are 2 in flight and 20 queued', () => {
+    expect(DEFAULT_MAX_CONCURRENT_RUNS).toBe(2);
+    expect(DEFAULT_MAX_QUEUED_RUNS).toBe(20);
+  });
+
+  it('never exceeds the limit under N parallel runs and drains the queue in order', async () => {
+    const g = gatedProvider();
+    const svc = service(g.provider, new RunGate(2, 20));
+    const results = Array.from({ length: 7 }, (_, i) => svc.run(entry(), { name: `n${i}` }));
+    await tick();
+    expect(g.stats()).toEqual({ started: 2, maxActive: 2 });
+    for (let done = 0; done < 7; done++) {
+      g.open.shift()!.settle();
+      await tick();
+      expect(g.stats().maxActive).toBeLessThanOrEqual(2);
+    }
+    const all = await Promise.all(results);
+    expect(all.every((r) => r.ok)).toBe(true);
+    expect(g.stats().started).toBe(7);
+  });
+
+  it('resolves ok:false without spawning when the queue is full', async () => {
+    const g = gatedProvider();
+    const svc = service(g.provider, new RunGate(1, 2));
+    const accepted = [0, 1, 2].map((i) => svc.run(entry(), { name: `a${i}` })); // 1 running + 2 queued
+    const overflow = await svc.run(entry({ model: 'haiku' }), { name: 'overflow' });
+    expect(overflow).toMatchObject({ ok: false, error: 'llm run queue full', provider: 'claude-cli', model: 'haiku', ms: 0 });
+    await tick();
+    expect(g.stats().started).toBe(1);
+    for (let i = 0; i < 3; i++) { g.open.shift()!.settle(); await tick(); }
+    await Promise.all(accepted);
+    expect(g.stats().started).toBe(3);
+  });
+
+  it('releases the slot when a run settles ok:false (timeout/abort resolve that way)', async () => {
+    const g = gatedProvider();
+    const svc = service(g.provider, new RunGate(1, 5));
+    const first = svc.run(entry(), { name: 'a' });
+    const second = svc.run(entry(), { name: 'b' });
+    await tick();
+    expect(g.stats().started).toBe(1);
+    g.open.shift()!.settle({ ok: false, text: '', error: 'timed out after 1ms' });
+    expect(await first).toMatchObject({ ok: false });
+    await tick();
+    expect(g.stats().started).toBe(2);
+    g.open.shift()!.settle();
+    await expect(second).resolves.toMatchObject({ ok: true });
+  });
+
+  it('releases the slot when the provider rejects', async () => {
+    const g = gatedProvider();
+    const svc = service(g.provider, new RunGate(1, 5));
+    const first = svc.run(entry(), { name: 'a' });
+    const second = svc.run(entry(), { name: 'b' });
+    await tick();
+    g.open.shift()!.fail(new Error('boom'));
+    await expect(first).rejects.toThrow('boom');
+    await tick();
+    expect(g.stats().started).toBe(2);
+    g.open.shift()!.settle();
+    await expect(second).resolves.toMatchObject({ ok: true });
+  });
+
+  it('dedupe still joins one call: a joined duplicate takes no extra slot', async () => {
+    const g = gatedProvider();
+    const svc = service(g.provider, new RunGate(1, 5));
+    const a = svc.run(entry(), { name: 'same' }, 'k');
+    const b = svc.run(entry(), { name: 'same' }, 'k');
+    expect(b).toBe(a);
+    await tick();
+    g.open.shift()!.settle();
+    await a;
+    expect(g.stats().started).toBe(1);
+  });
+
+  it('RunGate release is idempotent', async () => {
+    const gate = new RunGate(1, 1);
+    const release = (await gate.acquire())!;
+    release();
+    release();
+    const r1 = await gate.acquire();
+    expect(r1).not.toBeNull();
+    const r2p = gate.acquire(); // queued, not granted a second slot by the double release
+    let granted = false;
+    void r2p.then(() => { granted = true; });
+    await tick();
+    expect(granted).toBe(false);
+    r1!();
+    expect(await r2p).not.toBeNull();
   });
 });
