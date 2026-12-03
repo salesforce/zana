@@ -18,3 +18,14 @@ it('forwards the keepResumable option on terminals.close', async () => {
   await api.terminals.close('s2');
   expect(electron.invoke).toHaveBeenLastCalledWith(IPC.terminals.close, 's2', undefined);
 });
+
+it('requests the attachment for the selected session and releases the handle returned by main', async () => {
+  const { IPC } = await import('@zana-ai/zcc-desktop-contract');
+  await import('./preload.js');
+  const api = electron.expose.mock.calls.find(([name]) => name === 'cc')![1];
+  electron.invoke.mockClear().mockResolvedValueOnce({ id: 'granted-display' });
+  const attachment = await api.terminals.openAttachment('project-7', 'cli-4');
+  expect(electron.invoke).toHaveBeenCalledWith(IPC.terminals.openAttachment, 'project-7', 'cli-4');
+  await api.terminals.closeAttachment(attachment.id);
+  expect(electron.invoke).toHaveBeenLastCalledWith(IPC.terminals.closeAttachment, 'granted-display');
+});

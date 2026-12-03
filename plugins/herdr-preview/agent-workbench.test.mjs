@@ -1,7 +1,9 @@
 import { test as unixTest } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { PassThrough, Writable } from 'node:stream';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, chmod, symlink, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, writeFile, chmod, symlink, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -61,6 +63,13 @@ test('host lease binding verifies ownership, directory type, scope and bounded r
   assert.deepEqual(await readBinding(input,root), { socket: join(directory, 'pty.sock'), cwd: root, title: 'Agent shell' });
   await assert.rejects(readBinding({ ...input, sessionId: randomUUID() },root));
   await assert.rejects(readBinding({ ...input, attachmentId: '../abc' },root));
+  await writeFile(record, JSON.stringify(input));
+  await assert.rejects(readBinding(input,root), /attachment has ended/);
+  const socket = join(directory, 'pty.sock');
+  await writeFile(record, JSON.stringify({ ...input, cwd:root }));
+  await chmod(socket, 0o666);
+  await assert.rejects(readBinding(input,root), /attachment has ended/);
+  await chmod(socket, 0o600);
   await writeFile(record, JSON.stringify({ ...input, cwd:'relative', title:'Agent' }));
   await assert.rejects(readBinding(input,root));
   await writeFile(record, JSON.stringify({ ...input, cwd:root, title:null }));
@@ -155,8 +164,6 @@ test('native Herdr relays existing PTY input and resize, preserves splits, revok
 });
 
 test('bounded output recovers at a code point boundary and revoked views release their resources', async t => {
-  const { EventEmitter } = await import('node:events');
-  const { PassThrough, Writable } = await import('node:stream');
   const root = await mkdtemp('/tmp/herdr-output-');
   const projectId = 'registered-project', sessionId = 'native-agent', attachmentId = randomUUID();
   const input = {projectId, sessionId, attachmentId, cols: 1, rows: 1};
@@ -190,7 +197,8 @@ test('bounded output recovers at a code point boundary and revoked views release
   const first = await api.read({viewId,cursor:0});
   assert.equal(first.text,'x'.repeat(32767));
   assert.equal((await api.read({viewId,cursor:first.cursor})).text,'😀done');
-  client.stdout.write('y'.repeat(262144));
+  // Trim between the two UTF-16 code units of this emoji.
+  client.stdout.write('😀' + 'y'.repeat(262143));
   const clipped = await api.read({viewId,cursor:0});
   assert.equal(clipped.reset,true);
   assert.equal(clipped.text,'y'.repeat(32768));
@@ -200,6 +208,65 @@ test('bounded output recovers at a code point boundary and revoked views release
   await assert.rejects(api.read({viewId,cursor:0}),/Revoked/);
   assert.equal(api.close({viewId}).ok, true);
   await delay(40);
+});
+
+test.each([
+  ['server exited', /could not start its server/],
+  ['snapshot refused', /permission denied/],
+  ['missing workspace', /could not create the agent workspace/],
+  ['missing pane', /could not create the agent pane/],
+  ['no shell PID', /could not identify the agent relay process/],
+  ['process lookup failed', /could not start the agent relay pane: lookup failed/],
+])('rejects and cleans up agent startup when %s', async (failure, message) => {
+  const root = await mkdtemp('/tmp/herdr-startup-');
+  const input = { projectId: 'project', sessionId: 'agent', attachmentId: randomUUID(), cols: 80, rows: 24 };
+  const children = [];
+  let directory;
+  let processLookups = 0;
+  const api = createAgentWorkbenches({
+    zcc: { sdk: { projects: { list: async () => [{ id: input.projectId, path: root, local: true }] } } },
+    env: { HOME: root },
+    binding: async () => ({ cwd: root, title: 'CLI agent', socket: join(root, 'pty.sock') }),
+    executable: async name => name,
+    spawnChild(_binary, args) {
+      const server = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(), stdout: new PassThrough(), pid: 123,
+        exitCode: failure === 'server exited' ? 1 : null, signalCode: null,
+      });
+      server.stdin.once('finish', () => {
+        server.exitCode = 0;
+        server.stdout.end();
+        server.emit('close');
+      });
+      children.push(args[3]);
+      directory = args.at(-1);
+      return server;
+    },
+    async request(_endpoint, method, params) {
+      if (method === 'session.snapshot') {
+        if (failure === 'snapshot refused') throw Error('permission denied');
+        return {};
+      }
+      if (method === 'workspace.create') return failure === 'missing workspace' ? {} : { workspace: { workspace_id: 'w1' } };
+      if (method === 'layout.apply') {
+        assert.equal(params.workspace_id, 'w1');
+        return failure === 'missing pane' ? {} : { layout: { root: { pane_id: 'w1:p1' } } };
+      }
+      assert.equal(method, 'pane.process_info');
+      processLookups++;
+      if (failure === 'process lookup failed') throw Error('lookup failed');
+      return { process_info: {} };
+    }
+  });
+  try {
+    await assert.rejects(api.start(input), message);
+    assert.deepEqual(children, ['server']);
+    if (failure === 'no shell PID' || failure === 'process lookup failed') assert.equal(processLookups, 10);
+    await assert.rejects(access(directory), { code: 'ENOENT' });
+  } finally {
+    await api.stop();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('the agent config preserves native remaps and gives unbound buttons a private shortcut', async t => {
