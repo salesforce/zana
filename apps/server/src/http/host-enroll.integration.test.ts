@@ -76,6 +76,8 @@ async function startServer(
     enrollToken,
     origins: { serverPort: 0, devAppPort: 5173 }
   });
+  // Titles are not under test here; never let auto-rename reach a real claude (Vitest guard).
+  server.ctx.config.setConfig({ autoRenameTabs: false });
   // These fixtures implement only the RPCs under test; catalogue synchronization
   // has its own daemon/server integration and built-app coverage.
   await server.ctx.machineProjectSync?.dispose();
@@ -436,6 +438,7 @@ describe('host enroll hub and thread create', () => {
     expect(server!.ctx.db.sqlite.prepare('SELECT length(value) AS size FROM conversation_event_outputs').all()).toEqual([{ size: 100_000 }]);
     await server!.close();
     server = await startProductServer({ dataDir, enrollToken, origins: { serverPort: 0, devAppPort: 5173 } });
+    server.ctx.config.setConfig({ autoRenameTabs: false });
     socket = await openHostSocket(enrolled, instanceId, defaultRpcHandler(root), [threadId]);
     await waitForHost(enrolled.hostId);
     expect(await send()).toMatchObject({ accepted: 5 });

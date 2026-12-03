@@ -36,7 +36,7 @@ export const customizeViewPrompt: LlmPromptEntry = {
 };
 
 type ViewInput = { request: string; view: string };
-type Run = (entry: LlmPromptEntry & { disableTools: true }, vars: ViewInput) => Promise<LlmRunResult>;
+type Run = (entry: LlmPromptEntry, vars: ViewInput) => Promise<LlmRunResult>;
 
 function parseInput(input: unknown): ViewInput | null {
   if (!input || typeof input !== 'object') return null;
@@ -70,7 +70,6 @@ export function createViewCustomizer(getEntry: () => LlmPromptEntry | null, run:
       // Forward only editor inputs. User-authored prompt shadows keep their provider and model.
       const result = await run({
         ...entry,
-        disableTools: true,
         maxOutputChars: Math.min(entry.maxOutputChars ?? 8_000, 8_000),
         timeoutMs: Math.min(entry.timeoutMs ?? VIEW_AI_TIMEOUT_MS, VIEW_AI_TIMEOUT_MS)
       }, vars);
