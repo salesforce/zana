@@ -2,9 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const schema = new URL('./schema.sql', import.meta.url);
-const integrationSchema = new URL('../slack/schema.sql', import.meta.url);
-const schemaText = async () => (await readFile(schema, 'utf8')) + '\n' + (await readFile(integrationSchema, 'utf8'));
+// Next rewrites literal SQL asset URLs to public paths. Read these server-side
+// migration files from the packaged Connect directory instead.
+const connectDir = dirname(fileURLToPath(import.meta.url));
+const schemas = ['schema.sql', '../slack/schema.sql', 'artifact-sharing.sql', 'organizations.sql', 'project-files.sql', 'workspace-links.sql'];
+const schemaText = async () => (await Promise.all(schemas.map(file => readFile(resolve(connectDir, file), 'utf8')))).join('\n');
 
 /** The same persistent database as the website's account/session tables. */
 export async function openConnectDatabase(url = process.env.DATABASE_URL, { production = process.env.NODE_ENV === 'production' } = {}) {
@@ -39,7 +41,7 @@ export async function openConnectDatabase(url = process.env.DATABASE_URL, { prod
           await client.query("SELECT pg_advisory_lock(hashtext('connect-schema'))");
           const { drizzle } = await import('drizzle-orm/node-postgres');
           const { migrate } = await import('drizzle-orm/node-postgres/migrator');
-          await migrate(drizzle(client), { migrationsFolder: resolve(dirname(fileURLToPath(import.meta.url)), '..', 'drizzle', 'pg') });
+          await migrate(drizzle(client), { migrationsFolder: resolve(connectDir, '..', 'drizzle', 'pg') });
           await client.query(await schemaText());
         } finally {
           try { await client.query("SELECT pg_advisory_unlock(hashtext('connect-schema'))"); } finally { client.release(); }

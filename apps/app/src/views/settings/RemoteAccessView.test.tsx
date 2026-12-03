@@ -58,6 +58,7 @@ it('leads setup with sign-in and retains code redemption as an alternative', asy
   view(false);
   await screen.findByRole('button', { name: 'Set up remote access' });
   expect(screen.getByText('Have a connect code?')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Shared Projects' })).toBeNull();
   click('Pair computer');
   await waitFor(() => expect(draft).toHaveBeenCalledWith({ mobileGatewayEnabled: true }));
   expect(h.mobile.browserAddress).not.toHaveBeenCalled();
@@ -68,13 +69,15 @@ it('shows saved-connection recovery errors alongside first-time setup', async ()
   expect((await screen.findByRole('alert')).textContent).toContain('Local-network');
   expect(screen.getByRole('button', { name: 'Set up remote access' })).toBeTruthy();
 });
-it('shows one address, inline phone instructions, and a single account destination', async () => {
+it('opens account management and shared Projects on the configured account origin', async () => {
   view();
   expect((await screen.findByRole('link', { name: 'Open in browser' })).getAttribute('href')).toBe('https://my-name.zana-ide.com');
   expect(screen.getByText('MacBook Pro')).toBeTruthy();
   expect(screen.getByText('Use on your phone')).toBeTruthy();
   expect(screen.getByRole('list', { name: 'Mobile browser setup', hidden: true }).textContent).toContain('same GitHub account');
-  expect(screen.getAllByRole('link', { name: 'Manage account' })).toHaveLength(1);
+  const accountLinks = within(screen.getByRole('navigation', { name: 'Connect account links' }));
+  expect(accountLinks.getByRole('link', { name: 'Manage account' }).getAttribute('href')).toBe('https://zana-ide.com/connect/');
+  expect(accountLinks.getByRole('link', { name: 'Shared Projects' }).getAttribute('href')).toBe('https://zana-ide.com/projects/');
   expect(screen.queryByRole('link', { name: 'Add a phone' })).toBeNull();
   expect(screen.queryByText('Open an existing Zana instead')).toBeNull();
   click('Copy address'); await screen.findByRole('button', { name: 'Copied' });

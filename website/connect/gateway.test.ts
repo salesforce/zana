@@ -7,6 +7,49 @@ import { openConnectDatabase } from './database.mjs';
 import { createRegistry } from './registry.mjs';
 import { createConnectGateway } from './gateway.mjs';
 
+it('relays only the read-only collaboration route for a named teammate through the owner’s paired server', async () => {
+  const accountOrigin = 'https://example.com';
+  const account = (user: string, path: string, body?: unknown) => call('example.com', '/api/connect/collaboration/' + path, body, { origin: accountOrigin, cookie: cookie(user) });
+  const server = await enroll('alice');
+  const ws = socket(server, '/_relay/connect', { authorization: 'Bearer ' + server.credential });
+  const sourceId = 'a'.repeat(64);
+  const requests = new Map<number, string>();
+  const received: string[] = [];
+  ws.on('message', raw => {
+    const frame = JSON.parse(raw.toString());
+    if (frame.type === 'request') { received.push(frame.path); requests.set(frame.id, ''); }
+    if (frame.type === 'request-data') requests.set(frame.id, requests.get(frame.id) + Buffer.from(frame.data, 'base64').toString('utf8'));
+    if (frame.type !== 'request-end') return;
+    const args = JSON.parse(requests.get(frame.id)!);
+    const body = args.action === 'read'
+      ? { contentBase64: Buffer.from('reviewed notes').toString('base64') }
+      : { entries: [{ name: 'notes.md', kind: 'file' }] };
+    for (const item of [
+      { type: 'response', status: 200, headers: { 'content-type': 'application/json' } },
+      { type: 'response-data', data: Buffer.from(JSON.stringify(body)).toString('base64') },
+      { type: 'response-end' },
+    ]) ws.send(JSON.stringify({ id: frame.id, ...item }));
+  });
+  const hello = once(ws, 'message'); await once(ws, 'open'); await hello;
+  const orgId = (await account('alice', 'org-create', { name: 'Platform' })).body.id;
+  const projectId = (await account('alice', 'project-create', { orgId, name: 'Launch' })).body.id;
+  const invitation = await account('alice', 'invite', { orgId, userId: 'bob', role: 'viewer' });
+  await account('bob', 'respond', { invitationId: invitation.body.id, accept: true });
+  await account('alice', 'grant', { projectId, userId: 'bob' });
+  const link = await account('alice', 'link-folder', { projectId, serverId: server.serverId, sourceId, folder: 'docs' });
+  expect(link.status).toBe(201);
+  const query = new URLSearchParams({ projectId, linkId: link.body.id, path: 'notes.md' });
+  const file = await account('bob', 'live-download?' + query);
+  expect(file.status).toBe(200);
+  expect(file.body).toBe('reviewed notes');
+  expect(file.headers['set-cookie']).toBeUndefined();
+  expect((await call(server.host, '/api/v1/projects', undefined, { cookie: cookie('bob') })).status).toBe(401);
+  await account('alice', 'unlink-folder', { projectId, linkId: link.body.id });
+  expect((await account('bob', 'live-download?' + query)).status).toBe(404);
+  expect(received).toEqual(Array(2).fill('/api/v1/collaboration/workspace'));
+});
+
+
 let db: any, registry: any, gateway: any, http: ReturnType<typeof createServer>, port: number;
 const sockets: WebSocket[] = [];
 const secret = 'test-signature-secret';
@@ -401,4 +444,29 @@ it('does not discard a replacement preview while an older authorization check is
     const host = `alice-mac--${machinePreviewKey(hostId)}--5173.example.com`;
     expect((await call(host, '/')).status).toBe(401);
   } finally { release(false); authorize.mockRestore(); }
+});
+
+it('streams a Project download before the producer finishes and cancels it when the reader leaves', async () => {
+  const cancel = vi.fn();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(Buffer.from('first chunk')); },
+    cancel
+  });
+  await gateway.close();
+  gateway = createConnectGateway({ db, registry, sessionSecret: secret, projectFiles: {
+    download: async () => ({ fileName: 'large.bin', byteCount: 1024 ** 2, stream })
+  } });
+  const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: '/api/connect/collaboration/download?projectId=test&fileId=file',
+      headers: { host: 'example.com', 'x-forwarded-proto': 'https', cookie: cookie('alice') }
+    }, resolve);
+    req.on('error', reject);
+    req.end();
+  });
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['content-length']).toBe(String(1024 ** 2));
+  const [chunk] = await once(response, 'data');
+  expect(chunk.toString()).toBe('first chunk');
+  response.destroy();
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
 });

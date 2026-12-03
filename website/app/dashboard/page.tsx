@@ -34,7 +34,7 @@ async function currentUser() {
 export default async function Dashboard() {
   const user = await currentUser();
 
-  if (!user) {
+  if (!user?.githubLogin) {
     return (
       <section className="dash-hero aurora-host">
         <AuroraGrid beams={false} />

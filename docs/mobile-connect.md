@@ -6,6 +6,17 @@ tunnels in the existing website Docker app. The reference is BB Connect at
 `fdd3de3b19b97e6cd1ef7300cbb54711431249d3`; attribution and its MIT license are
 in `website/connect/NOTICE.md` and `BB-LICENSE`.
 
+## Zana account in the sidebar
+
+On desktop, open **Zana account** beside the Settings gear in Basic or Advanced.
+Choose **Sign in to Zana**, select Google or GitHub in your browser, and approve
+desktop sign-in. The icon changes to your initials. The menu shows linked
+sign-in methods and provides **Manage account** and **Sign out**.
+
+You can use local projects and artifacts while signed out. Turn on Remote access
+separately in **Settings → Remote access** when you want to reach this computer
+from another device.
+
 ## Phone sign-in
 
 Open Zana Mobile → **Continue with GitHub**, sign into the same account used
@@ -29,7 +40,9 @@ cannot authorize a session. Local Wi-Fi, manual server URLs and native QR pairin
 1. On the primary computer for an instance, click the **phone icon beside the bug icon** in the bottom
    sidebar, or open **Settings → Remote access**. Click **Get a connect code**.
    A different Connect service can be selected under Advanced connection settings.
-2. Sign in with GitHub on the account page and generate a one-time code. Paste
+2. On the Connect account page, choose **Continue with Google** (when available)
+   or **Sign in with GitHub**. Local use of Zana works without a Connect account.
+   Generate a one-time code and paste
    the code into Zana; it connects automatically. Codes expire after ten minutes,
    can be used once, and generating a new code invalidates the previous one.
    The computer credential stays in main and is written to

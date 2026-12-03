@@ -10,6 +10,11 @@
     "group": "Start"
   },
   {
+    "slug": "shared-projects",
+    "title": "Organizations and shared Project files",
+    "group": "Start"
+  },
+  {
     "slug": "multiple-devices",
     "title": "Using Zana on multiple machines",
     "group": "Start"

@@ -9,6 +9,8 @@ description: Drive Zana from the terminal with the `zcc` CLI — status, threads
 default `http://127.0.0.1:8780`). You are invoking a binary, not writing JSON
 into `.zcc` and not calling MCP.
 
+For shared Project files, use `zcc assets` with the project manager’s key supplied through `ZCC_ASSET_TOKEN`. Run `zcc assets project --json` to check the Project and scope, then `zcc assets list --json` to find file IDs. Use `zcc guide assets` for version history, verified downloads, publication, guarded revisions and comments. These commands contact Connect directly, including from headless agents.
+
 Start here:
 
 ```bash

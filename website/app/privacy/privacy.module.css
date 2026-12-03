@@ -1,0 +1,11 @@
+.policy {
+  max-width: 49rem;
+  padding-block: clamp(2.5rem, 7vw, 5rem);
+  line-height: 1.7;
+}
+
+.policy h1 { margin: 0 0 1rem; line-height: 1.12; }
+.policy h2 { margin: 0 0 0.45rem; line-height: 1.25; }
+.policy p { margin: 0 0 0.85rem; }
+.policy section { margin-top: 2rem; }
+.policy a { text-decoration: underline; text-underline-offset: 0.18em; }

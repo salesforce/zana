@@ -6,6 +6,7 @@
  */
 export const RESERVED_ZCC_CLI_COMMANDS: readonly string[] = [
   'agent',
+  'assets',
   'browser',
   'connect',
   'environment',

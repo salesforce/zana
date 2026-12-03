@@ -53,6 +53,7 @@ import { registerInteractionResponseIpc } from './ipc/interaction-response.js';
 import { registerTerminalAttachmentIpc } from './ipc/terminal-attachments.js';
 import { cliHostProblem, teamHostProblem } from './ipc/cli-host-guard.js';
 import { SHARED_PRODUCT_EVENTS } from '@zana-ai/zcc-contracts/shared-product';
+import { registerProjectAssets } from './ipc/project-assets.js';
 import { SharedClient, allowsSharedNavigation } from './window/shared-client.js';
 import { createHistoryProviders, invalidateHarnessModelCatalog } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { RendererReadiness } from './window/renderer-readiness.js';
@@ -9530,11 +9531,28 @@ function registerIpc() {
   registerDeepLinkIpc(safeHandleFromWindow, deepLinks);
   /* v8 ignore next -- registered at built-Electron boot; registerThreadViewIpc is unit-tested */
   registerThreadViewIpc(safeHandle, threadViews);
+  const refreshProjectAssets = (accountChanged = false) => safeSend(IPC.projectAssets.changed, accountChanged);
+  registerProjectAssets(safeHandleFromWindow, sharedClient, {
+    project: id => store.listProjects().find(p => p.id === id),
+    scope: id => windows.get(id)?.projectId,
+    threadProject: async id => {
+      const session = ptys.getSession(id);
+      if (session) return session.projectId;
+      const response = await fetch(new URL('api/v1/threads/' + encodeURIComponent(id), productServerUrl()), { redirect: 'error', signal: AbortSignal.timeout(5000) });
+      if (!response.ok) { await response.body?.cancel(); return undefined; }
+      const { thread } = await response.json() as { thread?: { id: string; projectId: string } };
+      return thread?.id === id ? thread.projectId : undefined;
+    },
+    serverUrl: productServerUrl, changed: refreshProjectAssets
+  });
   safeHandleFromWindow(IPC.sharedClient.list, () => sharedClient.instances(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.signIn, () => sharedClient.signIn(), err => { throw err; });
+  safeHandleFromWindow(IPC.sharedClient.account, () => sharedClient.account(), err => { throw err; });
+  safeHandleFromWindow(IPC.sharedClient.signIn, async () => { await sharedClient.signIn(); refreshProjectAssets(true); }, err => { throw err; });
+  safeHandleFromWindow(IPC.sharedClient.cancelSignIn, () => sharedClient.cancelSignIn(), err => { throw err; });
+  safeHandleFromWindow(IPC.sharedClient.openAccount, () => sharedClient.openAccount(), err => { throw err; });
   safeHandleFromWindow(IPC.sharedClient.select, (_win, id: unknown) => sharedClient.select(id), err => { throw err; });
   safeHandleFromWindow(IPC.sharedClient.local, () => sharedClient.local(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.signOut, () => sharedClient.signOut(), err => { throw err; });
+  safeHandleFromWindow(IPC.sharedClient.signOut, async () => { try { await sharedClient.signOut(); } finally { refreshProjectAssets(true); } }, err => { throw err; });
   registerDesktopBrowserIpc(desktopBrowserViewManager, {
     broker: desktopBrowserBroker,
     browserImport: browserImportService

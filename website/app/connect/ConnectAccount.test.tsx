@@ -48,6 +48,21 @@ it('sends signed-out users through GitHub with the approval return path', async 
   render(<ConnectAccount />);
   const link = await screen.findByRole('link', { name: 'Sign in with GitHub' });
   expect(link.getAttribute('href')).toContain(encodeURIComponent(`/connect/?code=${'x'.repeat(22)}`));
+  expect(screen.queryByRole('link', { name: 'Continue with Google' })).toBeNull();
+});
+it('offers branded provider links with the same return path and keeps local use optional', async () => {
+  const returnTo = `/connect/?desktop=${'d'.repeat(22)}`;
+  window.history.replaceState({}, '', returnTo);
+  stubFetch(vi.fn(async () => new Response(null, { status: 401 })));
+  render(<ConnectAccount googleEnabled />);
+  const google = await screen.findByRole('link', { name: 'Continue with Google' });
+  const github = screen.getByRole('link', { name: 'Sign in with GitHub' });
+  expect(google.getAttribute('href')).toBe(`/api/auth/google/login/?returnTo=${encodeURIComponent(returnTo)}`);
+  expect(github.getAttribute('href')).toBe(`/api/auth/github/login/?returnTo=${encodeURIComponent(returnTo)}`);
+  expect(google.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  expect(github.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  expect(screen.getByText('Zana works locally without a Connect account.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Privacy Policy' }).getAttribute('href')).toBe('/privacy/');
 });
 it('requires explicit approval and keeps the continuation focused on this computer', async () => {
   const code = 'x'.repeat(22); window.history.replaceState({}, '', `/connect/?code=${code}`);

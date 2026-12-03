@@ -155,7 +155,7 @@ describe('project-row compact chrome', () => {
     const css = readSourceText(new URL('../../styles/global.css', import.meta.url));
     expect(css).not.toContain('.project-reorder-handle');
     expect(css).toContain('.project-item {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  padding: 5px 2px 5px 8px;');
-    expect(css).toContain('.sidebar-projects .project-item {\n  min-width: 0;\n  padding: 5px 2px 5px 6px;');
+    expect(css).toContain('.sidebar-tree .project-item {\n  min-width: 0;\n  padding: 5px 2px 5px 6px;');
     expect(css).toContain('.project-label--sortable {\n  cursor: grab;\n  touch-action: none;');
     expect(css).toContain('.project-group.is-dragging .project-label--sortable {\n  cursor: grabbing;');
   });
@@ -169,7 +169,7 @@ describe('sidebar workspace scrolling', () => {
     expect(source).toContain('.sidebar-sections {\n  display: flex;');
     expect(source).toContain('.sidebar-sections {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  min-height: 0;\n  overflow: hidden;');
     expect(source).toContain('.sidebar-projects-body {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow-y: auto;');
-    expect(source).toContain('.sidebar-projects {\n  position: relative;\n  display: flex;\n  /* This section moves with the rest of the sidebar. Its cap must use a concrete');
+    expect(source).toContain('.sidebar-tree {\n  position: relative;\n  display: flex;');
     expect(source).toContain('flex: 0 1 min(320px, 42vh);');
     expect(source).toContain('max-height: min(320px, 42vh);');
     expect(source).toContain('margin: 12px 0 0;');
@@ -177,7 +177,7 @@ describe('sidebar workspace scrolling', () => {
     expect(source).toContain('.sidebar-projects--collapsed {\n  flex: 0 0 auto;\n  min-height: 0;\n  /* An open workspace tree belongs at the rail bottom; a collapsed heading is');
     expect(source).toContain('margin-top: 12px;');
     expect(source).toContain('.sidebar-agents--collapsed {\n  /* Hug the heading. A fixed 36px basis (header min-height + padding) plus\n   * Projects\' collection margin left a dead band between two collapsed rows. */\n  flex: 0 0 auto;\n  height: auto;');
-    expect(source).toContain('.sidebar-agents--collapsed .sidebar-agents-header,\n.sidebar-projects--collapsed .sidebar-projects-header {\n  padding-bottom: 0;\n}');
+    expect(source).toContain('.sidebar-agents--collapsed .sidebar-agents-header,\n:is(.sidebar-projects--collapsed, .sidebar-tree--collapsed) .sidebar-projects-header {\n  padding-bottom: 0;\n}');
     expect(source).toContain('.sidebar-section-sortable:has(.sidebar-agents--collapsed) + .sidebar-section-sortable .sidebar-projects,\n.sidebar-section-sortable:has(.sidebar-projects--collapsed) + .sidebar-section-sortable .sidebar-agents {\n  margin-top: 0;\n}');
     expect(source).toContain('.sidebar-nav--sortable {\n  display: flex;\n  flex: 1 1 auto;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n  min-height: 0;\n  overflow: hidden;');
     expect(source).toContain('.sidebar-section-sortable:last-child:has(.sidebar-projects:not(.sidebar-projects--collapsed)),\n.sidebar-section-sortable:last-child:has(.sidebar-agents:not(.sidebar-agents--collapsed)) {\n  flex: 1 1 auto;\n}');
@@ -192,7 +192,7 @@ describe('sidebar workspace scrolling', () => {
     const tsx = readSourceText(new URL('./ProjectsList.tsx', import.meta.url));
     expect(css).toContain('.sidebar-agents-header {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  min-height: 30px;\n  padding: 0 0 6px 8px;\n}');
     expect(css).toContain('.sidebar-projects-header {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  min-height: 30px;\n  padding: 0 0 6px 8px;\n}');
-    expect(css).toContain('.sidebar-projects .icon-btn {\n  width: 22px;\n  height: 22px;\n  padding: 0;\n  border: 0;');
+    expect(css).toContain('.sidebar-tree .icon-btn {\n  width: 22px;\n  height: 22px;\n  padding: 0;\n  border: 0;');
     expect(css).toContain('.sidebar-agents-actions .icon-btn {\n  width: 22px;\n  height: 22px;\n  padding: 0;\n  border: 0;');
     expect(css).toContain('.icon-btn {\n  display: grid;\n  place-items: center;');
     expect(css).toContain('.icon-btn svg {\n  display: block;\n}');
@@ -289,9 +289,9 @@ describe('nested live threads', () => {
     expect(rows).toContain("active ? ' active' : ''");
     expect(source).toContain('useRouteState()');
     expect(source).toContain('railThreadsByProject.get(p.id)');
-    expect(source).toContain('liveList.length === 0 && railThreads.length === 0');
+    expect(source).toContain('liveList.length + railThreads.length + (assets ? 1 : 0)');
     expect(source).toContain('projectRailTerminals(terminals[p.id]).length > 0');
-    expect(source).toContain('disclosure.isExpanded(disclosureId, liveList.length + railThreads.length > 0)');
+    expect(source).toContain('disclosure.isExpanded(disclosureId, nestedCount > 0)');
     expect(rows).toContain('!session.scheduled && <AgentDeleteQuickAction');
     expect(source).toContain('pinDefaultProjectFirst(pinFavoriteProjectsFirst(sorted))');
     expect(source).not.toContain('p.id === selectedId && projectHasNestableSessions(p)');

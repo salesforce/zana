@@ -1,0 +1,14 @@
+.page { max-width: 940px; padding: 2rem 1rem 4rem; }
+.page h1 { margin-bottom: 1rem; }
+.card { border: 1px solid var(--border, #86929f); border-radius: 1rem; padding: 1.4rem; margin: 0 0 1rem; }
+.card h2 { margin: 0; }
+.fields { display: grid; gap: 0.8rem; justify-items: start; margin-top: 1rem; }
+.fields label, .inline label { display: grid; gap: 0.3rem; }
+.fields input:not([type='checkbox']), .fields textarea, .inline input { border: 1px solid var(--border, #86929f); background: transparent; color: inherit; border-radius: 0.5rem; padding: 0.55rem; }
+.radio { display: grid; margin: 0.6rem 0; padding: 0.6rem; border: 1px solid var(--border, #86929f); border-radius: 0.5rem; }
+.radio label { display: flex; align-items: center; gap: 0.45rem; }
+.inline, .row, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: 0.65rem; }
+.inline, .row { margin-top: 0.8rem; }
+.row { align-items: center; }
+.row ul { flex-basis: 100%; }
+.viewer { border: 1px solid var(--border, #86929f); border-radius: 0.65rem; width: 100%; height: max(460px, 70vh); background: white; }

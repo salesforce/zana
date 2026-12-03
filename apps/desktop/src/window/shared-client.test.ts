@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({ dir: '', windows: [] as any[], fetch: vi.fn(), clear: vi.fn(), close: vi.fn(), login: vi.fn(), cookie: vi.fn(), external: vi.fn(), permissions: [] as Function[], menus: [] as any[], failLoad: false, chrome: [] as any[], dock: vi.fn(), quit: vi.fn() }));
+const cookieList = vi.hoisted(() => vi.fn());
 vi.mock('./shared-instance-chrome.js', () => ({ SharedInstanceChrome: class { unavailable = vi.fn(); constructor(...args: unknown[]) { state.chrome.push({ args, instance: this }); } } }));
 vi.mock('./shared-sign-in.js', () => ({ SHARED_ACCOUNT: 'https://zana-ide.com', signInWithBrowser: state.login }));
 vi.mock('@zana-ai/zcc-server/electron-data-dir', () => ({ electronZccDataDir: () => state.dir }));
@@ -29,7 +30,7 @@ vi.mock('electron', () => {
     },
     Menu: { buildFromTemplate: (template: unknown) => { const menu = { template, popup: vi.fn() }; state.menus.push(menu); return menu; } },
     shell: { openExternal: state.external },
-    session: { fromPartition: () => ({ fetch: state.fetch, cookies: { set: state.cookie }, clearStorageData: state.clear, closeAllConnections: state.close, setPermissionCheckHandler(fn: Function) { state.permissions.push(fn); }, setPermissionRequestHandler(fn: Function) { state.permissions.push(fn); } }) }
+    session: { fromPartition: () => ({ fetch: state.fetch, cookies: { set: state.cookie, get: cookieList }, clearStorageData: state.clear, closeAllConnections: state.close, setPermissionCheckHandler(fn: Function) { state.permissions.push(fn); }, setPermissionRequestHandler(fn: Function) { state.permissions.push(fn); } }) }
   };
 });
 import { SharedClient, allowsSharedNavigation } from './shared-client.js';
@@ -44,8 +45,29 @@ beforeEach(() => {
   state.fetch.mockReset().mockImplementation(async (url: string) => Response.json(url.includes('/browser/open/') ? { location: navigation } : account)); state.clear.mockReset(); state.close.mockReset();
   state.login.mockReset().mockResolvedValue({ cookieValue: 'account-session', expiresAt: Date.now() + 60_000 }); state.cookie.mockReset(); state.external.mockReset();
   show = vi.fn(); hide = vi.fn(); client = new SharedClient(show, hide);
+  cookieList.mockReset().mockResolvedValue([]);
 });
 afterEach(() => { client.close(); rmSync(state.dir, { recursive: true, force: true }); });
+it('confines collaboration to the fixed account origin and fences a signed-out transfer', async () => {
+  expect(await client.assetAccount()).toBeNull();
+  cookieList.mockResolvedValue([{value:'fixture-cookie'}]);
+  const transport=vi.fn().mockResolvedValueOnce(Response.json({ok:true}));
+  vi.stubGlobal('fetch',transport);
+  try {
+    const live=(await client.assetAccount())!;
+    expect(await live.request('project-create',{}, {name:'Demo'})).toEqual({ok:true});
+    expect(String(transport.mock.calls[0][0])).toBe('https://zana-ide.com/api/connect/collaboration/project-create/');
+    expect(transport.mock.calls[0][1]).toMatchObject({method:'POST',redirect:'error',headers:{Origin:'https://zana-ide.com',Cookie:'zcc_session=fixture-cookie'}});
+    for (const [status,text] of [[401,'Sign in'],[403,'unavailable'],[409,'changed'],[500,'Connect']] as const) {
+      transport.mockResolvedValueOnce(new Response(null,{status}));await expect(live.request('files')).rejects.toThrow(text);
+    }
+    await client.openAssets(new URLSearchParams({project:'p'}));
+    const win=state.windows.at(-1);expect(win.url).toBe('https://zana-ide.com/projects/?project=p');
+    expect(win.options.webPreferences).toMatchObject({sandbox:true,contextIsolation:true,nodeIntegration:false});
+    await client.signOut();expect(win.destroyed).toBe(true);expect(live.signal.aborted).toBe(true);
+  } finally {vi.unstubAllGlobals();}
+});
+
 it('selects owned identities, destroys prior documents, and restricts navigation to registered isolated windows', async () => {
   await expect(client.select({ url: 'https://evil' })).rejects.toThrow('account-owned');
   await expect(client.select(randomUUID())).rejects.toThrow('unavailable');
@@ -85,6 +107,47 @@ it('bounds account responses and signs out without exposing credentials to conte
   await client.select(serverId); await client.signOut();
   expect(state.clear).toHaveBeenCalledOnce(); expect(state.close).toHaveBeenCalledOnce();
   expect(state.windows.every(win => win.destroyed)).toBe(true); expect(client.target()).toEqual({ kind: 'local' });
+});
+it('reads a bounded profile from the isolated session and sends only public account fields to the renderer', async () => {
+  expect(await client.account()).toBeNull();
+  expect(state.fetch).not.toHaveBeenCalled();
+  cookieList.mockResolvedValue([{ value: 'private' }]);
+  state.fetch.mockResolvedValueOnce(Response.json({ user: { username: ' alex ', providers: ['github', 'google', 'other', 'github'], id: 'private-id' } }));
+  expect(await client.account()).toEqual({ name: 'alex', providers: ['google', 'github'] });
+  expect(state.fetch).toHaveBeenLastCalledWith('https://zana-ide.com/api/auth/session/?details=1', expect.objectContaining({ credentials: 'include', redirect: 'error' }));
+  state.fetch.mockResolvedValueOnce(Response.json({ user: { username: null, providers: ['google'] } }));
+  expect(await client.account()).toEqual({ name: 'Zana account', providers: ['google'] });
+  state.fetch.mockResolvedValueOnce(Response.json({ user: { username: 'legacy' } }));
+  expect(await client.account()).toEqual({ name: 'legacy', providers: ['github'] });
+  state.fetch.mockResolvedValueOnce(Response.json({ user: null }));
+  expect(await client.account()).toBeNull();
+  state.fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  expect(await client.account()).toBeNull();
+  state.fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await expect(client.account()).rejects.toThrow('Could not check your Zana account');
+  state.fetch.mockResolvedValueOnce(Response.json({ user: { username: 42 } }));
+  await expect(client.account()).rejects.toThrow('Invalid account response');
+  state.fetch.mockResolvedValueOnce(new Response('x'.repeat(4097)));
+  await expect(client.account()).rejects.toThrow('Account response too large');
+  await client.openAccount();
+  expect(state.external).toHaveBeenCalledWith('https://zana-ide.com/connect/');
+});
+it('cancels pending login and discards an account read that precedes sign-out', async () => {
+  state.login.mockImplementationOnce((_deps, signal: AbortSignal) =>
+    new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })));
+  const pending = expect(client.signIn()).rejects.toThrow();
+  await client.cancelSignIn();
+  await pending;
+  expect(state.cookie).not.toHaveBeenCalled();
+
+  cookieList.mockResolvedValue([{ name: 'zcc_session' }]);
+  let reply!: (response: Response) => void;
+  state.fetch.mockImplementationOnce(() => new Promise<Response>(resolve => { reply = resolve; }));
+  const status = client.account();
+  await vi.waitFor(() => expect(reply).toBeTypeOf('function'));
+  await client.signOut();
+  reply(Response.json({ user: { username: 'old', providers: ['github'] } }));
+  await expect(status).resolves.toBeNull();
 });
 it('restores the exact saved instance and refuses revoked or rebound selections', async () => {
   await client.restore(); expect(state.windows).toHaveLength(0);

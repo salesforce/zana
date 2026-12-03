@@ -271,6 +271,7 @@ export function Footer() {
           <div className="foot-col">
             <h2>Resources</h2>
             <Link href="/media-press/">Media &amp; Press</Link>
+            <Link href="/privacy/">Privacy Policy</Link>
             <a href={site.repo}>Source</a>
             <a href={site.releasesRepo}>Releases</a>
             <a href={site.readmeUrl}>README</a>
