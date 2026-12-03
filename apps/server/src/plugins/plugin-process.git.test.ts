@@ -14,7 +14,7 @@ function repository() {
   const git = (args: string[]) => execFileSync('git', args, { cwd: dir, timeout: 5000, stdio: 'pipe' }).toString().trim();
   git(['init', '-b', 'main']); writeFileSync(join(dir, 'fixture'), 'first'); git(['add', '.']);
   git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'first']);
-  const first = git(['rev-parse', 'HEAD']); git(['tag', 'v1.0.0']);
+  const first = git(['rev-parse', 'HEAD']); git(['-c', 'tag.gpgsign=false', 'tag', 'v1.0.0']); // a global tag.gpgsign would open an editor
   writeFileSync(join(dir, 'fixture'), 'second'); git(['add', '.']);
   git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'second']);
   return { url: pathToFileURL(dir).href, first, head: git(['rev-parse', 'HEAD']) };

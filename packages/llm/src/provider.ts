@@ -16,8 +16,12 @@ export interface LlmRunRequest {
   timeoutMs?: number;
   /** Optional cancellation. Providers that spawn/fetch should abort on this signal. */
   signal?: AbortSignal;
-  /** Text-only helpers must not inherit CLI tools or MCP servers. */
-  disableTools?: boolean;
+  /**
+   * Explicit opt-in to the full agentic harness (tools, user MCP servers, hooks,
+   * session persistence, thinking). Absent = lean text-only call. Set only by
+   * trusted code, never from an on-disk prompt file.
+   */
+  allowTools?: boolean;
 }
 
 /**
