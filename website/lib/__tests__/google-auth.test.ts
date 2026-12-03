@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { requireSession, upsertGithubUser } from '../auth';
+import { buildSessionCookieValue, mintPublishToken, mintSession, requireSession, requireToken, upsertGithubUser } from '../auth';
 import { beginGoogleAuth, completeGoogleLogin, exchangeGoogleIdentity, googleAuthConfig, readGoogleIntent } from '../google-auth';
 
 const origin = 'http://localhost:4321';
@@ -113,4 +113,58 @@ it('keeps GitHub attribution and user IDs when linking and rejects identity conf
   const googleOnly = await current((await completeGoogleLogin('new-google')).cookieValue);
   expect(googleOnly).toMatchObject({ githubId: null, githubLogin: null });
   expect(await current((await completeGoogleLogin('new-google')).cookieValue)).toMatchObject({ id: googleOnly?.id });
+});
+
+it('checks the publisher identity and optional reauthentication age', async () => {
+  const account = await upsertGithubUser({ githubId: 105, login: 'fresh-publisher' });
+  const session = await mintSession(account.id);
+  const request = new Request(origin, { headers: { cookie: 'zcc_session=' + session.cookieValue } });
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 1_000);
+  try {
+    expect(await requireSession(request, 10_000)).toMatchObject({ id: account.id });
+    expect(await requireSession(request, 100)).toBeNull();
+    expect(await requireSession(request)).toMatchObject({ id: account.id });
+  } finally { clock.mockRestore(); }
+
+  const google = await completeGoogleLogin('token-only-google');
+  const user = await requireSession(new Request(origin, { headers: { cookie: 'zcc_session=' + google.cookieValue } }));
+  expect(user).toMatchObject({ githubLogin: null });
+  // Simulate a previously issued token whose account no longer has a publisher handle.
+  const token = await mintPublishToken(user!.id);
+  expect(await requireToken(new Request(origin, { headers: { authorization: 'Bearer ' + token.token } }))).toBeNull();
+});
+
+it.each([
+  'not a url', 'http://connect.example', 'https://user@connect.example',
+  'https://:password@connect.example', 'https://connect.example/path',
+  'https://connect.example/?q=1', 'https://connect.example/#fragment'
+])('rejects an invalid Google callback base %s', base => {
+  const previous = process.env.PUBLIC_BASE_URL;
+  process.env.PUBLIC_BASE_URL = base;
+  try { expect(googleAuthConfig()).toBeNull(); }
+  finally { process.env.PUBLIC_BASE_URL = previous; }
+});
+
+it('rejects stale, absent and malformed signed Google intents', () => {
+  const { request, cookie, state } = intentFor('/connect/');
+  expect(readGoogleIntent(new Request(callback))).toBeNull();
+  expect(readGoogleIntent(request(state, 'other=value'))).toBeNull();
+  const malformed = buildSessionCookieValue(Buffer.from('not-json').toString('base64url'));
+  expect(readGoogleIntent(request(state, 'zcc_google_oauth=' + malformed))).toBeNull();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 601_000);
+  try { expect(readGoogleIntent(request(state, cookie))).toBeNull(); }
+  finally { clock.mockRestore(); }
+});
+
+it('rejects an unsuccessful token exchange and malformed or oversized identity tokens', async () => {
+  const { config, intent } = intentFor('/connect/');
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ id_token: 42 }))
+    .mockResolvedValueOnce(Response.json({ id_token: 'x'.repeat(16_385) }));
+  vi.stubGlobal('fetch', fetch);
+  await expect(exchangeGoogleIdentity(config, intent, 'code')).rejects.toThrow('did not accept');
+  await expect(exchangeGoogleIdentity(config, intent, 'code')).rejects.toThrow('invalid ID token');
+  await expect(exchangeGoogleIdentity(config, intent, 'code')).rejects.toThrow('invalid ID token');
 });

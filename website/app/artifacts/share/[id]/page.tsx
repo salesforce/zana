@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { googleAuthConfig } from '@/lib/google-auth';
+import { googleAuthConfig } from '../../../../lib/google-auth';
 import { Viewer } from './viewer';
 
 export const dynamic = 'force-dynamic';

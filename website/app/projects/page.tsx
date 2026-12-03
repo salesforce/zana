@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { googleAuthConfig } from '@/lib/google-auth';
+import { googleAuthConfig } from '../../lib/google-auth';
 import { SharedProjects } from './SharedProjects';
 
 export const dynamic = 'force-dynamic';

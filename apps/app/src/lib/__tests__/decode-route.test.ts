@@ -13,6 +13,7 @@ describe('decodeRoutePath', () => {
   it.each([
     ['/', { nav: 'home', focusedProjectId: null }],
     ['/inbox', { nav: 'inbox' }],
+    ['/project-assets/shared-1', { nav: 'projects', focusedProjectId: null }],
     [
       '/projects/p1/inbox',
       { nav: 'inbox', focusedProjectId: 'p1', projectMode: null, isProjectFocused: false }

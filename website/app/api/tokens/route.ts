@@ -5,7 +5,7 @@
  */
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireSession, unauthorized, jsonError, mintPublishToken, listPublishTokens } from '@/lib/auth';
+import { requireSession, unauthorized, jsonError, mintPublishToken, listPublishTokens } from '../../../lib/auth';
 
 export const dynamic = 'force-dynamic';
 

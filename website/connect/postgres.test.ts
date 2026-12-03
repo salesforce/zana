@@ -5,9 +5,9 @@ import { createRegistry } from './registry.mjs';
 import { browserAccount } from './http.mjs';
 import { createHmac } from 'node:crypto';
 import { createBrowserAccess } from './browser-access.mjs';
-import { buildSessionCookieValue, requireSession, upsertGithubUser } from '../lib/auth';
+import { buildSessionCookieValue, completeGithubLogin, requireSession } from '../lib/auth';
 import { resetDbForTests } from '../lib/db';
-import { completeGoogleLogin } from '../lib/google-auth';
+import { completeGoogleLogin, hasGoogleIdentity } from '../lib/google-auth';
 
 it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('links Google and converges concurrent logins without changing the GitHub account on Postgres', async () => {
   const databaseUrl = process.env.ZCC_CONNECT_TEST_DATABASE_URL!;
@@ -19,11 +19,15 @@ it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('links Google and converge
   const userFor = (cookie: string) => requireSession(new Request('https://example.com/connect/', { headers: { cookie: `zcc_session=${cookie}` } }));
   try {
     await db.migrate();
-    const github = await upsertGithubUser({ githubId: Date.now() % 1_000_000_000, login: `pg-${randomUUID()}` });
+    const { user: github } = await completeGithubLogin({ githubId: Date.now() % 1_000_000_000, login: `pg-${randomUUID()}` });
     ids.add(github.id);
     const oldSession = randomUUID();
     await db.query('INSERT INTO sessions(id,user_id,created_at,expires_at) VALUES($1,$2,$3,$4)', [oldSession, github.id, Date.now(), Date.now() + 60_000]);
+    expect(await hasGoogleIdentity(github.id)).toBe(false);
     await completeGoogleLogin(subjects[0], github.id);
+    expect(await hasGoogleIdentity(github.id)).toBe(true);
+    await expect(completeGoogleLogin(subjects[0], github.id)).resolves.toHaveProperty('cookieValue');
+    await expect(completeGoogleLogin(subjects[1], github.id)).rejects.toThrow('different link');
     expect(await userFor(buildSessionCookieValue(oldSession))).toMatchObject({ id: github.id, githubLogin: github.githubLogin });
     expect(await userFor((await completeGoogleLogin(subjects[0])).cookieValue)).toMatchObject({ id: github.id });
     const sessions = await Promise.all([completeGoogleLogin(subjects[1]), completeGoogleLogin(subjects[1])]);
@@ -32,6 +36,7 @@ it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('links Google and converge
     expect(users).toHaveLength(2);
     expect(users[0]).toMatchObject({ githubLogin: null, id: expect.any(String) });
     expect(users[1]?.id).toBe(users[0]?.id);
+    await expect(completeGoogleLogin(subjects[0], users[0]!.id)).rejects.toThrow('different link');
   } finally {
     try {
       for (const id of ids) {

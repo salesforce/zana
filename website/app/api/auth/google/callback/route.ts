@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { jsonError, requireSession, sessionCookieHeader } from '@/lib/auth';
-import { clearGoogleIntent, completeGoogleLogin, exchangeGoogleIdentity, GoogleIdentityConflict, googleAuthConfig, readGoogleIntent } from '@/lib/google-auth';
+import { jsonError, requireSession, sessionCookieHeader } from '../../../../../lib/auth';
+import { clearGoogleIntent, completeGoogleLogin, exchangeGoogleIdentity, GoogleIdentityConflict, googleAuthConfig, readGoogleIntent } from '../../../../../lib/google-auth';
 
 export const dynamic = 'force-dynamic';
 

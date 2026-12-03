@@ -184,3 +184,21 @@ it('drops stale account requests and unsubscribes after the window unmounts', as
   watch.unmount();
   expect(api.onChanged.mock.results[0].value).toHaveBeenCalledOnce();
 });
+
+it('reports asset loading errors and shows upload guidance for an empty project', async () => {
+  useAssetCatalog.setState({ data: null, loaded: false, error: '' });
+  api.directory.mockRejectedValueOnce(Error('Offline')).mockResolvedValue({ folders: [], files: [] });
+  view();
+  await screen.findByText('Checking project access…');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Offline');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh assets' }));
+  await screen.findByText('Upload the first file or add a file from a thread.');
+
+  api.upload.mockResolvedValueOnce(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Upload file' }));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Upload file' }).disabled).toBe(false));
+  expect(screen.queryByText('File published.')).toBeNull();
+  act(() => useAssetCatalog.setState({ data: { ...catalog, projects: [{ ...project, canWrite: false }] } }));
+  await screen.findByText('No files have been published yet.');
+});
