@@ -281,3 +281,13 @@ it('exposes Stop and fix the plan through its execution-board IPC channel', asyn
   await expect(api.executionBoard.stopAndFixPlan('p1', 'exec-1', 'no-route:a')).resolves.toBe(result);
   expect(electron.invoke).toHaveBeenCalledExactlyOnceWith(IPC.executionBoard.stopAndFixPlan, 'p1', 'exec-1', 'no-route:a');
 });
+
+it('exposes thread settings updates through the authorized settings IPC channel', async () => {
+  await import('./preload.js');
+  const api = electron.exposeInMainWorld.mock.calls.find(([name]) => name === 'cc')?.[1];
+  const result = { ok: true };
+  electron.invoke.mockResolvedValueOnce(result);
+
+  await expect(api.threads.updateSettings('thread/one', { permissionMode: 'auto' })).resolves.toBe(result);
+  expect(electron.invoke).toHaveBeenLastCalledWith(IPC.threadSettings, 'thread/one', { permissionMode: 'auto' });
+});
