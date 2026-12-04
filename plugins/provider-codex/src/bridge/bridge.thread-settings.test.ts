@@ -299,8 +299,10 @@ it.each(FIXTURES)(
     });
     expect(readInterruptCount()).toBe(1);
 
-    // The host answering late (allow) must not reach Codex or execute.
-    const repliesBefore = readReplies();
+    // The host answering late (allow) must not reach Codex or execute. The
+    // cancellation itself is logged as a stale reply from the fake app-server's
+    // own process, possibly after this point, so only live replies are compared.
+    const liveBefore = readReplies().filter((reply) => !reply.stale);
     handleLine(
       JSON.stringify({
         jsonrpc: "2.0",
@@ -309,7 +311,7 @@ it.each(FIXTURES)(
       }),
     );
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(readReplies()).toEqual(repliesBefore);
+    expect(readReplies().filter((reply) => !reply.stale)).toEqual(liveBefore);
     expect(readReplies().some(isGrant)).toBe(false);
     expect(readReplies().every((reply) => reply.stale)).toBe(true);
   },
