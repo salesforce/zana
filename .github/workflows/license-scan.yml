@@ -1,0 +1,48 @@
+name: License scan
+
+# Fails when a production dependency reports a license outside the permissive
+# allowlist in scripts/license-scan.mjs. SPDX `OR` expressions pass when either
+# side is allowed. Six dependency groups are grandfathered in
+# scripts/license-exceptions.json (issue #1035). Policy: docs/dependency-license-policy.md.
+# No secrets are used, so it also runs on fork PRs.
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: license-scan-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  license-scan:
+    name: License scan (production deps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Read-only scan; no credentials needed.
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # Install scripts are not needed to read package metadata, and skipping
+      # them keeps the native-module builds out of this job.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Scan production dependency licenses
+        run: node scripts/license-scan.mjs

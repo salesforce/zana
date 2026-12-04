@@ -485,9 +485,13 @@ export interface CcApi {
    * rides the `mobileGatewayEnabled` AppConfig toggle; these calls read status
    * and mint/read/revoke pairing state.
    */
+  projectAssets: import('./project-assets.js').ProjectAssetsApi;
   sharedClient: {
     list(): Promise<Array<{ id: string; instanceId: string; name: string; url: string; online: boolean }>>;
+    account(): Promise<{ name: string; providers: ('google' | 'github')[] } | null>;
     signIn(): Promise<void>;
+    cancelSignIn(): Promise<void>;
+    openAccount(): Promise<void>;
     select(serverId: string): Promise<void>;
     local(): Promise<void>;
     signOut(): Promise<void>;

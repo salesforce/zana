@@ -344,6 +344,10 @@ export async function mintSession(userId: string): Promise<{ sessionId: string; 
  */
 export async function completeGithubLogin(githubUser: GitHubUser): Promise<{ user: User; cookieValue: string; expiresAt: number }> {
   const user = await upsertGithubUser(githubUser);
+  const conn = await getDb();
+  const identity = { issuer: 'https://github.com', subject: String(githubUser.githubId), userId: user.id };
+  if (conn.dialect === 'pg') await conn.db.insert(conn.schema.authIdentities).values(identity).onConflictDoNothing();
+  else conn.db.insert(conn.schema.authIdentities).values(identity).onConflictDoNothing().run();
   const { cookieValue, expiresAt } = await mintSession(user.id);
   return { user, cookieValue, expiresAt };
 }
@@ -352,7 +356,7 @@ export async function completeGithubLogin(githubUser: GitHubUser): Promise<{ use
  * Read the `zcc_session` cookie off `req`, verify its HMAC, load the session
  * row, reject if missing/expired, and return the owning `users` row (or `null`).
  */
-export async function requireSession(req: Request): Promise<User | null> {
+export async function requireSession(req: Request, maxAgeMs?: number): Promise<User | null> {
   const cookieValue = readCookie(req, SESSION_COOKIE_NAME);
   if (!cookieValue) return null;
 
@@ -363,6 +367,7 @@ export async function requireSession(req: Request): Promise<User | null> {
   const session = await findSessionById(conn, sessionId);
   if (!session) return null;
   if (session.expiresAt <= Date.now()) return null;
+  if (maxAgeMs !== undefined && Date.now() - session.createdAt > maxAgeMs) return null;
 
   return findUserById(conn, session.userId);
 }
@@ -438,7 +443,7 @@ const BEARER_TOKEN_RE = /^Bearer\s+(zpat_[0-9a-f]+)$/i;
  * non-revoked `publish_tokens` row, stamp `lastUsedAt`, and return the owning
  * `users` row (or `null` for any missing/malformed/revoked/unknown token).
  */
-export async function requireToken(req: Request): Promise<User | null> {
+export async function requireToken(req: Request): Promise<(User & { githubLogin: string }) | null> {
   const header = req.headers.get('authorization');
   if (!header) return null;
 
@@ -451,8 +456,10 @@ export async function requireToken(req: Request): Promise<User | null> {
   const tokenRow = await findActiveTokenByHash(conn, tokenHash);
   if (!tokenRow) return null;
 
+  const user = await findUserById(conn, tokenRow.userId);
+  if (!user?.githubLogin) return null;
   await touchTokenLastUsed(conn, tokenRow.id, Date.now());
-  return findUserById(conn, tokenRow.userId);
+  return { ...user, githubLogin: user.githubLogin };
 }
 
 // ---------------------------------------------------------------------------

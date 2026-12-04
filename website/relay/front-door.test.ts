@@ -158,6 +158,26 @@ describe('front door', () => {
     await expect(post.text()).resolves.toContain('docs /super-zana/');
   });
 
+  it('serves the Zana IDE OAuth homepage directly with no session or redirect', async () => {
+    door = await startFrontDoor({ host: '127.0.0.1', port: 0, spawnNext: false, nextOrigin: 'http://127.0.0.1:9', connect: null });
+    const url = new URL('zana-ide/', door.url);
+    const home = await fetch(url, { redirect: 'manual' });
+    expect(home.status).toBe(200);
+    expect(home.headers.get('location')).toBeNull();
+    expect(home.headers.get('set-cookie')).toBeNull();
+    const body = await home.text();
+    expect(body).toContain('<title>Zana IDE</title>');
+    expect(body).toContain('<h1>Zana IDE</h1>');
+    expect(body).toContain('href="https://zana-ide.com/zana-ide/"');
+    expect(body).toContain('href="/privacy/"');
+    expect(body).toContain('Google sign-in is optional');
+
+    const head = await fetch(url, { method: 'HEAD', redirect: 'manual' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe(String(Buffer.byteLength(body)));
+    await expect(head.text()).resolves.toBe('');
+  });
+
   it('refuses every non-Connect WebSocket upgrade, including the old laptop and host sockets', async () => {
     door = await startFrontDoor({ host: '127.0.0.1', port: 0, spawnNext: false, nextOrigin: 'http://127.0.0.1:9', connect: null, env: {} as NodeJS.ProcessEnv });
     for (const path of ['/_zcc/relay', '/internal/hosts/ws', '/t/zcrs_abcdefghijklmnop/internal/hosts/ws', '/']) {

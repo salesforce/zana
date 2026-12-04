@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@zana-ai/zcc-contracts": "workspace:*",
+    "@zana-ai/zcc-control": "workspace:*",
     "@zana-ai/zcc-desktop-contract": "workspace:*",
     "@zana-ai/zcc-domain": "workspace:*",
     "@zana-ai/zcc-host-daemon": "workspace:*",

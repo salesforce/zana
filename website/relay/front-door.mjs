@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nextOriginFromEnv, proxyToNext, shouldSpawnNext, spawnNextServer, waitForHttp } from './next-proxy.mjs';
 import { createHostedConnect } from '../connect/runtime.mjs';
-import { serveSuperZanaPage } from './super-zana-pages.mjs';
+import { serveOAuthPage } from './oauth-pages.mjs';
 
 /**
  * Paths the retired shared-token machine relay used to forward to a laptop.
@@ -58,7 +58,7 @@ export async function startFrontDoor(options = {}) {
   const server = createServer((request, response) => {
     if (connect?.matches(request)) { void connect.handleHttp(request, response); return; }
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-    if (serveSuperZanaPage(request, response, pathname)) return;
+    if (serveOAuthPage(request, response, pathname)) return;
     if (isRetiredRelayPath(pathname)) {
       sendJson(response, 410, { error: 'relay_removed' });
       return;

@@ -3,6 +3,8 @@ const privacyPath = '/super-zana/privacy/';
 const site = 'https://zana-ide.com';
 const pilot = 'https://super-zana-demo-508fb6fef246.herokuapp.com/';
 const support = 'guillaume.rebmann33@gmail.com';
+const superZana = { name: 'Super Zana', home: homePath, privacy: privacyPath, icon: '/super-zana-icon.png', iconType: 'image/png' };
+const zanaIde = { name: 'Zana IDE', home: '/zana-ide/', privacy: '/privacy/', icon: '/zana-mark.svg', iconType: 'image/svg+xml' };
 
 const styles = `
   :root { color-scheme: light; font: 100%/1.65 system-ui, sans-serif; color: #24243b; background: #f8f7fc; }
@@ -34,7 +36,7 @@ const styles = `
   a { overflow-wrap: anywhere; }
 `;
 
-function page(title, description, pathname, content) {
+function page(title, description, pathname, content, brand = superZana) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -42,19 +44,19 @@ function page(title, description, pathname, content) {
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="${description}">
   <link rel="canonical" href="${site}${pathname}">
-  <link rel="icon" href="/super-zana-icon.png" type="image/png">
+  <link rel="icon" href="${brand.icon}" type="${brand.iconType}">
   <title>${title}</title>
   <style>${styles}</style>
 </head>
 <body>
   <header><nav class="wrap" aria-label="Primary">
-    <a class="brand" href="${homePath}"><img src="/super-zana-icon.png" width="34" height="34" alt="">Super Zana</a>
-    <a href="${privacyPath}"${pathname === privacyPath ? ' aria-current="page"' : ''}>Privacy Policy</a>
+    <a class="brand" href="${brand.home}"><img src="${brand.icon}" width="34" height="34" alt="">${brand.name}</a>
+    <a href="${brand.privacy}"${pathname === brand.privacy ? ' aria-current="page"' : ''}>Privacy Policy</a>
   </nav></header>
   <main class="wrap">${content}</main>
   <footer><div class="wrap">
-    <a href="${homePath}">Super Zana</a>
-    <a href="${privacyPath}">Privacy Policy</a>
+    <a href="${brand.home}">${brand.name}</a>
+    <a href="${brand.privacy}">Privacy Policy</a>
     <a href="mailto:${support}">Contact support</a>
   </div></footer>
 </body>
@@ -115,9 +117,23 @@ const privacy = page('Super Zana Privacy Policy', 'Learn how Super Zana accesses
     </section>
   </article>`);
 
-const documents = new Map([[homePath, home], [privacyPath, privacy]]);
+const ideHome = page(zanaIde.name, 'Zana IDE organizes coding agents, projects, and artifacts. Use the desktop app locally or choose Zana Connect for remote access.', zanaIde.home, `
+  <h1>Zana IDE</h1>
+  <p class="lead">Run coding agents, manage projects, and save the artifacts they create in Zana IDE, also known as Zana Command Center.</p>
+  <a class="button" href="/download/">Download Zana</a>
+  <section aria-labelledby="connect-heading">
+    <h2 id="connect-heading">Use Zana locally or connect an account</h2>
+    <p>You can use Zana locally without an account. Choose <a href="/connect/">Zana Connect</a> to reach a connected computer remotely or manage hosted artifact links when sharing is enabled.</p>
+  </section>
+  <section aria-labelledby="google-heading">
+    <h2 id="google-heading">How Zana IDE uses Google sign-in</h2>
+    <p>Google sign-in is optional. If you use it, Zana Connect uses your Google account identifier to sign you in or link Google to your existing Zana account. This sign-in requests OpenID and does not access services such as Gmail, Calendar, or Drive.</p>
+    <p>See the <a href="${zanaIde.privacy}">Zana IDE Privacy Policy</a> for what Zana stores and how to request deletion.</p>
+  </section>`, zanaIde);
 
-export function serveSuperZanaPage(request, response, pathname) {
+const documents = new Map([[homePath, home], [privacyPath, privacy], [zanaIde.home, ideHome]]);
+
+export function serveOAuthPage(request, response, pathname) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return false;
   const canonicalPath = pathname.endsWith('/') ? pathname : pathname + '/';
   const document = documents.get(canonicalPath);

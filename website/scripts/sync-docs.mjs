@@ -25,6 +25,7 @@ const REPO_ROOT = join(WEBSITE, '..');
 export const DOCS = [
   { slug: 'getting-started', title: 'Getting started', source: 'docs/getting-started.md', group: 'Start' },
   { slug: 'using-zana', title: 'Using Zana Command Center', source: 'docs/using-zana.md', group: 'Start' },
+  { slug: 'shared-projects', title: 'Organizations and shared Project files', source: 'docs/shared-projects.md', group: 'Start' },
   { slug: 'multiple-devices', title: 'Using Zana on multiple machines', source: 'docs/multiple-devices.md', group: 'Start' },
   { slug: 'cli', title: 'The zcc CLI', source: 'docs/cli.md', group: 'Start' },
   { slug: 'control-sdk', title: 'Control SDK', source: 'docs/control-sdk.md', group: 'Start' },

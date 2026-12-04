@@ -98,3 +98,9 @@ describe('Basic route presentation policy', () => {
     expect(isBasicUiRouteSupported(path)).toBe(false);
   });
 });
+
+it('keeps shared asset routes in Basic with or without a trailing slash', () => {
+  expect(isBasicUiRouteSupported('/project-assets/shared-1')).toBe(true);
+  expect(isBasicUiRouteSupported('/project-assets/shared-1/')).toBe(true);
+  expect(isBasicUiRouteSupported('/project-assets/shared-1/other')).toBe(false);
+});

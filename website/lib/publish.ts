@@ -48,7 +48,7 @@ export interface PublishFailure {
 export type PublishResult = PublishSuccess | PublishFailure;
 
 /** The subset of `User` the pipeline needs (ownership id + attribution handle). */
-export type PublishUser = Pick<User, 'id' | 'githubLogin'>;
+export type PublishUser = Pick<User, 'id'> & { githubLogin: string };
 
 export interface PublishReleaseParams {
   /** The `:id` route param — MUST match the derived plugin id (`package.json` `name`). */
