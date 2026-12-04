@@ -1,5 +1,16 @@
 # Zana Connect accounts and laptop routing
 
+**Remote access through the Zana Connect relay is disabled in the hosted
+gateway.** The gateway refuses computer and preview traffic from every client,
+including previously paired phones and browsers. Relay-backed machine
+connections, shared previews, live workspace links, and Slack actions that run
+on a computer are unavailable. Local desktop use, SSH connections that bypass
+Connect, and account features that operate entirely on the website are available.
+
+The shutdown takes effect when the updated gateway replaces the running gateway.
+The previous process must stop so its existing tunnels close. A desktop may
+still show **Reconnecting** if its Remote access setting was on.
+
 Zana Connect implements BB's account-owned computer/device enrollment, browser-approved
 phone sign-in, account discovery, per-computer browser sessions, and outbound
 tunnels in the existing website Docker app. The reference is BB Connect at

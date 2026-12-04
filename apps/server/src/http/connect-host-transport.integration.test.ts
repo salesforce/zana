@@ -39,7 +39,7 @@ it('enrolls two hosts through the account tunnel with inner auth, callbacks, rec
   const ownerCode = await registry.createComputerCode('alice');
   const registration = await registry.redeemComputerCode(ownerCode.code, 'Shared Zana');
   const principal = await registry.authenticateServer(registration.credential);
-  const gateway = createConnectGateway({ registry, db, sessionSecret: 'fixture', allowLocal: true, checkIntervalMs: 30 });
+  const gateway = createConnectGateway({ registry, db, sessionSecret: 'fixture', allowLocal: true, relayEnabled: true, checkIntervalMs: 30 });
   cleanup.push(() => gateway.close());
   // A local fixture substitutes DNS/TLS only. Requests still cross every real relay/gateway handler.
   const publicServer = createServer((req, res) => {
@@ -134,7 +134,7 @@ it('admits a forward-only founding host on the machine class: enroll and socket 
   const registry = createRegistry(db, { domain: 'connect.example.com', accountUrl: 'https://example.com' });
   const registration = await registry.redeemComputerCode((await registry.createComputerCode('alice')).code, 'Shared Zana');
   const principal = await registry.authenticateServer(registration.credential);
-  const gateway = createConnectGateway({ registry, db, sessionSecret: 'fixture', allowLocal: true, checkIntervalMs: 30 });
+  const gateway = createConnectGateway({ registry, db, sessionSecret: 'fixture', allowLocal: true, relayEnabled: true, checkIntervalMs: 30 });
   cleanup.push(() => gateway.close());
   const publicServer = createServer((req, res) => {
     req.headers.host = new URL(registration.serverUrl).host;
