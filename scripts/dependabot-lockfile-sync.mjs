@@ -7,8 +7,8 @@
  * `dependabot-lockfile-sync` workflow runs this script on the PR head to
  * regenerate the lockfiles.
  *
- * That workflow runs under `pull_request_target`, with a write token, against
- * content a third party produced. So this script refuses to touch anything
+ * That workflow runs on a schedule, with a write token, against content a
+ * third party produced. So this script refuses to touch anything
  * unless the whole PR is manifests and lockfiles, and a manifest only changed
  * its dependency fields. That makes `scripts/`, the pnpm/npm config and the
  * workflows identical to the merge base, which is code this repo already
