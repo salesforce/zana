@@ -212,26 +212,32 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
   const choose = (name: string) => fireEvent.click(within(menu()).getByRole('button', { name }));
 
   fireEvent.contextMenu(row);
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
   expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' }));
   fireEvent.keyDown(menu(), { key: 'Escape' });
   expect(document.activeElement).toBe(actions());
   fireEvent.click(actions());
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
   fireEvent.pointerDown(screen.getByRole('button', { name: 'Bots', exact: true }));
   expect(screen.queryByRole('dialog', { name: 'Actions for Fresh' })).toBeNull();
 
   fireEvent.click(actions());
-  choose('Pin bot');
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
+  await choose('Pin bot');
   await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[0]).toBe(row));
   expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'fresh', patch: { pinned: true } });
   fireEvent.click(actions());
-  choose('Unpin bot');
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
+  await choose('Unpin bot');
   await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[1]).toBe(row));
 
   fireEvent.click(actions());
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
   choose('Open bot profile');
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'fresh' });
   expect(openThread).not.toHaveBeenCalled();
   fireEvent.click(actions());
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
   choose('Open chat');
   await waitFor(() => expect(openThread).toHaveBeenCalledWith('fresh-thread'));
 });
@@ -888,7 +894,7 @@ it('shows five bots, puts the newest pins first, and searches beyond the collaps
   expect(names()).toEqual(['Bot 6', 'Bot 5', 'Bot 0', 'Bot 1', 'Bot 2']);
   expect(screen.getByRole('button', { name: 'Bot 6', exact: true }).querySelector('.bt-basic-pinned')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Bot 6' }));
-  expect(within(screen.getByRole('dialog', { name: 'Actions for Bot 6' })).getByRole('button', { name: 'Unpin bot' })).toBeTruthy();
+  expect(within(await screen.findByRole('dialog', { name: 'Actions for Bot 6' })).getByRole('button', { name: 'Unpin bot' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Bots', exact: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Bots', exact: true }));
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -960,15 +966,15 @@ it('pins and unpins a bot from its Basic row menu', async () => {
   const actions = await screen.findByRole('button', { name: 'Actions for Scout' });
   const row = screen.getByRole('button', { name: 'Scout', exact: true });
   const rows = () => screen.getByRole('region', { name: 'Bots' }).querySelectorAll('.bt-basic-row');
-  const choose = (name: string) => {
+  const choose = async (name: string) => {
     fireEvent.click(actions);
-    const menu = screen.getByRole('dialog', { name: 'Actions for Scout' });
+    const menu = await screen.findByRole('dialog', { name: 'Actions for Scout' });
     fireEvent.click(within(menu).getByRole('button', { name }));
   };
-  choose('Pin bot');
+  await choose('Pin bot');
   await waitFor(() => expect(rows()[0]).toBe(row));
   expect(row.querySelector('.bt-basic-pinned')).toBeTruthy();
-  choose('Unpin bot');
+  await choose('Unpin bot');
   await waitFor(() => expect(rows()[1]).toBe(row));
   expect(row.querySelector('.bt-basic-pinned')).toBeNull();
   expect(row.getAttribute('aria-current')).toBe('page');
