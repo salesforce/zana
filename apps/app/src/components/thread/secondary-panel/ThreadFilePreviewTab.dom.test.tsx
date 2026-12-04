@@ -334,6 +334,16 @@ describe('HTML file preview', () => {
     expect(mocks.hostFileContent).not.toHaveBeenCalled();
   });
 
+  it('shows a document card for a PDF instead of its base64 as text', () => {
+    // The host reads a .pdf as base64; with no binary classification the renderer printed
+    // that base64 as a text preview (#1018). It takes the binary card, without reading the file.
+    const view = render(<ThreadFilePreviewTab path="output/catalogue-compliance-report.pdf" threadId="t1" />);
+    expect(view.getByText('PDF document')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Download file' })).toBeTruthy();
+    expect(mocks.readFile).not.toHaveBeenCalled();
+    expect(mocks.hostFileContent).not.toHaveBeenCalled();
+  });
+
   it('opens on the source when a line is targeted and forgets the choice for another file', async () => {
     mocks.hostFileContent.mockResolvedValue({ content: '<p>a</p>\n<p>b</p>', encoding: 'utf8' });
     const view = render(<ThreadFilePreviewTab path="a.htm" threadId="t1" lineNumber={2} />);
