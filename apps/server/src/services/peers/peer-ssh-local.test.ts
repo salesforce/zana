@@ -131,6 +131,8 @@ describe('default self-test', () => {
         kill: () => undefined
       };
       const socket = createServer();
+      // A fake listener losing a port race must not become a process-level uncaught exception.
+      socket.on('error', () => undefined);
       socket.listen(path);
       return { exited: new Promise(() => undefined), kill: () => { socket.close(); } };
     }
@@ -141,6 +143,7 @@ describe('default self-test', () => {
       client.pipe(upstream); upstream.pipe(client);
       client.on('error', () => upstream.destroy()); upstream.on('error', () => client.destroy());
     });
+    server.on('error', () => undefined);
     server.listen(Number(localPort), '127.0.0.1');
     return { exited: new Promise(() => undefined), kill: () => { server.close(); server.closeAllConnections?.(); } };
   };

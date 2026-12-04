@@ -44,7 +44,7 @@ patchedDependencies:
 
 # Patched compatible releases for transitive editor and Expo tooling dependencies.
 overrides:
-  dompurify: 3.4.17
+  dompurify: 3.5.1
   '@earendil-works/pi-coding-agent>undici': 8.12.4
   'shell-quote@<1.11.0': 1.11.0
   'cross-spawn@<7.1.0': 7.1.2
