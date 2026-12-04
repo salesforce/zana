@@ -305,9 +305,9 @@ it('creates a prefilled starter and saves record actions on an existing custom b
   render(<BotsPanel />);
   const templates = await screen.findByRole('button', { name: 'Start from template' });
   fireEvent.click(templates);
-  fireEvent.click(screen.getByRole('option', { name: 'Meeting Prep' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Meeting Prep' }));
   fireEvent.click(templates);
-  fireEvent.click(screen.getByRole('option', { name: 'Custom bot' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Custom bot' }));
   expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('');
   fireEvent.keyDown(templates, { key: 'ArrowDown' });
   const search = screen.getByRole('textbox', { name: 'Search templates' });
@@ -350,12 +350,12 @@ it('lets a user personalize a starter role before creating the bot', async () =>
   render(<BotsPanel />);
   const templates = await screen.findByRole('button', { name: 'Start from template' });
   fireEvent.click(templates);
-  fireEvent.click(screen.getByRole('option', { name: 'Personal assistant' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Personal assistant' }));
   const name = screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
   expect(name.value).toBe('Personal assistant');
   fireEvent.change(name, { target: { value: 'My assistant' } });
   fireEvent.click(templates);
-  fireEvent.click(screen.getByRole('option', { name: 'Meeting brief' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Meeting brief' }));
   expect(name.value).toBe('My assistant');
   const role = screen.getByRole('textbox', { name: 'Personality and role' }) as HTMLTextAreaElement;
   expect(role.value).toContain('meeting I select');
@@ -644,7 +644,7 @@ it('picks provider, model and project from the host catalog', async () => {
   await screen.findByText('gone (unavailable)');
   expect(screen.getByRole('button', {name: 'Project'}).textContent).toBe('Default Project');
   fireEvent.click(provider);
-  fireEvent.click(screen.getByRole('option', { name: 'Claude Code' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Claude Code' }));
   await waitFor(() => expect(catalog).toHaveBeenCalledWith({ providerId: 'claude-code', projectId: 'p1', hostId: '' }));
   fireEvent.click(screen.getByRole('button', {name:'Model'}));
   fireEvent.click(await screen.findByRole('option', {name:'sonnet'}));
@@ -692,7 +692,7 @@ it('shows the pinned machine when offline and clears the pin when changing proje
   expect(screen.getByRole('option', { name: 'Project default · This Mac' })).toBeTruthy();
   fireEvent.keyDown(machine, { key: 'Escape' });
   fireEvent.click(screen.getByRole('button', { name: 'Project' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Other Project' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Other Project' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { projectId: 'p2', hostId: '' } }));
 });
@@ -703,14 +703,14 @@ it('accepts a custom model ID when the catalog is unavailable', async () => {
   fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t load providers: host offline'.replace('’', "'"));
   fireEvent.click(screen.getByRole('button', {name:'Model'}));
-  fireEvent.click(screen.getByRole('option', {name:'Custom model…'}));
+  fireEvent.click(await screen.findByRole('option', {name:'Custom model…'}));
   const model = screen.getByLabelText('Model ID') as HTMLInputElement;
   expect(model.value).toBe('gpt-x');
   fireEvent.change(model, {target: {value:'custom/model'}});
   fireEvent.click(screen.getByText('Save'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {bot:'scout', patch:{model:'custom/model'}}));
   fireEvent.click(screen.getByRole('button', {name: 'Model'}));
-  fireEvent.click(screen.getByRole('option', {name: 'Default'}));
+  fireEvent.click(await screen.findByRole('option', {name: 'Default'}));
   expect(screen.queryByLabelText('Model ID')).toBeNull();
 });
 
@@ -1094,9 +1094,9 @@ it('converts an existing AI prompt to a ten-minute price check in place', async 
   fireEvent.click(within(group).getByText('Edit routine'));
   const form = within(screen.getByRole('form', { name: 'Edit routine' }));
   fireEvent.click(form.getByRole('button', { name: 'Action' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Price check' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Price check' }));
   fireEvent.click(form.getByRole('button', { name: 'When' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Every 10 minutes' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Every 10 minutes' }));
   expect(form.getByText(/Posts directly to main chat/)).toBeTruthy();
   fireEvent.change(form.getByLabelText('Asset'), { target: { value: 'ETH' } });
   fireEvent.change(form.getByLabelText('Quote currencies'), { target: { value: 'USD, EUR' } });

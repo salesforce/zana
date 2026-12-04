@@ -49,7 +49,7 @@ it('creates, filters, replaces and deletes shared items without prompting for a 
   await click(card);
   expect(screen.getByRole('button', { name: 'Billing contact' }).textContent).toBe('Casey Chen');
   await click('Billing contact');
-  fireEvent.click(screen.getByRole('option', { name: 'None' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'None' }));
   await click('Replace Security code (optional)');
   await click('Save item');
   await click(card);
