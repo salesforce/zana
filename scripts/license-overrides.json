@@ -1,0 +1,11 @@
+{
+  "$comment": "Corrections for packages whose package.json omits or misreports a license that their shipped license file states. Not exceptions: an override means the package is permissive and the metadata is wrong; license-exceptions.json means the package is outside the allowlist. An override applies only when pnpm reports the license as Unknown AND the name and every installed version match an entry here, so a new version fails until someone re-checks its license file. Tracked by https://github.com/salesforce/zana/issues/1035.",
+  "overrides": [
+    {
+      "name": "khroma",
+      "version": "2.1.0",
+      "license": "MIT",
+      "evidence": "package.json has license null; the shipped license file reads \"The MIT License (MIT) Copyright (c) 2019-present Fabio Spampinato, Andrew Maney\". https://github.com/salesforce/zana/issues/1049"
+    }
+  ]
+}
