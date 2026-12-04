@@ -8,6 +8,8 @@ Sign in with the account button in the desktop sidebar. Open the menu on an exis
 
 To start with documents alone, choose **New shared project** (the **+** beside **Shared with me**). Teammates open **Projects → Shared with me → Project name → Assets** on their own desktop. This works without a local folder or the publisher's computer being online.
 
+Click the chevron beside **Shared with me** to collapse or expand the list.
+
 Use **Upload file** in Assets, or open an individual file in a thread's preview and choose **Add to Assets**. The latter publishes a snapshot of that file. Select a published file to open its version history and review it in Connect. To replace an existing file, use **Publish a new version** there. **Manage access** opens the Project's named grants and visibility controls.
 
 ## Use shared files from an agent

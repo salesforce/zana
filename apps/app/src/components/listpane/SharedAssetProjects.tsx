@@ -42,8 +42,9 @@ export function SharedAssetProjects({
           type="button"
           className="machine-project-name"
           aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={() => setCollapsed((wasCollapsed) => !wasCollapsed)}
         >
+          <ChevronRight size={13} className="machine-project-chevron" aria-hidden="true" />
           <Users size={14} />
           <span>Shared with me</span>
           <small>{rows.length}</small>

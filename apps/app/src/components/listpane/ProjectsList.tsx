@@ -1404,7 +1404,7 @@ export function ProjectsList({
                     openMachineMenu(group.machine!.id, event.currentTarget, rect.left, rect.bottom);
                   }}>
                   <button type="button" className="machine-project-disclosure" aria-label={`${machineCollapsed && !filter ? 'Expand' : 'Collapse'} ${group.machine.name}`} aria-expanded={!machineCollapsed || Boolean(filter)} onClick={() => toggleSection(sectionKey)}>
-                    <ChevronRight size={13} className={!machineCollapsed || filter ? 'open' : ''} />
+                    <ChevronRight size={13} className="machine-project-chevron" aria-hidden="true" />
                   </button>
                   <button type="button" className="machine-project-name" aria-label={group.machine.name} aria-expanded={!machineCollapsed || Boolean(filter)} onClick={() => toggleSection(sectionKey)}>
                     {group.machine.primary ? <Laptop size={15} /> : <Server size={15} />}

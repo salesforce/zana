@@ -3,11 +3,12 @@
 .machine-project-heading:hover { background: var(--bg-hover); }
 .machine-project-heading button { border: 0; background: none; color: var(--text-muted); cursor: pointer; }
 .machine-project-disclosure { display: grid; place-items: center; width: 18px; height: 24px; padding: 0; }
-.machine-project-disclosure svg { transition: transform .15s; }
-.machine-project-disclosure svg.open { transform: rotate(90deg); }
+.machine-project-chevron { transition: transform .15s; }
+.machine-project-heading [aria-expanded='true'] > .machine-project-chevron { transform: rotate(90deg); }
 .machine-project-name { display: flex; align-items: center; gap: 7px; padding: 3px 0; flex: 1; min-width: 0; text-align: left; font-size: 12px; font-weight: 550; }
 .machine-project-name > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .machine-project-name > svg { flex-shrink: 0; }
+.machine-project-name > .machine-project-chevron { width: 14px; }
 .machine-project-name small { font-size: 10px; font-weight: 400; color: var(--text-muted); margin-left: auto; }
 .machine-project-status { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--text-muted); }
 .machine-project-status.online { background: var(--success, #28834a); }
