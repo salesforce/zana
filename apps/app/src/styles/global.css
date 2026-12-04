@@ -14351,16 +14351,6 @@ body.resizing-col .explorer-resizer:active::after {
   cursor: pointer;
 }
 
-.agents-view-toggle-btn.agents-view-toggle-squads {
-  display: inline-flex;
-  width: auto;
-  gap: 5px;
-  padding-inline: 7px;
-  white-space: nowrap;
-  font-size: 11px;
-  font-weight: 600;
-}
-
 /* Compact running-count pip on the Calendar toggle — same gold pulse as the
    sidebar Scheduler badge, sized to the 26×24 control so a hidden working
    scheduled job is still obvious. */

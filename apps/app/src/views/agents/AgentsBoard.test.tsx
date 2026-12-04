@@ -38,7 +38,7 @@ describe('AgentsBoard', () => {
     expect(board).toContain('<ScheduledColumnToggle />');
 
     const emptyStart = board.indexOf('fleet.length === 0 && executions.length === 0 ? (');
-    const filterStart = board.indexOf('isGlobal && visibleFleet.length === 0');
+    const filterStart = board.indexOf('q && visibleFleet.length === 0 && boardExecutions.length === 0');
     expect(emptyStart).toBeGreaterThan(-1);
     expect(filterStart).toBeGreaterThan(emptyStart);
     const emptyBranch = board.slice(emptyStart, filterStart);

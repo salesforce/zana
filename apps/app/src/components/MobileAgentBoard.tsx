@@ -11,9 +11,10 @@ export interface MobileAgentLane {
 }
 
 /** All agent statuses share one roster. The status sheet narrows the same list. */
-export function MobileAgentBoard({ lanes, search, renderLane }: {
+export function MobileAgentBoard({ lanes, search, cohorts, renderLane }: {
   lanes: readonly MobileAgentLane[];
   search?: ReactNode;
+  cohorts?: ReactNode;
   renderLane(key?: LaneKey): ReactNode;
 }) {
   const [selection, setSelection] = useState<LaneKey>();
@@ -40,6 +41,7 @@ export function MobileAgentBoard({ lanes, search, renderLane }: {
           <ListFilter size={16} aria-hidden="true" /><span>{active?.label ?? 'Filter'}</span>
         </button>
       </div>
+      {cohorts}
       {filterOpen && <MobileActionSheet title="Filter by status" onClose={() => setFilterOpen(false)}>
         <button type="button" aria-pressed={!active} onClick={() => select()}>
           <ListFilter size={16} aria-hidden="true" /> All agents
