@@ -206,31 +206,32 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
   } });
   render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
   const row = await screen.findByRole('button', { name: 'Fresh Not started · Thread' });
-  const actions = screen.getByRole('button', { name: 'Actions for Fresh' });
+  // Re-query: the row can remount when the list refreshes after pin/unpin.
+  const actions = () => screen.getByRole('button', { name: 'Actions for Fresh' });
   const menu = () => screen.getByRole('dialog', { name: 'Actions for Fresh' });
   const choose = (name: string) => fireEvent.click(within(menu()).getByRole('button', { name }));
 
   fireEvent.contextMenu(row);
   expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' }));
   fireEvent.keyDown(menu(), { key: 'Escape' });
-  expect(document.activeElement).toBe(actions);
-  fireEvent.click(actions);
+  expect(document.activeElement).toBe(actions());
+  fireEvent.click(actions());
   fireEvent.pointerDown(screen.getByRole('button', { name: 'Bots', exact: true }));
   expect(screen.queryByRole('dialog', { name: 'Actions for Fresh' })).toBeNull();
 
-  fireEvent.click(actions);
+  fireEvent.click(actions());
   choose('Pin bot');
   await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[0]).toBe(row));
   expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'fresh', patch: { pinned: true } });
-  fireEvent.click(actions);
+  fireEvent.click(actions());
   choose('Unpin bot');
   await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[1]).toBe(row));
 
-  fireEvent.click(actions);
+  fireEvent.click(actions());
   choose('Open bot profile');
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'fresh' });
   expect(openThread).not.toHaveBeenCalled();
-  fireEvent.click(actions);
+  fireEvent.click(actions());
   choose('Open chat');
   await waitFor(() => expect(openThread).toHaveBeenCalledWith('fresh-thread'));
 });
