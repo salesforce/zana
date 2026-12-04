@@ -40,9 +40,14 @@ it('uses remote HOME, browses the fixed host and creates with a stable request I
 it('states the parent folder rule up front, before any submit', () => {
   setup();
   const rule = screen.getByTestId('parent-folder-rule').textContent ?? '';
-  expect(rule).toContain('home folder or inside a project you have already added');
+  expect(rule).toContain('home folder, or inside a project you have already added');
+  expect(rule).not.toContain('clones repositories');
   expect(rule).toContain('Open existing folder');
   expect(h.create).not.toHaveBeenCalled();
+});
+it('names the clone folder in the rule only on the primary machine', () => {
+  setup({ ...group, primary: true });
+  expect(screen.getByTestId('parent-folder-rule').textContent).toContain('home folder, inside the folder Zana clones repositories into, or inside a project');
 });
 it('keeps typed paths during late initialization and preserves errors and inputs', async () => {
   let resolve!: (value: any) => void;

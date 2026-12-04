@@ -17,7 +17,7 @@ const createInput = z.object({
   operationId: z.string().uuid()
 }).strict();
 const operations = new WeakMap<ProductHttpContext, Map<string, { input: string; createdAt: number; result: Promise<Project> }>>();
-const PARENT_OUTSIDE_ALLOWED_MESSAGE = 'Choose a parent folder inside this machine’s home folder or inside a project you have already added. To use another location, create the folder yourself and add it with Open existing folder.';
+const PARENT_OUTSIDE_ALLOWED_MESSAGE = 'Choose a parent folder inside this machine’s home folder, inside the folder Zana clones repositories into (this computer only), or inside a project you have already added. To use another location, create the folder yourself and add it with Open existing folder.';
 const pathTools = (path: string) => /^[A-Za-z]:[\\/]|^\\\\/.test(path) ? win32 : posix;
 function contains(root: string, path: string): boolean {
   const tools = pathTools(root), rel = tools.relative(root, path);
