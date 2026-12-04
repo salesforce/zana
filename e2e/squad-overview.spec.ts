@@ -1,4 +1,3 @@
-import { choosePicklistValue } from './fixtures/picklist.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
@@ -44,7 +43,7 @@ async function click(page: Page, target: Locator) {
   await target.click();
 }
 
-test('Squads shows Squad runs only, filters both views and opens the real blocker', async ({ app }, testInfo) => {
+test('The shared Agents filter follows view changes and Squads opens the real blocker', async ({ app }, testInfo) => {
   const page = app.window;
   const ctx = createJobTeamContext(app, { tmpPrefix: 'atlas-website-' });
   try {
@@ -62,7 +61,8 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     });
     const dialog = page.getByRole('dialog', { name: /E2E start Job Team/ });
     if (await dialog.isVisible()) await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    const secondDir = join(app.home, 'release-templates');
+    const secondProjectName = 'release-templates';
+    const secondDir = join(app.home, secondProjectName);
     mkdirSync(secondDir);
     const second = await page.evaluate((path) => window.cc.projects.add(path), secondDir);
     if (!second.ok) throw new Error(second.message);
@@ -70,13 +70,23 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await createSolo(page, second.value.id, 'Review announcement template');
 
     await page.getByTestId('nav-agents').click();
+    const boardView = page.getByRole('button', { name: 'Board view', exact: true });
+    const listView = page.getByRole('button', { name: 'List view', exact: true });
     const squadsView = page.getByRole('button', { name: 'Squads view', exact: true });
-    await expect(squadsView).toHaveText('Squads');
+    const search = page.getByLabel('Filter agents', { exact: true });
+    const clearSearch = page.getByRole('button', { name: 'Clear filter', exact: true });
+    await expect(squadsView).toHaveText('');
+    await expect(squadsView.locator('svg')).toBeVisible();
+    await expect(search).toBeVisible();
     await squadsView.click();
     const squads = page.getByRole('region', { name: 'Squads', exact: true });
-    await expect(squads.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    const project = squads.getByRole('button', { name: 'Project', exact: true });
-    await expect(project).toHaveText('All projects');
+    const overviewView = squads.getByRole('button', { name: 'Overview', exact: true });
+    const mapView = squads.getByRole('button', { name: 'Map', exact: true });
+    const map = squads.getByRole('region', { name: 'Squad map' });
+    await expect(overviewView).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.agents-board-toolbar').getByLabel('Filter agents', { exact: true })).toBeVisible();
+    await expect(squads.getByRole('searchbox')).toHaveCount(0);
+    await expect(squads.getByRole('button', { name: 'Project', exact: true })).toHaveCount(0);
     const attention = squads.getByRole('button', { name: /Needs you Which label/ });
     const runCard = squads.getByRole('region', { name: runTitle, exact: true });
     const release = squads.getByRole('region', { name: 'Review release notes', exact: true });
@@ -91,7 +101,6 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await expect(workers.getByRole('button', { name: /Atlas Researcher Worker 1/ })).toBeVisible();
     await expect(workers.getByRole('button', { name: /Atlas Researcher Worker 2/ })).toBeVisible();
     if (!recording) await page.screenshot({ path: testInfo.outputPath('squad-overview.png') });
-    await choosePicklistValue(project, projectId);
 
     const demo = recording ? await createDemoVideo(page, []) : undefined;
     if (demo) {
@@ -119,32 +128,51 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await caption('Needs you counts the two runs. Each question opens its own reply form.');
     await click(page, squads.getByRole('button', { name: '2 All', exact: true }));
 
-    const search = squads.getByRole('searchbox', { name: 'Search Squad runs and members' });
+    await click(page, boardView);
     await search.fill('release checklist');
+    await expect(page.locator('.agent-card.is-thread', { hasText: 'Draft release checklist' })).toBeVisible();
+    await expect(page.locator('.agent-card.is-thread', { hasText: 'Review announcement template' })).toBeHidden();
+    await click(page, listView);
+    await expect(search).toHaveValue('release checklist');
+    await expect(page.locator('.agent-monitor-row.is-thread', { hasText: 'Draft release checklist' })).toBeVisible();
+    await expect(page.locator('.agent-monitor-row.is-thread', { hasText: 'Review announcement template' })).toBeHidden();
+    await click(page, squadsView);
+    await expect(search).toHaveValue('release checklist');
     await expect(squads.getByText('No matching Squad runs', { exact: true })).toBeVisible();
+    await click(page, clearSearch);
+    await expect(search).toHaveValue('');
+    await expect(release).toBeVisible();
+
     await search.fill('Atlas Researcher');
     const researcher = runCard.getByRole('button', { name: /Atlas Researcher/ }).first();
     await expect(researcher).toBeVisible();
-    await caption('Search finds Squad runs and their members in the selected project.');
+    await expect(runCard.locator('.squad-roster-row[data-role="coordinator"]')).toHaveCount(0);
+    await caption('The toolbar filter stays in place when you switch views. In Squads, it finds runs and their members.');
     await click(page, researcher);
     const details = squads.getByRole('complementary', { name: 'Agent details' });
     await expect(details.getByRole('heading', { name: 'Atlas Researcher' })).toBeFocused();
     await caption('Select a Squad member to see their status and open their thread or terminal.');
     await click(page, details.getByRole('button', { name: 'Close agent details' }));
     await expect(researcher).toBeFocused();
-    await search.clear();
 
-    await choosePicklistValue(project, second.value.id);
-    await expect(squads.getByText('No Squad runs in this project', { exact: true })).toBeVisible();
+    await click(page, mapView);
+    await expect(search).toHaveValue('Atlas Researcher');
+    await expect(map.locator('.squad-flow-node-label', { hasText: 'Atlas Researcher' }).first()).toBeVisible();
+    await expect(map.locator('.squad-flow-node--orch')).toHaveCount(0);
+    await click(page, overviewView);
+    await expect(search).toHaveValue('Atlas Researcher');
+
+    await search.fill(secondProjectName);
+    await expect(squads.getByText('No matching Squad runs', { exact: true })).toBeVisible();
     await expect(squads.getByText('Review announcement template', { exact: true })).toBeHidden();
     await expect(attention).toBeHidden();
-    await caption('Switch projects from the same view.', 2700);
-    await choosePicklistValue(project, '');
-    await expect(project).toHaveText('All projects');
+    await search.fill(ctx.projectName);
     await expect(attention).toBeVisible();
+    await caption('Type a project name to find its Squad runs.', 2700);
+    await click(page, clearSearch);
+    await expect(search).toHaveValue('');
 
-    await click(page, squads.getByRole('button', { name: 'Map', exact: true }));
-    const map = squads.getByRole('region', { name: 'Squad map' });
+    await click(page, mapView);
     await expect(map.locator('path.squad-flow-edge').first()).toBeVisible({ timeout: 15_000 });
     await expect(map.getByText('Work dependency', { exact: true })).toBeVisible();
     await expect(map.locator('.squad-flow-node-blocker')).toHaveCount(0);
@@ -265,7 +293,6 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await expect(closeRun).toBeFocused();
     await expect.poll(coordinatorIsLive).toBe(true);
 
-    const boardView = page.getByRole('button', { name: 'Board view', exact: true });
     const runActions = page.getByRole('button', { name: `Run actions for ${runTitle}`, exact: true });
     await click(page, boardView);
     await click(page, runActions);
@@ -284,6 +311,18 @@ test('Squads shows Squad runs only, filters both views and opens the real blocke
     await caption('Kanban now shows the same run state.', 2800);
     await demo?.finish();
     if (demo) await demo.flash();
+    if (!recording) {
+      await page.locator('.sidebar-projects').getByRole('button', { name: `Open ${secondProjectName}`, exact: true }).click();
+      await page.getByTestId('project-nav-agents').click();
+      await expect(page.locator('.agent-card.is-thread', { hasText: 'Review announcement template' })).toBeVisible();
+      await expect(page.locator('.agent-card.is-thread', { hasText: 'Draft release checklist' })).toBeHidden();
+      await search.fill(ctx.projectName);
+      await click(page, squadsView);
+      await expect(search).toHaveValue(ctx.projectName);
+      await click(page, clearSearch);
+      await expect(squads.getByText('No Squad runs in this project', { exact: true })).toBeVisible();
+      await expect(release).toBeHidden();
+    }
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n${readCoordinatorLog(ctx).slice(-10_000)}`, { cause: error });
   } finally {

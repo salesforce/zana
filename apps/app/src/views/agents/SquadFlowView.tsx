@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { hasDesktopBridge } from '@/lib/app-surface';
-import { ArrowRight, ChevronRight, GitPullRequest, Hash, LayoutList, Search, Workflow } from 'lucide-react';
+import { ArrowRight, ChevronRight, GitPullRequest, Hash, LayoutList, Workflow } from 'lucide-react';
 import type { ExecutionBoardProjection, SquadFlowNode } from '@zana-ai/zcc-domain/product';
 import {
   useData,
@@ -38,11 +38,6 @@ import { CloseSquadRunDialog } from '@/components/CloseSquadRunDialog';
 import { PopoverPicklist } from '@/components/ui/PopoverPicklist';
 
 export { nodeActivity, STREAMING_FRESH_MS } from './squadFlowPresentation';
-
-/** Keep a valid Project selection; the empty value represents All projects. */
-export function reconcileSquadSelection(previous: string, projects: readonly { id: string }[]): string {
-  return projects.some((project) => project.id === previous) ? previous : '';
-}
 
 /**
  * The Agents board's "Flow" view: for each project with a live squad, render the
@@ -639,13 +634,18 @@ export function SquadGraph({ graph, projectName, onInspectExecution, pannable = 
 }
 
 interface SquadFlowViewProps {
-  /** Scope to one project. The global board offers a project picker. */
+  /** Scope to one project; the global board includes all projects. */
   projectId?: string;
+  searchQuery?: string;
+  onClearSearch?: () => void;
+  searchInputRef?: RefObject<HTMLInputElement | null>;
   onInspectExecution?: (projectId: string, executionId: string) => void;
   onDismissExecution?: (executionId: string) => void;
 }
 
-export function SquadFlowView({ projectId, onInspectExecution, onDismissExecution }: SquadFlowViewProps = {}) {
+export function SquadFlowView({
+  projectId, searchQuery = '', onClearSearch, searchInputRef, onInspectExecution, onDismissExecution
+}: SquadFlowViewProps = {}) {
   const compact = useCompactLayout();
   const navigate = useNavigate();
   const terminals = useData((s) => s.terminals);
@@ -702,10 +702,6 @@ export function SquadFlowView({ projectId, onInspectExecution, onDismissExecutio
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [projectId, projects]);
 
-  const [selectedId, setSelectedId] = useState('');
-  const selected = projectId ?? reconcileSquadSelection(selectedId, projects);
-  if (!projectId && selected !== selectedId) setSelectedId(selected);
-
   // Each run belongs to one project even when the view spans every Project.
   const { runs, mergedGraphs, builtAt } = useMemo(() => {
     const builtAt = Date.now();
@@ -713,7 +709,7 @@ export function SquadFlowView({ projectId, onInspectExecution, onDismissExecutio
     const mergedGraphs = new Map<string, FlowGraph>();
     for (const project of projects) {
       const pid = project.id;
-      if (selected && selected !== pid) continue;
+      if (projectId && projectId !== pid) continue;
       const sessions = agentViewTerminals(terminals[pid], includeScheduled);
       const projectAgents = agents.filter((agent) => agent.projectId === pid);
       const participants = threadParticipantsByProject.get(pid);
@@ -768,18 +764,20 @@ export function SquadFlowView({ projectId, onInspectExecution, onDismissExecutio
     runs.sort((a, b) => b.startedAt - a.startedAt);
     return { runs, mergedGraphs, builtAt };
   }, [
-    selected, projects, view, flowAllOrganization, terminals, agents, messages, statusById,
+    projectId, projects, view, flowAllOrganization, terminals, agents, messages, statusById,
     sinceById, subagentsById, subagentChildrenById, executions, includeScheduled, threadParticipantsByProject
   ]);
 
   return (
     <SquadSurface
-      key={selected}
+      key={projectId}
       compact={compact}
       view={view}
       setView={setView}
-      allProjects={!selected}
-      projectPicker={projectId ? undefined : { selected, projects, onSelect: setSelectedId }}
+      allProjects={!projectId}
+      searchQuery={searchQuery}
+      onClearSearch={onClearSearch}
+      searchInputRef={searchInputRef}
       mergedGraphs={mergedGraphs}
       runs={runs}
       now={builtAt}
@@ -813,11 +811,9 @@ interface SquadSurfaceProps {
   view: 'overview' | 'map';
   setView: (view: 'overview' | 'map') => void;
   allProjects: boolean;
-  projectPicker?: {
-    selected: string;
-    projects: readonly { id: string; name: string }[];
-    onSelect: (id: string) => void;
-  };
+  searchQuery: string;
+  onClearSearch?: () => void;
+  searchInputRef?: RefObject<HTMLInputElement | null>;
   mergedGraphs: ReadonlyMap<string, FlowGraph>;
   runs: SquadRun[];
   now: number;
@@ -826,16 +822,28 @@ interface SquadSurfaceProps {
   onOpenMember: (projectId: string, node: SquadFlowNode) => void;
 }
 
-function SquadSurface({ compact, view, setView, allProjects, projectPicker, mergedGraphs, runs, now, onInspectExecution, onDismissExecution, onOpenMember }: SquadSurfaceProps) {
-  const [search, setSearch] = useState('');
+function SquadSurface({
+  compact, view, setView, allProjects, searchQuery, onClearSearch, searchInputRef,
+  mergedGraphs, runs, now, onInspectExecution, onDismissExecution, onOpenMember
+}: SquadSurfaceProps) {
   const [filter, setFilter] = useState<SquadStatusFilter>('all');
   const [selectedRun, setSelectedRun] = useState(ALL_SQUADS);
-  const [selectedMember, setSelectedMember] = useState<{ runId: string; sessionId: string }>();
+  const [selectedMember, setSelectedMember] = useState<{ runId: string; sessionId: string; searchQuery: string }>();
   const [runToClose, setRunToClose] = useState<{ execution: ExecutionBoardProjection; trigger: HTMLButtonElement }>();
   const trigger = useRef<HTMLButtonElement>(null);
   const activeFilter = useRef<HTMLButtonElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const query = search.trim().toLowerCase();
+  const activeDisplay = useRef<HTMLButtonElement>(null);
+  const restoreFocusAfterClose = useRef(false);
+
+  if (selectedMember && selectedMember.searchQuery !== searchQuery) setSelectedMember(undefined);
+
+  useLayoutEffect(() => {
+    if (!restoreFocusAfterClose.current) return;
+    restoreFocusAfterClose.current = false;
+    (activeFilter.current ?? searchInputRef?.current ?? activeDisplay.current)?.focus({ preventScroll: true });
+  }, [runToClose, searchInputRef]);
+
+  const query = searchQuery.trim().toLowerCase();
   const mapOnly = view === 'map';
   const matchingRuns = runs.flatMap((run) => {
     const question = squadQuestion(run.execution);
@@ -908,31 +916,15 @@ function SquadSurface({ compact, view, setView, allProjects, projectPicker, merg
     }}>
       <header className="squad-overview-header">
         <h1>Squads</h1>
-        {projectPicker && projectPicker.projects.length > 0 && (
-          <label className="squad-select">Project
-            <PopoverPicklist ariaLabel="Project" value={projectPicker.selected} onChange={projectPicker.onSelect}
-              options={[{ value: '', label: 'All projects' }, ...projectPicker.projects.map(project => ({ value: project.id, label: project.name }))]}
-            />
-          </label>
-        )}
-      </header>
-      <div className="squad-overview-tools">
         <div className="squad-view-switch" role="group" aria-label="Squad display">
-          <button type="button" aria-pressed={!mapOnly} onClick={() => setView('overview')}><LayoutList size={15} aria-hidden="true" />Overview</button>
-          <button type="button" aria-pressed={mapOnly} onClick={() => {
+          <button type="button" ref={mapOnly ? undefined : activeDisplay} aria-pressed={!mapOnly} onClick={() => setView('overview')}><LayoutList size={15} aria-hidden="true" />Overview</button>
+          <button type="button" ref={mapOnly ? activeDisplay : undefined} aria-pressed={mapOnly} onClick={() => {
             if (filter === 'done') changeFilter('all');
             clearMember();
             setView('map');
           }}><Workflow size={15} aria-hidden="true" />Map</button>
         </div>
-        <label className="squad-search">
-          <Search size={15} aria-hidden="true" />
-          <input type="search" ref={searchInput} aria-label="Search Squad runs and members" placeholder="Search Squad runs and members…" value={search} onChange={(event) => {
-            setSearch(event.target.value);
-            clearMember();
-          }} />
-        </label>
-      </div>
+      </header>
       {hasContent && (
         <div className="squad-status-filters" role="group" aria-label="Filter Squad runs">
           {mainSquadFilters.map((status) => (
@@ -985,7 +977,7 @@ function SquadSurface({ compact, view, setView, allProjects, projectPicker, merg
                     selectedId={detailRun === run ? selectedMember?.sessionId : undefined}
                     onSelect={(node, button) => {
                       trigger.current = button;
-                      setSelectedMember({ runId: run.id, sessionId: node.sessionId });
+                      setSelectedMember({ runId: run.id, sessionId: node.sessionId, searchQuery });
                     }}
                     questionPinned={!!run.question} />
                 </section>
@@ -1002,7 +994,11 @@ function SquadSurface({ compact, view, setView, allProjects, projectPicker, merg
               <strong>{hasContent
                 ? filter === 'done' && !query ? 'No completed Squad runs' : 'No matching Squad runs'
                 : allProjects ? 'No Squad runs' : 'No Squad runs in this project'}</strong>
-              {hasContent && <button type="button" className="btn" onClick={() => { setSearch(''); changeFilter('all'); }}>Clear filters</button>}
+              {hasContent && filter !== 'all' && <button type="button" className="btn" onClick={() => {
+                onClearSearch?.();
+                changeFilter('all');
+                (searchInputRef?.current ?? activeDisplay.current)?.focus();
+              }}>Clear filters</button>}
             </div>
           )}
         </div>
@@ -1020,10 +1016,10 @@ function SquadSurface({ compact, view, setView, allProjects, projectPicker, merg
             setRunToClose(undefined);
           }}
           onClosed={() => {
+            restoreFocusAfterClose.current = true;
             onDismissExecution(runToClose.execution.executionId);
             setRunToClose(undefined);
             clearMember();
-            (activeFilter.current ?? searchInput.current)?.focus({ preventScroll: true });
           }}
         />
       )}

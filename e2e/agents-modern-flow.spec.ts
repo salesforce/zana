@@ -1,4 +1,3 @@
-import { choosePicklistValue } from './fixtures/picklist.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
@@ -15,7 +14,7 @@ async function createProjectWithModernThread(app: { home: string; window: Page }
   mkdirSync(projectPath, { recursive: true });
   const project = await app.window.evaluate((path) => window.cc.projects.add(path), projectPath);
   if (!project.ok) throw new Error(`Project registration failed: ${project.error}`);
-  const thread = await app.window.evaluate(async (projectId) => {
+  return app.window.evaluate(async (projectId) => {
     const response = await fetch('/api/v1/threads', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ projectId, providerId: 'fake', title: 'Modern Flow E2E', input: 'Complete this turn' })
@@ -23,7 +22,6 @@ async function createProjectWithModernThread(app: { home: string; window: Page }
     if (!response.ok) throw new Error(await response.text());
     return (await response.json()).value;
   }, project.value.id);
-  return { project, thread };
 }
 
 async function archiveThread(window: Page, threadId: string) {
@@ -36,7 +34,7 @@ async function archiveThread(window: Page, threadId: string) {
 
 test('A standalone Modern thread stays in Agents List and out of both Squad views', async ({ app }) => {
   const { window } = app;
-  const { project, thread } = await createProjectWithModernThread(app);
+  const thread = await createProjectWithModernThread(app);
 
   try {
     await expect.poll(() => window.evaluate(async (id) => {
@@ -52,11 +50,10 @@ test('A standalone Modern thread stays in Agents List and out of both Squad view
 
     const overview = window.getByRole('region', { name: 'Squads', exact: true });
     await expect(overview.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await choosePicklistValue(overview.getByRole('button', { name: 'Project', exact: true }), project.value.id);
-    await expect(overview.getByText('No Squad runs in this project', { exact: true })).toBeVisible();
+    await expect(overview.getByText('No Squad runs', { exact: true })).toBeVisible();
     await expect(overview.getByText('Modern Flow E2E', { exact: true })).toBeHidden();
     await overview.getByRole('button', { name: 'Map', exact: true }).click();
-    await expect(overview.getByText('No Squad runs in this project', { exact: true })).toBeVisible();
+    await expect(overview.getByText('No Squad runs', { exact: true })).toBeVisible();
     await expect(overview.getByText('Modern Flow E2E', { exact: true })).toBeHidden();
 
     await window.getByLabel('List view').click();
