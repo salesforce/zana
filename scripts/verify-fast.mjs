@@ -25,7 +25,10 @@ export function verifyFast({ root = process.cwd(), run = spawnCommand } = {}) {
   return result.status ?? 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  try { assertNodeMajor(); } catch (error) { console.error(error.message); process.exit(1); }
-  process.exitCode = verifyFast();
+/** CLI entry: refuse a Node major other than the pinned one before spending minutes on checks. */
+export function main({ assert = assertNodeMajor, verify = verifyFast, log = console.error } = {}) {
+  try { assert(); } catch (error) { log(error.message); return 1; }
+  return verify();
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = main();
