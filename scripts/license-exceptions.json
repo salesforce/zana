@@ -6,7 +6,6 @@
     { "name": "elkjs", "license": "EPL-2.0 OR GPL-3.0-or-later" },
     { "name": "lightningcss*", "license": "MPL-2.0" },
     { "name": "npm", "license": "Artistic-2.0" },
-    { "name": "@anthropic-ai/claude-agent-sdk*", "license": "Unknown" },
-    { "name": "khroma", "license": "Unknown" }
+    { "name": "@anthropic-ai/claude-agent-sdk*", "license": "Unknown" }
   ]
 }

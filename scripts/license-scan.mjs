@@ -7,6 +7,9 @@
  * side is allowed, `A AND B` needs both. Packages listed in
  * scripts/license-exceptions.json (tracked by the issue named there) are
  * grandfathered; an exception matches only the exact license string it records.
+ * scripts/license-overrides.json corrects packages whose package.json omits a
+ * license their license file states: it applies only to `Unknown` and only when
+ * every installed version of the package has a matching entry.
  *
  * Usage: node scripts/license-scan.mjs [--input <pnpm-licenses.json>]
  * Without --input it runs `pnpm licenses list --prod --json`.
@@ -19,6 +22,8 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const EXCEPTIONS_PATH = join(repoRoot, 'scripts', 'license-exceptions.json');
+
+export const OVERRIDES_PATH = join(repoRoot, 'scripts', 'license-overrides.json');
 
 export const ALLOWLIST_PATH = join(repoRoot, 'scripts', 'license-allowlist.json');
 
@@ -95,18 +100,26 @@ export function matchesName(pattern, name) {
 /**
  * @param {Record<string, Array<{name: string, versions?: string[]}>>} byLicense pnpm licenses output
  * @param {Array<{name: string, license: string}>} exceptions
+ * @param {Array<{name: string, version: string, license: string}>} overrides
  * @returns {{total: number, violations: Array<{license: string, name: string, versions: string[]}>,
- *            grandfathered: Array<{license: string, name: string}>, unusedExceptions: string[]}}
+ *            grandfathered: Array<{license: string, name: string}>,
+ *            overridden: Array<{name: string, license: string}>, unusedExceptions: string[]}}
  */
-export function scan(byLicense, exceptions = []) {
+export function scan(byLicense, exceptions = [], overrides = []) {
   const used = new Set();
   const violations = [];
   const grandfathered = [];
+  const overridden = [];
   let total = 0;
   for (const [license, packages] of Object.entries(byLicense)) {
     for (const pkg of packages) {
       total += 1;
       if (isAllowedExpression(license)) continue;
+      const corrected = overrideLicense(license, pkg, overrides);
+      if (corrected !== undefined) {
+        overridden.push({ name: pkg.name, license: corrected });
+        continue;
+      }
       const hit = exceptions.findIndex((e) => e.license === license && matchesName(e.name, pkg.name));
       if (hit >= 0) {
         used.add(hit);
@@ -118,7 +131,23 @@ export function scan(byLicense, exceptions = []) {
   }
   const unusedExceptions = exceptions.filter((_, i) => !used.has(i)).map((e) => `${e.name} (${e.license})`);
   violations.sort((a, b) => a.name.localeCompare(b.name));
-  return { total, violations, grandfathered, unusedExceptions };
+  return { total, violations, grandfathered, overridden, unusedExceptions };
+}
+
+/**
+ * The corrected SPDX license for a package pnpm reports as `Unknown`, or
+ * undefined. Every installed version needs an exact name + version entry, and
+ * the corrected license must itself be allowed.
+ */
+function overrideLicense(reported, pkg, overrides) {
+  if (reported !== 'Unknown' || !Array.isArray(pkg.versions) || pkg.versions.length === 0) return undefined;
+  let corrected;
+  for (const version of pkg.versions) {
+    const hit = overrides.find((o) => o.name === pkg.name && o.version === version);
+    if (!hit || !isAllowedExpression(hit.license)) return undefined;
+    corrected = hit.license;
+  }
+  return corrected;
 }
 
 export function formatReport(result) {
@@ -126,6 +155,11 @@ export function formatReport(result) {
     `License scan: ${result.total} production packages, ${result.violations.length} violation(s), ` +
       `${result.grandfathered.length} grandfathered.`,
   ];
+  if (result.overridden?.length > 0) {
+    lines.push(
+      `License overrides applied (scripts/license-overrides.json): ${result.overridden.map((o) => `${o.name} (${o.license})`).join('; ')}`,
+    );
+  }
   for (const v of result.violations) {
     lines.push(`  FAIL ${v.name}@${v.versions.join(',')}: ${v.license}`);
   }
@@ -152,6 +186,23 @@ export function loadExceptions(path = EXCEPTIONS_PATH) {
   return parsed.exceptions;
 }
 
+export function loadOverrides(path = OVERRIDES_PATH) {
+  const parsed = JSON.parse(readFileSync(path, 'utf8'));
+  if (!Array.isArray(parsed.overrides)) throw new Error(`${path}: "overrides" must be an array`);
+  for (const o of parsed.overrides) {
+    if (
+      typeof o?.name !== 'string' ||
+      typeof o?.version !== 'string' ||
+      typeof o?.license !== 'string' ||
+      typeof o?.evidence !== 'string' ||
+      o.evidence.trim() === ''
+    ) {
+      throw new Error(`${path}: every override needs string "name", "version", "license" and non-empty "evidence"`);
+    }
+  }
+  return parsed.overrides;
+}
+
 function readLicenseData(inputPath) {
   const text = inputPath
     ? readFileSync(inputPath, 'utf8')
@@ -168,14 +219,16 @@ export function main(argv = process.argv.slice(2), log = console.log, err = cons
   const inputPath = inputIndex >= 0 ? argv[inputIndex + 1] : undefined;
   let data;
   let exceptions;
+  let overrides;
   try {
     exceptions = loadExceptions();
+    overrides = loadOverrides();
     data = readLicenseData(inputPath);
   } catch (error) {
     err(`license-scan: could not read license data: ${error instanceof Error ? error.message : String(error)}`);
     return 2;
   }
-  const result = scan(data, exceptions);
+  const result = scan(data, exceptions, overrides);
   (result.violations.length > 0 ? err : log)(formatReport(result));
   return result.violations.length > 0 ? 1 : 0;
 }

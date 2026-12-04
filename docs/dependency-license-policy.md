@@ -22,7 +22,7 @@ Development-only dependencies are not scanned.
 
 ## Grandfathered packages
 
-Six dependency groups are outside the allowlist today and are listed in
+Five dependency groups are outside the allowlist today and are listed in
 `scripts/license-exceptions.json`. They are tracked by
 [issue #1035](https://github.com/salesforce/zana/issues/1035) for replacement or an
 explicit approval.
@@ -30,6 +30,18 @@ explicit approval.
 An exception matches only when the package name matches (a trailing `*` matches any
 suffix, which covers per-platform binaries) **and** the reported license equals the
 recorded one. If a grandfathered package changes license, the scan fails.
+
+## Corrected license metadata
+
+Some packages omit `license` in `package.json` but ship a license file with permissive
+text (`khroma` ships MIT text and reports `Unknown`). `scripts/license-overrides.json`
+records those with the package name, the exact version, the SPDX id and the evidence
+you read. An override applies only when pnpm reports `Unknown` and every installed
+version of the package has an entry, so a new version fails the scan until someone
+checks its license file and adds a new entry. The corrected id must itself be on the
+allowlist. Applied overrides are listed in the scan output.
+
+Do not use an override to approve a non-permissive license; that needs an exception.
 
 ## When the scan fails
 
