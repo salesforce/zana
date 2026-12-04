@@ -24,8 +24,10 @@ it('opens native Memory settings when the bot-scoped plugin API is unavailable',
 });
 it('selects a source chat, reviews the reply, and saves edited text only after confirmation', async () => {
   render(<BotMemory botId="scout" />);
+  // The picker renders before the list RPC resolves; wait for the chats to load.
+  await screen.findByText('format');
   fireEvent.click(await screen.findByRole('button', { name: 'Source conversation' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Weekly brief' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Weekly brief' }));
   fireEvent.click(screen.getByRole('button',{name:'Remember last reply'}));
   const details = await screen.findByLabelText('Details') as HTMLTextAreaElement;
   expect(details.value).toBe('Source reply.');
