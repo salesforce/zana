@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { guardTestFiles, verifyFast } from './verify-fast.mjs';
+import { guardTestFiles, main, verifyFast } from './verify-fast.mjs';
 
 let root: string;
 beforeEach(() => {
@@ -48,4 +48,20 @@ it('does not run the entire suite when a repository contains no guard tests', ()
   const run = vi.fn().mockReturnValue({ status: 0 });
   expect(verifyFast({ root, run })).toBe(0);
   expect(run).toHaveBeenCalledTimes(2);
+});
+
+it('main refuses to verify on the wrong Node major and reports why', () => {
+  const verify = vi.fn().mockReturnValue(0);
+  const log = vi.fn();
+  const assert = vi.fn(() => { throw new Error('Node 26 is running but this repo pins Node 22.x'); });
+  expect(main({ assert, verify, log })).toBe(1);
+  expect(log).toHaveBeenCalledWith('Node 26 is running but this repo pins Node 22.x');
+  expect(verify).not.toHaveBeenCalled();
+});
+
+it('main returns the verification status when the Node major is accepted', () => {
+  const verify = vi.fn().mockReturnValue(3);
+  const log = vi.fn();
+  expect(main({ assert: vi.fn(), verify, log })).toBe(3);
+  expect(log).not.toHaveBeenCalled();
 });
