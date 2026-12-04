@@ -35,6 +35,17 @@ function row(index: number, detail = "stable"): TimelineRow {
   };
 }
 
+const withoutGzip = (items: Array<Record<string, unknown>>) =>
+  items.map((item) =>
+    Object.fromEntries(
+      Object.entries(item).map(([key, value]) =>
+        value && typeof value === "object"
+          ? [key, { jsonBytes: (value as PayloadSize).jsonBytes }]
+          : [key, value],
+      ),
+    ),
+  );
+
 describe("server-to-browser timeline payload sizes", () => {
   it("records full and single-row delta sizes across representative windows", () => {
     const measurements = [1, 20, 100].map((rowCount) => {
@@ -59,7 +70,8 @@ describe("server-to-browser timeline payload sizes", () => {
       };
     });
 
-    expect(measurements).toEqual([
+    // jsonBytes is deterministic; gzip output varies slightly across zlib versions, so allow drift.
+    const expected = [
       {
         rowCount: 1,
         full: { gzipBytes: 216, jsonBytes: 629 },
@@ -78,7 +90,16 @@ describe("server-to-browser timeline payload sizes", () => {
         legacyDelta: { gzipBytes: 471, jsonBytes: 2_662 },
         compactDelta: { gzipBytes: 230, jsonBytes: 649 },
       },
-    ]);
+    ];
+    expect(withoutGzip(measurements)).toEqual(withoutGzip(expected));
+    for (const [index, want] of expected.entries()) {
+      for (const field of ["full", "legacyDelta", "compactDelta"] as const) {
+        const tolerance = Math.max(10, want[field].gzipBytes * 0.05);
+        expect(
+          Math.abs(measurements[index]![field].gzipBytes - want[field].gzipBytes),
+        ).toBeLessThanOrEqual(tolerance);
+      }
+    }
 
     for (const measurement of measurements) {
       expect(measurement.compactDelta.jsonBytes).toBeLessThanOrEqual(

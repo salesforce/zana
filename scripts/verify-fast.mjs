@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertNodeMajor } from './assert-node-major.mjs';
 import { spawnCommand } from './pre-push-verification.mjs';
 
 /** Keep tracked and new guards visible without shell substitution or a separate file finder. */
@@ -24,4 +25,7 @@ export function verifyFast({ root = process.cwd(), run = spawnCommand } = {}) {
   return result.status ?? 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = verifyFast();
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try { assertNodeMajor(); } catch (error) { console.error(error.message); process.exit(1); }
+  process.exitCode = verifyFast();
+}

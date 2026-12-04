@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { assertNodeMajor } from './scripts/assert-node-major.mjs';
 import { claudeSpawnLogPath, installClaudeGuard } from './vitest.claude-guard';
 
 /**
@@ -6,6 +7,7 @@ import { claudeSpawnLogPath, installClaudeGuard } from './vitest.claude-guard';
  * Fails the run if any test reached the guarded `claude` stub with `--print`.
  */
 export default function setup(): () => void {
+  assertNodeMajor();
   const log = claudeSpawnLogPath();
   process.env.ZANA_TEST_CLAUDE_SPAWN_LOG = log;
   writeFileSync(log, '');
