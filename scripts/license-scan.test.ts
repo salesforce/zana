@@ -210,9 +210,10 @@ describe('formatReport', () => {
 });
 
 describe('loadExceptions', () => {
-  it('loads the committed exceptions file with four tracked groups', () => {
+  it('loads the committed exceptions file with three tracked groups', () => {
     const exceptions = loadExceptions();
-    expect(exceptions).toHaveLength(4);
+    expect(exceptions).toHaveLength(3);
+    expect(exceptions.some((e) => e.name.startsWith('@img/sharp-libvips'))).toBe(false);
     expect(exceptions.some((e) => e.name === 'khroma')).toBe(false);
     expect(exceptions.some((e) => e.name === 'elkjs')).toBe(false);
     expect(exceptions.every((e) => e.name && e.license)).toBe(true);
