@@ -12,8 +12,8 @@
  */
 import Link from 'next/link';
 import { headers } from 'next/headers';
-import { requireSession, listPublishTokens } from '@/lib/auth';
-import { site } from '@/lib/site';
+import { requireSession, listPublishTokens } from '../../lib/auth';
+import { site } from '../../lib/site';
 import type { Metadata } from 'next';
 import { TokenManager } from './TokenManager';
 import { AuroraGrid } from '../components/AuroraGrid';
@@ -34,7 +34,7 @@ async function currentUser() {
 export default async function Dashboard() {
   const user = await currentUser();
 
-  if (!user) {
+  if (!user?.githubLogin) {
     return (
       <section className="dash-hero aurora-host">
         <AuroraGrid beams={false} />

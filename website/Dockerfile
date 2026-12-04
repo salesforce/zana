@@ -73,6 +73,8 @@ COPY --from=build /app/node_modules/ws ./node_modules/ws
 # Next bundles Drizzle into its route chunks; the standalone Connect process
 # imports its migrator directly and therefore needs the package as well.
 COPY --from=build /app/node_modules/drizzle-orm ./node_modules/drizzle-orm
+# The standalone Connect front door loads these externalized packages for large files.
+RUN node --input-type=module -e "await Promise.all([import('@aws-sdk/client-s3'), import('@aws-sdk/s3-request-presigner')])"
 
 # Next writes its runtime fetch/prerender cache as the non-root app user.
 RUN mkdir -p .next/cache && chown -R node:node .next/cache

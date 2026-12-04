@@ -42,6 +42,9 @@ if (
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  // The front door and Next dev share Connect's storage and mail adapters.
+  serverExternalPackages: ['@aws-sdk/client-s3', '@aws-sdk/s3-request-presigner', 'nodemailer'],
+  outputFileTracingIncludes: { '/api/connect/\\[\\.\\.\\.action\\]': ['./connect/*.sql', './slack/schema.sql'] },
   images: { unoptimized: true },
   trailingSlash: true,
   transpilePackages: ['mermaid'],

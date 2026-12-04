@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   reorderProjects: vi.fn(),
   updateProject: vi.fn(),
   selectProject: vi.fn(),
+  setProjectExpanded: vi.fn(),
   enterProjectFocus: vi.fn(),
   setLauncherOpen: vi.fn()
 }));
@@ -30,7 +31,7 @@ vi.mock('../../store.js', () => ({
   }),
   useUi: (select: (state: unknown) => unknown) => select({
     selectedProjectId: null, focusedProjectId: null, selectedTabId: {}, unread: {}, projectExpanded: {},
-    hideIdleProjects: false, collapsedSections: {},
+    hideIdleProjects: false, collapsedSections: {}, setProjectExpanded: h.setProjectExpanded,
     selectProject: h.selectProject, enterProjectFocus: h.enterProjectFocus, setLauncherOpen: h.setLauncherOpen
   }),
   sortProjectsForDisplay: (projects: Project[]) => projects,
@@ -61,6 +62,7 @@ vi.mock('../sidebar/useThreadRowSplitDrag.js', () => ({
 vi.mock('../sidebar/paneContentSplitIndicator.js', () => ({ usePaneContentSplitIndicator: () => ({ miniMap: null }) }));
 
 import { ProjectsList } from './ProjectsList.js';
+import { useAssetCatalog } from '../../lib/project-assets.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -191,16 +193,16 @@ describe('project plugin action titles', () => {
   });
 });
 
-describe('machine project context menu', () => {
-  function openMachineProjectMenu(projectName: string, keyboard = false) {
-    const row = screen.getByRole('button', { name: `Open ${projectName}` }).closest('.project-item');
-    if (!row) throw new Error(`Missing project row for ${projectName}`);
-    const eventOptions = keyboard
-      ? { button: -1, clientX: 0, clientY: 0 }
-      : { button: 2, clientX: 40, clientY: 50 };
-    fireEvent.contextMenu(row, eventOptions);
-  }
+function openMachineProjectMenu(projectName: string, keyboard = false) {
+  const row = screen.getByRole('button', { name: `Open ${projectName}` }).closest('.project-item');
+  if (!row) throw new Error(`Missing project row for ${projectName}`);
+  const eventOptions = keyboard
+    ? { button: -1, clientX: 0, clientY: 0 }
+    : { button: 2, clientX: 40, clientY: 50 };
+  fireEvent.contextMenu(row, eventOptions);
+}
 
+describe('machine project context menu', () => {
   function setupMachineRows(placement: 'sidebar' | 'pane' = 'sidebar') {
     h.hosts = [{ id: 'remote', name: 'Devbox', status: 'connected' }] as typeof h.hosts;
     h.projects = [
@@ -304,4 +306,54 @@ describe('machine project context menu', () => {
     expect(h.enterProjectFocus).not.toHaveBeenCalled();
     expect(h.setLauncherOpen).not.toHaveBeenCalled();
   });
+});
+
+it('opens bound and received assets and creates a shared project from the sidebar', async () => {
+  h.projects = [
+    { id: 'p1', name: 'First', path: '/tmp/first', createdAt: 1, lastActiveAt: 1 },
+    { id: 'p2', name: 'Second', path: '/tmp/second', createdAt: 2, lastActiveAt: 2 }
+  ];
+  const first = { id: 'shared-first', name: 'First', organizationId: 'org', localId: 'p1', canManage: true, canWrite: true };
+  const received = { ...first, id: 'shared-received', name: 'Received', localId: null };
+  const missing = { ...first, id: 'shared-missing', name: 'Missing local project', localId: 'missing' };
+  const account = { accountId: 'me', organizations: [{ id: 'org', name: 'Studio', role: 'owner' as const }], projects: [first, received, missing] };
+  const catalog = vi.fn().mockResolvedValue(account);
+  const create = vi.fn().mockResolvedValue({ id: 'new-share' });
+  vi.stubGlobal('cc', { projectAssets: { catalog, create, members: vi.fn().mockResolvedValue([]) } });
+  try {
+    useAssetCatalog.setState({ data: account, loaded: true, error: 'Temporarily offline' });
+    render(<MemoryRouter><ProjectsList placement="sidebar" /><LocationProbe /></MemoryRouter>);
+    expect(screen.getByLabelText('Shared project')).toBeTruthy();
+    const receivedSection = screen.getByRole('region', { name: 'Shared with me' });
+    expect(within(receivedSection).queryByRole('button', { name: 'First' })).toBeNull();
+    expect(within(receivedSection).getByRole('button', { name: 'Missing local project' })).toBeTruthy();
+    fireEvent.click(within(receivedSection).getByRole('button', { name: 'Assets in Received' }));
+    expect(screen.getByTestId('location').textContent).toBe('/project-assets/shared-received');
+    fireEvent.click(screen.getByRole('button', { name: 'Assets in First' }));
+    expect(screen.getByTestId('location').textContent).toBe('/project-assets/shared-first');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry shared projects' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry shared projects' })).toBeNull());
+    expect(catalog).toHaveBeenCalledOnce();
+
+    openMachineProjectMenu('First');
+    fireEvent.click(screen.getByRole('button', { name: 'Project assets' }));
+    expect(screen.getByTestId('location').textContent).toBe('/project-assets/shared-first');
+    openMachineProjectMenu('Second');
+    fireEvent.click(screen.getByRole('button', { name: 'Share project…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share project' }));
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/project-assets/new-share'));
+    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ localId: 'p2', name: 'Second' }));
+    expect(h.setProjectExpanded).toHaveBeenCalledWith('p2', true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'New shared project' }));
+    fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'New team project' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
+    await waitFor(() => expect(screen.queryByLabelText('Project name')).toBeNull());
+    expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ localId: undefined, name: 'New team project' }));
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+    useAssetCatalog.setState({ data: null, loaded: false, error: '', revision: 0 });
+  }
 });

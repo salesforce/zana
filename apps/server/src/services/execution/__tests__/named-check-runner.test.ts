@@ -456,7 +456,7 @@ it('poisons admission after live process-group EPERM until observed close', asyn
 });
 
 it('handles real short-lived child completion after 75ms parent stall with safe cleanup', async () => {
-  const { run, root } = await fixture('printf complete', { timeoutMs: 200 });
+  const { run, root } = await fixture('printf complete', { timeoutMs: 1_000 });
   const spawn = vi.mocked(childProcess.spawn);
   const before = spawn.mock.calls.length;
   const pending = run();

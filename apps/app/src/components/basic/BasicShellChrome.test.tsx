@@ -591,3 +591,18 @@ describe('Basic conversation row actions', () => {
     await waitFor(() => expect(data.upsert).toHaveBeenCalledWith(thread('one')));
   });
 });
+
+it('opens Settings in Advanced without changing modes for modified clicks', () => {
+  setBasicUiMode('basic');
+  const onNavigate = sidebar();
+  const settings = screen.getByRole('link', { name: 'Settings' });
+  for (const options of [{ button: 1 }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }]) {
+    fireEvent.click(settings, options);
+    expect(getBasicUiMode()).toBe('basic');
+    expect(onNavigate).not.toHaveBeenCalled();
+  }
+  fireEvent.click(settings);
+  expect(getBasicUiMode()).toBe('advanced');
+  expect(onNavigate).toHaveBeenCalledOnce();
+  expect(screen.getByTestId('route').textContent).toBe('/settings');
+});
