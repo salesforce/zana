@@ -1083,6 +1083,220 @@ rl.on("line", (line) => {
     });
   });
 
+  describe("updateThreadSettings", () => {
+    const options = {
+      permissionMode: "full",
+      permissionScope: "full",
+      approvalReviewer: null,
+      permissionEscalation: null,
+      additionalWorkspaceWriteRoots: [] as string[],
+      gitWritableRoots: [] as string[],
+    } as const;
+    const applied = {
+      status: "applied",
+      revision: 3,
+      effective: options,
+      interrupted: false,
+      cancelledRequestIds: ["req-1"],
+    };
+
+    function writeScript(name: string, settingsReply: string): string {
+      const providerScriptPath = join(tmpDir, `${name}.cjs`);
+      writeFileSync(
+        providerScriptPath,
+        `
+const readline = require("node:readline");
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.method === "initialize") {
+    send({ jsonrpc: "2.0", id: message.id, result: {} });
+  } else if (message.method === "thread/start") {
+    send({ jsonrpc: "2.0", id: message.id, result: { providerThreadId: "set-thread-1" } });
+  } else if (message.method === "thread/settings") {
+    send({ jsonrpc: "2.0", id: message.id, ${settingsReply} });
+  }
+});
+`,
+        "utf8",
+      );
+      return providerScriptPath;
+    }
+
+    async function startRuntime(
+      scriptPath: string,
+      wrap?: (adapter: ReturnType<typeof createFakeAdapter>) => ReturnType<typeof createFakeAdapter>,
+    ) {
+      const runtime = createAgentRuntimeWithAdapters({
+        workspacePath: tmpDir,
+        onEvent: () => undefined,
+        onToolCall: async () => ({
+          contentItems: [{ type: "inputText", text: "ok" }],
+          success: true,
+        }),
+        adapterFactory: () => {
+          const adapter = createFakeAdapter(scriptPath);
+          return wrap ? wrap(adapter) : adapter;
+        },
+      });
+      await runtime.startThread({
+        environmentId: "env-1",
+        threadId: "t-set",
+        projectId: "p1",
+        providerId: "fake",
+        options: fullRuntimeOptions,
+      });
+      return runtime;
+    }
+
+    const requestPlan = (adapter: ReturnType<typeof createFakeAdapter>) => (command: Parameters<typeof adapter.buildCommandPlan>[0]) =>
+      command.type === "thread/settings"
+        ? ({
+            kind: "request",
+            method: "thread/settings",
+            params: {
+              threadId: command.threadId,
+              providerThreadId: command.providerThreadId,
+              revision: command.revision,
+              options: command.options,
+            },
+          } as const)
+        : adapter.buildCommandPlan(command);
+
+    it("returns unsupported (never success) when the capability gate yields a noop", async () => {
+      const runtime = await startRuntime(writeScript("set-noop", `result: ${JSON.stringify(applied)}`));
+      try {
+        await expect(
+          runtime.updateThreadSettings({ threadId: "t-set", revision: 3, options }),
+        ).resolves.toEqual({ status: "unsupported", reason: "threadSettings not advertised" });
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+
+    it("truncates an over-long noop reason to the schema bound", async () => {
+      const runtime = await startRuntime(writeScript("set-long", `result: ${JSON.stringify(applied)}`), (adapter) => ({
+        ...adapter,
+        buildCommandPlan: (command) =>
+          command.type === "thread/settings"
+            ? { kind: "noop", reason: "x".repeat(500) }
+            : adapter.buildCommandPlan(command),
+      }));
+      try {
+        const result = await runtime.updateThreadSettings({ threadId: "t-set", revision: 3, options });
+        expect(result.status).toBe("unsupported");
+        expect(result.status === "unsupported" && result.reason.length).toBe(200);
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+
+    it("returns the bridge result verbatim when the capability is advertised", async () => {
+      const runtime = await startRuntime(
+        writeScript("set-ok", `result: ${JSON.stringify(applied)}`),
+        (adapter) => ({ ...adapter, buildCommandPlan: requestPlan(adapter) }),
+      );
+      try {
+        await expect(
+          runtime.updateThreadSettings({ threadId: "t-set", revision: 3, fromMode: "accept-edits", options }),
+        ).resolves.toEqual(applied);
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+
+    it("fills host-side write roots into the settings command so bridges never see an empty list", async () => {
+      const seen: unknown[] = [];
+      const runtime = createAgentRuntimeWithAdapters({
+        workspacePath: tmpDir,
+        additionalWorkspaceWriteRoots: ["/host/storage"],
+        onEvent: () => undefined,
+        onToolCall: async () => ({ contentItems: [{ type: "inputText", text: "ok" }], success: true }),
+        adapterFactory: () => {
+          const adapter = createFakeAdapter(writeScript("set-fill", `result: ${JSON.stringify(applied)}`));
+          return {
+            ...adapter,
+            buildCommandPlan: (command) => {
+              if (command.type === "thread/settings") seen.push(command.options);
+              return command.type === "thread/settings" ? requestPlan(adapter)(command) : adapter.buildCommandPlan(command);
+            },
+          };
+        },
+      });
+      await runtime.startThread({
+        environmentId: "env-1",
+        threadId: "t-set",
+        projectId: "p1",
+        providerId: "fake",
+        options: fullRuntimeOptions,
+      });
+      try {
+        await runtime.updateThreadSettings({ threadId: "t-set", revision: 3, options });
+        await runtime.updateThreadSettings({
+          threadId: "t-set",
+          revision: 4,
+          options: { ...options, additionalWorkspaceWriteRoots: ["/host/storage", "/extra"], gitWritableRoots: [] },
+        });
+      } finally {
+        await runtime.shutdown();
+      }
+      expect(seen).toHaveLength(2);
+      expect((seen[0] as { additionalWorkspaceWriteRoots: string[] }).additionalWorkspaceWriteRoots).toEqual(["/host/storage"]);
+      expect((seen[1] as { additionalWorkspaceWriteRoots: string[] }).additionalWorkspaceWriteRoots).toEqual(["/host/storage", "/extra"]);
+    });
+
+    it("maps METHOD_NOT_FOUND to unsupported", async () => {
+      const runtime = await startRuntime(
+        writeScript("set-mnf", `error: { code: -32601, message: "Method not found" }`),
+        (adapter) => ({ ...adapter, buildCommandPlan: requestPlan(adapter) }),
+      );
+      try {
+        await expect(
+          runtime.updateThreadSettings({ threadId: "t-set", revision: 3, options }),
+        ).resolves.toMatchObject({ status: "unsupported" });
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+
+    it("rethrows other bridge errors and rejects malformed results", async () => {
+      const failing = await startRuntime(
+        writeScript("set-err", `error: { code: -32000, message: "boom" }`),
+        (adapter) => ({ ...adapter, buildCommandPlan: requestPlan(adapter) }),
+      );
+      try {
+        await expect(
+          failing.updateThreadSettings({ threadId: "t-set", revision: 3, options }),
+        ).rejects.toThrow();
+      } finally {
+        await failing.shutdown();
+      }
+      const malformed = await startRuntime(
+        writeScript("set-bad", `result: { status: "bogus" }`),
+        (adapter) => ({ ...adapter, buildCommandPlan: requestPlan(adapter) }),
+      );
+      try {
+        await expect(
+          malformed.updateThreadSettings({ threadId: "t-set", revision: 3, options }),
+        ).rejects.toThrow();
+      } finally {
+        await malformed.shutdown();
+      }
+    });
+
+    it("rejects for a thread with no provider process", async () => {
+      const runtime = await startRuntime(writeScript("set-unknown", `result: ${JSON.stringify(applied)}`));
+      try {
+        await expect(
+          runtime.updateThreadSettings({ threadId: "t-unknown", revision: 3, options }),
+        ).rejects.toThrow();
+      } finally {
+        await runtime.shutdown();
+      }
+    });
+  });
+
   it("rejects thread resume when providerThreadId cannot be resolved", async () => {
     const runtime = createContractRuntime({
       scriptPath,

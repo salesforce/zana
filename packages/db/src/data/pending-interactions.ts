@@ -298,19 +298,22 @@ function interruptWhere(
     params: unknown[];
     statusReason: string;
     resolvedAt?: number;
+    /** Leave rows already `resolving` (a human answer is mid-flight) alone. */
+    skipResolving?: boolean;
   }
 ): PendingInteractionRow[] {
   const now = Date.now();
+  const statusSql = args.skipResolving ? "status = 'pending'" : "status IN ('pending', 'resolving')";
   const resolvedAt = args.resolvedAt ?? now;
   const rows = db.sqlite.prepare(
     `SELECT * FROM pending_interactions
-     WHERE ${args.whereSql} AND status IN ('pending', 'resolving')`
+     WHERE ${args.whereSql} AND ${statusSql}`
   ).all(...args.params) as PendingInteractionSqlRow[];
   if (rows.length === 0) return [];
   db.sqlite.prepare(
     `UPDATE pending_interactions
      SET status = 'interrupted', status_reason = ?, resolved_at = ?, updated_at = ?
-     WHERE ${args.whereSql} AND status IN ('pending', 'resolving')`
+     WHERE ${args.whereSql} AND ${statusSql}`
   ).run(args.statusReason, resolvedAt, now, ...args.params);
   return rows.map((row) => ({
     ...toRow(row),
@@ -351,21 +354,78 @@ export function interruptPendingInteractionsForThreadIds(
     threadIds: readonly string[];
     statusReason: string;
     resolvedAt?: number;
+    /** Only rows created at or before this time (skips rows raised after a dispatch). */
+    createdAtOrBefore?: number;
+    /** Leave `resolving` rows alone; only `pending` rows are interrupted. */
+    skipResolving?: boolean;
   }
 ): PendingInteractionRow[] {
   if (args.threadIds.length === 0) return [];
   const interrupted: PendingInteractionRow[] = [];
+  const cutoff = args.createdAtOrBefore;
   for (const batch of sliceInClauseBatches(args.threadIds)) {
     interrupted.push(
       ...interruptWhere(db, {
-        whereSql: `thread_id IN (${placeholders(batch.length)})`,
-        params: [...batch],
+        whereSql: `thread_id IN (${placeholders(batch.length)})${cutoff !== undefined ? ' AND created_at <= ?' : ''}`,
+        params: cutoff !== undefined ? [...batch, cutoff] : [...batch],
         statusReason: args.statusReason,
-        resolvedAt: args.resolvedAt
+        resolvedAt: args.resolvedAt,
+        skipResolving: args.skipResolving
       })
     );
   }
   return interrupted;
+}
+
+/**
+ * Settle (deny or cancel, never allow) ONLY the permission-class approvals a
+ * bridge reported it cancelled, matched by exact provider request id. User
+ * questions, plan approvals (`approval` payload with a `plan` subject), plugin
+ * interactions, and rows in `resolving` are left untouched. Exactly-once: the
+ * per-row `status = 'pending'` CAS is the single settle point, so a second
+ * settler gets nothing back. `createdAtOrBefore` skips rows raised after the
+ * revision's dispatch.
+ */
+export function settlePermissionInteractionsByRequestIds(
+  db: ZccDatabase,
+  args: {
+    threadId: string;
+    providerRequestIds: readonly string[];
+    statusReason: string;
+    createdAtOrBefore?: number;
+    resolvedAt?: number;
+  }
+): PendingInteractionRow[] {
+  const ids = [...new Set(args.providerRequestIds)];
+  if (ids.length === 0) return [];
+  const now = Date.now();
+  const resolvedAt = args.resolvedAt ?? now;
+  const cutoff = args.createdAtOrBefore ?? null;
+  return db.sqlite.transaction(() => {
+    const settled: PendingInteractionRow[] = [];
+    const update = db.sqlite.prepare(
+      `UPDATE pending_interactions
+          SET status = 'interrupted', status_reason = ?, resolved_at = ?, updated_at = ?
+        WHERE id = ? AND status = 'pending'`
+    );
+    for (const batch of sliceInClauseBatches(ids)) {
+      const rows = db.sqlite.prepare(
+        `SELECT * FROM pending_interactions
+          WHERE thread_id = ? AND origin_kind = 'provider' AND status = 'pending'
+            AND provider_request_id IN (${placeholders(batch.length)})
+            AND (? IS NULL OR created_at <= ?)
+            AND json_valid(payload)
+            AND json_extract(payload, '$.kind') = 'approval'
+            AND COALESCE(json_extract(payload, '$.subject.kind'), '') <> 'plan'`
+      ).all(args.threadId, ...batch, cutoff, cutoff) as PendingInteractionSqlRow[];
+      for (const row of rows) {
+        if (update.run(args.statusReason, resolvedAt, now, row.id).changes > 0) {
+          settled.push({ ...toRow(row), status: 'interrupted', statusReason: args.statusReason, resolvedAt, updatedAt: now });
+        }
+      }
+    }
+    return settled;
+  }).immediate();
 }
 
 export function listActivePendingInteractionThreadIdsForHost(

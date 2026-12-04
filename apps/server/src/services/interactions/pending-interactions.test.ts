@@ -183,6 +183,46 @@ describe('PendingInteractionLifecycle', () => {
     })).rejects.toMatchObject({ status: 409, code: 'invalid_request' });
   });
 
+  it('interrupts with createdAtOrBefore and skipResolving pass-through (late rows and mid-flight answers survive)', () => {
+    const { lifecycle, thread, host, environment } = setup();
+    const thread2 = createConversationThread(db!, { projectId: 'proj-1', hostId: host.id, environmentId: environment.id, providerId: 'claude-code', status: 'active' });
+    const early = lifecycle.registerPendingInteraction(providerRequest(thread.id, { providerRequestId: 'req-early' }));
+    if (early.outcome === 'rejected') throw new Error(early.reason);
+    const late = lifecycle.registerPendingInteraction(providerRequest(thread2.id, { providerRequestId: 'req-late' }));
+    if (late.outcome === 'rejected') throw new Error(late.reason);
+    const cutoff = Date.now() - 60_000;
+    db!.sqlite.prepare('UPDATE pending_interactions SET created_at = ? WHERE id = ?').run(cutoff - 1, early.interactionId);
+    db!.sqlite.prepare('UPDATE pending_interactions SET created_at = ? WHERE id = ?').run(cutoff + 1, late.interactionId);
+    const settled = lifecycle.interruptPendingInteractionsForThreadIds({
+      threadIds: [thread.id, thread2.id],
+      reason: 'permission-policy-changed',
+      createdAtOrBefore: cutoff,
+      skipResolving: true
+    });
+    expect(settled.map((row) => row.id)).toEqual([early.interactionId]);
+    expect(getPendingInteraction(db!, late.interactionId)?.status).toBe('pending');
+  });
+
+  it('settlePermissionInteractionsByRequestIds interrupts only the named permission approvals', () => {
+    const { lifecycle, thread, host, environment } = setup();
+    const thread2 = createConversationThread(db!, { projectId: 'proj-1', hostId: host.id, environmentId: environment.id, providerId: 'claude-code', status: 'active' });
+    const named = lifecycle.registerPendingInteraction(providerRequest(thread.id, { providerRequestId: 'req-named' }));
+    const other = lifecycle.registerPendingInteraction({ ...providerRequest(thread2.id, { providerRequestId: 'req-named' }), providerThreadId: 'prov-2' });
+    if (named.outcome === 'rejected' || other.outcome === 'rejected') throw new Error('rejected');
+    const settled = lifecycle.settlePermissionInteractionsByRequestIds({
+      threadId: thread.id,
+      providerRequestIds: ['req-named'],
+      reason: 'permission-policy-changed',
+      createdAtOrBefore: Date.now() + 1000
+    });
+    expect(settled.map((row) => row.id)).toEqual([named.interactionId]);
+    expect(getPendingInteraction(db!, named.interactionId)?.statusReason).toBe('permission-policy-changed');
+    expect(getPendingInteraction(db!, other.interactionId)?.status).toBe('pending');
+    // other thread untouched until named; exactly once, and the optional cutoff may be omitted
+    expect(lifecycle.settlePermissionInteractionsByRequestIds({ threadId: thread.id, providerRequestIds: ['req-named'], reason: 'x' })).toEqual([]);
+    expect(lifecycle.settlePermissionInteractionsByRequestIds({ threadId: thread2.id, providerRequestIds: ['req-named'], reason: 'x' })).toHaveLength(1);
+  });
+
   it('marks the row interrupted when host RPC is offline', async () => {
     const { lifecycle, thread, callHostOnlineRpc } = setup();
     callHostOnlineRpc.mockRejectedValueOnce(new HostUnavailableError());

@@ -491,6 +491,20 @@ export function createBridgeProtocolAdapter(
               providerThreadId: command.providerThreadId,
             },
           });
+        case "thread/settings":
+          return gate("threadSettings", {
+            kind: "request",
+            method: BRIDGE_REQUEST_METHODS.threadSettings,
+            params: {
+              threadId: command.threadId,
+              providerThreadId: command.providerThreadId,
+              revision: command.revision,
+              ...(command.fromMode !== undefined
+                ? { fromMode: command.fromMode }
+                : {}),
+              options: command.options,
+            },
+          });
         case "thread/goal/clear":
           return gate("threadGoalClear", {
             kind: "request",

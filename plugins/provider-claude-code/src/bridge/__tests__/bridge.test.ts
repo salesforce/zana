@@ -7350,3 +7350,380 @@ describe("request routing", () => {
     }
   });
 });
+
+describe("thread/settings", () => {
+  const acceptEdits = {
+    permissionMode: "accept-edits",
+    permissionScope: "workspace",
+    approvalReviewer: "user",
+    permissionEscalation: "ask",
+    additionalWorkspaceWriteRoots: [],
+    gitWritableRoots: [],
+  };
+  const autoMode = {
+    ...acceptEdits,
+    permissionMode: "auto",
+    approvalReviewer: "automatic",
+  };
+  const fullAccess = {
+    permissionMode: "full",
+    permissionScope: "full",
+    approvalReviewer: null,
+    permissionEscalation: null,
+    additionalWorkspaceWriteRoots: [],
+    gitWritableRoots: [],
+  };
+  type SettingsOptions = typeof acceptEdits | typeof autoMode | typeof fullAccess;
+
+  interface Started {
+    bridge: BridgeJsonRpcTestHarness;
+    queries: ControlledClaudeQuery[];
+    threadId: string;
+  }
+
+  async function start(
+    name: string,
+    options: SettingsOptions,
+    resumable = true,
+  ): Promise<Started> {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    const queries: ControlledClaudeQuery[] = [];
+    queryMock.mockImplementation(() => {
+      const query = createControlledClaudeQuery();
+      queries.push(query);
+      return query;
+    });
+    const threadId = `thread-settings-${name}`;
+    const { additionalWorkspaceWriteRoots: _a, gitWritableRoots: _g, ...policy } = options;
+    const threadOptions = {
+      ...policy,
+      instructions: "test",
+      providerOptions: { workflowsEnabled: false },
+    };
+    if (resumable) {
+      bridge.sendRequest(1, "thread/resume", {
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        options: threadOptions,
+        providerThreadId: `provider-${threadId}`,
+        threadId,
+      });
+    } else {
+      bridge.sendRequest(1, "thread/start", {
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        options: threadOptions,
+        threadId,
+      });
+    }
+    expect((await bridge.waitForResponse(1)).error).toBeUndefined();
+    return { bridge, queries, threadId };
+  }
+
+  let nextId = 100;
+  async function settings(
+    s: Started,
+    revision: number,
+    options: SettingsOptions,
+  ): Promise<Record<string, unknown>> {
+    const id = nextId++;
+    s.bridge.sendRequest(id, "thread/settings", {
+      threadId: s.threadId,
+      providerThreadId: `provider-${s.threadId}`,
+      revision,
+      options,
+    });
+    const response = await s.bridge.waitForResponse(id);
+    expect(response.error).toBeUndefined();
+    return response.result as Record<string, unknown>;
+  }
+
+  async function pendingApproval(s: Started, toolUseID: string) {
+    const promise = getLastCanUseTool()(
+      "Read",
+      { file_path: "/tmp/outside/notes.txt" },
+      {
+        blockedPath: "/tmp/outside",
+        requestId: `control-${toolUseID}`,
+        signal: new AbortController().signal,
+        toolUseID,
+      },
+    );
+    await s.bridge.flushWork();
+    const request = s.bridge.messages
+      .filter((message) => isApprovalInteraction(message))
+      .at(-1);
+    if (request?.id === undefined) throw new Error("Expected approval request");
+    return { id: String(request.id), promise };
+  }
+
+  async function finish(s: Started): Promise<void> {
+    s.queries.forEach((query) => query.finish());
+    s.bridge.restore();
+  }
+
+  it("advertises the threadSettings capability", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    try {
+      bridge.sendRequest(1, "initialize", { protocolVersion: PROVIDER_BRIDGE_PROTOCOL_VERSION, client: { name: "test", version: "0" } });
+      const response = await bridge.waitForResponse(1);
+      expect(response.result).toMatchObject({ capabilities: { threadSettings: true } });
+    } finally {
+      bridge.restore();
+    }
+  });
+
+  it("widening cancels only permission approvals without interrupting; questions and plan approvals stay pending", async () => {
+    const s = await start("widen", acceptEdits);
+    try {
+      const approval = await pendingApproval(s, "tool-approval");
+      const question = await forwardAskUserQuestion({ bridge: s.bridge, toolUseID: "tool-question" });
+      const planPromise = getLastCanUseTool()(
+        "ExitPlanMode",
+        { plan: "# Plan\n\nDo it.", planFilePath: "/tmp/plans/p.md" },
+        {
+          requestId: "control-plan",
+          signal: new AbortController().signal,
+          toolUseID: "tool-plan",
+        },
+      );
+      await s.bridge.flushWork();
+      const planRequest = s.bridge.messages
+        .filter((message) => isApprovalInteraction(message))
+        .at(-1);
+
+      const result = await settings(s, 1, autoMode);
+      expect(result).toMatchObject({
+        status: "applied",
+        revision: 1,
+        interrupted: false,
+        cancelledRequestIds: [approval.id],
+      });
+      await expect(approval.promise).resolves.toMatchObject({
+        behavior: "deny",
+        interrupt: false,
+      });
+      expect(s.queries).toHaveLength(1);
+      expect(s.queries[0]!.setPermissionMode).toHaveBeenCalledWith("auto");
+
+      // Stale accept for the cancelled request is ignored and cannot flip the denial.
+      handleLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: approval.id,
+        result: { decision: "allow_once", grantedPermissions: null },
+      }));
+      await expect(approval.promise).resolves.toMatchObject({ behavior: "deny" });
+
+      // The question and the plan approval are still answerable.
+      handleLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: planRequest!.id,
+        result: { decision: "deny", grantedPermissions: null },
+      }));
+      await expect(planPromise).resolves.toMatchObject({ behavior: "deny" });
+      handleLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: question.questionRequest.id,
+        result: {
+          kind: "user_answer",
+          answers: {
+            "tool-question:question-1": { selected: ["tool-question:question-1:option-1"] },
+          },
+        },
+      }));
+      await expect(question.resultPromise).resolves.toMatchObject({ behavior: "allow" });
+
+      // Same (thread, revision) replays the stored result; a lower revision fails.
+      expect(await settings(s, 1, autoMode)).toEqual(result);
+      expect(s.queries[0]!.setPermissionMode).toHaveBeenCalledTimes(1);
+      expect(await settings(s, 0, acceptEdits)).toMatchObject({ status: "failed", reason: "stale-revision" });
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("narrowing an active turn stops it first, preserves the session, and denies the waiting approval", async () => {
+    const s = await start("narrow", autoMode);
+    try {
+      const approval = await pendingApproval(s, "tool-narrow");
+      const result = await settings(s, 1, acceptEdits);
+      expect(result).toMatchObject({
+        status: "applied",
+        interrupted: true,
+        cancelledRequestIds: [approval.id],
+        effective: { permissionMode: "accept-edits" },
+      });
+      await expect(approval.promise).resolves.toMatchObject({ behavior: "deny", interrupt: true });
+      expect(s.queries[0]!.close).toHaveBeenCalled();
+      expect(s.queries).toHaveLength(2);
+      // The replacement resumes the same session under the narrower policy: a write beyond it cannot proceed unasked.
+      const call = getLatestQueryCall();
+      expect(call.options.permissionMode).toBe("acceptEdits");
+      expect(call.options.resume).toBe(`provider-${s.threadId}`);
+      expect(call.options.sandbox?.enabled).toBe(true);
+      expect(s.bridge.messages).toContainEqual(
+        expect.objectContaining({ params: expect.objectContaining({ contextLost: false }) }),
+      );
+      // A stale accept for the old request cannot execute anything.
+      handleLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: approval.id,
+        result: { decision: "allow_once", grantedPermissions: null },
+      }));
+      await expect(approval.promise).resolves.toMatchObject({ behavior: "deny" });
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("narrowing an idle session applies live without interrupting", async () => {
+    const s = await start("narrow-idle", fullAccess);
+    try {
+      const result = await settings(s, 1, acceptEdits);
+      expect(result).toMatchObject({ status: "applied", interrupted: false, cancelledRequestIds: [] });
+      expect(s.queries).toHaveLength(1);
+      expect(s.queries[0]!.setPermissionMode).toHaveBeenCalledWith("acceptEdits");
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("an unchanged policy is a no-op applied result", async () => {
+    const s = await start("noop", acceptEdits);
+    try {
+      expect(await settings(s, 1, acceptEdits)).toMatchObject({
+        status: "applied", interrupted: false, cancelledRequestIds: [],
+      });
+      expect(s.queries[0]!.setPermissionMode).not.toHaveBeenCalled();
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("a restart-class widening on an idle session restarts before reporting applied", async () => {
+    const s = await start("restart-idle", acceptEdits);
+    try {
+      const result = await settings(s, 1, fullAccess);
+      expect(result).toMatchObject({ status: "applied", interrupted: false });
+      expect(s.queries).toHaveLength(2);
+      expect(getLatestQueryOptions().permissionMode).toBe("bypassPermissions");
+      expect(getLatestQueryCall().options.resume).toBe(`provider-${s.threadId}`);
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("a restart-class widening on an active turn asks first and changes nothing", async () => {
+    const s = await start("restart-active", acceptEdits);
+    try {
+      const approval = await pendingApproval(s, "tool-keep");
+      expect(await settings(s, 1, fullAccess)).toEqual({
+        status: "restart-required",
+        revision: 1,
+        reason: "restart-discards-active-turn",
+      });
+      expect(s.queries).toHaveLength(1);
+      expect(s.queries[0]!.close).not.toHaveBeenCalled();
+      // Still pending: answering it works.
+      handleLine(JSON.stringify({
+        jsonrpc: "2.0",
+        id: approval.id,
+        result: { decision: "allow_once", grantedPermissions: null },
+      }));
+      await expect(approval.promise).resolves.toMatchObject({ behavior: "allow" });
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("fails closed when a live narrowing is only partly applied", async () => {
+    const s = await start("fail-closed", fullAccess);
+    try {
+      s.queries[0]!.setPermissionMode.mockRejectedValueOnce(new Error("policy failed"));
+      const result = await settings(s, 1, acceptEdits);
+      expect(result).toMatchObject({ status: "failed", revision: 1, reason: "policy failed" });
+      expect(s.queries[0]!.close).toHaveBeenCalled();
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("replays the recorded result for a duplicate revision and rejects an older one", async () => {
+    const s = await start("revisions", acceptEdits);
+    try {
+      const first = await settings(s, 5, autoMode);
+      expect(first).toMatchObject({ status: "applied", revision: 5 });
+      expect(await settings(s, 5, fullAccess)).toEqual(first);
+      expect(await settings(s, 4, acceptEdits)).toMatchObject({ status: "failed", revision: 4, reason: "stale-revision" });
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("an unchanged policy applies without touching the process", async () => {
+    const s = await start("unchanged", acceptEdits);
+    try {
+      expect(await settings(s, 1, acceptEdits)).toMatchObject({ status: "applied", interrupted: false, cancelledRequestIds: [] });
+      expect(s.queries).toHaveLength(1);
+      expect(s.queries[0]!.close).not.toHaveBeenCalled();
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("treats a same-mode removal of a writable root as a narrowing and a root addition as a widening", async () => {
+    const s = await start("roots", acceptEdits);
+    try {
+      const widened = await settings(s, 1, { ...acceptEdits, additionalWorkspaceWriteRoots: ["/tmp/extra-root"] as unknown as never[] });
+      expect(widened).toMatchObject({ status: "applied", interrupted: false });
+      const approval = await pendingApproval(s, "tool-roots");
+      const narrowed = await settings(s, 2, acceptEdits);
+      // Narrowing while a turn is active interrupts it and denies the waiting approval.
+      expect(narrowed).toMatchObject({ status: "applied", interrupted: true, cancelledRequestIds: [approval.id] });
+      await expect(approval.promise).resolves.toMatchObject({ behavior: "deny", interrupt: true });
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("fails with stopped when the thread is stopped while the settings request waits", async () => {
+    const s = await start("stopped", acceptEdits);
+    try {
+      const id = nextId++;
+      s.bridge.sendRequest(id, "thread/settings", {
+        threadId: s.threadId,
+        providerThreadId: `provider-${s.threadId}`,
+        revision: 1,
+        options: autoMode,
+      });
+      const stopId = nextId++;
+      s.bridge.sendRequest(stopId, "thread/stop", {
+        threadId: s.threadId,
+        providerThreadId: `provider-${s.threadId}`,
+        intent: "release",
+        activeTurnId: "turn-x",
+      });
+      const response = await s.bridge.waitForResponse(id);
+      expect(response.result).toEqual({ status: "failed", revision: 1, reason: "stopped" });
+    } finally {
+      await finish(s);
+    }
+  });
+
+  it("fails for a thread the bridge does not hold", async () => {
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    try {
+      bridge.sendRequest(1, "thread/settings", {
+        threadId: "missing",
+        providerThreadId: "missing",
+        revision: 3,
+        options: acceptEdits,
+      });
+      expect((await bridge.waitForResponse(1)).result).toMatchObject({
+        status: "failed", revision: 3, reason: "thread-not-resident",
+      });
+    } finally {
+      bridge.restore();
+    }
+  });
+});

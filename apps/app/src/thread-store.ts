@@ -3,6 +3,8 @@ import { shallow } from 'zustand/vanilla/shallow';
 import { subscribeProductReconnect } from './lib/product-ws.js';
 import { product } from './lib/product-client.js';
 import type { ThreadActivityState } from '@zana-ai/zcc-domain/thread-runtime';
+import type { ThreadPermissionPolicyView } from '@zana-ai/zcc-server-contract';
+import { mergePermissionPolicy } from './lib/thread-permission-policy.js';
 import { getRemovalStamp, markThreadsLive, markThreadsRemoved } from './lib/removed-routes.js';
 
 export interface ThreadLaunchParent {
@@ -39,6 +41,8 @@ export interface ThreadListItem {
   pinOrder?: number | null;
   activity?: ThreadActivityState;
   runtime?: { displayStatus: string; hostReconnectGraceExpiresAt: number | null };
+  /** Requested vs applied permission policy; null/absent until acknowledged (zana#772). Merged by revision. */
+  permissionPolicy?: ThreadPermissionPolicyView | null;
 }
 
 interface ThreadStore {
@@ -46,6 +50,8 @@ interface ThreadStore {
   loading: boolean;
   load(): Promise<void>;
   upsert(thread: ThreadListItem): void;
+  /** Apply a policy view from a settings response; an older revision is ignored. */
+  applyPermissionPolicy(threadId: string, view: ThreadPermissionPolicyView | null): void;
   remove(id: string): void;
 }
 
@@ -107,10 +113,17 @@ function withoutArchived(threads: ThreadListItem[]): ThreadListItem[] {
   return threads.filter((row) => !row.archivedAt);
 }
 
+/** An older-revision view never replaces a newer one, wherever it arrives from. */
+function policyField(thread: ThreadListItem, previous?: ThreadListItem): Pick<ThreadListItem, 'permissionPolicy'> | Record<string, never> {
+  if (thread.permissionPolicy === undefined && previous?.permissionPolicy === undefined) return {};
+  return { permissionPolicy: mergePermissionPolicy(previous?.permissionPolicy, thread.permissionPolicy) };
+}
+
 function withUnreadFields(thread: ThreadListItem, previous?: ThreadListItem): ThreadListItem {
   return {
     ...previous,
     ...thread,
+    ...policyField(thread, previous),
     lastReadSeq: thread.lastReadSeq !== undefined ? thread.lastReadSeq : previous?.lastReadSeq ?? null,
     maxSeq: typeof thread.maxSeq === 'number' ? thread.maxSeq : previous?.maxSeq ?? 0,
     updatedAt: thread.updatedAt ?? previous?.updatedAt ?? thread.createdAt
@@ -188,7 +201,11 @@ function reconcileLoadedRoster(listed: ThreadListItem[], before: ThreadListItem[
     if (!live || live === previous) return [thread];
     const changes = Object.fromEntries(Object.entries(live).filter(([key, value]) =>
       value !== previous?.[key as keyof ThreadListItem]));
-    return [{ ...thread, ...changes }];
+    const merged = { ...thread, ...changes };
+    if (merged.permissionPolicy !== undefined || thread.permissionPolicy !== undefined) {
+      merged.permissionPolicy = mergePermissionPolicy(thread.permissionPolicy, live.permissionPolicy);
+    }
+    return [merged];
   })];
 }
 
@@ -224,6 +241,20 @@ export const useThreads = create<ThreadStore>((set, get) => ({
     if (thread.archivedAt && current.some((row) => row.id === thread.id && !row.archivedAt)) {
       for (const listener of [...archivedListeners]) listener(thread.id);
     }
+  },
+  applyPermissionPolicy(threadId, view) {
+    const current = get().threads;
+    const index = current.findIndex((row) => row.id === threadId);
+    if (index < 0) return;
+    const row = current[index]!;
+    // mergePermissionPolicy lets a settled response (or explicit null) clear a held `applying` view,
+    // even at a lower revision, and ignores stale older views otherwise.
+    if (!view && row.permissionPolicy?.status !== 'applying') return;
+    const next = mergePermissionPolicy(row.permissionPolicy, view);
+    if (next === row.permissionPolicy) return;
+    const threads = current.slice();
+    threads[index] = { ...row, permissionPolicy: next };
+    set({ threads });
   },
   remove(id) {
     markThreadsRemoved([id]);

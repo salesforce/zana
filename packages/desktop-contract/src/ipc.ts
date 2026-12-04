@@ -1,5 +1,6 @@
 export const IPC = {
   uiSend: 'threads:sendNextTurnFromUi',
+  threadSettings: 'threads:updateSettingsFromUi',
   projectAssets: { changed: 'projectAssets:changed', catalog: 'projectAssets:catalog', members: 'projectAssets:members', create: 'projectAssets:create',
     directory: 'projectAssets:directory', open: 'projectAssets:open', upload: 'projectAssets:upload', publishThread: 'projectAssets:publishThread' },
   sharedClient: {

@@ -40,7 +40,8 @@ const FAKE_DECLARATION: PluginProviderDeclaration & { pluginId: string; hostEntr
     supportsManualCompaction: true,
     supportsThreadArchive: false,
     supportsThreadRename: false,
-    permissionModes: ['full'],
+    // E2E-only provider; ZCC_FAKE_PERMISSION_MODES=all exposes every mode so thread permission-policy changes can be exercised.
+    permissionModes: process.env.ZCC_FAKE_PERMISSION_MODES === 'all' ? ['accept-edits', 'auto', 'full'] : ['full'],
     reasoningLevels: ['none', 'low', 'medium', 'high']
   },
   models: {

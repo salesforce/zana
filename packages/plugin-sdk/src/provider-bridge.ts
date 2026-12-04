@@ -64,6 +64,13 @@ export type {
 
 // ---------------------------------------------------------------------------
 // 2. The Provider Bridge Protocol
+//
+// `threadSettingsParamsSchema` / `threadSettingsResultSchema` (`thread/settings`)
+// are an OPTIONAL capability: a bridge opts in with `capabilities.threadSettings`
+// (default `false`). A bridge that does not advertise it is never sent the
+// request. The SDK ACP kit (`@zana-ai/zcc-plugin-sdk/provider-bridge/acp`)
+// reports `threadSettings: false` (unsupported). Available since the SDK
+// release that first exported these schemas; older SDKs do not export them.
 // ---------------------------------------------------------------------------
 
 export {
@@ -87,6 +94,8 @@ export {
   threadBackgroundTaskStopParamsSchema,
   threadNameSetParamsSchema,
   threadResumeParamsSchema,
+  threadSettingsParamsSchema,
+  threadSettingsResultSchema,
   threadStartParamsSchema,
   threadStopParamsSchema,
   threadUnarchiveParamsSchema,

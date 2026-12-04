@@ -21,6 +21,8 @@ import type {
   ProviderHealthResult,
   ProviderStatusResult,
   ThreadResumeFields,
+  ThreadSettingsUpdateCommandSchema,
+  ThreadSettingsUpdateResult,
   ThreadStartCommandSchema
 } from '@zana-ai/zcc-contracts/host-rpc';
 import type { z } from 'zod';
@@ -92,6 +94,8 @@ import { PeerForwarder, type LocalPeerAppResolver } from './peer-forward.js';
 
 import type { PluginHostManager } from './plugin-host-manager.js';
 import type { MachineEnvironment } from './machine-environment.js';
+
+export type ThreadSettingsUpdateInput = Pick<z.infer<typeof ThreadSettingsUpdateCommandSchema>, 'threadId' | 'revision' | 'fromMode' | 'options'>;
 
 const MAX_LISTED_FILES = 500;
 const MAX_DIR_ENTRIES = 2000;
@@ -221,6 +225,7 @@ export interface CommandRuntime {
   archiveWork?: (input: ThreadArchiveInput) => Promise<void>;
   unarchiveWork?: (input: ThreadArchiveInput) => Promise<void>;
   clearGoal?: (input: { threadId: string }) => Promise<{ cleared: boolean }>;
+  updateThreadSettings?: (input: ThreadSettingsUpdateInput) => Promise<ThreadSettingsUpdateResult>;
   startTerminal?: (input: { sessionId: string; cwd: string; cols: number; rows: number; command?: string }) => Promise<{ pid?: number } | void>;
   startCliTerminal?: (input: CliTerminalStartCommand) => Promise<{ pid?: number }>;
   writeTerminal?: (input: { sessionId: string; data: string }) => Promise<void>;
@@ -289,6 +294,7 @@ export function createCommandRuntime(options: {
   archiveWork?: (input: ThreadArchiveInput) => Promise<void>;
   unarchiveWork?: (input: ThreadArchiveInput) => Promise<void>;
   clearGoal?: (input: { threadId: string }) => Promise<{ cleared: boolean }>;
+  updateThreadSettings?: (input: ThreadSettingsUpdateInput) => Promise<ThreadSettingsUpdateResult>;
   startTerminal?: (input: { sessionId: string; cwd: string; cols: number; rows: number; command?: string }) => Promise<{ pid?: number } | void>;
   startCliTerminal?: (input: CliTerminalStartCommand) => Promise<{ pid?: number }>;
   writeTerminal?: (input: { sessionId: string; data: string }) => Promise<void>;
@@ -344,6 +350,7 @@ export function createCommandRuntime(options: {
     archiveWork: options.archiveWork,
     unarchiveWork: options.unarchiveWork,
     clearGoal: options.clearGoal,
+    updateThreadSettings: options.updateThreadSettings,
     startTerminal: options.startTerminal,
     startCliTerminal: options.startCliTerminal,
     writeTerminal: options.writeTerminal,
@@ -948,6 +955,19 @@ export async function dispatchHostCommand(
       }
       const result = await runtime.clearGoal({ threadId: command.threadId });
       return { threadId: command.threadId, cleared: result.cleared };
+    }
+    case 'thread.settings.update': {
+      requireThread(runtime, command.threadId);
+      if (!runtime.updateThreadSettings) {
+        // No handler means no bridge path: unsupported, never a success.
+        return { status: 'unsupported' as const, reason: 'thread settings are not available on this host' };
+      }
+      return runtime.updateThreadSettings({
+        threadId: command.threadId,
+        revision: command.revision,
+        ...(command.fromMode !== undefined ? { fromMode: command.fromMode } : {}),
+        options: command.options
+      });
     }
     case 'turn.submit': {
       await resumeThreadRuntimeIfMissing(runtime, command);

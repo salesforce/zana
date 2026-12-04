@@ -497,6 +497,7 @@ function ThreadDetailBody({
         acpMode?: string | null;
         serviceTier?: string | null;
         permissionMode?: string | null;
+        permissionPolicy?: ThreadListItem['permissionPolicy'];
         parentThreadId?: string | null;
         launchParent?: ThreadLaunchParent | null;
         visibility?: ThreadListItem['visibility'];
@@ -552,7 +553,8 @@ function ThreadDetailBody({
           lastReadSeq: typeof timeline?.lastReadSeq === 'number' ? timeline.lastReadSeq : existing?.lastReadSeq ?? null,
           maxSeq: typeof timeline?.maxSeq === 'number' ? timeline.maxSeq : existing?.maxSeq ?? 0,
           updatedAt: typeof thread.updatedAt === 'number' ? thread.updatedAt : undefined,
-          runtime: thread.runtime
+          runtime: thread.runtime,
+          ...(thread.permissionPolicy !== undefined ? { permissionPolicy: thread.permissionPolicy } : {})
         });
       }
     };

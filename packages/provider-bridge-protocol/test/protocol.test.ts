@@ -5,6 +5,10 @@ import {
   runBridgeConformance,
 } from "../src/conformance/index.js";
 import {
+  BRIDGE_REQUEST_METHODS,
+  bridgeRequestMethodValues,
+  threadSettingsParamsSchema,
+  threadSettingsResultSchema,
   bridgeCapabilitiesSchema,
   initializeResultSchema,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
@@ -459,5 +463,33 @@ describe("conformance turn/settles-without-activity", () => {
       withFixture: false,
     });
     expect(result).toBeUndefined();
+  });
+});
+
+describe("thread/settings", () => {
+  const options = {
+    permissionMode: "accept-edits",
+    permissionScope: "workspace",
+    approvalReviewer: "user",
+    permissionEscalation: "ask",
+    additionalWorkspaceWriteRoots: [],
+    gitWritableRoots: [],
+  };
+
+  it("defaults the threadSettings capability to false and honors true", () => {
+    expect(bridgeCapabilitiesSchema.parse({}).threadSettings).toBe(false);
+    expect(initializeResultSchema.parse({ protocolVersion: 1 }).capabilities.threadSettings).toBe(false);
+    expect(bridgeCapabilitiesSchema.parse({ threadSettings: true }).threadSettings).toBe(true);
+  });
+
+  it("registers the method and validates params and results", () => {
+    expect(BRIDGE_REQUEST_METHODS.threadSettings).toBe("thread/settings");
+    expect(bridgeRequestMethodValues).toContain("thread/settings");
+    const params = { threadId: "t", providerThreadId: "p", revision: 2, options };
+    expect(threadSettingsParamsSchema.parse(params).revision).toBe(2);
+    expect(threadSettingsParamsSchema.safeParse({ ...params, providerThreadId: "" }).success).toBe(false);
+    expect(threadSettingsParamsSchema.safeParse({ ...params, options: { permissionMode: "full" } }).success).toBe(false);
+    expect(threadSettingsResultSchema.parse({ status: "unsupported", reason: "x" }).status).toBe("unsupported");
+    expect(threadSettingsResultSchema.safeParse({ status: "applied" }).success).toBe(false);
   });
 });

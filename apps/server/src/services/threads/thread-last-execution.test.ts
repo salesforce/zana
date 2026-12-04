@@ -3,6 +3,7 @@ import { readLastThreadExecution } from './thread-last-execution.js';
 
 vi.mock('@zana-ai/zcc-db', () => ({
   getThreadExecutionState: vi.fn(() => null),
+  getThreadPermissionPolicy: vi.fn(() => null),
   listConversationThreadEventsWindow: vi.fn()
 }));
 

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, RefreshCw, ShieldAlert } from 'lucide-react';
 import { placePopoverMenu, useExclusivePopover } from '../ui/PopoverPicklist.js';
 import './composer-settings-pill.css';
+import '../thread/pickers/thread-permission-policy.css';
 
 const MENU_WIDTH = 320;
 
@@ -27,6 +28,10 @@ export interface SettingsGroup<T extends string = string> {
   /** Leave a one-choice group out of the menu (it still feeds the summary). */
   hideWhenSingle?: boolean;
   action?: { label: string; onClick: () => void };
+  /** Server-confirmed state shown beside the title (e.g. "Applying…", "Unconfirmed"). */
+  status?: { label: string; tone: string } | null;
+  /** Choices ignore clicks (aria-disabled, focus stays) while a change applies. */
+  locked?: boolean;
 }
 
 /** Summary shown on the trigger: the mode, then the effort, then a warning glyph. */
@@ -167,6 +172,9 @@ export function ComposerSettingsPill({
               <section key={group.id} className="composer-settings-section" data-testid={`composer-settings-${group.id}`}>
                 <div className="composer-settings-section-head">
                   <span id={`${id}-${group.id}`}>{group.title}</span>
+                  {group.status ? (
+                    <span className="permission-policy-chip" data-tone={group.status.tone} data-testid={`composer-settings-${group.id}-status`}>{group.status.label}</span>
+                  ) : null}
                   {group.action ? (
                     <button type="button" className="composer-settings-action" onClick={group.action.onClick}>
                       <RefreshCw size={12} aria-hidden="true" />
@@ -187,11 +195,12 @@ export function ComposerSettingsPill({
                         type="button"
                         role="radio"
                         aria-checked={checked}
+                        aria-disabled={group.locked ? true : undefined}
                         tabIndex={checked ? 0 : -1}
                         title={choice.description}
                         className={`composer-settings-choice${checked ? ' is-selected' : ''}${choice.tone === 'warning' ? ' is-warning' : ''}`}
                         data-testid={`composer-settings-${group.id}-${choice.value}`}
-                        onClick={() => { if (!checked) group.onChange(choice.value); }}
+                        onClick={() => { if (!checked && !group.locked) group.onChange(choice.value); }}
                       >
                         {choice.icon}
                         {choice.label}

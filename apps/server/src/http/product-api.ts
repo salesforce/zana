@@ -1,5 +1,6 @@
 import { createAuthoredPage, getAuthoredPage, listAuthoredPages, startAuthoredPageBuild, PageBuildConflict } from './authored-view-pages.js';
 import { handleThreadPeerReviewApi } from './thread-peer-review-api.js';
+import { handleThreadSettingsApi } from './thread-settings-api.js';
 import { threadSenderAttribution, withSenderContext } from './thread-sender-source.js';
 import { desktopRpcDigest } from './ui-send-proof.js';
 import { handlePeerToolsApi } from './peer-tools-api.js';
@@ -633,6 +634,7 @@ export async function handleProductHttp(
     if (await handleSessionsSelfApi(request, response, ctx, path, method)) return true;
     if (await handlePeerToolsApi(request, response, ctx, path, method)) return true;
     if (await handleThreadPeerReviewApi(request, response, ctx, path, method)) return true;
+    if (await handleThreadSettingsApi(request, response, ctx, path, method)) return true;
 
     if (path === '/api/v1/projects' && method === 'GET') {
       sendJson(response, 200, { projects: ctx.projects.list() });

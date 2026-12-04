@@ -251,6 +251,20 @@ it('carries visibility into the roster upsert so a hidden panel chat stays off t
   await waitFor(() => expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', visibility: 'hidden' })));
 });
 
+it('carries the permission policy into the roster upsert only when the record has one', async () => {
+  cleanup();h.upsert.mockReset();
+  const permissionPolicy = { revision: 2, status: 'applied', requested: 'auto', applied: 'auto' };
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Policy', status: 'idle', createdAt: 1, permissionPolicy } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle', activeThinking: null });
+  render(<MemoryRouter><ThreadDetail threadId="a" embedded/></MemoryRouter>);
+  await waitFor(() => expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', permissionPolicy })));
+  cleanup();h.upsert.mockReset();
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'No policy', status: 'idle', createdAt: 1 } });
+  render(<MemoryRouter><ThreadDetail threadId="a" embedded/></MemoryRouter>);
+  await waitFor(() => expect(h.upsert).toHaveBeenCalled());
+  expect(h.upsert.mock.calls[0][0]).not.toHaveProperty('permissionPolicy');
+});
+
 it('leaves the roster alone when the detail record has no id', async () => {
   cleanup();h.upsert.mockReset();
   h.get.mockResolvedValue({ thread: { title: 'Loading', status: 'idle' } });

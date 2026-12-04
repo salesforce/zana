@@ -243,6 +243,9 @@ function buildCommandPlan(command: AdapterCommand): ProviderCommandPlan {
           threadId: command.threadId,
         },
       };
+    case "thread/settings":
+      // The fake provider does not advertise `threadSettings`.
+      return { kind: "noop", reason: "threadSettings not advertised" };
     default: {
       const _exhaustive: never = command;
       throw new Error(`Unhandled fake adapter command: ${String(_exhaustive)}`);

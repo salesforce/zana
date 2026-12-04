@@ -54,6 +54,21 @@ export class DeferredAdmissionWait extends Error {
   }
 }
 
+/**
+ * G8/D9: a permission change is still applying at delivery. The message stays queued with its
+ * payload untouched (never dropped, never failed) and the next drain retries it once settled.
+ */
+export class DeferredPermissionPolicyWait extends Error {
+  constructor() {
+    super('A permission change is still applying; the queued message will be sent once it settles.');
+    this.name = 'DeferredPermissionPolicyWait';
+  }
+}
+
+function settingsApplyingForQueue(): ThreadCreateError {
+  return new ThreadCreateError(409, 'settings_applying', 'A permission change is still applying; the message stays queued.');
+}
+
 function isDeferredSendPayload(value: unknown): value is DeferredSendPayload {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const record = value as { kind?: unknown; input?: unknown; mode?: unknown };
@@ -386,6 +401,10 @@ export async function sendDeferredConversationMessage(
     await deliver(parseDeferredSendPayload(row));
     deleteDeferredThreadMessage(ctx.db, { id: itemId, threadId });
   } catch (error) {
+    if (error instanceof DeferredPermissionPolicyWait) {
+      holdDeferredThreadMessage(ctx.db, { id: itemId, threadId, payload: row.payload });
+      throw settingsApplyingForQueue();
+    }
     const reason = error instanceof Error ? error.message : 'dispatch-failed';
     markDeferredThreadMessageFailed(ctx.db, { id: itemId, threadId, reason, retryable: isRetryableDeferredFailure(error) });
     throw error instanceof ThreadCreateError ? error : new ThreadCreateError(502, 'dispatch-failed', reason);
@@ -432,6 +451,10 @@ export async function flushHeldConversationSteers(
       deleteDeferredThreadMessage(ctx.db, { id: row.id, threadId });
       flushed += 1;
     } catch (error) {
+      if (error instanceof DeferredPermissionPolicyWait) {
+        holdDeferredThreadMessage(ctx.db, { id: row.id, threadId, payload: row.payload });
+        return flushed;
+      }
       const demoted: DeferredSendPayload = error instanceof DeferredAdmissionWait
         ? { ...payload, admission: error.admission }
         : { ...payload, mode: 'queue-if-active' };
@@ -545,6 +568,13 @@ export async function flushDeferredConversationMessages(
           }
         });
         return { flushed, delayed: 'plugin-wait' };
+      }
+      if (error instanceof DeferredPermissionPolicyWait) {
+        ctx.db.transaction(() => {
+          for (const row of claimed) holdDeferredThreadMessage(ctx.db, { id: row.id, threadId, payload: row.payload });
+        });
+        if (options.force) throw settingsApplyingForQueue();
+        return { flushed, delayed: 'permission-applying' };
       }
       const reason = error instanceof Error ? error.message : 'dispatch-failed';
       for (const row of claimed) {

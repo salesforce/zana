@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ControlError } from './errors.js';
 import { assertRoleXorModel } from './cli-agents.js';
 import {
@@ -8,6 +8,16 @@ import {
   THREAD_PROVIDER_BY_PROFILE,
   cliModeReasoningCases,
   isUnattendedPolicyDeny,
+  HOLD_PROMPT,
+  SETTINGS_PROOF_HEADER,
+  SETTINGS_PROOF_MODULE_ENV,
+  loadSettingsProofMinter,
+  newMarkerPath,
+  pollUntil,
+  postThreadSettings,
+  settingsResult,
+  warnNoProofMinter,
+  writeProbePrompt,
   threadModeReasoningCases,
   waitUntilAlive
 } from '../live/harness-mode-reasoning-helpers.js';
@@ -196,5 +206,80 @@ describe('waitUntilAlive', () => {
       'DENIED: Structured execution unavailable: OpenCode does not support high model level'
     ))).toBe(true);
     expect(isUnattendedPolicyDeny(new ControlError('TIMEOUT', 'nope'))).toBe(false);
+  });
+});
+
+describe('thread/settings live helpers', () => {
+  it('loads no minter without the env var and wraps a default export function', async () => {
+    await expect(loadSettingsProofMinter({})).resolves.toBeUndefined();
+    await expect(loadSettingsProofMinter({ [SETTINGS_PROOF_MODULE_ENV]: '  ' })).resolves.toBeUndefined();
+    const minter = await loadSettingsProofMinter(
+      { [SETTINGS_PROOF_MODULE_ENV]: '/tmp/minter.mjs' },
+      async (specifier) => {
+        expect(specifier).toBe('file:///tmp/minter.mjs');
+        return { default: (id: string, mode: string) => `${id}:${mode}` };
+      }
+    );
+    await expect(minter!('t1', 'full')).resolves.toBe('t1:full');
+  });
+
+  it('rejects a proof module that does not default-export a function', async () => {
+    await expect(
+      loadSettingsProofMinter({ [SETTINGS_PROOF_MODULE_ENV]: '/tmp/x.mjs' }, async () => ({ default: 5 }))
+    ).rejects.toMatchObject({ code: 'PREFLIGHT' });
+  });
+
+  function fakeZcc(response: { status: number; text: string }, now = { t: 0 }) {
+    const fetchImpl = vi.fn(async () => ({ status: response.status, text: async () => response.text }));
+    return {
+      fetchImpl,
+      zcc: { http: { serverUrl: 'http://127.0.0.1:9', fetchImpl, nowMs: () => now.t, sleep: async () => { now.t += 500; } } } as never
+    };
+  }
+
+  it('posts the settings with the proof header and returns 4xx bodies instead of throwing', async () => {
+    const { zcc, fetchImpl } = fakeZcc({ status: 409, text: '{"error":"x"}' });
+    const reply = await postThreadSettings(zcc, 'th/1', 'auto', 'proof-1');
+    expect(reply).toEqual({ status: 409, body: { error: 'x' } });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, { headers: Record<string, string>; body: string }];
+    expect(url.pathname).toBe('/api/v1/threads/th%2F1/settings');
+    expect(init.headers[SETTINGS_PROOF_HEADER]).toBe('proof-1');
+    expect(JSON.parse(init.body)).toEqual({ permissionMode: 'auto' });
+  });
+
+  it('omits the proof header and tolerates empty, non-JSON and non-object bodies', async () => {
+    for (const text of ['', 'not json', '5']) {
+      const { zcc, fetchImpl } = fakeZcc({ status: 200, text });
+      await expect(postThreadSettings(zcc, 't', 'full')).resolves.toEqual({ status: 200, body: {} });
+      expect((fetchImpl.mock.calls[0] as unknown as [URL, { headers: Record<string, string> }])[1].headers[SETTINGS_PROOF_HEADER]).toBeUndefined();
+    }
+  });
+
+  it('extracts the settings result object or an empty one', () => {
+    expect(settingsResult({ status: 200, body: { result: { status: 'applied' } } })).toEqual({ status: 'applied' });
+    expect(settingsResult({ status: 200, body: { result: 'nope' } })).toEqual({});
+    expect(settingsResult({ status: 200, body: {} })).toEqual({});
+  });
+
+  it('builds portable prompts and marker paths', () => {
+    expect(writeProbePrompt('/p/m')).toContain('/p/m');
+    expect(HOLD_PROMPT).toContain('90 seconds');
+    expect(newMarkerPath({ path: '/ws/proj' } as never, 'lbl', 'r1')).toBe('/ws/.live-settings-lbl-r1.marker');
+    expect(newMarkerPath({ path: '/ws/proj' } as never, 'lbl')).toMatch(/^\/ws\/\.live-settings-lbl-.+\.marker$/);
+    expect(() => newMarkerPath({ path: '' } as never, 'lbl')).toThrow(/no path/);
+  });
+
+  it('polls until a value appears and throws TIMEOUT otherwise', async () => {
+    const { zcc } = fakeZcc({ status: 200, text: '' });
+    let calls = 0;
+    await expect(pollUntil(zcc, 'thing', async () => (++calls === 3 ? 'ok' : undefined))).resolves.toBe('ok');
+    await expect(pollUntil(zcc, 'never', async () => undefined, 1000)).rejects.toMatchObject({ code: 'TIMEOUT' });
+  });
+
+  it('warns without a proof minter', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warnNoProofMinter('lbl');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(SETTINGS_PROOF_MODULE_ENV));
+    warn.mockRestore();
   });
 });

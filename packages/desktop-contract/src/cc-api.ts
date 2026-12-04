@@ -620,6 +620,17 @@ export interface CcApi {
     ): Promise<{ ok: boolean }>;
     move(threadId: string, input: { projectId: string; expectedProjectId: string; stop?: boolean }): Promise<{ thread: Awaited<ReturnType<CcApi['threads']['list']>>[number] }>;
     stop(threadId: string): Promise<{ ok: boolean }>;
+    /**
+     * Change the permission policy of an existing thread without sending a prompt (zana#772).
+     * Electron main signs the desktop proof; the renderer never holds the signing secret.
+     * `full` is confirmed on a native main-process dialog; `hasPendingApproval` only tunes its copy.
+     * Declining resolves `{ status: 0, body: null, cancelled: true }` with nothing signed or sent.
+     * Resolves with the server's HTTP status and JSON body (200, or a 409 conflict carrying the current view).
+     */
+    updateSettings(
+      threadId: string,
+      input: { permissionMode: 'accept-edits' | 'auto' | 'full'; expectedRevision?: number; hasPendingApproval?: boolean; confirmOnly?: boolean }
+    ): Promise<{ status: number; body: unknown; cancelled?: true; confirmed?: true }>;
     /** Stops the given background task items, or all of them when omitted. */
     stopBackground(threadId: string, itemIds?: string[]): Promise<{ ok: boolean; stopped?: string[]; requested?: string[]; fallbackError?: string }>;
     implementPlan(threadId: string, revision: number, acpMode?: string): Promise<{ ok: boolean }>;

@@ -128,6 +128,8 @@ with neither a plan mode nor `/plan`, a project Claude Code permission mode, or
 PI provider/model/thinking defaults. A `providerId` spawn applies no harness
 overrides.
 
+Provider bridges can opt in to changing a running thread's permission mode with the optional `threadSettings` capability (default `false`); see [Permissions on a running thread](help/permissions-on-a-running-thread.md).
+
 `sdk.files.read` and `sdk.files.write` resolve an omitted `hostId` to the
 primary host and retain the host file service's path confinement.
 `sdk.environments.pullRequest({ environmentId })` returns `pullRequest` or
