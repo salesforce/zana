@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { upsertHost } from '@zana-ai/zcc-db';
 import { inspectDirectories } from '../../../host-daemon/src/inspect-directories.js';
@@ -112,6 +112,21 @@ it('confines creation after resolving parent symlinks, and never overwrites exis
   mkdirSync(join(root, 'remote', 'existing')); writeFileSync(join(root, 'remote', 'existing', 'keep'), 'keep');
   expect((await call('/projects/create-folder', input('existing'))).status).toBe(409);
   expect(existsSync(join(root, 'remote', 'existing', 'keep'))).toBe(true);
+});
+it('explains how to proceed when the parent is outside HOME and every registered project', async () => {
+  const outside = join(root, 'outside'); mkdirSync(outside);
+  const response = await call('/projects/create-folder', { ...input(), parentPath: outside });
+  expect(response.status).toBe(409);
+  const message = (await response.json()).error as string;
+  expect(message).toContain('home folder, inside the folder Zana clones repositories into');
+  expect(message).toContain('or inside a project you have already added');
+  expect(message).toContain('Open existing folder');
+  expect(existsSync(join(outside, 'new-project'))).toBe(false);
+});
+it('accepts a HOME parent written with a trailing separator', async () => {
+  const response = await call('/projects/create-folder', { ...input('trailing'), parentPath: join(root, 'remote') + sep });
+  expect(response.status).toBe(201);
+  expect(existsSync(join(root, 'remote', 'trailing'))).toBe(true);
 });
 it('permits a registered canonical anchor outside HOME', async () => {
   const outside = join(root, 'outside'); mkdirSync(outside);
