@@ -1,7 +1,7 @@
 name: License scan
 
 # Fails when a production dependency reports a license outside the permissive
-# allowlist in scripts/license-scan.mjs. SPDX `OR` expressions pass when either
+# allowlist in scripts/license-allowlist.json. SPDX `OR` expressions pass when either
 # side is allowed. Six dependency groups are grandfathered in
 # scripts/license-exceptions.json (issue #1035). Policy: docs/dependency-license-policy.md.
 # No secrets are used, so it also runs on fork PRs.
