@@ -529,7 +529,21 @@ describe("acp bridge thread/settings", () => {
       expect(loggedMethods(log).filter((method) => method === "initialize")).toHaveLength(1);
     });
 
-    it("fails, never applied, when the agent cannot reload the session", async () => {
+    it("drops the replay cache with the session, so a stopped thread reports no-active-session", async () => {
+    const { threadId, providerThreadId } = await startThread("accept-edits", {
+      envVars: { FAKE_ACP_REQUEST_LOG: join(workspaceDir, "stopped.jsonl") },
+    });
+    expect(await updateSettings(threadId, providerThreadId, { revision: 1, mode: "full" })).toMatchObject({ status: "applied" });
+    const stopId = sendRequest("thread/stop", { threadId, providerThreadId, intent: "release", activeTurnId: null });
+    await waitForResponse(stopId);
+    // Without the cleanup this would replay the stored revision-1 `applied` result.
+    expect(await updateSettings(threadId, providerThreadId, { revision: 1, mode: "full" })).toMatchObject({
+      status: "failed",
+      reason: "no-active-session",
+    });
+  });
+
+  it("fails, never applied, when the agent cannot reload the session", async () => {
       const log = join(workspaceDir, "opencode-failload.jsonl");
       const launch: Launch = {
         dialectId: "opencode",

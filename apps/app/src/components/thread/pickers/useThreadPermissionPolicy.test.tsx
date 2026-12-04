@@ -133,6 +133,36 @@ describe('useThreadPermissionMode on an existing thread', () => {
     expect(result.current.permissionMode).toBe('auto');
   });
 
+  it('restart into Full Access: an unconfirmed confirmOnly response does not stop the thread', async () => {
+    useThreads.setState({ threads: [row(view({ status: 'restart-required', requested: 'full' }))] });
+    update.mockResolvedValue({ status: 500, body: { error: 'thread_settings_failed' } });
+    const { result } = mount();
+    act(() => result.current.policy!.runAction('restart'));
+    act(() => result.current.policy!.confirmOk());
+    await waitFor(() => expect(update).toHaveBeenCalledWith('t1', { permissionMode: 'full', confirmOnly: true }));
+    await waitFor(() => expect(result.current.policy!.description.applying).toBe(false));
+    expect(stop).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(result.current.policy!.description.error).toMatch(/could not be confirmed/);
+  });
+
+  it('a request that settles after switching threads does not touch the new thread', async () => {
+    let release!: (value: unknown) => void;
+    update.mockReturnValueOnce(new Promise((resolve) => { release = resolve; })).mockReturnValueOnce(new Promise(() => {}));
+    useThreads.setState({ threads: [row(view()), { ...row(view()), id: 't2' }] });
+    const hook = renderHook(({ id }) => useThreadPermissionMode({ threadId: id, supportedModes: modes }), { initialProps: { id: 't1' } });
+    act(() => hook.result.current.setPermissionMode('auto'));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    hook.rerender({ id: 't2' });
+    act(() => hook.result.current.setPermissionMode('full'));
+    expect(update).toHaveBeenCalledTimes(2);
+    await act(async () => { release({ status: 200, body: { ok: true, result: { status: 'applied', revision: 2, effective: full, interrupted: false, cancelledRequestIds: [] }, permissionPolicy: view({ revision: 2, applied: 'auto', requested: 'auto' }) } }); });
+    // t2's own change is still in flight: its pending guard and Applying state survive t1 settling.
+    expect(hook.result.current.policy!.description.applying).toBe(true);
+    act(() => hook.result.current.setPermissionMode('accept-edits'));
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
   it('has no policy without a thread', () => {
     const { result } = renderHook(() => useThreadPermissionMode({ supportedModes: modes }));
     expect(result.current.policy).toBeNull();

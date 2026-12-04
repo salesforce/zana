@@ -28,7 +28,7 @@ You can change a thread's permissions while it is running. Use the permission pi
 ## Good to know
 
 - **Default permissions apply to new threads only.** Changing **Settings → Composer → Default permissions** does not touch threads that already exist. Change a running thread from its own picker.
-- **Terminal CLI Agents** need a restart to change permissions. Zana shows the restart action and what it stops before you confirm.
+- **Terminal CLI Agents** choose their permissions when they start and cannot change them while running. To use a different mode, start a new CLI Agent and pick the mode in its launcher. This page's picker, states and restart card apply to Modern threads only.
 - **Pi runs Full Access only.** Its picker offers no other mode, so there is nothing to change on a running Pi thread.
 - **Agents can only narrow their own thread.** An agent can ask for a more restrictive mode on its own thread, never a wider one. The change takes effect at the next turn, and its current turn is not interrupted.
 - **Queued messages use the current mode.** A message waiting in the queue runs under the thread's mode at the moment it is delivered, not the mode it was queued under. Narrowing cannot slip through the queue, and widening applies to waiting messages. If a change is still applying, the queue waits for it to settle. A message is never dropped.
