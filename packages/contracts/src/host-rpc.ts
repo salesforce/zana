@@ -27,7 +27,9 @@ import {
   pendingInteractionResolutionSchema,
   promptInputSchema,
   reasoningLevelSchema,
-  serviceTierSchema
+  serviceTierSchema,
+  settingsUpdateResultSchema,
+  threadSettingsUpdateFieldsSchema
 } from '@zana-ai/zcc-domain/thread-runtime';
 import {
   providerCliInstallEventSchema,
@@ -130,6 +132,7 @@ export const HostRpcCommandTypeSchema = z.enum([
   'thread.plan.cancel',
   'thread.background.stop',
   'thread.retain',
+  'thread.settings.update',
   'thread.resume',
   'thread.rewind.prepare',
   'thread.rewind.discard',
@@ -461,6 +464,20 @@ export const ThreadRetainCommandSchema = z.object({
   type: z.literal('thread.retain'),
   threadId: UuidSchema,
   retainUntilMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
+}).strict();
+
+/**
+ * Changes the permission policy of an existing thread without a prompt. Carries the FULL permission
+ * option set (mode, scope, reviewer, escalation, sandbox, roots). Idempotent on (threadId, revision).
+ * No protocol bump: an older host answers `unknown_command`, which the server treats as unsupported.
+ */
+export const ThreadSettingsUpdateCommandSchema = threadSettingsUpdateFieldsSchema.extend({
+  type: z.literal('thread.settings.update'),
+  threadId: UuidSchema,
+  environmentId: UuidSchema,
+  projectId: z.string().min(1),
+  providerId: z.string().min(1),
+  providerThreadId: z.string().min(1).max(200).optional()
 }).strict();
 
 export const ThreadResumeFieldsSchema = z.object({
@@ -1150,6 +1167,7 @@ export const HostRpcCommandSchema = z.union([
   ThreadPlanCancelCommandSchema,
   ThreadBackgroundStopCommandSchema,
   ThreadRetainCommandSchema,
+  ThreadSettingsUpdateCommandSchema,
   ThreadResumeCommandSchema,
   ThreadRewindPrepareCommandSchema,
   ThreadRewindDiscardCommandSchema,
@@ -1359,6 +1377,9 @@ export const ThreadRetainResultSchema = z.object({
   retainUntilMs: z.number().int().min(0)
 }).strict();
 export type ThreadRetainResult = z.infer<typeof ThreadRetainResultSchema>;
+
+export const ThreadSettingsUpdateResultSchema = settingsUpdateResultSchema;
+export type ThreadSettingsUpdateResult = z.infer<typeof ThreadSettingsUpdateResultSchema>;
 
 export const TurnSubmitResultSchema = z.object({
   threadId: UuidSchema,
@@ -1722,6 +1743,7 @@ export const HostRpcResultSchemaByType = {
   'thread.plan.cancel': ThreadPlanCancelResultSchema,
   'thread.background.stop': ThreadBackgroundStopResultSchema,
   'thread.retain': ThreadRetainResultSchema,
+  'thread.settings.update': ThreadSettingsUpdateResultSchema,
   'thread.resume': ThreadResumeResultSchema,
   'thread.rewind.prepare': ThreadRewindPrepareResultSchema,
   'thread.rewind.discard': ThreadRewindDiscardResultSchema,

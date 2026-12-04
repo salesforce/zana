@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { product } from '../../../lib/product-client.js';
 import { useThreadPermissionMode } from './useThreadPermissionMode.js';
 import { FULL_ACCESS_BY_DEFAULT_KEY } from '../../../lib/composer-permission-preference.js';
 import { writeBooleanPreference } from '../../../lib/boolean-preference.js';
@@ -50,10 +51,10 @@ describe('thread permission selection', () => {
   });
   it('restores an explicit policy across remount and ignores late defaults', () => {
     const session = new ComposerSession();
-    const view = renderHook(() => useThreadPermissionMode({ session, threadId: 'one', initialPermissionMode: 'auto', supportedModes: modes }));
+    const view = renderHook(() => useThreadPermissionMode({ session, initialPermissionMode: 'auto', supportedModes: modes }));
     act(() => view.result.current.setPermissionMode('accept-edits'));
     view.unmount();
-    const restored = renderHook(() => useThreadPermissionMode({ session, threadId: 'one', initialPermissionMode: 'full', supportedModes: modes }));
+    const restored = renderHook(() => useThreadPermissionMode({ session, initialPermissionMode: 'full', supportedModes: modes }));
     expect(restored.result.current.permissionMode).toBe('accept-edits');
   });
 
@@ -74,16 +75,16 @@ describe('thread permission selection', () => {
     expect(result.current.permissionMode).toBe('accept-edits');
     rerender({ threadId: 'one', initialPermissionMode: mode, supportedModes: modes });
     expect(result.current.permissionMode).toBe(mode);
+    // An existing thread's pick is a server change, never a local draft (zana#772).
     act(() => result.current.setPermissionMode('auto'));
     rerender({ threadId: 'one', initialPermissionMode: mode, supportedModes: [...modes] });
-    expect(result.current.permissionMode).toBe('auto');
+    expect(result.current.permissionMode).toBe(mode);
   });
 
   it('resets an unsent choice when changing threads, including a legacy thread without saved permissions', () => {
     const { result, rerender } = renderHook(useThreadPermissionMode, {
       initialProps: { threadId: 'one', initialPermissionMode: null as string | null }
     });
-    act(() => result.current.setPermissionMode('full'));
     rerender({ threadId: 'two', initialPermissionMode: null });
     expect(result.current.permissionMode).toBe('accept-edits');
     rerender({ threadId: 'two', initialPermissionMode: 'full' });

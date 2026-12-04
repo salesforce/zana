@@ -28,6 +28,7 @@ import {
   threadWithRuntimeSchema,
 } from "@zana-ai/zcc-domain/thread-runtime";
 import type { CallerExecutionInputSource } from "@zana-ai/zcc-domain/thread-runtime";
+import { threadPermissionPolicyViewSchema } from "./thread-settings.js";
 import {
   timelineDeltaSchema,
   timelineRowSchema,
@@ -483,6 +484,8 @@ export type ThreadSearchResponse = z.infer<typeof threadSearchResponseSchema>;
 export const threadResponseSchema = threadWithRuntimeSchema.extend({
   activeBackgroundAgentCount: z.number().int().nonnegative(),
   canSpawnChild: z.boolean(),
+  /** Requested vs applied permission policy; null/absent until the first acknowledged change. */
+  permissionPolicy: threadPermissionPolicyViewSchema.nullable().optional(),
 });
 export type ThreadResponse = z.infer<typeof threadResponseSchema>;
 

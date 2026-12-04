@@ -10,6 +10,7 @@ import { PluginHostArtifactRegistry } from '../../plugins/plugin-host-artifact-r
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { ThreadCreateError } from '../../http/thread-create.js';
 import { archiveConversation, cancelConversationPlan, flushHeldConversationSteerSends, forkConversation, RESTART_SESSION_RESUME_LIMIT, resumeConversation, resumeOpenConversationSessionsAfterHostRestart, sendConversationTurn, sendHeldConversationMessage, stopConversation, unarchiveConversation } from './conversation-lifecycle.js';
+import { DeferredPermissionPolicyWait } from './conversation-deferred-messages.js';
 import { conversationTimeline } from './conversation-timeline.js';
 import { publishConversationLifecycleOutcome } from './conversation-lifecycle-outcome.js';
 import {
@@ -158,6 +159,7 @@ vi.mock('@zana-ai/zcc-db', () => {
    patchThreadPluginMetadata: vi.fn(() => ({ ok: true })),
   getThreadPlanByRootThread: vi.fn(() => null),
   getThreadExecutionState: vi.fn(() => null),
+  getThreadPermissionPolicy: vi.fn(() => null),
   latestThreadPlanRevision: vi.fn(() => null),
   listThreadPlanTasks: vi.fn(() => []),
   listThreadPlanReferences: vi.fn(() => []),
@@ -213,6 +215,7 @@ import {
   unarchiveConversationThread,
   applyConversationThreadLifecycleEvent,
   getThreadExecutionState,
+  getThreadPermissionPolicy,
   upsertThreadExecutionState,
   getDispatchAdmissionGeneration,
   recordDispatchAdmissionWait,
@@ -406,6 +409,110 @@ describe('thread permission persistence', () => {
     await sendConversationTurn(ctx(vi.fn()), thread.id, 'queued', 'queue-if-active', { permissionMode: 'full' });
     const stored = vi.mocked(createDeferredThreadMessage).mock.calls.at(-1)![1];
     expect(JSON.parse(stored.payload).execution.permissionMode).toBe('full');
+  });
+});
+
+describe('permission policy hold and queued reconcile (zana#772)', () => {
+  type PolicyStub = {
+    waitUntilSettled: ReturnType<typeof vi.fn>;
+    assertSendModeMatches: ReturnType<typeof vi.fn>;
+    resolveQueuedMode: ReturnType<typeof vi.fn>;
+    release: ReturnType<typeof vi.fn>;
+  };
+  const stub = (): PolicyStub => ({
+    waitUntilSettled: vi.fn(async () => undefined),
+    assertSendModeMatches: vi.fn(),
+    resolveQueuedMode: vi.fn(async (_id: string, payloadMode: string | undefined) => ({ kind: 'mode', mode: payloadMode })),
+    release: vi.fn()
+  });
+  const withPolicy = (rpc: (input: unknown) => Promise<unknown>, policy: PolicyStub) =>
+    ({ ...ctx(rpc), threadPermissionPolicy: policy }) as unknown as ProductHttpContext;
+  const accepted = () => vi.fn(async () => ({ threadId: thread.id, accepted: true }));
+  const submitted = (rpc: ReturnType<typeof accepted>) =>
+    rpc.mock.calls.map(([call]) => (call as { command: { type: string; resume?: { permissionMode?: string } } }).command)
+      .filter((command) => command.type === 'turn.submit');
+
+  it('holds a live send while a change applies, then proceeds with the settled policy', async () => {
+    const policy = stub();
+    let settle!: () => void;
+    policy.waitUntilSettled.mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve; }));
+    const rpc = accepted();
+    const sending = sendConversationTurn(withPolicy(rpc, policy), thread.id, 'held');
+    await vi.waitFor(() => expect(policy.waitUntilSettled).toHaveBeenCalledWith(thread.id));
+    expect(submitted(rpc)).toHaveLength(0);
+    settle();
+    await sending;
+    expect(submitted(rpc)).toHaveLength(1);
+    expect(policy.assertSendModeMatches).toHaveBeenCalledWith(thread.id, undefined);
+    expect(policy.resolveQueuedMode).not.toHaveBeenCalled();
+  });
+
+  it('rejects a held live send with 409 settings_applying after the timeout and sends nothing', async () => {
+    const policy = stub();
+    policy.waitUntilSettled.mockRejectedValueOnce(new ThreadCreateError(409, 'settings_applying', 'still applying'));
+    const rpc = accepted();
+    await expect(sendConversationTurn(withPolicy(rpc, policy), thread.id, 'held'))
+      .rejects.toMatchObject({ status: 409, code: 'settings_applying' });
+    expect(submitted(rpc)).toHaveLength(0);
+  });
+
+  it('rejects an explicit mode that contradicts the applied policy with 409', async () => {
+    const policy = stub();
+    policy.assertSendModeMatches.mockImplementationOnce(() => { throw new ThreadCreateError(409, 'permission_mode_mismatch', 'mismatch'); });
+    const rpc = accepted();
+    await expect(sendConversationTurn(withPolicy(rpc, policy), thread.id, 'x', 'auto', { permissionMode: 'full' }))
+      .rejects.toMatchObject({ status: 409, code: 'permission_mode_mismatch' });
+    expect(policy.assertSendModeMatches).toHaveBeenCalledWith(thread.id, 'full');
+    expect(submitted(rpc)).toHaveLength(0);
+  });
+
+  it('applies the mode check to live sends only; drain and resume sends still hold', async () => {
+    for (const options of [{ drain: true }, { resumeQueue: true }]) {
+      const policy = stub();
+      await sendConversationTurn(withPolicy(accepted(), policy), thread.id, 'x', 'auto', { permissionMode: 'full' }, options);
+      expect(policy.waitUntilSettled).toHaveBeenCalledWith(thread.id);
+      expect(policy.assertSendModeMatches).not.toHaveBeenCalled();
+    }
+  });
+
+  it('works without a policy service on the context', async () => {
+    const rpc = accepted();
+    await sendConversationTurn(ctx(rpc), thread.id, 'plain');
+    expect(submitted(rpc)).toHaveLength(1);
+  });
+
+  it.each([
+    ['narrowing does not leak through the queue', 'full', 'accept-edits', 'full', 'accept-edits'],
+    ['widening applies to a waiting message', 'accept-edits', 'full', 'full', 'full'],
+    ['a missing row keeps the payload mode', 'auto', undefined, 'full', 'auto'],
+    ['the host ceiling still re-clamps', 'accept-edits', 'full', 'accept-edits', 'accept-edits']
+  ] as const)('queued delivery: %s', async (_name, queuedAs, applied, ceiling, expected) => {
+    vi.mocked(getHost).mockReturnValue({ id: 'host-1', maxPermissionMode: ceiling } as never);
+    const policy = stub();
+    policy.resolveQueuedMode.mockResolvedValueOnce({ kind: 'mode', mode: applied ?? queuedAs });
+    const rpc = accepted();
+    await sendConversationTurn(withPolicy(rpc, policy), thread.id, 'queued', 'queue-if-active',
+      { permissionMode: queuedAs }, { drain: true, retainQueuedRow: true, queuedDelivery: true });
+    expect(policy.resolveQueuedMode).toHaveBeenCalledWith(thread.id, queuedAs);
+    expect(policy.waitUntilSettled).not.toHaveBeenCalled();
+    expect(policy.assertSendModeMatches).not.toHaveBeenCalled();
+    expect(submitted(rpc).at(-1)?.resume?.permissionMode).toBe(expected);
+  });
+
+  it('queued delivery during applying stays queued: DeferredPermissionPolicyWait, nothing sent', async () => {
+    const policy = stub();
+    policy.resolveQueuedMode.mockResolvedValueOnce({ kind: 'hold', view: null });
+    const rpc = accepted();
+    await expect(sendConversationTurn(withPolicy(rpc, policy), thread.id, 'queued', 'queue-if-active', undefined,
+      { drain: true, retainQueuedRow: true, queuedDelivery: true })).rejects.toBeInstanceOf(DeferredPermissionPolicyWait);
+    expect(submitted(rpc)).toHaveLength(0);
+  });
+
+  it('queued delivery without a policy service keeps the payload mode', async () => {
+    const rpc = accepted();
+    await sendConversationTurn(ctx(rpc), thread.id, 'queued', 'queue-if-active', { permissionMode: 'auto' },
+      { drain: true, retainQueuedRow: true, queuedDelivery: true });
+    expect(submitted(rpc).at(-1)?.resume?.permissionMode).toBe('auto');
   });
 });
 

@@ -35,12 +35,13 @@ export interface FakeAgentBinary {
   cleanup(): void;
 }
 
-const BRAILLE_WORKING = '\\342\\240\\211';
-const IDLE_MARK = '\\342\\234\\263';
-const HOLD = 'cat';
+const BRAILLE_WORKING = '\u2809';
+const IDLE_MARK = '\u2733';
+const VERSION_INTERCEPT = 'if (args[0] === "--version") { console.log("2.1.220 (Claude Code)"); process.exit(0); }';
+const HOLD = 'process.stdin.pipe(process.stdout); process.stdin.resume();';
 
 function oscTitle(title: string): string {
-  return `printf '\\033]2;${title}\\007'`;
+  return `process.stdout.write(${JSON.stringify(`\u001b]2;${title}\u0007`)});`;
 }
 
 function presetBody(opts: FakeAgentOptions): string {
@@ -49,37 +50,46 @@ function presetBody(opts: FakeAgentOptions): string {
   const working = opts.workingTitle ?? 'Cooking';
   const idle = opts.idleTitle ?? 'ready';
   const code = opts.exitCode ?? 0;
-  const versionIntercept = 'if [ "$1" = "--version" ]; then echo "2.1.220 (Claude Code)"; exit 0; fi\n';
+  const generic = 'console.log("generic agent running");';
 
   switch (seq) {
     case 'working-hold':
-      return `${versionIntercept}${oscTitle(`${BRAILLE_WORKING} ${working}`)}\n${HOLD}`;
+      return [VERSION_INTERCEPT, oscTitle(`${BRAILLE_WORKING} ${working}`), HOLD].join('\n');
     case 'work-then-idle':
       return [
-        versionIntercept,
+        VERSION_INTERCEPT,
         oscTitle(`${BRAILLE_WORKING} ${working}`),
-        'sleep 1',
-        oscTitle(`${IDLE_MARK} ${idle}`),
-        HOLD
+        `setTimeout(() => { ${oscTitle(`${IDLE_MARK} ${idle}`)} ${HOLD} }, 1000);`
       ].join('\n');
     case 'work-then-exit':
-      return `${versionIntercept}${oscTitle(`${BRAILLE_WORKING} ${working}`)}\nsleep 1\nexit ${code}`;
+      return [VERSION_INTERCEPT, oscTitle(`${BRAILLE_WORKING} ${working}`), `setTimeout(() => process.exit(${code}), 1000);`].join('\n');
     case 'plain-hold':
-      return `${versionIntercept}echo "generic agent running"\n${HOLD}`;
+      return [VERSION_INTERCEPT, generic, HOLD].join('\n');
     case 'plain-exit':
-      return `${versionIntercept}echo "generic agent running"\nsleep 1\nexit ${code}`;
+      return [VERSION_INTERCEPT, generic, `setTimeout(() => process.exit(${code}), 1000);`].join('\n');
     default:
-      return `${versionIntercept}${HOLD}`;
+      return [VERSION_INTERCEPT, HOLD].join('\n');
   }
 }
 
-export function makeFakeAgentBinary(opts: FakeAgentOptions = {}): FakeAgentBinary {
+/**
+ * Writes a Node-based stub (no `sh`, so it also runs on Windows).
+ * `script` is a CommonJS body; `args` is `process.argv.slice(2)`.
+ * Returns the launcher: the shebang script on POSIX, a `.cmd` shim on Windows.
+ */
+export function makeFakeAgentBinary(opts: FakeAgentOptions = {}, platform: NodeJS.Platform = process.platform): FakeAgentBinary {
   const profile = opts.profile ?? 'claude';
   const body = opts.script ?? presetBody(opts);
   const dir = mkdtempSync(join(tmpdir(), 'zcc-fake-agent-'));
-  const path = join(dir, `${profile}-stub.sh`);
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
-  chmodSync(path, 0o755);
+  const scriptPath = join(dir, `${profile}-stub.cjs`);
+  writeFileSync(scriptPath, `#!/usr/bin/env node\nconst args = process.argv.slice(2);\n${body}\n`);
+  let path = scriptPath;
+  if (platform === 'win32') {
+    path = join(dir, `${profile}-stub.cmd`);
+    writeFileSync(path, `@echo off\r\n"${process.execPath}" "%~dp0${profile}-stub.cjs" %*\r\n`);
+  } else {
+    chmodSync(scriptPath, 0o755);
+  }
   return {
     path,
     dir,
@@ -100,21 +110,14 @@ export function makeFakeAgentBinary(opts: FakeAgentOptions = {}): FakeAgentBinar
 export function makeFakeGenericHoldBinary(version = '2026.09.02'): FakeAgentBinary {
   return makeFakeAgentBinary({
     profile: 'generic',
-    script: [
-      `if [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi`,
-      'if [ "$1" = "agent" ] && [ "$2" = "list" ]; then',
-      '  echo "build (primary)"',
-      '  echo "plan (primary)"',
-      '  exit 0',
-      'fi',
-      'if [ "$1" = "debug" ] && [ "$2" = "agent" ]; then',
-      '  echo "{\\"name\\":\\"$3\\",\\"permission\\":{\\"read\\":true},\\"tools\\":{\\"bash\\":true}}"',
-      '  exit 0',
-      'fi',
-      'if [ "$1" = "--list-models" ] || [ "$1" = "app-server" ] || [ "$1" = "agent" ] || [ "$1" = "acp" ]; then exit 0; fi',
-      'echo "generic agent running"',
-      'cat'
-    ].join('\n')
+    script: `
+const [a, b, c] = args;
+if (a === '--version') { console.log(${JSON.stringify(version)}); process.exit(0); }
+if (a === 'agent' && b === 'list') { console.log('build (primary)'); console.log('plan (primary)'); process.exit(0); }
+if (a === 'debug' && b === 'agent') { console.log(JSON.stringify({ name: c, permission: { read: true }, tools: { bash: true } })); process.exit(0); }
+if (a === '--list-models' || a === 'app-server' || a === 'agent' || a === 'acp') process.exit(0);
+console.log('generic agent running');
+${HOLD}`
   });
 }
 
@@ -125,35 +128,20 @@ export function makeFakeGenericHoldBinary(version = '2026.09.02'): FakeAgentBina
 export function makeFakeOpenCodeBinary(): FakeAgentBinary {
   return makeFakeAgentBinary({
     profile: 'generic',
-    script: [
-      'if [ "$1" = "--version" ]; then echo "1.18.10"; exit 0; fi',
-      'if [ "$1" = "agent" ] && [ "$2" = "list" ]; then',
-      '  echo "build (primary)"',
-      '  echo "plan (primary)"',
-      '  echo "hidden-system (primary)"',
-      '  echo "worker (subagent)"',
-      '  exit 0',
-      'fi',
-      'if [ "$1" = "debug" ] && [ "$2" = "agent" ]; then',
-      '  if [ "$3" = "hidden-system" ]; then',
-      '    echo "{\\"name\\":\\"hidden-system\\",\\"hidden\\":true,\\"permission\\":{\\"read\\":true}}"',
-      '  else',
-      '    echo "{\\"name\\":\\"$3\\",\\"permission\\":{\\"read\\":true},\\"tools\\":{\\"bash\\":true}}"',
-      '  fi',
-      '  exit 0',
-      'fi',
-      'has_agent=0',
-      'has_model=0',
-      'for arg in "$@"; do',
-      '  if [ "$arg" = "--agent" ]; then has_agent=1; fi',
-      '  if [ "$arg" = "--model" ]; then has_model=1; fi',
-      'done',
-      'if [ "$has_agent" = "1" ] && [ "$has_model" = "1" ]; then',
-      '  echo "unexpected fake OpenCode invocation: $* (role XOR model)" >&2',
-      '  exit 64',
-      'fi',
-      'echo "unexpected fake OpenCode invocation: $*" >&2',
-      'exit 64'
-    ].join('\n')
+    script: `
+const [a, b, c] = args;
+if (a === '--version') { console.log('1.18.10'); process.exit(0); }
+if (a === 'agent' && b === 'list') {
+  for (const l of ['build (primary)', 'plan (primary)', 'hidden-system (primary)', 'worker (subagent)']) console.log(l);
+  process.exit(0);
+}
+if (a === 'debug' && b === 'agent') {
+  const base = { name: c, permission: { read: true } };
+  console.log(JSON.stringify(c === 'hidden-system' ? { ...base, hidden: true } : { ...base, tools: { bash: true } }));
+  process.exit(0);
+}
+const note = args.includes('--agent') && args.includes('--model') ? ' (role XOR model)' : '';
+console.error('unexpected fake OpenCode invocation: ' + args.join(' ') + note);
+process.exit(64);`
   });
 }

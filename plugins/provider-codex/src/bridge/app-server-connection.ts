@@ -8,8 +8,16 @@ const CLOSE_AFTER_EXIT_GRACE_MS = 1_000;
 const KILL_ESCALATION_MS = 4_000;
 
 export interface CodexAppServerRequestResponder {
+  /** The app-server's JSON-RPC id for this server-initiated request. */
+  readonly id: string | number;
   result(value: unknown): void;
   error(code: number, message: string): void;
+  /**
+   * Settle locally without writing a reply. Used when the provider already
+   * resolved the request itself (`serverRequest/resolved`), so any reply
+   * would be stale.
+   */
+  discard(): void;
 }
 
 export interface CodexAppServerExitInfo {
@@ -232,6 +240,10 @@ export function createCodexAppServerConnection(
         if (typeof id === "string" || typeof id === "number") {
           let settled = false;
           options.onRequest(message.method, message.params, {
+            id,
+            discard() {
+              settled = true;
+            },
             result(value) {
               if (settled || finalized) return;
               settled = true;

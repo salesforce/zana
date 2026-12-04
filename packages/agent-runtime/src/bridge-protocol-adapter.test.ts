@@ -2,7 +2,7 @@ import type { ThreadEvent } from "@zana-ai/zcc-domain/thread-runtime";
 import { DEFAULT_CLAUDE_CODE_MOCK_CLI_TRAFFIC_CONFIG } from "@zana-ai/zcc-domain/thread-runtime";
 import { describe, expect, it } from "vitest";
 import { createBridgeProtocolAdapter } from "./bridge-protocol-adapter.js";
-import type { ProviderExecutionContext } from "./provider-adapter.js";
+import type { AdapterCommand, ProviderExecutionContext } from "./provider-adapter.js";
 
 function makeAdapter() {
   return createBridgeProtocolAdapter({
@@ -140,6 +140,58 @@ describe("thread/backgroundTask/stop", () => {
       kind: "noop",
       reason: "backgroundTaskStop not advertised",
     });
+  });
+});
+
+describe("thread/settings", () => {
+  const settingsCommand: Extract<AdapterCommand, { type: "thread/settings" }> = {
+    type: "thread/settings",
+    threadId: "thr_1",
+    providerThreadId: "p_1",
+    revision: 4,
+    fromMode: "accept-edits",
+    options: {
+      permissionMode: "full",
+      permissionScope: "full",
+      approvalReviewer: null,
+      permissionEscalation: null,
+      additionalWorkspaceWriteRoots: [],
+      gitWritableRoots: [],
+    },
+  };
+
+  it("is a noop before the handshake and when the capability is not advertised", () => {
+    const adapter = makeAdapter();
+    expect(adapter.buildCommandPlan(settingsCommand)).toMatchObject({
+      kind: "noop",
+      reason: "threadSettings not advertised",
+    });
+    completeHandshake(adapter, { threadSettings: false });
+    expect(adapter.buildCommandPlan(settingsCommand)).toMatchObject({ kind: "noop" });
+  });
+
+  it("sends the full option set and revision when the bridge advertised threadSettings", () => {
+    const adapter = makeAdapter();
+    completeHandshake(adapter, { threadSettings: true });
+    expect(adapter.buildCommandPlan(settingsCommand)).toEqual({
+      kind: "request",
+      method: "thread/settings",
+      params: {
+        threadId: "thr_1",
+        providerThreadId: "p_1",
+        revision: 4,
+        fromMode: "accept-edits",
+        options: settingsCommand.options,
+      },
+    });
+  });
+
+  it("omits fromMode when the previous mode is unknown", () => {
+    const adapter = makeAdapter();
+    completeHandshake(adapter, { threadSettings: true });
+    const { fromMode: _omit, ...withoutFrom } = settingsCommand;
+    const plan = adapter.buildCommandPlan(withoutFrom);
+    expect(plan.kind === "request" && "fromMode" in (plan.params as object)).toBe(false);
   });
 });
 

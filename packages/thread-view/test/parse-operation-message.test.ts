@@ -232,4 +232,37 @@ describe("parseOperationMessage operation titles", () => {
       expect(message.title).toBe("Provisioning thread failed");
     });
   });
+
+  describe("permission_policy_change audit rows", () => {
+    function policyMessage(status: string, message: string) {
+      const row = factory().systemOperation({
+        operation: "permission_policy_change",
+        operationId: "permission-policy:thr:1",
+        status,
+        message,
+      } as never);
+      const { event, meta } = decodeThreadEventRow(row);
+      const parsed = parseOperationMessage(event, meta, { threadName: THREAD_NAME });
+      if (parsed === null || parsed.kind !== "operation") throw new Error("expected operation");
+      return parsed;
+    }
+
+    it("is a settled note, never finalized as 'Operation interrupted'", () => {
+      const parsed = policyMessage("applied", "Permissions changed from Accept Edits to Approve for me.");
+      expect(parsed.status).toBe("completed");
+      expect(parsed.title).toBe("Permissions changed from Accept Edits to Approve for me.");
+      finalizeOperationMessage(parsed, { threadName: THREAD_NAME });
+      expect(parsed.title).not.toContain("interrupted");
+      expect(parsed.status).toBe("completed");
+    });
+
+    it("marks provider failures as errors", () => {
+      expect(policyMessage("failed", "Changing permissions to Full did not apply (failed).").status).toBe("error");
+    });
+
+    it("treats next-turn and restart outcomes as completed notes", () => {
+      expect(policyMessage("applied-next-turn", "x takes effect at the next turn.").status).toBe("completed");
+      expect(policyMessage("restart-required", "needs a restart.").status).toBe("completed");
+    });
+  });
 });

@@ -71,7 +71,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'composer',
     anchor: 'composer',
     label: 'Default permissions',
-    help: 'Used by Modern and CLI composers and direct thread actions such as Reply in thread. Explicit launch and harness choices take priority. Existing threads keep their permissions.',
+    help: 'Applies to new threads only: used by Modern and CLI composers and direct thread actions such as Reply in thread. Explicit launch and harness choices take priority. Existing threads keep their permissions; change those from the thread.',
     options: ['Keep existing defaults', 'Accept Edits', 'Approve for me', 'Full Access'],
     keywords: ['yolo', 'permissions', 'sandbox', 'approval', 'skip permissions', 'accept edits', 'full access by default', 'reply in thread'],
     kind: 'setting',

@@ -33,5 +33,10 @@ Run live scripts from a host shell (`unset ZCC_SESSION_ID`). Not Playwright,
 not plugin-sdk. `live:browser` attaches to Electron and drives desktop-browser
 product HTTP (`create` / acquire / loopback CDP / capture / release /
 `importCookies` into the tagged thread's automation partition).
+
+`live:mode-reasoning` thread-settings transitions need a user settings proof. Launch the app with
+`ZCC_PRODUCT_SERVER_CREDENTIAL` set to a known value of 32+ characters, and export the same value in
+the harness shell (or `ZCC_LIVE_PRODUCT_SERVER_CREDENTIAL`); `live/settings-proof-minter.ts` then signs
+proofs. `ZCC_LIVE_SETTINGS_PROOF_MODULE` still overrides. Without either, those tests warn-skip.
 `live:memory` attaches and drives the Memory plugin CLI, then a Claude Code
 thread that quotes an injected catalog summary.

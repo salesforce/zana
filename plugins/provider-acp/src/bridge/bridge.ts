@@ -67,6 +67,8 @@ import {
   ACP_TURN_STARTED_METHOD,
   ACP_UPDATE_METHOD,
   ACP_WARNING_METHOD,
+  type AcpThreadSettingsParams,
+  type AcpThreadSettingsResult,
   acpBridgeCommandSchema,
   type AcpBridgeAgentCommand,
   type AcpBridgeCommand,
@@ -187,6 +189,12 @@ interface AcpSessionPolicy {
 interface PendingAcpPermission {
   responder: AcpAgentRequestResponder;
   options: AcpPermissionOption[];
+  /**
+   * JSON-RPC id of the runtime `interaction/request` raised for this approval,
+   * as the host stores it (`provider_request_id`). Unset while the native
+   * policy decides, before any interaction exists.
+   */
+  interactionRequestId?: string;
 }
 
 interface AcpThreadSession {
@@ -221,6 +229,8 @@ interface AcpThreadSession {
   promptRequestPending: boolean;
   /** True after a steer sent session/cancel for the current prompt. */
   cancelRequested: boolean;
+  /** Resolved when the outstanding session/prompt request settles. */
+  promptSettledWaiters: Array<() => void>;
   loading: boolean;
   loadingSessionId: string | undefined;
   pendingLoadUsageUpdate: AcpUsageUpdate | undefined;
@@ -300,6 +310,18 @@ function sendRuntimeRequest(
   method: string,
   params: Record<string, unknown>,
 ): Promise<unknown> {
+  return startRuntimeRequest(method, params).response;
+}
+
+/**
+ * Like {@link sendRuntimeRequest} but also exposes the JSON-RPC id. The host
+ * persists that id as the interaction's provider request id, so a bridge that
+ * cancels an approval reports it by this id.
+ */
+function startRuntimeRequest(
+  method: string,
+  params: Record<string, unknown>,
+): { requestId: number; response: Promise<unknown> } {
   runtimeRequestIdCounter += 1;
   const requestId = runtimeRequestIdCounter;
   const responsePromise = new Promise<unknown>(
@@ -321,7 +343,7 @@ function sendRuntimeRequest(
     method,
     params,
   });
-  return responsePromise;
+  return { requestId, response: responsePromise };
 }
 
 // ---------------------------------------------------------------------------
@@ -2150,13 +2172,18 @@ function continuePermissionRequest(
     });
     // Turn ids are runtime-minted under the narrow grammar: `turnId: null`
     // asks the runtime to stamp its active turn for this thread.
-    void sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest, {
-      providerThreadId: session.providerThreadId,
-      threadId: session.bbThreadId,
-      turnId: null,
-      payload,
-      providerNativeIds: true,
-    })
+    const interaction = startRuntimeRequest(
+      BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
+      {
+        providerThreadId: session.providerThreadId,
+        threadId: session.bbThreadId,
+        turnId: null,
+        payload,
+        providerNativeIds: true,
+      },
+    );
+    pending.interactionRequestId = String(interaction.requestId);
+    void interaction.response
       .then((result) => {
         if (!session.pendingPermissions.delete(pending)) {
           // Already settled as cancelled (stop/cancel raced the decision).
@@ -2462,6 +2489,7 @@ async function startAgentSession(
     queuedInputs: [],
     promptRequestPending: false,
     cancelRequested: false,
+    promptSettledWaiters: [],
     loading: false,
     loadingSessionId: undefined,
     pendingLoadUsageUpdate: undefined,
@@ -2738,6 +2766,11 @@ function requestSteerCancel(session: AcpThreadSession): void {
   });
 }
 
+function notifyPromptSettled(session: AcpThreadSession): void {
+  const waiters = session.promptSettledWaiters.splice(0);
+  for (const resolveWaiter of waiters) resolveWaiter();
+}
+
 function finishTurn(
   session: AcpThreadSession,
   stopReason: z.infer<typeof acpStopReasonSchema>,
@@ -2802,6 +2835,7 @@ function runTurn(
         stopReason = result.stopReason;
       } catch (error) {
         session.promptRequestPending = false;
+        notifyPromptSettled(session);
         session.queuedInputs = [];
         session.cancelRequested = false;
         session.activePromptKind = null;
@@ -2816,6 +2850,7 @@ function runTurn(
         return;
       }
       session.promptRequestPending = false;
+      notifyPromptSettled(session);
 
       // Hard steer cancels the current prompt, then continues this zcc turn.
       if (!session.stopping) {
@@ -2837,22 +2872,53 @@ function runTurn(
   })();
 }
 
-async function reconcileSessionPolicy(
-  session: AcpThreadSession,
+/** The permission-class settings a session can be reconciled to. */
+interface SessionPolicyTarget {
+  permissionMode: "accept-edits" | "full";
+  permissionEscalation: "ask" | "deny" | null;
+  /**
+   * Every additional write root (the session cwd is always included). Undefined
+   * keeps the roots the session already has.
+   */
+  additionalWorkspaceWriteRoots: string[] | undefined;
+}
+
+interface SessionPolicyPlan {
+  construction: AcpSessionParams;
+  /** The agent process must be rebuilt (launch env or CLI args differ). */
+  restart: boolean;
+  /** The session's additional directories differ. */
+  rootsChanged: boolean;
+  /** Nothing the session enforces changes. */
+  unchanged: boolean;
+}
+
+function policyTargetFromExecutionOptions(
   options: BridgeExecutionOptions,
-): Promise<AcpThreadSession> {
+): SessionPolicyTarget {
   if (options.permissionMode === "auto")
     throw new Error('ACP does not support permission mode "auto".');
-  const construction: AcpSessionParams = {
-    ...session.construction,
+  return {
     permissionMode: options.permissionMode,
     permissionEscalation: options.permissionEscalation,
-    workspaceWriteRoots:
+    additionalWorkspaceWriteRoots:
       options.providerOptions?.additionalWorkspaceWriteRoots !== undefined
-        ? [
-            session.cwd,
-            ...decodeAdditionalWorkspaceWriteRoots(options.providerOptions),
-          ]
+        ? decodeAdditionalWorkspaceWriteRoots(options.providerOptions)
+        : undefined,
+  };
+}
+
+function planSessionPolicy(
+  session: AcpThreadSession,
+  target: SessionPolicyTarget,
+): SessionPolicyPlan {
+  const construction: AcpSessionParams = {
+    ...session.construction,
+    permissionMode: target.permissionMode,
+    permissionEscalation: target.permissionEscalation,
+    workspaceWriteRoots:
+      target.additionalWorkspaceWriteRoots !== undefined
+        ? [session.cwd, ...target.additionalWorkspaceWriteRoots]
         : session.policy.workspaceWriteRoots,
   };
   const restart =
@@ -2880,12 +2946,43 @@ async function reconcileSessionPolicy(
       session.supportsAdditionalDirectories,
     ),
   );
+  const unchanged =
+    !restart &&
+    !rootsChanged &&
+    session.policy.permissionMode === construction.permissionMode &&
+    session.policy.permissionEscalation === construction.permissionEscalation &&
+    isDeepStrictEqual(
+      session.policy.workspaceWriteRoots,
+      construction.workspaceWriteRoots,
+    );
+  return { construction, restart, rootsChanged, unchanged };
+}
+
+/** Enforce a planned policy on a live session without rebuilding it. */
+function applyPolicyInPlace(
+  session: AcpThreadSession,
+  construction: AcpSessionParams,
+): void {
+  session.policy.workspaceWriteRoots = construction.workspaceWriteRoots;
+  session.policy.permissionMode = construction.permissionMode;
+  session.policy.permissionEscalation = construction.permissionEscalation;
+  session.construction = construction;
+}
+
+/**
+ * Reconcile a session to the policy a turn carries. Runs at prompt start and
+ * between steered prompts, where the previous prompt has settled.
+ */
+async function reconcileSessionPolicy(
+  session: AcpThreadSession,
+  options: BridgeExecutionOptions,
+): Promise<AcpThreadSession> {
+  const target = policyTargetFromExecutionOptions(options);
+  const plan = planSessionPolicy(session, target);
+  const { construction } = plan;
   cancelPendingPermissions(session);
-  if (!restart && !rootsChanged) {
-    session.policy.workspaceWriteRoots = construction.workspaceWriteRoots;
-    session.policy.permissionMode = construction.permissionMode;
-    session.policy.permissionEscalation = construction.permissionEscalation;
-    session.construction = construction;
+  if (!plan.restart && !plan.rootsChanged) {
+    applyPolicyInPlace(session, construction);
     return session;
   }
   const previousProviderThreadId = session.providerThreadId;
@@ -2919,6 +3016,215 @@ async function reconcileSessionPolicy(
     contextLost: replacement.providerThreadId !== previousProviderThreadId,
   });
   return replacement;
+}
+
+// ---------------------------------------------------------------------------
+// thread/settings: change the permission policy without a prompt
+// ---------------------------------------------------------------------------
+
+const PERMISSION_MODE_RANK = { "accept-edits": 0, full: 1 } as const;
+
+/** Last settled result per thread, so a repeated (thread, revision) replays. */
+const settingsResultsByThreadId = new Map<
+  string,
+  { revision: number; result: AcpThreadSettingsResult }
+>();
+
+/** The runtime ids of the interactions behind the session's pending approvals. */
+function pendingPermissionRequestIds(session: AcpThreadSession): string[] {
+  const ids: string[] = [];
+  for (const pending of session.pendingPermissions) {
+    if (pending.interactionRequestId !== undefined)
+      ids.push(pending.interactionRequestId);
+  }
+  return ids;
+}
+
+/** Resolves true once the outstanding prompt settles, false on timeout. */
+function awaitPromptSettled(
+  session: AcpThreadSession,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (!session.promptRequestPending) return Promise.resolve(true);
+  return new Promise<boolean>((resolveSettled) => {
+    const timer = setTimeout(() => {
+      const index = session.promptSettledWaiters.indexOf(onSettled);
+      if (index >= 0) session.promptSettledWaiters.splice(index, 1);
+      resolveSettled(false);
+    }, timeoutMs);
+    const onSettled = (): void => {
+      clearTimeout(timer);
+      resolveSettled(true);
+    };
+    session.promptSettledWaiters.push(onSettled);
+  });
+}
+
+/**
+ * Cancel the active prompt and wait for it to settle. Returns whether it
+ * settled inside the timeout.
+ */
+async function cancelActivePrompt(
+  session: AcpThreadSession,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (session.activePromptKind === null || session.connection.exited)
+    return true;
+  session.cancelRequested = true;
+  session.connection.notify("session/cancel", {
+    sessionId: session.providerThreadId,
+  });
+  if (session.activePromptKind === "turn")
+    return awaitPromptSettled(session, timeoutMs);
+  if (session.turnSettled === undefined) return true;
+  return Promise.race([
+    session.turnSettled.then(() => true),
+    new Promise<boolean>((resolveTimeout) =>
+      setTimeout(() => resolveTimeout(false), timeoutMs),
+    ),
+  ]);
+}
+
+/**
+ * Queued steers run under the thread's CURRENT policy, whatever they were
+ * queued under: a narrowing must not leak through the queue.
+ */
+function retargetQueuedInputs(
+  session: AcpThreadSession,
+  options: AcpThreadSettingsParams["options"],
+): void {
+  for (const queued of session.queuedInputs) {
+    queued.options = {
+      ...queued.options,
+      permissionMode: options.permissionMode,
+      permissionScope: options.permissionScope,
+      approvalReviewer: options.approvalReviewer,
+      permissionEscalation: options.permissionEscalation,
+    } as BridgeExecutionOptions;
+  }
+}
+
+async function applyThreadSettings(
+  params: AcpThreadSettingsParams,
+  cancelTimeoutMs: number = THREAD_STOP_CANCEL_TIMEOUT_MS,
+): Promise<AcpThreadSettingsResult> {
+  const { revision, options } = params;
+  const failed = (reason: string): AcpThreadSettingsResult => ({
+    status: "failed",
+    revision,
+    reason,
+  });
+  const stored = settingsResultsByThreadId.get(params.threadId);
+  if (stored !== undefined) {
+    if (stored.revision === revision) return stored.result;
+    if (stored.revision > revision) return failed("stale-revision");
+  }
+  const session = sessionsByBbThreadId.get(params.threadId);
+  if (!session || session.stopping) return failed("no-active-session");
+  // Reject before touching anything: ACP cannot enforce `auto`.
+  if (options.permissionMode === "auto")
+    return failed('ACP does not support permission mode "auto".');
+
+  const plan = planSessionPolicy(session, {
+    permissionMode: options.permissionMode,
+    permissionEscalation: options.permissionEscalation,
+    additionalWorkspaceWriteRoots: options.additionalWorkspaceWriteRoots,
+  });
+  const widening =
+    PERMISSION_MODE_RANK[options.permissionMode] >
+    PERMISSION_MODE_RANK[session.policy.permissionMode];
+  const promptActive = session.activePromptKind !== null;
+  const needsRestart = plan.restart || plan.rootsChanged;
+
+  const settle = (result: AcpThreadSettingsResult): AcpThreadSettingsResult => {
+    if (result.status === "applied" || result.status === "failed")
+      settingsResultsByThreadId.set(params.threadId, { revision, result });
+    return result;
+  };
+  const applied = (
+    interrupted: boolean,
+    cancelledRequestIds: string[],
+  ): AcpThreadSettingsResult =>
+    settle({
+      status: "applied",
+      revision,
+      effective: options,
+      interrupted,
+      cancelledRequestIds,
+    });
+
+  if (plan.unchanged) return applied(false, []);
+
+  if (!needsRestart) {
+    // Fail closed: the new policy is what the session enforces from here on,
+    // even if the prompt then fails to stop.
+    applyPolicyInPlace(session, plan.construction);
+    retargetQueuedInputs(session, options);
+    const cancelledRequestIds = pendingPermissionRequestIds(session);
+    cancelPendingPermissions(session);
+    // Widening only needs the waiting approval cancelled (the agent retries
+    // under the new mode); anything else must stop what runs under the old one.
+    if (!promptActive || widening) return applied(false, cancelledRequestIds);
+    const stopped = await cancelActivePrompt(session, cancelTimeoutMs);
+    return stopped
+      ? applied(true, cancelledRequestIds)
+      : settle(failed("The running step did not stop."));
+  }
+
+  // Restart class: env/CLI-arg dialects and changed session directories.
+  // Pre-flight before anything is torn down: without session/load the rebuilt
+  // session would lose its context.
+  if (!session.supportsLoadSession)
+    return {
+      status: "restart-required",
+      revision,
+      reason: "This agent cannot resume its session with new permissions.",
+    };
+  if (promptActive && session.queuedInputs.length > 0)
+    return {
+      status: "restart-required",
+      revision,
+      reason: "Queued messages are waiting on the running step.",
+    };
+  const cancelledRequestIds = pendingPermissionRequestIds(session);
+  if (promptActive) {
+    cancelPendingPermissions(session);
+    // A timeout is fine here: the rebuild kills the process, which settles
+    // the prompt. But a steer that arrived while we waited is continuing the
+    // loop under the old policy, and rebuilding now would orphan it.
+    await cancelActivePrompt(session, cancelTimeoutMs);
+    if (session.queuedInputs.length > 0)
+      return {
+        status: "restart-required",
+        revision,
+        reason: "Queued messages are waiting on the running step.",
+      };
+  } else {
+    cancelPendingPermissions(session);
+  }
+  const previousProviderThreadId = session.providerThreadId;
+  session.activePromptKind = null;
+  let replacement: AcpThreadSession;
+  try {
+    replacement = await startAgentSession({
+      kind: "resume",
+      params: plan.construction,
+      resumeProviderThreadId: previousProviderThreadId,
+      requireNativeLoad: true,
+    });
+  } catch {
+    return settle(failed("Couldn't resume with new permissions."));
+  }
+  const contextLost = replacement.providerThreadId !== previousProviderThreadId;
+  sendNotification(BRIDGE_NOTIFICATION_METHODS.sessionReplaced, {
+    threadId: session.bbThreadId,
+    providerThreadId: replacement.providerThreadId,
+    reason:
+      "Permissions changed; the ACP session was rebuilt to apply them.",
+    contextLost,
+  });
+  if (contextLost) return settle(failed("Couldn't resume with new permissions."));
+  return applied(promptActive, cancelledRequestIds);
 }
 
 // ---------------------------------------------------------------------------
@@ -3353,6 +3659,7 @@ async function handleRequest(
           threadRename: false,
           threadGoalClear: false,
           backgroundTaskStop: false,
+          threadSettings: true,
           fork: "tip",
           approvalEnforcedBy: "runtime",
           grammarVersions: [THREAD_DELTA_GRAMMAR_V3, THREAD_DELTA_GRAMMAR_V3],
@@ -3557,6 +3864,11 @@ async function handleRequest(
       });
       requestSteerCancel(session);
       sendResult(request.id, { threadId: params.threadId });
+      return;
+    }
+
+    case "thread/settings": {
+      sendResult(request.id, await applyThreadSettings(request.params));
       return;
     }
 

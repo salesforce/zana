@@ -1,4 +1,4 @@
-import { getThreadExecutionState, listConversationThreadEventsWindow } from '@zana-ai/zcc-db';
+import { getThreadExecutionState, getThreadPermissionPolicy, listConversationThreadEventsWindow } from '@zana-ai/zcc-db';
 import { isPlanExecutionMode, permissionModeSchema, reasoningLevelSchema, serviceTierSchema, type PermissionMode, type ReasoningLevel } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ProductHttpContext } from '../../http/product-context.js';
 
@@ -18,7 +18,8 @@ export function preparedThreadEvent(ctx: Pick<ProductHttpContext, 'db'>, threadI
 
 export function readLastThreadExecution(
   ctx: Pick<ProductHttpContext, 'db'>,
-  threadId: string
+  threadId: string,
+  options: { eventsOnly?: boolean } = {}
 ): ThreadLastExecution {
   // Bound the turn requests, not the streaming events: a long first answer must
   // not push the user's settings out of the window.
@@ -72,6 +73,12 @@ export function readLastThreadExecution(
   if (isPlanExecutionMode(acpMode)) {
     const requestedMode = getThreadExecutionState(ctx.db, threadId)?.requestedMode;
     if (requestedMode && !isPlanExecutionMode(requestedMode)) acpMode = null;
+  }
+  // The acknowledged applied policy outranks what an older turn recorded (zana#772); no row or
+  // no acknowledged mode keeps the event-derived value. `eventsOnly` seeds a first policy row.
+  if (!options.eventsOnly) {
+    const applied = getThreadPermissionPolicy(ctx.db, threadId)?.appliedMode;
+    if (applied) permissionMode = applied;
   }
   return { model: newest?.model ?? null, reasoningLevel: newest?.reasoningLevel ?? null, acpMode, permissionMode,
     ...(serviceTier ? { serviceTier } : {}) };

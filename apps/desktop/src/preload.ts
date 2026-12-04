@@ -515,6 +515,7 @@ const api: CcApi = {
     addPlanTask: async () => ({ ok: false }),
     flushNextTurn: async () => ({ ok: false }),
     sendNextTurn: (threadId, itemId) => ipcRenderer.invoke(IPC.uiSend, threadId, itemId),
+    updateSettings: (threadId, input) => ipcRenderer.invoke(IPC.threadSettings, threadId, input),
     nextTurn: async () => ({ items: [] }),
     holdNextTurnForEdit: async () => {
       throw new Error('threads require the product server');

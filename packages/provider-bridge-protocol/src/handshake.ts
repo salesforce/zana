@@ -91,6 +91,12 @@ export const bridgeCapabilitiesSchema = z
      */
     backgroundTaskStop: z.boolean().default(false),
     /**
+     * The bridge supports `thread/settings`: change the permission policy of
+     * a live session without a prompt. When false (or absent, as on an older
+     * bridge) the runtime never sends it and reports `unsupported`.
+     */
+    threadSettings: z.boolean().default(false),
+    /**
      * Session cloning support ({@link providerForkSchema} — the same
      * vocabulary the provider declaration uses). The declaration is a ceiling
      * for UI affordances; this is the operative truth, and it may only narrow

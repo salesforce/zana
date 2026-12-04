@@ -17,6 +17,7 @@ import {
   turnStartParamsSchema as canonicalTurnStartParamsSchema,
   turnSteerParamsSchema as canonicalTurnSteerParamsSchema,
   skillsConfigureParamsSchema,
+  threadSettingsParamsSchema,
   bridgeRequestEnvelopeSchema,
   providerMaintenanceParamsSchema,
   providerInstallationRunParamsSchema,
@@ -184,6 +185,10 @@ const claudeCodeCommandSchema = z.discriminatedUnion("method", [
     params: threadBackgroundTaskStopParamsSchema,
   }),
   z.object({
+    method: z.literal("thread/settings"),
+    params: threadSettingsParamsSchema,
+  }),
+  z.object({
     method: z.literal("thread/name/set"),
     params: threadNameSetParamsSchema,
   }),
@@ -214,6 +219,7 @@ export type ThreadStopParams = z.infer<typeof canonicalThreadStopParamsSchema>;
 export type ThreadBackgroundTaskStopParams = z.infer<
   typeof threadBackgroundTaskStopParamsSchema
 >;
+export type ThreadSettingsParams = z.infer<typeof threadSettingsParamsSchema>;
 export type ThreadNameSetParams = z.infer<typeof threadNameSetParamsSchema>;
 
 const claudeCodeCommandMethods = new Set<string>(

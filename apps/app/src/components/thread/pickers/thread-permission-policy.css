@@ -1,0 +1,31 @@
+.permission-policy-picker { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.permission-policy-picker [aria-disabled='true'] { opacity: 0.6; cursor: progress; }
+.permission-policy-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+  font-size: 12px; line-height: 18px; white-space: nowrap; color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+}
+.permission-policy-chip[data-tone='ok'] { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.permission-policy-chip[data-tone='warn'] { color: var(--warning, #d29922); background: color-mix(in srgb, var(--warning, #d29922) 16%, transparent); }
+.permission-policy-chip[data-tone='bad'] { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.permission-policy-chip[data-tone='applying'] { color: var(--accent, #3b82f6); background: color-mix(in srgb, var(--accent, #3b82f6) 14%, transparent); }
+.permission-policy-notice { display: contents; }
+.permission-policy-status { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 13px; color: var(--text-muted); }
+.permission-policy-status svg { flex: none; }
+.permission-policy-status:empty { margin: 0; height: 0; overflow: hidden; }
+.permission-policy-confirm {
+  margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; font-size: 13px;
+  border: 1px solid var(--border-strong); background: color-mix(in srgb, var(--warning, #d29922) 10%, transparent);
+}
+.permission-policy-confirm p { margin: 0 0 8px; }
+.permission-policy-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.permission-policy-buttons .btn { cursor: pointer; }
+.permission-policy-notice > .permission-policy-buttons { margin: 0 0 8px; }
+.thread-command-error.permission-policy-error {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  color: var(--text-primary); border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-left: 3px solid var(--danger);
+}
+.permission-policy-error > svg { flex: none; color: var(--danger); }
+.permission-policy-error-text { flex: 1 1 200px; min-width: 0; }
+.permission-policy-error .permission-policy-buttons { flex: 0 0 auto; margin-left: auto; }

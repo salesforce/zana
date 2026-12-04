@@ -312,6 +312,46 @@ function withThreadId(value, threadId) {
 let outboundRequestCounter = 0;
 const pendingOutboundRequests = new Map();
 
+/**
+ * Approvals a scripted turn raises with `"kind": "heldRequest"`: sent toward
+ * the client like `"request"`, but the turn does NOT block on the answer (the
+ * real app-server keeps the turn open while the approval is pending, and
+ * `turn/start` has already answered). A `turn/interrupt` clears every held
+ * request of the thread, modelled on the codex-cli 0.172.0 traces for #772:
+ * the interrupt response, `idle`, `turn/completed: interrupted`, then
+ * `serverRequest/resolved`; a reply to a cleared request is ignored (logged
+ * `stale: true`) and executes nothing. Script options:
+ * `interruptServerRequestResolved`: "after" (default) | "before" (before the
+ * interrupt response) | "never" (older server that does not announce it);
+ * `serverRequestResolvedDelayMs`: delay the announcement after the interrupt.
+ */
+let heldRequestCounter = 0;
+const heldRequests = new Map();
+
+function raiseHeldRequest(method, params, threadId) {
+  heldRequestCounter += 1;
+  const id = `fx-held-${heldRequestCounter}`;
+  heldRequests.set(id, { threadId, cleared: false });
+  send({ jsonrpc: "2.0", id, method, params });
+}
+
+function clearHeldRequests(threadId) {
+  const ids = [];
+  for (const [id, held] of heldRequests) {
+    if (held.threadId === threadId && !held.cleared) {
+      held.cleared = true;
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function announceResolved(threadId, ids) {
+  for (const id of ids) {
+    notify("serverRequest/resolved", { threadId, requestId: id });
+  }
+}
+
 function requestFromClient(method, params) {
   outboundRequestCounter += 1;
   const id = `fx-req-${outboundRequestCounter}`;
@@ -348,6 +388,10 @@ async function runScriptFileTurn(threadId) {
     const params = withThreadId(entry.params ?? {}, threadId);
     if (entry.kind === "request") {
       await requestFromClient(entry.method, params);
+      continue;
+    }
+    if (entry.kind === "heldRequest") {
+      raiseHeldRequest(entry.method, params, threadId);
       continue;
     }
     if (entry.method === "turn/started") {
@@ -560,6 +604,43 @@ async function handleRequest(message) {
         respondError(id, -32603, `expected active turn id \`${params.turnId}\` but found \`${openTurnId ?? "none"}\``);
         return;
       }
+      const heldIds = clearHeldRequests(params.threadId);
+      if (openTurnId !== undefined && heldIds.length > 0) {
+        openTurnIdsByThreadId.delete(params.threadId);
+        const mode = script?.interruptServerRequestResolved ?? "after";
+        const announce = () => {
+          if (mode === "never") return;
+          const delay = script?.serverRequestResolvedDelayMs ?? 0;
+          if (delay > 0) {
+            setTimeout(() => announceResolved(params.threadId, heldIds), delay);
+          } else {
+            announceResolved(params.threadId, heldIds);
+          }
+        };
+        if (mode === "before") announceResolved(params.threadId, heldIds);
+        // `raiseDuringInterrupt`: a NEW approval arrives inside the interrupt
+        // window (the model raced the interrupt); it is NOT cleared by it.
+        if (script?.raiseDuringInterrupt) {
+          raiseHeldRequest(
+            script.raiseDuringInterrupt.method,
+            withThreadId(script.raiseDuringInterrupt.params, params.threadId),
+            params.threadId,
+          );
+        }
+        respond(id, {});
+        notify("thread/status/changed", {
+          threadId: params.threadId,
+          status: { type: "idle" },
+        });
+        if (!script?.suppressInterruptSettlement) {
+          notify("turn/completed", {
+            threadId: params.threadId,
+            turn: { id: openTurnId, status: "interrupted" },
+          });
+        }
+        if (mode !== "before") announce();
+        return;
+      }
       if (openTurnId !== undefined) {
         openTurnIdsByThreadId.delete(params.threadId);
         if (!script?.suppressInterruptSettlement) {
@@ -636,6 +717,18 @@ stdinLines.on("line", (line) => {
   }
   if (parsed.id !== undefined && typeof parsed.method === "string") {
     void handleRequest(parsed);
+    return;
+  }
+  if (parsed.id !== undefined && heldRequests.has(parsed.id)) {
+    // A reply to a held approval. A cleared one is ignored: nothing executes.
+    const held = heldRequests.get(parsed.id);
+    heldRequests.delete(parsed.id);
+    if (responseLogPath !== null) {
+      appendFileSync(
+        responseLogPath,
+        `${JSON.stringify({ kind: "held-reply", stale: held.cleared, ...parsed })}\n`,
+      );
+    }
     return;
   }
   if (parsed.id !== undefined) {

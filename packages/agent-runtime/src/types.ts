@@ -1,5 +1,4 @@
 import type {
-  PermissionMode,
   AvailableModel,
   ClientTurnRequestId,
   DynamicTool,
@@ -8,10 +7,13 @@ import type {
   JsonObject,
   PendingInteractionCreate,
   PendingInteractionResolution,
+  PermissionMode,
+  PermissionPolicy,
   PromptInput,
   ProviderFork,
   ProviderRecoveryKind,
   RuntimeThreadExecutionOptions,
+  SettingsUpdateResult,
   ThreadEvent,
   ToolCallRequest,
   ToolCallResponse,
@@ -425,6 +427,14 @@ export interface ClearThreadGoalArgs {
   threadId: string;
 }
 
+export interface UpdateThreadSettingsArgs {
+  threadId: string;
+  revision: number;
+  fromMode?: PermissionMode;
+  /** The FULL permission option set; bridges diff every field. */
+  options: PermissionPolicy;
+}
+
 export interface StopBackgroundTaskArgs {
   threadId: string;
   /** zcc item id of the running background task. */
@@ -487,6 +497,15 @@ export interface AgentRuntime {
   stopThread(args: StopThreadArgs): Promise<StopThreadResult>;
 
   clearThreadGoal(args: ClearThreadGoalArgs): Promise<{ cleared: boolean }>;
+
+  /**
+   * Changes the permission policy of a live thread without a prompt. Returns
+   * the bridge's result verbatim; a bridge that lacks the `threadSettings`
+   * capability yields `{ status: "unsupported" }`, never a success.
+   */
+  updateThreadSettings(
+    args: UpdateThreadSettingsArgs,
+  ): Promise<SettingsUpdateResult>;
 
   /**
    * Asks the provider to stop one background task. `stopped: false` means

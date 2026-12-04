@@ -7,6 +7,7 @@ import {
 } from "./provider-catalog.js";
 import {
   normalizeProviderThreadNameEvent,
+  settingsUpdateResultSchema,
   toProviderExternalThreadName,
 } from "@zana-ai/zcc-domain/thread-runtime";
 import type {
@@ -236,6 +237,10 @@ function defaultBridgeNodeEnv(): Record<string, string> | undefined {
 // ---------------------------------------------------------------------------
 
 type ProviderProcess = RuntimeProviderProcess;
+
+function boundedReason(reason: string): string {
+  return reason.length > 200 ? reason.slice(0, 200) : reason;
+}
 
 const threadGoalClearResultSchema = z.object({ cleared: z.boolean() }).strict();
 const backgroundTaskStopResultSchema = z.object({ stopped: z.boolean() }).strict();
@@ -2599,6 +2604,55 @@ function createAgentRuntimeInternal(
             timeoutMs: THREAD_GOAL_CLEAR_EVENT_TIMEOUT_MS,
           });
           return { cleared: confirmed };
+        },
+      });
+    },
+
+    async updateThreadSettings({ threadId, revision, fromMode, options: policy }) {
+      return runThreadOperation({
+        threadId,
+        work: async () => {
+          const proc = requireProviderProcessForThread(threadId);
+          // The server cannot know host-side roots, so its policy carries
+          // none. Fill in the roots every turn start passes so a bridge never
+          // reads an empty list as "reset" and drops them.
+          const hostPolicy = {
+            ...policy,
+            additionalWorkspaceWriteRoots: [
+              ...new Set([
+                ...additionalWorkspaceWriteRoots,
+                ...policy.additionalWorkspaceWriteRoots,
+              ]),
+            ],
+          };
+          const cmd = proc.adapter.buildCommandPlan({
+            type: "thread/settings",
+            threadId,
+            providerThreadId: requireProviderThreadId(threadId),
+            revision,
+            ...(fromMode !== undefined ? { fromMode } : {}),
+            options: hostPolicy,
+          });
+          // A gated-off capability is `noop`; that is "unsupported", never
+          // a success, so the server falls back to apply-on-next-message.
+          if (cmd.kind === "noop") {
+            return { status: "unsupported", reason: boundedReason(cmd.reason) };
+          }
+          try {
+            return await sendCommand({
+              proc,
+              message: cmd,
+              resultSchema: settingsUpdateResultSchema,
+            });
+          } catch (error) {
+            if (
+              error instanceof JsonRpcResponseError &&
+              error.code === BRIDGE_JSON_RPC_ERRORS.METHOD_NOT_FOUND
+            ) {
+              return { status: "unsupported", reason: "bridge lacks thread/settings" };
+            }
+            throw error;
+          }
         },
       });
     },

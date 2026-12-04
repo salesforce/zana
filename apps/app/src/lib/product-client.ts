@@ -831,6 +831,21 @@ function httpProduct(): Pick<
           method: 'POST', body: JSON.stringify({ confirmed: true, expectedUpdatedAt: item.updatedAt })
         });
       },
+      updateSettings: async (threadId, input) => {
+        // Electron main signs the proof; the renderer never holds the secret. Other surfaces send no
+        // proof and the server answers 403, which the picker reports in plain words.
+        if (hasDesktopBridge()) return window.cc.threads.updateSettings(threadId, input);
+        const response = await fetchWithAppSurface(`/api/v1/threads/${encodeURIComponent(threadId)}/settings`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            permissionMode: input.permissionMode,
+            ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {})
+          })
+        });
+        const body: unknown = await response.json().catch(() => null);
+        return { status: response.status, body };
+      },
       deleteNextTurn: async (threadId: string, itemId: string) =>
         apiJson(`/threads/${encodeURIComponent(threadId)}/next-turn/${encodeURIComponent(itemId)}`, {
           method: 'DELETE'

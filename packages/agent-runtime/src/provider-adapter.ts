@@ -6,6 +6,8 @@ import type {
   InstructionMode,
   PromptInput,
   ClaudeCodeMockCliTrafficConfig,
+  PermissionMode,
+  PermissionPolicy,
   ProviderCapabilities,
   ReasoningLevel,
   RuntimePermissionPolicy,
@@ -178,6 +180,17 @@ export type AdapterCommand =
       providerThreadId: string;
       /** zcc item id; the adapter resolves the provider item behind it. */
       itemId: string;
+    }
+  | {
+      type: "thread/settings";
+      threadId: string;
+      providerThreadId: string;
+      /** Monotonic per-thread revision; the bridge is idempotent on it. */
+      revision: number;
+      /** Mode held before this change, when known. */
+      fromMode?: PermissionMode;
+      /** The FULL permission option set; bridges diff every field. */
+      options: PermissionPolicy;
     }
   | {
       type: "thread/name/set";
