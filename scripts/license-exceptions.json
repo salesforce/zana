@@ -1,0 +1,12 @@
+{
+  "$comment": "Grandfathered production dependencies outside the permissive-license allowlist in scripts/license-scan.mjs. Tracked by https://github.com/salesforce/zana/issues/1035; remove an entry when its package is replaced or approved. An entry matches only when the package name matches `name` (a trailing * matches any suffix) AND the reported license equals `license` exactly, so a license change fails the scan.",
+  "issue": "https://github.com/salesforce/zana/issues/1035",
+  "exceptions": [
+    { "name": "@img/sharp-libvips-*", "license": "LGPL-3.0-or-later" },
+    { "name": "elkjs", "license": "EPL-2.0 OR GPL-3.0-or-later" },
+    { "name": "lightningcss*", "license": "MPL-2.0" },
+    { "name": "npm", "license": "Artistic-2.0" },
+    { "name": "@anthropic-ai/claude-agent-sdk*", "license": "Unknown" },
+    { "name": "khroma", "license": "Unknown" }
+  ]
+}
