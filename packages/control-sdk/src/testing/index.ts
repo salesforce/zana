@@ -43,8 +43,13 @@ const IDLE_MARK = '\u2733';
 const VERSION_INTERCEPT = 'if (args[0] === "--version") { console.log("2.1.220 (Claude Code)"); process.exit(0); }';
 const HOLD = 'process.stdin.pipe(process.stdout); process.stdin.resume();';
 
+/** A JS string literal safe to embed in generated source: JSON plus the characters JSON leaves raw. */
+function jsLiteral(value: string): string {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 function oscTitle(title: string): string {
-  return `process.stdout.write(${JSON.stringify(`\u001b]2;${title}\u0007`)});`;
+  return `process.stdout.write(${jsLiteral(`\u001b]2;${title}\u0007`)});`;
 }
 
 function presetBody(opts: FakeAgentOptions): string {
@@ -52,7 +57,7 @@ function presetBody(opts: FakeAgentOptions): string {
   const seq = opts.sequence ?? (profile === 'claude' ? 'working-hold' : 'plain-hold');
   const working = opts.workingTitle ?? 'Cooking';
   const idle = opts.idleTitle ?? 'ready';
-  const code = opts.exitCode ?? 0;
+  const code = Number.isInteger(opts.exitCode) ? (opts.exitCode as number) : 0;
   const generic = 'console.log("generic agent running");';
 
   switch (seq) {

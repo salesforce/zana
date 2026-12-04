@@ -23,6 +23,23 @@ describe('fake harness binaries', () => {
     expect(existsSync(binary.dir)).toBe(false);
   });
 
+  it('escapes title and exit-code values embedded in the generated stub', () => {
+    const binary = makeFakeAgentBinary({
+      sequence: 'work-then-exit',
+      workingTitle: '</script>\u2028"x',
+      exitCode: '1); process.exit(9' as unknown as number
+    });
+    try {
+      const body = readFileSync(binary.path, 'utf8');
+      expect(body).not.toContain('</script>');
+      expect(body).not.toContain('\u2028');
+      expect(body).toContain('process.exit(0)');
+      expect(body).not.toContain('process.exit(9');
+    } finally {
+      binary.cleanup();
+    }
+  });
+
   it('answers --version for the claude profile', () => {
     const binary = makeFakeAgentBinary();
     try {
