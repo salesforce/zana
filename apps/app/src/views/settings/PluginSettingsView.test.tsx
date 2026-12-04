@@ -25,9 +25,13 @@ afterEach(cleanup);
 
 it('keeps custom state across areas, saves numbers through the existing API, and links to management', async () => {
   mount(); await screen.findByRole('navigation', { name: 'Plugin settings areas' });
+  const panel = screen.getByTestId('plugin-panel-host-layout');
+  expect(panel.contains(screen.getByLabelText('Custom filter'))).toBe(true);
+  expect(screen.getByRole('toolbar', { name: 'Side panel' })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Plugin details' }).getAttribute('href')).toBe('/extensions/plugins/sample?view=installed');
   fireEvent.change(screen.getByLabelText('Custom filter'), { target: { value: 'kept' } });
   fireEvent.click(screen.getByRole('button', { name: 'Configuration', exact: true }));
+  expect(screen.getByTestId('plugin-panel-host-layout')).toBe(panel);
   const budget = screen.getByRole('spinbutton', { name: 'Budget' }); fireEvent.change(budget, { target: { value: '7' } }); fireEvent.blur(budget);
   await waitFor(() => expect(h.save).toHaveBeenCalledWith('sample', { budget: 7 }));
   fireEvent.click(screen.getByRole('button', { name: 'Connections' }));
@@ -54,8 +58,10 @@ it('supports custom-only and no-settings plugins without empty area controls', a
 it('keeps disabled/unconsented code inert and explains unavailable runtime settings', async () => {
   h.index.rows[0].plugin.enabled = false; const view = mount();
   expect(screen.getByText(/This plugin is disabled/)).toBeTruthy(); expect(h.get).not.toHaveBeenCalled(); expect(screen.queryByLabelText('Custom filter')).toBeNull();
+  expect(screen.queryByTestId('plugin-panel-host-layout')).toBeNull();
   view.unmount(); h.index.rows[0] = { ...row(), entry: { enabled: true, needsConsent: true } }; mount();
   expect(screen.getByText(/Review this plugin/)).toBeTruthy(); expect(h.get).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('plugin-panel-host-layout')).toBeNull();
 });
 
 it('renders loading, missing-plugin, and discovery failure states with retry', () => {

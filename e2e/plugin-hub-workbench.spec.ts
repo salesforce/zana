@@ -6,6 +6,8 @@ import { startMobileGateway } from '../apps/server/src/mobile/gateway.js';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 
+const settingsPrompt = 'Check the connections shown in these settings.';
+
 test('Plugin detail pages preserve management, settings areas, list state, and narrow-screen navigation', async ({ home }, testInfo) => {
   test.setTimeout(180_000);
   const pluginsDir = join(home, '.zcc', 'plugins');
@@ -23,20 +25,33 @@ test('Plugin detail pages preserve management, settings areas, list state, and n
             description:'Preconfigured for internal single sign-on. Override only for a custom registration. Callback: http://localhost:3000/callback/service-'+i}]))});
         api.rpc.method('ping',()=> 'ready');
       };`);
-    if (!broken) writeFileSync(join(rootDir, 'app.js'), `export default {__zccPluginApp:true,setup(app){
-      app.slots.settingsSection({id:'connections',title:'Connections & tools',component:()=> 'Connected accounts and tools'});
-    }};`);
+    if (!broken) writeFileSync(join(rootDir, 'app.js'), `
+      function Connections() {
+        const { createElement } = globalThis.__ZCC_HOST_REACT__;
+        const navigate = globalThis.__ZCC_PLUGIN_RUNTIME__.useZccNavigate();
+        return createElement('div', null,
+          createElement('p', null, 'Connected accounts and tools'),
+          createElement('button', { type: 'button', onClick: () => navigate.openPanelAgent({
+            title: 'Connections test', draft: { prompt: ${JSON.stringify(settingsPrompt)} }
+          }) }, 'Try in a chat')
+        );
+      }
+      export default { __zccPluginApp: true, setup(app) {
+        app.slots.settingsSection({ id: 'connections', title: 'Connections & tools', component: Connections });
+      } };
+    `);
     return { id, version: '1.0.0', name: broken ? 'Hub broken' : 'Hub example', description: broken ? 'Description survives runtime failures' : 'A realistic plugin for managing work',
       icon: 'Puzzle', enabled: true, status: 'running', statusDetail: null, provenance: 'direct', sourceKind: 'path', source: `path:${rootDir}`, rootDir,
       serverEntry: './server.mjs', appEntry: broken ? null : './app.js', npmResolvedVersion: null, npmIntegrity: null, gitResolvedCommit: null, catalogMarketplace: null, catalogEntryId: null, installedAt: Date.now(), updatedAt: Date.now() };
   });
   writeFileSync(join(pluginsDir, 'installed.json'), JSON.stringify({ version: 1, plugins: records }));
   const handle = await launchApp(home, { initialConfig: { theme: 'light', sponsorPromptDismissed: true }, env: {
-    ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off', ZCC_SKIP_PLUGIN_NPM: '1'
+    ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off', ZCC_SKIP_PLUGIN_NPM: '1', ZCC_FAKE_PROVIDER: '1'
   } });
   const win = handle.window;
   const navigate = (path: string) => win.evaluate(path => { history.pushState({}, '', path); dispatchEvent(new PopStateEvent('popstate')); }, path);
   try {
+    await win.addLocatorHandler(win.getByRole('button', { name: 'Dismiss tutorial hint', exact: true }), hint => hint.click());
     await win.setViewportSize({ width: 1640, height: 1000 });
     await expect.poll(() => win.evaluate(async () => (await window.cc.pluginApps.list()).find(row => row.id === 'hub-example')), { timeout: 40_000 }).toMatchObject({ status: 'running' });
     await navigate('/extensions/plugins');
@@ -58,6 +73,47 @@ test('Plugin detail pages preserve management, settings areas, list state, and n
     await expect(win.getByTestId('settings-plugin-hub-broken')).toHaveCount(0);
     await expect(settings.getByText('Connected accounts and tools')).toBeVisible();
     await expect(settings.getByRole('textbox', { name: 'Display name' })).toBeHidden();
+    await test.step('Open and send an editable draft beside plugin settings', async () => {
+      const projectName = 'settings-chat-project';
+      const projectPath = join(home, projectName);
+      mkdirSync(projectPath);
+      expect(await win.evaluate(path => window.cc.projects.add(path), projectPath)).toMatchObject({ ok: true });
+
+      const settingsUrl = /\/settings\/plugins\/hub-example$/;
+      await settings.getByRole('button', { name: 'Try in a chat' }).click();
+      const panel = settings.getByTestId('thread-secondary-panel');
+      const composer = panel.getByTestId('panel-agent-tab-composer');
+      const input = composer.getByTestId('thread-command-input');
+      await expect(win).toHaveURL(settingsUrl);
+      await expect(settings.getByText('Connected accounts and tools')).toBeVisible();
+      await expect(input).toHaveText(settingsPrompt);
+      await expect(input).toBeEditable();
+      await composer.getByRole('button', { name: 'Machine and project', exact: true }).click();
+      await win.getByRole('listbox', { name: 'Machine and project' }).getByRole('option', { name: projectName, exact: false }).click();
+
+      const editedPrompt = 'Summarize the connections in these settings.';
+      await input.fill(editedPrompt);
+      await areas.getByRole('button', { name: 'Configuration', exact: true }).click();
+      await expect(settings.getByRole('textbox', { name: 'Display name' })).toBeVisible();
+      await expect(input).toHaveText(editedPrompt);
+      await areas.getByRole('button', { name: 'Connections & tools', exact: true }).click();
+      await expect(settings.getByText('Connected accounts and tools')).toBeVisible();
+      await expect(input).toHaveText(editedPrompt);
+
+      const send = composer.getByTestId('thread-command-send');
+      await expect(send).toBeEnabled({ timeout: 30_000 });
+      await send.click();
+      const chat = panel.getByTestId('panel-agent-tab-chat');
+      await expect(chat.getByTestId('thread-assistant-text').last()).toContainText(`Response to: ${editedPrompt}`, { timeout: 30_000 });
+      await expect(win).toHaveURL(settingsUrl);
+      await expect(settings.getByText('Connected accounts and tools')).toBeVisible();
+
+      await panel.getByTestId('thread-secondary-hide').click();
+      await expect(panel).toBeHidden();
+      await settings.getByTestId('plugin-panel-agent-show').click();
+      await expect(chat.getByTestId('thread-user-text').first()).toContainText(editedPrompt);
+      await panel.getByTestId('thread-secondary-hide').click();
+    });
     await areas.getByRole('button', { name: 'Configuration', exact: true }).click();
     await expect(settings.getByText('Connected accounts and tools')).toBeHidden();
     const fieldRow = settings.locator('[data-plugin-setting-key="client0"]');
