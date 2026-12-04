@@ -6,9 +6,11 @@ production dependency's license on pull requests and on `main`. It runs
 
 ## What passes
 
-A package passes when its license is on this allowlist: Apache-2.0, MIT,
-BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, CC0-1.0, CC-BY-3.0, CC-BY-4.0, Unlicense,
-Python-2.0, WTFPL, BlueOak-1.0.0.
+A package passes when its license is a Category A (permissive) license in the
+Salesforce Third-Party Products (3PP) open source license matrix v4.0: MIT, MIT-0,
+BSD, Apache-2.0, ISC and the other Category A SPDX ids listed in
+`scripts/license-allowlist.json`. Every other category (B, X and unlisted) needs an
+entry in `scripts/license-exceptions.json`, tracked by issue #1035.
 
 SPDX expressions are evaluated, not string-matched:
 

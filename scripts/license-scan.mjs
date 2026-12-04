@@ -3,7 +3,7 @@
  * Production-dependency license scan.
  *
  * Fails when a production dependency reports a license outside the permissive
- * allowlist below. SPDX expressions are evaluated: `A OR B` passes when either
+ * allowlist in scripts/license-allowlist.json. SPDX expressions are evaluated: `A OR B` passes when either
  * side is allowed, `A AND B` needs both. Packages listed in
  * scripts/license-exceptions.json (tracked by the issue named there) are
  * grandfathered; an exception matches only the exact license string it records.
@@ -20,21 +20,10 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const EXCEPTIONS_PATH = join(repoRoot, 'scripts', 'license-exceptions.json');
 
-export const ALLOWED_LICENSES = new Set([
-  'Apache-2.0',
-  'MIT',
-  'BSD-2-Clause',
-  'BSD-3-Clause',
-  'ISC',
-  '0BSD',
-  'CC0-1.0',
-  'CC-BY-3.0',
-  'CC-BY-4.0',
-  'Unlicense',
-  'Python-2.0',
-  'WTFPL',
-  'BlueOak-1.0.0',
-]);
+export const ALLOWLIST_PATH = join(repoRoot, 'scripts', 'license-allowlist.json');
+
+/** Category A (permissive) SPDX ids from the Salesforce 3PP matrix. */
+export const ALLOWED_LICENSES = new Set(JSON.parse(readFileSync(ALLOWLIST_PATH, 'utf8')).allowed);
 
 /** Split an SPDX expression into `(`, `)`, `AND`, `OR` and license-id tokens. */
 function tokenize(expression) {
@@ -142,7 +131,7 @@ export function formatReport(result) {
   }
   if (result.violations.length > 0) {
     lines.push(
-      'Allowed: ' + [...ALLOWED_LICENSES].join(', ') + ' (SPDX OR passes when either side is allowed).',
+      `Allowed: the ${ALLOWED_LICENSES.size} Category A SPDX ids in scripts/license-allowlist.json (SPDX OR passes when either side is allowed).`,
       'To grandfather a package, add it to scripts/license-exceptions.json with an issue reference.',
     );
   }

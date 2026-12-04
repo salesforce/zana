@@ -24,6 +24,19 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+describe('Category A allowlist', () => {
+  it.each(['MIT-0', 'BSD-1-Clause', 'BSL-1.0', 'CC-BY-2.0', 'CC-BY-2.5', 'Apache-1.1', 'Zlib'])('allows %s', (id) => {
+    expect(ALLOWED_LICENSES.has(id)).toBe(true);
+  });
+
+  it.each(['MPL-2.0', 'EPL-2.0', 'Artistic-2.0', 'LGPL-3.0-or-later', 'GPL-3.0-only', 'AGPL-3.0-only', 'Unknown'])(
+    'rejects %s',
+    (id) => {
+      expect(ALLOWED_LICENSES.has(id)).toBe(false);
+    },
+  );
+});
+
 describe('isAllowedExpression', () => {
   it.each(Array.from(ALLOWED_LICENSES))('allows %s', (id) => {
     expect(isAllowedExpression(id)).toBe(true);
@@ -134,7 +147,7 @@ describe('formatReport', () => {
       unusedExceptions: ['gone (MPL-2.0)'],
     });
     expect(text).toContain('FAIL bad@1.0.0,2.0.0: GPL-3.0-only');
-    expect(text).toContain('Allowed: Apache-2.0');
+    expect(text).toContain('Category A SPDX ids in scripts/license-allowlist.json');
     expect(text).toContain('license-exceptions.json');
     expect(text).toContain('Unused exceptions on this platform (not an error): gone (MPL-2.0)');
   });
