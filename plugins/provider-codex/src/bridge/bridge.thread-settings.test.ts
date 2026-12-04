@@ -407,8 +407,9 @@ it("declines an approval raised inside the interrupt window", async () => {
   const response = await changeSettings(providerThreadId, 1);
 
   expect(response.result).toMatchObject({ status: "applied", interrupted: true });
+  // The fake app-server logs replies from its own process, so wait for the decline to land.
+  await vi.waitFor(() => expect(readReplies().filter((reply) => !reply.stale)).toHaveLength(1));
   const live = readReplies().filter((reply) => !reply.stale);
-  expect(live).toHaveLength(1);
   expect(isGrant(live[0]!)).toBe(false);
   // The late one never became a host interaction.
   expect(bridge.messages.filter((m) => m.method === "interaction/request")).toHaveLength(1);
