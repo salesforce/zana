@@ -10,7 +10,7 @@ it('sends only the request and view, bounding editable prompt overrides and disa
   const entry = { ...customizeViewPrompt, timeoutMs: 100_000, maxOutputChars: 20_000, model: 'sonnet' };
   const customize = createViewCustomizer(() => entry, run, () => true);
   await expect(customize({ ...vars, arbitrary: true })).resolves.toEqual(result);
-  expect(run).toHaveBeenCalledWith({ ...entry, timeoutMs: 60_000, maxOutputChars: 8_000, disableTools: true }, vars);
+  expect(run).toHaveBeenCalledWith({ ...entry, timeoutMs: 60_000, maxOutputChars: 8_000 }, vars);
 });
 
 it('rejects missing prompts, empty requests, malformed layouts and over-limit input before inference', async () => {
@@ -42,7 +42,7 @@ it('accepts only aliases and display names for page authoring and preserves the 
   const request = 'Add the owner to my Renewal Desk.';
   const view = JSON.stringify({ ...inventory, editablePages: [{ id: 'p0', label: 'Renewal Desk' }] });
   expect(await customize({ request, view })).toEqual(suggestion);
-  expect(run).toHaveBeenCalledWith(expect.objectContaining({ disableTools: true }), expect.objectContaining({ request }));
+  expect(run).toHaveBeenCalledWith(expect.not.objectContaining({ allowTools: true }), expect.objectContaining({ request }));
   expect(JSON.parse(run.mock.calls[0]![1].view)).toEqual(JSON.parse(view));
   for (const page of [{ id: 'plugin-private-id', label: 'Renewal Desk' }, { id: 'p0', label: 'Desk', projectId: 'secret' }]) {
     expect((await customize({ request, view: JSON.stringify({ ...inventory, editablePages: [page] }) })).ok).toBe(false);

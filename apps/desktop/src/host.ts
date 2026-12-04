@@ -53,6 +53,7 @@ import { registerInteractionResponseIpc } from './ipc/interaction-response.js';
 import { registerTerminalAttachmentIpc } from './ipc/terminal-attachments.js';
 import { cliHostProblem, teamHostProblem } from './ipc/cli-host-guard.js';
 import { SHARED_PRODUCT_EVENTS } from '@zana-ai/zcc-contracts/shared-product';
+import { registerConnectIpc } from './ipc/connect.js';
 import { SharedClient, allowsSharedNavigation } from './window/shared-client.js';
 import { createHistoryProviders, invalidateHarnessModelCatalog } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { RendererReadiness } from './window/renderer-readiness.js';
@@ -9540,11 +9541,9 @@ function registerIpc() {
   registerDeepLinkIpc(safeHandleFromWindow, deepLinks);
   /* v8 ignore next -- registered at built-Electron boot; registerThreadViewIpc is unit-tested */
   registerThreadViewIpc(safeHandle, threadViews);
-  safeHandleFromWindow(IPC.sharedClient.list, () => sharedClient.instances(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.signIn, () => sharedClient.signIn(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.select, (_win, id: unknown) => sharedClient.select(id), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.local, () => sharedClient.local(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.signOut, () => sharedClient.signOut(), err => { throw err; });
+  registerConnectIpc(safeHandleFromWindow, sharedClient, {
+    store, windows, terminals: ptys, serverUrl: productServerUrl, fetch, send: safeSend
+  });
   registerDesktopBrowserIpc(desktopBrowserViewManager, {
     broker: desktopBrowserBroker,
     browserImport: browserImportService

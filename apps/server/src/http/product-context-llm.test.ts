@@ -72,7 +72,8 @@ describe('server background Claude configuration', () => {
     expect(runs).toEqual([]);
     expect(await (await post(input)).json()).toMatchObject({ ok: true });
     expect(binaries).toEqual(['/test/view-claude']);
-    expect(runs[0]).toMatchObject({ disableTools: true, user: expect.stringContaining('Rename my view') });
+    expect(runs[0].allowTools).toBeUndefined();
+    expect(runs[0]).toMatchObject({ user: expect.stringContaining('Rename my view') });
   });
 
   it.each(['openai', 'gemini'] as const)('honors a %s prompt override without exposing tools or reading desktop secrets', async provider => {

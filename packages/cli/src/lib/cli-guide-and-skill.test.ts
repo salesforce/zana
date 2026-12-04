@@ -27,6 +27,7 @@ const HELP_GROUPS = [
   'live',
   'browser',
   'file',
+  'assets',
   'connect'
 ] as const;
 
@@ -64,6 +65,7 @@ describe('cli / guide / skill keep-in-sync', () => {
     expect(ids).toEqual([
       'overview',
       'connect',
+      'assets',
       'threads',
       'projects',
       'machines',

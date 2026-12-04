@@ -1,7 +1,13 @@
 export const IPC = {
   uiSend: 'threads:sendNextTurnFromUi',
   threadSettings: 'threads:updateSettingsFromUi',
-  sharedClient: { list: 'sharedClient:list', signIn: 'sharedClient:signIn', select: 'sharedClient:select', local: 'sharedClient:local', signOut: 'sharedClient:signOut' },
+  projectAssets: { changed: 'projectAssets:changed', catalog: 'projectAssets:catalog', members: 'projectAssets:members', create: 'projectAssets:create',
+    directory: 'projectAssets:directory', open: 'projectAssets:open', upload: 'projectAssets:upload', publishThread: 'projectAssets:publishThread' },
+  sharedClient: {
+    list: 'sharedClient:list', account: 'sharedClient:account', signIn: 'sharedClient:signIn',
+    cancelSignIn: 'sharedClient:cancelSignIn', openAccount: 'sharedClient:openAccount',
+    select: 'sharedClient:select', local: 'sharedClient:local', signOut: 'sharedClient:signOut'
+  },
   startup: {
     state: 'startup:state',
     retry: 'startup:retry',

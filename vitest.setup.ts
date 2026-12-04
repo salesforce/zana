@@ -17,6 +17,11 @@ for (const key of Object.keys(process.env)) {
   if (key.startsWith('GIT_')) delete process.env[key];
 }
 
+// Never reach the real Claude CLI from a test: bare `claude` resolves to a refusing stub.
+// (globalSetup does the same for the main process; this covers per-package vitest configs.)
+import { installClaudeGuard } from './vitest.claude-guard';
+installClaudeGuard();
+
 // Unit tests opt into fixture catalogs; production seeds all three defaults.
 process.env.ZCC_OFFICIAL_MARKETPLACE_URL = 'off';
 process.env.ZCC_INTERNAL_MARKETPLACE_SOURCE = 'off';

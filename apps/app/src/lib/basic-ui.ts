@@ -19,6 +19,7 @@ export function basicUiModeFromSearch(search: string): BasicUiMode | null {
 
 /** This slice presents existing native conversations, with other pages in Advanced. */
 export function isBasicUiRouteSupported(pathname: string): boolean {
+  if (/^\/project-assets\/[^/]+\/?$/.test(pathname)) return true;
   const kind = paneContentForPathname(pathname)?.kind;
   return kind === 'home' || kind === 'new-thread' || kind === 'thread';
 }

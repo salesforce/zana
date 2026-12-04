@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../../lib/auth', () => ({ requireSession: vi.fn() }));
+vi.mock('../../../../lib/google-auth', () => ({ hasGoogleIdentity: vi.fn() }));
 import { requireSession } from '../../../../lib/auth';
+import { hasGoogleIdentity } from '../../../../lib/google-auth';
 import { GET } from './route';
 
 afterEach(() => vi.resetAllMocks());
@@ -16,6 +18,25 @@ describe('private navigation session', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store, max-age=0');
     expect(response.headers.get('Vary')).toBe('Cookie');
     expect(response.headers.get('Set-Cookie')).toBeNull();
+    expect(hasGoogleIdentity).not.toHaveBeenCalled();
+  });
+
+  it('returns only the linked provider names with the opted-in session details', async () => {
+    const user = { id: 'private-id', githubId: 123, githubLogin: 'grebmann1', avatarUrl: null, createdAt: 0 };
+    vi.mocked(requireSession).mockResolvedValue(user);
+    vi.mocked(hasGoogleIdentity).mockResolvedValue(true);
+    const request = new Request('https://zana-ide.com/api/auth/session/?details=1');
+    const linked = await GET(request);
+    expect(await linked.json()).toEqual({ user: { username: 'grebmann1', providers: ['google', 'github'] } });
+    expect(hasGoogleIdentity).toHaveBeenCalledWith(user.id);
+    expect(linked.headers.get('Cache-Control')).toContain('no-store');
+
+    vi.mocked(requireSession).mockResolvedValue({ ...user, githubId: null, githubLogin: null });
+    expect(await (await GET(request)).json()).toEqual({ user: { username: null, providers: ['google'] } });
+
+    vi.mocked(requireSession).mockResolvedValue(user);
+    vi.mocked(hasGoogleIdentity).mockResolvedValue(false);
+    expect(await (await GET(request)).json()).toEqual({ user: { username: 'grebmann1', providers: ['github'] } });
   });
 
   it('returns signed-out state for missing or rejected sessions', async () => {

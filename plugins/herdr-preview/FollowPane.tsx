@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useZccContext, useZccDeepLinks, useZccNavigate, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { draftPane, nativePane, paneName, problem, request, type Overview, type Source } from './workbench-client';
 import { useRead } from './workbench-read';
-import { Output } from './PaneBrowser';
+import { PaneOutput } from './PaneOutput';
 import { Glyph } from './workbench-icons';
 import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
 import { TerminalThemePicker } from './TerminalThemePicker';
@@ -63,6 +63,6 @@ export function Follower({ pluginId, projectId, workspaceKind, initial, terminal
       : list.error ? <p role="alert" className="empty-state">{list.error}</p>
       : !list.value ? <p className="empty-state" role="status">Connecting to Herdr…</p>
       : !pane ? <p className="empty-state" role="status">{selected ? 'This pane is no longer available.' : 'No panes are open.'}</p>
-      : <Output key={pane.id} live label={paneName(pane)} text={output.value?.text} error={output.error} onSelect={setSelection} />}
+      : <PaneOutput key={pane.id} label={paneName(pane)} text={output.value?.text} error={output.error} onSelect={setSelection} />}
   </section>;
 }

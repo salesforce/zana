@@ -181,6 +181,7 @@ import { normalizeRepoUrl } from '../services/projects/git-clone.js';
 import { harnessAgentDescriptors, harnessDescriptors, harnessEffectiveDefault, harnessVerify, harnessVerifyBundle } from './harness-via-rpc.js';
 import { mergeHealthIntoExtraInstalled, probeInstalledProviderHealth } from '../services/threads/provider-health-probe.js';
 import { isSafeRelPath, listLibraryDocs, listQuickPrompts, readLibraryDoc } from './library-via-host.js';
+import { readSharedWorkspace, WorkspaceReadError } from './shared-workspace.js';
 import { listProjectDir, listProjectPaths, readProjectFile, parseProjectFileScope } from './project-fs-via-host.js';
 import { listHostFiles, listHostPaths, mkdirHostPath, moveHostPath, readHostFile, removeHostPath, writeHostFile } from './files-via-host.js';
 import { getConversationThread, getEnvironment, getHost, getConversationThreadEventAfter, listConversationThreadEventsWindow, ConversationHistoryReadLimitError, listConversationThreadsByProject, listExecutionHosts, listVisibleConversationThreads, nextConversationEventSequence, pinConversationThread, reorderPinnedConversationThread, unpinConversationThread, updateConversationThreadTitle } from '@zana-ai/zcc-db';
@@ -1133,6 +1134,16 @@ export async function handleProductHttp(
         sendJson(response, 200, { prompts });
       } catch (error) {
         sendHostFailure(response, error);
+      }
+      return true;
+    }
+
+    if (path === '/api/v1/collaboration/workspace' && method === 'POST') {
+      const input = await readJsonBody(request, 8192);
+      try { sendJson(response, 200, await readSharedWorkspace(ctx, input)); }
+      catch (error) {
+        if (!(error instanceof WorkspaceReadError)) throw error;
+        sendJson(response, error.status, { error: error.message });
       }
       return true;
     }

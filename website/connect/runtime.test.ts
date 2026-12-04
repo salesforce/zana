@@ -54,3 +54,51 @@ it.each([true, false])('registers the Slack HTTP receiver without interrupting m
     expect((await post('/api/connect/device/start', { name: 'Test laptop' })).status).toBe(200);
   } finally { await runtime.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
+
+it.each([
+  ['16', '48', true], ['', '', true], ['abc', '48', false], ['2048', '2048', false], ['16', '8', false],
+])('validates the Project file limits %s/%s and keeps Connect available', async (file, project, enabled) => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const runtime = await createHostedConnect({ CONNECT_DOMAIN: 'connect.example.com', PUBLIC_BASE_URL: 'https://example.com',
+    SESSION_SECRET: 'test', NODE_ENV: 'test', DATABASE_URL: ':memory:', PROJECT_FILES_S3_BUCKET: 'local-test-bucket',
+    PROJECT_FILES_S3_REGION: 'us-east-1', PROJECT_FILES_MAX_FILE_MIB: file, PROJECT_FILES_MAX_PROJECT_MIB: project });
+  try {
+    expect(runtime.connectionCount()).toBe(0);
+    if (enabled) expect(error).not.toHaveBeenCalled();
+    else expect(error).toHaveBeenCalledWith(expect.stringContaining('upload limits'));
+  } finally { await runtime.close(); }
+});
+
+it('retries file cleanup after a failure, skips overlapping sweeps and stops the timer at shutdown', async () => {
+  const files = await import('./project-files.mjs');
+  const create = files.createProjectFiles;
+  let settle!: (result: { removed: number; failed: number }) => void;
+  const cleanupUploads = vi.fn()
+    .mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }))
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValue({ removed: 1, failed: 0 });
+  vi.spyOn(files, 'createProjectFiles').mockImplementation(config => ({ ...create(config), cleanupUploads }));
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  let runtime;
+  try {
+    runtime = await createHostedConnect({ CONNECT_DOMAIN: 'connect.example.com', PUBLIC_BASE_URL: 'https://example.com',
+      SESSION_SECRET: 'test', NODE_ENV: 'test', DATABASE_URL: ':memory:', PROJECT_FILES_S3_BUCKET: 'local-test',
+      PROJECT_FILES_S3_REGION: 'us-east-1' });
+    expect(cleanupUploads).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(cleanupUploads).toHaveBeenCalledTimes(1);
+    settle({ removed: 0, failed: 1 });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(cleanupUploads).toHaveBeenCalledTimes(3);
+    expect(log).toHaveBeenCalledWith('Some Project file deletions will be retried.');
+    expect(log).toHaveBeenCalledWith('Project file cleanup will be retried.');
+    await runtime.close();
+    runtime = undefined;
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(cleanupUploads).toHaveBeenCalledTimes(3);
+  } finally {
+    await runtime?.close();
+    vi.useRealTimers();
+  }
+});

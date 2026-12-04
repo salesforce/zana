@@ -35,7 +35,8 @@ test('reorder and resize real Herdr shells, follow output, draft a selection, op
     await expect.poll(() => win.evaluate(async () =>
       (await window.cc.pluginApps.list()).find(plugin => plugin.id === 'herdr-preview')?.status
     )).toBe('running');
-    await win.locator('.nav-item').filter({ hasText: /^Herdr$/ }).click();
+    const openHerdr = () => win.locator('.nav-item').filter({ hasText: /^Herdr$/ }).click();
+    await openHerdr();
     const panel = win.getByRole('region', { name: 'Herdr', exact: true });
     const button = (name: string) => panel.getByRole('button', { name, exact: true });
     const cells = panel.locator('.xterm-rows');
@@ -59,6 +60,9 @@ test('reorder and resize real Herdr shells, follow output, draft a selection, op
     await test.step('split, type, zoom and restore three independently rendered shells', async () => {
       await button('Shell only').click();
       await expect(cells).toContainText('Review project', { timeout: 17_000 });
+      for (const name of ['Pane browser', 'Choose terminal', 'New terminal']) {
+        await expect(button(name)).toHaveCount(0);
+      }
       await typeCommand(win, input, "printf 'workbench %s\\n' ready");
       await expect(cells).toContainText('workbench ready');
       await button('Split right').click();
@@ -154,8 +158,8 @@ test('reorder and resize real Herdr shells, follow output, draft a selection, op
 
       // Keep a fixed floor for retained history, including a second initial
       // read if the desktop remounts the panel. All newly emitted bytes survive.
-      await button('Pane browser').click();
-      await expect(cells).toHaveCount(0);
+      await win.getByTestId('nav-inbox').click();
+      await expect(panel).toHaveCount(0);
       const historyRoute = /\/api\/v1\/terminals\/[^/]+\/output\?tailBytes=262144$/;
       let retainedStart: number | undefined;
       await win.route(historyRoute, async route => {
@@ -169,7 +173,7 @@ test('reorder and resize real Herdr shells, follow output, draft a selection, op
         const text = history.text.slice(startOffset - history.startOffset);
         await route.fulfill({ response, json: { ...history, text, startOffset, truncated: true } });
       });
-      await button('Open pane').click();
+      await openHerdr();
       await expect.poll(() => retainedStart).toBeGreaterThan(0);
       await expect(cells).toContainText('release complete');
       const trackingAtRepaint = await panel.locator('.xterm').evaluate(el => el.classList.contains('enable-mouse-events'));
@@ -197,10 +201,10 @@ test('reorder and resize real Herdr shells, follow output, draft a selection, op
     });
 
     await test.step('focus the chosen pane, follow live output and make an unsent selection draft', async () => {
-      await button('Pane browser').click();
-      await expect(panel.getByRole('group', { name: 'Tab layout' }).getByRole('button')).toHaveCount(3);
-      await panel.getByRole('button', { name: 'Preview Herdr shell' }).click();
-      await button('Open pane').click();
+      await herdr.run('pane', 'send-text', herdr.paneId, "printf 'select %s\\n' original");
+      await herdr.run('pane', 'send-keys', herdr.paneId, 'Enter');
+      const originalPane = await terminalTextBounds(cells, 'select original');
+      await win.mouse.click(originalPane.x + originalPane.width / 2, originalPane.y + originalPane.height / 2);
       await expect.poll(async () => (await layout()).focused_pane_id).toBe(herdr.paneId);
       await typeCommand(win, input, "printf 'deploy %s\\n' reviewed");
       await expect(cells).toContainText('deploy reviewed');
@@ -244,12 +248,22 @@ test('reorder and resize real Herdr shells, follow output, draft a selection, op
       await expect.poll(notices, { timeout: 22_000, intervals: [300, 700, 1000] }).toHaveLength(1);
       expect((await notices())[0].comments).toContain('[Open pane](');
       if (process.env.HERDR_E2E_LEGACY_HOST === '1') return;
-      await win.getByTestId('nav-inbox').click();
-      await win.getByRole('button', { name: /is waiting for input/ }).click();
-      await win.getByRole('link', { name: 'Open pane', exact: true }).click();
-      await expect(panel.getByRole('region', { name: 'Selected pane' })).toContainText('release complete');
-      await button('Open pane').click();
+      async function openNotice() {
+        await win.getByTestId('nav-inbox').click();
+        const link = win.getByRole('link', { name: 'Open pane', exact: true });
+        if (!await link.isVisible()) await win.getByRole('button', { name: /is waiting for input/ }).click();
+        await link.click();
+      }
+      await openNotice();
       await expect.poll(async () => (await layout()).focused_pane_id).toBe(bottom);
+      await typeCommand(win, input, "printf 'LINK%s\\n' OK");
+      await expect(cells).toContainText('LINKOK');
+      expect((await herdr.run('pane', 'read', bottom)).stdout).toContain('LINKOK');
+      await herdr.run('pane', 'close', bottom);
+      const survivor = (await layout()).focused_pane_id;
+      await openNotice();
+      await expect(panel.getByText(/pane.*(?:no longer|unavailable|not available|closed)|no longer.*pane/i)).toBeVisible();
+      expect((await layout()).focused_pane_id).toBe(survivor);
     });
 
     await test.step('start SF Pi beside a shell in a separate registered project', async () => {
@@ -271,7 +285,7 @@ test('reorder and resize real Herdr shells, follow output, draft a selection, op
       await screenshot(app!, info, 'sf-pi-starter');
     });
 
-    await test.step('repaint the running workbench, follower and preview when terminal settings change', async () => {
+    await test.step('repaint the running workbench and follower when terminal settings change', async () => {
       // The outer terminal, native pane chrome and read-only output have separate renderers.
       const command = (...args: string[]) => herdr.named(starter.id, starter.path, ...args);
       const state = JSON.parse((await command('api', 'snapshot')).stdout).result.snapshot;
@@ -347,10 +361,7 @@ test('reorder and resize real Herdr shells, follow output, draft a selection, op
       await expect(cells).toContainText('checks passed');
       expect(await mounted!.evaluate(el => el.isConnected)).toBe(true);
       await mounted!.dispose();
-      await button('Pane browser').click();
-      await expect(panel.locator('pre')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-      await expect(panel.locator('pre')).toHaveCSS('font-size', '16px');
-      await screenshot(app!, info, 'light-pane-browser');
+      await screenshot(app!, info, 'light-workbench-and-follower');
       await button('Terminal theme').click();
       await expect(themes.getByRole('option', { name: 'Auto (match app theme)', exact: true })).toHaveAttribute('aria-selected', 'true');
       await themes.getByRole('option', { name: 'GitHub Light', exact: true }).click();

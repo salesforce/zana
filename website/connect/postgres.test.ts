@@ -1,10 +1,54 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { openConnectDatabase } from './database.mjs';
 import { createRegistry } from './registry.mjs';
 import { browserAccount } from './http.mjs';
 import { createHmac } from 'node:crypto';
 import { createBrowserAccess } from './browser-access.mjs';
+import { buildSessionCookieValue, completeGithubLogin, requireSession } from '../lib/auth';
+import { resetDbForTests } from '../lib/db';
+import { completeGoogleLogin, hasGoogleIdentity } from '../lib/google-auth';
+
+it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('links Google and converges concurrent logins without changing the GitHub account on Postgres', async () => {
+  const databaseUrl = process.env.ZCC_CONNECT_TEST_DATABASE_URL!;
+  const db = await openConnectDatabase(databaseUrl, { production: true });
+  const subjects = [randomUUID(), randomUUID()];
+  const ids = new Set<string>();
+  vi.stubEnv('DATABASE_URL', databaseUrl);
+  vi.stubEnv('SESSION_SECRET', 'isolated-google-fixture');
+  const userFor = (cookie: string) => requireSession(new Request('https://example.com/connect/', { headers: { cookie: `zcc_session=${cookie}` } }));
+  try {
+    await db.migrate();
+    const { user: github } = await completeGithubLogin({ githubId: Date.now() % 1_000_000_000, login: `pg-${randomUUID()}` });
+    ids.add(github.id);
+    const oldSession = randomUUID();
+    await db.query('INSERT INTO sessions(id,user_id,created_at,expires_at) VALUES($1,$2,$3,$4)', [oldSession, github.id, Date.now(), Date.now() + 60_000]);
+    expect(await hasGoogleIdentity(github.id)).toBe(false);
+    await completeGoogleLogin(subjects[0], github.id);
+    expect(await hasGoogleIdentity(github.id)).toBe(true);
+    await expect(completeGoogleLogin(subjects[0], github.id)).resolves.toHaveProperty('cookieValue');
+    await expect(completeGoogleLogin(subjects[1], github.id)).rejects.toThrow('different link');
+    expect(await userFor(buildSessionCookieValue(oldSession))).toMatchObject({ id: github.id, githubLogin: github.githubLogin });
+    expect(await userFor((await completeGoogleLogin(subjects[0])).cookieValue)).toMatchObject({ id: github.id });
+    const sessions = await Promise.all([completeGoogleLogin(subjects[1]), completeGoogleLogin(subjects[1])]);
+    const users = await Promise.all(sessions.map(session => userFor(session.cookieValue)));
+    for (const user of users) if (user) ids.add(user.id);
+    expect(users).toHaveLength(2);
+    expect(users[0]).toMatchObject({ githubLogin: null, id: expect.any(String) });
+    expect(users[1]?.id).toBe(users[0]?.id);
+    await expect(completeGoogleLogin(subjects[0], users[0]!.id)).rejects.toThrow('different link');
+  } finally {
+    try {
+      for (const id of ids) {
+        await db.query('DELETE FROM sessions WHERE user_id=$1', [id]);
+        await db.query('DELETE FROM users WHERE id=$1', [id]);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await Promise.all([db.close(), resetDbForTests()]);
+    }
+  }
+});
 
 it.skipIf(!process.env.ZCC_CONNECT_TEST_DATABASE_URL)('persists enrollment across processes and supports website accounts on real Postgres', async () => {
   const url = process.env.ZCC_CONNECT_TEST_DATABASE_URL!;
