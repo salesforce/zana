@@ -23,7 +23,10 @@ export type HarnessSequence =
 export interface FakeAgentOptions {
   profile?: HarnessProfile;
   sequence?: HarnessSequence;
+  /** Legacy POSIX `sh` body. Wins over `nodeScript`; not runnable on Windows. */
   script?: string;
+  /** CommonJS body run by Node (`args` is `process.argv.slice(2)`); also runs on Windows. */
+  nodeScript?: string;
   exitCode?: number;
   idleTitle?: string;
   workingTitle?: string;
@@ -73,14 +76,20 @@ function presetBody(opts: FakeAgentOptions): string {
 }
 
 /**
- * Writes a Node-based stub (no `sh`, so it also runs on Windows).
- * `script` is a CommonJS body; `args` is `process.argv.slice(2)`.
+ * Writes a stub. `script` keeps its original meaning (a POSIX `sh` body). Presets and `nodeScript`
+ * write a Node stub (no `sh`, so it also runs on Windows); `args` is `process.argv.slice(2)`.
  * Returns the launcher: the shebang script on POSIX, a `.cmd` shim on Windows.
  */
 export function makeFakeAgentBinary(opts: FakeAgentOptions = {}, platform: NodeJS.Platform = process.platform): FakeAgentBinary {
   const profile = opts.profile ?? 'claude';
-  const body = opts.script ?? presetBody(opts);
   const dir = mkdtempSync(join(tmpdir(), 'zcc-fake-agent-'));
+  if (opts.script !== undefined) {
+    const shPath = join(dir, `${profile}-stub.sh`);
+    writeFileSync(shPath, `#!/bin/sh\n${opts.script}\n`);
+    chmodSync(shPath, 0o755);
+    return fakeBinary(shPath, dir);
+  }
+  const body = opts.nodeScript ?? presetBody(opts);
   const scriptPath = join(dir, `${profile}-stub.cjs`);
   writeFileSync(scriptPath, `#!/usr/bin/env node\nconst args = process.argv.slice(2);\n${body}\n`);
   let path = scriptPath;
@@ -90,6 +99,10 @@ export function makeFakeAgentBinary(opts: FakeAgentOptions = {}, platform: NodeJ
   } else {
     chmodSync(scriptPath, 0o755);
   }
+  return fakeBinary(path, dir);
+}
+
+function fakeBinary(path: string, dir: string): FakeAgentBinary {
   return {
     path,
     dir,
@@ -110,7 +123,7 @@ export function makeFakeAgentBinary(opts: FakeAgentOptions = {}, platform: NodeJ
 export function makeFakeGenericHoldBinary(version = '2026.09.02'): FakeAgentBinary {
   return makeFakeAgentBinary({
     profile: 'generic',
-    script: `
+    nodeScript: `
 const [a, b, c] = args;
 if (a === '--version') { console.log(${JSON.stringify(version)}); process.exit(0); }
 if (a === 'agent' && b === 'list') { console.log('build (primary)'); console.log('plan (primary)'); process.exit(0); }
@@ -128,7 +141,7 @@ ${HOLD}`
 export function makeFakeOpenCodeBinary(): FakeAgentBinary {
   return makeFakeAgentBinary({
     profile: 'generic',
-    script: `
+    nodeScript: `
 const [a, b, c] = args;
 if (a === '--version') { console.log('1.18.10'); process.exit(0); }
 if (a === 'agent' && b === 'list') {

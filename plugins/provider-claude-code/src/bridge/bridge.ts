@@ -950,10 +950,13 @@ async function applyPermissionSettings(
   return needsRestart;
 }
 
-const CLAUDE_PERMISSION_RANK: Partial<Record<ClaudePermissionMode, number>> = {
-  acceptEdits: 0,
-  auto: 1,
-  bypassPermissions: 2,
+const CLAUDE_PERMISSION_RANK: Record<ClaudePermissionMode, number> = {
+  default: 0,
+  plan: 0,
+  dontAsk: 0,
+  acceptEdits: 1,
+  auto: 2,
+  bypassPermissions: 3,
 };
 
 /** True when anything the old policy allowed could be denied by the new one. Unknown old modes count as widest. */
@@ -963,7 +966,7 @@ function isPermissionNarrowing(
   plan: PermissionPlan,
 ): boolean {
   const construction = attachment.sessionConstructionConfig.sessionOptions;
-  const oldRank = CLAUDE_PERMISSION_RANK[attachment.approvedPlanPermissionMode] ?? 2;
+  const oldRank = CLAUDE_PERMISSION_RANK[attachment.approvedPlanPermissionMode] ?? 3;
   const newRank = CLAUDE_PERMISSION_RANK[params.permissionMode] ?? 0;
   if (newRank !== oldRank) return newRank < oldRank;
   if (construction.sandboxEnabled === false && plan.sandboxEnabled) return true;

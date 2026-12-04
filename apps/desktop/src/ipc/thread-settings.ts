@@ -92,7 +92,8 @@ export function createThreadSettingsUpdater(deps: ThreadSettingsIpcDeps) {
       // the person is asked a single time. The grant lives in main; the renderer cannot mint one.
       const key = `${win?.id ?? 0}:${threadId}`;
       const now = deps.now?.() ?? Date.now();
-      const granted = (grants.get(key) ?? 0) > now;
+      const grantExpiry = grants.get(key) ?? 0;
+      const granted = grantExpiry > now;
       grants.delete(key);
       if (!granted) {
         if (!deps.confirmFullAccess) throw new Error('Full Access needs confirmation');
@@ -100,7 +101,8 @@ export function createThreadSettingsUpdater(deps: ThreadSettingsIpcDeps) {
         if (confirmed !== true) return { status: 0, body: null, cancelled: true };
       }
       if (confirmOnly) {
-        grants.set(key, now + CONFIRM_GRANT_MS);
+        // A repeat confirmOnly keeps the original expiry; only a fresh native confirmation starts a new window.
+        grants.set(key, granted ? grantExpiry : now + CONFIRM_GRANT_MS);
         return { status: 0, body: null, confirmed: true };
       }
     }

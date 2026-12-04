@@ -1167,6 +1167,7 @@ async function handleThreadSettings(
   session.settingsChangeInFlight = { revision: params.revision, promise };
   const result = await promise;
   session.settingsChangeInFlight = null;
+  // Only `applied` is replayed: a failed change may be transient, so a repeat of that revision retries.
   if (result.status === "applied") {
     session.lastSettingsChange = { revision: params.revision, result };
   }

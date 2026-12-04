@@ -147,7 +147,8 @@ export async function handleThreadSettingsApi(
     if (error instanceof ThreadCreateError) {
       sendJson(response, error.status, { error: error.code, message: error.message, ...(error.details ?? {}) });
     } else {
-      sendJson(response, 500, { error: 'thread_settings_failed', message: error instanceof Error ? error.message : 'Thread settings failed' });
+      console.error(`[thread-settings] thread ${threadId.slice(0, 64)} settings change failed`, error);
+      sendJson(response, 500, { error: 'thread_settings_failed', message: 'Thread settings failed' });
     }
   }
   return true;

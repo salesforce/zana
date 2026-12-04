@@ -94,6 +94,16 @@ describe('thread settings IPC', () => {
         await update('t', { permissionMode: 'full' }, { id: 2, isDestroyed: () => false } as never);
         expect(confirmFullAccess).toHaveBeenCalledTimes(6);
       });
+      it('repeated confirmOnly calls cannot extend the original grant window', async () => {
+        let clock = 1_000;
+        const { update, confirmFullAccess } = wired(true, () => clock);
+        await update('t', { permissionMode: 'full', confirmOnly: true }, win);
+        clock += 20_000;
+        await update('t', { permissionMode: 'full', confirmOnly: true }, win);
+        clock += 20_000; // 40s after the first confirmation, 20s after the repeat
+        await update('t', { permissionMode: 'full' }, win);
+        expect(confirmFullAccess).toHaveBeenCalledTimes(2);
+      });
       it('a restart-required answer to a confirmed Full change carries the confirmation to the restart', async () => {
         const confirmFullAccess = vi.fn(async () => true);
         const fetchImpl = respond(200, { ok: true, result: { status: 'restart-required' } });

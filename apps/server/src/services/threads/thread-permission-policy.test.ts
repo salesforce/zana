@@ -198,10 +198,15 @@ describe('support caching', () => {
     expect(rpc).toHaveBeenCalledTimes(2);
   });
   it('offline when the host is unreachable', async () => {
-    rpc.mockRejectedValueOnce(new HostUnavailableError('host not connected'));
+    rpc.mockRejectedValueOnce(new HostUnavailableError('host not connected', { unreachable: true }));
     const out = await svc.change({ thread: current(), mode: 'auto', actor: user });
     expect(out).toMatchObject({ kind: 'result', result: { status: 'offline' } });
     expect(getThreadPermissionPolicy(db, thread.id)).toBeNull();
+  });
+  it('a host timeout or mid-call disconnect is an unknown outcome, not offline', async () => {
+    rpc.mockRejectedValueOnce(new HostUnavailableError('host rpc timed out: thread.settings'));
+    const out = await svc.change({ thread: current(), mode: 'auto', actor: user });
+    expect(out).toMatchObject({ kind: 'result', result: { status: 'failed', reason: 'unknown-outcome' } });
   });
   it('no live instance is offline and writes no row', async () => {
     instance = null;

@@ -402,7 +402,7 @@ export class ThreadPermissionPolicyService {
       } else if (isUnknownThreadHostError(error)) {
         // The host holds no live session for the thread: the next turn picks the mode up.
         result = { status: 'applied-next-turn', revision: row.revision, effective: permissionPolicyForMode(mode) };
-      } else if (error instanceof HostUnavailableError && /not connected|does not authorize/u.test(error.message)) {
+      } else if (error instanceof HostUnavailableError && error.unreachable) {
         // Nothing reached the host.
         result = { status: 'offline', revision: row.revision };
       } else {

@@ -1,17 +1,18 @@
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
 import { chooseMode, policyStatus, script, seedApproval, startThread, stubFullAccessDialog } from './fixtures/thread-settings-helpers.js';
 
 // zana#772 visual capture of each permission-policy state. Opt-in only: ZCC_CAPTURE_SHOTS=1.
-// PNGs go to $ZCC_THREAD_STORAGE/772-shots (else /tmp/zana-772-shots) and are attached to the report.
+// PNGs go to $ZCC_THREAD_STORAGE/772-shots (else <tmpdir>/zana-772-shots) and are attached to the report.
 // ZCC_SHOT_THEME=light captures the light theme (files get a -light suffix).
 const shotTheme = process.env.ZCC_SHOT_THEME === 'light' ? 'light' : 'dark';
 test.skip(process.env.ZCC_CAPTURE_SHOTS !== '1', 'screenshot capture is opt-in (ZCC_CAPTURE_SHOTS=1)');
 test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1', ZCC_FAKE_PERMISSION_MODES: 'all' }, initialConfig: { sponsorPromptDismissed: true, ...(shotTheme === 'light' ? { theme: 'light' as const } : {}) } });
 
-const shotDir = join(process.env.ZCC_THREAD_STORAGE || '/tmp/zana-772-shots', process.env.ZCC_THREAD_STORAGE ? '772-shots' : '');
+const shotDir = process.env.ZCC_THREAD_STORAGE ? join(process.env.ZCC_THREAD_STORAGE, '772-shots') : join(tmpdir(), 'zana-772-shots');
 
 async function shot(window: Page, testInfo: TestInfo, name: string) {
   mkdirSync(shotDir, { recursive: true });

@@ -2325,6 +2325,8 @@ function removeSession(session: AcpThreadSession): void {
   dynamicToolsByThreadId.delete(session.bbThreadId);
   if (sessionsByBbThreadId.get(session.bbThreadId) === session) {
     sessionsByBbThreadId.delete(session.bbThreadId);
+    // The replay cache only matters while the session lives; drop it so it cannot grow unbounded.
+    settingsResultsByThreadId.delete(session.bbThreadId);
   }
   if (
     bbThreadIdByProviderThreadId.get(session.providerThreadId) ===
@@ -3114,13 +3116,13 @@ async function applyThreadSettings(
     revision,
     reason,
   });
+  const session = sessionsByBbThreadId.get(params.threadId);
+  if (!session || session.stopping) return failed("no-active-session");
   const stored = settingsResultsByThreadId.get(params.threadId);
   if (stored !== undefined) {
     if (stored.revision === revision) return stored.result;
     if (stored.revision > revision) return failed("stale-revision");
   }
-  const session = sessionsByBbThreadId.get(params.threadId);
-  if (!session || session.stopping) return failed("no-active-session");
   // Reject before touching anything: ACP cannot enforce `auto`.
   if (options.permissionMode === "auto")
     return failed('ACP does not support permission mode "auto".');
@@ -3223,7 +3225,8 @@ async function applyThreadSettings(
       "Permissions changed; the ACP session was rebuilt to apply them.",
     contextLost,
   });
-  if (contextLost) return settle(failed("Couldn't resume with new permissions."));
+  // The replacement already runs under the new policy, so report that policy as applied even when
+  // the conversation context was lost (the sessionReplaced notice above carries `contextLost`).
   return applied(promptActive, cancelledRequestIds);
 }
 

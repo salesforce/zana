@@ -66,9 +66,19 @@ describe('fake harness binaries', () => {
   });
 
   it('runs a custom Node script with args', () => {
-    const binary = makeFakeAgentBinary({ script: 'console.log(args.join("|"));' });
+    const binary = makeFakeAgentBinary({ nodeScript: 'console.log(args.join("|"));' });
     try {
       expect(run(binary.path, ['a', 'b']).stdout.trim()).toBe('a|b');
+    } finally {
+      binary.cleanup();
+    }
+  });
+
+  it.skipIf(!posix)('keeps `script` as a POSIX shell body', () => {
+    const binary = makeFakeAgentBinary({ script: 'echo "sh:$1"' });
+    try {
+      expect(readFileSync(binary.path, 'utf8')).toContain('#!/bin/sh');
+      expect(run(binary.path, ['x']).stdout.trim()).toBe('sh:x');
     } finally {
       binary.cleanup();
     }

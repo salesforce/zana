@@ -95,7 +95,11 @@ export function useThreadPermissionMode({
   const local = stored.threadId === threadId ? stored : { ...EMPTY, threadId };
   const localRef = useRef(local);
   localRef.current = local;
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
   const patch = useCallback((change: Partial<LocalState>) => {
+    // A request that settles after the view moved to another thread must not overwrite that thread's state.
+    if (threadIdRef.current !== threadId) return;
     setLocal((previous) => ({ ...(previous.threadId === threadId ? previous : EMPTY), threadId, ...change }));
   }, [threadId]);
   const mounted = useRef(true);
@@ -117,6 +121,11 @@ export function useThreadPermissionMode({
           const confirm = await product.threads.updateSettings(threadId, { permissionMode: mode, confirmOnly: true });
           if (confirm.cancelled === true) {
             if (mounted.current) patch({ pending: null, notice: null });
+            return;
+          }
+          // Only a confirmed grant lets the restart proceed; an error response leaves the thread running.
+          if (confirm.confirmed !== true) {
+            if (mounted.current) patch({ pending: null, notice: { mode, revision: revision ?? 0, error: 'Full Access could not be confirmed. Try again.' } });
             return;
           }
         }

@@ -163,17 +163,19 @@ test('a change during applying disables the picker; a message sent meanwhile is 
 test('two windows show the same applied state', async ({ app }) => {
   const { window, home } = app;
   const { id } = await startThread(window, home, 'two-windows-project');
-  const second = await app.electron.waitForEvent('window', {
-    predicate: (page) => !page.url().startsWith('devtools:'),
-    timeout: 15_000
-  }).catch(() => null);
-  // Opening a second window is app-specific; when the build offers none, the same-state check
-  // is made through a second renderer fetch of the shared server view.
+  const opened = app.electron.waitForEvent('window', { predicate: (page) => !page.url().startsWith('devtools:'), timeout: 15_000 });
+  await window.evaluate(() => window.cc.windows.openNew());
+  const second = await opened;
+  await second.waitForLoadState('domcontentloaded');
+  await second.goto(window.url());
   script(home, { outcome: 'applied' });
   await chooseMode(window, 'Approve for me');
-  await expect.poll(() => readPolicy(window, id)).toMatchObject({ applied: 'auto' });
-  const other = second ?? window;
-  expect(await readPolicy(other, id)).toMatchObject({ applied: 'auto', status: 'applied' });
+  await expect.poll(() => readPolicy(window, id)).toMatchObject({ applied: 'auto', status: 'applied' });
+  // The second window renders the same acknowledged mode in its own picker.
+  await expect(second.getByTestId('thread-detail')).toBeVisible({ timeout: 30_000 });
+  await second.getByTestId('thread-detail').getByTestId('composer-settings-pill').click();
+  await expect(second.getByTestId('composer-settings-menu').getByRole('radiogroup', { name: 'Permission mode' }).getByRole('radio', { name: 'Approve for me' }))
+    .toHaveAttribute('aria-checked', 'true', { timeout: 20_000 });
 });
 
 test.describe('restart-class change through IPC to UI', () => {
