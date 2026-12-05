@@ -1,0 +1,42 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+const http = vi.hoisted(() => ({ fetchWithAppSurface: vi.fn() }));
+import { product } from './product-client';
+
+const reply = (body: unknown) => Response.json(body);
+const queue = (id: string, paused: boolean, status = 'pending') => reply({ paused, items: [{ id, text: 'Review parser.ts', status, updatedAt: 7 }] });
+
+beforeEach(() => { vi.stubGlobal('fetch', http.fetchWithAppSurface); });
+afterEach(() => { vi.unstubAllGlobals(); http.fetchWithAppSurface.mockReset(); });
+
+it('asks to resume a stopped thread after confirmation and sends resume with the signed request', async () => {
+  const confirm = vi.fn(() => true); vi.stubGlobal('confirm', confirm);
+  window.confirm = confirm;
+  http.fetchWithAppSurface.mockResolvedValueOnce(queue('peer_1', true)).mockResolvedValueOnce(reply({ ok: true }));
+  await product.threads.sendNextTurn('t/1', 'peer_1');
+  expect(confirm.mock.calls[0]![0]).toContain('Resume this stopped thread');
+  const [url, init] = http.fetchWithAppSurface.mock.calls[1]!;
+  expect(url).toBe('/api/v1/threads/t%2F1/peer-messages/peer_1/send');
+  expect(JSON.parse(init.body)).toEqual({ confirmed: true, expectedUpdatedAt: 7, resume: true });
+});
+
+it('does not ask to resume when the queue is not paused or for an ordinary queued message', async () => {
+  const confirm = vi.fn(() => true); window.confirm = confirm;
+  http.fetchWithAppSurface.mockResolvedValueOnce(queue('peer_1', false)).mockResolvedValueOnce(reply({ ok: true }));
+  await product.threads.sendNextTurn('t1', 'peer_1');
+  expect(confirm.mock.calls[0]![0]).not.toContain('Resume');
+  expect(JSON.parse(http.fetchWithAppSurface.mock.calls[1]![1].body)).toEqual({ confirmed: true, expectedUpdatedAt: 7 });
+  http.fetchWithAppSurface.mockResolvedValueOnce(queue('q1', true, 'queued')).mockResolvedValueOnce(reply({ ok: true }));
+  await product.threads.sendNextTurn('t1', 'q1');
+  expect(confirm.mock.calls[1]![0]).toContain('Send this queued message now?');
+  expect(JSON.parse(http.fetchWithAppSurface.mock.calls[3]![1].body)).not.toHaveProperty('resume');
+});
+
+it('sends nothing when the user cancels or the item is gone', async () => {
+  window.confirm = vi.fn(() => false);
+  http.fetchWithAppSurface.mockResolvedValueOnce(queue('peer_1', true));
+  await expect(product.threads.sendNextTurn('t1', 'peer_1')).rejects.toThrow('cancelled');
+  http.fetchWithAppSurface.mockResolvedValueOnce(queue('peer_2', true));
+  await expect(product.threads.sendNextTurn('t1', 'peer_1')).rejects.toThrow('unavailable');
+  expect(http.fetchWithAppSurface).toHaveBeenCalledTimes(2);
+});
