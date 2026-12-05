@@ -133,7 +133,8 @@ exec cat > .peer-cli-input
     await sendTool(sender, 'agent_send', { to: recipient, message: 'Wait for the user to resume.' });
     await expect(reviewerCard).toHaveClass(/lane-blocked/);
     await navigate(recipient);
-    await expect(reviews.getByRole('button', { name: 'Deliver to thread' })).toBeDisabled();
+    // A stopped recipient offers an explicit resume; nothing is delivered until the user confirms it.
+    await expect(reviews.getByRole('button', { name: 'Resume and deliver' })).toBeEnabled();
     expect((await request(`threads/${recipient}/next-turn`)).items).toEqual([]);
     await request(`threads/${recipient}/send`, { input: 'Resume the review now.', mode: 'auto' }); await idle(recipient);
     expect((await pending(recipient))[0].status).toBe('pending');

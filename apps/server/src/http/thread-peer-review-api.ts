@@ -28,11 +28,11 @@ export async function handleThreadPeerReviewApi(request: IncomingMessage, respon
           sendJson(response, 403, { error: 'invalid_caller_credential', message: 'Peer delivery requires a verified user confirmation.' }); return true;
         }
       }
-      const body = await readJsonBody(request, 4096) as { confirmed?: unknown; expectedUpdatedAt?: unknown };
+      const body = await readJsonBody(request, 4096) as { confirmed?: unknown; expectedUpdatedAt?: unknown; resume?: unknown };
       if (!Number.isSafeInteger(body.expectedUpdatedAt) || send && body.confirmed !== true) {
         sendJson(response, 400, { error: 'invalid_peer_review' }); return true;
       }
-      await reviewPeerMessage(ctx, threadId, id, Number(body.expectedUpdatedAt), send ? 'deliver' : 'discard');
+      await reviewPeerMessage(ctx, threadId, id, Number(body.expectedUpdatedAt), send ? 'deliver' : 'discard', { resumeStopped: !!send && body.resume === true });
       sendJson(response, 200, { ok: true }); return true;
     }
     sendJson(response, 405, { error: 'method not allowed' });

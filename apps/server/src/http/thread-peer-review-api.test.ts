@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { createConversationThread, createEnvironment, upsertHost, listDeferredThreadMessages } from '@zana-ai/zcc-db';
+import { createConversationThread, createEnvironment, upsertHost, listDeferredThreadMessages, pauseDeferredThreadMessagesForThread, isThreadQueueAutoSendPaused } from '@zana-ai/zcc-db';
 import { startProductServer, type ProductServer } from './product-server.js';
 import { signUiSend } from './ui-send-proof.js';
 import { invokeThreadPeerTool, threadPeerCaller } from '../services/threads/thread-peer-communication.js';
@@ -62,4 +62,27 @@ it('allows discard while disabled and rejects unavailable threads and unsupporte
   expect((await list()).items).toEqual([]);
   expect((await fetch(new URL(path('missing'), server.url))).status).toBe(404);
   expect((await fetch(new URL(path(), server.url), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(405);
+});
+it('resumes a stopped recipient only on a verified confirmation that asks for it', async () => {
+  pauseDeferredThreadMessagesForThread(server.ctx.db, target);
+  expect(await list()).toMatchObject({ paused: true });
+  const resume = { confirmed: true, expectedUpdatedAt: 1, resume: true };
+  // A caller without a valid proof (a peer or agent) cannot resume, even when it asks to.
+  for (const proof of [undefined, signUiSend(secret, sender, id), signUiSend('wrong-secret-with-enough-length-xxxx', target, id)]) {
+    expect((await send(proof, resume)).status).toBe(403);
+  }
+  expect(isThreadQueueAutoSendPaused(server.ctx.db, target)).toBe(true);
+  // A verified confirmation that does not ask to resume keeps the old behaviour.
+  expect((await send(signUiSend(secret, target, id))).status).toBe(409);
+  expect(isThreadQueueAutoSendPaused(server.ctx.db, target)).toBe(true);
+  expect(listDeferredThreadMessages(server.ctx.db, target)).toEqual([]);
+  expect((await send(signUiSend(secret, target, id), resume)).status).toBe(200);
+  expect(isThreadQueueAutoSendPaused(server.ctx.db, target)).toBe(false);
+  expect(listDeferredThreadMessages(server.ctx.db, target)).toHaveLength(1);
+});
+it('ignores a resume request on discard', async () => {
+  pauseDeferredThreadMessagesForThread(server.ctx.db, target);
+  const response = await fetch(new URL(`${path()}/${id}`, server.url), { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expectedUpdatedAt: 1, resume: true }) });
+  expect(response.status).toBe(200);
+  expect(isThreadQueueAutoSendPaused(server.ctx.db, target)).toBe(true);
 });

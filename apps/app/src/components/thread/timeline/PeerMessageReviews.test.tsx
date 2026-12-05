@@ -31,12 +31,36 @@ it('discards the exact revision without dispatching', async () => {
   await waitFor(() => expect(api.json).toHaveBeenCalledWith('/threads/reviewer/peer-messages/peer_1', { method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt: 1 }) }));
   expect(api.send).not.toHaveBeenCalled();
 });
-it.each(['disabled', 'stopped'])('keeps delivery disabled while %s but allows discard', async reason => {
-  enabled = reason !== 'disabled'; paused = reason === 'stopped';
+it('keeps delivery disabled while communication is off but allows discard', async () => {
+  enabled = false;
   render(<PeerMessageReviews threadId="reviewer" />);
   const button = await screen.findByRole('button', { name: 'Deliver to thread' });
   expect((button as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(false);
+});
+it('offers Resume and deliver for a stopped recipient and sends once on click', async () => {
+  paused = true;
+  render(<PeerMessageReviews threadId="reviewer" />);
+  const button = await screen.findByRole('button', { name: 'Resume and deliver' });
+  expect((button as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.queryByRole('button', { name: 'Deliver to thread' })).toBeNull();
+  expect(screen.getByText(/This thread was stopped\. Delivering resumes it/)).toBeTruthy();
+  expect(api.send).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(api.send).toHaveBeenCalledExactlyOnceWith('reviewer', 'peer_1'));
+});
+it('keeps a failed resume visible and the message reviewable', async () => {
+  paused = true; api.send.mockRejectedValue(new Error('Recipient is still stopping. Try again in a moment.'));
+  render(<PeerMessageReviews threadId="reviewer" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume and deliver' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('still stopping');
+  expect(screen.getByRole('button', { name: 'Resume and deliver' })).toBeTruthy();
+});
+it('keeps the CLI Agent label when the thread queue is paused', async () => {
+  paused = true; items = [{ ...item, recipientKind: 'cli-agent' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByRole('button', { name: 'Deliver to CLI Agent' });
+  expect(screen.queryByText(/This thread was stopped/)).toBeNull();
 });
 it('shows confirmation failure and leaves the pending message reviewable', async () => {
   api.send.mockRejectedValue(new Error('Delivery cancelled'));
