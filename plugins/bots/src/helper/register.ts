@@ -23,7 +23,8 @@ export async function registerHelper(zcc: ZccPluginApi, service: BotService): Pr
     },
     presentation: { label: { pending: 'Searching Zana guides', completed: 'Searched Zana guides' }, icon: { glyph: 'Search' } },
     execute: async (raw, ctx) => {
-      if (!service.botForMainThread(ctx.threadId)?.isHelper) {
+      const role = service.roleOf(ctx.threadId);
+      if ((role.kind !== 'main' && role.kind !== 'topic') || !role.bot.isHelper) {
         throw new BotValidationError('Open Zana Helper chat to search Zana guides.');
       }
       const value = (raw as { query?: unknown } | null)?.query;

@@ -43689,3 +43689,7 @@ body.resizing-col .thread-secondary-resizer:active::after {
   padding-top: 0;
   border-top: none;
 }
+
+.bot-thread-replies { display:flex; align-items:center; gap:8px; margin:4px 14px 8px; }
+.bot-thread-replies button { display:inline-flex; align-items:center; gap:5px; padding:3px 0; background:none; border:0; color:var(--accent-blue); cursor:pointer; font:inherit; font-size:12px; }
+.bot-thread-replies button:hover { text-decoration:underline; }

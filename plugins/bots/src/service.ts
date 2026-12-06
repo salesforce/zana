@@ -367,7 +367,19 @@ export class BotService {
     return conversationFeed(this.zcc.sdk.threads, await this.requireBot(ref), this.zcc.pluginId, count);
   }
 
-  async openConversationPost(ref: string, requestId: unknown, text?: unknown, noticeSeq?: unknown, noticeRequest = false) {
+  async prepareConversationPost(threadId: string, requestId: unknown, text: unknown, imagePaths: unknown) {
+    const bot = this.botForMainThread(threadId);
+    if (!bot) throw new BotValidationError('Open the bot Home conversation to start a post.');
+    const projects = await this.zcc.sdk.projects.list();
+    const project = projects.find(row => row.id === bot.projectId);
+    const local = project?.executionMachines?.find(machine => machine.isDefault);
+    // Older and remote hosts still accept the original Home composer input.
+    if (!project?.local || !local || (bot.hostId && bot.hostId !== local.id)) return { threadId };
+    const images = Array.isArray(imagePaths) ? imagePaths.filter((path): path is string => typeof path === 'string').slice(0, 32) : undefined;
+    return this.openConversationPost(bot.id, requestId, text, undefined, false, {imagePaths: images});
+  }
+
+  async openConversationPost(ref: string, requestId: unknown, text?: unknown, noticeSeq?: unknown, noticeRequest = false, nativePost?: { imagePaths?: string[] }) {
     const target = await this.requireBot(ref);
     return this.serialize(target.id, async () => {
       const bot = await this.requireBot(target.id);
@@ -387,10 +399,14 @@ export class BotService {
           at = notice.at ?? at;
         }
       } else {
-        root = { author: 'user', text: validatePrompt(text, 'message') };
+        root = { author: 'user', text: validatePrompt(text, 'message'), ...(nativePost?.imagePaths?.length && { imagePaths: nativePost.imagePaths }) };
       }
       const title = root.text.replace(/\s+/gu, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/gu, '').trim().slice(0, 80) || 'Bot conversation';
-      const result = await createTopic(this.zcc.sdk, this.zcc.pluginId, this.store, bot, requestId, title, at, root);
+      const result = await createTopic(this.zcc.sdk, this.zcc.pluginId, this.store, bot, requestId, title, at, root, !!nativePost);
+      if (nativePost && bot.topics?.some(topic => topic.threadId === result.threadId)) {
+        const events = await this.zcc.sdk.threads.events.list({ threadId: result.threadId, types: ['turn/input/accepted', 'client/turn/requested'], limit: 1 });
+        if (events.length) return { ...result, submitted: true };
+      }
       if (root.author === 'bot') {
         const post = this.zcc.sdk.threads.postMessageOnce;
         if (!post) throw new BotValidationError('Update Zana to open this bot update.');

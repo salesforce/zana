@@ -17,6 +17,8 @@ import { type TimelineViewWorkflowWorkRow } from '@zana-ai/zcc-thread-view';
 import { product } from '../../lib/product-client.js';
 import { ThreadCommandComposer } from '../../components/ThreadCommandComposer.js';
 import { useMobileThreadControlsTarget, useMobileThreadTitleTarget } from '../../components/useMobileThreadTitleTarget.js';
+import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
+import { PanelAgentTab } from '../../components/thread/secondary-panel/PanelAgentTab.js';
 import { ThreadTimeline } from '../../components/thread/ThreadTimeline.js';
 import { ThreadDiffPanel } from '../../components/thread/ThreadDiffPanel.js';
 import { ThreadWorkspaceBanner } from '../../components/thread/ThreadWorkspaceBanner.js';
@@ -350,10 +352,13 @@ function ThreadDetailBody({
     panel
   });
 
+  const botChat = useBotConversation(threadId, pluginOwner?.id, (id, name) => {
+    panel.addTab({ kind: 'agent', title: name, threadId: id });
+  });
   const displayRows = useMemo(() => {
-    const withOptimistic = mergeOptimisticTimelineRows(rows, optimisticRow);
+    const withOptimistic = mergeOptimisticTimelineRows(mergeBotPosts(rows, botChat.feed.posts, threadId), optimisticRow);
     return mergePendingStopRow(withOptimistic, { threadId, isStopping, stoppingAnchorAt });
-  }, [isStopping, optimisticRow, rows, stoppingAnchorAt, threadId]);
+  }, [isStopping, optimisticRow, rows, stoppingAnchorAt, threadId, botChat.feed]);
   const openingThread = timelineLoading && !loadError && displayRows.length === 0;
 
 
@@ -720,7 +725,10 @@ function ThreadDetailBody({
   const pin = activePinnedView(state);
   const closable = activeClosableTab(state);
   let panelBody = null;
-  if (pin === 'info') {
+  if (closable?.kind === 'agent') {
+    panelBody = <PanelAgentTab key={closable.id} threadId={closable.threadId} projectId={projectId ?? undefined}
+      onCreated={id => panel.patchTab(closable.id, { threadId: id })}/>;
+  } else if (pin === 'info') {
     panelBody = (
       <ThreadInfoContent
         threadId={threadId}
@@ -1120,6 +1128,7 @@ function ThreadDetailBody({
               </div>
             ) : null}
             <ThreadTimeline
+              botConversation={botChat.bot ? botChat : undefined}
               threadId={threadId}
               rows={displayRows}
               status={status}
@@ -1216,6 +1225,7 @@ function ThreadDetailBody({
               />}
               {archivedAt ? <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} /> : <ThreadCommandComposer
                 threadId={threadId}
+                sendMessage={botChat.bot ? botChat.send : undefined}
                 onRunTerminal={startPanelTerminal}
                 project={project ?? undefined}
                 autoFocus={autoFocusComposer && !embedded && pane?.isFocused !== false && pendingInteractions.length === 0}

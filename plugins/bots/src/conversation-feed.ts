@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { PluginSdkThreadEventRow, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import type { Bot } from './model.js';
 
-export type FeedRoot = { author: 'user' | 'bot'; text: string };
+export type FeedRoot = { author: 'user' | 'bot'; text: string; imagePaths?: string[] };
 export type FeedPost = FeedRoot & {
   id: string;
   at?: number;

@@ -41,8 +41,9 @@ export const BOT_TOOL_NAMES = ['bot_list', 'bot_send', 'bot_post_update', 'bot_r
  */
 export function toolsFor(role: SessionRole): string[] {
   if (role.kind === 'record') return [];
+  if ((role.kind === 'main' || role.kind === 'topic') && role.bot.isHelper) return ['bot_list', 'bot_search_zana_guides'];
   if (role.kind === 'main') {
-    return role.bot.isHelper ? ['bot_list', 'bot_search_zana_guides'] : [...BOT_TOOL_NAMES, 'bot_vault_list'];
+    return [...BOT_TOOL_NAMES, 'bot_vault_list'];
   }
   if (role.kind === 'topic') return ['bot_list', 'bot_send', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_vault_list'];
   if (role.kind === 'job') return ['bot_list'];

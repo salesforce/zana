@@ -97,6 +97,7 @@ export type ThreadSendMode = 'start' | 'auto' | 'steer' | 'queue-if-active' | 's
 
 export interface ThreadCommandComposerProps extends ComposerProjectSelectionProps {
   project?: Project;
+  sendMessage?: typeof product.threads.send;
   /** Explicit target for a new draft, including a machine-specific Default Project. */
   initialHostId?: string;
   threadId?: string;
@@ -153,6 +154,7 @@ function panelAtSubmission(panel: ThreadCommandComposerProps['pluginPanel'], con
 }
 
 function ThreadComposerContent({
+  sendMessage = product.threads.send,
   project: pinnedProject,
   initialHostId,
   composerProjectId,
@@ -659,7 +661,7 @@ function ThreadComposerContent({
         const paths = images.length ? await persistComposerImages(selected?.id ?? projectId!, images) : [];
         const input = [{type:'text' as const, text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
         if (threadId) {
-          await product.threads.send(threadId, input, resolveThreadSendMode({pickerMode:composerSendMode, modifierEnter:false}), {
+          await sendMessage(threadId, input, resolveThreadSendMode({pickerMode:composerSendMode, modifierEnter:false}), {
             ...(pageContext ? { pageContext } : {}),
             permissionMode, serviceTier, model:options.model, reasoningLevel:options.reasoningLevel,
             acpMode:selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
@@ -781,9 +783,9 @@ function ThreadComposerContent({
       }
       if (threadId) {
         // Queued messages belong in the queue card until the server starts them.
-        if (sendMode !== 'queue-if-active') dispatchOptimisticUserMessage(threadId, text, imagePaths);
+        if (sendMessage === product.threads.send && sendMode !== 'queue-if-active') dispatchOptimisticUserMessage(threadId, text, imagePaths);
         try {
-          await product.threads.send(threadId, input, sendMode, {
+          await sendMessage(threadId, input, sendMode, {
             ...(pageContext ? { pageContext } : {}),
             permissionMode: sendPermissionMode,
             serviceTier,
@@ -836,6 +838,7 @@ function ThreadComposerContent({
       setUploadProgress(null);
     }
   }, [
+    sendMessage,
     capturePageContext,
     permissionSelectionError,
     composerModeError,

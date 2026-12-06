@@ -52,6 +52,7 @@ export function mainThreadInstructions(bot: Bot): string {
 
 /** A user-created conversation, with the bot personality saved at creation. */
 export function topicThreadInstructions(bot: Bot): string {
+  if (bot.isHelper) return mainThreadInstructions(bot);
   return [
     `You are ${bot.name}, working with your user in a separate conversation on their machine.`,
     bot.personality ? personalityBlock(bot.personality) : '',

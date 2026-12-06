@@ -200,6 +200,24 @@ describe('bots plugin', () => {
     await expect(call('bot_job_status', { threadId: home.threadId }, home.threadId)).rejects.toThrow('belongs to this conversation');
   });
 
+  it('prepares an empty topic for native composer input and recognizes an already delivered first turn', async () => {
+    let accepted = false;
+    const { harness, spawns } = await load({ listProjects: async () => [local],
+      listThreadEvents: async () => accepted ? [{seq: 1, type: 'turn/input/accepted', payload: {}}] : [] });
+    await harness.callRpc('create', {name: 'Scout', projectId: 'proj-a'});
+    const home = await harness.callRpc('openThread', {bot:'scout'}) as {threadId:string};
+    const args = {...home, requestId: topicRequest, text: 'Inspect diagram', imagePaths: ['/image.png']};
+    const root = await harness.callRpc('prepareConversationPost', args) as {threadId:string};
+    expect(root.threadId).not.toBe(home.threadId);
+    expect(spawns.at(-1)).toMatchObject({deferFirstTurn:true});
+    expect(spawns.at(-1)).not.toHaveProperty('prompt');
+    expect(await harness.callRpc('prepareConversationPost', args)).toEqual(root);
+    accepted = true;
+    expect(await harness.callRpc('prepareConversationPost', args)).toEqual({...root, submitted:true});
+    await expect(harness.callRpc('prepareConversationPost', {...args, threadId:root.threadId})).rejects.toThrow('Home');
+    await expect(harness.callRpc('conversationFeed', {bot:'scout'})).resolves.toMatchObject({posts:[{imagePaths:['/image.png']}]});
+  });
+
   it('starts one native conversation per request and preserves independent updates and their replies', async () => {
     const post = vi.fn(async () => {});
     const notice = {seq: 47, type: 'system/plugin/message', payload: {pluginId:'bots', text:'Nightly build finished.'}};
@@ -497,7 +515,7 @@ describe('bots plugin', () => {
     const job = await call('bot_job_start', { title: 'Digest', prompt: 'Write digest' }, threadId) as { threadId: string };
     await harness.callRpc('update', { bot: 'scout', patch: { name: 'Scout II' } });
     for (const id of [threadId, job.threadId]) {
-      expect(await harness.callRpc('threadBot', { threadId: id })).toEqual({ id: 'scout', name: 'Scout II', color: expect.any(String) });
+      expect(await harness.callRpc('threadBot', { threadId: id })).toEqual({ id: 'scout', name: 'Scout II', color: expect.any(String), ...(id === threadId && { home: true }) });
       expect(await harness.callRpc('threadBot', { threadId: id, profile: true })).toMatchObject({ name: 'Scout II', routines: [] });
     }
     expect(await harness.callRpc('threadBot', { threadId: 'unrelated' })).toBeNull();

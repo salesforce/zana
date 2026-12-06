@@ -79,7 +79,7 @@ import { PluginThemesHost } from './plugins/PluginThemesHost.js';
 import { ModulePanelHost } from './modules/ModulePanelHost.js';
 import { ProjectAssetsView } from './views/project/ProjectAssetsView.js';
 import { useAssetUpdates } from './lib/project-assets.js';
-import { getPluginPanelRoutePath, PROJECT_ASSETS_ROUTE_PATH } from './lib/route-paths.js';
+import { PROJECT_ASSETS_ROUTE_PATH } from './lib/route-paths.js';
 import { ModuleBackgroundHost } from './modules/ModuleBackgroundHost.js';
 import { useMergedModules } from './modules/index.js';
 import { initExtensionModules, reconcileExtensionModules } from './modules/loader.js';
@@ -317,12 +317,7 @@ function AppShell() {
   const scopedProjectId = getScopedProjectId();
   const customViewsEnabled = useData(state => state.customViewsEnabled);
   const workModes = useWorkModes(customViewsEnabled && !scopedProjectId, pluginAppsReconciled, basicUi);
-  const basicSectionPanel = listNavPanels().some(panel => {
-    if (!panel.experimental_basicSidebarSection) return false;
-    const base = getPluginPanelRoutePath({ pluginId: panel.pluginId, path: panel.path ?? panel.id });
-    return location.pathname === base || location.pathname.startsWith(base + '/');
-  });
-  const basicPageAvailable = basicSectionPanel || isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
+  const basicPageAvailable = isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
   const basicUnsupported = basicUi && !basicPageAvailable;
   const { isCompact, setDrawerOpen } = mobileNavigation;
   useEffect(() => {

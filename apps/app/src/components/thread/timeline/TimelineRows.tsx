@@ -57,6 +57,7 @@ function shouldRenderCompactActivityIntentRows(
 }
 
 interface TimelineRowsProps {
+  botPostActions?(id: string): ReactNode;
   rows: ThreadTimelineViewRow[];
   now?: number;
   expansion: ReturnType<typeof collectTimelineAutoExpansionRowIds>;
@@ -142,6 +143,7 @@ export function TimelineRows(props: TimelineRowsProps) {
           ) : null}
           <TimelineRowView
             {...rowProps}
+            {...(props.botPostActions && row.id.startsWith('bot-post/') && {onFork: undefined, threadId: undefined, includePluginMessageActions: false})}
             row={row}
             title={title}
             activeLatestBundleId={activeLatestBundleId}
@@ -181,6 +183,7 @@ export function TimelineRows(props: TimelineRowsProps) {
 }
 
 function TimelineRowView({
+  botPostActions,
   row,
   title,
   now,
@@ -247,6 +250,7 @@ function TimelineRowView({
   if (row.kind === 'conversation') {
     return (
       <ConversationRow
+        replies={botPostActions?.(row.id)}
         row={row}
         onCopy={onCopy}
         onMessageExpand={onMessageExpand}

@@ -42,6 +42,7 @@ import { ConversationWelcome } from '../ConversationWelcome.js';
 import { PaneEmptyState } from '../PaneEmptyState.js';
 
 export interface ThreadTimelineProps {
+  botConversation?: { actions(id: string): React.ReactNode; controls: React.ReactNode };
   rows: TimelineRow[];
   status: string;
   thinking: ActiveThinking | null;
@@ -93,6 +94,7 @@ function flattenForUnread(rows: ThreadTimelineViewRow[]): Array<{ id: string; so
 }
 
 export function ThreadTimeline({
+  botConversation,
   rows,
   status,
   thinking,
@@ -301,11 +303,14 @@ export function ThreadTimeline({
       </div>
       <div
         className="thread-detail-timeline thread-scrollbar"
+        role={botConversation ? "region" : undefined}
+        aria-label={botConversation ? "Bot conversation" : undefined}
         data-testid="thread-timeline"
         aria-busy={showLoading}
         ref={paneRef}
         onScroll={onScroll}
       >
+        {botConversation?.controls}
         {hasOlder && !showLoading && <button type="button" disabled={loadingOlder}
           data-testid="thread-load-older" onClick={() => {
             const pane = paneRef.current;
@@ -331,6 +336,7 @@ export function ThreadTimeline({
           showWelcome && <ConversationWelcome heading="h2" />
         ) : (
           <TimelineRows
+            botPostActions={botConversation?.actions}
             rows={viewRows}
             historyPage={historyPage}
             latestPageRequest={latestPageRequest}
