@@ -165,25 +165,35 @@
 }
 
 /* Give the project tree more room in the expanded desktop sidebar. */
-:where(.app-shell[data-mobile='false']) .sidebar--global:not(.sidebar--rail) .sidebar-nav--sortable .nav-item {
+:where(.app-shell[data-mobile='false']) :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) .sidebar-nav--sortable .nav-item {
   min-height: 26px;
   padding-block: 3px;
 }
 
-:where(.app-shell[data-mobile='false']) .sidebar--global:not(.sidebar--rail) .sidebar-projects .machine-project-heading {
+:where(.app-shell[data-mobile='false']) :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) .sidebar-projects .machine-project-heading {
   min-height: 28px;
   padding-block: 2px;
 }
 
-:where(.app-shell[data-mobile='false']) .sidebar--global:not(.sidebar--rail) .sidebar-projects .project-item {
+:where(.app-shell[data-mobile='false']) :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) .sidebar-projects .project-item {
   min-height: 26px;
   padding-block: 3px;
 }
 
-:where(.app-shell[data-mobile='false']) .sidebar--global:not(.sidebar--rail) .sidebar-projects .project-terminal-row {
+:where(.app-shell[data-mobile='false']) :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) .sidebar-projects .project-terminal-row {
   min-height: 31px;
   padding-block: 1px;
   padding-inline: 4px;
+}
+
+/* The project rail's Back control sits in the same column, at the same
+   height, as the destination rows below it. */
+:where(.app-shell[data-mobile='false']) .project-scoped-nav:not(.sidebar--rail) .settings-app-back {
+  min-height: 26px;
+  margin: 0 0 6px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-weight: 400;
 }
 
 /* Make hover actions reachable with Tab as well. Opacity keeps their space
