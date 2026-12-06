@@ -17,6 +17,7 @@ import { type TimelineViewWorkflowWorkRow } from '@zana-ai/zcc-thread-view';
 import { product } from '../../lib/product-client.js';
 import { ThreadCommandComposer } from '../../components/ThreadCommandComposer.js';
 import { useMobileThreadControlsTarget, useMobileThreadTitleTarget } from '../../components/useMobileThreadTitleTarget.js';
+import { resolveBotReply } from '../../lib/bot-reply-notifications.js';
 import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
 import { PanelAgentTab } from '../../components/thread/secondary-panel/PanelAgentTab.js';
 import { ThreadTimeline } from '../../components/thread/ThreadTimeline.js';
@@ -355,6 +356,21 @@ function ThreadDetailBody({
   const botChat = useBotConversation(threadId, pluginOwner?.id, (id, name) => {
     panel.addTab({ kind: 'agent', title: name, threadId: id });
   });
+  const replyThread = linkParams.get('replyThread');
+  const openNotificationPanel = useRef(panel.addTab);
+  openNotificationPanel.current = panel.addTab;
+  useEffect(() => {
+    if (!replyThread || !botChat.bot?.home || embedded) return;
+    let cancelled = false;
+    void resolveBotReply(replyThread).then(reply => {
+      if (cancelled || reply?.homeId !== threadId || reply.threadId !== replyThread) return;
+      openNotificationPanel.current({kind:'agent', threadId: replyThread, title: reply.name + ' · ' + reply.title.slice(0, 60)});
+      const remaining = new URLSearchParams(location.search);
+      remaining.delete('replyThread');
+      navigate({pathname:location.pathname, search:remaining.toString(), hash:location.hash}, {replace:true});
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [replyThread, threadId, botChat.bot?.home, embedded, location.search, location.pathname, location.hash, navigate]);
   const displayRows = useMemo(() => {
     const withOptimistic = mergeOptimisticTimelineRows(mergeBotPosts(rows, botChat.feed.posts, threadId), optimisticRow);
     return mergePendingStopRow(withOptimistic, { threadId, isStopping, stoppingAnchorAt });

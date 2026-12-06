@@ -9,6 +9,7 @@ export type FeedPost = FeedRoot & {
   threadId?: string;
   noticeSeq?: number;
   replies?: number;
+  lastAnswerSeq?: number;
   partialCount?: boolean;
   participants?: Array<'bot' | 'user'>;
 };
@@ -39,6 +40,7 @@ export async function homeNotices(threads: Threads, bot: Bot, pluginId: string):
 export function countReplies(rows: PluginSdkThreadEventRow[]) {
   const participants = new Set<'bot' | 'user'>();
   let messages = 0;
+  let lastAnswerSeq = 0;
   const truncated = rows.length === 500;
   // Count in sequence order. The original post is the first message in a complete window.
   for (const row of [...rows].sort((a, b) => a.seq - b.seq)) {
@@ -51,9 +53,10 @@ export function countReplies(rows: PluginSdkThreadEventRow[]) {
     // A plugin delivery can come from a job, routine, or another bot. Only
     // show an avatar when this transcript identifies the participant.
     if (messages > 0 && author) participants.add(author);
+    if (author === 'bot') lastAnswerSeq = row.seq;
     messages++;
   }
-  return { replies: Math.max(0, messages - 1), partialCount: truncated, participants: [...participants] };
+  return { replies: Math.max(0, messages - 1), partialCount: truncated, lastAnswerSeq, participants: [...participants] };
 }
 
 export async function conversationFeed(threads: Threads, bot: Bot, pluginId: string, limit: number) {

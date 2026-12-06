@@ -927,6 +927,61 @@ test('Bot Home posts through the native composer and opens only explicit replies
   await page.screenshot({ path: testInfo.outputPath('bot-conversation-and-replies.png') });
 });
 
+test('Bot Home tracks unread replies and opens the exact topic from Notifications', async ({ app, home }) => {
+  const page = app.window;
+  const path = join(home, 'bot-reply-notifications');
+  mkdirSync(path);
+  const registration = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(registration.ok()).toBe(true);
+  const projectId = (await registration.json()).project.id;
+  const bot = 'Briefing assistant';
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+  const sidebar = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  await sidebar.getByRole('button', { name: /^Briefing assistant/ }).click();
+  await expect(page).toHaveURL(botHomeRoute);
+  const homeUrl = page.url();
+  const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
+  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  const send = async (message: string) => {
+    const input = page.getByTestId('thread-command-input');
+    await expect(input).toBeVisible();
+    await input.fill(message);
+    await page.getByTestId('thread-command-send').click();
+  };
+  const unread = (post: Locator) => post.getByText('Unread', { exact: true });
+
+  const firstMessage = 'delay:9000 Prepare the research briefing.';
+  await send(firstMessage);
+  const first = feed.getByRole('article').filter({ hasText: firstMessage });
+  await expect(first.getByText(/is replying/i)).toBeVisible();
+  await expect(unread(first)).toHaveCount(0);
+  await expect(nativeChat).toHaveCount(0);
+  await expect(unread(first)).toBeVisible({ timeout: 20_000 });
+  await expect(first.getByText(/is replying/i)).toHaveCount(0);
+  await first.getByRole('button', { name: /\b1 reply\b/i }).click();
+  await expect(nativeChat.getByText('Response to: ' + firstMessage, { exact: true })).toBeVisible();
+  await expect(unread(first)).toHaveCount(0);
+  await page.getByTestId('thread-secondary-hide').click();
+  await expect(nativeChat).toHaveCount(0);
+  await expect(unread(first)).toHaveCount(0);
+
+  const secondMessage = 'delay:9000 Check the May itinerary.';
+  await send(secondMessage);
+  const second = feed.getByRole('article').filter({ hasText: secondMessage });
+  await expect(second.getByText(/is replying/i)).toBeVisible();
+  await expect(unread(second)).toBeVisible({ timeout: 20_000 });
+  await expect(nativeChat).toHaveCount(0);
+  await page.getByTestId('nav-agents').click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await openNotifications(page);
+  const notifications = page.locator('.quick-access-panel').getByRole('tabpanel');
+  await notifications.getByRole('button', { name: /Check the May itinerary/i }).click();
+  await expect(page).toHaveURL(homeUrl);
+  await expect(nativeChat.getByText('Response to: ' + secondMessage, { exact: true })).toBeVisible();
+  await expect(nativeChat.getByText('Response to: ' + firstMessage, { exact: true })).toHaveCount(0);
+  await expect(unread(second)).toHaveCount(0);
+});
+
 async function verifyPastedScreenshot(nativeChat: Locator): Promise<void> {
   await pasteScreenshot(nativeChat.getByTestId('thread-command-input'));
   const remove = nativeChat.getByRole('button', { name: 'Remove pasted.png' });

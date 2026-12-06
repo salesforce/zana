@@ -1,3 +1,4 @@
+import { countReplies } from './src/conversation-feed.js';
 import { cronMatches, nextRoutineRun } from './src/cron.js';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { CLI_COMMANDS, runCli } from './src/cli.js';
@@ -43,6 +44,16 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
       throw new BotValidationError('Invalid project ID');
     }
     return service.activity(projectId ?? null);
+  });
+  zcc.rpc.method('conversationReply', async raw => {
+    const threadId = ref(record(raw), 'threadId');
+    const role = service.roleOf(threadId);
+    if (role.kind !== 'topic' || !role.bot.mainThreadId) return null;
+    const topic = role.bot.topics?.find(row => row.threadId === threadId);
+    if (!topic?.root) return null;
+    const events = await zcc.sdk.threads.events.list({ threadId, types: ['item/completed'], order: 'desc', limit: 500 });
+    return { homeId: role.bot.mainThreadId, projectId: role.bot.projectId, threadId,
+      name: role.bot.name, title: topic.root.text, lastAnswerSeq: countReplies(events).lastAnswerSeq };
   });
   zcc.rpc.method('threadBot', async raw => {
     const args = record(raw);

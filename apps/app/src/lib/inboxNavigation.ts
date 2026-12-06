@@ -16,6 +16,8 @@
  * longer resolves to a renderable surface.
  */
 
+import { resolveBotReply, openBotReply } from './bot-reply-notifications.js';
+import { useThreads } from '../thread-store.js';
 import type { InboxEntry } from '@zana-ai/zcc-domain/product';
 import { useData, useUi, useInboxRead, useInboxSelection } from '../store.js';
 import { getMergedModule } from '../modules/index.js';
@@ -55,6 +57,15 @@ export function focusInboxEntry(entry: InboxEntry): void {
   const targetModuleId = entry.target?.moduleId;
   if (!targetModuleId) {
     const id = entry.origin?.threadId;
+    if (id && useThreads.getState().threads.some(t => t.id === id && t.projectId === entry.projectId && t.originPluginId === 'bots')) {
+      const location = window.location?.href;
+      void resolveBotReply(id).catch(() => null).then(reply => {
+        if (sequence !== notificationSequence || location !== window.location?.href) return;
+        if (reply?.projectId === entry.projectId && openBotReply(reply)) useInboxRead.getState().markRead(entry.id);
+        else focusInboxEntryDefault(entry);
+      });
+      return;
+    }
     if (id && useData.getState().customViewsEnabled && !getScopedProjectId() && !useUi.getState().focusedProjectId) {
       const location = window.location?.href;
       void originRecord(id).then(page => {

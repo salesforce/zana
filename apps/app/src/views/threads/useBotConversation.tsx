@@ -7,6 +7,8 @@ import { subscribeProductEvent } from '../../lib/product-ws.js';
 import { createCoalescedRunner } from '../../lib/coalesced-runner.js';
 import { product } from '../../lib/product-client.js';
 
+import { useThreads } from '../../thread-store.js';
+
 interface Post {
   id: string;
   at?: number;
@@ -15,6 +17,7 @@ interface Post {
   threadId?: string;
   noticeSeq?: number;
   replies?: number;
+  lastAnswerSeq?: number;
   partialCount?: boolean;
   participants?: Array<'bot' | 'user'>;
   imagePaths?: string[];
@@ -115,6 +118,9 @@ export function useBotConversation(threadId: string, owner: string | undefined, 
   }
 
   const byId = useMemo(() => new Map(feed.posts.map(post => ['bot-post/' + post.id, post])), [feed]);
+  const topicIds = useMemo(() => new Set(feed.posts.map(post => post.threadId)), [feed]);
+  const statuses = useThreads(state => state.threads);
+  const topics = useMemo(() => new Map(statuses.filter(t => topicIds.has(t.id)).map(t => [t.id, t])), [topicIds, statuses]);
   const header = (rowId: string, at: number, firstOfDay: boolean) => {
     const post = byId.get(rowId);
     if (!post || !bot) return null;
@@ -136,14 +142,19 @@ export function useBotConversation(threadId: string, owner: string | undefined, 
     const post = byId.get(rowId);
     if (!post) return null;
     const count = post.replies ?? 0;
-    if (!count) return null;
+    const topic = post.threadId ? topics.get(post.threadId) : undefined;
+    const working = topic?.status === 'starting' || topic?.status === 'active';
+    const unread = !!topic && (post.lastAnswerSeq ?? 0) > (topic.lastReadSeq ?? 0);
+    if (!count && !working && !unread) return null;
     const label = count + (post.partialCount ? '+' : '') + (count === 1 && !post.partialCount ? ' reply' : ' replies');
     return <div className="bot-thread-replies">
-      <button onClick={() => void show(post)} aria-description={bot && post.participants?.length
+      {count > 0 && <button onClick={() => void show(post)} aria-description={bot && post.participants?.length
         ? 'Replies from ' + post.participants.map(author => author === 'bot' ? bot.name : 'you').join(' and ')
         : undefined}>{post.participants?.length && bot
         ? <span className="bot-reply-participants">{post.participants.map(author => <AuthorAvatar key={author} author={author} bot={bot}/>)}</span>
-        : <MessageSquare size={14}/>}<span>{label}</span></button>
+        : <MessageSquare size={14}/>}<span>{label}</span></button>}
+      {working && <span className="bot-reply-working" role="status">{bot?.name} is replying…</span>}
+      {unread && <strong className="bot-reply-unread">Unread</strong>}
     </div>;
   };
   return { bot, feed, send, header, actions, controls: <>
