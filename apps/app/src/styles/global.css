@@ -43729,3 +43729,21 @@ body.resizing-col .thread-secondary-resizer:active::after {
 @media (hover: hover) and (pointer: fine) {
   .is-bot-post:not(:hover):not(:focus-within) .bot-start-reply { opacity: 0; pointer-events: none; }
 }
+
+.bot-reply-tooltip {
+  display: none;
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 4px);
+  z-index: 5;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.bot-start-reply:is(:hover, :focus-visible) .bot-reply-tooltip { display: block; }
