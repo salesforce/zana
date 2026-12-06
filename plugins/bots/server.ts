@@ -50,7 +50,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     if (role.kind === 'thread') return null;
     if (args.profile === true) return service.view(role.bot);
     const { id, name, color } = role.bot;
-    return { id, name, color, ...(role.kind === 'topic' && { topicTitle: role.title }) };
+    return { id, name, color, ...(role.kind === 'main' && { home: true }), ...(role.kind === 'topic' && { topicTitle: role.title }) };
   });
   zcc.rpc.method('get', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
@@ -73,6 +73,10 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
   zcc.rpc.method('conversationFeed', raw => {
     const args = record(raw);
     return service.conversation(ref(args), args.limit);
+  });
+  zcc.rpc.method('prepareConversationPost', async raw => {
+    const args = record(raw);
+    return service.prepareConversationPost(ref(args, 'threadId'), args.requestId, args.text, args.imagePaths);
   });
   zcc.rpc.method('openConversationPost', raw => {
     const args = record(raw);

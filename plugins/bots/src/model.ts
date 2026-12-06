@@ -115,7 +115,7 @@ export interface Bot {
 }
 
 export interface BotTopic {
-  root?: { author: 'bot' | 'user'; text: string };
+  root?: { author: 'bot' | 'user'; text: string; imagePaths?: string[] };
   requestId: string;
   title: string;
   createdAt: number;

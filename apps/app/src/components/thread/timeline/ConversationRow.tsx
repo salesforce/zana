@@ -51,6 +51,7 @@ function userRequestLabel(row: Extract<ThreadTimelineViewRow, { kind: 'conversat
 }
 
 export const ConversationRow = memo(function ConversationRow({
+  replies,
   row,
   onCopy,
   threadId,
@@ -66,6 +67,7 @@ export const ConversationRow = memo(function ConversationRow({
   forceExpanded = false,
   onMessageExpand
 }: {
+  replies?: React.ReactNode;
   row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>;
   onCopy?: (text: string) => void;
   threadId?: string;
@@ -441,6 +443,7 @@ export const ConversationRow = memo(function ConversationRow({
       {row.role === 'user' && planExecution && planExecution.tasks.length > 0 ? (
         <PlanExecutionCard title={planExecution.title} tasks={planExecution.tasks} stateKey={planExecution.stateKey} />
       ) : null}
+      {replies}
     </article>
   );
 });

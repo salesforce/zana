@@ -46,7 +46,7 @@ export async function recoverTopics(sdk: Sdk, pluginId: string, store: BotStore,
 }
 
 /** Caller serializes creation with bot edits/deletion and all other creates for this bot. */
-export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, bot: Bot, requestId: unknown, title: string, now: number, root?: BotTopic['root']) {
+export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, bot: Bot, requestId: unknown, title: string, now: number, root?: BotTopic['root'], deferRoot = false) {
   if (typeof requestId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(requestId)) {
     throw new BotValidationError('A topic request ID must be a UUID.');
   }
@@ -63,7 +63,7 @@ export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, b
     const target = await localTarget(sdk, bot.projectId, bot.hostId);
     const reserved = await store.reserveTopic(bot.id, { title, requestId, createdAt: now, ...(root && { root }) });
     const thread = await sdk.threads.spawn({
-      ...target, title, ...(root?.author === 'user' ? { prompt: root.text } : { deferFirstTurn: true }), visibility: 'visible',
+      ...target, title, ...(!deferRoot && root?.author === 'user' ? { prompt: root.text } : { deferFirstTurn: true }), visibility: 'visible',
       ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' }),
       ...(bot.model ? { model: bot.model } : {}),
       pluginMetadata: { botId: bot.id, botInstanceId: reserved.instanceId!, botRole: 'topic', topicRequestId: requestId, botName: bot.name, personality: bot.personality }
