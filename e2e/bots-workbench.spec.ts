@@ -879,13 +879,18 @@ test('Bot Home posts through the native composer and opens only explicit replies
   await expect(notice.getByRole('button', { name: 'Reply in thread', exact: true })).toHaveCount(1);
   await page.mouse.move(1, 1);
   await expect(startReply).toHaveCSS('opacity', '0');
+  await page.keyboard.press('Tab');
   await startReply.focus();
+  await expect(startReply.getByText('Reply in thread')).toBeVisible();
   await expect(startReply).toBeFocused();
   await expect(startReply).toHaveCSS('opacity', '1');
   await nativeChat.getByTestId('thread-command-input').focus();
   await expect(startReply).toHaveCSS('opacity', '0');
   await notice.hover();
   await expect(startReply).toHaveCSS('opacity', '1');
+  await startReply.hover();
+  await expect(startReply).toHaveAccessibleName('Reply in thread');
+  await expect(startReply.getByText('Reply in thread')).toBeVisible();
   await startReply.click();
   await expect(nativeChat.getByText(update, { exact: true })).toBeVisible();
   await expect(nativeChat.getByText(followUp, { exact: true })).toHaveCount(0);

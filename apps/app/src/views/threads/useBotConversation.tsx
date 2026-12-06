@@ -21,6 +21,7 @@ interface Post {
 }
 type Identity = { id: string; name: string; color?: string; home?: boolean };
 type Feed = { posts: Post[]; more: boolean };
+const replyLabel = 'Reply in thread';
 const empty: Feed = { posts: [], more: false };
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -124,8 +125,9 @@ export function useBotConversation(threadId: string, owner: string | undefined, 
         <strong>{post.author === 'user' ? 'You' : bot.name}</strong>
         {at > 0 && <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{timeFormat.format(at)}</time>}
         {!post.replies && <button type="button" className="bot-start-reply thread-message-action"
-          aria-label="Reply in thread" title="Reply in thread" onClick={() => void show(post)}>
+          aria-label={replyLabel} onClick={() => void show(post)}>
           <MessageSquare size={16} aria-hidden="true"/>
+          <span className="bot-reply-tooltip" aria-hidden="true">{replyLabel}</span>
         </button>}
       </div>
     </>;
