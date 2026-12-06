@@ -15,7 +15,7 @@ const rpc = vi.mocked(callPluginRpc);
 const input = [{type:'text', text:'Check this'}, {type:'localImage', path:'/p/image.png'}];
 function Chat({owner = 'bots'}: {owner?: string}) {
   const state = useBotConversation('home', owner, open);
-  return <>{state.bot && <button onClick={() => void state.send('home', input, 'auto', {model:'selected'}).catch(() => {})}>Send</button>}{state.actions('bot-post/notice')}{state.controls}</>;
+  return <>{state.bot && <button onClick={() => void state.send('home', input, 'auto', {model:'selected'}).catch(() => {})}>Send</button>}{state.header('bot-post/notice', Date.UTC(2026, 5, 10, 12), true)}{state.actions('bot-post/notice')}{state.controls}</>;
 }
 beforeEach(() => {
   vi.clearAllMocks();
@@ -51,4 +51,15 @@ it('sends the native input and settings to a durable topic, preserving the reque
 it('keeps ordinary thread sends on their existing path', () => {
   render(<Chat owner="another-plugin"/>);
   expect(rpc).not.toHaveBeenCalled();
+});
+
+it('labels a bot post with its actual sender, timestamp and reply participants', async () => {
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? {home:true,id:'b',name:'Scout'} :
+    {posts:[{...update, replies:3, participants:['bot','user']}],more:false});
+  const { container } = render(<Chat/>);
+  const link = await screen.findByRole('button', {name:'3 replies'});
+  expect(screen.getByText('Scout')).toBeTruthy();
+  expect(container.querySelector('time')?.dateTime).toBe('2026-06-10T12:00:00.000Z');
+  expect(container.querySelector('.bot-post-day')?.textContent).toContain('2026');
+  expect(Array.from(link.querySelectorAll('[title]'), el => el.getAttribute('title'))).toEqual(['Scout','You']);
 });

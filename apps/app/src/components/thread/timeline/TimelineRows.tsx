@@ -57,6 +57,7 @@ function shouldRenderCompactActivityIntentRows(
 }
 
 interface TimelineRowsProps {
+  botPostHeader?(row: ThreadTimelineViewRow): ReactNode;
   botPostActions?(id: string): ReactNode;
   rows: ThreadTimelineViewRow[];
   now?: number;
@@ -184,6 +185,7 @@ export function TimelineRows(props: TimelineRowsProps) {
 
 function TimelineRowView({
   botPostActions,
+  botPostHeader,
   row,
   title,
   now,
@@ -250,6 +252,7 @@ function TimelineRowView({
   if (row.kind === 'conversation') {
     return (
       <ConversationRow
+        postHeader={botPostHeader?.(row)}
         replies={botPostActions?.(row.id)}
         row={row}
         onCopy={onCopy}
