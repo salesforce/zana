@@ -28,6 +28,7 @@ vi.mock('@zana-ai/zcc-db', () => ({
   getEnvironment: vi.fn(() => ({ id: thread.environmentId, path: '/tmp/proj' })),
   getHost: vi.fn(() => ({ permissionMode: 'auto' })),
   getThreadExecutionState: vi.fn(() => null),
+  getThreadPermissionPolicy: vi.fn(() => null),
   getThreadPluginMetadata: vi.fn(() => ({ metadata: {}, corrupt: false })),
   getLatestConversationCheckpoint: vi.fn(() => null),
   listConversationThreadEventsWindow: vi.fn(() => []),

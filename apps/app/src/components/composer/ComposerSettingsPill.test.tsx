@@ -192,3 +192,26 @@ describe('ComposerSettingsPill', () => {
     expect(screen.getByTestId('composer-settings-menu').style.bottom).toBe('auto');
   });
 });
+
+describe('ComposerSettingsPill permission state (zana#772)', () => {
+  it('shows the server state chip and ignores choices while locked, focus kept', () => {
+    const { rows, permission } = groups({ permission: { status: { label: 'Applying…', tone: 'applying' }, locked: true } });
+    render(<ComposerSettingsPill groups={rows} />);
+    fireEvent.click(screen.getByTestId('composer-settings-pill'));
+    expect(screen.getByTestId('composer-settings-permission-status').textContent).toBe('Applying…');
+    const choice = screen.getByTestId('composer-settings-permission-accept-edits');
+    choice.focus();
+    expect(choice.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(choice);
+    expect(permission).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(choice);
+  });
+  it('dispatches when unlocked and shows no chip without a status', () => {
+    const { rows, permission } = groups();
+    render(<ComposerSettingsPill groups={rows} />);
+    fireEvent.click(screen.getByTestId('composer-settings-pill'));
+    expect(screen.queryByTestId('composer-settings-permission-status')).toBeNull();
+    fireEvent.click(screen.getByTestId('composer-settings-permission-accept-edits'));
+    expect(permission).toHaveBeenCalledWith('accept-edits');
+  });
+});

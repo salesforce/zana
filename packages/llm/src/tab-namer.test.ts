@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LlmPromptEntry, LlmRunResult } from '@zana-ai/zcc-domain/llm';
-import { resolveNamedTitle, TAB_NAMER_PROMPT_ID, runTabNamerOnce } from './tab-namer.js';
+import { isNonTaskInstruction, resolveNamedTitle, TAB_NAMER_PROMPT_ID, runTabNamerOnce } from './tab-namer.js';
 
 const entry: LlmPromptEntry = {
   id: TAB_NAMER_PROMPT_ID,
@@ -122,7 +122,7 @@ describe('runTabNamerOnce', () => {
     }));
     const first = runTabNamerOnce({
       id: 's1',
-      prompt: 'one',
+      prompt: 'first request',
       namedIds,
       enabled: true,
       getEntry: () => entry,
@@ -130,7 +130,7 @@ describe('runTabNamerOnce', () => {
     });
     const second = runTabNamerOnce({
       id: 's1',
-      prompt: 'two',
+      prompt: 'second request',
       namedIds,
       enabled: true,
       getEntry: () => entry,
@@ -178,5 +178,38 @@ describe('resolveNamedTitle', () => {
       .toBe('Fix login');
     expect(await resolveNamedTitle({ ...base, namedIds: new Set(), run: async () => fail() }))
       .toBe('Fix login');
+  });
+});
+
+describe('isNonTaskInstruction', () => {
+  it.each(['hi', 'Hello!', 'hey there', 'thanks', 'Thank you.', 'ok', 'yes', 'no', 'hold', 'continue', 'Keep working', 'ship it', 'approve me', 'lgtm', '👍', 'ok please', '??', 'go'])(
+    'treats %j as non-task',
+    (text) => expect(isNonTaskInstruction(text)).toBe(true)
+  );
+
+  it.each(['fix the login redirect', 'two hosts', 'still running', 'refactor auth', 'add 2fa', 'cd /tmp', 'ls -la src', 'review PR 123', '42', '修复'])(
+    'keeps %j nameable',
+    (text) => expect(isNonTaskInstruction(text)).toBe(false)
+  );
+});
+
+describe('runTabNamerOnce non-task skip', () => {
+  it('spends no call and leaves the one-shot free so a later task can name the tab', async () => {
+    const namedIds = new Set<string>();
+    const run = vi.fn(async () => ok('Fix Login Redirect'));
+    const base = { id: 't1', namedIds, enabled: true, getEntry: () => entry, run };
+    expect(await runTabNamerOnce({ ...base, prompt: 'hi' })).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+    expect(namedIds.has('t1')).toBe(false);
+    expect(await runTabNamerOnce({ ...base, prompt: 'fix the login redirect' })).toBe('Fix Login Redirect');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolveNamedTitle falls back to the placeholder for a greeting', async () => {
+    const run = vi.fn(async () => ok('Never'));
+    await expect(
+      resolveNamedTitle({ id: 't2', prompt: 'hello', namedIds: new Set(), enabled: true, getEntry: () => entry, run, fallbackTitle: 'Thread' })
+    ).resolves.toBe('Thread');
+    expect(run).not.toHaveBeenCalled();
   });
 });

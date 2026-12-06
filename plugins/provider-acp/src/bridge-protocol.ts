@@ -19,6 +19,7 @@ import {
   turnStartParamsSchema as canonicalTurnStartParamsSchema,
   turnSteerParamsSchema as canonicalTurnSteerParamsSchema,
   skillsConfigureParamsSchema,
+  threadSettingsParamsSchema,
   providerMaintenanceParamsSchema,
   providerInstallationRunParamsSchema,
   providerInstallationStatusParamsSchema,
@@ -69,6 +70,28 @@ export type AcpBridgePermissionCli = z.infer<
 const acpModelListParamsSchema = canonicalModelListParamsSchema.extend({
   providerOptions: z.record(z.string(), z.unknown()).optional(),
 });
+
+/**
+ * `thread/settings` (capability `threadSettings`): change the permission
+ * policy of a live session without a prompt. The canonical schema comes from
+ * the plugin SDK; `options` is the FULL permission option set.
+ */
+export const acpThreadSettingsParamsSchema = threadSettingsParamsSchema;
+export type AcpThreadSettingsParams = z.infer<
+  typeof acpThreadSettingsParamsSchema
+>;
+
+/** The structural `thread/settings` result the ACP bridge returns. */
+export type AcpThreadSettingsResult =
+  | {
+      status: "applied";
+      revision: number;
+      effective: AcpThreadSettingsParams["options"];
+      interrupted: boolean;
+      cancelledRequestIds: string[];
+    }
+  | { status: "restart-required"; revision: number; reason: string }
+  | { status: "failed"; revision: number; reason: string };
 
 /** The canonical Provider Bridge Protocol params, per method. */
 export const acpBridgeCommandSchema = z.discriminatedUnion("method", [
@@ -128,6 +151,10 @@ export const acpBridgeCommandSchema = z.discriminatedUnion("method", [
   z.object({
     method: z.literal("thread/discard"),
     params: canonicalThreadDiscardParamsSchema,
+  }),
+  z.object({
+    method: z.literal("thread/settings"),
+    params: acpThreadSettingsParamsSchema,
   }),
   z.object({
     method: z.literal("skills/configure"),

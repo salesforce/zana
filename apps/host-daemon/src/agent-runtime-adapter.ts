@@ -4,7 +4,7 @@ import { createSkillSnapshotStore } from './skill-snapshots.js';
 import { join } from 'node:path';
 import { resolveZccDataDir } from './host-config.js';
 import { sessionPluginMcpServers } from './mcp-config.js';
-import type { HostBridgeLaunch, HostEventEnvelope, ProviderHealthResult, ProviderListModelsResult } from '@zana-ai/zcc-contracts/host-rpc';
+import type { HostBridgeLaunch, HostEventEnvelope, ProviderHealthResult, ProviderListModelsResult, ThreadSettingsUpdateResult } from '@zana-ai/zcc-contracts/host-rpc';
 import type { HostDaemonAcpLaunchSpec } from '@zana-ai/zcc-host-daemon-contract';
 import {
   createAgentRuntime,
@@ -39,6 +39,7 @@ import {
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
 import { HostCommandError } from './host-command-error.js';
 import { deliverSubmittedTurn } from './submitted-turn-delivery.js';
+import { ThreadSerialChain } from './thread-serial-chain.js';
 import { syncProviderBridgeRecordDirEnv } from './provider-bridge-record-env.js';
 import type { ThreadRuntimeAdapter } from './thread-runtime-types.js';
 import type { ThreadArchiveInput, ThreadResumeInput, ThreadRewindPrepareInput, ThreadWorkInput } from './command-dispatch.js';
@@ -383,7 +384,12 @@ export function createAgentRuntimeAdapter(options: {
     retainUntilByThread.delete(threadId);
     return false;
   };
-  const submitByThread = new Map<string, Promise<void>>();
+  // Per-thread serial chain: submitTurn (and the steer it may become),
+  // stopWork and updateThreadSettings run strictly in arrival order, so a
+  // settings change can never interleave with a turn start or a stop.
+  const threadChain = new ThreadSerialChain();
+  // Submits queued or running per thread; keeps the snapshot's 'active' status.
+  const submitsInFlight = new Map<string, number>();
   // A start or resume still constructing its provider session. A stop that
   // lands meanwhile cannot release a session the runtime does not know yet,
   // so it is recorded here and carried out when the construction settles.
@@ -572,6 +578,7 @@ export function createAgentRuntimeAdapter(options: {
     }
     threadLocation.delete(threadId);
     remoteProxyByThread.delete(threadId);
+    threadChain.release(threadId);
   }
 
   function runtimeForThread(threadId: string): AgentRuntime {
@@ -709,36 +716,36 @@ export function createAgentRuntimeAdapter(options: {
       }
     },
     async submitTurn(input) {
-      const previous = submitByThread.get(input.threadId) ?? Promise.resolve();
-      const run = previous.catch(() => undefined).then(async () => {
-        const runtime = runtimeForThread(input.threadId);
-        const options = executionOptions({
-          permissionMode: input.permissionMode,
-          model: input.model,
-          reasoningLevel: input.reasoningLevel,
-          serviceTier: input.serviceTier,
-          acpMode: input.acpMode,
-          claudeCodePermissionMode: input.claudeCodePermissionMode,
-          providerOptions: input.providerOptions,
-          permissionEscalation: input.permissionEscalation
-        });
-        const payload = {
-          threadId: input.threadId,
-          input: input.input,
-          clientRequestId: input.clientRequestId ?? encodeClientTurnRequestIdNumber({ value: Date.now() }),
-          options
-        };
-        await deliverSubmittedTurn(runtime, payload, { mode: input.mode, expectedTurnId: input.expectedTurnId });
-      });
-      submitByThread.set(input.threadId, run);
+      submitsInFlight.set(input.threadId, (submitsInFlight.get(input.threadId) ?? 0) + 1);
       try {
-        await run;
+        await threadChain.run(input.threadId, async () => {
+          const runtime = runtimeForThread(input.threadId);
+          const options = executionOptions({
+            permissionMode: input.permissionMode,
+            model: input.model,
+            reasoningLevel: input.reasoningLevel,
+            serviceTier: input.serviceTier,
+            acpMode: input.acpMode,
+            claudeCodePermissionMode: input.claudeCodePermissionMode,
+            providerOptions: input.providerOptions,
+            permissionEscalation: input.permissionEscalation
+          });
+          const payload = {
+            threadId: input.threadId,
+            input: input.input,
+            clientRequestId: input.clientRequestId ?? encodeClientTurnRequestIdNumber({ value: Date.now() }),
+            options
+          };
+          await deliverSubmittedTurn(runtime, payload, { mode: input.mode, expectedTurnId: input.expectedTurnId });
+        });
       } catch (error) {
         const location = threadLocation.get(input.threadId);
         if (location) location.status = 'error';
         throw error;
       } finally {
-        if (submitByThread.get(input.threadId) === run) submitByThread.delete(input.threadId);
+        const remaining = (submitsInFlight.get(input.threadId) ?? 1) - 1;
+        if (remaining > 0) submitsInFlight.set(input.threadId, remaining);
+        else submitsInFlight.delete(input.threadId);
       }
     },
     async resumeWork(input: ThreadResumeInput) {
@@ -802,10 +809,52 @@ export function createAgentRuntimeAdapter(options: {
         pending.stopRequested = true;
         return;
       }
-      const runtime = runtimeForThread(input.threadId);
-      await runtime.stopThread({ threadId: input.threadId });
-      threadLocation.delete(input.threadId);
-      remoteProxyByThread.delete(input.threadId);
+      // Recorded before queueing so a settings change already waiting or
+      // running learns about the stop and cannot report success (stop wins).
+      threadChain.markStop(input.threadId);
+      await threadChain.run(input.threadId, async () => {
+        try {
+          const runtime = runtimeForThread(input.threadId);
+          await runtime.stopThread({ threadId: input.threadId });
+          threadLocation.delete(input.threadId);
+          remoteProxyByThread.delete(input.threadId);
+        } finally {
+          if (!threadLocation.has(input.threadId)) threadChain.release(input.threadId);
+        }
+      });
+    },
+    async updateThreadSettings(input) {
+      const stopEpochAtEnqueue = threadChain.stopEpoch(input.threadId);
+      return threadChain.run(input.threadId, async (): Promise<ThreadSettingsUpdateResult> => {
+        const prior = threadChain.getLastResult<ThreadSettingsUpdateResult>(input.threadId, input.revision);
+        // A repeat answers from the stored result and never re-runs a cancel or interrupt.
+        if (prior !== undefined) return prior;
+        const stopped = (): ThreadSettingsUpdateResult => ({ status: 'failed', revision: input.revision, reason: 'stopped' });
+        let result: ThreadSettingsUpdateResult;
+        if (threadChain.stopEpoch(input.threadId) !== stopEpochAtEnqueue) {
+          result = stopped();
+        } else {
+          // Resolved before the try: an unknown thread is not an unknown outcome and pins nothing.
+          const runtime = runtimeForThread(input.threadId);
+          try {
+            result = await runtime.updateThreadSettings({
+              threadId: input.threadId,
+              revision: input.revision,
+              ...(input.fromMode !== undefined ? { fromMode: input.fromMode } : {}),
+              options: input.options
+            });
+          } catch (error) {
+            // Outcome unknown: pin a failed result so a repeat never re-runs the interrupt.
+            threadChain.setLastResult(input.threadId, input.revision, {
+              status: 'failed', revision: input.revision, reason: 'unknown-outcome'
+            });
+            throw error;
+          }
+          if (threadChain.stopEpoch(input.threadId) !== stopEpochAtEnqueue) result = stopped();
+        }
+        threadChain.setLastResult(input.threadId, input.revision, result);
+        return result;
+      });
     },
     async cancelPlan(input) {
       if (!threadLocation.has(input.threadId)) return false;
@@ -816,6 +865,7 @@ export function createAgentRuntimeAdapter(options: {
       if (cancelled) {
         threadLocation.delete(input.threadId);
         remoteProxyByThread.delete(input.threadId);
+        threadChain.release(input.threadId);
       }
       return cancelled;
     },
@@ -886,6 +936,7 @@ export function createAgentRuntimeAdapter(options: {
         for (const session of result.reapedSessions) {
           threadLocation.delete(session.threadId);
           remoteProxyByThread.delete(session.threadId);
+          threadChain.release(session.threadId);
           reapedSessions.push(session);
         }
       }
@@ -908,7 +959,7 @@ export function createAgentRuntimeAdapter(options: {
       const live = new Set([...runtimes.values()].flatMap(runtime => runtime.getLiveThreadIds()));
       return {
         threads: [...threadLocation].map(([threadId, location]) => ({
-          threadId, status: live.has(threadId) || submitByThread.has(threadId) ? 'active' as const : location.status
+          threadId, status: live.has(threadId) || (submitsInFlight.get(threadId) ?? 0) > 0 ? 'active' as const : location.status
         })),
         loadedEnvironments: [...runtimes.keys()].filter(id => environmentRuntimes.has(id))
       };
@@ -925,6 +976,7 @@ export function createAgentRuntimeAdapter(options: {
       environmentRuntimes.clear();
       threadLocation.clear();
       remoteProxyByThread.clear();
+      threadChain.clear();
       disposeTask = Promise.allSettled(shuttingDown.map(runtime => runtime.shutdown()))
         .then(() => skillSnapshots.dispose()).catch(() => undefined);
       return disposeTask;

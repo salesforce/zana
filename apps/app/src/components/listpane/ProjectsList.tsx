@@ -1,3 +1,7 @@
+import { AssetsChild, SharedAssetProjects } from './SharedAssetProjects.js';
+import { ShareProjectDialog } from '../../views/project/ShareProjectDialog.js';
+import { assetBridge, assetsPath, refreshAssets, useAssetCatalog } from '../../lib/project-assets.js';
+import { Users } from 'lucide-react';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
 import { MachineProjectAddMenu } from '../setup/MachineProjectAddMenu.js';
 import { useSetupNavigation } from '../setup/useSetupNavigation.js';
@@ -196,6 +200,14 @@ export function ProjectsList({
   const dismissMobileNav = useMobileNavDismiss();
   const mobile = inSidebar && !!dismissMobileNav;
   const projects = useData((s) => s.projects);
+  const assetCatalog = useAssetCatalog(s => s.data);
+  const assetError = useAssetCatalog(s => s.error);
+  const [sharing, setSharing] = useState<{ local?: Project } | null>(null);
+  const bindings = useMemo(() => new Map(assetCatalog?.projects.filter(p => p.localId).map(p => [p.localId, p])), [assetCatalog]);
+  const sharedOnly = useMemo(() => {
+    const registered = new Set(projects.map(p => p.id));
+    return assetCatalog?.projects.filter(p => !p.localId || !registered.has(p.localId)) ?? [];
+  }, [projects, assetCatalog]);
   const hosts = useHosts();
   const folderAvailability = useProjectAvailability(inSidebar ? projects : [], hosts);
   const openSetup = useSetupNavigation();
@@ -248,6 +260,7 @@ export function ProjectsList({
   const threads = useThreads((s) => s.threads);
   useEnsureThreads();
   const navigate = useNavigate();
+  const openAssets = (id: string) => { void navigate(assetsPath(id)); dismissMobileNav?.(); };
   const { threadId: activeThreadId, sessionId: activeSessionId } = useRouteState();
   const liveThreadsByProject = useMemo(() => {
     const map = new Map<string, typeof threads>();
@@ -389,7 +402,7 @@ export function ProjectsList({
     setSidebarOrganizeOpen(false);
     setRefreshing(true);
     try {
-      await loadProjects();
+      await Promise.all([loadProjects(), refreshAssets()]);
     } finally {
       setRefreshing(false);
     }
@@ -562,11 +575,11 @@ export function ProjectsList({
     if (!inSidebar || scopedProjectId) return [{ projects: visibleProjects }];
     return machineGroups.map(machine => ({ machine, projects: machine.projects.filter(project =>
       (!hideIdleProjects || project.id === selectedId || (!isScratchWorkspaceProject(project) ? projectHasRunningAgents(project) : (liveThreadsByProject.get(project.id) ?? []).some(thread => thread.hostId === machine.hostId || (machine.primary && !thread.hostId)) || (machine.primary && projectRailTerminals(terminals[project.id]).length > 0)))
-      && (!filteringEmptyProjects || project.id === selectedId || isScratchWorkspaceProject(project)
+      && (!filteringEmptyProjects || bindings.has(project.id) || project.id === selectedId || isScratchWorkspaceProject(project)
         || (railThreadsByProject.get(project.id)?.length ?? 0) > 0 || projectRailTerminals(terminals[project.id]).length > 0)
       && (machineProjectMatches(machine, project, filter) || titleMatches.get(project.id)?.some(thread => threadOnMachine(thread, project, machine)))
     ) })).filter(group => !filter.trim() || group.projects.length > 0);
-  }, [inSidebar, scopedProjectId, visibleProjects, machineGroups, filter, hideIdleProjects, filteringEmptyProjects, selectedId, terminals, liveThreadsByProject, railThreadsByProject, titleMatches]);
+  }, [inSidebar, scopedProjectId, visibleProjects, machineGroups, filter, hideIdleProjects, filteringEmptyProjects, selectedId, terminals, liveThreadsByProject, railThreadsByProject, titleMatches, bindings]);
   const openMachineThread = (group: MachineProjectGroup, project: Project) => {
     navigate(newThreadLocationPath({ projectId: project.id, hostId: group.hostId }));
     dismissMobileNav?.();
@@ -788,8 +801,9 @@ export function ProjectsList({
     const candidates = matches.length && !titleOnly ? [...new Set([...browsing, ...matches])] : browsing;
     const railThreads = titleOnly ? matches : candidates.filter(thread => threadOnMachine(thread, p, group.machine));
     const disclosureId = projectRailDisclosureId(p, group.machine);
-    const expanded = matches.length > 0 || disclosure.isExpanded(disclosureId, liveList.length + railThreads.length > 0);
-    const nestedCount = liveList.length + railThreads.length;
+    const assets = !projectedDefault && inSidebar ? bindings.get(p.id) : undefined;
+    const nestedCount = liveList.length + railThreads.length + (assets ? 1 : 0);
+    const expanded = matches.length > 0 || disclosure.isExpanded(disclosureId, nestedCount > 0);
     const displayName = composerProjectLabel(p);
     return (
     <SortableProject key={p.id} project={p} sortId={projectedDefault ? `${group.machine!.id}:${p.id}` : p.id} disabled={!sortable}>
@@ -839,6 +853,7 @@ export function ProjectsList({
               const projectMeta = (
                 <span className="project-meta project-meta--inline" title={tooltip || undefined}>
                   <span className="project-name">{displayName}</span>
+                  {assets && <Users size={12} aria-label="Shared project"/>}
                   {!isScratchWorkspaceProject(p) && folderAvailability[p.id] && !['ready', 'unknown', 'offline'].includes(folderAvailability[p.id]) && <span className="project-folder-warning" title={projectAvailabilityLabel[folderAvailability[p.id]]} aria-hidden="true">!</span>}
                   {isRemoteWorkspaceProject(p) && <Network size={11} strokeWidth={2} className="project-remote-icon" aria-label="Remote SSH project" />}
                 </span>
@@ -868,7 +883,7 @@ export function ProjectsList({
                 </span>
               );
               const treeChevron =
-                liveList.length === 0 && railThreads.length === 0 ? null : (
+                !nestedCount ? null : (
                   <button
                     type="button"
                     className={`project-tree-chevron ${expanded ? 'expanded' : ''}`}
@@ -981,6 +996,7 @@ export function ProjectsList({
             const activeTab = selectedId === p.id ? selectedTabId[p.id] : undefined;
             return (
               <div className="project-terminals" role="list" aria-label={`Sessions in ${displayName}`}>
+                {assets && <AssetsChild project={assets} open={openAssets}/>}
                 {railThreads.map((thread) => (
                   <ProjectThreadRailRow
                     key={thread.id}
@@ -1289,7 +1305,7 @@ export function ProjectsList({
         className={inSidebar ? 'sidebar-projects-body' : 'list-body'}
         hidden={projectsCollapsed}
       >
-        {projects.length === 0 ? (
+        {projects.length === 0 && !sharedOnly.length ? (
           <div className="list-empty">
             No projects yet.
             <br />
@@ -1388,7 +1404,7 @@ export function ProjectsList({
                     openMachineMenu(group.machine!.id, event.currentTarget, rect.left, rect.bottom);
                   }}>
                   <button type="button" className="machine-project-disclosure" aria-label={`${machineCollapsed && !filter ? 'Expand' : 'Collapse'} ${group.machine.name}`} aria-expanded={!machineCollapsed || Boolean(filter)} onClick={() => toggleSection(sectionKey)}>
-                    <ChevronRight size={13} className={!machineCollapsed || filter ? 'open' : ''} />
+                    <ChevronRight size={13} className="machine-project-chevron" aria-hidden="true" />
                   </button>
                   <button type="button" className="machine-project-name" aria-label={group.machine.name} aria-expanded={!machineCollapsed || Boolean(filter)} onClick={() => toggleSection(sectionKey)}>
                     {group.machine.primary ? <Laptop size={15} /> : <Server size={15} />}
@@ -1409,7 +1425,15 @@ export function ProjectsList({
             })}
           </DndContext>
         )}
+        {inSidebar && !scopedProjectId && !agentsOnly && assetBridge() && <>
+          <SharedAssetProjects projects={sharedOnly} filter={filter} open={openAssets} create={() => setSharing({})}/>
+          {assetError && <button className="asset-rail-error btn" title={assetError} onClick={() => void refreshAssets()}>Retry shared projects</button>}
+        </>}
       </div>
+      {sharing && <ShareProjectDialog local={sharing.local} onClose={() => setSharing(null)} onCreated={id => {
+        if (sharing.local) disclosure.setExpanded(sharing.local.id, true);
+        setSharing(null); openAssets(id);
+      }}/>}
       {menu && (() => {
         const p = projects.find((pr) => pr.id === menu.projectId);
         const menuGroup = p
@@ -1454,6 +1478,11 @@ export function ProjectsList({
           {p && (
             <>
               <ProjectOpenActions project={p} onClose={() => setMenu(null)} />
+              {assetBridge() && !isScratchWorkspaceProject(p) && <button className="project-menu-item" onClick={() => {
+                setMenu(null);
+                const shared = bindings.get(p.id);
+                if (shared) openAssets(shared.id); else setSharing({ local: p });
+              }}><Users size={13}/>{bindings.has(p.id) ? 'Project assets' : 'Share project…'}</button>}
               <div className="project-menu-sep" />
               {mobile && (
                 <button className="project-menu-item" onClick={() => { setMenu(null); spawnDefaultAgent(p); }}>

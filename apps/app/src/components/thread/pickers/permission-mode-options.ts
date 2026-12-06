@@ -25,7 +25,7 @@ export const PERMISSION_MODE_OPTIONS: readonly PermissionModeOption[] = [
     label: 'Approve for me',
     compactLabel: 'Auto',
     description:
-      'Same workspace sandbox, with requests reviewed automatically. High-risk actions can still come back to you.'
+      'Same Project sandbox, with requests reviewed automatically. High-risk actions can still come back to you.'
   },
   {
     value: 'full',

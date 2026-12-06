@@ -4,7 +4,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PopoverPicklist } from '@zana-ai/zcc-ui/popover-picklist';
-import { choosePicklistValue, openPicklist } from './picklist';
+import { choosePicklistValue, clickAfterEffects, openPicklist } from './picklist';
 
 const options = [
   { value: 'a', label: 'Alpha' },
@@ -158,5 +158,13 @@ describe('picklist test helper', () => {
     const trigger = screen.getByRole('button', { name: 'Colour' });
     expect(() => choosePicklistValue(trigger, 'b')).toThrow(/option unavailable: b/);
     expect(() => choosePicklistValue(trigger, 'zzz')).toThrow(/option unavailable: zzz/);
+  });
+
+  it('clickAfterEffects opens a picklist trigger', () => {
+    render(<Field />);
+    const trigger = screen.getByRole('button', { name: 'Colour' });
+    clickAfterEffects(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('option', { name: 'Alpha' })).toBeTruthy();
   });
 });

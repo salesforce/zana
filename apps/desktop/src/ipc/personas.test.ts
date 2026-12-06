@@ -41,7 +41,7 @@ describe('registerPersonasIpc plugin contribution bridge', () => {
       .resolves.toMatchObject({ ok: false });
     expect(get).toHaveBeenCalledWith('builtin:customize-view');
     expect(run).toHaveBeenCalledTimes(2);
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o', disableTools: true }), vars);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o' }), vars);
     const ordinary = { id: 'meeting-notes', provider: 'openai', model: 'gpt-4o' };
     get.mockReturnValueOnce(ordinary);
     settings.customViewsEnabled = false;

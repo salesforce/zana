@@ -44,7 +44,7 @@ patchedDependencies:
 
 # Patched compatible releases for transitive editor and Expo tooling dependencies.
 overrides:
-  dompurify: 3.4.17
+  dompurify: 3.5.1
   '@earendil-works/pi-coding-agent>undici': 8.12.4
   'shell-quote@<1.11.0': 1.11.0
   'cross-spawn@<7.1.0': 7.1.2
@@ -73,6 +73,9 @@ overrides:
   # node-gyp and cmake-js call; patches/node-gyp@12.4.0.patch and patches/cmake-js@8.0.0.patch
   # move them to extract({ input }). Drop the patches when those packages depend on tar 8.
   'tar@7': 8.0.5
+  # Next's optional sharp pulls LGPL libvips into the production tree (#1044). The website sets
+  # images.unoptimized, so Next never loads it; only website devDependencies use sharp directly.
+  'next>sharp': '-'
 
 minimumReleaseAgeExclude:
   - tar@8.0.5

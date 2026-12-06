@@ -6,14 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { herdrRequest } from './herdr-socket.mjs';
-import { findExecutable } from './workbench.mjs';
+import { findExecutable, nativeAgentRows } from './workbench.mjs';
 import { configPaths, prepareConfig, agentConfig } from './workbench-config.mjs';
 import * as toml from 'smol-toml';
 
 const supervisor = fileURLToPath(new URL('./fleet-host.py', import.meta.url));
 const terminal = fileURLToPath(new URL('./agent-pty.py', import.meta.url));
 const bufferLimit = 256 * 1024;
-const maxSpaces = 512;
 const maxAgents = 512;
 const grid = (cols, rows) => Number.isInteger(cols) && cols >= 1 && cols <= 2000 && Number.isInteger(rows) && rows >= 1 && rows <= 1000;
 const safeId = s => typeof s === 'string' && s.length > 0 && s.length <= 160 && !/[\x00-\x1f\x7f]/.test(s);
@@ -56,7 +55,6 @@ function enqueue(state, task) {
 function availableProjects(rows, projectId) {
   if (projectId != null && (!safeId(projectId) || !rows.some(r => r.id === projectId))) throw Error('Choose a registered Zana project.');
   const valid = rows.filter(r => safeId(r?.id) && (!projectId || r.id === projectId));
-  if (valid.length > maxSpaces) throw Error('Open a project to display its agents. This Herdr view supports up to ' + maxSpaces + ' spaces.');
   return new Map(valid.map(r => [r.id, r]));
 }
 function nativeFilter(ids) {
@@ -119,11 +117,8 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
     views.delete(s.viewId);
     s.viewId = undefined;
     clearTimeout(s.expiry);
-    clearTimeout(s.fillTimer);
-    s.fillTimer=undefined;
     release(s);
-    s.client?.stdin.end();
-    s.client = undefined;
+    stopClient(s);
     s.timer = setTimeout(() => void considerIdle(s), idleMs);
     s.timer.unref();
   }
@@ -232,19 +227,6 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
     s.spaces.set(p.id, space);
     return space;
   }
-  function fillSpaces(s) {
-    if (s.fillTimer || !s.viewId || s.closed || !s.moreSpaces?.length) return;
-    s.fillTimer=setTimeout(()=>{
-      s.fillTimer=undefined;
-      void enqueue(s,async()=>{
-        for(let i=0;i<4 && s.viewId && !s.closed && s.moreSpaces.length;i++){
-          const p=s.moreSpaces.shift();
-          if(!s.spaces.has(p.id)) await addSpace(s,p);
-        }
-      }).then(()=>fillSpaces(s),()=>{ /* The next sync retries registry entries. */ });
-    },30);
-    s.fillTimer.unref();
-  }
   async function addAgent(s, row, space) {
     // Add first. Replacing a tab could destroy a split created after discovery.
     const command = [s.python,'-I','-u',supervisor,'pane',s.channel,String(s.host.pid)];
@@ -259,7 +241,7 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
     space.initialTab = undefined;
     space.initialIdentity = undefined;
     const pane = (await rpc(s,'pane.get',{pane_id:layout.root.pane_id})).pane;
-    const cell = { row, pane:pane.pane_id, tab:pane.tab_id, identity:pane.terminal_id, queued:[], pid:undefined };
+    const cell = { row, pane:pane.pane_id, tab:pane.tab_id, workspace:pane.workspace_id, identity:pane.terminal_id, queued:[], pid:undefined };
     const key = agentKey(row);
     s.agents.set(key,cell);
     for (let i=0; i<20; i++) {
@@ -295,53 +277,26 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
     const snap=await snapshot(s);
     const liveSpaces=new Set(snap.workspaces.map(w=>w.workspace_id));
     for(const [id,space] of s.spaces) if(!liveSpaces.has(space.id)) s.spaces.delete(id);
-    const sorted=[...projects.values()].sort((a,b)=>label(a.name,'').localeCompare(label(b.name,'')));
-    // Place projects that have running work first when opening for the first
-    // time. Future additions append and native reorderings remain untouched.
-    const busy=new Set([...desired.values()].map(a=>a.projectId));
-    sorted.sort((a,b)=>Number(busy.has(b.id))-Number(busy.has(a.id)));
-    s.moreSpaces=[];
-    for (const p of sorted) {
-      let space=s.spaces.get(p.id);
-      if (!space) {
-        if(sorted.length>16 && s.spaces.size && !busy.has(p.id)) s.moreSpaces.push(p);
-        else await addSpace(s,p);
-        continue;
-      }
-      if (space.name !== label(p.name,'Project')) {
-        space.name=label(p.name,'Project');
-        await rpc(s,'workspace.rename',{workspace_id:space.id,label:space.name});
-      }
-    }
-    const retiring=new Set([...s.agents].filter(([key,cell])=>!projects.has(cell.row.projectId) ||
-      (!desired.has(key) && !(cell.row.native?native.incomplete:input.incomplete))).map(([,cell])=>cell.identity));
-    const protectedSpaces=new Set();
+    const panesByIdentity = new Map(snap.panes.map(pane => [pane.terminal_id, pane]));
+    const unregisteredSpaces = new Set([...s.spaces].filter(([id]) => !projects.has(id)).map(([, space]) => space.id));
+    const mirrors = new Set([...s.agents.values()].map(cell => cell.identity));
+    // A companion shell can itself start a CLI. Its terminal already belongs to this workbench.
+    const localAgents = nativeAgentRows({...snap, agents: snap.agents.filter(a => !mirrors.has(a.terminal_id) && !unregisteredSpaces.has(a.workspace_id))})
+      .map(row => ({pane: row.paneId, workspace: panesByIdentity.get(row.terminalId).workspace_id, row: {...row, profile: row.harness}}));
+    const retiring = [];
     for (const [key, cell] of s.agents) {
-      const actual=snap.panes.find(p=>p.terminal_id===cell.identity);
-      if(actual){cell.pane=actual.pane_id;cell.tab=actual.tab_id;}
-      const wanted=desired.get(key);
-      if (retiring.has(cell.identity)) {
-        if(s.active?.cell===cell) release(s);
-        s.agents.delete(key);s.byPid.delete(cell.pid);s.sizes.delete(cell.pid);
-        if(actual) {
-          // Keep a project with a last running pane alive before removing it.
-          const survivor=snap.panes.some(p=>p.workspace_id===actual.workspace_id && !retiring.has(p.terminal_id));
-          if(!survivor && !protectedSpaces.has(actual.workspace_id) && projects.has(cell.row.projectId)) {
-            const space=s.spaces.get(cell.row.projectId);
-            const {layout}=await rpc(s,'layout.apply',{workspace_id:space.id,tab_label:space.name,focus:false,
-              root:{type:'pane',cwd:space.cwd,command:['/bin/sh','-c','printf "No running CLI agents\\r\\n"; exec /bin/sleep 2147483647']}});
-            space.initialTab=layout.tab_id;
-            const {panes}=await rpc(s,'pane.list',{workspace_id:space.id});
-            space.initialIdentity=panes.find(p=>p.tab_id===layout.tab_id)?.terminal_id;
-            protectedSpaces.add(actual.workspace_id);
-          }
-          await rpc(s,'pane.close',{pane_id:cell.pane});
-        }
+      const actual = panesByIdentity.get(cell.identity);
+      const wanted = desired.get(key);
+      if (!actual) {
+        if (s.active?.cell === cell) release(s);
+        s.agents.delete(key); s.byPid.delete(cell.pid); s.sizes.delete(cell.pid);
         continue;
       }
-      if (!actual) {
-        if(s.active?.cell===cell) release(s);
-        s.agents.delete(key);s.byPid.delete(cell.pid);s.sizes.delete(cell.pid);
+      cell.pane = actual.pane_id;
+      cell.tab = actual.tab_id;
+      cell.workspace = actual.workspace_id;
+      if (!projects.has(cell.row.projectId) || (!wanted && !(cell.row.native ? native.incomplete : input.incomplete))) {
+        retiring.push([key, cell]);
         continue;
       }
       if (!wanted) continue;
@@ -353,16 +308,55 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
       cell.row=wanted;
       if(changed) await report(s,cell);
     }
-    for(const [projectId,space] of s.spaces) if(!projects.has(projectId)) {
-      if(snap.workspaces.some(w=>w.workspace_id===space.id)) await rpc(s,'workspace.close',{workspace_id:space.id});
-      s.spaces.delete(projectId);
+    const incoming = [...desired.values()].filter(row => !s.agents.has(agentKey(row)));
+    const peak = s.agents.size + incoming.length;
+    if (peak - retiring.length > maxAgents) throw Error('Open one project to see its running agents.');
+    const occupied = new Set([...desired.values()].map(row => row.projectId));
+    const sorted = [...occupied].map(id => projects.get(id)).sort((a, b) => label(a.name, '').localeCompare(label(b.name, '')));
+    for (const project of sorted) {
+      const space = s.spaces.get(project.id);
+      const name = label(project.name, 'Project');
+      if (!space) await addSpace(s, project);
+      else if (space.name !== name) {
+        await rpc(s, 'workspace.rename', {workspace_id: space.id, label: name});
+        space.name = name;
+      }
     }
-    for(const [key,row] of desired) if(!s.agents.has(key)) {
-      const space=s.spaces.get(row.projectId);
-      await addAgent(s,row,space);
+    async function addIncoming() {
+      for (const row of incoming) await addAgent(s, row, s.spaces.get(row.projectId));
     }
+    if (peak <= maxAgents) {
+      await addIncoming();
+    } else {
+      // Retire old mirrors first to stay within the supervisor's connection limit.
+      // Herdr closes a workspace with its last pane, so keep replacement targets alive.
+      const departing = new Set(retiring.map(([, cell]) => cell.identity));
+      const surviving = new Set(snap.panes.filter(pane => !departing.has(pane.terminal_id)).map(pane => pane.workspace_id));
+      for (const id of new Set(incoming.map(row => row.projectId))) {
+        const space = s.spaces.get(id);
+        if (!liveSpaces.has(space.id) || surviving.has(space.id)) continue;
+        const {root_pane: pane} = await rpc(s, 'tab.create', {
+          workspace_id: space.id, cwd: space.cwd, focus: false, env: {ZANA_HERDR_EMPTY: '1'}
+        });
+        space.initialTab = pane.tab_id;
+        space.initialIdentity = pane.terminal_id;
+      }
+    }
+    // A connected native client creates a default shell when the last pane closes.
+    if (!localAgents.length && !incoming.length && s.agents.size === retiring.length) await stopClient(s);
+    for (const [id, space] of s.spaces) {
+      if (!unregisteredSpaces.has(space.id)) continue;
+      await rpc(s, 'workspace.close', {workspace_id: space.id});
+      s.spaces.delete(id);
+    }
+    for (const [key, cell] of retiring) {
+      if (s.active?.cell === cell) release(s);
+      if (!unregisteredSpaces.has(cell.workspace)) await rpc(s, 'pane.close', {pane_id: cell.pane});
+      s.agents.delete(key); s.byPid.delete(cell.pid); s.sizes.delete(cell.pid);
+    }
+    if (peak > maxAgents) await addIncoming();
     const query=label(input.searchQuery,'').toLocaleLowerCase();
-    const all=[...s.agents.values()];
+    const all=[...s.agents.values(), ...localAgents];
     const ids=all.filter(({row})=>(input.includeScheduled || !row.scheduled) && (!query ||
       [row.title,row.profile,row.workspaceLabel,row.tabLabel,s.spaces.get(row.projectId)?.name].some(v=>v?.toLocaleLowerCase().includes(query)))).map(c=>c.pane);
     const set=ids.length<all.length, signature=set?JSON.stringify(ids):'';
@@ -370,9 +364,12 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
       await rpc(s,set?'agent.view.set':'agent.view.clear',{source:'zana-agents',...(set&&{filter:nativeFilter(ids)})});
       s.filter=signature;
     }
-    if (!s.initialized && all.length) await rpc(s,'pane.focus',{pane_id:all[0].pane});
+    if (all.length && (!s.hasAgents || !all.some(cell => cell.workspace === snap.focused_workspace_id))) {
+      await rpc(s, 'pane.focus', {pane_id: all[0].pane});
+    }
+    s.hasAgents = all.length > 0;
     s.initialized=true;
-    fillSpaces(s);
+    if (s.viewId) updateClient(s);
     return {ok:true,incomplete:native.incomplete};
   }
   async function connectNative(s,a,attempt=0) {
@@ -433,14 +430,23 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
       if(s.active===a) display(s,cell,reset+label(err.message,'The original Herdr agent is unavailable.')+'\r\n');
     });
   }
-  function mount(s,input) {
-    clearTimeout(s.timer);
-    const id=randomUUID();
-    s.viewId=id;
-    fillSpaces(s);
-    views.set(id,s);
-    s.output='';s.offset=0;
-    const child=processFor(s.python,['-I','-u',terminal,'client',s.binary,String(input.cols),String(input.rows)],s.env,s.dir);
+  function stopClient(s) {
+    if (s.client) {
+      const child = s.client;
+      s.client = undefined;
+      child.stdin.end();
+    }
+    return s.clientClosed;
+  }
+  function updateClient(s) {
+    if (s.client) return;
+    const empty = reset + 'No running CLI agents\r\n';
+    if (!s.hasAgents && s.output === empty) return;
+    s.offset += s.output.length;
+    s.output = s.hasAgents ? reset : empty;
+    if (!s.hasAgents) return;
+    const clientEnv = {...s.env, HERDR_SOCKET_PATH: join(s.dir, 'display.sock')};
+    const child=processFor(s.python,['-I','-u',terminal,'client',s.binary,String(s.cols),String(s.rows)],clientEnv,s.dir);
     s.client=child;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data',data=>{
@@ -452,7 +458,19 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
         s.offset+=n;s.output=s.output.slice(n);
       }
     });
-    child.once('close',()=>{if(s.client===child) detach(s);});
+    s.clientClosed = new Promise(done => child.once('close', () => {
+      if (s.client === child) detach(s);
+      done();
+    }));
+  }
+  function mount(s,input) {
+    clearTimeout(s.timer);
+    const id=randomUUID();
+    s.viewId=id;
+    views.set(id,s);
+    s.output='';s.offset=0;
+    s.cols=input.cols;s.rows=input.rows;
+    updateClient(s);
     view({viewId:id});
     return {viewId:id};
   }
@@ -492,7 +510,7 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
     async read(input) {
       const s=view(input);
       if(!Number.isSafeInteger(input.cursor) || input.cursor<0) throw Error('Invalid terminal cursor.');
-      if(!s.observing) s.observing=selection(s).finally(()=>{s.observing=undefined;});
+      if(!s.observing) s.observing=enqueue(s,()=>selection(s)).finally(()=>{s.observing=undefined;});
       await s.observing;
       if(s.viewId!==input.viewId) throw Error('This Herdr view has closed.');
       const a=s.active;
@@ -511,8 +529,12 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
     },
     async send(input) {
       const s=view(input);
-      if(typeof input.data==='string' && Buffer.byteLength(input.data)<=32768) write(s.client,{input:input.data});
-      else if(grid(input.cols,input.rows)) write(s.client,{size:[input.cols,input.rows]});
+      if(typeof input.data==='string' && Buffer.byteLength(input.data)<=32768) {
+        if(s.client) write(s.client,{input:input.data});
+      } else if(grid(input.cols,input.rows)) {
+        s.cols=input.cols;s.rows=input.rows;
+        if(s.client) write(s.client,{size:[s.cols,s.rows]});
+      }
       else throw Error('Invalid native terminal input.');
       return {ok:true};
     },
@@ -526,6 +548,7 @@ export function createFleetWorkbenches({ zcc, trial = {}, workbench, env = proce
     async action(input) {
       const s=view(input);
       if(!Object.hasOwn(s.controls,input.action)) throw Error('Unsupported Herdr pane action.');
+      if(!s.client) throw Error('No running CLI agents.');
       const before=await snapshot(s), tab=before.focused_tab_id;
       const known=new Set(before.panes.map(p=>p.terminal_id));
       const zoomed=before.layouts.find(l=>l.tab_id===tab)?.zoomed;

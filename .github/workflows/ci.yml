@@ -227,6 +227,8 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
@@ -245,12 +247,22 @@ jobs:
       - name: Connect Postgres tests
         env:
           ZCC_CONNECT_TEST_DATABASE_URL: postgres://postgres:connect@127.0.0.1:5432/connect
-        run: pnpm exec vitest run website/connect/postgres.test.ts website/connect/machines.postgres.test.ts
+        run: >-
+          pnpm exec vitest run website/connect/postgres.test.ts website/connect/machines.postgres.test.ts
+          --coverage --coverage.reporter=json --coverage.reportsDirectory=coverage/connect-postgres
+          --coverage.include=website/lib/auth.ts --coverage.include=website/lib/google-auth.ts
+          --coverage.include=website/lib/db/schema.pg.ts
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unit-coverage-connect-postgres
+          path: coverage/
+          if-no-files-found: error
 
   coverage:
     name: Changed-code coverage
     runs-on: ubuntu-latest
-    needs: [unit, unit-packages]
+    needs: [unit, unit-packages, connect-postgres]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -277,7 +289,7 @@ jobs:
           merge-multiple: true
 
       - name: Enforce changed-code coverage
-        run: node scripts/ci-verification.mjs --coverage coverage/root-1/coverage-final.json coverage/root-2/coverage-final.json coverage/root-3/coverage-final.json coverage/root-4/coverage-final.json coverage/root-5/coverage-final.json coverage/tasks/coverage-final.json coverage/pi/coverage-final.json coverage/release/coverage-final.json coverage/herdr/coverage-final.json
+        run: node scripts/ci-verification.mjs --coverage coverage/root-1/coverage-final.json coverage/root-2/coverage-final.json coverage/root-3/coverage-final.json coverage/root-4/coverage-final.json coverage/root-5/coverage-final.json coverage/tasks/coverage-final.json coverage/pi/coverage-final.json coverage/release/coverage-final.json coverage/herdr/coverage-final.json coverage/connect-postgres/coverage-final.json
         env:
           CI_BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

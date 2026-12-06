@@ -34,6 +34,7 @@ vi.mock('@zana-ai/zcc-db', () => ({
   getHost: vi.fn(() => ({ permissionMode: 'auto' })),
   getThreadPluginMetadata: vi.fn(() => ({ metadata: {}, corrupt: false })),
   getThreadExecutionState: vi.fn(() => null),
+  getThreadPermissionPolicy: vi.fn(() => null),
   getLatestConversationCheckpoint: vi.fn(() => null),
   listConversationThreadEvents: vi.fn(() => []),
   listConversationThreadEventsWindow: vi.fn(() => []),

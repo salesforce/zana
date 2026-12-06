@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// Vitest PATH guard: a unit/integration test must never reach the real Claude CLI.
+// `claude --print` micro-calls (tab-namer etc.) are recorded so the run fails loudly
+// in globalSetup teardown instead of quietly spending tokens or degrading to a fallback.
+import { appendFileSync } from 'node:fs';
+const log = process.env.ZANA_TEST_CLAUDE_SPAWN_LOG;
+if (log && process.argv.includes('--print')) {
+  try { appendFileSync(log, `${JSON.stringify(process.argv.slice(2).filter((a) => a !== '--').slice(0, 12))}\n`); } catch { /* best effort */ }
+}
+process.stderr.write('Real Claude is disabled in unit tests. Inject a fake provider or set a fake claudeBinary.\n');
+process.exitCode = 78;

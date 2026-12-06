@@ -45,6 +45,11 @@ import {
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { threadSettingsResultSchema } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
+
+// Host entries cannot import private ZCC workspace packages (zcc-domain), so
+// derive the result type from the SDK-exported bridge schema.
+type SettingsUpdateResult = z.infer<typeof threadSettingsResultSchema>;
 import {
   createClaudeDeltaTranslator,
   type ClaudeDeltaTranslator,
@@ -77,6 +82,7 @@ import {
   type ThreadStopParams,
   type ThreadBackgroundTaskStopParams,
   type ThreadNameSetParams,
+  type ThreadSettingsParams,
   type TurnStartParams,
   type TurnSteerParams,
 } from "./commands.js";
@@ -127,6 +133,7 @@ import {
   claudeSuggestedPermissionUpdateSchema,
   claudeUserQuestionInputSchema,
   getSuggestedRules,
+  toClaudePermissionMode,
   toPendingInteractionPermissionProfile,
 } from "../interactive-contract.js";
 import {
@@ -307,6 +314,11 @@ interface ThreadAttachment {
   announcedProviderThreadId?: string;
   sessionPermissionGrants: ClaudeSessionPermissionGrant[];
   threadIdRef: ThreadIdRef;
+  /** `thread/settings` serialization and `(threadId, revision)` idempotency; released with the attachment. */
+  settingsState?: {
+    chain: Promise<unknown>;
+    last?: { revision: number; result: SettingsUpdateResult };
+  };
 }
 
 interface CreateThreadAttachmentArgs {
@@ -837,18 +849,58 @@ async function pushPromptInput(
   return promptId;
 }
 
-async function applyPermissionSettings(
+type PermissionSettingsInput = Pick<
+  TurnStartParams,
+  "permissionMode" | "permissionScope" | "additionalWorkspaceWriteRoots" | "sandboxEnabled"
+>;
+
+interface PermissionPlan {
+  writeRoots: string[];
+  sandboxEnabled: boolean;
+  sandboxSettingChanged: boolean;
+  unchanged: boolean;
+  needsRestart: boolean;
+}
+
+function planPermissionChange(
   attachment: ThreadAttachment,
-  params: TurnStartParams | TurnSteerParams,
-): Promise<boolean> {
+  params: PermissionSettingsInput,
+): PermissionPlan {
   const construction = attachment.sessionConstructionConfig.sessionOptions;
   const writeRoots = params.permissionScope === "workspace" ? params.additionalWorkspaceWriteRoots ?? [] : [];
   const sandboxEnabled = params.sandboxEnabled ?? construction.sandboxEnabled ?? true;
   const sandboxSettingChanged = sandboxEnabled !== (construction.sandboxEnabled ?? true);
-  if (attachment.approvedPlanPermissionMode === params.permissionMode &&
-      construction.permissionScope === params.permissionScope &&
-      !sandboxSettingChanged &&
-      isDeepStrictEqual(construction.additionalWorkspaceWriteRoots ?? [], writeRoots)) return false;
+  const unchanged = attachment.approvedPlanPermissionMode === params.permissionMode &&
+    construction.permissionScope === params.permissionScope &&
+    !sandboxSettingChanged &&
+    isDeepStrictEqual(construction.additionalWorkspaceWriteRoots ?? [], writeRoots);
+  const resident = attachment.residentSession;
+  const readonlyMode = (mode: ClaudePermissionMode) => mode === "default" || mode === "dontAsk";
+  const needsRestart = resident !== null && (
+    sandboxSettingChanged ||
+    (params.permissionMode === "bypassPermissions" && !resident.launchedWithBypassPermissions) ||
+    readonlyMode(attachment.approvedPlanPermissionMode) !== readonlyMode(params.permissionMode));
+  return { writeRoots, sandboxEnabled, sandboxSettingChanged, unchanged, needsRestart };
+}
+
+interface ApplyPermissionSettingsOptions {
+  /** Restart the resident process even when the change could be applied live. */
+  forceRestart?: boolean;
+  /** `none` leaves pending interactive requests for the caller to settle selectively. */
+  pending?: "all" | "none";
+  /** Record the new policy as the effective one even when applying it live failed (fail closed). */
+  commitOnFailure?: boolean;
+}
+
+async function applyPermissionSettings(
+  attachment: ThreadAttachment,
+  params: PermissionSettingsInput,
+  options: ApplyPermissionSettingsOptions = {},
+): Promise<boolean> {
+  const construction = attachment.sessionConstructionConfig.sessionOptions;
+  const plan = planPermissionChange(attachment, params);
+  const { writeRoots, sandboxEnabled } = plan;
+  if (plan.unchanged && options.forceRestart !== true) return false;
   const permissionMode = attachment.permissionMode === "plan" ? "plan" : params.permissionMode;
   const nextConstruction = { ...construction, permissionMode, permissionScope: params.permissionScope, additionalWorkspaceWriteRoots: writeRoots, sandboxEnabled };
   const rebuilt = buildSessionOptions({ ...nextConstruction, ...attachment.liveSettings, permissionMode: params.permissionMode,
@@ -860,13 +912,10 @@ async function applyPermissionSettings(
     permissions: { additionalDirectories: [...(rebuilt.additionalDirectories ?? [])] },
   };
   const resident = attachment.residentSession;
-  const readonlyMode = (mode: ClaudePermissionMode) => mode === "default" || mode === "dontAsk";
-  const needsRestart = resident !== null && (
-    sandboxSettingChanged ||
-    (params.permissionMode === "bypassPermissions" && !resident.launchedWithBypassPermissions) ||
-    readonlyMode(attachment.approvedPlanPermissionMode) !== readonlyMode(params.permissionMode));
+  const needsRestart = resident !== null && (plan.needsRestart || options.forceRestart === true);
   attachment.sessionPermissionGrants = [];
-  if (resident) resolvePendingInteractiveRequests(resident, "Permissions changed while awaiting approval");
+  if (resident && options.pending !== "none") resolvePendingInteractiveRequests(resident, "Permissions changed while awaiting approval");
+  let liveFailure: { error: unknown } | null = null;
   if (resident && !needsRestart) {
     try {
       await resident.session.applyPermissionSettings(permissionSettings);
@@ -875,7 +924,8 @@ async function applyPermissionSettings(
       // A partly applied policy must never continue accepting work.
       resident.restartBeforeNextTurn = { reason: "Claude Code permission update failed", showRuntimeNote: false };
       resident.session.stop();
-      throw error;
+      if (options.commitOnFailure !== true) throw error;
+      liveFailure = { error };
     }
   }
   resident?.translator.configureSandbox(rebuilt.sandbox?.enabled === true);
@@ -896,7 +946,194 @@ async function applyPermissionSettings(
     attachment.baseHooks = rebuilt.hooks;
     resident.restartBeforeNextTurn = { reason: "Claude Code permissions changed", showRuntimeNote: false };
   }
+  if (liveFailure) throw liveFailure.error;
   return needsRestart;
+}
+
+const CLAUDE_PERMISSION_RANK: Record<ClaudePermissionMode, number> = {
+  default: 0,
+  plan: 0,
+  dontAsk: 0,
+  acceptEdits: 1,
+  auto: 2,
+  bypassPermissions: 3,
+};
+
+/** True when anything the old policy allowed could be denied by the new one. Unknown old modes count as widest. */
+function isPermissionNarrowing(
+  attachment: ThreadAttachment,
+  params: PermissionSettingsInput,
+  plan: PermissionPlan,
+): boolean {
+  const construction = attachment.sessionConstructionConfig.sessionOptions;
+  const oldRank = CLAUDE_PERMISSION_RANK[attachment.approvedPlanPermissionMode] ?? 3;
+  const newRank = CLAUDE_PERMISSION_RANK[params.permissionMode] ?? 0;
+  if (newRank !== oldRank) return newRank < oldRank;
+  if (construction.sandboxEnabled === false && plan.sandboxEnabled) return true;
+  const oldRoots = construction.additionalWorkspaceWriteRoots ?? [];
+  if (oldRoots.some((root) => !plan.writeRoots.includes(root))) return true;
+  return construction.permissionScope === "full" && params.permissionScope === "workspace";
+}
+
+function isThreadTurnActive(threadSession: ThreadSession, threadId: string): boolean {
+  return (
+    threadSession.translator.hasOpenSessionWork(threadId) ||
+    threadSession.pendingForwardedToolCalls > 0 ||
+    threadSession.pendingNativeToolDecisions > 0 ||
+    threadSession.pendingInteractiveRequests.size > 0 ||
+    (threadSession.sdkSessionState !== undefined && threadSession.sdkSessionState !== "idle")
+  );
+}
+
+/** Permission-class pending requests only: never user questions or ExitPlanMode plan approvals. */
+function pendingPermissionRequestIds(threadSession: ThreadSession): Array<string | number> {
+  const ids: Array<string | number> = [];
+  for (const [requestId, pending] of threadSession.pendingInteractiveRequests) {
+    if (pending.kind === "permission_request" && pending.toolName !== CLAUDE_EXIT_PLAN_MODE_TOOL_NAME) {
+      ids.push(requestId);
+    }
+  }
+  return ids;
+}
+
+/** Deny (never allow) the listed requests; a stale accept then finds no pending entry and cannot execute. */
+function cancelPermissionRequests(
+  threadSession: ThreadSession,
+  ids: Array<string | number>,
+  options: { interrupt: boolean; message: string },
+): void {
+  for (const requestId of ids) {
+    const pending = threadSession.pendingInteractiveRequests.get(requestId);
+    if (!pending) continue;
+    threadSession.pendingInteractiveRequests.delete(requestId);
+    pending.resolve({
+      behavior: "deny",
+      interrupt: options.interrupt,
+      message: options.message,
+      toolUseID: pending.itemId,
+    });
+  }
+}
+
+function settingsFailure(revision: number, error: unknown): SettingsUpdateResult {
+  const raw = typeof error === "string" ? error : error instanceof Error ? error.message : "unknown error";
+  return { status: "failed", revision, reason: raw.slice(0, 200) };
+}
+
+async function applyThreadSettings(
+  attachment: ThreadAttachment,
+  params: ThreadSettingsParams,
+): Promise<SettingsUpdateResult> {
+  const { revision } = params;
+  const threadId = params.threadId;
+  const last = attachment.settingsState?.last;
+  if (last && last.revision === revision) return last.result;
+  if (last && revision < last.revision) return settingsFailure(revision, "stale-revision");
+  await attachment.wakePromise;
+  if (attachment.closing || threadAttachments.get(threadId) !== attachment) {
+    return settingsFailure(revision, "stopped");
+  }
+  const options = params.options;
+  const settings: PermissionSettingsInput = {
+    permissionMode: toClaudePermissionMode(options),
+    permissionScope: options.permissionScope,
+    additionalWorkspaceWriteRoots: options.additionalWorkspaceWriteRoots,
+    ...(options.sandboxEnabled !== undefined ? { sandboxEnabled: options.sandboxEnabled } : {}),
+  };
+  const plan = planPermissionChange(attachment, settings);
+  const effective = { ...options, sandboxEnabled: plan.sandboxEnabled };
+  const resident = attachment.residentSession;
+  const record = (result: SettingsUpdateResult): SettingsUpdateResult => {
+    if (!attachment.settingsState) attachment.settingsState = { chain: Promise.resolve() };
+    attachment.settingsState.last = { revision, result };
+    return result;
+  };
+  const applied = (interrupted: boolean, cancelled: Array<string | number>): SettingsUpdateResult =>
+    record({
+      status: "applied",
+      revision,
+      effective,
+      interrupted,
+      cancelledRequestIds: cancelled.map(String),
+    });
+
+  if (plan.unchanged) {
+    attachment.permissionEscalation = options.permissionEscalation;
+    return applied(false, []);
+  }
+
+  const narrowing = isPermissionNarrowing(attachment, settings, plan);
+  const active = resident !== null && isThreadTurnActive(resident, threadId);
+  // Narrowing an active turn, and any change the live process cannot take, replace the process.
+  const restartPath = resident !== null && (plan.needsRestart || (narrowing && active));
+  if (restartPath) {
+    const resumable = attachment.providerThreadId ?? resident.session.getSessionId();
+    // Pre-flight before any teardown: nothing is changed when the session cannot be resumed.
+    if (!resumable) {
+      return { status: "restart-required", revision, reason: "no-resumable-session" };
+    }
+    // A widening restart would discard the active turn's output; the user confirms that first.
+    if (!narrowing && active) {
+      return { status: "restart-required", revision, reason: "restart-discards-active-turn" };
+    }
+  }
+
+  const cancellable = resident ? pendingPermissionRequestIds(resident) : [];
+  try {
+    await applyPermissionSettings(attachment, settings, {
+      forceRestart: restartPath,
+      pending: "none",
+      commitOnFailure: narrowing,
+    });
+  } catch (error) {
+    // Failed narrowing fails closed: the process was stopped and the narrower policy is recorded.
+    if (resident) {
+      cancelPermissionRequests(resident, cancellable, {
+        interrupt: true,
+        message: "Permissions changed while awaiting approval",
+      });
+    }
+    return record(settingsFailure(revision, error));
+  }
+  attachment.permissionEscalation = options.permissionEscalation;
+
+  if (restartPath && resident) {
+    // Resume replaces the process; settling also denies the pending requests it held.
+    replaceThreadSessionBeforeNextTurn({
+      attachment,
+      restart: { reason: "Claude Code permissions changed", showRuntimeNote: false },
+      threadId,
+      threadSession: resident,
+    });
+    return applied(active, cancellable);
+  }
+  if (resident) {
+    // Widening: the agent keeps its turn and retries under the new policy.
+    cancelPermissionRequests(resident, cancellable, {
+      interrupt: false,
+      message: "Permissions changed; retry the action.",
+    });
+  }
+  return applied(false, cancellable);
+}
+
+async function handleThreadSettings(
+  id: string | number,
+  params: ThreadSettingsParams,
+): Promise<void> {
+  const attachment = threadAttachments.get(params.threadId);
+  if (!attachment) {
+    sendResult(id, settingsFailure(params.revision, "thread-not-resident"));
+    return;
+  }
+  const state = (attachment.settingsState ??= { chain: Promise.resolve() });
+  const run = state.chain.then(() => applyThreadSettings(attachment, params));
+  state.chain = run.catch(() => undefined);
+  try {
+    sendResult(id, await run);
+  } catch (error) {
+    sendResult(id, settingsFailure(params.revision, error));
+  }
 }
 
 async function applyLiveSessionSettings(
@@ -2733,6 +2970,7 @@ async function handleRequest(request: ClaudeCodeJsonRpcRequest): Promise<void> {
           threadRename: true,
           threadGoalClear: false,
           backgroundTaskStop: true,
+          threadSettings: true,
           fork: "checkpoint",
           approvalEnforcedBy: "provider",
           grammarVersions: [THREAD_DELTA_GRAMMAR_V3, THREAD_DELTA_GRAMMAR_V3],
@@ -2827,6 +3065,9 @@ async function handleRequest(request: ClaudeCodeJsonRpcRequest): Promise<void> {
     }
     case "thread/backgroundTask/stop":
       await handleBackgroundTaskStop(request.id, request.params);
+      break;
+    case "thread/settings":
+      await handleThreadSettings(request.id, request.params);
       break;
     case "thread/name/set":
       await handleThreadNameSet(request.id, request.params);

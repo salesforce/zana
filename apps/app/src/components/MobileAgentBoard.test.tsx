@@ -13,12 +13,17 @@ const renderLane = (key?: MobileAgentLane['key']) => <button>Open {key ?? 'any'}
 const filter = () => screen.getByRole('button', { name: /^Filter by status/ });
 const sheet = () => within(screen.getByRole('dialog', { name: 'Filter by status' }));
 
-it('defaults to all agents and keeps the status filter beside search', () => {
-  render(<MobileAgentBoard lanes={lanes} renderLane={renderLane} search={<input aria-label="Filter agents" />} />);
-  expect(screen.getByRole('region', { name: 'All agents' })).toBeTruthy();
+it('keeps search and the status filter above live Squads and the roster', () => {
+  render(<MobileAgentBoard lanes={lanes} renderLane={renderLane} search={<input aria-label="Filter agents" />}
+    cohorts={<div>Live Squads</div>} />);
+  const roster = screen.getByRole('region', { name: 'All agents' });
+  const cohorts = screen.getByText('Live Squads');
   expect(screen.getByRole('button', { name: 'Open any agent' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /^Needs you/ })).toBeNull();
-  expect(filter().parentElement).toBe(screen.getByRole('textbox', { name: 'Filter agents' }).parentElement);
+  const toolbar = screen.getByRole('textbox', { name: 'Filter agents' }).parentElement;
+  expect(filter().parentElement).toBe(toolbar);
+  expect(toolbar?.nextElementSibling).toBe(cohorts);
+  expect(cohorts.nextElementSibling).toBe(roster);
   fireEvent.click(filter());
   expect(sheet().getByRole('button', { name: 'All agents' }).getAttribute('aria-pressed')).toBe('true');
   expect(sheet().getByRole('button', { name: 'Working 1' })).toBeTruthy();

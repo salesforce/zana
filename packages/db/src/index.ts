@@ -178,6 +178,7 @@ export {
   setPendingInteractionInterrupted,
   setPendingInteractionResolved,
   setPendingInteractionResolving,
+  settlePermissionInteractionsByRequestIds,
   type CreatePendingInteractionInput,
   type PendingInteractionOriginKind,
   type PendingInteractionRow,
@@ -216,6 +217,19 @@ export {
   type NextTurnSendStatus,
   type UpdateDeferredThreadMessagePayloadResult
 } from './data/deferred-thread-messages.js';
+export {
+  abandonApplyingThreadPermissionChange,
+  ackThreadPermissionChange,
+  beginThreadPermissionChange,
+  failApplyingThreadPermissionChanges,
+  getThreadPermissionPolicy,
+  getThreadPermissionRevision,
+  sanitizePolicyReason,
+  type BeginThreadPermissionChangeResult,
+  type ThreadPermissionMode,
+  type ThreadPermissionPolicyRow,
+  type ThreadPermissionPolicyStatus
+} from './data/thread-permission-policy.js';
 export {
   clearDispatchAdmissionGeneration,
   consumeDispatchAdmissionOverride,

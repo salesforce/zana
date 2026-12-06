@@ -20,7 +20,6 @@ it('uses text-only inference with hard timeout and output cap', async () => {
   expect(await completePluginAssistant(ctx(), input)).toEqual({ text: 'answer' });
   expect(run).toHaveBeenCalledWith(
     expect.objectContaining({
-      disableTools: true,
       model: 'haiku',
       timeoutMs: 30000,
       maxOutputChars: 6000,

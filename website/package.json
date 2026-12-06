@@ -20,11 +20,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@aws-crypto/sha256-js": "5.2.0",
+    "@aws-sdk/client-s3": "3.1179.0",
+    "@aws-sdk/s3-request-presigner": "3.1179.0",
     "drizzle-orm": "^0.45.2",
+    "jose": "6.2.12",
     "marked": "^18.0.9",
-    "mermaid": "^12.3.0",
+    "mermaid": "^11.17.2",
     "nanoid": "^6.0.1",
     "next": "^16.4.5",
+    "nodemailer": "10.6.1",
     "pg": "^8.23.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

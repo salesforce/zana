@@ -95,12 +95,24 @@ describe('ClaudeCliProvider CLI success', () => {
   });
 });
 
-it('disables tools, ambient MCP servers, hooks and persistence for conversation inference', async () => {
+const LEAN_ARGV = ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--no-session-persistence', '--settings', '{"disableAllHooks":true,"alwaysThinkingEnabled":false}'];
+
+it('is lean by default: no tools, MCP, hooks, persistence or thinking (golden argv)', async () => {
   const child = makeFakeChild(); spawnMock.mockReturnValue(child);
-  const pending = new ClaudeCliProvider('/configured/claude').run({ system: 'classify', user: '--user-input', disableTools: true });
-  expect(spawnMock).toHaveBeenCalledWith('/configured/claude', expect.arrayContaining(['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--settings', '{"disableAllHooks":true}', '--no-session-persistence']), expect.objectContaining({ shell: false }));
-  expect(spawnMock.mock.calls[0][1].slice(-2)).toEqual(['--', '--user-input']);
+  const pending = new ClaudeCliProvider('/configured/claude').run({ system: 'classify', user: '--user-input', model: 'haiku' });
+  const argv = spawnMock.mock.calls[0][1] as string[];
+  expect(spawnMock.mock.calls[0][0]).toBe('/configured/claude');
+  expect(argv.slice(0, 1 + LEAN_ARGV.length)).toEqual(['--print', ...LEAN_ARGV]);
+  expect(argv.slice(-2)).toEqual(['--', '--user-input']);
   child.emitStdout('answer'); child.emitClose(0); await expect(pending).resolves.toMatchObject({ ok: true, text: 'answer' });
+});
+
+it('allowTools opts back into the full harness but keeps the -- injection guard', async () => {
+  const child = makeFakeChild(); spawnMock.mockReturnValue(child);
+  const pending = new ClaudeCliProvider('claude').run({ system: '', user: '--mcp-config x', allowTools: true });
+  const argv = spawnMock.mock.calls[0][1] as string[];
+  expect(argv).toEqual(['--print', '--', '--mcp-config x']);
+  child.emitClose(0); await pending;
 });
 
 describe('ClaudeCliProvider binary resolution', () => {
@@ -140,4 +152,19 @@ describe('ClaudeCliProvider binary resolution', () => {
     await run(new ClaudeCliProvider(() => '  '));
     expect(spawnMock.mock.calls[0][0]).toBe('claude');
   });
+});
+
+it('caps claude API retries at 1 in the spawn env, overriding an inherited value', async () => {
+  const prev = process.env.CLAUDE_CODE_MAX_RETRIES;
+  process.env.CLAUDE_CODE_MAX_RETRIES = '10';
+  try {
+    const child = makeFakeChild(); spawnMock.mockReturnValue(child);
+    const pending = new ClaudeCliProvider('claude').run({ system: 's', user: 'u' });
+    const opts = spawnMock.mock.calls.at(-1)![2] as { env: Record<string, string> };
+    expect(opts.env.CLAUDE_CODE_MAX_RETRIES).toBe('1');
+    expect(opts.env.PATH).toBe(process.env.PATH);
+    child.emitClose(0); await pending;
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_CODE_MAX_RETRIES; else process.env.CLAUDE_CODE_MAX_RETRIES = prev;
+  }
 });

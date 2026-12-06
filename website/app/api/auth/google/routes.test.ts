@@ -1,0 +1,96 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { GET as callback } from './callback/route';
+import { GET as start, POST as link } from './login/route';
+import { requireSession } from '../../../../lib/auth';
+import { completeGoogleLogin, exchangeGoogleIdentity, GoogleIdentityConflict } from '../../../../lib/google-auth';
+
+vi.mock('../../../../lib/auth', async (original) => ({
+  ...await original<typeof import('../../../../lib/auth')>(),
+  requireSession: vi.fn()
+}));
+vi.mock('../../../../lib/google-auth', async (original) => ({
+  ...await original<typeof import('../../../../lib/google-auth')>(),
+  exchangeGoogleIdentity: vi.fn(),
+  completeGoogleLogin: vi.fn()
+}));
+
+const origin = 'https://connect.example';
+const login = `${origin}/api/auth/google/login/`;
+const callbackUrl = `${origin}/api/auth/google/callback/`;
+const account = { id: 'publisher', githubId: 10, githubLogin: 'publisher', avatarUrl: null, createdAt: 0 };
+
+beforeEach(() => {
+  vi.stubEnv('GOOGLE_CLIENT_ID', 'fixture-client');
+  vi.stubEnv('GOOGLE_CLIENT_SECRET', 'fixture-secret');
+  vi.stubEnv('SESSION_SECRET', 'fixture-session');
+  vi.stubEnv('PUBLIC_BASE_URL', origin);
+});
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllEnvs();
+});
+
+function arrival(started: Response, query: Record<string, string>) {
+  const state = new URL(started.headers.get('location')!).searchParams.get('state')!;
+  const params = new URLSearchParams({ state, ...query });
+  const cookie = started.headers.get('set-cookie')!.split(';')[0];
+  return new Request(`${callbackUrl}?${params}`, { headers: { cookie } });
+}
+
+it('fails closed without a configured provider', async () => {
+  vi.stubEnv('GOOGLE_CLIENT_SECRET', '');
+  expect((await start(new Request(login))).status).toBe(503);
+  expect((await link(new Request(login, { method: 'POST' }))).status).toBe(503);
+  expect((await callback(new Request(callbackUrl))).status).toBe(503);
+});
+
+it('binds linking to the canonical origin, a fresh GitHub session and the same account', async () => {
+  const req = new Request(login, { method: 'POST', headers: { origin } });
+  expect((await link(new Request(login, { method: 'POST', headers: { origin: 'https://other.example' } }))).status).toBe(403);
+  expect(requireSession).not.toHaveBeenCalled();
+  vi.mocked(requireSession).mockResolvedValueOnce(null);
+  expect((await link(req)).status).toBe(403);
+  expect(requireSession).toHaveBeenCalledWith(req, 300_000);
+  vi.mocked(requireSession).mockResolvedValueOnce(account);
+  const started = await link(req);
+  expect(started.status).toBe(303);
+  expect(started.headers.get('set-cookie')).toContain('Secure');
+  vi.mocked(requireSession).mockResolvedValueOnce({ ...account, id: 'other' });
+  expect((await callback(arrival(started, { code: 'one' }))).status).toBe(403);
+  expect(exchangeGoogleIdentity).not.toHaveBeenCalled();
+
+  vi.mocked(requireSession).mockResolvedValueOnce(account);
+  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce('google');
+  vi.mocked(completeGoogleLogin).mockResolvedValueOnce({ sessionId: 'session', cookieValue: 'signed-session', expiresAt: Date.now() + 3600_000 });
+  const completed = await callback(arrival(started, { code: 'two' }));
+  expect(completed.status).toBe(303);
+  expect(completed.headers.get('location')).toBe(`${origin}/connect/`);
+  expect(completed.headers.get('set-cookie')).toContain('zcc_session=signed-session');
+  expect(completed.headers.get('set-cookie')).toContain('Max-Age=0');
+  expect(completed.headers.get('cache-control')).toBe('no-store');
+  expect(completeGoogleLogin).toHaveBeenCalledExactlyOnceWith('google', account.id);
+});
+
+it('preserves a local return and handles provider outcomes without leaking errors', async () => {
+  const started = await start(new Request(`${login}?returnTo=%2Fprojects%2F`));
+  expect(started.status).toBe(302);
+  expect((await start(new Request(login))).status).toBe(302);
+
+  const absent = await callback(new Request(callbackUrl));
+  expect(absent.status).toBe(400);
+  expect(absent.headers.get('set-cookie')).toContain('Max-Age=0');
+  const cancelled = await callback(arrival(started, { error: 'access_denied' }));
+  expect(cancelled.headers.get('location')).toBe(`${origin}/projects/`);
+  expect((await callback(arrival(started, {}))).status).toBe(400);
+  expect((await callback(arrival(started, { code: 'x'.repeat(4097) }))).status).toBe(400);
+  expect(exchangeGoogleIdentity).not.toHaveBeenCalled();
+
+  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce('existing');
+  vi.mocked(completeGoogleLogin).mockRejectedValueOnce(new GoogleIdentityConflict());
+  expect((await callback(arrival(started, { code: 'one' }))).status).toBe(409);
+
+  vi.mocked(exchangeGoogleIdentity).mockRejectedValueOnce(new Error('private provider error'));
+  const failure = await callback(arrival(started, { code: 'two' }));
+  expect(failure.status).toBe(502);
+  expect(await failure.text()).not.toContain('private provider error');
+});

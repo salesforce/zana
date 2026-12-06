@@ -983,6 +983,8 @@ async function handleMessage(message) {
       send({ jsonrpc: "2.0", id: message.id, result: {} });
       return;
     case "session/cancel":
+      // FAKE_ACP_IGNORE_CANCEL=1: a wedged agent that never settles a cancelled prompt.
+      if (process.env.FAKE_ACP_IGNORE_CANCEL === "1") return;
       if (activePromptId !== null) {
         const id = activePromptId;
         activePromptId = null;

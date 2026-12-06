@@ -7,6 +7,49 @@ import { openConnectDatabase } from './database.mjs';
 import { createRegistry } from './registry.mjs';
 import { createConnectGateway } from './gateway.mjs';
 
+it('relays only the read-only collaboration route for a named teammate through the owner’s paired server', async () => {
+  const accountOrigin = 'https://example.com';
+  const account = (user: string, path: string, body?: unknown) => call('example.com', '/api/connect/collaboration/' + path, body, { origin: accountOrigin, cookie: cookie(user) });
+  const server = await enroll('alice');
+  const ws = socket(server, '/_relay/connect', { authorization: 'Bearer ' + server.credential });
+  const sourceId = 'a'.repeat(64);
+  const requests = new Map<number, string>();
+  const received: string[] = [];
+  ws.on('message', raw => {
+    const frame = JSON.parse(raw.toString());
+    if (frame.type === 'request') { received.push(frame.path); requests.set(frame.id, ''); }
+    if (frame.type === 'request-data') requests.set(frame.id, requests.get(frame.id) + Buffer.from(frame.data, 'base64').toString('utf8'));
+    if (frame.type !== 'request-end') return;
+    const args = JSON.parse(requests.get(frame.id)!);
+    const body = args.action === 'read'
+      ? { contentBase64: Buffer.from('reviewed notes').toString('base64') }
+      : { entries: [{ name: 'notes.md', kind: 'file' }] };
+    for (const item of [
+      { type: 'response', status: 200, headers: { 'content-type': 'application/json' } },
+      { type: 'response-data', data: Buffer.from(JSON.stringify(body)).toString('base64') },
+      { type: 'response-end' },
+    ]) ws.send(JSON.stringify({ id: frame.id, ...item }));
+  });
+  const hello = once(ws, 'message'); await once(ws, 'open'); await hello;
+  const orgId = (await account('alice', 'org-create', { name: 'Platform' })).body.id;
+  const projectId = (await account('alice', 'project-create', { orgId, name: 'Launch' })).body.id;
+  const invitation = await account('alice', 'invite', { orgId, userId: 'bob', role: 'viewer' });
+  await account('bob', 'respond', { invitationId: invitation.body.id, accept: true });
+  await account('alice', 'grant', { projectId, userId: 'bob' });
+  const link = await account('alice', 'link-folder', { projectId, serverId: server.serverId, sourceId, folder: 'docs' });
+  expect(link.status).toBe(201);
+  const query = new URLSearchParams({ projectId, linkId: link.body.id, path: 'notes.md' });
+  const file = await account('bob', 'live-download?' + query);
+  expect(file.status).toBe(200);
+  expect(file.body).toBe('reviewed notes');
+  expect(file.headers['set-cookie']).toBeUndefined();
+  expect((await call(server.host, '/api/v1/projects', undefined, { cookie: cookie('bob') })).status).toBe(401);
+  await account('alice', 'unlink-folder', { projectId, linkId: link.body.id });
+  expect((await account('bob', 'live-download?' + query)).status).toBe(404);
+  expect(received).toEqual(Array(2).fill('/api/v1/collaboration/workspace'));
+});
+
+
 let db: any, registry: any, gateway: any, http: ReturnType<typeof createServer>, port: number;
 const sockets: WebSocket[] = [];
 const secret = 'test-signature-secret';
@@ -17,7 +60,7 @@ beforeEach(async () => {
   await db.query('CREATE TABLE sessions(id TEXT PRIMARY KEY,user_id TEXT,expires_at BIGINT)');
   for (const id of ['alice', 'bob']) { await db.query('INSERT INTO users VALUES($1,$1)', [id]); await db.query('INSERT INTO sessions VALUES($1,$1,$2)', [id, Date.now() + 60_000]); }
   registry = createRegistry(db, { domain: 'connect.example.com', browserDomain: 'example.com', accountUrl: 'https://example.com' });
-  gateway = createConnectGateway({ db, registry, sessionSecret: secret, checkIntervalMs: 30 });
+  gateway = createConnectGateway({ db, registry, sessionSecret: secret, relayEnabled: true, checkIntervalMs: 30 });
   http = createServer((req, res) => void gateway.handleHttp(req, res));
   http.on('upgrade', (req, socket, head) => void gateway.handleUpgrade(req, socket, head));
   http.listen(0, '127.0.0.1'); await once(http, 'listening'); port = (http.address() as any).port;
@@ -58,6 +101,42 @@ async function laptop(server: any, name: string) {
   });
   const hello = once(ws, 'message'); await once(ws, 'open'); await hello; return ws;
 }
+it('closes existing streams and rejects computer traffic after restarting with the relay disabled', async () => {
+  const computer = await enroll('alice');
+  const publisher = await laptop(computer, 'Zana');
+  const device = await phone(computer);
+  await registry.claimAddress('alice', computer.serverId, 'alice-mac');
+  const browserSession = await browserSessionFor('alice-mac.example.com');
+  const visitor = socket(computer, '/ws', { cookie: device.cookie });
+  await once(visitor, 'open');
+  const disconnected = Promise.all([once(publisher, 'close'), once(visitor, 'close')]);
+  await gateway.close();
+  await disconnected;
+  gateway = createConnectGateway({ db, registry, sessionSecret: secret });
+
+  for (const [host, path, headers, body] of [
+    [computer.host, '/api/v1/projects', { cookie: device.cookie }, undefined],
+    [computer.host, '/_mobile/session', { authorization: `Bearer ${device.credential}` }, {}],
+    ['alice-mac.example.com', '/api/v1/config', { cookie: browserSession }, {}],
+    ['alice-mac--5173.example.com', '/', { cookie: browserSession }, undefined],
+  ] as const) {
+    expect(await call(host, path, body, headers, path.endsWith('/config') ? 'PATCH' : undefined))
+      .toMatchObject({ status: 503, body: { error: 'remote_access_disabled' } });
+  }
+  for (const path of ['/_relay/connect', '/_relay/previews', '/ws', '/internal/hosts/ws']) {
+    const ws = socket(computer, path, { authorization: `Bearer ${computer.credential}`, 'x-zcc-preview-version': '1', cookie: device.cookie });
+    const [, response] = await once(ws, 'unexpected-response');
+    response.resume();
+    ws.terminate();
+    expect(response.statusCode).toBe(503);
+  }
+  await expect(gateway.dispatchPlugin({ accountId: 'alice', serverId: computer.serverId, pluginId: 'fixture', payload: {} }))
+    .rejects.toThrow('computer_offline');
+  expect(gateway.connectionCount()).toBe(0);
+  expect(await call('example.com', '/api/connect/account', undefined, { cookie: cookie('alice') }))
+    .toMatchObject({ status: 200, body: { user: { id: 'alice' } } });
+});
+
 it('opens a dashboard domain through redirects into the live app without another approval', async () => {
   const a = await enroll('alice'); await laptop(a, 'Zana');
   await registry.claimAddress('alice', a.serverId, 'alice-mac');
@@ -261,7 +340,7 @@ it('holds a visitor while a recently seen computer redials, and fails at once fo
 });
 it('gives up on a redialing computer once the reconnect grace runs out', async () => {
   await gateway.close();
-  gateway = createConnectGateway({ db, registry, sessionSecret: secret, checkIntervalMs: 30, reconnectGraceMs: 250 });
+  gateway = createConnectGateway({ db, registry, sessionSecret: secret, relayEnabled: true, checkIntervalMs: 30, reconnectGraceMs: 250 });
   const a = await enroll('alice'); const old = await laptop(a, 'old'); const p = await phone(a);
   const closed = once(old, 'close'); old.close(); await closed;
   const started = Date.now();
@@ -305,7 +384,7 @@ async function previewLane(server: any, port = 5173, machineCredential?: string)
   });
   return ws;
 }
-async function previewCookie(host: string) {
+async function browserSessionFor(host: string) {
   const login = await call(host, '/_connect/login?returnTo=%2Fapp');
   expect(login.status).toBe(303);
   const code = new URL(login.headers.location).searchParams.get('browser');
@@ -321,7 +400,7 @@ it('isolates preview origins, authenticates their owner and strips credentials b
   const lane = await previewLane(a); const host = 'alice-mac--5173.example.com';
   await expect.poll(async () => (await call(host, '/')).status).toBe(401);
   expect(gateway.matches({ headers: { host }, url: '/' })).toBe(true);
-  const auth = await previewCookie(host);
+  const auth = await browserSessionFor(host);
   const result = await call(host, '/app', undefined, { cookie: `${auth}; app=hello`, authorization: 'Bearer secret', 'x-zcc-host-id': 'forged' });
   expect(result.status).toBe(200); expect(result.body.target).toBe(5173); expect(result.body.headers.cookie).toBe('app=hello');
   expect(JSON.stringify(result.body)).not.toMatch(/secret|forged|zcc_connect_session/);
@@ -344,7 +423,7 @@ it('keeps two execution-machine previews on the same port separate and revokes j
     const joined = await registry.redeemMachineCode(issued.code, randomBytes(32).toString('base64url'));
     const lane = await previewLane(a, 5173, joined.credential); const host = `alice-mac--${machinePreviewKey(hostId)}--5173.example.com`;
     await expect.poll(async () => (await call(host, '/')).status).toBe(401);
-    machines.push({ host, hostId, lane, auth: await previewCookie(host) });
+    machines.push({ host, hostId, lane, auth: await browserSessionFor(host) });
   }
   for (const machine of machines) expect((await call(machine.host, '/', undefined, { cookie: machine.auth })).status).toBe(200);
   expect((await call(machines[0].host, '/', undefined, { cookie: machines[1].auth })).status).toBe(401);
@@ -362,7 +441,7 @@ it('fails closed for incompatible preview versions and unauthorized preview publ
 it('releases disconnected preview capacity while the parent computer stays online', async () => {
   const { randomUUID, randomBytes } = await import('node:crypto');
   await gateway.close();
-  gateway = createConnectGateway({ db, registry, sessionSecret: secret, checkIntervalMs: 30, maxTunnels: 1 });
+  gateway = createConnectGateway({ db, registry, sessionSecret: secret, relayEnabled: true, checkIntervalMs: 30, maxTunnels: 1 });
   const a = await enroll('alice'); await laptop(a, 'A');
   const principal = await registry.authenticateServer(a.credential);
   const issued = await registry.createMachineCode(principal, { hostId: randomUUID(), instanceId: randomUUID(), name: 'Remote', enrollToken: `zcde_${randomBytes(18).toString('base64url')}` });
@@ -401,4 +480,29 @@ it('does not discard a replacement preview while an older authorization check is
     const host = `alice-mac--${machinePreviewKey(hostId)}--5173.example.com`;
     expect((await call(host, '/')).status).toBe(401);
   } finally { release(false); authorize.mockRestore(); }
+});
+
+it('streams a Project download before the producer finishes and cancels it when the reader leaves', async () => {
+  const cancel = vi.fn();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(Buffer.from('first chunk')); },
+    cancel
+  });
+  await gateway.close();
+  gateway = createConnectGateway({ db, registry, sessionSecret: secret, relayEnabled: true, projectFiles: {
+    download: async () => ({ fileName: 'large.bin', byteCount: 1024 ** 2, stream })
+  } });
+  const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: '/api/connect/collaboration/download?projectId=test&fileId=file',
+      headers: { host: 'example.com', 'x-forwarded-proto': 'https', cookie: cookie('alice') }
+    }, resolve);
+    req.on('error', reject);
+    req.end();
+  });
+  expect(response.statusCode).toBe(200);
+  expect(response.headers['content-length']).toBe(String(1024 ** 2));
+  const [chunk] = await once(response, 'data');
+  expect(chunk.toString()).toBe('first chunk');
+  response.destroy();
+  await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
 });

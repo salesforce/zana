@@ -35,6 +35,7 @@ import {
 import { defaultHostId, useHosts } from '../hooks/useHosts.js';
 import { usePublicAppUrl } from '../hooks/usePublicAppUrl.js';
 import { PopoverPicklist } from './ui/PopoverPicklist.js';
+import { ThreadPermissionPicker, ThreadPermissionPolicyNotice } from './thread/pickers/ThreadPermissionPolicy.js';
 import { ComposerModePicker } from './thread/pickers/ComposerModePicker.js';
 import { ModelReasoningPicker } from './thread/pickers/ModelReasoningPicker.js';
 import { ReasoningEffortPicker } from './thread/pickers/ReasoningEffortPicker.js';
@@ -246,7 +247,8 @@ function ThreadComposerContent({
     && options.serviceTierOptions && !options.serviceTierOptions.some(tier => tier.id === initialServiceTier)
     ? 'default'
     : initialServiceTier ?? undefined;
-  const { permissionMode, setPermissionMode, selectionError: permissionSelectionError } = useThreadPermissionMode({
+  const { permissionMode, sendPermissionMode, setPermissionMode, selectionError: permissionSelectionError, policy: permissionPolicy } = useThreadPermissionMode({
+    hasPendingApproval: sendBlocked,
     session,
     settingKey: 'modern.permissionMode',
     threadId,
@@ -783,7 +785,7 @@ function ThreadComposerContent({
         try {
           await product.threads.send(threadId, input, sendMode, {
             ...(pageContext ? { pageContext } : {}),
-            permissionMode,
+            permissionMode: sendPermissionMode,
             serviceTier,
             model: options.model,
             reasoningLevel: options.reasoningLevel,
@@ -860,6 +862,7 @@ function ThreadComposerContent({
     options.selectionError,
     options.registeredProviderIds,
     permissionMode,
+    sendPermissionMode,
     pinnedProject,
     pluginPanel,
     projectId,
@@ -917,6 +920,14 @@ function ThreadComposerContent({
   );
 
   const permissionPicker = permissionOptions.length > 1 || (permissionOptions.length > 0 && permissionSelectionError) ? (
+    permissionPolicy ? (
+      <ThreadPermissionPicker
+        options={permissionOptions.map((row) => (compact && row.value === 'full' ? { ...row, compactLabel: 'Full access' } : row))}
+        policy={permissionPolicy}
+        onChange={(value) => setPermissionMode(value as typeof permissionMode)}
+        compact={compact}
+      />
+    ) : (
     <PopoverPicklist
       value={permissionMode}
       options={permissionOptions.map((row) => ({
@@ -931,6 +942,7 @@ function ThreadComposerContent({
       searchable={false}
       minWidth={280}
     />
+    )
   ) : null;
   const showPermission = permissionOptions.length > 1 || (permissionOptions.length > 0 && Boolean(permissionSelectionError));
   const visibleReasoning = options.reasoningOptions.filter((row) => !isComposerHiddenReasoningLevel(row.value));
@@ -965,10 +977,12 @@ function ThreadComposerContent({
       id: 'permission',
       label: 'Permission mode',
       title: 'Permissions',
-      value: permissionMode,
+      value: permissionPolicy ? (permissionPolicy.description.displayMode ?? '') : permissionMode,
+      status: permissionPolicy?.description.chip ?? null,
+      locked: permissionPolicy?.description.applying ?? false,
       choices: showPermission ? permissionOptions.map((row) => ({
         value: row.value,
-        label: row.compactLabel,
+        label: row.label,
         description: row.description,
         ...(row.tone ? { tone: row.tone } : {})
       })) : [],
@@ -1073,6 +1087,7 @@ function ThreadComposerContent({
       ) : null}
       {options.selectionError && !error ? <p className="thread-command-error" role="status">{options.selectionError}</p> : null}
       {permissionSelectionError && !error ? <p className="thread-command-error" role="status">{permissionSelectionError}</p> : null}
+      {permissionPolicy && showPermission ? <ThreadPermissionPolicyNotice policy={permissionPolicy} /> : null}
       {composerModeError && !error ? <p className="thread-command-error" role="status">{composerModeError}</p> : null}
       {providerCli.error ? (
         <p className="thread-command-error" data-testid="provider-cli-install-error">{providerCli.error}</p>

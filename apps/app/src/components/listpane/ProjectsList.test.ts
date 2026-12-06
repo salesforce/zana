@@ -289,9 +289,9 @@ describe('nested live threads', () => {
     expect(rows).toContain("active ? ' active' : ''");
     expect(source).toContain('useRouteState()');
     expect(source).toContain('railThreadsByProject.get(p.id)');
-    expect(source).toContain('liveList.length === 0 && railThreads.length === 0');
+    expect(source).toContain('liveList.length + railThreads.length + (assets ? 1 : 0)');
     expect(source).toContain('projectRailTerminals(terminals[p.id]).length > 0');
-    expect(source).toContain('disclosure.isExpanded(disclosureId, liveList.length + railThreads.length > 0)');
+    expect(source).toContain('disclosure.isExpanded(disclosureId, nestedCount > 0)');
     expect(rows).toContain('!session.scheduled && <AgentDeleteQuickAction');
     expect(source).toContain('pinDefaultProjectFirst(pinFavoriteProjectsFirst(sorted))');
     expect(source).not.toContain('p.id === selectedId && projectHasNestableSessions(p)');

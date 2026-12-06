@@ -594,6 +594,22 @@ export function parseOperationMessage(
       return null;
     }
 
+    if (decoded.operation === "permission_policy_change") {
+      // An audit note, not a running operation: its provider statuses
+      // (applied, restart-required, ...) are outside the generic operation
+      // vocabulary and would otherwise read as pending and be finalized as
+      // "Operation interrupted".
+      const failed = !["applied", "applied-next-turn", "restart-required"].includes(
+        decoded.status,
+      );
+      return op(decoded, meta, "operation", {
+        opType: "operation",
+        title: decoded.message.trim() || "Permissions changed",
+        status: failed ? "error" : "completed",
+        threadOperation: createThreadOperationMetadata(decoded),
+      });
+    }
+
     const threadOperation = createThreadOperationMetadata(decoded);
     const title = threadOperationTitle(threadOperation, threadName);
 

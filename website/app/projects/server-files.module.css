@@ -1,0 +1,4 @@
+.heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .65rem; }
+.form, .browser { display: grid; gap: .8rem; border-top: 1px solid var(--border); padding-top: 1rem; min-width: 0; }
+.form { justify-items: start; }
+.browser h3 { font-family: var(--font-mono); font-size: .95rem; }

@@ -5,6 +5,47 @@ import { createConnectApi, json } from './http.mjs';
 import { Readable } from 'node:stream';
 import { createSlackService } from '../slack/service.mjs';
 import { slackClient } from '../slack/api.mjs';
+import { configureProjectFileStorage } from './project-file-storage.mjs';
+import { createProjectFiles } from './project-files.mjs';
+import { configureArtifactSharing } from './artifact-adapters.mjs';
+
+function sizeInBytes(setting, value) {
+  if (!value) return undefined;
+  const bytes = Number(value) * 1024 * 1024;
+  if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(bytes)) throw new Error(`Invalid ${setting}`);
+  return bytes;
+}
+
+async function sharedFiles(db, env) {
+  try {
+    const storage = await configureProjectFileStorage(env);
+    if (storage) return createProjectFiles({ db, storage,
+      maxFileBytes: sizeInBytes('PROJECT_FILES_MAX_FILE_MIB', env.PROJECT_FILES_MAX_FILE_MIB),
+      maxProjectBytes: sizeInBytes('PROJECT_FILES_MAX_PROJECT_MIB', env.PROJECT_FILES_MAX_PROJECT_MIB),
+    });
+  } catch {
+    console.error('Large Project files are unavailable. Check PROJECT_FILES_S3 settings and upload limits.');
+  }
+  return createProjectFiles({ db });
+}
+
+function startProjectFileCleanup(projectFiles) {
+  let maintenance, timer;
+  if (projectFiles.limits().directUpload) {
+    const sweep = () => {
+      maintenance ??= projectFiles.cleanupUploads().then(({ failed }) => {
+        if (failed) console.error('Some Project file deletions will be retried.');
+      }).catch(() => console.error('Project file cleanup will be retried.')).finally(() => { maintenance = undefined; });
+    };
+    sweep();
+    timer = setInterval(sweep, 5 * 60_000);
+    timer.unref();
+  }
+  return async () => {
+    clearInterval(timer);
+    await maintenance;
+  };
+}
 
 async function dependencies(env) {
   if (!env.CONNECT_DOMAIN || !env.PUBLIC_BASE_URL || !env.SESSION_SECRET) throw new Error('Set CONNECT_DOMAIN, PUBLIC_BASE_URL and SESSION_SECRET for Zana Connect');
@@ -12,7 +53,12 @@ async function dependencies(env) {
   try {
     await db.migrate();
     const registry = createRegistry(db, { domain: env.CONNECT_DOMAIN, browserDomain: env.CONNECT_BROWSER_DOMAIN || env.CONNECT_DOMAIN, accountUrl: env.PUBLIC_BASE_URL, allowLocal: env.NODE_ENV !== 'production' });
-    return { db, registry, sessionSecret: env.SESSION_SECRET, allowLocal: env.NODE_ENV !== 'production' };
+    const artifacts = await configureArtifactSharing(db, env).catch(() => {
+      console.error('Connect Artifacts is unavailable. Check storage and mail configuration.');
+      return undefined;
+    });
+    const projectFiles = await sharedFiles(db, env);
+    return { db, registry, artifacts, projectFiles, stopFileCleanup: startProjectFileCleanup(projectFiles), sessionSecret: env.SESSION_SECRET, allowLocal: env.NODE_ENV !== 'production' };
   } catch (error) { await db.close(); throw error; }
 }
 
@@ -32,7 +78,7 @@ export async function createHostedConnect(env) {
       slack = await createSlackService({ ...deps, connect: deps.registry, dispatchPlugin: gateway.dispatchPlugin, pluginId: 'slack-bridge-2ff2', signingSecret: env.SLACK_SIGNING_SECRET, identity: { app: env.SLACK_APP_ID, team: auth.team_id, bot: auth.user_id, teamName: auth.team }, call });
     }
   } catch {
-    // A Slack outage must not prevent mobile connections from starting.
+    // A Slack outage must not prevent the account service from starting.
     console.error('Slack integration unavailable. Check its configuration and restart the service.');
   }
   return {
@@ -51,7 +97,12 @@ export async function createHostedConnect(env) {
       } catch { response = json({ error: 'slack_unavailable' }, 503); }
       if (!res.destroyed) { res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(Buffer.from(await response.arrayBuffer())); }
     },
-    async close() { await slack?.close(); await gateway.close(); await deps.db.close(); }
+    async close() {
+      await deps.stopFileCleanup();
+      await slack?.close();
+      await gateway.close();
+      await deps.db.close();
+    }
   };
 }
 

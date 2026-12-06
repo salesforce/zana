@@ -89,9 +89,8 @@ export function squadLaunchGroups(
 }
 
 /**
- * Sticky launch-selection reducer for the second picker, mirroring
- * `reconcileSquadSelection` but defaulting to the *most-recent squad* rather than
- * "All". Given the previously-selected launch id and the project's current group
+ * Sticky launch selection with a default of the most recent squad. Given the
+ * previously-selected launch id and the project's current group
  * ids (in display order, most-recent-first), returns the id to select now:
  *   - keep `prev` if it's still a valid choice ({@link ALL_SQUADS} or a live group)
  *   - else fall back to the first (most-recent) group

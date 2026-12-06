@@ -6,6 +6,8 @@ import {
   promptInputSchema,
   SESSION_MCP_SERVERS_MAX,
   sessionMcpServerSchema,
+  settingsUpdateResultSchema,
+  threadSettingsUpdateFieldsSchema,
 } from "@zana-ai/zcc-domain/thread-runtime";
 import { z } from "zod";
 import { bridgeExecutionOptionsSchema } from "./execution-options.js";
@@ -34,6 +36,7 @@ export const BRIDGE_REQUEST_METHODS = {
   threadUnarchive: "thread/unarchive",
   threadGoalClear: "thread/goal/clear",
   threadBackgroundTaskStop: "thread/backgroundTask/stop",
+  threadSettings: "thread/settings",
   turnStart: "turn/start",
   turnSteer: "turn/steer",
   skillsConfigure: "skills/configure",
@@ -149,6 +152,21 @@ export const threadBackgroundTaskStopParamsSchema = z
     providerItemId: z.string().min(1),
   })
   .passthrough();
+
+/**
+ * Changes the permission policy of a live session without a prompt (gated by
+ * the `threadSettings` capability). `options` is the FULL permission option
+ * set because bridges diff every field. The result is the shared
+ * {@link settingsUpdateResultSchema}; the bridge is idempotent on
+ * `(threadId, revision)` and reports the exact approval ids it cancelled.
+ */
+export const threadSettingsParamsSchema = threadSettingsUpdateFieldsSchema
+  .extend({
+    threadId: z.string().min(1),
+    providerThreadId: z.string().min(1),
+  })
+  .passthrough();
+export const threadSettingsResultSchema = settingsUpdateResultSchema;
 
 export const threadNameSetParamsSchema = z
   .object({

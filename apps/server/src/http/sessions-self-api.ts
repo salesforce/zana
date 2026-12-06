@@ -17,7 +17,7 @@ export interface SessionSelf {
   environmentId?: string;
 }
 
-function bearerToken(request: IncomingMessage): string | undefined {
+export function bearerToken(request: IncomingMessage): string | undefined {
   const raw = headerValue(request.headers, 'authorization');
   const match = raw ? /^Bearer ([^\s]+)$/u.exec(raw) : null;
   return match?.[1] ?? headerValue(request.headers, SESSION_CREDENTIAL_HEADER) ?? undefined;

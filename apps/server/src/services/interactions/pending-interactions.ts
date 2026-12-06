@@ -15,6 +15,7 @@ import {
   setPendingInteractionInterrupted,
   setPendingInteractionResolved,
   setPendingInteractionResolving,
+  settlePermissionInteractionsByRequestIds,
   type PendingInteractionRow,
   type ZccDatabase
 } from '@zana-ai/zcc-db';
@@ -488,11 +489,15 @@ export class PendingInteractionLifecycle {
   interruptPendingInteractionsForThreadIds(args: {
     threadIds: readonly string[];
     reason: string;
+    createdAtOrBefore?: number;
+    skipResolving?: boolean;
   }): PendingInteraction[] {
     return this.settleInterruptedRows(
       interruptPendingInteractionsForThreadIds(this.deps.db, {
         threadIds: args.threadIds,
-        statusReason: args.reason
+        statusReason: args.reason,
+        ...(args.createdAtOrBefore !== undefined ? { createdAtOrBefore: args.createdAtOrBefore } : {}),
+        ...(args.skipResolving ? { skipResolving: true } : {})
       })
     );
   }
@@ -507,6 +512,27 @@ export class PendingInteractionLifecycle {
         providerId: args.providerId,
         threadIds: args.threadIds,
         statusReason: args.reason
+      })
+    );
+  }
+
+  /**
+   * Settle only the permission-class approvals a bridge reported cancelled after a
+   * permission-policy change (exact provider request ids; plans, questions and plugin
+   * interactions are never touched). Exactly-once via the per-row pending CAS.
+   */
+  settlePermissionInteractionsByRequestIds(args: {
+    threadId: string;
+    providerRequestIds: readonly string[];
+    reason: string;
+    createdAtOrBefore?: number;
+  }): PendingInteraction[] {
+    return this.settleInterruptedRows(
+      settlePermissionInteractionsByRequestIds(this.deps.db, {
+        threadId: args.threadId,
+        providerRequestIds: args.providerRequestIds,
+        statusReason: args.reason,
+        ...(args.createdAtOrBefore !== undefined ? { createdAtOrBefore: args.createdAtOrBefore } : {})
       })
     );
   }

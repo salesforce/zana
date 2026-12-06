@@ -79,8 +79,11 @@ export interface HostTerminalSessionRecord {
 
 export class HostUnavailableError extends Error {
   readonly code = 'host-unavailable';
-  constructor(message = 'host session is not connected') {
+  /** True when the command never reached a host (not connected / not authorized), as opposed to a timeout or mid-call disconnect. */
+  readonly unreachable: boolean;
+  constructor(message = 'host session is not connected', options: { unreachable?: boolean } = {}) {
     super(message);
+    this.unreachable = options.unreachable === true;
     this.name = 'HostUnavailableError';
   }
 }
@@ -185,7 +188,7 @@ export function createHostHub(
   function ensureHostSessionReady(hostId: string): ConnectedHostSession {
     const session = sessions.get(hostId);
     if (!session || session.socket.readyState !== session.socket.OPEN) {
-      throw new HostUnavailableError(`host ${hostId} is not connected`);
+      throw new HostUnavailableError(`host ${hostId} is not connected`, { unreachable: true });
     }
     return session;
   }
@@ -196,7 +199,7 @@ export function createHostHub(
       return explicit;
     }
     const ids = connectedHostIds();
-    if (ids.length === 0) throw new HostUnavailableError();
+    if (ids.length === 0) throw new HostUnavailableError(undefined, { unreachable: true });
     if (ids.length > 1) throw new AmbiguousHostError();
     return ids[0]!;
   }
@@ -623,7 +626,7 @@ export function createHostHub(
   }): Promise<T> {
     const host = getHost(db, input.hostId);
     if (!host || host.destroyedAt || (host.enrollmentCapability !== 'execution' && input.command.type !== 'peer.forward' && input.command.type !== 'peer.control')) {
-      throw new HostUnavailableError('host enrollment does not authorize command');
+      throw new HostUnavailableError('host enrollment does not authorize command', { unreachable: true });
     }
     const session = ensureHostSessionReady(input.hostId);
     const command = HostRpcCommandSchema.parse(input.command);

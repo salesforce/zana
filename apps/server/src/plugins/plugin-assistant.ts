@@ -37,7 +37,6 @@ export async function completePluginAssistant(
       model: 'haiku',
       timeoutMs: 30_000,
       maxOutputChars: 6000,
-      disableTools: true,
       signal: args.signal
     });
     args.signal?.throwIfAborted();

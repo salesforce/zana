@@ -53,6 +53,7 @@ import { registerInteractionResponseIpc } from './ipc/interaction-response.js';
 import { registerTerminalAttachmentIpc } from './ipc/terminal-attachments.js';
 import { cliHostProblem, teamHostProblem } from './ipc/cli-host-guard.js';
 import { SHARED_PRODUCT_EVENTS } from '@zana-ai/zcc-contracts/shared-product';
+import { registerConnectIpc } from './ipc/connect.js';
 import { SharedClient, allowsSharedNavigation } from './window/shared-client.js';
 import { createHistoryProviders, invalidateHarnessModelCatalog } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { RendererReadiness } from './window/renderer-readiness.js';
@@ -129,6 +130,7 @@ import { runtimeHostAvailable, setRuntimeHostSupervisor } from '@zana-ai/zcc-hos
 import { IPC, resolveDeepLinkChannel, type PluginViewTarget, type ThreadViewTarget } from '@zana-ai/zcc-desktop-contract';
 import { createDeepLinkHost, registerDeepLinkIpc, registerDeepLinkScheme, wantsSingleInstanceLock } from './deep-link-host.js';
 import { signUiSend } from '@zana-ai/zcc-server/http/ui-send-proof';
+import { registerThreadSettingsIpc, showFullAccessDialog } from './ipc/thread-settings.js';
 import { MenubarThreadOpenResultSchema, MenubarThreadsListResultSchema, SQUAD_START_REFUSED_PREFIX, type SquadMemberStatus } from '@zana-ai/zcc-contracts/runtime';
 import { createDesktopBrowserViewManager } from './desktop-browser-view.js';
 import { registerDesktopBrowserIpc } from './desktop-browser-main-ipc.js';
@@ -9521,6 +9523,15 @@ function registerIpc() {
   /* v8 ignore next -- registered at built-Electron boot; titleBarOverlays.setModalOpen is unit-tested and the IPC round trip is covered by e2e/windows-titlebar-overlay-theme.spec.ts */
   safeHandleFromWindow<[unknown, unknown?], void>(IPC.app.setModalOpen, (win, open: unknown, alpha?: unknown) => titleBarOverlays.setModalOpen(win.id, open === true, alpha), () => undefined);
   safeHandleFromWindow(IPC.uiSend, sendQueuedMessageNow, err => { throw err; });
+  /* v8 ignore next -- registered at built-Electron boot; registerThreadSettingsIpc is unit-tested */
+  registerThreadSettingsIpc(safeHandleFromWindow as never, {
+    serverUrl: productServerUrl,
+    secret: ensureProductServerCredential,
+    // dialog.showMessageBox is read at call time so e2e can stub it (e2e/sdk/native-dialog.ts).
+    confirmFullAccess: (win, request) => win && !win.isDestroyed()
+      ? showFullAccessDialog((parent, options) => dialog.showMessageBox(parent, options), win, request)
+      : Promise.resolve(false)
+  });
   // Plugin buttons with no thread (release actions) get a sheet main draws and signs.
   /* v8 ignore next -- registered at built-Electron boot; createPluginApprovalHandler is unit-tested */
   safeHandleFromWindow(IPC.pluginApprovals.request, pluginApprovalHandler, () => ({ approved: false as const, reason: 'unavailable' as const }));
@@ -9530,11 +9541,9 @@ function registerIpc() {
   registerDeepLinkIpc(safeHandleFromWindow, deepLinks);
   /* v8 ignore next -- registered at built-Electron boot; registerThreadViewIpc is unit-tested */
   registerThreadViewIpc(safeHandle, threadViews);
-  safeHandleFromWindow(IPC.sharedClient.list, () => sharedClient.instances(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.signIn, () => sharedClient.signIn(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.select, (_win, id: unknown) => sharedClient.select(id), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.local, () => sharedClient.local(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.signOut, () => sharedClient.signOut(), err => { throw err; });
+  registerConnectIpc(safeHandleFromWindow, sharedClient, {
+    store, windows, terminals: ptys, serverUrl: productServerUrl, fetch, send: safeSend
+  });
   registerDesktopBrowserIpc(desktopBrowserViewManager, {
     broker: desktopBrowserBroker,
     browserImport: browserImportService

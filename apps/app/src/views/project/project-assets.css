@@ -1,0 +1,96 @@
+.project-assets-page {
+  grid-column: 2 / -1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(20px, 4vw, 56px);
+  color: var(--text-primary);
+}
+.project-assets-page > * {
+  max-width: 900px;
+  margin-inline: auto;
+}
+.project-assets-page header,
+.asset-dir-heading,
+.asset-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.project-assets-page header,
+.asset-dir-heading {
+  justify-content: space-between;
+}
+.project-assets-page h1 {
+  font-size: 30px;
+  margin: 0;
+}
+.asset-dir-heading {
+  margin-top: 28px;
+}
+.asset-dir-heading h2 {
+  font-size: 16px;
+}
+.asset-location,
+.asset-file-list small,
+.asset-form p {
+  color: var(--text-muted);
+}
+.asset-file-list > button,
+.shared-assets-child {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.asset-file-list > button {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.asset-file-list small {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.shared-assets-child {
+  font: inherit;
+  padding: 5px 10px;
+  border-radius: 4px;
+}
+.asset-file-list button:hover,
+.shared-assets-child:hover,
+.shared-assets-child[aria-current='page'] {
+  background: var(--bg-hover);
+}
+.asset-form,
+.asset-form label {
+  display: grid;
+  gap: 6px;
+}
+.asset-form {
+  gap: 14px;
+}
+.asset-form input {
+  padding: 7px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.asset-actions button,
+.asset-publish {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.asset-rail-error {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 10px;
+}

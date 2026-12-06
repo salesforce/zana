@@ -6,6 +6,8 @@ app** over the **product HTTP API** (`ZCC_SERVER_URL`, default
 `http://127.0.0.1:8780`). A few file-read and scaffold commands still work
 with the app down.
 
+Shared Project files use `zcc assets` and connect directly to Zana Connect with a project-scoped `ZCC_ASSET_TOKEN`. Run `zcc guide assets` for setup, version history, download, publish, revise, and comment commands. Agents can use these commands while the desktop is offline.
+
 ```mermaid
 flowchart TD
     CLI["zcc CLI"] --> Guide["zcc guide — offline"]

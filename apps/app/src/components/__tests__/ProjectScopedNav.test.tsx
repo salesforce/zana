@@ -96,6 +96,7 @@ vi.mock('../../plugins/plugin-view-windows', () => ({
 vi.mock('../../lib/resolveIcon', () => ({
   resolveIcon: () => () => null
 }));
+vi.mock('../sidebar/SidebarAccountButton.js', () => ({ SidebarAccountButton: () => null }));
 vi.mock('../SidebarRail', async (importOriginal) => {
   const original = await importOriginal<typeof import('../SidebarRail.js')>();
   return {

@@ -797,6 +797,7 @@ interface AgentBoardLanesProps {
   /** Show a per-card project chip (the global, cross-project board). */
   showProject?: boolean;
   mobileSearch?: ReactNode;
+  mobileCohorts?: ReactNode;
   executions?: ExecutionBoardProjection[];
   hasMoreExecutions?: boolean;
   onLoadMoreExecutions?: () => void;
@@ -810,7 +811,7 @@ interface AgentBoardLanesProps {
  * "running for X" timers. Caller computes `cards` behind a memo so a status
  * tick doesn't rebuild the world (render-storm guard).
  */
-export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobileSearch, executions, hasMoreExecutions, onLoadMoreExecutions, onDismissExecution, onCloseLaneAgents }: AgentBoardLanesProps) {
+export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobileSearch, mobileCohorts, executions, hasMoreExecutions, onLoadMoreExecutions, onDismissExecution, onCloseLaneAgents }: AgentBoardLanesProps) {
   const compact = useCompactLayout();
   const hosts = useHosts();
   const personas = usePersonas((s) => s.personas);
@@ -1501,6 +1502,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
         <MobileAgentBoard
           lanes={lanes.map((lane) => ({ key: lane.key, label: lane.label, count: lane.cards.length, icon: <lane.icon size={16} /> }))}
           search={mobileSearch}
+          cohorts={mobileCohorts}
           renderLane={renderMobileLane}
         />
       ) : <Kanban label="Agents board. Drag agents to Idle to stop, or Done to close after one minute. Drag empty space to pan; two-finger scroll also pans.">

@@ -69,6 +69,12 @@ it('enforces scope, size, deadline and nested filesystem confinement', async () 
   expect(await readFile(join(outside, 'activity.jsonl')).catch(() => null)).toBeNull();
 });
 it('bounds retained records and bytes and rejects oversized aggregate requests', async () => {
+  // Multi-MB rewrites race the 15s production request deadline on a loaded machine (full pre-push run).
+  // Freeze only Date so the deadline cannot elapse; real timers and file I/O are untouched.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try { await retainedBounds(); } finally { vi.useRealTimers(); }
+});
+async function retainedBounds() {
   const f = await fixture(); await mkdir(join(f.root, '.zcc'));
   await writeFile(f.file, Array.from({ length: 505 }, (_, n) => JSON.stringify({ ...input(String(n)), id: String(n), ts: n })).join('\n'));
   expect((await f.list()).events).toHaveLength(500);
@@ -76,7 +82,7 @@ it('bounds retained records and bytes and rejects oversized aggregate requests',
   await expect(f.append(Array.from({ length: 20 }, (_, n) => ({ ...input(`large-${n}`), title: 'x'.repeat(250_000) })))).rejects.toThrow('too large');
   for (let batch = 0; batch < 3; batch++) await f.append(Array.from({ length: 6 }, (_, n) => ({ ...input(`${batch}-${n}`), ts: 1000 + batch, title: 'x'.repeat(250_000) })));
   expect(Buffer.byteLength(await readFile(f.file, 'utf8'))).toBeLessThanOrEqual(PROJECT_FEED_MAX_BYTES);
-});
+}
 it('retains authority through queued changes and bounds pending operations', async () => {
   const f = await fixture(); let release!: () => void;
   f.rpc.mockImplementationOnce(async args => { await new Promise<void>(resolve => { release = resolve; }); return f.run(args); });

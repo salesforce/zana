@@ -7,6 +7,7 @@ it.each([
   'views/thread-detail/PluginPanelPaneView.tsx',
   'views/project/ProjectModePane.tsx',
   'views/plugin-view/PluginViewApp.tsx',
+  'views/settings/PluginSettingsView.tsx',
   'modules/ModulePanelHost.tsx',
   'plugins/PluginNavPanelHost.tsx'
 ])('keeps %s on the shared plugin side-panel host', (path) => {
