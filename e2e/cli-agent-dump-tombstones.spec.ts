@@ -240,7 +240,7 @@ interface KeepFixture {
   win: AppHandle['window'];
   projectId: string;
   create: (title: string) => Promise<string>;
-  ledger: () => Array<{ id: string; sessionId?: string; sessionTitle?: string; exitedAt?: number }>;
+  ledger: () => Array<{ id: string; sessionId?: string; sessionTitle?: string; exitedAt?: number; kept?: boolean }>;
   card: (title: string) => ReturnType<AppHandle['window']['locator']>;
   openBoard: () => Promise<void>;
   cleanup: () => Promise<void>;
@@ -256,15 +256,18 @@ async function keepFixture(
   writeFileSync(claude, `#!${process.execPath}\n${KEEP_STUB}`, { mode: 0o755 });
   const app = await launchApp(home, {
     e2e: true,
-    initialConfig: { sponsorPromptDismissed: true, claudeBinary: extra.binary ?? claude, autoRenameTabs: false, agentsBoardView: 'board', ...extra.config }
+    initialConfig: {
+      sponsorPromptDismissed: true,
+      claudeBinary: extra.binary ?? claude,
+      autoRenameTabs: false,
+      agentsBoardView: 'board',
+      cliFriendlyModeEnabled: enabled,
+      ...extra.config
+    }
   });
   const win = app.window;
   // Confirm prompts (Close agent, Archive of a live agent) are accepted.
   win.on('dialog', (dialog) => void dialog.accept());
-  await dismissConsentOverlays(win);
-  // Normal config path; the renderer mirrors it from the config-changed event.
-  await win.evaluate((on) => window.cc.config.set({ cliFriendlyModeEnabled: on } as never), enabled);
-  await win.reload();
   await dismissConsentOverlays(win);
   const projectDir = realpathSync(mkdtempSync(join(tmpdir(), 'zcc-keep-finished-project-')));
   const projectId = await win.evaluate(async (path) => {
@@ -289,11 +292,11 @@ async function keepFixture(
     }
   };
   const card = (title: string) => win.locator('.agent-card').filter({ hasText: title });
-  // The board (with its view toggle) only renders once an agent exists, so open it after the first create.
+  // Direct IPC fixture creation can precede the store's subscriptions. Reload
+  // after seeding so the renderer hydrates the live sessions before UI actions.
   const openBoard = async () => {
-    await win.locator('.nav-item').filter({ hasText: 'Agents' }).first().click();
-    const toggle = win.getByRole('button', { name: 'Board view', exact: true });
-    if (await toggle.isVisible().catch(() => false)) await toggle.click();
+    await win.reload();
+    await win.getByTestId('nav-agents').click();
   };
   return {
     app, win, projectId, create, ledger, card, openBoard,
@@ -457,9 +460,8 @@ test.describe('keep finished CLI agents on the board (#852)', () => {
 
 /**
  * #852 follow-up: a UI-launched (not tagged/headless) CLI agent closed by Auto-close idle or by the
- * agent's own `close_session` MCP tool. Neither path calls `terminateSession`; both go through
- * `ptys.closeExpected` / `ptys.close`. Observed behaviour is recorded per path with the setting on
- * and off; the assertions below are the expectation from the code read, not weakened to fit.
+ * agent's own `close_session` MCP tool. Both paths leave a current board card.
+ * The setting controls durable retention and which action reopens the session.
  */
 function tmuxAlive(home: string, id: string): boolean {
   try {
@@ -503,7 +505,6 @@ for (const enabled of [false, true]) {
           }
         });
         const title = `AgentClose ${path} ${label}`;
-        // The fake CLI's OSC title replaces the card title with 'ready'; one agent per test, so match the only card.
         const one = f.win.locator('.agent-card');
         try {
           const id = await f.create(title);
@@ -546,27 +547,17 @@ for (const enabled of [false, true]) {
               .toBe(true);
           }
 
-          // tmux: killed
           await expect.poll(() => tmuxAlive(home, id), { timeout: 10_000 }).toBe(false);
-          // ledger: survives, marked exited
-          const after = f.ledger().find((e) => e.sessionId === id);
-          console.log(`[${path}/${label}] ledger after close: ${JSON.stringify(after && { exitedAt: after.exitedAt })}`);
-          expect(after, 'ledger entry survives the agent-initiated close').toBeTruthy();
-          expect(typeof after?.exitedAt).toBe('number');
-          // card
-          const cols = await f.win.evaluate(() =>
-            Array.from(document.querySelectorAll('[data-board-column]')).map((c) => ({
-              col: c.getAttribute('data-board-column'),
-              cards: Array.from(c.querySelectorAll('.agent-card')).map((a) => a.textContent?.slice(0, 40))
-            }))
-          );
-          console.log(`[${path}/${label}] board: ${JSON.stringify(cols)}`);
-          await expect(one).toHaveCount(1);
+          await expect.poll(() => {
+            const entry = f.ledger().find((candidate) => candidate.sessionId === id);
+            return { kept: entry?.kept === true, exitedAt: entry?.exitedAt };
+          }).toEqual({ kept: enabled, exitedAt: expect.any(Number) });
+          const done = f.win.locator('[data-board-column="done"] .agent-card');
+          await expect(done).toHaveCount(1);
           const remembered = await f.win.evaluate(() => window.cc.terminals.listRememberedSessions());
-          console.log(`[${path}/${label}] remembered: ${JSON.stringify(remembered.map((s) => ({ id: s.id === id, title: s.title, status: s.status })))}`);
-          expect(remembered.some((s) => s.id === id && s.status === 'exited')).toBe(true);
-          // Resume
-          await cardMenu(f, 'ready', enabled ? 'Open' : 'Restart');
+          expect(remembered.some((session) => session.id === id && session.status === 'exited')).toBe(true);
+          await done.click({ button: 'right' });
+          await f.win.locator('.tab-context-menu').getByRole('button', { name: enabled ? 'Open' : 'Restart', exact: true }).click();
           await expect
             .poll(async () => (await listed(f)).filter((s) => s.status !== 'exited').length, { timeout: 20_000 })
             .toBe(1);

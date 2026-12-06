@@ -90,6 +90,19 @@ it('does not allow choices from an old token or thread to open after rerender', 
   expect(h.open).not.toHaveBeenCalled();
 });
 
+it.each([
+  { initialProjectId: null, opens: true },
+  { initialProjectId: 'old-project', opens: false }
+])('handles project scope changes from $initialProjectId during resolution', async ({ initialProjectId, opens }) => {
+  let resolve!: (value: unknown) => void;
+  h.resolve.mockReturnValue(new Promise((yes) => { resolve = yes; }));
+  const view = render(<MarkdownFileLink token="docs/guide.md" threadId="thread-1" projectId={initialProjectId} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Preview guide.md' }));
+  view.rerender(<MarkdownFileLink token="docs/guide.md" threadId="thread-1" projectId="project-1" />);
+  await act(async () => resolve({ kind: 'resolved', path: 'docs/guide.md' }));
+  expect(h.open.mock.calls).toEqual(opens ? [['thread-1', 'docs/guide.md', null]] : []);
+});
+
 it('deduplicates relevant hints and omits hints for explicit paths', async () => {
   h.resolve.mockResolvedValue({ kind: 'not_found', path: 'guide.md' });
   const hints = ['docs/guide.md', 'docs/guide.md', 'examples/other.md', 'examples/guide.md'];

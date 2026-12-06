@@ -10,7 +10,7 @@ To start with documents alone, choose **New shared project** (the **+** beside *
 
 Click the chevron beside **Shared with me** to collapse or expand the list.
 
-Use **Upload file** in Assets, or open an individual file in a thread's preview and choose **Add to Assets**. The latter publishes a snapshot of that file. Select a published file to open its version history and review it in Connect. To replace an existing file, use **Publish a new version** there. **Manage access** opens the Project's named grants and visibility controls.
+Use **Upload file** in Assets, or select a file link in a thread reply to open its preview and choose **Add to Assets**. This also works for files saved to that thread's storage. Adding a file from the preview publishes a snapshot. Select a published file to open its version history and review it in Connect. To replace an existing file, use **Publish a new version** there. **Manage access** opens the Project's named grants and visibility controls.
 
 ## Use shared files from an agent
 

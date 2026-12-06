@@ -429,6 +429,18 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   await route(app.window, '/settings/plugins/bots');
   const settingsVault = app.window.getByRole('region', { name: 'Vault' });
   await expect(settingsVault.getByRole('button', { name: /accounts.example.test/ })).toBeVisible();
+  const settingsPanel = app.window.locator('.ext-plugin-settings-panel').filter({ has: settingsVault });
+  await expect(settingsPanel.getByRole('heading', { name: 'Vault', exact: true })).toHaveCount(1);
+  for (const width of [340, 780]) {
+    await settingsPanel.evaluate((node, size) => { node.style.width = size + 'px'; }, width);
+    const expectedWidth = await settingsPanel.evaluate(node => {
+      const style = getComputedStyle(node);
+      const contentWidth = node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return Math.min(contentWidth, 44 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    });
+    expect((await settingsVault.boundingBox())!.width).toBeCloseTo(expectedWidth, 0);
+    expect(await settingsVault.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  }
   await expect(settingsVault.getByRole('region', { name: 'Connections' })).toHaveCount(0);
 });
 

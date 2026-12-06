@@ -14,6 +14,11 @@ test('sidebar hides, opens, restores, and reorders destinations with persisted p
   const scheduler = rail.getByTestId('nav-scheduler');
   const more = rail.getByRole('button', { name: 'More', exact: true });
   await expect(scheduler).toBeVisible();
+  const utilities = rail.getByLabel('Sidebar utilities');
+  const newWindow = await utilities.getByRole('button', { name: 'New Window', exact: true }).boundingBox();
+  const report = await utilities.getByRole('button', { name: 'Report a bug', exact: true }).boundingBox();
+  const gap = await utilities.evaluate(node => parseFloat(getComputedStyle(node).columnGap));
+  expect(report!.x - newWindow!.x - newWindow!.width).toBeCloseTo(gap, 0);
   await scheduler.click({ button: 'right' });
   await win.getByRole('menuitem', { name: 'Hide from sidebar', exact: true }).click();
   await expect(scheduler).toHaveCount(0);

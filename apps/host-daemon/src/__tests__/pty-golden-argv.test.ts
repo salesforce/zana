@@ -192,7 +192,8 @@ function pickSessionEnv(env: Record<string, string>): Record<string, string> {
 // Strip these once at load so the snapshots assert exactly what the launcher
 // sets, independent of who ran it. (SESSION_ENV_KEYS excludes NODE_OPTIONS by
 // design — it's asserted separately via the pure applyHeapCeiling tests.)
-for (const k of SESSION_ENV_KEYS) {
+// Clear every locale input so the no-inherited-locale snapshots exercise the fallback.
+for (const k of [...SESSION_ENV_KEYS, 'LC_ALL', 'LC_CTYPE']) {
   delete (process.env as Record<string, string | undefined>)[k];
 }
 

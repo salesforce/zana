@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   ProviderCliInstallActionKind,
   ProviderCliKey,
@@ -37,26 +37,34 @@ export function useComposerProviderCli(input: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // An old machine can finish probing after the user has selected another one.
+  const scope = useMemo(() => ({ active: false, request: 0 }),
+    [input.enabled, input.hostId, input.hostConnected]);
+
   const refresh = useCallback(async () => {
-    if (!input.enabled || !input.hostId) {
-      setInventory(null);
-      return;
-    }
+    if (!scope.active || !input.enabled || !input.hostId) return;
+    const request = ++scope.request;
     try {
       const next = await product.hosts.providerCliStatus(input.hostId);
+      if (!scope.active || request !== scope.request) return;
       setInventory(next);
       setError(null);
     } catch (err) {
+      if (!scope.active || request !== scope.request) return;
       setInventory(null);
       setError(isHostUnavailableError(err)
         ? null
         : err instanceof Error ? err.message : 'Could not check provider CLI status');
     }
-  }, [input.enabled, input.hostId, input.hostConnected]);
+  }, [scope, input.enabled, input.hostId]);
 
   useEffect(() => {
+    scope.active = true;
+    setInventory(null);
+    setError(null);
     void refresh();
-  }, [refresh, providerKey]);
+    return () => { scope.active = false; };
+  }, [scope, refresh]);
 
   const status = providerKey && inventory ? inventory[providerKey] ?? null : null;
   const blocked = isBlockingProviderCliStatus(status);
@@ -73,6 +81,7 @@ export function useComposerProviderCli(input: {
         actionKind,
         install: product.hosts.installProviderCli
       });
+      if (!scope.active) return;
       if (!outcome.ok) {
         setError(outcome.message);
       }
@@ -80,7 +89,7 @@ export function useComposerProviderCli(input: {
     } finally {
       setBusy(false);
     }
-  }, [busy, input.hostId, providerKey, refresh, status?.installAction]);
+  }, [busy, input.hostId, providerKey, refresh, scope, status?.installAction]);
 
   return {
     status,
