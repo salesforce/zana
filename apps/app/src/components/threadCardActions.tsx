@@ -391,7 +391,7 @@ export function ThreadCardMenu({ menu, setMenu }: ThreadCardMenuProps) {
           type="button"
           disabled={busy}
           onClick={() => void run('fork')}
-          title="Start a new agent from this conversation"
+          title="Start a new chat from this conversation"
         >
           Fork
         </button>

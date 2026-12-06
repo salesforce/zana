@@ -6,8 +6,8 @@
   },
   {
     "id": "launcher",
-    "caption": "New agent → Launch mode → Squad",
-    "line": "Click New agent, and under Launch mode, choose Squad."
+    "caption": "New Chat → Launch mode → Squad",
+    "line": "Click New Chat, and under Launch mode, choose Squad."
   },
   {
     "id": "picker",

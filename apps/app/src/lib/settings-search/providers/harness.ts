@@ -179,7 +179,7 @@ export function harnessRowEntries(status: readonly HarnessVerifyResult[]): Setti
         id: `harness.${family}.enabled`,
         section: 'harness',
         anchor: 'harness-registered',
-        label: `Show ${h.label} in the New Agent modal`,
+        label: `Show ${h.label} in the New Chat modal`,
         keywords: ['enable', 'disable', 'toggle', family],
         kind: 'setting',
         value: (s) => enabledValue(family, s, h.enabled)

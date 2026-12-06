@@ -76,7 +76,7 @@ test('a CLI Agent owner gets [Squad report]s, answers the question itself and he
     const projectRow = window.locator('.project-item').filter({ hasText: projectName }).first();
     await expect(projectRow).toBeVisible({ timeout: 15_000 });
     await projectRow.hover();
-    await window.getByRole('button', { name: `New agent in ${projectName}` }).click();
+    await window.getByRole('button', { name: `New Chat in ${projectName}` }).click();
     const modal = window.getByTestId('launch-modal');
     await modal.getByRole('button', { name: 'CLI Agent' }).click();
     // Modern startup can remember Codex before this modal mounts. The shared

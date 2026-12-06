@@ -666,8 +666,8 @@ export function LibraryView({ project, deepLink = null }: Props) {
                 <button
                   type="button"
                   onClick={() => setLauncherOpen(true)}
-                  title="Spawn a new agent against this document"
-                  aria-label="Spawn a new agent seeded with this document"
+                  title="Spawn a new chat against this document"
+                  aria-label="Spawn a new chat seeded with this document"
                 >
                   <BotMessageSquare size={14} />
                 </button>

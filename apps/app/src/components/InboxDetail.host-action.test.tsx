@@ -200,8 +200,8 @@ describe('InboxDetail host-owned actions', () => {
     render(view());
     fireEvent.click(await screen.findByRole('button', { name: 'Open', exact: true }));
     expect(state.restore).toHaveBeenCalledWith('terminal', 'p');
-    expect(screen.queryByRole('button', { name: 'Spawn a new agent seeded with this inbox entry' })).toBeNull();
-    expect(screen.queryByText('New agent from this message')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Spawn a new chat seeded with this inbox entry' })).toBeNull();
+    expect(screen.queryByText('New Chat from this message')).toBeNull();
     expect(state.create).not.toHaveBeenCalled();
   });
 
@@ -249,7 +249,7 @@ describe('InboxDetail host-owned actions', () => {
     render(view());
     await screen.findByRole('button', { name: 'Continue', exact: true });
     expect(screen.queryByRole('button', { name: /Open|Reopen|Resume/, exact: true })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Spawn a new agent seeded with this inbox entry' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Spawn a new chat seeded with this inbox entry' })).toBeNull();
   });
 
   it.each([

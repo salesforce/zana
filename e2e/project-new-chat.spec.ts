@@ -33,7 +33,7 @@ test('a project chat icon overrides another project selection and retained launc
   const launcher = page.getByTestId('launch-modal');
   const project = launcher.getByRole('button', { name: 'Machine and project', exact: true });
   for (let attempt = 0; attempt < 2; attempt++) {
-    const icon = page.getByRole('button', { name: `New agent in ${names[1]}`, exact: true });
+    const icon = page.getByRole('button', { name: `New Chat in ${names[1]}`, exact: true });
     await icon.locator('..').hover();
     await icon.click();
     await expect(launcher).toHaveCount(1);

@@ -118,7 +118,7 @@ test('built Electron orders catalogue display without changing raw defaults or l
   await window.getByRole('button', { name: 'Back to all projects' }).click();
   const launchProjectRow = window.locator('.sidebar-projects').getByRole('button', { name: `Open ${projectName}`, exact: true });
   await launchProjectRow.hover();
-  await window.getByRole('button', { name: `New agent in ${projectName}` }).click();
+  await window.getByRole('button', { name: `New Chat in ${projectName}` }).click();
   const modal = window.getByTestId('launch-modal');
   await modal.getByRole('group', { name: 'Launch mode' }).getByText('Squad', { exact: true }).click();
   const modalPicker = modal.getByTestId('team-picker');

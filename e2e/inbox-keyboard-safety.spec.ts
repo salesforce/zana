@@ -56,7 +56,7 @@ for (const tab of ['Feed', 'Saved'] as const) {
 
     // Use the real global launcher without navigating away from the selected Inbox/Saved record.
     await page.getByRole('button', { name: 'Open Keyboard project', exact: true }).hover();
-    await page.getByRole('button', { name: 'New agent in Keyboard project', exact: true }).click();
+    await page.getByRole('button', { name: 'New Chat in Keyboard project', exact: true }).click();
     const modal = page.getByTestId('launch-modal');
     await expect(modal).toBeVisible();
     for (const mode of ['CLI Agent', 'Modern'] as const) {

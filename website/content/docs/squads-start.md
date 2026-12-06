@@ -79,7 +79,7 @@ below asks the workers not to edit files.
 
 ### 1. Open the Squad composer
 
-Click **New agent** to open the launcher (also reachable from **New Chat**). Under **Launch
+Click **New Chat** to open the launcher. Under **Launch
 mode**, choose **Squad**.
 
 If you do not see **Squad**, turn on the **Squad** checkbox under **Launch

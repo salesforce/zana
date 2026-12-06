@@ -429,7 +429,7 @@ function Detail({ entry, onDelete, onBack }: { entry: InboxEntry; onDelete: () =
       cwd: entry.origin?.cwd,
       title: `↺ ${deriveTitle(entry)}`
     });
-    if (!created) pushToast('Could not open a new agent', 'error');
+    if (!created) pushToast('Could not open a new chat', 'error');
     return created;
   };
 
@@ -813,7 +813,7 @@ function Detail({ entry, onDelete, onBack }: { entry: InboxEntry; onDelete: () =
         {compact ? <InboxMobileActions actions={[
           { label: kept ? 'Remove keep flag' : 'Keep this entry', icon: <Star size={20} aria-hidden="true" />, pressed: kept, onSelect: () => { void toggleInboxKeep(entry.id); } },
           ...(canExport ? [{ label: alreadySaved ? 'Saved for later' : saving ? 'Saving…' : 'Save for later', icon: <Bookmark size={20} aria-hidden="true" />, disabled: saving || alreadySaved, onSelect: () => { void onSave(); } }] : []),
-           ...(projectAlive && !ownershipPending && !hostAction ? [{ label: 'New agent from this message', icon: <BotMessageSquare size={20} aria-hidden="true" />, onSelect: () => setLauncherOpen(true) }] : []),
+           ...(projectAlive && !ownershipPending && !hostAction ? [{ label: 'New Chat from this message', icon: <BotMessageSquare size={20} aria-hidden="true" />, onSelect: () => setLauncherOpen(true) }] : []),
           ...(canExport ? [{ label: exporting ? 'Exporting…' : 'Download PDF', icon: <Download size={20} aria-hidden="true" />, disabled: exporting, onSelect: () => { void exportPdf(); } }] : []),
           { label: 'Delete message', icon: <Trash2 size={20} aria-hidden="true" />, danger: true, onSelect: onDelete }
         ]} /> : <div className="inbox-detail-actions">
@@ -851,8 +851,8 @@ function Detail({ entry, onDelete, onBack }: { entry: InboxEntry; onDelete: () =
                 type="button"
                 onClick={() => setLauncherOpen(true)}
                 className="inbox-detail-spawn"
-                title="Spawn a new agent against this message"
-                aria-label="Spawn a new agent seeded with this inbox entry"
+                title="Spawn a new chat against this message"
+                aria-label="Spawn a new chat seeded with this inbox entry"
               >
                 <BotMessageSquare size={14} strokeWidth={1.75} />
               </button>
@@ -1172,10 +1172,10 @@ function openAgentTitle({
   sessionTombstoned: boolean;
   displayLabel: string;
 }): string {
-  if (reopening) return resumable ? 'Resuming the agent' : 'Opening a new agent';
+  if (reopening) return resumable ? 'Resuming the agent' : 'Opening a new chat';
   if (aliveSession) return `Open in ${aliveSession.title}`;
   if (resumable) return 'Resume the previous conversation';
-  if (sessionTombstoned) return `Reopen in a new agent in ${displayLabel}`;
+  if (sessionTombstoned) return `Reopen in a new chat in ${displayLabel}`;
   return `Open ${displayLabel}`;
 }
 

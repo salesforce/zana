@@ -197,7 +197,7 @@ async function prepareClaudeAndProject(
 
 async function openWorktreeLauncher(window: Page, projectName: string, prompt: string): Promise<void> {
   await ensureSidebarExpanded(window);
-  // The per-project "New agent" button lives on the project row, which only
+  // The per-project "New Chat" button lives on the project row, which only
   // renders when the sidebar's Workspaces section is expanded.
   const workspaces = window.locator('[data-testid="sidebar-projects-heading"]');
   if ((await workspaces.getAttribute('aria-expanded')) === 'false') {
@@ -205,10 +205,10 @@ async function openWorktreeLauncher(window: Page, projectName: string, prompt: s
   }
   const projectRow = window.locator('.project-item').filter({ hasText: projectName }).first();
   await expect(projectRow).toBeVisible({ timeout: 15_000 });
-  // The per-row "New agent" button is visibility:hidden until the row is
+  // The per-row "New Chat" button is visibility:hidden until the row is
   // hovered; reveal it before clicking.
   await projectRow.hover();
-  await window.getByRole('button', { name: `New agent in ${projectName}` }).click();
+  await window.getByRole('button', { name: `New Chat in ${projectName}` }).click();
   const modal = window.locator('[data-testid="launch-modal"]');
   await expect(modal).toBeVisible();
   // The launcher's agent surface is the CLI Agent composer (TipTap). The

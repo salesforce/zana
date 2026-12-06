@@ -12,7 +12,7 @@
  *   Mastra  → Edits, Full Access (yolo / mastracode-yolo); no Auto in catalog
  *
  *   Agents nav (data-testid="nav-agents")
- *     → "New agent" (data-testid="agents-board-new-thread")
+ *     → "New Chat" (data-testid="agents-board-new-thread")
  *     → launcher modal (data-testid="launch-modal")
  *         → CLI Agent
  *         → instruction editor (data-testid="legacy-agent-command-input")

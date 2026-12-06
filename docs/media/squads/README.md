@@ -23,7 +23,7 @@ The walkthrough:
    (Medium) × 2 tabs and Code Reviewer; crown the orchestrator; opening prompt and
    the run options (default project, worktree isolation, routing, planning, launch
    approval). Save, then expand the row.
-4. **New agent → Squad**: goal, Squad, Project, **Infer plan from goal**, launch.
+4. **New Chat → Squad**: goal, Squad, Project, **Infer plan from goal**, launch.
 5. Board and Flow view while workers take tasks.
 6. The Squad's question in the Inbox (**Needs your answer**), answered once.
 7. Squad details: **COMPLETED**, 4/4 work units.

@@ -102,7 +102,7 @@ afterEach(() => {
 describe('project row new agent', () => {
   it('opens the launcher for the clicked project', () => {
     renderList();
-    fireEvent.click(screen.getByRole('button', { name: 'New agent in Second' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New Chat in Second' }));
     expect(h.selectProject).toHaveBeenCalledWith('p2');
     expect(h.setLauncherOpen).toHaveBeenCalledWith(true, 'p2');
   });
@@ -279,7 +279,7 @@ describe('machine project context menu', () => {
     expect(screen.getByRole('button', { name: 'Move down' }).hasAttribute('disabled')).toBe(false);
   });
 
-  it('opens Default Project like other projects and keeps New agent on its machine', () => {
+  it('opens Default Project like other projects and keeps New Chat on its machine', () => {
     h.hosts = [{ id: 'remote', name: 'Devbox', status: 'connected' }] as typeof h.hosts;
     h.projects = [
       { id: 'default', name: 'Default Project', path: '/tmp/default', quickAgent: true, createdAt: 1, lastActiveAt: 1 }
@@ -302,7 +302,7 @@ describe('machine project context menu', () => {
     fireEvent.click(within(localGroup).getByRole('button', { name: 'Open Default Project' }));
     expect(h.enterProjectFocus).toHaveBeenCalledWith('default');
     h.enterProjectFocus.mockClear();
-    fireEvent.click(within(remoteGroup as HTMLElement).getByRole('button', { name: 'New agent in Default Project' }));
+    fireEvent.click(within(remoteGroup as HTMLElement).getByRole('button', { name: 'New Chat in Default Project' }));
     expect(screen.getByTestId('location').textContent).toBe('/threads/new?locationProject=default&host=remote');
     expect(h.enterProjectFocus).not.toHaveBeenCalled();
     expect(h.setLauncherOpen).not.toHaveBeenCalled();

@@ -84,7 +84,7 @@ function AgentNavigation({ projectId, children }: { projectId?: string; children
     <nav className="mobile-agent-navigation" aria-label="Agents navigation">
       <div className="mobile-agent-actions">
         <Link className="mobile-agent-new" to={getNewThreadRoutePath(projectId)} onClick={() => dismiss?.()}>
-          <SquarePen size={20} aria-hidden="true" /> New agent
+          <SquarePen size={20} aria-hidden="true" /> New Chat
         </Link>
         <div className="mobile-agent-shortcuts">
           <Link className="mobile-agent-shortcut" to={agentsPath} data-testid="mobile-nav-agents"
@@ -126,7 +126,7 @@ function AgentNavigation({ projectId, children }: { projectId?: string; children
         </ul> : <div className="mobile-agent-history-empty" role="status">
           <MessageSquare size={28} aria-hidden="true" />
           <p>{search.trim() ? 'No agents match your search' : loading ? 'Loading agents…' : 'Your agents will appear here'}</p>
-          <span>{search.trim() ? 'Try an agent name or project.' : 'Start with New agent above.'}</span>
+          <span>{search.trim() ? 'Try an agent name or project.' : 'Start with New Chat above.'}</span>
         </div>}
       </div>
     </nav>

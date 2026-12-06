@@ -148,7 +148,7 @@ describe('Harness setup layout', () => {
     const list = within(screen.getByTestId('registered-harness-list'));
     expect(list.getAllByRole('heading', { name: 'Codex' })).toHaveLength(1);
     fireEvent.click(list.getByRole('button', { name: 'Configure Codex' }));
-    const codex = list.getByRole('switch', { name: 'Show Codex in the New Agent modal' });
+    const codex = list.getByRole('switch', { name: 'Show Codex in the New Chat modal' });
     fireEvent.click(codex);
     expect(codex.getAttribute('aria-checked')).toBe('false');
     expect(update).toHaveBeenCalledWith({ harnessCodexEnabled: false });

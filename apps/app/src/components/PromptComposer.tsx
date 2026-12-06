@@ -253,7 +253,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, Props>(function P
         data-testid="launch-instruction"
         className={homeVariant ? 'ui-command-composer-input' : 'launch-instruction'}
         placeholder={placeholder}
-        aria-label={homeVariant ? 'Instruction for the new agent' : undefined}
+        aria-label={homeVariant ? 'Instruction for the new chat' : undefined}
         value={value}
         onChange={(e) => {
           onChange(e.target.value);

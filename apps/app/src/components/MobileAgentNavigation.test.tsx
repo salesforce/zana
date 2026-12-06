@@ -75,14 +75,14 @@ it('searches names and projects, clears with focus returned to search, and repor
 
 it('opens the existing new-agent composer and closes the menu', () => {
   mount({ path: '/' });
-  fireEvent.click(screen.getByRole('link', { name: 'New agent' }));
+  fireEvent.click(screen.getByRole('link', { name: 'New Chat' }));
   expect(screen.getByTestId('location').textContent).toBe('/threads/new');
   expect(h.dismiss).toHaveBeenCalledOnce();
 });
 
 it('keeps new-agent navigation scoped in a dedicated project window', () => {
   mount({ projectId: 'p' });
-  expect(screen.getByRole('link', { name: 'New agent' }).getAttribute('href')).toBe('/projects/p/threads/new');
+  expect(screen.getByRole('link', { name: 'New Chat' }).getAttribute('href')).toBe('/projects/p/threads/new');
 });
 
 it.each([undefined, 'p'])('opens the global Agents overview and closes the menu (project=%s)', (projectId) => {
@@ -147,7 +147,7 @@ it.each([true, false])('handles an empty roster while loading=%s', (loading) => 
   h.data.terminals = {};
   mount();
   expect(screen.getByRole('status').textContent).toContain(loading ? 'Loading agents' : 'Your agents will appear here');
-  expect(screen.getByRole('link', { name: 'New agent' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'New Chat' })).toBeTruthy();
 });
 
 it('leaves desktop and the dedicated settings rail unchanged without loading another roster', () => {

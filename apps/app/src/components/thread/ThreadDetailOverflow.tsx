@@ -115,7 +115,7 @@ export function ThreadDetailOverflowMenu({
           type="button"
           role="menuitem"
           onClick={onFork}
-          title="Start a new agent from this conversation"
+          title="Start a new chat from this conversation"
         >
           <GitFork size={13} /> Fork
         </button>

@@ -11,7 +11,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'composer',
     anchor: 'launch-surfaces',
     label: 'Launch surfaces',
-    help: 'Choose which composers New Chat and New agent offer. At least Modern or CLI Agent must stay on.',
+    help: 'Choose which composers New Chat offers. At least Modern or CLI Agent must stay on.',
     keywords: ['new chat', 'new agent', 'switcher'],
     kind: 'subsection'
   },
@@ -85,7 +85,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'composer',
     anchor: 'composer-editing',
     label: 'Navigate to agents on creation',
-    help: 'Open a new agent as soon as you send the first message. Off keeps you on the current page.',
+    help: 'Open a new chat as soon as you send the first message. Off keeps you on the current page.',
     keywords: ['open agent', 'jump', 'redirect'],
     kind: 'setting'
   },
@@ -103,7 +103,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'composer',
     anchor: 'composer',
     label: 'Default launch mode',
-    help: 'New Chat and New agent open on this surface. Switching the segmented control also updates this default.',
+    help: 'New Chat opens on this surface. Switching the segmented control also updates this default.',
     options: ['Modern', 'CLI Agent', 'Team'],
     keywords: ['default surface', 'new chat'],
     kind: 'setting'

@@ -10,7 +10,7 @@
  * Agents board.
  *
  *   Agents nav (data-testid="nav-agents")
- *     → "New agent" (data-testid="agents-board-new-thread")
+ *     → "New Chat" (data-testid="agents-board-new-thread")
  *     → launcher modal (data-testid="launch-modal")
  *         → Job Team mode button
  *         → goal editor (data-testid="team-command-input")

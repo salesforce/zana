@@ -5,7 +5,7 @@ On-screen labels and spoken names were checked against `website/content/docs/squ
 | Caption | Narration |
 |---|---|
 | You need a Project and one signed-in agent tool | spoken: Before you start, you need a Project open in Zana and one signed-in agent tool. Claude is the recommended choice. |
-| New agent → Launch mode → Squad | spoken: Click New agent, and under Launch mode, choose Squad. |
+| New Chat → Launch mode → Squad | spoken: Click New Chat, and under Launch mode, choose Squad. |
 | Squad picker: Research Squad | spoken: Pick Research Squad. It has two Low-tier investigators, a good fit for comparing options. |
 | Squad planning → Infer plan from goal | spoken: Leave Squad planning on Infer plan from goal. You describe what you want, and the Orchestrator writes the plan. |
 | Describe the goal in plain words | spoken: Describe the goal in plain words: what to look at, and what the report should contain. Be specific, and name the files or areas that matter. |
