@@ -379,6 +379,7 @@ export interface PluginSdkThreadSummary {
 }
 
 export interface PluginSdkThreadEventRow {
+  createdAt?: number;
   seq: number;
   type: string;
   payload: unknown;

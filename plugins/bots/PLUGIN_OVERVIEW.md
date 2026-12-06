@@ -39,7 +39,7 @@ Home and each topic can check their own background assignments with `bot_job_sta
 
 In a conversation that was open before the tool became available, its shell exposes the same check through `zcc bots job status <child-thread-id> --file reports/brief.pdf --json`. The originating conversation supplies the caller identity automatically.
 
-Click a bot in the Basic sidebar to open its main thread. The first click creates an empty chat. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.
+Click a bot in the sidebar to open its Conversation feed. Each new message starts a local topic using the bot’s provider. Replies, requested jobs and topic reminders stay together in the side panel. Independent Home updates appear as separate messages. The row menu’s **Open Home chat** opens the bot’s original main thread. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.
 
 ## Zana Helper
 

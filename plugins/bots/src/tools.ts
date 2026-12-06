@@ -33,7 +33,7 @@ export function agentBotSummary(bot: Bot) {
 }
 
 /** Bot management and messaging tools. Vault tools are registered separately. */
-export const BOT_TOOL_NAMES = ['bot_list', 'bot_send', 'bot_reply', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_create'] as const;
+export const BOT_TOOL_NAMES = ['bot_list', 'bot_send', 'bot_post_update', 'bot_reply', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_create'] as const;
 
 /**
  * Tools offered per thread role (the service enforces the same rules again).
@@ -99,6 +99,18 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
       const args = record(input);
       const result = await service.send(str(args.bot, 'bot'), str(args.message, 'message'), { kind: 'agent', threadId: ctx.threadId });
       return { bot: result.bot.name, threadId: result.threadId, createdMainThread: result.created };
+    }
+  });
+
+  zcc.agents.registerTool({
+    name: 'bot_post_update',
+    description: 'Publish a separate top-level message to your own bot conversation for independent news. Answer existing requests in their original thread. Reuse the same delivery key when retrying.',
+    parameters: { type: 'object', properties: { message: { type: 'string' }, deliveryKey: { type: 'string' } },
+      required: ['message', 'deliveryKey'], additionalProperties: false },
+    presentation: { label: { pending: 'Posting bot update', completed: 'Posted bot update' }, icon: { glyph: 'Send' } },
+    execute: (input, ctx) => {
+      const args = record(input);
+      return service.postIndependentUpdate(ctx.threadId, args.message, str(args.deliveryKey, 'deliveryKey'));
     }
   });
 

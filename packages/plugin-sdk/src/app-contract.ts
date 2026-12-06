@@ -22,6 +22,8 @@ export interface PluginNavPanelProps {
 
 
 export interface PluginProfileBot {
+  /** Conversation inside this contributor’s navigation panel, when available. */
+  conversationSubPath?: string;
   id: string;
   name: string;
   projectId: string;

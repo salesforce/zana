@@ -28,14 +28,17 @@ export function ProfileBotsSection({ profile, directory, edit }: {
   const pins = resolveProfileBotPins(profile, directory);
   const known = new Map(directory.bots.map(bot => [botRefKey(botRef(bot)), bot]));
   const open = async (bot: ProfileBot) => {
-    const provider = directory.providers.find(panel => panel.pluginId === bot.contributorId)?.experimental_profileBots;
-    if (!provider) return;
+    const panel = directory.providers.find(candidate => candidate.pluginId === bot.contributorId);
+    const provider = panel?.experimental_profileBots;
+    if (!panel || !provider) return;
     const token = ++request.current;
     setOpening(botRefKey(botRef(bot))); setError('');
     try {
-      const threadId = await provider.open(bot.contributorId, bot.id);
+      const path = bot.conversationSubPath
+        ? getPluginPanelRoutePath({ pluginId: panel.pluginId, path: panel.path ?? panel.id, subPath: bot.conversationSubPath })
+        : getThreadRoutePath(await provider.open(bot.contributorId, bot.id));
       if (request.current === token) {
-        await navigate(getThreadRoutePath(threadId), { state: { viewProfileId: profile.id } });
+        await navigate(path, { state: { viewProfileId: profile.id } });
         dismissMobileNav?.();
       }
     } catch (cause) {

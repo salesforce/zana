@@ -37,7 +37,7 @@ export function profileBotId(bot: Bot): string {
 
 export function profileBot(bot: Bot) {
   const template = profileTemplate(bot.templateKey);
-  return { id: profileBotId(bot), name: bot.name, projectId: bot.projectId, color: bot.color,
+  return { id: profileBotId(bot), conversationSubPath: bot.id + '/conversation', name: bot.name, projectId: bot.projectId, color: bot.color,
     ...(template && { templateKey: bot.templateKey, suggestedProfiles: template.profile ? [template.profile] : [] }),
     recordKinds: bot.recordKinds ?? template?.recordKinds ?? [] };
 }

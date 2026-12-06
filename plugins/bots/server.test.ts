@@ -200,6 +200,39 @@ describe('bots plugin', () => {
     await expect(call('bot_job_status', { threadId: home.threadId }, home.threadId)).rejects.toThrow('belongs to this conversation');
   });
 
+  it('starts one native conversation per request and preserves independent updates and their replies', async () => {
+    const post = vi.fn(async () => {});
+    const notice = {seq: 47, type: 'system/plugin/message', payload: {pluginId:'bots', text:'Nightly build finished.'}};
+    const {harness, spawns, call, instructions} = await load({listProjects: async () => [local],
+      postThreadMessageOnce: post, listThreadEvents: async ({threadId}: {threadId:string}) => threadId === 't1' ? [notice] : [
+        {seq:1,type:'turn/input/accepted',payload:{}},
+        {seq:2,type:'item/completed',payload:{item:{type:'agentMessage',text:'Checked.'}}},
+        {seq:3,type:'item/completed',payload:{item:{type:'toolCall'}}}
+      ]});
+    await harness.callRpc('create',{name:'Scout', projectId:'proj-a'});
+    const home = await harness.callRpc('openThread',{bot:'scout'}) as {threadId:string};
+    const args = {bot:'scout',requestId:topicRequest,text:'Check the release.'};
+    const [first, second] = await Promise.all([harness.callRpc('openConversationPost',args),harness.callRpc('openConversationPost',args)]);
+    expect(first).toEqual(second);
+    expect(spawns.filter(s => s.prompt === args.text)).toHaveLength(1);
+    await expect(harness.callRpc('openConversationPost',{...args,text:'Different request.'})).rejects.toThrow();
+    const feed = await harness.callRpc('conversationFeed',{bot:'scout'}) as {posts:Array<{id:string;author:string;replies:number}>};
+    expect(feed.posts).toHaveLength(2);
+    expect(feed.posts.find(row=>row.author==='user')?.replies).toBe(1);
+    const update = feed.posts.find(row=>row.author==='bot')!;
+    const open = {bot:'scout',requestId:update.id,notice:true,noticeSeq:47};
+    await expect(harness.callRpc('openConversationPost',{...open,noticeSeq:48})).rejects.toThrow();
+    const discussion = await harness.callRpc('openConversationPost',open) as {threadId:string};
+    expect(discussion).not.toEqual(first);
+    expect(await harness.callRpc('openConversationPost',open)).toEqual(discussion);
+    expect(spawns.at(-1)).toMatchObject({deferFirstTurn:true});
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({threadId:discussion.threadId,text:notice.payload.text}));
+    expect(instructions(discussion.threadId)).toContain(notice.payload.text);
+    await expect(call('bot_post_update',{message:'New build.',deliveryKey:'build-9'},discussion.threadId)).rejects.toThrow();
+    await call('bot_post_update',{message:'New build.',deliveryKey:'build-9'},home.threadId);
+    expect(post).toHaveBeenCalledWith({threadId:home.threadId,text:'New build.',requestId:'update-build-9'});
+  });
+
   it('keeps Home and concurrent local topic opens independent, saves the persona snapshot and enforces membership', async () => {
     const { harness, configure, call, spawns, threads } = await load({ listProjects: async () => [local] });
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a', personality: 'Original personality' });
@@ -499,7 +532,7 @@ describe('bots plugin', () => {
   it('registers tools, CLI, schedule and instructions', async () => {
     const { harness, instructions } = await load();
     expect(harness.agentTools.map((row) => row.name).sort()).toEqual(
-      ['bot_create', 'bot_job_start', 'bot_job_status', 'bot_list', 'bot_reply', 'bot_routines', 'bot_search_zana_guides', 'bot_send', 'bot_vault_list']
+      ['bot_create', 'bot_job_start', 'bot_job_status', 'bot_list', 'bot_post_update', 'bot_reply', 'bot_routines', 'bot_search_zana_guides', 'bot_send', 'bot_vault_list']
     );
     await expect(harness.callRpc('desktop.botConnection', { action: 'status', bot: 'scout' })).rejects.toThrow(/unknown rpc|has no rpc method/);
     expect(harness.schedules).toEqual([expect.objectContaining({ name: 'routines', cron: '* * * * *' })]);
@@ -512,7 +545,7 @@ describe('bots plugin', () => {
     const { harness, configure } = await load();
     await harness.callRpc('create', { name: 'Scout', personality: 'Terse.' });
     expect(configure('x').tools).toEqual(['bot_list', 'bot_send', 'bot_routines', 'bot_create']);
-    expect(configure('fresh', { botId: 'scout', botRole: 'main' }).tools).toHaveLength(8);
+    expect(configure('fresh', { botId: 'scout', botRole: 'main' }).tools).toHaveLength(9);
     expect(configure('fresh', { botId: 'scout', botRole: 'job' }).tools).toEqual(['bot_list']);
     expect(configure('fresh', { botId: 'scout', botRole: 'main' }).instructions).toContain('Terse.');
     expect(configure('fresh', { botId: 'scout', botRole: 'job' }).instructions).toContain('background job');
