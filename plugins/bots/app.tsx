@@ -7,7 +7,6 @@ import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory } from './src/BotMemory.js';
 import { HelperLibrary } from './src/helper/HelperLibrary.js';
 import { BotFiles } from './src/BotFiles.js';
-import { BotConversations } from './src/BotConversations.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
@@ -1140,8 +1139,6 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
       {/* Every panel stays mounted so unsaved edits and scroll survive a tab switch. */}
       <div role="tabpanel" id={`${tabsId}-panel-details`} aria-labelledby={`${tabsId}-tab-details`} hidden={tab !== 'details'}>
         {!profile && !hasThread && <StartConversation bot={bot} state={state} onStarted={(threadId) => openChat(bot, threadId)} />}
-        <BotConversations key={bot.id} botId={bot.id} visible={active && tab === 'details'}
-          open={(threadId, title) => openChat({ name: title ? bot.name + ' · ' + title : bot.name }, threadId)} />
         <Details bot={bot} jobs={jobs} topicThreadId={topicThreadId} openLibrary={() => setTab('library')} visible={active && tab === 'details'} />
         {profile && bot.personality && <Section label="Personality and role"><Markdown className="bt-inset bt-personality" content={bot.personality} /></Section>}
       </div>
