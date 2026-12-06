@@ -42,6 +42,19 @@ describe('useComposerProviderCli', () => {
     expect(result.current.error).toBeNull();
   });
 
+  it('uses the same host inventory when switching providers', async () => {
+    providerCliStatus.mockResolvedValue(codexMissing);
+    const { result, rerender } = renderHook(({ providerId }) =>
+      useComposerProviderCli({ enabled: true, hostId: 'h1', providerId }),
+    { initialProps: { providerId: 'codex' } });
+    await waitFor(() => expect(result.current.blocked).toBe(true));
+    rerender({ providerId: 'claude-code' });
+    expect(result.current.status).toBeNull();
+    rerender({ providerId: 'codex' });
+    expect(result.current.blocked).toBe(true);
+    expect(providerCliStatus).toHaveBeenCalledTimes(1);
+  });
+
   it('still reports other status failures', async () => {
     providerCliStatus.mockRejectedValueOnce(Object.assign(new Error('rpc exploded'), { status: 502 }));
     const { result } = renderCli({ hostConnected: true });

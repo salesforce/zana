@@ -29,6 +29,12 @@ it('creates, filters, replaces and deletes shared items without prompting for a 
   await click('New item'); await click('Contact info');
   fill('Full name','Casey Chen'); fill('Email','casey@example.test');
   expect((screen.getByLabelText('Scout') as HTMLInputElement).checked).toBe(true);
+  const share = screen.getByLabelText('Scout') as HTMLInputElement;
+  fireEvent.click(share);
+  fireEvent.click(screen.getByLabelText('All current and future bots'));
+  fireEvent.click(screen.getByLabelText('All current and future bots'));
+  expect((screen.getByLabelText('Scout') as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(screen.getByLabelText('Scout'));
   await click('Save item');
   await click('New item'); await click('Card');
   fill('Card number','4242424242424242'); fill('Expiry (MM/YY)','02/30');

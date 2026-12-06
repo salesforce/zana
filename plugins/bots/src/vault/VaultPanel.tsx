@@ -8,8 +8,9 @@ import { botScopeKey, contactFields, isShared, type BotIdentity, type VaultItem,
 const kinds = { login: 'Login', card: 'Card', contact: 'Contact info' } as const;
 const styles = `
 .bv { font-size: 13px; line-height: 1.5; color: var(--text-primary); overflow-wrap: anywhere; }
-.bv-standalone { container: bot-page / inline-size; max-width: 44rem; margin-inline: auto; }
+.bv-standalone { container: bot-page / inline-size; inline-size: 100%; max-inline-size: 44rem; box-sizing: border-box; margin-inline: auto; }
 .bv-standalone .bt-sec { margin-top: 0; }
+.ext-plugin-settings-panel:has(.bv-standalone) > .plugin-setting-label { display: none; }
 .bv h4 { margin: 0; font-size: 13px; font-weight: 600; }
 .bv-bar, .bv-check { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .bv-tools, .bv-choices { display: grid; gap: 8px; }
@@ -35,7 +36,11 @@ function ItemEditor({ editor, bots, contacts, bot, busy, save, close, remove }: 
   const [deleting, setDeleting] = useState(false);
   const [billingContactId, setBillingContactId] = useState(item?.billingContactId ?? '');
   const selectedContactId = contacts.some(contact => contact.id === billingContactId) ? billingContactId : '';
-  const scope = item ? item.scope : bot ? [botScopeKey(bot)] : [];
+  const [selectedBots, setSelectedBots] = useState<string[]>(() =>
+    item ? (item.scope === 'all' ? [] : item.scope) : bot ? [botScopeKey(bot)] : []);
+  function toggleBot(key: string, checked: boolean) {
+    setSelectedBots(previous => checked ? [...previous, key] : previous.filter(id => id !== key));
+  }
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
@@ -70,7 +75,7 @@ function ItemEditor({ editor, bots, contacts, bot, busy, save, close, remove }: 
       <span>Share with</span>
       <div className="bv-choices">
         <label className="bv-check"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} />All current and future bots</label>
-        {!all && bots.map(b => <label className="bv-check" key={b.id}><input name="scope" type="checkbox" value={botScopeKey(b)} defaultChecked={scope !== 'all' && scope.includes(botScopeKey(b))} />{b.name}</label>)}
+        {!all && bots.map(b => <label className="bv-check" key={b.id}><input name="scope" type="checkbox" value={botScopeKey(b)} checked={selectedBots.includes(botScopeKey(b))} onChange={e => toggleBot(botScopeKey(b), e.target.checked)} />{b.name}</label>)}
       </div>
     </div>
     {kind === 'contact' && <p className="bt-empty-line">Shared bots can read these contact details.</p>}

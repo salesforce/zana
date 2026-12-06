@@ -298,11 +298,13 @@ Open **Bots** in the sidebar and choose **New bot** to set up a personal assista
 to keep a task in a named topic on this machine. A topic uses its local provider’s
 permission settings. Its background tasks and routine results return to that topic.
 
-In **Routines**, set a one-time reminder or use an explicit time zone for recurring
+On the bot’s **Overview** tab, find **Routines**. Set a one-time reminder or use an explicit time zone for recurring
 work. Fixed reminders run without an AI turn. Start a turn in a topic before
 scheduling AI work there so the routine can preserve the accepted turn’s execution
 settings. A bot can start a saved routine from chat only while the current turn has
 enough permission for that routine.
+
+Open **Settings → Plugins → Bots → Vault** to manage saved items across bots. The **Vault** tab in a bot’s profile shows its shared items. In the item editor, switching off **All current and future bots** restores your individual selections for that edit.
 
 Open the bot’s **Library** to browse files from its conversations and background
 jobs or review saved memories. You can search, correct, or forget memories owned

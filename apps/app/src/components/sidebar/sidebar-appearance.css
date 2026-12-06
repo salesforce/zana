@@ -220,10 +220,6 @@
   padding-block: 5px;
 }
 
-.sidebar:not(.sidebar--rail, .collapsed) .sidebar-utility-button--report-bug {
-  margin-inline-start: auto;
-}
-
 .sidebar .sidebar-utility-button--more {
   position: relative;
 }

@@ -56,7 +56,7 @@ export function useComposerProviderCli(input: {
 
   useEffect(() => {
     void refresh();
-  }, [refresh, providerKey]);
+  }, [refresh]);
 
   const status = providerKey && inventory ? inventory[providerKey] ?? null : null;
   const blocked = isBlockingProviderCliStatus(status);
