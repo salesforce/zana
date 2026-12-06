@@ -295,3 +295,25 @@ button.inbox-reply-again:hover {
   box-shadow: 0 4px 14px rgb(0 0 0 / 0.18);
 }
 .inbox-quote-selection:hover { border-color: var(--border-strong); }
+
+/* Expanded reply: the composer takes the full dock width and "Open" shares the
+   send row (left side, opposite the hint + Send) instead of floating beside
+   the textarea. */
+.app-shell:not([data-mobile='true']) .inbox-detail-dock:has(> .inbox-reply .inbox-reply-input) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+}
+
+.app-shell:not([data-mobile='true']) .inbox-detail-dock:has(> .inbox-reply .inbox-reply-input) > .inbox-reply {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.app-shell:not([data-mobile='true']) .inbox-detail-dock:has(> .inbox-reply .inbox-reply-input) > .inbox-detail-footer {
+  grid-column: 1;
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+  margin-left: 0;
+}
