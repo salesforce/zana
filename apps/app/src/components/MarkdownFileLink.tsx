@@ -51,11 +51,21 @@ function usePreviewResolution(
 ): { state: LinkState; resolve: () => Promise<void>; generation: { current: number } } {
   const [state, setState] = useState<LinkState>({ kind: 'idle' });
   const generation = useRef(0);
+  const previousProjectId = useRef(projectId);
   useLayoutEffect(() => {
     generation.current += 1;
     setState({ kind: 'idle' });
     return () => { generation.current += 1; };
-  }, [token, threadId, projectId, lineNumber]);
+  }, [token, threadId, lineNumber]);
+  useLayoutEffect(() => {
+    const previous = previousProjectId.current;
+    previousProjectId.current = projectId;
+    // The timeline can render before thread details supply the project ID.
+    // The server already authorizes a conversation preview by thread ID.
+    if (previous == null || previous === projectId) return;
+    generation.current += 1;
+    setState({ kind: 'idle' });
+  }, [projectId]);
 
   const resolve = async () => {
     const request = ++generation.current;

@@ -156,13 +156,32 @@ test('shares a registered project and a thread file with an independent viewer, 
           }
         })
     );
+    const threadPath = `/api/v1/threads/${info.threadId}`;
+    const resolvePath = `${threadPath}/preview-path/resolve`;
+    // Let the brief link resolve while thread details are still loading.
+    const resolutionStarted = page.waitForRequest((request) => new URL(request.url()).pathname === resolvePath);
+    await page.route((url) => url.pathname === threadPath, async (route) => {
+      await resolutionStarted;
+      await route.continue();
+    });
+    await page.route((url) => url.pathname === resolvePath, async (route) => {
+      await expect(page.getByRole('heading', { name: 'Private discovery call', exact: true })).toBeVisible();
+      await route.continue();
+    });
     await page.evaluate((id) => {
       history.pushState({}, '', '/threads/' + id);
       dispatchEvent(new PopStateEvent('popstate'));
     }, info.threadId);
-    await page.getByRole('link', { name: 'Preview brief.md', exact: true }).click();
-    await page.getByRole('button', { name: 'Add to Assets', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Added to Assets', exact: true })).toBeVisible();
+    const [resolved] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === resolvePath),
+      page.getByRole('link', { name: 'Preview brief.md', exact: true }).click()
+    ]);
+    expect(resolved.request().postDataJSON()).not.toHaveProperty('projectId');
+    expect(await resolved.json()).toMatchObject({ kind: 'resolved' });
+    const preview = page.getByTestId('thread-secondary-panel');
+    await expect(preview.getByTestId('thread-file-preview')).toContainText('Shared notes only');
+    await preview.getByRole('button', { name: 'Add to Assets', exact: true }).click();
+    await expect(preview.getByRole('button', { name: 'Added to Assets', exact: true })).toBeVisible();
     const sharedId = (await orgs.desktopProjects('owner'))[0].id;
     await page.getByRole('button', { name: 'Assets in Northstar Retail', exact: true }).click();
     await expect(assets.getByRole('button', { name: /brief.md/ })).toBeVisible();
