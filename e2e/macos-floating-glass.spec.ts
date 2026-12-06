@@ -61,7 +61,11 @@ for (const glass of [false, true]) {
     expect(sheetBox.y - titlebarBox.y - titlebarBox.height).toBeCloseTo(8, 1);
     const outerInset = sidebarBox.x - shellBox.x;
     expect(outerInset).toBeGreaterThan(0);
-    expect(Math.abs(outerInset - (shellBox.x + shellBox.width - sheetBox.x - sheetBox.width))).toBeLessThan(1);
+    // Classic shares the shell's background and uses inset padding for the
+    // navigation controls. Glass paints its own surface from the outer edge.
+    const sidebarInset = glass ? outerInset : outerInset + await sidebar.evaluate(element => parseFloat(getComputedStyle(element).paddingLeft));
+    const sheetInset = shellBox.x + shellBox.width - sheetBox.x - sheetBox.width;
+    expect(Math.abs(sidebarInset - sheetInset)).toBeLessThan(1);
     expect(Math.abs(sidebarBox.y - sheetBox.y)).toBeLessThan(1);
     expect(Math.abs(sidebarBox.y + sidebarBox.height - sheetBox.y - sheetBox.height)).toBeLessThan(1);
 

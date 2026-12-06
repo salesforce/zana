@@ -193,11 +193,19 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
     const sidebar = page.getByTestId('basic-ui-sidebar');
     const picker = sidebar.locator('.work-mode-switch > summary');
-    const settings = sidebar.getByRole('link', { name: 'Experimental settings' });
     const toggle = page.getByRole('switch', { name: 'Custom views', exact: true });
+    const openExperimental = async () => {
+      await sidebar.getByRole('link', { name: 'Settings', exact: true }).click();
+      await page.getByTestId('settings-nav-experimental').click();
+    };
+    const returnToBasic = async () => {
+      await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+      await expect(sidebar).toBeVisible();
+    };
     await expect(picker).toHaveCount(0);
-    await settings.click();
+    await openExperimental();
     await toggle.click();
+    await returnToBasic();
     await expect(picker).toHaveAccessibleName('View: Engineering');
     await picker.click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
@@ -241,12 +249,15 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await picker.click();
     await page.getByRole('button', { name: 'Browse views' }).click();
     await expect(page.getByRole('heading', { name: 'Views', exact: true })).toBeVisible();
-    await settings.click();
+    await openExperimental();
     await toggle.click();
+    await returnToBasic();
     await expect(picker).toHaveCount(0);
+    await openExperimental();
     await page.reload();
     await expect(toggle).not.toBeChecked();
     await toggle.click();
+    await returnToBasic();
     await expect(picker).toHaveAccessibleName('View: Customer desk');
     await sidebar.getByRole('link', { name: 'New chat', exact: true }).click();
     await expect(page.getByTestId('basic-ui-unsupported')).toHaveCount(0);
