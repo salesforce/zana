@@ -262,11 +262,17 @@ export function ThreadTimeline({
   // A timeline that fits (or is already pinned) never scrolls, so opening it
   // or receiving a reply at the bottom must count as reading it.
   const latestRowId = viewRows.at(-1)?.id;
-  useEffect(() => {
+  const markVisibleBottom = useCallback(() => {
     const pane = paneRef.current;
-    if (!pane || !latestRowId || !isNearBottom(pane)) return;
+    if (!pane || document.hidden || pane.clientHeight === 0 || !isNearBottom(pane)) return;
     onReachedBottom?.();
-  }, [threadId, latestRowId, onReachedBottom]);
+  }, [onReachedBottom]);
+  useEffect(() => {
+    if (!latestRowId) return;
+    markVisibleBottom();
+    document.addEventListener('visibilitychange', markVisibleBottom);
+    return () => document.removeEventListener('visibilitychange', markVisibleBottom);
+  }, [threadId, latestRowId, markVisibleBottom]);
 
   const onScroll = useCallback(() => {
     const pane = paneRef.current;
@@ -287,8 +293,8 @@ export function ThreadTimeline({
       && Math.abs(pane.scrollTop - lastPinnedTopRef.current) < 1) return;
     setPinnedAway(!near);
     if (!near) setInitialOpen(false);
-    if (near) onReachedBottom?.();
-  }, [onReachedBottom, pin, stick]);
+    if (near) markVisibleBottom();
+  }, [markVisibleBottom, pin, stick]);
 
   const scrollToBottom = () => {
     const pane = paneRef.current;
@@ -297,7 +303,7 @@ export function ThreadTimeline({
     setLatestPageRequest(request => request + 1);
     setPinnedAway(false);
     setInitialOpen(true);
-    onReachedBottom?.();
+    markVisibleBottom();
   };
 
   const onMessageExpand = useCallback(() => {

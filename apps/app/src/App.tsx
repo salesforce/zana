@@ -59,6 +59,7 @@ import { ShortcutsHelp } from './components/ShortcutsHelp.js';
 import { AgentModalHost } from './components/AgentModalHost.js';
 import { ThreadModalHost } from './components/ThreadModalHost.js';
 import { SessionMoveDialog } from './components/SessionMoveDialog.js';
+import { BotReplyNotifications, useUnreadBotReplies } from './lib/bot-reply-notifications.js';
 import { QuickAccessDrawers } from './components/QuickAccessDrawers.js';
 import { HostInstallDrawer } from './components/HostInstallDrawer.js';
 import { Walkthrough } from './components/Walkthrough.js';
@@ -94,6 +95,7 @@ import {
   useUi,
   usePersonas,
   useUnreadInboxCount,
+  useInboxScopeProjectId,
   useInbox,
   useInboxRead,
   useUpdates,
@@ -300,6 +302,8 @@ function AppShell() {
     if (nav === 'suggestions' && !suggestionsEnabled) useUi.getState().setNav('home');
   }, [nav, suggestionsEnabled]);
   const unreadInbox = useUnreadInboxCount();
+  const replyNotifications = useUnreadBotReplies(useInboxScopeProjectId());
+  const unreadNotifications = unreadInbox + replyNotifications.length;
   const notificationsOpen = useUi((s) => s.notificationsDrawerOpen);
   // Count only LIVE followed agents — the same intersection the drawer renders —
   // so the badge can't say "3" while the drawer shows "0" after a relaunch
@@ -853,7 +857,7 @@ function AppShell() {
             compact={mobileNavigation.isCompact}
           />
         </>)}
-        {!mobileNavigation.isCompact && <TitlebarControls basic={basicUi} currentPageAvailable={basicPageAvailable} unread={unreadInbox}
+        {!mobileNavigation.isCompact && <TitlebarControls basic={basicUi} currentPageAvailable={basicPageAvailable} unread={unreadNotifications}
           favorites={favoriteCount} notificationsOpen={notificationsOpen}
           discoveryEnabled={projectsLoaded && !onboardingActive && !isScopedWindow()} />}
         <div id={MOBILE_THREAD_CONTROLS_ID} className="mobile-thread-controls-slot" />
@@ -877,9 +881,9 @@ function AppShell() {
             <button type="button" className="mobile-nav-notifications" onClick={() => {
               mobileNavigation.setDrawerOpen(false);
               useUi.getState().toggleNotificationsDrawer();
-            }} aria-label={unreadInbox > 0 ? `Notifications — ${unreadInbox} unread` : 'Notifications'}>
+            }} aria-label={unreadNotifications > 0 ? `Notifications — ${unreadNotifications} unread` : 'Notifications'}>
               <Bell size={18} aria-hidden="true" /> Notifications
-              {unreadInbox > 0 && <span className="nav-badge" aria-hidden="true">{unreadInbox > 99 ? '99+' : unreadInbox}</span>}
+              {unreadNotifications > 0 && <span className="nav-badge" aria-hidden="true">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}
             </button>
             <HelpToggle />
             <button type="button" className="mobile-nav-notifications" data-testid="mobile-help-videos" onClick={() => {
@@ -970,7 +974,7 @@ function AppShell() {
       <AgentModalHost />
       <ThreadModalHost />
       <SessionMoveDialog />
-      <QuickAccessDrawers />
+      <BotReplyNotifications.Provider value={replyNotifications}><QuickAccessDrawers /></BotReplyNotifications.Provider>
       <HostInstallDrawer />
       <OnboardingHost />
       {!onboardingActive && <WalkthroughHost />}
