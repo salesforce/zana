@@ -44,7 +44,8 @@ it('sends the native input and settings to a durable topic, preserving the reque
   expect(calls[1]).toEqual(calls[0]);
   expect(product.threads.send).toHaveBeenCalledWith('child',input,'auto',{model:'selected'});
   expect(open).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button',{name:'Open in side panel'}));
+  expect(document.querySelector('.bot-thread-replies')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Reply in thread'}));
   await waitFor(() => expect(open).toHaveBeenCalledWith('child','Bot · Scheduled update'));
 });
 
@@ -58,6 +59,8 @@ it('labels a bot post with its actual sender, timestamp and reply participants',
     {posts:[{...update, replies:3, participants:['bot','user']}],more:false});
   const { container } = render(<Chat/>);
   const link = await screen.findByRole('button', {name:'3 replies'});
+  expect(screen.queryByRole('button', {name:'Reply in thread'})).toBeNull();
+  expect(link.parentElement?.querySelectorAll('button')).toHaveLength(1);
   expect(screen.getByText('Scout')).toBeTruthy();
   expect(container.querySelector('time')?.dateTime).toBe('2026-06-10T12:00:00.000Z');
   expect(container.querySelector('.bot-post-day')?.textContent).toContain('2026');

@@ -43715,3 +43715,17 @@ body.resizing-col .thread-secondary-resizer:active::after {
 .is-bot-post .bot-thread-replies { margin: 4px 0 0; }
 .bot-reply-participants { --bot-author-size: 19px; display: inline-flex; align-items: center; gap: 2px; }
 .bot-reply-participants .bot-post-avatar { border-radius: 5px; }
+
+.bot-post-byline .bot-start-reply {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--bg-elevated);
+}
+@media (hover: hover) and (pointer: fine) {
+  .is-bot-post:not(:hover):not(:focus-within) .bot-start-reply { opacity: 0; pointer-events: none; }
+}

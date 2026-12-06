@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot as BotIcon, UserRound, MessageSquare, PanelRightOpen } from 'lucide-react';
+import { Bot as BotIcon, UserRound, MessageSquare } from 'lucide-react';
 import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import type { TimelineRow } from '@zana-ai/zcc-server-contract';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
@@ -123,6 +123,10 @@ export function useBotConversation(threadId: string, owner: string | undefined, 
         <AuthorAvatar author={post.author} bot={bot}/>
         <strong>{post.author === 'user' ? 'You' : bot.name}</strong>
         {at > 0 && <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{timeFormat.format(at)}</time>}
+        {!post.replies && <button type="button" className="bot-start-reply thread-message-action"
+          aria-label="Reply in thread" title="Reply in thread" onClick={() => void show(post)}>
+          <MessageSquare size={16} aria-hidden="true"/>
+        </button>}
       </div>
     </>;
   };
@@ -130,14 +134,14 @@ export function useBotConversation(threadId: string, owner: string | undefined, 
     const post = byId.get(rowId);
     if (!post) return null;
     const count = post.replies ?? 0;
-    const label = count ? count + (post.partialCount ? '+' : '') + (count === 1 && !post.partialCount ? ' reply' : ' replies') : 'Reply in thread';
+    if (!count) return null;
+    const label = count + (post.partialCount ? '+' : '') + (count === 1 && !post.partialCount ? ' reply' : ' replies');
     return <div className="bot-thread-replies">
       <button onClick={() => void show(post)} aria-description={bot && post.participants?.length
         ? 'Replies from ' + post.participants.map(author => author === 'bot' ? bot.name : 'you').join(' and ')
-        : undefined}>{count > 0 && post.participants?.length && bot
+        : undefined}>{post.participants?.length && bot
         ? <span className="bot-reply-participants">{post.participants.map(author => <AuthorAvatar key={author} author={author} bot={bot}/>)}</span>
         : <MessageSquare size={14}/>}<span>{label}</span></button>
-      <button onClick={() => void show(post)} aria-label="Open in side panel" title="Open in side panel"><PanelRightOpen size={15}/></button>
     </div>;
   };
   return { bot, feed, send, header, actions, controls: <>
