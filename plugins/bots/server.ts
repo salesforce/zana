@@ -1,7 +1,7 @@
 import { cronMatches, nextRoutineRun } from './src/cron.js';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { CLI_COMMANDS, runCli } from './src/cli.js';
-import { BotValidationError } from './src/model.js';
+import { BotValidationError, defaultBotColor } from './src/model.js';
 import { BotService, errorMessage } from './src/service.js';
 import { profileBot } from './src/profile-templates.js';
 import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
@@ -50,7 +50,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     if (role.kind === 'thread') return null;
     if (args.profile === true) return service.view(role.bot);
     const { id, name, color } = role.bot;
-    return { id, name, color, ...(role.kind === 'main' && { home: true }), ...(role.kind === 'topic' && { topicTitle: role.title }) };
+    return { id, name, color: color ?? defaultBotColor(id), ...(role.kind === 'main' && { home: true }), ...(role.kind === 'topic' && { topicTitle: role.title }) };
   });
   zcc.rpc.method('get', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));

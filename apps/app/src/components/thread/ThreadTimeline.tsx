@@ -42,7 +42,7 @@ import { ConversationWelcome } from '../ConversationWelcome.js';
 import { PaneEmptyState } from '../PaneEmptyState.js';
 
 export interface ThreadTimelineProps {
-  botConversation?: { actions(id: string): React.ReactNode; controls: React.ReactNode };
+  botConversation?: { header(id: string, at: number, firstOfDay: boolean): React.ReactNode; actions(id: string): React.ReactNode; controls: React.ReactNode };
   rows: TimelineRow[];
   status: string;
   thinking: ActiveThinking | null;
@@ -137,6 +137,19 @@ export function ThreadTimeline({
   const [pinnedAway, setPinnedAway] = useState(false);
   const [initialOpen, setInitialOpen] = useState(true);
   const viewRows = useMemo(() => buildTimelineViewRows(rows), [rows]);
+  const isBotConversation = Boolean(botConversation);
+  const dayStarts = useMemo(() => {
+    const starts = new Set<string>();
+    if (!isBotConversation) return starts;
+    let previousDay: string | undefined;
+    for (const row of viewRows) {
+      if (!row.id.startsWith('bot-post/') || !row.createdAt) continue;
+      const day = new Date(row.createdAt).toDateString();
+      if (day !== previousDay) starts.add(row.id);
+      previousDay = day;
+    }
+    return starts;
+  }, [viewRows, isBotConversation]);
   const showLoading = loading && viewRows.length === 0 && !loadError;
   const awaitingUser = waitingOnUser || timelineRowsAwaitUser(rows);
   const showWelcome = viewRows.length === 0 && !loading && !loadError && !archived && !awaitingUser
@@ -336,6 +349,7 @@ export function ThreadTimeline({
           showWelcome && <ConversationWelcome heading="h2" />
         ) : (
           <TimelineRows
+            botPostHeader={botConversation && (row => botConversation.header(row.id, row.createdAt, dayStarts.has(row.id)))}
             botPostActions={botConversation?.actions}
             rows={viewRows}
             historyPage={historyPage}

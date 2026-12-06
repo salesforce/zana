@@ -10,6 +10,7 @@ export type FeedPost = FeedRoot & {
   noticeSeq?: number;
   replies?: number;
   partialCount?: boolean;
+  participants?: Array<'bot' | 'user'>;
 };
 
 type Threads = ZccPluginApi['sdk']['threads'];
@@ -36,15 +37,23 @@ export async function homeNotices(threads: Threads, bot: Bot, pluginId: string):
 }
 
 export function countReplies(rows: PluginSdkThreadEventRow[]) {
-  let n = 0;
-  for (const row of rows) {
-    if (row.type === 'system/plugin/message') { n++; continue; }
-    if (row.type === 'turn/input/accepted') { n++; continue; }
-    const item = record(record(row.payload).item);
-    if (item.type === 'agentMessage' && item.text && item.phase !== 'commentary') n++;
+  const participants = new Set<'bot' | 'user'>();
+  let messages = 0;
+  const truncated = rows.length === 500;
+  // Count in sequence order. The original post is the first message in a complete window.
+  for (const row of [...rows].sort((a, b) => a.seq - b.seq)) {
+    const payload = record(row.payload);
+    const item = record(payload.item);
+    let author: 'bot' | 'user' | undefined;
+    if (row.type === 'turn/input/accepted') author = 'user';
+    else if (row.type === 'item/completed' && item.type === 'agentMessage' && item.text && item.phase !== 'commentary') author = 'bot';
+    else if (row.type !== 'system/plugin/message') continue;
+    // A plugin delivery can come from a job, routine, or another bot. Only
+    // show an avatar when this transcript identifies the participant.
+    if (messages > 0 && author) participants.add(author);
+    messages++;
   }
-  // A truncated tail may no longer contain the root, so report a lower bound.
-  return { replies: Math.max(0, n - 1), partialCount: rows.length === 500 };
+  return { replies: Math.max(0, messages - 1), partialCount: truncated, participants: [...participants] };
 }
 
 export async function conversationFeed(threads: Threads, bot: Bot, pluginId: string, limit: number) {

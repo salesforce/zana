@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquare, PanelRightOpen } from 'lucide-react';
+import { Bot as BotIcon, UserRound, MessageSquare, PanelRightOpen } from 'lucide-react';
 import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import type { TimelineRow } from '@zana-ai/zcc-server-contract';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
@@ -16,11 +16,23 @@ interface Post {
   noticeSeq?: number;
   replies?: number;
   partialCount?: boolean;
+  participants?: Array<'bot' | 'user'>;
   imagePaths?: string[];
 }
-type Identity = { id: string; name: string; home?: boolean };
+type Identity = { id: string; name: string; color?: string; home?: boolean };
 type Feed = { posts: Post[]; more: boolean };
 const empty: Feed = { posts: [], more: false };
+
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+
+function AuthorAvatar({ author, bot }: { author: Post['author']; bot: Identity }) {
+  const isBot = author === 'bot';
+  return <span className={'bot-post-avatar' + (isBot ? ' is-bot' : '')} title={isBot ? bot.name : 'You'}
+    style={isBot && bot.color ? { backgroundColor:bot.color } : undefined} aria-hidden="true">
+    {isBot ? <BotIcon/> : <UserRound/>}
+  </span>;
+}
 
 export function mergeBotPosts(rows: TimelineRow[], posts: Post[], home: string) {
   if (!posts.length) return rows;
@@ -102,17 +114,33 @@ export function useBotConversation(threadId: string, owner: string | undefined, 
   }
 
   const byId = useMemo(() => new Map(feed.posts.map(post => ['bot-post/' + post.id, post])), [feed]);
+  const header = (rowId: string, at: number, firstOfDay: boolean) => {
+    const post = byId.get(rowId);
+    if (!post || !bot) return null;
+    return <>
+      {firstOfDay && at > 0 && <div className="bot-post-day"><span>{dayFormat.format(at)}</span></div>}
+      <div className="bot-post-byline">
+        <AuthorAvatar author={post.author} bot={bot}/>
+        <strong>{post.author === 'user' ? 'You' : bot.name}</strong>
+        {at > 0 && <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{timeFormat.format(at)}</time>}
+      </div>
+    </>;
+  };
   const actions = (rowId: string) => {
     const post = byId.get(rowId);
     if (!post) return null;
     const count = post.replies ?? 0;
     const label = count ? count + (post.partialCount ? '+' : '') + (count === 1 && !post.partialCount ? ' reply' : ' replies') : 'Reply in thread';
     return <div className="bot-thread-replies">
-      <button onClick={() => void show(post)}><MessageSquare size={14}/>{label}</button>
+      <button onClick={() => void show(post)} aria-description={bot && post.participants?.length
+        ? 'Replies from ' + post.participants.map(author => author === 'bot' ? bot.name : 'you').join(' and ')
+        : undefined}>{count > 0 && post.participants?.length && bot
+        ? <span className="bot-reply-participants">{post.participants.map(author => <AuthorAvatar key={author} author={author} bot={bot}/>)}</span>
+        : <MessageSquare size={14}/>}<span>{label}</span></button>
       <button onClick={() => void show(post)} aria-label="Open in side panel" title="Open in side panel"><PanelRightOpen size={15}/></button>
     </div>;
   };
-  return { bot, feed, send, actions, controls: <>
+  return { bot, feed, send, header, actions, controls: <>
     {error && <p role="alert">{error} <button onClick={() => setRetry(value => value + 1)}>Retry</button></p>}
     {feed.more && <button type="button" onClick={() => setLimit(value => value + 20)}>Show older posts</button>}
   </> };

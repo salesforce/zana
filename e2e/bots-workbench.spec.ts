@@ -840,6 +840,12 @@ test('Bot Home posts through the native composer and opens only explicit replies
   const topic = feed.getByRole('article').filter({ hasText: rootMessage });
   await expect(topic.getByText(rootMessage, { exact: true })).toBeVisible();
   await expect(topic.getByRole('img', { name: /^pasted-.*\.png$/ })).toBeVisible();
+  const userByline = topic.locator('.bot-post-byline');
+  await expect(userByline.getByText('You', { exact: true })).toBeVisible();
+  await expect(userByline.getByTitle('You', { exact: true })).toBeVisible();
+  await expect(userByline.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+  await expect(userByline.locator('time')).toHaveText(/\d/);
+  await expect(feed.locator('.bot-post-day').first()).toBeVisible();
   const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
   await expect(nativeChat).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('bot-home-native-composer.png') });
@@ -849,7 +855,11 @@ test('Bot Home posts through the native composer and opens only explicit replies
   await nativeChat.getByTestId('thread-command-input').fill(followUp);
   await nativeChat.getByTestId('thread-command-send').click();
   await expect(nativeChat.getByText(followUp, { exact: true })).toBeVisible();
-  await expect(topic.getByRole('button', { name: /^[2-9] replies$/ })).toBeVisible();
+  const countedReplies = topic.getByRole('button', { name: /^[2-9] replies$/ });
+  await expect(countedReplies).toBeVisible();
+  const participants = countedReplies.locator('.bot-reply-participants');
+  await expect(participants.getByTitle('You', { exact: true })).toBeVisible();
+  await expect(participants.getByTitle(bot, { exact: true })).toBeVisible();
 
   await botsRpc(page, 'addRoutine', { bot, routine: {
     name: 'Review agenda', kind: 'reminder', cron: '0 9 * * 1-5', prompt: update, enabled: false
@@ -857,6 +867,11 @@ test('Bot Home posts through the native composer and opens only explicit replies
   expect(await botsRpc(page, 'runRoutine', { bot, routineId: 'review-agenda' })).toMatchObject({ threadId: homeThreadId });
   const notice = feed.getByRole('article').filter({ hasText: update });
   await expect(notice.getByText(update, { exact: true })).toBeVisible();
+  const botByline = notice.locator('.bot-post-byline');
+  await expect(botByline.getByText(bot, { exact: true })).toBeVisible();
+  await expect(botByline.getByTitle(bot, { exact: true })).toBeVisible();
+  await expect(botByline.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+  await expect(botByline.locator('time')).toHaveText(/\d/);
   await replyButton(notice).click();
   await expect(nativeChat.getByText(update, { exact: true })).toBeVisible();
   await expect(nativeChat.getByText(followUp, { exact: true })).toHaveCount(0);
@@ -881,7 +896,9 @@ test('Bot Home posts through the native composer and opens only explicit replies
     ]) })
   }));
 
-  await replyButton(topic).click();
+  await page.getByTestId('thread-secondary-hide').click();
+  await expect(nativeChat).toHaveCount(0);
+  await countedReplies.click();
   await expect(nativeChat.getByText(followUp, { exact: true })).toBeVisible();
   await expect(nativeChat.getByText(updateReply, { exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(homeUrl);
