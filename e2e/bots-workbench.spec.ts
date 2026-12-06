@@ -882,7 +882,7 @@ test('Bot Home posts through the native composer and opens only explicit replies
   await startReply.focus();
   await expect(startReply).toBeFocused();
   await expect(startReply).toHaveCSS('opacity', '1');
-  await input.focus();
+  await nativeChat.getByTestId('thread-command-input').focus();
   await expect(startReply).toHaveCSS('opacity', '0');
   await notice.hover();
   await expect(startReply).toHaveCSS('opacity', '1');
