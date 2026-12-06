@@ -150,7 +150,8 @@ describe('CLI Agent terminal provider', () => {
   it('releases the lease and restores the standard terminal if a plugin throws', async () => {
     register(() => { throw new Error('test terminal failed'); });
     render(<PersistentTerminal session={session} target={null} area="a" />, { onCaughtError: () => {} });
-    expect(await screen.findByText('Host terminal one')).toBeTruthy();
-    expect(closeAttachment).toHaveBeenCalledExactlyOnceWith('lease');
+    // The boundary can render its fallback before the attachment effect cleans up.
+    await waitFor(() => expect(closeAttachment).toHaveBeenCalledExactlyOnceWith('lease'));
+    expect(screen.getByText('Host terminal one')).toBeTruthy();
   });
 });
