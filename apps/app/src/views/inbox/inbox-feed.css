@@ -370,3 +370,41 @@
     justify-self: start;
   }
 }
+
+/* Full-width detail mirrors the feed page: same left gutter, same heading
+   scale and a header/dock spanning the page, so opening an entry reads as the
+   same surface instead of jumping to a centred column. Prose keeps a reading
+   measure. */
+.inbox-view[data-full-width='true'] > .inbox-view-detail {
+  container-type: inline-size;
+}
+
+.inbox-view[data-full-width='true'] .inbox-detail {
+  --inbox-feed-gutter: clamp(14px, 4cqw, 48px);
+  max-width: none;
+  margin: 0;
+  padding: 0 var(--inbox-feed-gutter) 48px;
+}
+
+.inbox-view[data-full-width='true'] .inbox-detail:has(> .inbox-detail-dock) {
+  padding-bottom: 0;
+}
+
+.inbox-view[data-full-width='true'] .inbox-detail .inbox-detail-header {
+  margin: 0 calc(-1 * var(--inbox-feed-gutter)) 4px;
+  padding: 24px var(--inbox-feed-gutter) 12px;
+}
+
+.inbox-view[data-full-width='true'] .inbox-detail .inbox-detail-title {
+  font-size: 28px;
+  letter-spacing: -0.03em;
+}
+
+.inbox-view[data-full-width='true'] .inbox-detail :is(.inbox-detail-context, .inbox-detail-comments) {
+  max-width: 860px;
+}
+
+.inbox-view[data-full-width='true'] .inbox-detail-dock {
+  margin-inline: calc(-1 * var(--inbox-feed-gutter));
+  padding-inline: var(--inbox-feed-gutter);
+}
