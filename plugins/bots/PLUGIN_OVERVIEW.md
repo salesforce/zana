@@ -1,10 +1,10 @@
-Give your bot a name and a role. Choose a starter role or write your own. Other bots, threads and the CLI can message its **Home**. Use **New chat** to start a local topic with its own conversation history.
+Give your bot a name and a role. Choose a starter role or write your own. Other bots, threads and the CLI can message its **Home**.
 
 Bots are always available. In the sidebar’s **Bots** section, choose **New bot** to create your first bot.
 
 ## What you get
 
-- **Conversations.** Open a bot’s profile to start or reopen a topic. A new topic uses the personality saved when you create it and the local provider’s permissions.
+- **Conversations.** Select a bot in the sidebar and send a message to start a discussion. Click a reply count to continue that discussion in the side panel. A new topic uses the personality saved when you create it and the local provider’s permissions.
 - **Routines.** Schedule a one-time reminder with a date and time, or choose a recurring schedule and time zone. Routines created in a topic report back there. Fixed reminders and price checks use zero model calls and can recur every ten minutes. AI routines can recur every fifteen minutes and report new results. Expand **Recent runs** to check delivery. A missed one-time reminder runs when Zana is next running.
 - **Background jobs.** A bot can delegate independent work to a hidden thread. It returns its result to the conversation that requested it. A request ID lets the bot recover an existing job after a lost acknowledgement. Home and topics can check their own jobs with `bot_job_status`. An already-open conversation can use `zcc bots job status <child-thread-id> --file <relative-path> --json` to read the same result.
 - **Memory and files.** Open **Library** to review and correct memories, remember a completed reply, or open a file from its producing conversation. File browsing and reviewed memory use the matching desktop and Memory plugin versions.

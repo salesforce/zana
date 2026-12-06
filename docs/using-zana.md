@@ -294,11 +294,9 @@ can open the panel with a draft so you can review the prompt before sending it.
 ## Personal bots
 
 Open **Bots** in the sidebar and choose **New bot** to set up a personal assistant.
-**Home** is the bot’s ongoing conversation. Use **New chat** under **Conversations**
-to keep a task in a named topic on this machine. A topic uses its local provider’s
-permission settings. Its background tasks and routine results return to that topic.
+Select a bot in the sidebar to open **Home**, its ongoing conversation. Send a message, file, or image to start a discussion. Click the reply count to read or respond in the side panel. On a post with no replies, use **Reply in thread** to start one.
 
-Select a bot in the sidebar to open its agent pane. Use the thread composer to start a discussion, including files and images. Click the reply count or **Open in side panel** to follow up while keeping the feed visible. Jobs and routines started in a request return to that request. Independent updates and reminders delivered to Home appear as separate messages you can reply to. **Overview → Conversations** still opens Home and older named topics.
+A discussion uses its local provider’s permission settings. Its background jobs and routine results return to that discussion. Independent updates and reminders delivered to Home appear as separate posts.
 
 On the bot’s **Overview** tab, find **Routines**. Set a one-time reminder or use an explicit time zone for recurring
 work. Fixed reminders run without an AI turn. Start a turn in a topic before

@@ -676,39 +676,52 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(regularCard.locator('.bt-av')).toHaveCount(0);
 });
 
-test('a bot creates a local topic from its profile, reopens it and delivers a reminder there', async ({ app, home }) => {
+test('Bot Home opens a topic with its reminder while the profile leaves chat creation to Home', async ({ app, home }) => {
   const page = app.window;
-  const endpoint = (path: string) => new URL(path, page.url()).href;
-  const rpc = async (method: string, args: Record<string, unknown>) => {
-    const response = await page.request.post(endpoint('/api/v1/plugin-apps/bots/rpc'), { data: { method, args } });
-    expect(response.ok(), await response.text()).toBe(true);
-    return (await response.json()).value;
-  };
   const path = join(home, 'topic-project');
   mkdirSync(path);
-  const registered = await page.request.post(endpoint('/api/v1/projects'), { data: { path } });
+  const registered = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(registered.ok()).toBe(true);
   const projectId = (await registered.json()).project.id;
   const bot = 'Meeting assistant';
-  await rpc('create', { name: bot, projectId, providerId: 'fake' });
-  await openBotsPanel(page);
-  await page.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Meeting assistant/ }).click();
-  const section = page.getByRole('region', { name: 'Conversations', exact: true });
-  await section.getByRole('button', { name: 'New chat' }).click();
-  await section.getByLabel('Conversation title').fill('December meetings');
-  await section.getByRole('button', { name: 'Create chat' }).click();
-  await expect.poll(async () => (await rpc('topics', { bot })).length).toBe(1);
-  const [{ threadId }] = await rpc('topics', { bot });
-  const main = await rpc('openThread', { bot });
-  expect(threadId).not.toBe(main.threadId);
-  await rpc('addRoutine', { bot, topicThreadId: threadId, routine: {
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+  const panel = await openBotsPanel(page);
+  await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Meeting assistant/ }).click();
+  const overview = panel.getByRole('tabpanel', { name: 'Overview' });
+  await expect(overview.getByRole('region', { name: 'Routines', exact: true })).toBeVisible();
+  await expect(overview.getByRole('region', { name: 'Conversations', exact: true })).toHaveCount(0);
+  await expect(overview.getByRole('button', { name: 'New chat', exact: true })).toHaveCount(0);
+
+  const sidebar = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  await sidebar.getByRole('button', { name: /^Meeting assistant/ }).click();
+  await expect(page).toHaveURL(botHomeRoute);
+  const homeUrl = page.url();
+  const input = page.getByTestId('thread-command-input');
+  await expect(input).toBeVisible();
+  await input.fill('December meetings');
+  await page.getByTestId('thread-command-send').click();
+  const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
+  const post = feed.getByRole('article').filter({ hasText: 'December meetings' });
+  await expect(post.getByRole('button', { name: '1 reply', exact: true })).toBeVisible();
+  const [{ threadId }] = await botsRpc(page, 'topics', { bot });
+  expect(threadId).toBeTruthy();
+  expect(homeUrl).not.toContain(threadId);
+
+  await botsRpc(page, 'addRoutine', { bot, topicThreadId: threadId, routine: {
     name: 'Check notes', runAt: new Date(Date.now() + 86400000).toISOString(), kind: 'reminder', prompt: 'Bring the December notes.'
   } });
-  expect(await rpc('runRoutine', { bot, routineId: 'check-notes' })).toMatchObject({ threadId });
-  await route(page, '/threads/' + threadId);
-  await expect(page.getByTestId('thread-timeline').getByText('Bring the December notes.', { exact: true })).toBeVisible();
+  expect(await botsRpc(page, 'runRoutine', { bot, routineId: 'check-notes' })).toMatchObject({ threadId });
+  await expect(feed.getByText('Bring the December notes.', { exact: true })).toHaveCount(0);
+  const replies = post.getByRole('button', { name: '2 replies', exact: true });
+  await replies.click();
+  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  const reminder = nativeChat.getByText('Bring the December notes.', { exact: true });
+  await expect(reminder).toBeVisible();
   await page.reload();
-  expect((await rpc('openTopic', { bot, threadId })).threadId).toBe(threadId);
-  await expect(page.getByTestId('thread-timeline').getByText('Bring the December notes.', { exact: true })).toHaveCount(1);
+  await replies.click();
+  await expect(page).toHaveURL(homeUrl);
+  expect((await botsRpc(page, 'openTopic', { bot, threadId })).threadId).toBe(threadId);
+  await expect(reminder).toHaveCount(1);
 });
 
 test('Library saves a reviewed reply and opens a file from the selected bot conversation', async ({ app, home }) => {
