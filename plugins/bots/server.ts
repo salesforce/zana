@@ -70,6 +70,14 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     const { threadId } = await service.openMainThread(ref(record(raw)));
     return { threadId };
   });
+  zcc.rpc.method('conversationFeed', raw => {
+    const args = record(raw);
+    return service.conversation(ref(args), args.limit);
+  });
+  zcc.rpc.method('openConversationPost', raw => {
+    const args = record(raw);
+    return service.openConversationPost(ref(args), args.requestId, args.text, args.noticeSeq, args.notice === true);
+  });
   zcc.rpc.method('topics', raw => service.topics(ref(record(raw))));
   zcc.rpc.method('createTopic', raw => {
     const args = record(raw);

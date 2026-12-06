@@ -285,11 +285,10 @@ export function createAttachedProductPluginService(
     },
     listThreadEvents: async ({ threadId, limit, types, order }) => {
       const cap = Math.min(500, Math.max(1, Math.floor(limit ?? 500)));
-      const rows = listConversationThreadEventsWindow(ctx.db, threadId, { limit: cap });
-      const filtered =
-        types && types.length > 0 ? rows.filter((row) => types.includes(row.type)) : rows;
-      const mapped = filtered.map((row) => ({
+      const rows = listConversationThreadEventsWindow(ctx.db, threadId, { limit: cap, ...(types?.length && { type: types }) });
+      const mapped = rows.map((row) => ({
         seq: row.sequence,
+        createdAt: row.createdAt,
         type: row.type,
         payload: row.payload
       }));

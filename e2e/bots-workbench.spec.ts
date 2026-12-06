@@ -13,6 +13,7 @@ const exec = promisify(execFile);
 const harness = makeFakeAgentBinary({ profile: 'claude', sequence: 'work-then-idle' });
 test.afterAll(() => harness.cleanup());
 const initialConfig = { sponsorPromptDismissed: true, claudeBinary: harness.path, defaultHarness: 'claude', defaultThreadProviderId: 'fake' };
+const botConversationRoute = /\/plugins\/bots\/bots\/[^/?#]+\/conversation$/;
 test.use({ initialConfig, launchEnv: { ZCC_FAKE_PROVIDER: '1', ZCC_E2E_PEER_BOOT_KEY_HEX: randomBytes(32).toString('hex') } });
 
 async function route(page: Page, path: string) {
@@ -132,8 +133,8 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   await expect(machines).toBeVisible();
   await section.getByRole('button', { name: 'Bots', exact: true }).click();
   await rows.first().click();
-  await expect(page).toHaveURL(/\/threads\//);
-  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+  await expect(page).toHaveURL(botConversationRoute);
+  await expect(page.getByRole('tab', { name: 'Conversation', exact: true })).toHaveAttribute('aria-selected', 'true');
 
   const menu = page.getByRole('dialog', { name: 'Organize bots' });
   await organizeBots(page).click();
@@ -281,7 +282,7 @@ test('Advanced bot row actions appear on hover and keyboard focus', async ({ app
   await expect(actions).toHaveCSS('opacity', '1');
   await page.keyboard.press('Enter');
   const menu = section.getByRole('dialog', { name: 'Actions for Menu Bot' });
-  await expect(menu.getByRole('button', { name: 'Open chat' })).toBeFocused();
+  await expect(menu.getByRole('button', { name: 'Open Home chat' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(actions).toBeFocused();
@@ -532,7 +533,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await overflow.hover();
   await expect(actions).toHaveCSS('opacity', '1');
   await actions.click();
-  await expect(botMenu.getByRole('button', { name: 'Open chat' })).toBeFocused();
+  await expect(botMenu.getByRole('button', { name: 'Open Home chat' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(botMenu).toHaveCount(0);
   await expect(actions).toBeFocused();
@@ -552,6 +553,13 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(row).toHaveCount(0);
   await search.fill('coach');
   await row.click();
+  await expect(page).toHaveURL(botConversationRoute);
+  await expect(page.getByRole('tab', { name: 'Conversation', exact: true })).toHaveAttribute('aria-selected', 'true');
+  const openHome = async () => {
+    await row.click({ button: 'right' });
+    await sidebar.getByRole('dialog', { name: 'Actions for Demo Coach' }).getByRole('button', { name: 'Open Home chat' }).click();
+  };
+  await openHome();
   await expect(page).toHaveURL(/\/threads\/[^/?#]+/);
   await expect(row).toHaveAttribute('aria-current', 'page');
   await expect(row.locator('.bt-name')).toHaveCSS('font-weight', '650');
@@ -591,7 +599,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const threadRead = (url: URL) => url.href === api || url.href.split('?')[0] === api + '/timeline';
   await page.route(threadRead, async route => { await gate; await route.continue(); });
   try {
-    await row.click();
+    await openHome();
     const detail = page.getByTestId('thread-detail');
     await expect(detail.getByRole('status').filter({ hasText: 'Loading conversation' })).toBeVisible();
     await expect(detail.locator('h1')).toHaveText('');
@@ -804,6 +812,64 @@ async function botsRpc(page: Page, method: string, args?: Record<string, unknown
   return (await response.json()).value;
 }
 
+test('Bot Conversation posts messages and keeps native replies with the right feed entry', async ({ app, home }, testInfo) => {
+  const page = app.window;
+  const path = join(home, 'conversation-feed');
+  mkdirSync(path);
+  const registration = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(registration.ok()).toBe(true);
+  const projectId = (await registration.json()).project.id;
+  const bot = 'Feed assistant';
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+  const sidebar = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  await sidebar.getByRole('button', { name: /^Feed assistant/ }).click();
+  await expect(page).toHaveURL(botConversationRoute);
+  const feed = page.getByRole('region', { name: 'Feed assistant conversation' });
+  const input = feed.getByRole('textbox', { name: 'Post to Feed assistant' });
+  await expect(input).toBeVisible();
+  const rootMessage = 'Prepare a briefing for the design review.';
+  const followUp = 'Include the decisions from last week.';
+  const update = 'New agenda published for the review.';
+  await input.fill(rootMessage);
+  await feed.getByRole('button', { name: 'Send message' }).click();
+  await expect(input).toHaveValue('');
+  const topic = feed.getByRole('article').filter({ hasText: rootMessage });
+  await expect(topic.getByText(rootMessage, { exact: true })).toBeVisible();
+  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  await expect(nativeChat.getByText(rootMessage, { exact: true })).toBeVisible();
+  await nativeChat.getByTestId('thread-command-input').fill(followUp);
+  await nativeChat.getByTestId('thread-command-send').click();
+  await expect(nativeChat.getByText(followUp, { exact: true })).toBeVisible();
+  await expect(topic.getByRole('button', { name: /^[2-9]\d* replies$/ })).toBeVisible();
+
+  await botsRpc(page, 'addRoutine', { bot, routine: {
+    name: 'Review agenda', kind: 'reminder', cron: '0 9 * * 1-5', prompt: update, enabled: false
+  } });
+  const { threadId: homeThreadId } = await botsRpc(page, 'runRoutine', { bot, routineId: 'review-agenda' });
+  const notice = feed.getByRole('article').filter({ hasText: update });
+  await expect(notice.getByText(bot, { exact: true })).toBeVisible();
+  await notice.getByRole('button', { name: 'Reply in thread' }).click();
+  await expect(nativeChat.getByText(update, { exact: true })).toBeVisible();
+  await expect(nativeChat.getByText(followUp, { exact: true })).toHaveCount(0);
+  const updateReply = 'Thanks, I will bring the notes.';
+  await nativeChat.getByTestId('thread-command-input').fill(updateReply);
+  await nativeChat.getByTestId('thread-command-send').click();
+  await expect(nativeChat.getByText(updateReply, { exact: true })).toBeVisible();
+  const readPosts = async () => (await botsRpc(page, 'conversationFeed', { bot })).posts as Array<{text: string; threadId?: string}>;
+  const posts = await readPosts();
+  const messageTopic = posts.find(post => post.text === rootMessage)?.threadId;
+  const updateTopic = posts.find(post => post.text === update)?.threadId;
+  expect(messageTopic).toBeTruthy();
+  expect(updateTopic).toBeTruthy();
+  expect(new Set([homeThreadId, updateTopic, messageTopic]).size).toBe(3);
+
+  await topic.getByRole('button', { name: 'Open in side panel' }).click();
+  await expect(nativeChat.getByText(followUp, { exact: true })).toBeVisible();
+  await expect(nativeChat.getByText(updateReply, { exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(botConversationRoute);
+  await page.screenshot({ path: testInfo.outputPath('bot-conversation-and-replies.png') });
+});
+
 async function verifyPastedScreenshot(nativeChat: Locator): Promise<void> {
   const screenshot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB7sAAAAASUVORK5CYII=';
   await nativeChat.getByTestId('thread-command-input').evaluate((field, data) => {
@@ -829,8 +895,8 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
   const panel = await openBotsPanel(page);
   for (const name of ['Zana Helper', 'Custom bot']) {
     await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: new RegExp('^' + name) }).click();
-    await expect(panel.getByRole('tablist', { name: name + ' sections' }).getByRole('tab')).toHaveText(['Overview', 'Library', 'Vault', 'Settings']);
-    const chat = panel.getByRole('button', { name: 'Chat', exact: true });
+    await expect(panel.getByRole('tablist', { name: name + ' sections' }).getByRole('tab')).toHaveText(['Conversation', 'Overview', 'Library', 'Vault', 'Settings']);
+    const chat = panel.getByRole('tabpanel', { name: 'Overview' }).getByRole('button', { name: 'Home', exact: true });
     await chat.click();
     const sidePanel = page.getByTestId('thread-secondary-panel');
     const conversationTab = sidePanel.getByRole('button', { name, exact: true });
@@ -957,7 +1023,7 @@ test('the Bot activity tab shows live work and opens the routine result', async 
 test.describe('Custom views', () => {
   test.use({ initialConfig: { ...initialConfig, customViewsEnabled: true } });
 
-  test('Engineering offers installed starter bots and links to the real directory', async ({ app }) => {
+  test('Engineering offers installed starter bots and links to the real directory', async ({ app }, testInfo) => {
     const page = app.window;
     const section = page.getByRole('region', { name: 'Pinned bots' });
     const rpc = async (method: string, args: unknown) => {
@@ -972,7 +1038,9 @@ test.describe('Custom views', () => {
     await expect(section.getByText('Release Scout impostor')).toHaveCount(0);
     await expect(page.getByTestId('sidebar-projects-heading')).toBeVisible();
     await section.getByRole('button',{name:'Release Scout',exact:true}).click();
-    await expect(page).toHaveURL(/\/thread[s]?\//);
+    await expect(page).toHaveURL(botConversationRoute);
+    await expect(page.getByRole('tab', { name: 'Conversation', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await page.screenshot({ path: testInfo.outputPath('pinned-bot-conversation.png') });
     await profileBotDirectory(page).click();
     const panel=page.locator('.bt-root');
     await panel.getByRole('button',{name:/New bot/i}).click();
