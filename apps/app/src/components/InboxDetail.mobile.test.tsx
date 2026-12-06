@@ -185,7 +185,7 @@ it('routes labeled actions to the existing keep, save, export, launch and delete
   await waitFor(() => expect(state.save).toHaveBeenCalledWith(expect.objectContaining({ sourceEntryId: 'one' }), 'one'));
   actions(); fireEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
   await waitFor(() => expect(state.exportPdf).toHaveBeenCalled());
-  actions(); fireEvent.click(screen.getByRole('button', { name: 'New agent from this message' }));
+  actions(); fireEvent.click(screen.getByRole('button', { name: 'New Chat from this message' }));
   expect(screen.getByTestId('launcher').textContent).toContain('The useful summary.');
   actions(); fireEvent.click(screen.getByRole('button', { name: 'Delete message' }));
   expect(state.remove).toHaveBeenCalledWith('one');
@@ -197,7 +197,7 @@ it('keeps saved/kept state and project availability honest in the action sheet',
   actions();
   expect(screen.getByRole('button', { name: 'Saved for later' }).hasAttribute('disabled')).toBe(true);
   expect(screen.getByRole('button', { name: 'Remove keep flag' }).getAttribute('aria-pressed')).toBe('true');
-  expect(screen.queryByRole('button', { name: 'New agent from this message' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New Chat from this message' })).toBeNull();
 });
 
 it('does not offer export/save for an empty entry, and shows failed document reads without desktop openers', async () => {

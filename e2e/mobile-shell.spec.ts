@@ -364,7 +364,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await expect(drawer.locator('.mobile-nav-brand')).toHaveText('Zana');
       await expect(drawer.locator('[data-sortable-nav-id]')).toHaveCount(0);
       await expect(drawer.locator('.sidebar-resizer')).toHaveCount(0);
-      await expect(drawer.getByRole('link', { name: 'New agent', exact: true })).toBeVisible();
+      await expect(drawer.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
       await expect(drawer.getByTestId('mobile-nav-inbox')).toBeVisible();
       const overviewShortcut = drawer.getByTestId('mobile-nav-agents');
       await expect(overviewShortcut).toHaveAttribute('href', '/agents');
@@ -409,7 +409,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
         await expect(phone.getByRole('button', { name: 'Squads view', exact: true })).toBeVisible();
         await boardView.click();
         const newAgent = phone.getByTestId('agents-board-new-thread');
-        await expect(newAgent).toHaveAttribute('aria-label', 'New agent');
+        await expect(newAgent).toHaveAttribute('aria-label', 'New Chat');
         const newAgentBox = (await newAgent.boundingBox())!;
         const pageHeaderBox = (await phone.locator('.titlebar').boundingBox())!;
         expect(newAgentBox.height).toBeGreaterThanOrEqual(44);
@@ -572,15 +572,15 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
     expect(await phone.evaluate(() => localStorage.getItem('zcc.sidebarCollapsed'))).toBe('1');
     await phone.setViewportSize({ width: 390, height: 844 });
     await expect(phone.locator('.app-shell')).toHaveAttribute('data-mobile', 'true');
-    // The compact row moves New agent into its overflow menu, preserving the
+    // The compact row moves New Chat into its overflow menu, preserving the
     // project selection and handing focus back to the ordinary launcher.
     await openNavigation();
     await drawer.getByRole('button', { name: 'Tools', exact: true }).click();
     await drawer.getByRole('button', { name: 'Projects', exact: true }).click();
     await drawer.getByRole('button', { name: 'Project actions for mobile-project', exact: true }).click();
-    await drawer.getByRole('button', { name: 'New agent', exact: true }).click();
+    await drawer.getByRole('button', { name: 'New Chat', exact: true }).click();
     await expect(drawer).toBeHidden();
-    const launcher = phone.getByRole('dialog', { name: 'New agent', exact: true });
+    const launcher = phone.getByRole('dialog', { name: 'New Chat', exact: true });
     await expect(launcher).toBeVisible();
     await phone.keyboard.press('Escape');
     await expect(launcher).toBeHidden();

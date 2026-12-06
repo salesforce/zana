@@ -127,7 +127,7 @@ error names the missing Personas; fix or remove the slot in **Settings > Squads*
 If a worker exits with an error, its card stays on the Agents board until you
 dismiss it, the run shows a warning with the exit code, and you can press
 **Restart** on the card to rejoin the Squad. A failed run shows why it failed in
-the run detail and the Inbox. **Settings > Squads > Launch** opens the New Agent
+the run detail and the Inbox. **Settings > Squads > Launch** opens the New Chat
 dialog with that Squad already chosen.
 
 Read the step-by-step guide: https://zana-ide.com/docs/squads-start/

@@ -81,7 +81,7 @@ export function ThreadNewTabView({
     search.split(/\s+/).every((term) => terms.some((value) => value.toLocaleLowerCase().includes(term)));
   const visibleRecents = recents.slice(0, THREAD_RECENT_ITEMS_VISIBLE_LIMIT);
   const essentials = [
-    { id: 'agent', title: 'New agent', icon: Bot, visible: Boolean(onOpenAgent), run: onOpenAgent },
+    { id: 'agent', title: 'New Chat', icon: Bot, visible: Boolean(onOpenAgent), run: onOpenAgent },
     { id: 'browser', title: 'Open browser', icon: Globe, visible: desktop, run: onOpenBrowser },
     { id: 'explorer', title: 'Open Explorer', icon: FolderTree, visible: allowExplorer, run: onOpenExplorer },
     { id: 'inbox', title: 'Open Inbox', icon: Inbox, visible: allowInbox, run: onOpenInbox },

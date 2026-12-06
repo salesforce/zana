@@ -87,7 +87,7 @@ test('Inbox defaults to full-width, remembers layout choices, and shares item st
   await inbox.getByRole('button', { name: 'Needs action' }).click();
   await expect(brief).toHaveCount(0);
   await inbox.getByRole('button', { name: 'Fix with agent' }).click();
-  const draft = win.getByRole('dialog', { name: 'New agent' });
+  const draft = win.getByRole('dialog', { name: 'New Chat' });
   await expect(draft).toBeVisible();
   const prompt = draft.locator('[contenteditable="true"]');
   await expect(prompt).toBeEditable();

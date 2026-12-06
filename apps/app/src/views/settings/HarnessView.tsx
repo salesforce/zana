@@ -380,7 +380,7 @@ function HarnessCliSettings({
                 onConfigDraft({ ...config, ...patch });
                 void onUpdate(patch);
               }}
-              label={`Show ${h.label} in the New Agent modal`}
+              label={`Show ${h.label} in the New Chat modal`}
             />
           ) : (
             <span className="opener-row-always" title="Always available">

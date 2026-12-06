@@ -6,7 +6,7 @@ Launched in a few steps.
 
 Before you start, you need a Project open in Zana and one signed-in agent tool. Claude is the recommended choice.
 
-Click New agent, and under Launch mode, choose Squad.
+Click New Chat, and under Launch mode, choose Squad.
 
 Pick Research Squad. It has two Low-tier investigators, a good fit for comparing options.
 

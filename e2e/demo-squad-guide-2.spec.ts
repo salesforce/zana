@@ -70,7 +70,7 @@ test('demo: your first Squad run', async ({ app }) => {
     await demo.flash();
 
     // --- 01 Open the Squad composer ---
-    await demo.section({ number: 1, title: 'Open the Squad composer', subtitle: 'New agent → Launch mode → Squad', hint: 'Needs a Project and a signed-in tool' });
+    await demo.section({ number: 1, title: 'Open the Squad composer', subtitle: 'New Chat → Launch mode → Squad', hint: 'Needs a Project and a signed-in tool' });
     await demo.say('setup');
     await demo.settle();
     await tap(page, page.getByTestId('agents-board-new-thread').first());

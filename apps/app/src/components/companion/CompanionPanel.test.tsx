@@ -152,7 +152,7 @@ it('shares grouped Agents rows between hover and pin, enabling actions without r
   expect(rows.every(row => !row.disabled)).toBe(true);
   fireEvent.click(rows[0]);
   expect(h.open).toHaveBeenCalledWith({ kind: 'session', sessionId: 'a3' });
-  fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New Chat' }));
   expect(h.open).toHaveBeenCalledWith({ kind: 'home' });
   fireEvent.click(screen.getByRole('button', { name: 'Open Agents' }));
   expect(h.open).toHaveBeenCalledWith({ kind: 'agents' });
@@ -326,10 +326,10 @@ it('panelClosed clears the panel', async () => {
   expect(container.firstChild).toBeNull();
 });
 
-it('agents: empty state, New agent and Open Agents', async () => {
+it('agents: empty state, New Chat and Open Agents', async () => {
   await mount(snap(), st('agents'));
   expect(screen.getByText('No agents running.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New Chat' }));
   expect(h.open).toHaveBeenLastCalledWith({ kind: 'home' });
   fireEvent.click(screen.getByRole('button', { name: 'Open Agents' }));
   expect(h.open).toHaveBeenLastCalledWith({ kind: 'agents' });

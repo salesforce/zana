@@ -481,11 +481,11 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
       className="btn primary agents-board-new"
       data-testid="agents-board-new-thread"
       onClick={() => useUi.getState().setLauncherOpen(true)}
-      aria-label="New agent"
-      title="Start a new agent"
+      aria-label="New Chat"
+      title="Start a new chat"
     >
       <Plus size={14} />
-      <span className="agents-board-btn-label">New agent</span>
+      <span className="agents-board-btn-label">New Chat</span>
     </button>
   );
   const searchAgents = (
@@ -509,7 +509,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
 
   return (
     <div className={isGlobal ? 'agents-board agents-board--global panel-body--full' : 'agents-board'}>
-      <MobilePageHeader title="Agents" primary={<button type="button" className="icon-btn" aria-label="New agent" data-testid="agents-board-new-thread" onClick={() => useUi.getState().setLauncherOpen(true)}><Plus size={20} /></button>}>{secondaryActions}</MobilePageHeader>
+      <MobilePageHeader title="Agents" primary={<button type="button" className="icon-btn" aria-label="New Chat" data-testid="agents-board-new-thread" onClick={() => useUi.getState().setLauncherOpen(true)}><Plus size={20} /></button>}>{secondaryActions}</MobilePageHeader>
       {showToolbar && !showMobileBoard && !selectedExecution && (
         <div className="agents-board-toolbar">
           {!compact && secondaryActions}
@@ -587,7 +587,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
               onClick={() => useUi.getState().setLauncherOpen(true)}
             >
               <Plus size={14} />
-              New agent
+              New Chat
             </button>
           )}
         </PaneEmptyState>

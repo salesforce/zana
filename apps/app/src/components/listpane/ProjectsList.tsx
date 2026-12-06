@@ -979,8 +979,8 @@ export function ProjectsList({
             <button
               type="button"
               className="project-spawn"
-              aria-label={`New agent in ${displayName}`}
-              title="New agent"
+              aria-label={`New Chat in ${displayName}`}
+              title="New Chat"
               onClick={(e) => {
                 e.stopPropagation();
                 if (projectedDefault) openMachineThread(group.machine!, p);
@@ -1487,7 +1487,7 @@ export function ProjectsList({
               {mobile && (
                 <button className="project-menu-item" onClick={() => { setMenu(null); spawnDefaultAgent(p); }}>
                   <MessageCirclePlus size={16} />
-                  <span>New agent</span>
+                  <span>New Chat</span>
                 </button>
               )}
               <button

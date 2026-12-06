@@ -12,7 +12,7 @@ function Fixture({ enabled = true, title = 'Agents' }) {
   return <div className="app-shell">
     <div id={MOBILE_THREAD_TITLE_ID} data-testid="title" />
     <div id={MOBILE_THREAD_CONTROLS_ID} data-testid="actions" />
-    <MobilePageHeader title={title} enabled={enabled} primary={<button>New agent</button>}>
+    <MobilePageHeader title={title} enabled={enabled} primary={<button>New Chat</button>}>
       <button>Board view</button><button>List view</button>
     </MobilePageHeader>
   </div>;

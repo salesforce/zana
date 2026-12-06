@@ -17,7 +17,7 @@ installed in Zana; the demo uses **Pi**:
 5. A plain reply in the thread continues the same conversation with the same
    Project, machine, harness, and model.
 6. The private agent chat answers **Show my unread reports.** from the Zana inbox.
-7. **Zana Home** shows the summary line, **+ New agent**, and Running and Recent
+7. **Zana Home** shows the summary line, **+ New Chat**, and Running and Recent
    conversation cards with Open conversation, Open result, Stop, and Mute updates.
 
 Keep the computer awake and online, with Zana running.

@@ -237,7 +237,7 @@ export const AgentLauncher = memo(function AgentLauncher({
         className="palette launch-modal"
         role="dialog"
         aria-modal
-        aria-label={mode === 'team' ? 'New squad' : 'New agent'}
+        aria-label={mode === 'team' ? 'New squad' : 'New Chat'}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="launch-panel">
@@ -245,8 +245,8 @@ export const AgentLauncher = memo(function AgentLauncher({
             <div>
               <h3>
                 {(mode === 'thread' || mode === 'team')
-                  ? (projectMode ? project!.name : 'New agent')
-                  : projectMode ? project!.name : scratchIsTarget ? 'Quick agent' : target?.name ?? 'New agent'}
+                  ? (projectMode ? project!.name : 'New Chat')
+                  : projectMode ? project!.name : scratchIsTarget ? 'Quick agent' : target?.name ?? 'New Chat'}
               </h3>
               {mode !== 'team' && <p>
                 {mode === 'thread'

@@ -17,7 +17,7 @@ test('Esc closes the launch dialog from the focused prompt box on every tab', { 
   try {
     await window.evaluate(async (path) => { await window.cc.projects.add(path); }, projectDir);
     const modal = window.locator('[data-testid="launch-modal"]');
-    const plus = window.getByRole('button', { name: `New agent in ${basename(projectDir)}` }).first();
+    const plus = window.getByRole('button', { name: `New Chat in ${basename(projectDir)}` }).first();
 
     for (const mode of ['agent', 'thread', 'team'] as const) {
       await plus.click();

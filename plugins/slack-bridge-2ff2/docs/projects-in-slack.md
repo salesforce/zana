@@ -4,7 +4,7 @@ Implemented and verified on 27 September 2026.
 
 ## What changed
 
-Zana Home now shows a **Projects** section even when there are no agent conversations. Each connected Project lists its Slack channels and has a **New agent** shortcut. Unconnected local Project names and paths are not published to Slack. The existing demo connection is unchanged.
+Zana Home now shows a **Projects** section even when there are no agent conversations. Each connected Project lists its Slack channels and has a **New Chat** shortcut. Unconnected local Project names and paths are not published to Slack. The existing demo connection is unchanged.
 
 The launch modal has separate **Project** and **Slack channel** inputs. Selecting a Project shows only its configured channels. Single choices are preselected; when several channels are available the user chooses one. A Project shortcut on Home preselects that Project. Changing Projects resets the channel input while retaining task text.
 
@@ -18,7 +18,7 @@ The desktop section is now **Connected Projects**, with the same **Connect anoth
 - Launch drafts still retain their owner, workspace, app, expiry and connection snapshot. They now also retain Slack's modal ID.
 - Project changes use `views.update` with Slack's view hash. Task input IDs stay stable; channel block IDs include the selected Project to clear a previous Project's channel. See [Slack's update and input-preservation contract](https://docs.slack.dev/reference/methods/views.update/).
 - Updates validate the owner, installation, modal ID, expiry and current route. Submission validates the Project/channel pair and rechecks the full saved connection policy. Opening or updating a form cannot spawn an agent.
-- Existing durable intake, confirmed-root-before-launch, deduplication and uncertain-delivery behavior are unchanged. Old combined-picker forms ask the user to reopen New agent.
+- Existing durable intake, confirmed-root-before-launch, deduplication and uncertain-delivery behavior are unchanged. Old combined-picker forms ask the user to reopen New Chat.
 - Older installed hosts can redirect a plugin URL to Home before loading its registration. A bounded plugin content-script restores only this exact initial setup URL, on the same origin, after startup effects. It does not take over another destination, accept query/hash payloads, or expose a general navigation endpoint; its timer is disposed on unload.
 - No core source change, new Slack scope, public endpoint, or additional Project connection is required.
 

@@ -289,7 +289,7 @@ test('adds a borrowed record sidebar to Engineering in the paired phone drawer',
         const drawer = phone.getByRole('dialog', { name: 'Navigation', exact: true });
         const expand = phone.getByRole('button', { name: 'Expand sidebar', exact: true });
         await expand.click();
-        await expect(drawer.getByRole('link', { name: 'New agent', exact: true })).toBeVisible();
+        await expect(drawer.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
         const picker = drawer.locator('summary[aria-label="View: Engineering"]');
         await picker.click();
         await expect(drawer.getByRole('button', { name: 'Records', exact: true })).toBeVisible();

@@ -53,8 +53,8 @@ describe('AgentsListPane', () => {
     const html = renderToStaticMarkup(<MemoryRouter><AgentsListPane /></MemoryRouter>);
 
     expect(html).toContain('aria-label="Open full-width Agents list"');
-    expect(html).toContain('aria-label="New agent"');
-    expect(html).toContain('New agent');
+    expect(html).toContain('aria-label="New Chat"');
+    expect(html).toContain('New Chat');
     expect(html).not.toContain('Legacy PTY');
     expect(html).not.toContain('aria-expanded');
   });
@@ -74,7 +74,7 @@ describe('AgentsListPane', () => {
     expect(source).not.toContain('getNewThreadRoutePath');
     expect(source).not.toContain('getRootRoutePath');
     expect(source).not.toContain('agents-legacy-new');
-    expect(source).toContain('aria-label="New agent"');
+    expect(source).toContain('aria-label="New Chat"');
     expect(source).toContain('threadIdFromPath');
     expect(source).toContain('sessionIdFromPath');
     expect(source).toContain('getAgentSessionRoutePath');

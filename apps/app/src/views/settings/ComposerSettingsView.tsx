@@ -72,7 +72,7 @@ export function ComposerSettingsView({ config, onUpdate }: ComposerTabProps) {
           searchId="composer.default-launch-mode"
           label="Default launch mode"
           layout="row"
-          help="New Chat and New agent open on this surface. Switching the segmented control also updates this default."
+          help="New Chat opens on this surface. Switching the segmented control also updates this default."
         >
           <PopoverPicklist
             ariaLabel="Default launch mode"
@@ -122,7 +122,7 @@ export function ComposerSettingsView({ config, onUpdate }: ComposerTabProps) {
         <CheckboxField
           searchId="composer.navigate-on-create"
           label="Navigate to agents on creation"
-          help="Open a new agent as soon as you send the first message. Off keeps you on the current page."
+          help="Open a new chat as soon as you send the first message. Off keeps you on the current page."
           checked={navigateOnCreate}
           onChange={setNavigateOnCreate}
         />
@@ -168,7 +168,7 @@ export function ComposerSettingsView({ config, onUpdate }: ComposerTabProps) {
         anchorId="launch-surfaces"
         searchId="composer.launch-surfaces-intro"
         title="Launch surfaces"
-        help="Choose which composers New Chat and New agent offer. At least Modern or CLI Agent must stay on."
+        help="Choose which composers New Chat offers. At least Modern or CLI Agent must stay on."
       >
         <CheckboxField
           searchId="composer.cli-agent"

@@ -226,7 +226,7 @@ test('demo: define and launch a Squad', async ({ app }) => {
     await tap(page, page.getByRole('button', { name: 'Expand Web Squad to see agents' }));
     await beat(2000);
 
-    await caption('Launch: New agent → Squad, then describe the goal');
+    await caption('Launch: New Chat → Squad, then describe the goal');
     await tap(page, page.getByRole('link', { name: 'Back to app' }));
     await tap(page, page.getByTestId('nav-agents'));
     await tap(page, page.getByTestId('agents-board-new-thread').first());

@@ -120,7 +120,7 @@ test('floating chrome keeps the Agents board readable and interactive', async ({
   await expect(shell).toHaveAttribute('data-traffic-lights', 'true');
   await expect(sidebar).toHaveCSS('border-top-left-radius', '14px');
   await expect(boardSheet).toHaveCSS('border-top-left-radius', '16px');
-  await expect(board.getByRole('button', { name: 'New agent', exact: true })).toHaveCSS('border-top-left-radius', '999px');
+  await expect(board.getByRole('button', { name: 'New Chat', exact: true })).toHaveCSS('border-top-left-radius', '999px');
   await expect(board.locator('.agents-lane').first()).toHaveCSS('border-top-left-radius', '14px');
   await expect(cards).toHaveCount(2);
   await expect(cards.first()).toHaveCSS('border-top-left-radius', '11px');

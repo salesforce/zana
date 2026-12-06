@@ -158,12 +158,12 @@ export function ExperimentalView({
         searchId="experimental.microvm-isolation"
         anchorId="harness-microvm"
         title="microVM isolation (experimental)"
-        help="Offer the microVM execution environment in the New Agent modal — an agent runs inside a hardware-isolated microVM (microsandbox / libkrun) instead of under the OS kernel sandbox. Off by default while the runtime bakes. Requires Apple Silicon / KVM / WHP; on unsupported hardware the launcher shows it disabled. When a launch requests it but the runtime is unavailable, it fails closed with a visible notice — never a silent downgrade."
+        help="Offer the microVM execution environment in the New Chat modal — an agent runs inside a hardware-isolated microVM (microsandbox / libkrun) instead of under the OS kernel sandbox. Off by default while the runtime bakes. Requires Apple Silicon / KVM / WHP; on unsupported hardware the launcher shows it disabled. When a launch requests it but the runtime is unavailable, it fails closed with a visible notice — never a silent downgrade."
       >
         <CheckboxField
           searchId="experimental.microvm"
           label="Offer the microVM environment"
-          help="When enabled, the New Agent modal's isolation picker gains a ‘microVM’ option alongside Off."
+          help="When enabled, the New Chat modal's isolation picker gains a ‘microVM’ option alongside Off."
           checked={config.microVmEnabled ?? false}
           onChange={(v) => onUpdate({ microVmEnabled: v })}
         />

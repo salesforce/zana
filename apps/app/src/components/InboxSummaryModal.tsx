@@ -216,7 +216,7 @@ function PointRow({ point, onSpawned }: { point: DetailedInboxPoint; onSpawned: 
           <div className="inbox-summary-spawn-target">
             <Terminal size={11} aria-hidden />
             <span>
-              New agent in <span className="strong">{project!.name}</span>
+              New Chat in <span className="strong">{project!.name}</span>
             </span>
           </div>
           <textarea
@@ -224,7 +224,7 @@ function PointRow({ point, onSpawned }: { point: DetailedInboxPoint; onSpawned: 
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             rows={3}
-            aria-label="Prompt for the new agent"
+            aria-label="Prompt for the new chat"
             autoFocus
           />
           <div className="inbox-summary-spawn-actions">

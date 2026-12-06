@@ -22,7 +22,7 @@ Use standard Markdown in the shared text: headings, emphasis, lists, inline refe
 
 ## Slack Home dashboard (0.3.0)
 
-The paired owner can use Zana → Home → New agent to select an existing Project, destination, available harness/model and submit a task. Home shows running, attention, and recent bridge tasks, with Open conversation, Stop (confirmation), and Mute/Unmute. The existing mention flow remains supported. Home requires the Home tab and app_home_opened event; no additional scopes. Saved Home views can be stale while the receiver is offline. CLI status includes Home publication status and canonical Slack task URLs.
+The paired owner can use Zana → Home → New Chat to select an existing Project, destination, available harness/model and submit a task. Home shows running, attention, and recent bridge tasks, with Open conversation, Stop (confirmation), and Mute/Unmute. The existing mention flow remains supported. Home requires the Home tab and app_home_opened event; no additional scopes. Saved Home views can be stale while the receiver is offline. CLI status includes Home publication status and canonical Slack task URLs.
 
 ## Custom task panel (0.14.0)
 

@@ -473,7 +473,7 @@ test('demo: a tour of Zana', async ({ app }) => {
       { pause: 300 },
       { say: 'Done: tickets by status, the sprint countdown, and what is blocked.', wordMs: 42 }
     ]);
-    const projectSpawn = page.getByRole('button', { name: 'New agent in zcc-plugin-gus', exact: true });
+    const projectSpawn = page.getByRole('button', { name: 'New Chat in zcc-plugin-gus', exact: true });
     if (await projectSpawn.isVisible()) {
       await tap(page, projectSpawn);
     } else {

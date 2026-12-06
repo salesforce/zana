@@ -12,7 +12,7 @@ Final script · 74 seconds · Slack to your computer and back
 | 30–41 | In the Slack thread, below the answered question, the **Working…** status message is replaced by the answer. | "When the turn ends, Zana posts the answer right back in your Slack thread: what changed, and how the tests did." |
 | 41–52 | Type a plain thread reply asking for a bulk-insert test. A new **Working…** status appears, then the answer with 13 of 13 passing. | "Reply in the thread to keep going. Zana continues the same conversation, with the same Project, machine, and harness." |
 | 52–64 | The Zana app's private agent chat: the welcome message and prompt chips. Tap **Unread reports**; Zana replies in plain text with a numbered list of three sample reports. | "Or message Zana privately. Ask for your unread reports, and it reads them straight from your Zana inbox." |
-| 64–74 | **Zana · Your agents** on the Home tab: summary line, **+ New agent** and **Refresh**, then Running and Recent conversations. One recent card is a private-chat agent. Highlight the running card, then **Stop**. Footer: **Keep your computer awake and online, with Zana running.** | "Zana Home lists every agent, so you can follow, mute, or stop them. Just keep your computer awake, with Zana running." |
+| 64–74 | **Zana · Your agents** on the Home tab: summary line, **+ New Chat** and **Refresh**, then Running and Recent conversations. One recent card is a private-chat agent. Highlight the running card, then **Stop**. Footer: **Keep your computer awake and online, with Zana running.** | "Zana Home lists every agent, so you can follow, mute, or stop them. Just keep your computer awake, with Zana running." |
 
 ## Production direction
 

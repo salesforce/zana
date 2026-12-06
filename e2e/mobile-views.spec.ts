@@ -172,7 +172,7 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
       await expect(history.getByRole('link')).toHaveCount(9);
       await expect(drawer.getByTestId('nav-inbox')).toHaveCount(0);
       await expect(drawer.getByPlaceholder('Filter projects')).toHaveCount(0);
-      const newAgent = drawer.getByRole('link', { name: 'New agent', exact: true });
+      const newAgent = drawer.getByRole('link', { name: 'New Chat', exact: true });
       const inboxShortcut = drawer.getByTestId('mobile-nav-inbox');
       const toolsShortcut = drawer.getByRole('button', { name: 'Tools', exact: true });
       const search = drawer.getByRole('searchbox', { name: 'Search agents' });
