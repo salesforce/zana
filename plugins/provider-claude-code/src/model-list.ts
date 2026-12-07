@@ -8,7 +8,7 @@ import {
   type AvailableModel,
   type ModelReasoningEffort,
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
-import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { ClaudeModelInfo as ModelInfo } from "./bridge/claude-wire-types.js";
 
 function efforts(modelInfo: ModelInfo): ModelReasoningEffort[] {
   const rows = modelInfo.supportedEffortLevels?.length

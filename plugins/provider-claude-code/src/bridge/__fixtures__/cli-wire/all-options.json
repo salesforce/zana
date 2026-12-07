@@ -1,0 +1,59 @@
+{
+  "argv": [
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--input-format",
+    "stream-json",
+    "--thinking",
+    "adaptive",
+    "--thinking-display",
+    "summarized",
+    "--effort",
+    "high",
+    "--model",
+    "haiku",
+    "--permission-prompt-tool",
+    "stdio",
+    "--allowedTools",
+    "mcp__zz__zz_echo,TodoWrite,Skill(foo)",
+    "--disallowedTools",
+    "WebFetch",
+    "--mcp-config",
+    "{\"mcpServers\":{\"ext\":{\"type\":\"stdio\",\"command\":\"/bin/false\",\"args\":[\"a\"],\"env\":{\"K\":\"v\"}},\"web\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:9/x\"}}}",
+    "--setting-sources=user,project,local",
+    "--permission-mode",
+    "acceptEdits",
+    "--allow-dangerously-skip-permissions",
+    "--include-partial-messages",
+    "--add-dir",
+    "/workspace/plug",
+    "--plugin-dir",
+    "/workspace/plug",
+    "--session-id=11111111-2222-4333-8444-555555555555",
+    "--chrome",
+    "--name",
+    "nm",
+    "--settings",
+    "{\"autoMemoryEnabled\":false,\"enableWorkflows\":true,\"ultracode\":false,\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":false,\"autoAllowBashIfSandboxed\":true,\"allowUnsandboxedCommands\":true,\"network\":{\"allowLocalBinding\":true}}}"
+  ],
+  "initialize": {
+    "subtype": "initialize",
+    "hooks": {
+      "PreToolUse": [
+        {
+          "hookCallbackIds": [
+            "hook_0"
+          ]
+        }
+      ]
+    },
+    "sdkMcpServers": [
+      "zz"
+    ],
+    "appendSystemPrompt": "APPENDED",
+    "skills": [
+      "foo"
+    ]
+  }
+}

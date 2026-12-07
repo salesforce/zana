@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ query: vi.fn(), resolve: vi.fn(), init: vi.fn(), close: vi.fn() }));
-vi.mock('@anthropic-ai/claude-agent-sdk', () => ({ query: fixture.query }));
+vi.mock('./claude-cli-query.js', async (original) => ({ ...(await original<typeof import('./claude-cli-query.js')>()), query: fixture.query }));
 vi.mock('./session-options.js', () => ({ resolveClaudeCodeExecutable: fixture.resolve }));
 import { withInitializedClaude } from './initialization-probe.js';
+import { MissingClaudeCliError } from './missing-cli-error.js';
 beforeEach(() => {
   vi.clearAllMocks();
   fixture.resolve.mockReturnValue('/custom/claude');
@@ -19,7 +20,7 @@ describe('Claude initialization-only probe', () => {
     expect(env).toEqual(before);
     expect(fixture.resolve).toHaveBeenCalledWith({ env });
     const { prompt, options } = fixture.query.mock.calls[0][0];
-    expect(options).toEqual({ env, cwd: '/fixture/project', persistSession: false, settingSources: ['user', 'project', 'local'], pathToClaudeCodeExecutable: '/custom/claude' });
+    expect(options).toEqual({ env, cwd: '/fixture/project', persistSession: false, settingSources: ['user', 'project', 'local'], pathToClaudeCodeExecutable: '/custom/claude', initializeTimeoutMs: 7000 });
     expect(options.env).toBe(env);
     expect(typeof prompt).not.toBe('string');
     expect(await prompt.next()).toEqual({ done: true, value: undefined });
@@ -44,10 +45,12 @@ describe('Claude initialization-only probe', () => {
     expect(fixture.close).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
-  it('cleans up synchronous start failures and allows native executable discovery', async () => {
-    fixture.resolve.mockReturnValue(undefined);
-    await withInitializedClaude(async () => null);
-    expect(fixture.query.mock.calls[0][0].options).not.toHaveProperty('pathToClaudeCodeExecutable');
+  it('throws the missing-CLI error without spawning when no executable resolves', async () => {
+    fixture.resolve.mockReturnValue(null);
+    await expect(withInitializedClaude(async () => null)).rejects.toBeInstanceOf(MissingClaudeCliError);
+    expect(fixture.query).not.toHaveBeenCalled();
+  });
+  it('propagates synchronous start failures', async () => {
     fixture.query.mockImplementation(() => { throw new Error('spawn failed'); });
     await expect(withInitializedClaude(async () => null)).rejects.toThrow('spawn failed');
   });

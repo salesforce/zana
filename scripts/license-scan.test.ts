@@ -210,9 +210,10 @@ describe('formatReport', () => {
 });
 
 describe('loadExceptions', () => {
-  it('loads the committed exceptions file with one tracked group', () => {
+  it('loads the committed exceptions file with no grandfathered packages', () => {
     const exceptions = loadExceptions();
-    expect(exceptions).toHaveLength(1);
+    expect(exceptions).toHaveLength(0);
+    expect(exceptions.some((e) => e.name.startsWith('@anthropic-ai/claude-agent-sdk'))).toBe(false);
     expect(exceptions.some((e) => e.name === 'npm')).toBe(false);
     expect(exceptions.some((e) => e.name.startsWith('lightningcss'))).toBe(false);
     expect(exceptions.some((e) => e.name.startsWith('@img/sharp-libvips'))).toBe(false);
@@ -258,15 +259,17 @@ describe('main', () => {
     return { code: main(argv, log, err), log, err };
   };
 
-  it('exits 0 when every package is allowed or grandfathered', () => {
-    const input = tempFile(
-      'ok.json',
-      JSON.stringify({ MIT: [{ name: 'a' }], Unknown: [{ name: '@anthropic-ai/claude-agent-sdk', versions: ['1.0.0'] }] }),
-    );
+  it('exits 0 when every package is allowed', () => {
+    const input = tempFile('ok.json', JSON.stringify({ MIT: [{ name: 'a' }], 'Apache-2.0': [{ name: 'b', versions: ['1.0.0'] }] }));
     const { code, log, err } = run(['--input', input]);
     expect(code).toBe(0);
     expect(log).toHaveBeenCalledOnce();
     expect(err).not.toHaveBeenCalled();
+  });
+
+  it('exits 1 when the proprietary Claude Agent SDK returns to the production tree (#1048)', () => {
+    const input = tempFile('sdk.json', JSON.stringify({ Unknown: [{ name: '@anthropic-ai/claude-agent-sdk', versions: ['1.0.0'] }] }));
+    expect(run(['--input', input]).code).toBe(1);
   });
 
   it('exits 1 when lightningcss returns to the production tree (#1046)', () => {

@@ -7,7 +7,7 @@ import {
   textBlockSchema,
   toNonNegativeNumber,
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
-import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { ClaudeResultStreamMessage as SDKResultMessage } from "./bridge/claude-wire-types.js";
 import {
   claudeAssistantUsageMessageSchema,
   claudeModelUsageSchema,

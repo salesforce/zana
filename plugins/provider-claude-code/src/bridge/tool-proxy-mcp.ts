@@ -3,9 +3,10 @@ import {
   experimental_buildBridgeToolCallContent,
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
 import type {
-  McpSdkServerConfigWithInstance,
-  McpServerConfig,
-} from "@anthropic-ai/claude-agent-sdk";
+  ClaudeExternalMcpServerConfig,
+  ClaudeInProcessMcpServerConfig,
+  ClaudeMcpServerConfig,
+} from "./claude-wire-types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   CallToolRequestSchema,
@@ -33,7 +34,7 @@ export type ToolCallForwarder = (
 export function buildBridgeMcpServer(
   dynamicTools: DynamicTool[],
   forwardToolCall: ToolCallForwarder,
-): McpSdkServerConfigWithInstance {
+): ClaudeInProcessMcpServerConfig {
   const toolsByName = new Map(dynamicTools.map((def) => [def.name, def]));
   const instance = new McpServer(
     { name: BRIDGE_MCP_SERVER_NAME, version: "1.0.0" },
@@ -93,7 +94,7 @@ function normalizeInputSchema(
 
 /**
  * Plugin-contributed MCP servers (already selected and validated by the host)
- * as SDK server configs, keyed by their `plugin_<id>_<name>` name. A stdio
+ * as Claude `--mcp-config` server entries, keyed by their `plugin_<id>_<name>` name. A stdio
  * entry without a command and a remote entry without a url are skipped, as is
  * any name that would replace the bridge's own server. Their tools are not
  * pre-allowed: calls go through the session's normal permission flow. Env
@@ -101,8 +102,8 @@ function normalizeInputSchema(
  */
 export function buildPluginMcpServerConfigs(
   servers: readonly SessionMcpServer[] | undefined,
-): Record<string, McpServerConfig> {
-  const out: Record<string, McpServerConfig> = {};
+): Record<string, ClaudeExternalMcpServerConfig> {
+  const out: Record<string, ClaudeExternalMcpServerConfig> = {};
   for (const server of servers ?? []) {
     if (server.name === BRIDGE_MCP_SERVER_NAME || server.name in out) continue;
     if (server.type === "stdio") {
@@ -124,7 +125,7 @@ export function buildPluginMcpServerConfigs(
 }
 
 export function addPluginMcpServers(
-  sessionOptions: { mcpServers?: Record<string, McpServerConfig> },
+  sessionOptions: { mcpServers?: Record<string, ClaudeMcpServerConfig> },
   servers: readonly SessionMcpServer[] | undefined,
 ): void {
   const plugin = buildPluginMcpServerConfigs(servers);

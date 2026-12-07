@@ -36,14 +36,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import {
-  forkSession,
-  renameSession,
-  type CanUseTool,
-  type HookCallback,
-  type PermissionResult,
-  type SDKMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import { renameClaudeSession } from "./claude-cli-query.js";
+import { findClaudeTranscript } from "./session-name.js";
+import type {
+  ClaudeCanUseTool,
+  ClaudeHookCallback,
+  ClaudePermissionResult,
+  ClaudeStreamMessage,
+} from "./claude-wire-types.js";
 import { z } from "zod";
 import { threadSettingsResultSchema } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
 
@@ -65,7 +65,7 @@ import {
   buildClaudeTurnParams,
   type ClaudeCodeSkillRoot,
 } from "../session-params.js";
-import { SdkSession, type SdkSessionOptions } from "./sdk-session.js";
+import { ClaudeCliSession, type ClaudeCliSessionOptions } from "./claude-cli-session.js";
 import { createClaudeCodeBridgeModelListMemo } from "./model-list.js";
 import { MissingClaudeCliError } from "./missing-cli-error.js";
 import {
@@ -180,7 +180,7 @@ const CLAUDE_WORKFLOW_TOOL_NAME = "Workflow";
 interface SdkMessageNotification {
   jsonrpc: "2.0";
   method: "sdk/message";
-  params: { threadId: string; message: SDKMessage };
+  params: { threadId: string; message: ClaudeStreamMessage };
 }
 
 interface BridgeEventNotification {
@@ -205,7 +205,7 @@ interface CreateSdkCallbackArgs {
 
 interface PendingInteractiveRequestBase {
   itemId: string;
-  resolve: (value: PermissionResult) => void;
+  resolve: (value: ClaudePermissionResult) => void;
   payload: PendingInteractionPayload;
 }
 
@@ -242,10 +242,8 @@ interface ClaudeSessionPermissionGrantCoverageArgs {
   toolName: string;
 }
 
-type ClaudeSdkSessionState = Extract<
-  SDKMessage,
-  { type: "system"; subtype: "session_state_changed" }
->["state"];
+/** `system` / `session_state_changed` states the CLI reports. */
+type ClaudeSdkSessionState = "idle" | "running" | "requires_action";
 
 interface ClaudeSessionRestart {
   reason: string;
@@ -253,7 +251,7 @@ interface ClaudeSessionRestart {
 }
 
 interface ThreadSession {
-  session: SdkSession;
+  session: ClaudeCliSession;
   attachment: ThreadAttachment;
   sessionSerial: number;
   closing: boolean;
@@ -298,8 +296,8 @@ interface ThreadAttachment {
   isolation: SessionIsolation;
   envSignature: string;
   sessionConstructionConfig: SessionConstructionConfig;
-  sessionOptions: SdkSessionOptions;
-  baseHooks: SdkSessionOptions["hooks"];
+  sessionOptions: ClaudeCliSessionOptions;
+  baseHooks: ClaudeCliSessionOptions["hooks"];
   closing: boolean;
   residentSession: ThreadSession | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
@@ -330,7 +328,7 @@ interface CreateThreadAttachmentArgs {
   approvedPlanPermissionMode: ClaudePermissionMode;
   providerThreadId?: string;
   sessionConstructionConfig: SessionConstructionConfig;
-  sessionOptions: SdkSessionOptions;
+  sessionOptions: ClaudeCliSessionOptions;
   sessionPermissionGrants?: ClaudeSessionPermissionGrant[];
   threadIdRef: ThreadIdRef;
 }
@@ -1285,7 +1283,7 @@ function emitTerminalAccountErrorHint(
   });
 }
 
-function getAssistantMessageErrorText(message: SDKMessage): string {
+function getAssistantMessageErrorText(message: ClaudeStreamMessage): string {
   if (message.type === "assistant") {
     const text = message.message.content
       .flatMap((block) => (block.type === "text" ? [block.text] : []))
@@ -1300,7 +1298,7 @@ function getAssistantMessageErrorText(message: SDKMessage): string {
 }
 
 function getAssistantMessageRecoveryKind(
-  message: SDKMessage,
+  message: ClaudeStreamMessage,
 ): "authRequired" | "rateLimited" | null {
   if (message.type !== "assistant") {
     return null;
@@ -1512,7 +1510,7 @@ function createThreadSession(attachment: ThreadAttachment): ThreadSession {
     sessionSerial,
     threadIdRef: attachment.threadIdRef,
   });
-  const session = new SdkSession(
+  const session = new ClaudeCliSession(
     attachment.sessionOptions,
     createOnSdkMessage({
       sessionSerial,
@@ -1635,7 +1633,7 @@ function resolvePermissionEscalationForWork(
 
 function trackSdkAssistantPermissionEscalation(
   threadSession: ThreadSession,
-  message: SDKMessage,
+  message: ClaudeStreamMessage,
 ): void {
   if (message.type !== "assistant") {
     return;
@@ -1731,9 +1729,9 @@ function reportClaudeToolSettled(
 
 function buildSessionTrackingHooks(
   { sessionSerial, threadIdRef }: CreateSdkCallbackArgs,
-  readonlyPreToolUse: HookCallback | undefined,
-): NonNullable<SdkSessionOptions["hooks"]> {
-  const trackPermissionRequest: HookCallback = async (input, toolUseId) => {
+  readonlyPreToolUse: ClaudeHookCallback | undefined,
+): NonNullable<ClaudeCliSessionOptions["hooks"]> {
+  const trackPermissionRequest: ClaudeHookCallback = async (input, toolUseId) => {
     if (
       input.hook_event_name !== "PermissionRequest" ||
       toolUseId === undefined
@@ -1757,7 +1755,7 @@ function buildSessionTrackingHooks(
     return { continue: true };
   };
 
-  const trackPreToolUse: HookCallback = async (input, _toolUseId, context) => {
+  const trackPreToolUse: ClaudeHookCallback = async (input, _toolUseId, context) => {
     if (input.hook_event_name !== "PreToolUse") {
       return { continue: true };
     }
@@ -1890,7 +1888,7 @@ function buildSessionTrackingHooks(
     return { continue: true };
   };
 
-  const trackSubagentStart: HookCallback = async (input) => {
+  const trackSubagentStart: ClaudeHookCallback = async (input) => {
     if (input.hook_event_name !== "SubagentStart") {
       return { continue: true };
     }
@@ -1910,7 +1908,7 @@ function buildSessionTrackingHooks(
     return { continue: true };
   };
 
-  const clearSubagent: HookCallback = async (input) => {
+  const clearSubagent: ClaudeHookCallback = async (input) => {
     if (input.hook_event_name === "SubagentStop") {
       threadAttachments
         .get(threadIdRef.current)
@@ -1919,7 +1917,7 @@ function buildSessionTrackingHooks(
     return { continue: true };
   };
 
-  const clearToolUse: HookCallback = async (input) => {
+  const clearToolUse: ClaudeHookCallback = async (input) => {
     if (
       input.hook_event_name === "PostToolUse" ||
       input.hook_event_name === "PostToolUseFailure" ||
@@ -1940,7 +1938,7 @@ function buildSessionTrackingHooks(
     return { continue: true };
   };
 
-  const trackSessionCrons: HookCallback = async (input) => {
+  const trackSessionCrons: ClaudeHookCallback = async (input) => {
     if (input.hook_event_name !== "Stop" || input.session_crons === undefined) {
       return { continue: true };
     }
@@ -1969,7 +1967,7 @@ function buildSessionTrackingHooks(
 }
 
 function addSessionTrackingHooks(
-  sessionOptions: SdkSessionOptions,
+  sessionOptions: ClaudeCliSessionOptions,
   args: CreateSdkCallbackArgs,
 ): void {
   const existingHooks = sessionOptions.hooks;
@@ -2012,7 +2010,7 @@ function buildTrackedSessionOptions(
   params: SessionConstructionParams,
   env: NodeJS.ProcessEnv,
   threadIdRef: ThreadIdRef,
-): SdkSessionOptions {
+): ClaudeCliSessionOptions {
   const sessionOptions = buildSessionOptions(
     { ...withTrackedPermissionEscalation(params, threadIdRef), permissionMode: params.approvedPlanPermissionMode },
     env,
@@ -2158,7 +2156,7 @@ async function getWritableThreadSession(
 }
 
 function getAuthenticationFailureRestartReason(
-  message: SDKMessage,
+  message: ClaudeStreamMessage,
 ): string | null {
   if (message.type !== "assistant") {
     return null;
@@ -2189,8 +2187,8 @@ function getCurrentThreadSession(
 
 function createOnSdkMessage(
   args: CreateSdkCallbackArgs,
-): (message: SDKMessage) => void {
-  return (message: SDKMessage) => {
+): (message: ClaudeStreamMessage) => void {
+  return (message: ClaudeStreamMessage) => {
     const threadSession = getCurrentThreadSession({
       sessionSerial: args.sessionSerial,
       threadId: args.threadIdRef.current,
@@ -2217,7 +2215,11 @@ function createOnSdkMessage(
       message.type === "system" &&
       message.subtype === "session_state_changed"
     ) {
-      threadSession.sdkSessionState = message.state;
+      const state = message.state;
+      threadSession.sdkSessionState =
+        state === "idle" || state === "running" || state === "requires_action"
+          ? state
+          : undefined;
     }
     emitForSession(threadSession, args.threadIdRef.current, "sdk/message", {
       threadId: args.threadIdRef.current,
@@ -2378,7 +2380,7 @@ function admitOrReject(
 function recordSessionKindTelemetry(
   event: "start" | "end",
   isolation: SessionIsolation,
-  sessionOptions: SdkSessionOptions,
+  sessionOptions: ClaudeCliSessionOptions,
   dynamicToolCount: number,
 ): void {
   void writeSessionKindTelemetry(isolation.dataDir, {
@@ -2411,7 +2413,7 @@ function recordSessionKindTelemetry(
 
 function finishSessionIsolation(
   isolation: SessionIsolation,
-  sessionOptions: SdkSessionOptions,
+  sessionOptions: ClaudeCliSessionOptions,
   dynamicToolCount: number,
 ): void {
   if (isolation.kind === "automated") {
@@ -2464,7 +2466,7 @@ function buildSessionEnv(
 }
 
 function enableClaudePlanChecklistTools(
-  sessionOptions: SdkSessionOptions,
+  sessionOptions: ClaudeCliSessionOptions,
 ): void {
   sessionOptions.allowedTools = mergeClaudePlanChecklistAllowedTools(
     sessionOptions.allowedTools,
@@ -2588,7 +2590,7 @@ function decodePendingInteractiveResponse(
 function buildInteractivePermissionResult(
   pending: PendingInteractiveRequest,
   response: ClaudeInteractiveResponse,
-): PermissionResult {
+): ClaudePermissionResult {
   switch (pending.kind) {
     case "permission_request":
       if (response.kind !== "permission_request") {
@@ -2640,9 +2642,9 @@ function buildInteractivePermissionResult(
 
 function createForwardInteractiveRequest(
   threadIdRef: ThreadIdRef,
-): (args: ForwardInteractiveRequestArgs) => Promise<PermissionResult> {
+): (args: ForwardInteractiveRequestArgs) => Promise<ClaudePermissionResult> {
   return (args) =>
-    new Promise<PermissionResult>((resolve) => {
+    new Promise<ClaudePermissionResult>((resolve) => {
       const threadSession = threadAttachments.get(
         threadIdRef.current,
       )?.residentSession;
@@ -2669,7 +2671,7 @@ function createForwardInteractiveRequest(
 
       const requestId = nextInteractiveRequestId();
 
-      const finish = (result: PermissionResult): void => {
+      const finish = (result: ClaudePermissionResult): void => {
         args.signal.removeEventListener("abort", onAbort);
         resolve(result);
         refreshIdleQueryRelease(threadSession, threadIdRef.current);
@@ -2717,9 +2719,9 @@ function createForwardInteractiveRequest(
 
 function createForwardUserQuestionRequest(
   threadIdRef: ThreadIdRef,
-): (args: ForwardUserQuestionRequestArgs) => Promise<PermissionResult> {
+): (args: ForwardUserQuestionRequestArgs) => Promise<ClaudePermissionResult> {
   return (args) =>
-    new Promise<PermissionResult>((resolve) => {
+    new Promise<ClaudePermissionResult>((resolve) => {
       const threadSession = threadAttachments.get(
         threadIdRef.current,
       )?.residentSession;
@@ -2735,7 +2737,7 @@ function createForwardUserQuestionRequest(
       const params = buildUserQuestionRequestParams(args);
       const requestId = nextInteractiveRequestId();
 
-      const finish = (result: PermissionResult): void => {
+      const finish = (result: ClaudePermissionResult): void => {
         args.signal.removeEventListener("abort", onAbort);
         resolve(result);
         refreshIdleQueryRelease(threadSession, threadIdRef.current);
@@ -2798,7 +2800,7 @@ async function restoreApprovedPlanPermissionMode(threadSession: ThreadSession): 
   attachment.permissionMode = attachment.approvedPlanPermissionMode;
 }
 
-function createCanUseTool(threadIdRef: ThreadIdRef): CanUseTool {
+function createCanUseTool(threadIdRef: ThreadIdRef): ClaudeCanUseTool {
   const forwardInteractiveRequest =
     createForwardInteractiveRequest(threadIdRef);
   const forwardUserQuestionRequest =
@@ -3285,27 +3287,37 @@ async function handleThreadFork(
   const isolation = admitOrReject(id, () => beginSessionIsolation({ params, threadId }));
   if (!isolation) return;
 
-  let forkedProviderThreadId: string;
-  try {
-    const forkResult = await forkSession(params.sourceProviderThreadId, {
-      ...(params.sourceProviderCheckpointId !== undefined
-        ? { upToMessageId: params.sourceProviderCheckpointId }
-        : {}),
-    });
-    forkedProviderThreadId = forkResult.sessionId;
-  } catch (error) {
-    discardAutomatedConfigDir(isolation);
-    const message = error instanceof Error ? error.message : String(error);
-    sendError(id, -32000, message);
-    return;
-  }
-
   const env = buildSessionEnv(
     readConfigEnvOverrides(params.config),
     isolation.configDir,
   );
+  // The CLI forks at session start (`--resume <source> --fork-session
+  // --session-id <new>`), so the new id is chosen here and the source must
+  // exist now rather than fail on the first turn.
+  if (
+    findClaudeTranscript({
+      sessionId: params.sourceProviderThreadId,
+      env,
+    }) === undefined
+  ) {
+    discardAutomatedConfigDir(isolation);
+    sendError(
+      id,
+      -32000,
+      `Claude session ${params.sourceProviderThreadId} was not found`,
+    );
+    return;
+  }
+  const forkedProviderThreadId = randomUUID();
   const threadIdRef = { current: threadId };
   const sessionOptions = buildTrackedSessionOptions(params, env, threadIdRef);
+  sessionOptions.sessionId = forkedProviderThreadId;
+  sessionOptions.pendingFork = {
+    sourceSessionId: params.sourceProviderThreadId,
+    ...(params.sourceProviderCheckpointId !== undefined
+      ? { resumeSessionAt: params.sourceProviderCheckpointId }
+      : {}),
+  };
   sessionOptions.canUseTool = createCanUseTool(threadIdRef);
   if (params.dynamicTools && params.dynamicTools.length > 0) {
     const mcpServer = buildBridgeMcpServer(
@@ -3593,11 +3605,18 @@ async function handleThreadNameSet(
       && await threadSession.session.rename(title);
     if (!renamedLive) {
       // No running query: the next resume picks the name up from the transcript.
-      await renameSession(
-        params.providerThreadId,
+      await renameClaudeSession({
+        sessionId: params.providerThreadId,
         title,
-        attachment ? { dir: attachment.sessionOptions.cwd } : undefined,
-      );
+        ...(attachment
+          ? {
+              cwd: attachment.sessionOptions.cwd,
+              ...(attachment.sessionOptions.env !== undefined
+                ? { env: attachment.sessionOptions.env }
+                : {}),
+            }
+          : {}),
+      });
     }
     sendResult(id, { ok: true });
   } catch (error) {

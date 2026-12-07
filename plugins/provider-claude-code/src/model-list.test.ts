@@ -1,4 +1,4 @@
-import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { ClaudeModelInfo as ModelInfo } from "./bridge/claude-wire-types.js";
 import { describe, expect, it } from "vitest";
 import { buildClaudeCodeModels } from "./model-list.js";
 

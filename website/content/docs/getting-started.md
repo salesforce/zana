@@ -12,6 +12,14 @@ You need **Node.js 20 or newer** (22+ recommended), **Git**, and at least one
 supported agent CLI: Claude Code, Cursor, OpenCode, Codex, or Pi. If the CLI
 runs in your terminal, you can use it in Zana.
 
+Claude threads, in both Modern and CLI Agent tabs, run the `claude` command
+you installed. Zana does not include its own copy of Claude Code. If Zana can't
+find `claude`, the Claude provider shows **Not installed** with an **Install**
+action. Install [Claude Code](https://claude.com/claude-code), or set
+`ZCC_CLAUDE_CODE_EXECUTABLE` to the full path of the `claude` binary, then
+restart Zana. If you use a different agent, Zana does not check for Claude when
+it starts.
+
 ## 2. Add a project
 
 Click **Add project** in the sidebar and choose your folder. Each project

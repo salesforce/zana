@@ -15,29 +15,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  CanUseTool,
-  SDKMessage,
-  SDKUserMessage,
-  StopHookInput,
-} from "@anthropic-ai/claude-agent-sdk";
+  ClaudeCanUseTool as CanUseTool,
+  ClaudeStopHookInput as StopHookInput,
+  ClaudeStreamMessage as SDKMessage,
+  ClaudeUserInputMessage as SDKUserMessage,
+} from "../claude-wire-types.js";
 import {
   type JsonValue,
   type RuntimePermissionPolicy,
   type ThreadEvent,
 } from "@zana-ai/zcc-domain/thread-runtime";
 
-const { forkSessionMock, queryMock, renameSessionMock } = vi.hoisted(() => ({
-  forkSessionMock: vi.fn(),
+const { queryMock, renameSessionMock } = vi.hoisted(() => ({
   queryMock: vi.fn(),
   renameSessionMock: vi.fn(),
 }));
 
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+vi.mock("../claude-cli-query.js", async (original) => ({
+  ...(await original<typeof import("../claude-cli-query.js")>()),
   query: queryMock,
-  forkSession: forkSessionMock,
-  renameSession: renameSessionMock,
-  createSdkMcpServer: vi.fn(() => ({})),
-  tool: vi.fn((_name, _desc, _schema, handler) => handler),
+  renameClaudeSession: renameSessionMock,
 }));
 
 vi.mock("../provider-maintenance.js", () => ({
@@ -781,7 +778,6 @@ async function forwardAskUserQuestion({
 describe("bridge", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    forkSessionMock.mockResolvedValue({ sessionId: "forked-session-1" });
     queryMock.mockReturnValue({
       initializationResult: vi.fn().mockResolvedValue({
         account: {},
@@ -827,6 +823,11 @@ describe("bridge", () => {
   });
 
   it("forks a Claude session through the requested provider checkpoint", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "zcc-fork-config-"));
+    tempDirs.push(configDir);
+    mkdirSync(join(configDir, "projects", "-tmp-worktree"), { recursive: true });
+    writeFileSync(join(configDir, "projects", "-tmp-worktree", "source-session-1.jsonl"), "{}\n");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
     const queries: ControlledClaudeQuery[] = [];
     queryMock.mockImplementation(() => {
@@ -854,14 +855,19 @@ describe("bridge", () => {
         },
       });
 
-      await expect(bridge.waitForResponse(1)).resolves.toMatchObject({
+      const response = await bridge.waitForResponse(1);
+      expect(response).toMatchObject({
         result: {
-          providerThreadId: "forked-session-1",
+          providerThreadId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
           sessionRestorable: true,
         },
       });
-      expect(forkSessionMock).toHaveBeenCalledWith("source-session-1", {
-        upToMessageId: "assistant-message-42",
+      const forkedId = (response as unknown as { result: { providerThreadId: string } }).result.providerThreadId;
+      expect(queryMock.mock.calls.at(-1)?.[0].options).toMatchObject({
+        resume: "source-session-1",
+        forkSession: true,
+        sessionId: forkedId,
+        resumeSessionAt: "assistant-message-42",
       });
     } finally {
       await stopBridgeThread({
@@ -870,6 +876,37 @@ describe("bridge", () => {
         threadId: "forked-thread-1",
       });
       bridge.restore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("rejects a fork whose source session has no transcript", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "zcc-fork-config-"));
+    tempDirs.push(configDir);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    try {
+      bridge.sendRequest(1, "thread/fork", {
+        threadId: "forked-thread-missing",
+        cwd: "/tmp/worktree",
+        instructionMode: "append",
+        sourceProviderThreadId: "missing-session",
+        options: {
+          permissionMode: "accept-edits",
+          permissionScope: "workspace",
+          approvalReviewer: "user",
+          permissionEscalation: "ask",
+          instructions: "test",
+          providerOptions: {},
+        },
+      });
+      await expect(bridge.waitForResponse(1)).resolves.toMatchObject({
+        error: { message: "Claude session missing-session was not found" },
+      });
+      expect(queryMock).not.toHaveBeenCalled();
+    } finally {
+      bridge.restore();
+      vi.unstubAllEnvs();
     }
   });
 
@@ -2868,14 +2905,12 @@ describe("bridge", () => {
 
   it("answers model/list with the missing-executable code when the Claude CLI is absent", async () => {
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
-    queryMock.mockReturnValue({
-      initializationResult: vi
-        .fn()
-        .mockRejectedValue(
-          new Error("Native CLI binary for darwin-arm64 not found at /tmp/cli"),
-        ),
-      close: vi.fn(),
-    });
+    const emptyDir = mkdtempSync(join(tmpdir(), "zcc-no-claude-"));
+    tempDirs.push(emptyDir);
+    vi.stubEnv("PATH", emptyDir);
+    vi.stubEnv("HOME", emptyDir);
+    vi.stubEnv("ZCC_CLAUDE_CODE_EXECUTABLE", undefined);
+    vi.stubEnv("BB_CLAUDE_CODE_EXECUTABLE", undefined);
 
     try {
       bridge.sendRequest(1, "model/list", {});
@@ -2887,24 +2922,29 @@ describe("bridge", () => {
       expect(missing.error?.message).toContain(
         "could not find the Claude Code CLI",
       );
+      // Nothing is spawned when the CLI is absent.
+      expect(queryMock).not.toHaveBeenCalled();
 
+      const { executablePath } = createTempClaudeExecutable();
+      vi.stubEnv("ZCC_CLAUDE_CODE_EXECUTABLE", executablePath);
       queryMock.mockReturnValue({
         initializationResult: vi
           .fn()
-          .mockRejectedValue(new Error("Claude SDK stream closed")),
+          .mockRejectedValue(new Error("Claude Code process exited with code 1")),
         close: vi.fn(),
       });
       bridge.sendRequest(2, "model/list", {});
       const other = await bridge.waitForResponse(2);
 
       expect(other.error?.code).toBe(BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR);
-      expect(other.error?.message).toBe("Claude SDK stream closed");
+      expect(other.error?.message).toBe("Claude Code process exited with code 1");
     } finally {
       bridge.restore();
+      vi.unstubAllEnvs();
     }
   });
 
-  it("returns the bridge-owned Claude model list from the SDK probe", async () => {
+  it("returns the bridge-owned Claude model list from an initialize-only CLI probe", async () => {
     const { binDir, executablePath } = createTempClaudeExecutable();
     const close = vi.fn();
     queryMock.mockReturnValueOnce({
@@ -2951,11 +2991,11 @@ describe("bridge", () => {
       "sonnet",
     ]);
     expect(queryMock).toHaveBeenCalledWith({
-      prompt: ".",
+      prompt: expect.objectContaining({ next: expect.any(Function) }),
       options: expect.objectContaining({
-        maxTurns: 0,
         pathToClaudeCodeExecutable: executablePath,
         persistSession: false,
+        settingSources: ["user", "project", "local"],
       }),
     });
     const probeOptions = queryMock.mock.calls.at(-1)?.[0]?.options;
@@ -3079,6 +3119,14 @@ describe("bridge", () => {
       }
       rmSync(dataDir, { recursive: true, force: true });
     });
+
+    /** A real source transcript, reached through the isolated dir's projects link. */
+    function seedSourceTranscript(sessionId: string): void {
+      const sourceConfig = join(dataDir, "source-claude-config");
+      mkdirSync(join(sourceConfig, "projects", "-tmp"), { recursive: true });
+      writeFileSync(join(sourceConfig, "projects", "-tmp", `${sessionId}.jsonl`), "{}\n");
+      process.env.CLAUDE_CONFIG_DIR = sourceConfig;
+    }
 
     function startRequest(threadId: string, sessionKind?: string) {
       return {
@@ -3257,7 +3305,6 @@ describe("bridge", () => {
           error: { message: "Automated Claude admission blocked: authentication-unavailable" },
         });
         expect(queryMock).not.toHaveBeenCalled();
-        expect(forkSessionMock).not.toHaveBeenCalled();
       } finally {
         bridge.restore();
         Object.assign(process.env, savedAuth);
@@ -3268,7 +3315,6 @@ describe("bridge", () => {
     it("does not create a replacement automated leaf when provider fork validation fails", async () => {
       const bridge = createBridgeJsonRpcTestHarness(handleLine);
       queryMock.mockImplementation(() => createControlledClaudeQuery());
-      forkSessionMock.mockRejectedValue(new Error("checkpoint unavailable"));
       const threadId = "thread-fork-validation";
       const configDir = join(dataDir, "claude-automated-config", threadId);
       try {
@@ -3278,10 +3324,10 @@ describe("bridge", () => {
 
         bridge.sendRequest(2, "thread/fork", {
           ...startRequest(threadId, "automated"),
-          sourceProviderThreadId: "source-session",
+          sourceProviderThreadId: "source-session-unknown",
         });
         await expect(bridge.waitForResponse(2)).resolves.toMatchObject({
-          error: { message: "checkpoint unavailable" },
+          error: { message: "Claude session source-session-unknown was not found" },
         });
         expect(existsSync(configDir)).toBe(false);
       } finally {
@@ -3299,6 +3345,7 @@ describe("bridge", () => {
       });
       const threadId = "thread-fork-replace";
       const configDir = join(dataDir, "claude-automated-config", threadId);
+      seedSourceTranscript("source-session");
       try {
         bridge.sendRequest(1, "thread/start", startRequest(threadId, "automated"));
         await bridge.waitForResponse(1);
@@ -3307,7 +3354,7 @@ describe("bridge", () => {
           sourceProviderThreadId: "source-session",
         });
         await expect(bridge.waitForResponse(2)).resolves.toMatchObject({
-          result: { providerThreadId: "forked-session-1" },
+          result: { providerThreadId: expect.stringMatching(/^[0-9a-f-]{36}$/u) },
         });
         expect(existsSync(configDir)).toBe(true);
         expect(getLatestQueryOptions().env?.CLAUDE_CONFIG_DIR).toBe(configDir);
@@ -3432,6 +3479,7 @@ describe("bridge", () => {
           expect(resumed).toHaveLength(1);
           expect(resumed[0]!.summary).toContain("ghost-resume");
 
+          seedSourceTranscript("source-session");
           bridge.sendRequest(
             2,
             "thread/fork",
@@ -7192,10 +7240,7 @@ describe("thread/name/set", () => {
         threadId,
         title: "[zcc] Reviewer: docs",
       });
-      expect(query.renameSession).toHaveBeenCalledExactlyOnceWith(
-        "Reviewer: docs",
-        providerThreadId,
-      );
+      expect(query.renameSession).toHaveBeenCalledExactlyOnceWith("Reviewer: docs");
       expect(renameSessionMock).not.toHaveBeenCalled();
       expect(response.result).toEqual({ ok: true });
     } finally {
@@ -7242,9 +7287,12 @@ describe("thread/name/set", () => {
       const response = await waitForFakeTimerBridgeResponse(bridge, 3);
       expect(query.renameSession).not.toHaveBeenCalled();
       expect(renameSessionMock).toHaveBeenCalledExactlyOnceWith(
-        providerThreadId,
-        "Planner: release",
-        { dir: "/tmp/worktree" },
+        expect.objectContaining({
+          sessionId: providerThreadId,
+          title: "Planner: release",
+          cwd: "/tmp/worktree",
+          env: expect.any(Object),
+        }),
       );
       expect(response.result).toEqual({ ok: true });
     } finally {
@@ -7267,11 +7315,10 @@ describe("thread/name/set", () => {
         threadId: "thread-never-started",
         title: "Tester: smoke",
       });
-      expect(renameSessionMock).toHaveBeenCalledExactlyOnceWith(
-        providerThreadId,
-        "Tester: smoke",
-        undefined,
-      );
+      expect(renameSessionMock).toHaveBeenCalledExactlyOnceWith({
+        sessionId: providerThreadId,
+        title: "Tester: smoke",
+      });
       expect(response.result).toEqual({ ok: true });
     } finally {
       bridge.restore();
