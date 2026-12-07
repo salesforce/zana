@@ -244,9 +244,7 @@ export const AgentLauncher = memo(function AgentLauncher({
           <div className="launch-header">
             <div>
               <h3>
-                {(mode === 'thread' || mode === 'team')
-                  ? (projectMode ? project!.name : 'New Chat')
-                  : projectMode ? project!.name : scratchIsTarget ? 'Quick agent' : target?.name ?? 'New Chat'}
+                {project?.name ?? (mode === 'agent' ? 'Quick agent' : 'New Chat')}
               </h3>
               {mode !== 'team' && <p>
                 {mode === 'thread'

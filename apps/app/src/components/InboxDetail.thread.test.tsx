@@ -172,3 +172,20 @@ it('retains the legacy reopen path after a confirmed non-thread lookup', async (
   fireEvent.click(screen.getByRole('button', { name: 'Leave a reply' }));
   expect(screen.getByRole('button', { name: 'Reopen & send' })).toBeTruthy();
 });
+
+it.each([
+  { resume: false, pendingTitle: 'Opening a new chat', failure: 'Could not open a new chat' },
+  { resume: true, pendingTitle: 'Resuming the agent', failure: 'Could not resume the agent' },
+])('explains a pending and failed reopen of a legacy report (resume=$resume)', async ({ resume, pendingTitle, failure }) => {
+  if (resume) h.entry.origin = { claudeSessionId: 'transcript', profile: 'claude' };
+  h.get.mockRejectedValue(Object.assign(new Error('missing'), { status: 404 }));
+  let finish!: (result: null) => void;
+  h.create.mockImplementation(() => new Promise<null>(resolve => { finish = resolve; }));
+  render(view());
+  const reopen = await screen.findByRole('button', { name: resume ? 'Resume' : 'Reopen', exact: true });
+  fireEvent.click(reopen);
+  expect(screen.getByTitle(pendingTitle).hasAttribute('disabled')).toBe(true);
+  finish(null);
+  await waitFor(() => expect(h.toast).toHaveBeenCalledWith(failure, 'error'));
+  expect(reopen.hasAttribute('disabled')).toBe(false);
+});

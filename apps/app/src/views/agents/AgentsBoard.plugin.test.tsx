@@ -43,7 +43,7 @@ vi.mock('@/components/AgentBoard', async importOriginal => ({
     {hasMoreExecutions && <button type="button" onClick={onLoadMoreExecutions}>Load older runs</button>}
   </div>
 }));
-vi.mock('@/components/MobilePageHeader', () => ({ MobilePageHeader: () => null }));
+vi.mock('../../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => fixtures.compact }));
 import { useData, useAgentStatus, useScheduler, useUi } from '@/store';
 import { PaneContextProvider } from '@/views/thread-detail/PaneContext';
 import { useThreads } from '@/thread-store';
@@ -164,6 +164,21 @@ it('shows a rebooted BLOCKED execution without live agents on the global board',
   fireEvent.click(screen.getByText('Clear filter'));
   expect(screen.getByText('Boot CLAIMED worker')).toBeTruthy();
 });
+it('opens New Chat from the mobile shell header', () => {
+  fixtures.compact = true;
+  useUi.setState({ launcherOpen: false });
+  try {
+    render(<MemoryRouter>
+      <div id="mobile-thread-controls" />
+      <AgentsBoard scope={{ kind: 'project', project: projects[0] }} />
+    </MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'New Chat', exact: true }));
+    expect(useUi.getState().launcherOpen).toBe(true);
+  } finally {
+    useUi.setState({ launcherOpen: false });
+  }
+});
+
 it('puts search in the compact project board and keeps it available when the query has no matches', () => {
   fixtures.compact = true;
   fixtures.view = 'board';
