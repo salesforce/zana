@@ -54,6 +54,7 @@
   "overrides": {
     "@esbuild-kit/core-utils": {
       "esbuild": "0.25.12"
-    }
+    },
+    "katex": "0.18.7"
   }
 }
