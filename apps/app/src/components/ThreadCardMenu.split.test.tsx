@@ -2,8 +2,8 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { ThreadListItem } from '../thread-store.js';
 
 const openThreadInSplit = vi.hoisted(() => vi.fn());
@@ -36,6 +36,27 @@ afterEach(() => {
   cleanup();
   openThreadInSplit.mockReset();
   useSplitWorkspace.getState().setLayout(null);
+});
+
+it('forks a new chat from the source conversation and opens it', async () => {
+  const fetch = vi.fn(async () => Response.json({ ok: true, value: { id: 'forked' } }));
+  vi.stubGlobal('fetch', fetch);
+  const setMenu = vi.fn();
+  function Location() { return <output>{useLocation().pathname}</output>; }
+  try {
+    render(<MemoryRouter>
+      <ThreadCardMenu menu={{ thread, x: 8, y: 12 }} setMenu={setMenu} />
+      <Location />
+    </MemoryRouter>);
+    const button = screen.getByRole('button', { name: 'Fork' });
+    expect(button.title).toBe('Start a new chat from this conversation');
+    fireEvent.click(button);
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`/threads/${thread.id}/fork`), expect.objectContaining({ method: 'POST' }));
+    expect(setMenu).toHaveBeenCalledWith(null);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/\/threads\/forked$/));
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe('ThreadCardMenu split items', () => {

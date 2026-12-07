@@ -16,7 +16,6 @@ import { useBasicUi } from '../lib/basic-ui.js';
 import { isCompactViewport } from '../hooks/useIsCompactViewport.js';
 import { useRouteState } from '../hooks/useRouteState.js';
 import { useThreads, type ThreadListItem } from '../thread-store.js';
-import { SHOW_THREAD_FORK } from './thread/ThreadDetailOverflow.js';
 import { shouldShowThreadStop } from './thread/thread-timeline-model.js';
 import { clampMenuAnchor } from './agentCardActions.js';
 import { PromptModal } from './PromptModal.js';
@@ -386,16 +385,14 @@ export function ThreadCardMenu({ menu, setMenu }: ThreadCardMenuProps) {
           Stop
         </button>
       )}
-      {SHOW_THREAD_FORK ? (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void run('fork')}
-          title="Start a new chat from this conversation"
-        >
-          Fork
-        </button>
-      ) : null}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void run('fork')}
+        title="Start a new chat from this conversation"
+      >
+        Fork
+      </button>
       {!thread.archivedAt && (
         <button
           type="button"
