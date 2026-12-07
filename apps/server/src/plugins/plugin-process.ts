@@ -1,7 +1,7 @@
 import { runPluginSourceCommand as run } from './plugin-source-command.js';
 import { pluginGitFailure, runPluginGitCommand } from './plugin-git-command.js';
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
-import { resolveBundledNpmCli } from '@zana-ai/zcc-plugin-build';
+import { PNPM_ISOLATION_FLAGS, pnpmConfigEnvFromNpm, resolveBundledPnpmCli } from '@zana-ai/zcc-plugin-build';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removePluginTemporaryDirectory } from './plugin-cleanup.js';
@@ -9,18 +9,37 @@ import { removePluginTemporaryDirectory } from './plugin-cleanup.js';
 const MARKETPLACE_MAX_BYTES = 1_048_576;
 export const MARKETPLACE_FETCH_TIMEOUT_MS = 15_000;
 
+// eslint-disable-next-line no-control-regex
+const stripAnsi = (text: string) => text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+
+/**
+ * Runs the bundled pnpm (never the shell's) against the npm registry.
+ * `view` and `config` are read-only; `add` installs with scripts disabled.
+ */
 export async function defaultSpawnNpm(
   args: string[],
   cwd: string,
   signal?: AbortSignal
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   mkdirSync(cwd, { recursive: true });
-  // A failed online check must not silently fall back to stale npm metadata.
+  // A failed online check must not silently fall back to stale registry metadata.
   const cache = args[0] === 'view' ? mkdtempSync(join(tmpdir(), 'zcc-plugin-npm-check-')) : undefined;
+  // pnpm parses fetch limits per command: `add` takes them as flags, `view` and `config`
+  // reject `--fetch-*` and only honour `--config.fetch-retries` (a bad `--config.fetch-timeout`
+  // crashes `view`), so the timeout rides in the environment for all three.
+  const commandFlags = args[0] === 'add'
+    ? [...PNPM_ISOLATION_FLAGS.filter(flag => !args.includes(flag)), '--fetch-retries=0', '--fetch-timeout=15000']
+    : ['--config.fetch-retries=0'];
   try {
-    return await run(process.execPath, [resolveBundledNpmCli(), ...args,
-      '--fetch-retries=0', '--fetch-timeout=15000', ...(cache ? ['--cache', cache] : [])
-    ], cwd, { env: { ELECTRON_RUN_AS_NODE: '1' }, timeoutMs: 120_000, signal });
+    const result = await run(process.execPath, [resolveBundledPnpmCli(), ...args, ...commandFlags,
+      ...(cache ? [`--config.cache-dir=${cache}`] : [])
+    ], cwd, {
+      // FORCE_COLOR=0 keeps escape codes out of user-facing messages. NO_COLOR must be unset: Node warns on
+      // stderr when both are set, and that warning would replace pnpm's real error text.
+      env: { ...pnpmConfigEnvFromNpm(process.env), ELECTRON_RUN_AS_NODE: '1', FORCE_COLOR: '0', NO_COLOR: undefined, npm_config_fetch_timeout: '15000' },
+      timeoutMs: 120_000, signal
+    });
+    return { ...result, stderr: stripAnsi(result.stderr), stdout: stripAnsi(result.stdout) };
   } finally { if (cache) await removePluginTemporaryDirectory(cache); }
 }
 

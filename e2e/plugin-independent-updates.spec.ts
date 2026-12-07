@@ -91,7 +91,7 @@ test('independent Git/npm checks persist and manual UI/CLI updates preserve inte
     }).catch((error: { stdout?: string; stderr?: string }) => { throw new Error(`Bulk CLI update failed: ${error.stdout} ${error.stderr}`); });
     expect(JSON.parse(result.stdout)).toEqual({ updated: ['remote-npm'], failed: [] });
     const installed = JSON.parse(readFileSync(join(home, '.zcc/plugins/installed.json'), 'utf8')).plugins;
-    expect(installed.find((row: { id: string }) => row.id === 'remote-npm')).toMatchObject({ enabled: false, npmResolvedVersion: '1.1.0', sourceIntent: { spec: '^1.0.0', registry: registryUrl } });
+    expect(installed.find((row: { id: string }) => row.id === 'remote-npm')).toMatchObject({ enabled: false, npmResolvedVersion: '1.1.0', sourceIntent: { spec: '^1.0.0', registry: `${registryUrl}/` } }); // pnpm normalizes the registry with a trailing slash
     expect(installed.find((row: { id: string }) => row.id === 'remote-git')).toMatchObject({ sourceKind: 'git', sourceIntent: { subdir: 'plugins/remote-git', selector: { ref: 'HEAD' } } });
     await win.evaluate(() => window.cc.pluginApps.setEnabled('remote-npm', true));
     expect(await win.evaluate(() => window.cc.pluginApps.callRpc('remote-npm', 'version'))).toBe('1.1.0');

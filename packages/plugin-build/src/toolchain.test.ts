@@ -3,18 +3,18 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PLUGIN_TOOLCHAIN_PINS, resolvePluginBuildToolchain, toolchainCacheDir } from './toolchain.js';
-import { resolveBundledNpmCli } from './npm-cli.js';
+import { resolveBundledPnpmCli } from './pnpm-cli.js';
 
 let baseDir: string;
 beforeEach(async () => { baseDir = await mkdtemp(join(tmpdir(), 'zcc-toolchain-test-')); });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(baseDir, { recursive: true, force: true }); });
 
-async function fakeNpm(extra = '', pins: Record<string, string> = PLUGIN_TOOLCHAIN_PINS) {
-  const file = join(baseDir, 'npm.cjs');
+async function fakePnpm(extra = '', pins: Record<string, string> = PLUGIN_TOOLCHAIN_PINS) {
+  const file = join(baseDir, 'pnpm.cjs');
   await writeFile(file, `
 const fs = require('node:fs');
 const path = require('node:path');
-const prefix = process.argv[process.argv.indexOf('--prefix') + 1];
+const prefix = process.argv[process.argv.indexOf('--dir') + 1];
 fs.appendFileSync(${JSON.stringify(join(baseDir, 'calls'))}, 'install\\n');
 ${extra}
 for (const [name, version] of Object.entries(${JSON.stringify(pins)})) {
@@ -24,7 +24,7 @@ for (const [name, version] of Object.entries(${JSON.stringify(pins)})) {
   fs.writeFileSync(path.join(dir, 'index.cjs'), 'module.exports = {};');
 }
 `);
-  return { ignoreLocal: true, npmCliPath: file };
+  return { ignoreLocal: true, pnpmCliPath: file };
 }
 
 async function leftovers() {
@@ -45,18 +45,18 @@ describe('plugin build toolchain', () => {
     const esbuild = await import(tools.esbuild) as typeof import('esbuild');
     expect((await esbuild.transform('const x: number = 1', { loader: 'ts' })).code.trim()).toBe('const x = 1;');
     expect(tools.tailwindNode).toContain('@tailwindcss/node');
-    expect(resolveBundledNpmCli()).toMatch(/npm-cli\.js$/);
+    expect(resolveBundledPnpmCli()).toMatch(/pnpm\.mjs$/);
   });
 
   it('fetches once for concurrent callers and reuses the cache offline', async () => {
-    const options = await fakeNpm();
+    const options = await fakePnpm();
     const start = vi.fn(), done = vi.fn();
     const tools = await Promise.all(Array.from({ length: 6 }, () => resolvePluginBuildToolchain(baseDir, { ...options, onFetchStart: start, onFetchDone: done })));
     expect(start).toHaveBeenCalledOnce();
     expect(done).toHaveBeenCalledOnce();
     expect(new Set(tools.map((tool) => tool.esbuild)).size).toBe(1);
     expect(tools[0].esbuild).toContain('toolchain-');
-    const cached = await resolvePluginBuildToolchain(baseDir, { ignoreLocal: true, npmCliPath: '/no/npm' });
+    const cached = await resolvePluginBuildToolchain(baseDir, { ignoreLocal: true, pnpmCliPath: '/no/pnpm' });
     expect(cached).toEqual(tools[0]);
     expect((await readFile(join(baseDir, 'calls'), 'utf8')).trim()).toBe('install');
     expect(await leftovers()).toEqual([]);
@@ -69,40 +69,40 @@ describe('plugin build toolchain', () => {
     if (kind === 'invalid-json') await writeFile(join(dir, '.zcc-toolchain.json'), 'oops');
     if (kind === 'wrong-pins') await writeFile(join(dir, '.zcc-toolchain.json'), JSON.stringify({ pins: 'old' }));
     if (kind === 'broken-package') {
-      const options = await fakeNpm();
+      const options = await fakePnpm();
       await resolvePluginBuildToolchain(baseDir, options);
       await rm(join(dir, 'node_modules/esbuild'), { recursive: true });
     }
-    const tools = await resolvePluginBuildToolchain(baseDir, await fakeNpm());
+    const tools = await resolvePluginBuildToolchain(baseDir, await fakePnpm());
     expect(tools.esbuild).toContain('toolchain-');
     expect(await leftovers()).toEqual([]);
   });
 
   it('rejects incomplete and wrong-version downloads, cleans up and permits retry', async () => {
-    await expect(resolvePluginBuildToolchain(baseDir, await fakeNpm('', { esbuild: '0.0.0' }))).rejects.toThrow('incomplete or misversioned');
+    await expect(resolvePluginBuildToolchain(baseDir, await fakePnpm('', { esbuild: '0.0.0' }))).rejects.toThrow('incomplete or misversioned');
     expect(await leftovers()).toEqual([]);
-    await expect(resolvePluginBuildToolchain(baseDir, await fakeNpm())).resolves.toHaveProperty('esbuild');
+    await expect(resolvePluginBuildToolchain(baseDir, await fakePnpm())).resolves.toHaveProperty('esbuild');
   });
 
   it('bounds a hung bootstrap and recovers', async () => {
-    const options = await fakeNpm('setInterval(() => {}, 1000);');
+    const options = await fakePnpm('setInterval(() => {}, 1000);');
     await expect(resolvePluginBuildToolchain(baseDir, { ...options, timeoutMs: 100 })).rejects.toThrow();
     expect(await leftovers()).toEqual([]);
-    await expect(resolvePluginBuildToolchain(baseDir, await fakeNpm())).resolves.toHaveProperty('esbuild');
+    await expect(resolvePluginBuildToolchain(baseDir, await fakePnpm())).resolves.toHaveProperty('esbuild');
   });
 
-  it('reports npm errors without caching success', async () => {
-    const options = await fakeNpm('process.stderr.write("registry unavailable"); process.exit(17);');
+  it('reports pnpm errors without caching success', async () => {
+    const options = await fakePnpm('process.stderr.write("registry unavailable"); process.exit(17);');
     await expect(resolvePluginBuildToolchain(baseDir, options)).rejects.toThrow('registry unavailable');
     expect(await leftovers()).toEqual([]);
   });
 
   it('uses a cache completed by another process while waiting for its lock', async () => {
     const other = join(baseDir, 'other');
-    await resolvePluginBuildToolchain(other, await fakeNpm());
+    await resolvePluginBuildToolchain(other, await fakePnpm());
     const target = toolchainCacheDir(baseDir);
     await mkdir(`${target}.lock`);
-    const waiting = resolvePluginBuildToolchain(baseDir, { ignoreLocal: true, npmCliPath: '/must-not-fetch', lockWaitMs: 2000 });
+    const waiting = resolvePluginBuildToolchain(baseDir, { ignoreLocal: true, pnpmCliPath: '/must-not-fetch', lockWaitMs: 2000 });
     await new Promise((resolve) => setTimeout(resolve, 50));
     await cp(toolchainCacheDir(other), target, { recursive: true });
     await rm(`${target}.lock`, { recursive: true });
@@ -114,19 +114,19 @@ describe('plugin build toolchain', () => {
   it('recovers expired process locks and bounds a live lock wait', async () => {
     const lock = `${toolchainCacheDir(baseDir)}.lock`;
     await mkdir(lock);
-    await expect(resolvePluginBuildToolchain(baseDir, { ...await fakeNpm(), lockWaitMs: 0 })).rejects.toThrow('timed out waiting');
+    await expect(resolvePluginBuildToolchain(baseDir, { ...await fakePnpm(), lockWaitMs: 0 })).rejects.toThrow('timed out waiting');
     const old = new Date(Date.now() - 10 * 60_000);
     await utimes(lock, old, old);
-    await expect(resolvePluginBuildToolchain(baseDir, await fakeNpm())).resolves.toHaveProperty('esbuild');
+    await expect(resolvePluginBuildToolchain(baseDir, await fakePnpm())).resolves.toHaveProperty('esbuild');
     expect(await leftovers()).toEqual([]);
   });
 
-  it('keeps script-policy configuration out of npm while preserving its registry', async () => {
+  it('keeps script-policy configuration out of pnpm while preserving its registry', async () => {
     vi.stubEnv('npm_config_allow_scripts', 'private-bin');
     vi.stubEnv('NPM_CONFIG_IGNORE_SCRIPTS', 'false');
     vi.stubEnv('npm_config_registry', 'https://registry.example.invalid/');
     const file = join(baseDir, 'env.json');
-    await resolvePluginBuildToolchain(baseDir, await fakeNpm(`fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({allow:process.env.npm_config_allow_scripts,ignore:process.env.NPM_CONFIG_IGNORE_SCRIPTS,registry:process.env.npm_config_registry}));`));
-    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ registry: 'https://registry.example.invalid/' });
+    await resolvePluginBuildToolchain(baseDir, await fakePnpm(`fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({allow:process.env.npm_config_allow_scripts,ignore:process.env.NPM_CONFIG_IGNORE_SCRIPTS,registry:process.env.npm_config_registry,pnpmRegistry:process.env.pnpm_config_registry}));`));
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ registry: 'https://registry.example.invalid/', pnpmRegistry: 'https://registry.example.invalid/' });
   });
 });

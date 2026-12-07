@@ -17,7 +17,7 @@ export {
   resolvePluginBuildToolchain
 } from './toolchain.js';
 export type { PluginBuildToolchain } from './toolchain.js';
-export { resolveBundledNpmCli } from './npm-cli.js';
+export { PNPM_ISOLATION_FLAGS, pnpmConfigEnvFromNpm, resolveBundledPnpmCli } from './pnpm-cli.js';
 export {
   assertValidPluginCompactIconSvg,
   assertValidPluginIconSvg,

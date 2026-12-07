@@ -50,17 +50,18 @@ writeFileSync(join(distDir, 'package.json'), JSON.stringify({ type: 'module' }, 
 // extraResources copies only dist/. Neither the build engine nor the SDK app
 // facade may depend on the checkout's node_modules or TypeScript sources.
 const runtimeModules = join(distDir, 'node_modules');
-// Native build tools are fetched into the data-dir cache, like BB. Only npm's
+// Native build tools are fetched into the data-dir cache, like BB. Only pnpm's
 // portable JS runtime ships; keeping it outside node_modules also avoids any
 // dependency pruning performed by desktop packaging.
 for (const name of ['esbuild', '@esbuild']) {
   rmSync(join(runtimeModules, name), { recursive: true, force: true });
 }
 const buildRequire = createRequire(join(distDir, '../../plugin-build/package.json'));
-const npmRoot = dirname(buildRequire.resolve('npm/package.json'));
+const pnpmRoot = dirname(buildRequire.resolve('pnpm'));
 const runtimeDir = join(distDir, 'runtime');
 rmSync(join(runtimeDir, 'npm'), { recursive: true, force: true });
-cpSync(npmRoot, join(runtimeDir, 'npm'), { recursive: true, dereference: true });
+rmSync(join(runtimeDir, 'pnpm'), { recursive: true, force: true });
+cpSync(pnpmRoot, join(runtimeDir, 'pnpm'), { recursive: true, dereference: true });
 
 const sdkRoot = join(distDir, '../../plugin-sdk');
 await build({

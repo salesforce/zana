@@ -210,9 +210,10 @@ describe('formatReport', () => {
 });
 
 describe('loadExceptions', () => {
-  it('loads the committed exceptions file with three tracked groups', () => {
+  it('loads the committed exceptions file with two tracked groups', () => {
     const exceptions = loadExceptions();
-    expect(exceptions).toHaveLength(3);
+    expect(exceptions).toHaveLength(2);
+    expect(exceptions.some((e) => e.name === 'npm')).toBe(false);
     expect(exceptions.some((e) => e.name.startsWith('@img/sharp-libvips'))).toBe(false);
     expect(exceptions.some((e) => e.name === 'khroma')).toBe(false);
     expect(exceptions.some((e) => e.name === 'elkjs')).toBe(false);
@@ -259,7 +260,7 @@ describe('main', () => {
   it('exits 0 when every package is allowed or grandfathered', () => {
     const input = tempFile(
       'ok.json',
-      JSON.stringify({ MIT: [{ name: 'a' }], 'Artistic-2.0': [{ name: 'npm', versions: ['1.0.0'] }] }),
+      JSON.stringify({ MIT: [{ name: 'a' }], 'MPL-2.0': [{ name: 'lightningcss', versions: ['1.0.0'] }] }),
     );
     const { code, log, err } = run(['--input', input]);
     expect(code).toBe(0);

@@ -1,7 +1,7 @@
 import { defaultGitPluginChanged } from './plugin-process.js';
 import { SshConnectionPreparation } from './ssh-connection-providers.js';
 import { readCatalogIcon } from './catalog-icon.js';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { removePluginTemporaryDirectory } from './plugin-cleanup.js';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -75,6 +75,7 @@ import {
   isRetiredFirstPartyPluginId
 } from './builtin-registry.js';
 import { defaultCloneGit, defaultFetchJson, defaultSpawnNpm } from './plugin-process.js';
+import { pnpmLockIntegrity } from './pnpm-lock-integrity.js';
 import { appendPluginLogLine, readPluginLogTail } from './plugin-log.js';
 import {
   classifyInstalledToolPolicy,
@@ -2188,15 +2189,18 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
           if (configured.code !== 0 || !/^https?:\/\//.test(configured.stdout.trim())) throw new Error('Cannot determine npm registry');
           sourceIntent.registry = configured.stdout.trim();
         }
-        const result = await spawn(['install', spec, '--ignore-scripts', '--package-lock=true', '--no-audit', '--no-fund', '--prefix', dest,
-          ...(freshCache ? ['--cache', freshCache, '--prefer-online'] : []), ...(sourceIntent.registry ? ['--registry', sourceIntent.registry] : [])], dest);
-        if (result.code !== 0) throw new Error(result.stderr || `npm install failed for ${spec}`);
+        // pnpm add needs a manifest to write into; npm install created one itself.
+        writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name: 'zcc-plugin-install', private: true })}\n`);
+        const result = await spawn(['add', spec, '--ignore-scripts', '--save-exact', '--dir', dest,
+          // A fresh cache dir alone is not enough: pnpm would still serve tarballs from its content store.
+          ...(freshCache ? [`--config.cache-dir=${freshCache}`, `--config.store-dir=${join(freshCache, 'store')}`] : []),
+          ...(sourceIntent.registry ? ['--registry', sourceIntent.registry] : [])], dest);
+        if (result.code !== 0) throw new Error(result.stderr || result.stdout || `pnpm add failed for ${spec}`);
         const pkgRoot = join(dest, 'node_modules', ...source.name.split('/'));
-        if (!existsSync(pkgRoot)) throw new Error(`npm install did not produce ${source.name}`);
+        if (!existsSync(pkgRoot)) throw new Error(`pnpm add did not produce ${source.name}`);
         const pkg = readJson(join(pkgRoot, 'package.json')) as { version?: string };
-        const lockPath = join(dest, 'package-lock.json');
-        const lock = existsSync(lockPath) ? readJson(lockPath) as { packages?: Record<string, { integrity?: string }> } : undefined;
-        const integrity = lock?.packages?.[`node_modules/${source.name}`]?.integrity ?? null;
+        const lockPath = join(dest, 'pnpm-lock.yaml');
+        const integrity = existsSync(lockPath) && pkg.version ? pnpmLockIntegrity(readFileSync(lockPath, 'utf8'), source.name, pkg.version) : null;
         if (candidate && (candidate.version !== pkg.version || candidate.integrity !== integrity)) throw new Error('npm candidate version or integrity changed since the check');
         return {
           rootDir: pkgRoot,

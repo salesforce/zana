@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { setTimeout as delay } from 'node:timers/promises';
 import { omitNpmScriptPolicyEnv } from "@zana-ai/zcc-agent-process-utils";
-import { resolveBundledNpmCli } from './npm-cli.js';
+import { PNPM_ISOLATION_FLAGS, pnpmConfigEnvFromNpm, resolveBundledPnpmCli } from './pnpm-cli.js';
 
 const run = promisify(execFile);
 const FETCH_TIMEOUT_MS = 120_000;
@@ -21,7 +21,7 @@ export interface ToolchainOptions {
   onFetchDone?: (elapsedMs: number) => void;
   ignoreLocal?: boolean;
   /** Internal bootstrap/test seam; never supplied by the renderer. */
-  npmCliPath?: string;
+  pnpmCliPath?: string;
   timeoutMs?: number;
   lockWaitMs?: number;
 }
@@ -217,14 +217,13 @@ async function resolveCachedToolchain(dir: string, options?: ToolchainOptions): 
     await run(
       process.execPath,
       [
-        options?.npmCliPath ?? resolveBundledNpmCli(),
-        "install",
-        "--prefix",
+        options?.pnpmCliPath ?? resolveBundledPnpmCli(),
+        "add",
+        "--dir",
         staging,
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        "--no-package-lock",
+        ...PNPM_ISOLATION_FLAGS,
+        "--save-exact",
+        "--config.lockfile=false",
         ...Object.entries(PLUGIN_TOOLCHAIN_PINS).map(
           ([name, version]) => `${name}@${version}`,
         ),
@@ -235,6 +234,8 @@ async function resolveCachedToolchain(dir: string, options?: ToolchainOptions): 
         windowsHide: true,
         env: {
           ...omitNpmScriptPolicyEnv(process.env),
+          ...pnpmConfigEnvFromNpm(process.env),
+          npm_config_update_notifier: 'false',
           ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {})
         },
       },
