@@ -4,6 +4,9 @@ import { GET as start, POST as link } from './login/route';
 import { requireSession } from '../../../../lib/auth';
 import { completeGoogleLogin, exchangeGoogleIdentity, GoogleIdentityConflict } from '../../../../lib/google-auth';
 
+vi.mock('../../../../lib/google-calendar', async original => ({
+  ...await original<typeof import('../../../../lib/google-calendar')>(), saveCalendar: vi.fn()
+}));
 vi.mock('../../../../lib/auth', async (original) => ({
   ...await original<typeof import('../../../../lib/auth')>(),
   requireSession: vi.fn()
@@ -67,7 +70,7 @@ it('binds linking to the canonical origin, a fresh GitHub session and the same a
   expect(exchangeGoogleIdentity).not.toHaveBeenCalled();
 
   vi.mocked(requireSession).mockResolvedValueOnce(account);
-  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce({ subject: 'google', grant: 'sealed' });
+  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce({ subject: 'google', calendar: undefined });
   vi.mocked(completeGoogleLogin).mockResolvedValueOnce({ sessionId: 'session', cookieValue: 'signed-session', expiresAt: Date.now() + 3600_000 });
   const completed = await callback(arrival(started, { code: 'two' }));
   expect(completed.status).toBe(303);
@@ -75,7 +78,7 @@ it('binds linking to the canonical origin, a fresh GitHub session and the same a
   expect(completed.headers.get('set-cookie')).toContain('zcc_session=signed-session');
   expect(completed.headers.get('set-cookie')).toContain('Max-Age=0');
   expect(completed.headers.get('cache-control')).toBe('no-store');
-  expect(completeGoogleLogin).toHaveBeenCalledExactlyOnceWith('google', account.id, 'sealed');
+  expect(completeGoogleLogin).toHaveBeenCalledExactlyOnceWith('google', account.id);
 });
 
 it('preserves a local return and handles provider outcomes without leaking errors', async () => {
@@ -92,7 +95,7 @@ it('preserves a local return and handles provider outcomes without leaking error
   expect((await callback(arrival(started, { code: 'x'.repeat(4097) }))).status).toBe(400);
   expect(exchangeGoogleIdentity).not.toHaveBeenCalled();
 
-  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce({ subject: 'existing', grant: undefined });
+  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce({ subject: 'existing', calendar: undefined });
   vi.mocked(completeGoogleLogin).mockRejectedValueOnce(new GoogleIdentityConflict());
   expect((await callback(arrival(started, { code: 'one' }))).status).toBe(409);
 
@@ -100,4 +103,37 @@ it('preserves a local return and handles provider outcomes without leaking error
   const failure = await callback(arrival(started, { code: 'two' }));
   expect(failure.status).toBe(502);
   expect(await failure.text()).not.toContain('private provider error');
+});
+
+it('separates consent from login, binds it to the desktop owner and preserves login on every outcome', async () => {
+  const { GET: authorize } = await import('../../../../app/connect/google-calendar/route');
+  const { makeCalendarTicket } = await import('../../../../lib/calendar-handoff');
+  const { connectReturn } = await import('../../../../lib/connect-return');
+  const { saveCalendar } = await import('../../../../lib/google-calendar');
+  const ticket = makeCalendarTicket(account.id);
+  const path = '/connect/google-calendar/?ticket=' + ticket;
+  expect(connectReturn(path)).toBe(path);
+  const request = new Request(origin + path);
+  vi.mocked(requireSession).mockResolvedValue(null);
+  expect(await (await authorize(request)).text()).toContain('Sign in to your Zana account');
+  vi.mocked(requireSession).mockResolvedValue({ ...account, id: 'different-user' });
+  expect((await authorize(request)).headers.has('location')).toBe(false);
+  vi.mocked(requireSession).mockResolvedValue(account);
+  const started = await authorize(request);
+  const provider = new URL(started.headers.get('location')!);
+  expect(provider.searchParams.get('scope')).toBe('openid email https://www.googleapis.com/auth/calendar.events.readonly');
+  expect(provider.searchParams.get('prompt')).toContain('consent');
+  const cancelled = await callback(arrival(started,{error:'access_denied'}));
+  expect(cancelled.headers.get('location')).toContain('result=declined');
+  vi.mocked(exchangeGoogleIdentity).mockResolvedValue({subject:'other-google-account',calendar:undefined});
+  expect((await callback(arrival(started, {code:'no-calendar'}))).headers.get('location')).toContain('result=declined');
+  expect(saveCalendar).not.toHaveBeenCalled();
+  vi.mocked(exchangeGoogleIdentity).mockResolvedValue({subject:'other-google-account',calendar:{refresh:'fixture',account:'calendar@example.test'}});
+  vi.mocked(requireSession).mockResolvedValueOnce({...account,id:'switched-user'});
+  expect((await callback(arrival(started,{code:'switch'}))).headers.get('location')).toContain('result=failed');
+  const success = await callback(arrival(started,{code:'consented'}));
+  expect(success.headers.get('location')).toContain('result=connected');
+  expect(saveCalendar).toHaveBeenCalledExactlyOnceWith(account.id,'other-google-account','calendar@example.test','fixture');
+  expect(completeGoogleLogin).not.toHaveBeenCalled();
+  expect(success.headers.get('set-cookie')).not.toContain('zcc_session=');
 });

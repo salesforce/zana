@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { getDb } from './db';
 
 export const calendarScope = 'https://www.googleapis.com/auth/calendar.events.readonly';
@@ -39,18 +39,36 @@ export function validCalendarRange(start: number, end: number) {
 
 async function calendarIdentity(userId: string) {
   const conn = await getDb();
-  const table = conn.schema.authIdentities;
-  const match = and(eq(table.userId, userId), eq(table.issuer, 'https://accounts.google.com'));
-  const [identity] =
-    conn.dialect === 'pg'
-      ? await conn.db.select().from(conn.schema.authIdentities).where(match).limit(1)
-      : conn.db.select().from(conn.schema.authIdentities).where(match).limit(1).all();
-  return identity;
+  const match = eq(conn.schema.googleCalendarConnections.userId, userId);
+  if (conn.dialect === 'pg') {
+    const [row] = await conn.db.select().from(conn.schema.googleCalendarConnections).where(match);
+    return row;
+  }
+  return conn.db.select().from(conn.schema.googleCalendarConnections).where(match).get();
+}
+
+export async function saveCalendar(userId: string, subject: string, account: string, refresh: string) {
+  const conn = await getDb();
+  const fields = { subject, account, calendarGrant: sealCalendarGrant(JSON.stringify([userId, subject]), refresh) };
+  if (conn.dialect === 'pg') {
+    const table = conn.schema.googleCalendarConnections;
+    await conn.db.insert(table).values({userId, ...fields}).onConflictDoUpdate({target: table.userId, set: fields});
+  } else {
+    const table = conn.schema.googleCalendarConnections;
+    conn.db.insert(table).values({userId, ...fields}).onConflictDoUpdate({target: table.userId, set: fields}).run();
+  }
+}
+
+export async function disconnectCalendar(userId: string) {
+  const conn = await getDb();
+  const match = eq(conn.schema.googleCalendarConnections.userId, userId);
+  if (conn.dialect === 'pg') await conn.db.delete(conn.schema.googleCalendarConnections).where(match);
+  else conn.db.delete(conn.schema.googleCalendarConnections).where(match).run();
 }
 
 export async function calendarStatus(userId: string) {
-  const identity = await calendarIdentity(userId);
-  return { state: identity?.calendarGrant ? 'connected' : 'disconnected' };
+  const row = await calendarIdentity(userId);
+  return row ? {state:'connected', account:row.account} : {state:'disconnected'};
 }
 
 export async function readCalendar(userId: string, start: number, end: number) {
@@ -66,7 +84,7 @@ export async function readCalendar(userId: string, start: number, end: number) {
     method: 'POST',
     body: new URLSearchParams({
       grant_type: 'refresh_token',
-      refresh_token: openGrant(identity.subject, identity.calendarGrant),
+      refresh_token: openGrant(JSON.stringify([userId, identity.subject]), identity.calendarGrant),
       client_id: clientId,
       client_secret: clientSecret,
     }),

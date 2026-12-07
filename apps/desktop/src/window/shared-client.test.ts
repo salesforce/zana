@@ -291,3 +291,33 @@ it('drains a browser handoff during sign-out and ignores a late restore authoriz
   await Promise.all([restoring, signingOut]);
   expect(state.clear).toHaveBeenCalledOnce(); expect(state.windows.every(win => win.destroyed)).toBe(true);
 });
+
+it('opens Calendar consent only on an explicit request and keeps the current Zana session', async () => {
+  cookieList.mockResolvedValue([{value:'test-session'}]);
+  const ticket = Date.now() + '.' + 'x'.repeat(43);
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({state:'disconnected'}))
+    .mockResolvedValueOnce(Response.json({ticket}))
+    .mockResolvedValueOnce(Response.json({state:'disconnected'}));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    expect(await client.googleCalendar()).toEqual({state:'disconnected'});
+    expect(state.external).not.toHaveBeenCalled();
+    await client.authorizeCalendar();
+    expect(state.external).toHaveBeenCalledExactlyOnceWith('https://zana-ide.com/connect/google-calendar/?ticket=' + ticket);
+    expect(state.login).not.toHaveBeenCalled();
+    expect(await client.disconnectCalendar()).toEqual({state:'disconnected'});
+    expect(fetch.mock.calls[2][1].method).toBe('POST');
+    expect(state.cookie).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('rejects a malformed Calendar handoff and only signs in on explicit authorization', async () => {
+  cookieList.mockResolvedValueOnce([]).mockResolvedValueOnce([{value:'test-session'}]);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ticket:'invalid'})));
+  try {
+    await expect(client.authorizeCalendar()).rejects.toThrow('Could not start');
+    expect(state.login).toHaveBeenCalledOnce();
+    expect(state.external).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});

@@ -10003,12 +10003,15 @@ async function bootstrap() {
   await runStartupMigration();
 }
 
-let stopGoogleCalendar: (() => void) | undefined;
 async function bootstrapNormal() {
   if (normalBootstrapStarted) return;
   normalBootstrapStarted = true;
   try {
-    stopGoogleCalendar = await startGoogleCalendarBroker(electronZccDataDir(), (start, end) => sharedClient.googleCalendar(start,end), () => sharedClient.signIn(true));
+    const stopCalendar = await startGoogleCalendarBroker(
+      electronZccDataDir(), (start, end) => sharedClient.googleCalendar(start, end),
+      () => sharedClient.authorizeCalendar(), () => sharedClient.disconnectCalendar()
+    );
+    app.on('will-quit', stopCalendar);
   } catch { console.warn('Google Calendar desktop connection is unavailable'); }
   // Repair PATH before startup reconciliation shells out to tmux. Finder/Dock
   // launches otherwise miss Homebrew paths and silently fail to find sessions.
@@ -11888,5 +11891,3 @@ app.on('web-contents-created', (_e, contents) => {
 app.on('child-process-gone', (_event, details) => {
   logMainError('child-process-gone', details.type + ':' + details.reason);
 });
-
-app.once('will-quit', () => stopGoogleCalendar?.());

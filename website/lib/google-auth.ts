@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { buildSessionCookieValue, mintSession, verifySessionCookie } from './auth';
-import { calendarScope, sealCalendarGrant } from './google-calendar';
+import { calendarScope } from './google-calendar';
 import { connectReturn } from './connect-return';
 import { getDb } from './db';
 
@@ -44,40 +44,44 @@ interface Intent {
   returnTo: string;
   expiresAt: number;
   linkUserId?: string;
+  calendarUserId?: string;
 }
 
-function intentCookie(value: string, secure: boolean, age = MAX_AGE) {
-  return `${COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=${CALLBACK}; Max-Age=${age}${secure ? '; Secure' : ''}`;
+function intentCookie(value: string, secure: boolean, age = MAX_AGE, calendar = false) {
+  return `${calendar ? 'zcc_google_calendar' : COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=${CALLBACK}; Max-Age=${age}${secure ? '; Secure' : ''}`;
 }
 
-export function clearGoogleIntent(config: GoogleConfig) {
-  return intentCookie('', config.secure, 0);
+export function clearGoogleIntent(config: GoogleConfig, calendar = false) {
+  return intentCookie('', config.secure, 0, calendar);
 }
 
-export function beginGoogleAuth(config: GoogleConfig, returnTo: string | null, linkUserId?: string, consent = false) {
+export function beginGoogleAuth(config: GoogleConfig, returnTo: string | null, linkUserId?: string, calendarUserId?: string) {
   const intent: Intent = {
-    state: randomBytes(24).toString('base64url'),
+    state: (calendarUserId ? 'calendar_' : '') + randomBytes(24).toString('base64url'),
     nonce: randomBytes(24).toString('base64url'),
     verifier: randomBytes(32).toString('base64url'),
     returnTo: connectReturn(returnTo),
     expiresAt: Date.now() + MAX_AGE * 1000,
-    linkUserId
+    linkUserId, calendarUserId
   };
   const url = new URL('/o/oauth2/v2/auth', ISSUER);
   url.search = new URLSearchParams({
     client_id: config.clientId, redirect_uri: config.redirectUri, response_type: 'code',
-    scope: 'openid ' + calendarScope, access_type: 'offline', state: intent.state, nonce: intent.nonce, prompt: consent ? 'select_account consent' : 'select_account',
+    scope: calendarUserId ? 'openid email ' + calendarScope : 'openid',
+    ...(calendarUserId ? { access_type: 'offline' } : {}),
+    state: intent.state, nonce: intent.nonce, prompt: calendarUserId ? 'select_account consent' : 'select_account',
     code_challenge: createHash('sha256').update(intent.verifier).digest('base64url'),
     code_challenge_method: 'S256'
   }).toString();
-  return { url, cookie: intentCookie(buildSessionCookieValue(Buffer.from(JSON.stringify(intent)).toString('base64url')), config.secure) };
+  return { url, cookie: intentCookie(buildSessionCookieValue(Buffer.from(JSON.stringify(intent)).toString('base64url')), config.secure, MAX_AGE, Boolean(calendarUserId)) };
 }
 
 export function readGoogleIntent(request: Request): Intent | null {
   const received = new URL(request.url).searchParams.get('state');
-  const cookie = request.headers.get('cookie')?.split(';').map(part => part.trim()).find(part => part.startsWith(COOKIE + '='));
+  const cookieName = received?.startsWith('calendar_') ? 'zcc_google_calendar' : COOKIE;
+  const cookie = request.headers.get('cookie')?.split(';').map(part => part.trim()).find(part => part.startsWith(cookieName + '='));
   if (!received || !cookie) return null;
-  const decoded = verifySessionCookie(cookie.slice(COOKIE.length + 1));
+  const decoded = verifySessionCookie(cookie.slice(cookieName.length + 1));
   if (!decoded) return null;
   try {
     const intent = JSON.parse(Buffer.from(decoded, 'base64url').toString('utf8')) as Intent;
@@ -105,19 +109,18 @@ export async function exchangeGoogleIdentity(config: GoogleConfig, intent: Inten
     || (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId)) {
     throw new Error('Google identity did not match the sign-in request');
   }
-  let grant: string | null | undefined;
-  if (typeof body.scope === 'string') {
-    if (!body.scope.split(' ').includes(calendarScope)) grant = null;
-    else if (body.refresh_token) grant = sealCalendarGrant(payload.sub, body.refresh_token);
-  }
-  return { subject: payload.sub, grant };
+  const calendar = intent.calendarUserId && body.scope?.split(' ').includes(calendarScope) &&
+    typeof body.refresh_token === 'string' && body.refresh_token.length > 0
+    ? { refresh: body.refresh_token, account: payload.email_verified === true && typeof payload.email === 'string'
+      ? payload.email : 'Google account · ' + payload.sub.slice(-6) } : undefined;
+  return { subject: payload.sub, calendar };
 }
 
 export class GoogleIdentityConflict extends Error {
   constructor() { super('This Google identity or account already has a different link'); }
 }
 
-export async function completeGoogleLogin(subject: string, linkUserId?: string, grant?: string | null) {
+export async function completeGoogleLogin(subject: string, linkUserId?: string) {
   const conn = await getDb();
   const candidate = linkUserId ?? randomUUID();
   let owner: string;
@@ -128,17 +131,15 @@ export async function completeGoogleLogin(subject: string, linkUserId?: string, 
       const [existing] = await tx.select().from(identities).where(target);
       if (existing) {
         if (linkUserId && existing.userId !== linkUserId) throw new GoogleIdentityConflict();
-        if (grant !== undefined) await tx.update(identities).set({ calendarGrant: grant }).where(target);
         return existing.userId;
       }
       if (!linkUserId) await tx.insert(users).values({ id: candidate, createdAt: Date.now() });
-      const [added] = await tx.insert(identities).values({ issuer: ISSUER, subject, userId: candidate, calendarGrant: grant }).onConflictDoNothing().returning();
+      const [added] = await tx.insert(identities).values({ issuer: ISSUER, subject, userId: candidate }).onConflictDoNothing().returning();
       if (added) return candidate;
       if (linkUserId) throw new GoogleIdentityConflict();
       await tx.delete(users).where(eq(users.id, candidate));
       const [winner] = await tx.select().from(identities).where(target);
       if (!winner) throw new Error('Google account is unavailable');
-      if (grant !== undefined) await tx.update(identities).set({ calendarGrant: grant }).where(target);
       return winner.userId;
     });
   } else {
@@ -147,11 +148,10 @@ export async function completeGoogleLogin(subject: string, linkUserId?: string, 
       const existing = tx.select().from(identities).where(and(eq(identities.issuer, ISSUER), eq(identities.subject, subject))).get();
       if (existing) {
         if (linkUserId && existing.userId !== linkUserId) throw new GoogleIdentityConflict();
-        if (grant !== undefined) tx.update(identities).set({ calendarGrant: grant }).where(and(eq(identities.issuer, ISSUER), eq(identities.subject, subject))).run();
         return existing.userId;
       }
       if (!linkUserId) tx.insert(users).values({ id: candidate, createdAt: Date.now() }).run();
-      const added = tx.insert(identities).values({ issuer: ISSUER, subject, userId: candidate, calendarGrant: grant }).onConflictDoNothing().returning().get();
+      const added = tx.insert(identities).values({ issuer: ISSUER, subject, userId: candidate }).onConflictDoNothing().returning().get();
       if (!added) throw new GoogleIdentityConflict();
       return candidate;
     }, { behavior: 'immediate' });

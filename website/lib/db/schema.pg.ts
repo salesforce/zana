@@ -35,12 +35,18 @@ export const users = pgTable('users', {
 export const authIdentities = pgTable('auth_identities', {
   issuer: text('issuer').notNull(),
   subject: text('subject').notNull(),
-  calendarGrant: text('calendar_grant'),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' })
 }, table => [
   primaryKey({ columns: [table.issuer, table.subject] }),
   uniqueIndex('auth_identities_issuer_user').on(table.issuer, table.userId)
 ]);
+
+export const googleCalendarConnections = pgTable('google_calendar_connections', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  subject: text('subject').notNull(),
+  account: text('account').notNull(),
+  calendarGrant: text('calendar_grant').notNull()
+});
 
 export const sessions = pgTable('sessions', {
   id: text('id').primaryKey(), // random 32B, base64url; cookie value is HMAC(id)

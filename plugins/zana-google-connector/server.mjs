@@ -37,6 +37,7 @@ export async function desktopCalendar(action, args = {}, signal) {
 export default function plugin(zcc) {
   zcc.rpc.method('desktop.calendarAgenda', (args) => desktopCalendar('events', args));
   zcc.rpc.method('desktop.status', () => desktopCalendar('status'));
+  zcc.rpc.method('desktop.disconnect', () => desktopCalendar('disconnect'));
   zcc.rpc.method('desktop.connect', () => desktopCalendar('connect'));
   zcc.agents.registerTool({
     name: 'google_calendar_events',
@@ -55,11 +56,15 @@ export default function plugin(zcc) {
     async execute(input, context) {
       const timestamp = (value) =>
         typeof value === 'string' && /(?:Z|[+-]\d\d:\d\d)$/i.test(value) ? Date.parse(value) : NaN;
-      return desktopCalendar(
+      const result = await desktopCalendar(
         'events',
         { start: timestamp(input.start), end: timestamp(input.end) },
         context.signal,
       );
+      if (['disconnected', 'expired'].includes(result.state)) {
+        return {...result, message:'To authorize Calendar, open the Sales agenda or Settings → Zana Google Connector and choose Authorize Google Calendar.'};
+      }
+      return result;
     },
   });
 }
