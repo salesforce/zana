@@ -63,9 +63,10 @@ export function TitlebarControls({ basic, currentPageAvailable, discoveryEnabled
           <ChevronDown size={14} aria-hidden="true" />
         </button>
         <div ref={panel} className="titlebar-more-panel" role="group" aria-label="Title bar controls" id={id} hidden={!open}>
-          <button type="button" className="titlebar-control-row" onClick={() => {
+          {/* While the bell is visible it is the entry point; the row covers the no-unread case. */}
+          {!bellVisible && <button type="button" className="titlebar-control-row" onClick={() => {
             close(); useUi.getState().setNotificationsDrawerOpen(true);
-          }}><Bell size={15} aria-hidden="true" />Notifications{unread > 0 && <span className="titlebar-control-count">{badge}</span>}</button>
+          }}><Bell size={15} aria-hidden="true" />Notifications</button>}
           {!basic && <button type="button" className="titlebar-control-row" onClick={() => {
             close(); useUi.getState().setFavoritesDrawerOpen(true);
           }}><Star size={15} aria-hidden="true" />Followed agents{favorites > 0 && <span className="titlebar-control-count">{favorites}</span>}</button>}
