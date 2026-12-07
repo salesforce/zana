@@ -49,8 +49,15 @@ it('binds linking to the canonical origin, a fresh GitHub session and the same a
   expect((await link(new Request(login, { method: 'POST', headers: { origin: 'https://other.example' } }))).status).toBe(403);
   expect(requireSession).not.toHaveBeenCalled();
   vi.mocked(requireSession).mockResolvedValueOnce(null);
-  expect((await link(req)).status).toBe(403);
+  const confirm = await link(req);
+  expect(confirm.status).toBe(303);
+  expect(confirm.headers.get('location')).toBe(`${origin}/api/auth/github/login/?returnTo=${encodeURIComponent('/connect/?link=google')}`);
+  expect(confirm.headers.get('set-cookie')).toBeNull();
   expect(requireSession).toHaveBeenCalledWith(req, 300_000);
+  vi.mocked(requireSession).mockResolvedValueOnce(null);
+  const stuck = await link(new Request(`${login}?confirmed=1`, { method: 'POST', headers: { origin } }));
+  expect(stuck.status).toBe(303);
+  expect(stuck.headers.get('location')).toBe(`${origin}/connect/?link=failed`);
   vi.mocked(requireSession).mockResolvedValueOnce(account);
   const started = await link(req);
   expect(started.status).toBe(303);
