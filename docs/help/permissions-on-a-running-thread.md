@@ -18,7 +18,7 @@ You can change a thread's permissions while it is running. Use the permission pi
 | Restart required | **Needs restart** | Needs a confirmed restart of the step. See above. |
 | Applies on your next message | **Applies on your next message** | The provider or host cannot change a live thread. Nothing is sent now. The mode you picked is used from your next message. |
 | Approval pending, no live support | **Resolve the approval first** | Same as above, but an approval is waiting. Approve or deny it, then choose again. |
-| Applied next turn | Mode with "(next turn)" suffix, e.g., **Accept Edits (next turn)** | An agent narrowed its own thread. "Takes effect at the next turn." The current turn keeps running. |
+| Applied next turn | Mode with "(next turn)" suffix, e.g., **Accept Edits (next turn)** | An agent narrowed its own thread. The new mode takes effect at the next turn and the current turn keeps running. No banner is shown; screen readers announce "Takes effect at the next turn." |
 | Offline | **Offline** | "Host is offline or updating. Choose again when it's back." Zana does not retry on its own. |
 | Failed | **Unconfirmed** (or the old mode name) | The change did not apply and the old mode stays. For a failed restart the reason is "Couldn't resume with new permissions". |
 | Limited by host | **Limited by host** | "This host allows up to [mode name]." |

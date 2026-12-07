@@ -91,8 +91,8 @@ export function ThreadPermissionPolicyNotice({ policy }: { policy: ThreadPermiss
   ));
   return (
     <div className="permission-policy-notice">
-      <p className="permission-policy-status" role="status" aria-live="polite" data-testid="permission-policy-status">
-        {description.detail ? <Info size={14} aria-hidden="true" /> : null}
+      <p className={description.quiet ? 'permission-policy-status sr-only' : 'permission-policy-status'} role="status" aria-live="polite" data-testid="permission-policy-status">
+        {description.detail && !description.quiet ? <Info size={14} aria-hidden="true" /> : null}
         {description.detail ?? ''}
       </p>
       {/* While the confirm card is up it is the only question: the error row and its buttons wait. */}
