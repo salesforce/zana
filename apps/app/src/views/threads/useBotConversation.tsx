@@ -154,7 +154,7 @@ export function useBotConversation(threadId: string, owner: string | undefined, 
         ? <span className="bot-reply-participants">{post.participants.map(author => <AuthorAvatar key={author} author={author} bot={bot}/>)}</span>
         : <MessageSquare size={14}/>}<span>{label}</span></button>}
       {working && <span className="bot-reply-working" role="status">{bot?.name} is replying…</span>}
-      {unread && <strong className="bot-reply-unread">Unread</strong>}
+      {unread && <button type="button" className="bot-reply-unread" aria-label="Open unread replies" onClick={() => void show(post)}>Unread</button>}
     </div>;
   };
   return { bot, feed, send, header, actions, controls: <>

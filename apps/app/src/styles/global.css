@@ -43749,5 +43749,5 @@ body.resizing-col .thread-secondary-resizer:active::after {
 .bot-start-reply:is(:hover, :focus-visible) .bot-reply-tooltip { display: block; }
 
 .bot-reply-working { color: var(--text-muted); font-size: 12px; }
-.bot-reply-unread { color: var(--accent-blue); font-size: 12px; }
+.bot-thread-replies .bot-reply-unread { color: var(--accent-blue); font-size: 12px; font-weight: 600; }
 .bot-reply-unread::before { content: ''; display: inline-block; width: 6px; height: 6px; background: currentColor; border-radius: 50%; margin-inline-end: 5px; vertical-align: middle; }
