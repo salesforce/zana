@@ -351,6 +351,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       390
     );
     const drawer = phone.getByRole('dialog', { name: 'Navigation', exact: true });
+    const viewPicker = drawer.locator('summary[aria-label="View: Engineering"]');
     const expectFullscreenDrawer = async (width: number, height = 844) => {
       await expect.poll(() => drawer.boundingBox()).toEqual({ x: 0, y: 0, width, height });
       await expect(drawer).toHaveCSS('border-radius', '0px');
@@ -361,7 +362,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await openNavigation();
       await expect(drawer).toBeVisible();
       await expectFullscreenDrawer(width);
-      await expect(drawer.locator('.mobile-nav-brand')).toHaveText('Zana');
+      await expect(viewPicker).toBeVisible();
       await expect(drawer.locator('[data-sortable-nav-id]')).toHaveCount(0);
       await expect(drawer.locator('.sidebar-resizer')).toHaveCount(0);
       await expect(drawer.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
@@ -379,6 +380,8 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
         expect(box!.x + box!.width).toBeLessThanOrEqual(width);
       }
       await phone.screenshot({ path: testInfo.outputPath(`mobile-agents-shortcut-${width}.png`) });
+      await expect(viewPicker).toBeFocused();
+      await phone.keyboard.press('Tab');
       await expect(deviceOptions).toBeFocused();
       await deviceOptions.click();
       const deviceMenuBox = (await deviceActions.boundingBox())!;
@@ -396,7 +399,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await expect(drawer.getByTestId('nav-agents')).toHaveCount(0);
       await expect(deviceOptions).toBeFocused();
       await phone.keyboard.press('Shift+Tab');
-      await expect(deviceOptions).not.toBeFocused();
+      await expect(viewPicker).toBeFocused();
       await phone.keyboard.press('Tab');
       await expect(deviceOptions).toBeFocused();
       {
