@@ -16,9 +16,17 @@ test('sidebar hides, opens, restores, and reorders destinations with persisted p
   await expect(scheduler).toBeVisible();
   const utilities = rail.getByLabel('Sidebar utilities');
   const newWindow = await utilities.getByRole('button', { name: 'New Window', exact: true }).boundingBox();
-  const report = await utilities.getByRole('button', { name: 'Report a bug', exact: true }).boundingBox();
+  await expect(utilities.getByRole('button', { name: 'Report a bug', exact: true })).toHaveCount(0);
+  const next = await utilities.locator('.sidebar-utility-button').evaluateAll((nodes) => {
+    const index = nodes.findIndex((node) => node.getAttribute('aria-label') === 'New Window');
+    const rect = nodes[index + 1]!.getBoundingClientRect();
+    return { x: rect.x };
+  });
   const gap = await utilities.evaluate(node => parseFloat(getComputedStyle(node).columnGap));
-  expect(report!.x - newWindow!.x - newWindow!.width).toBeCloseTo(gap, 0);
+  expect(next.x - newWindow!.x - newWindow!.width).toBeCloseTo(gap, 0);
+  await more.click();
+  await expect(win.getByRole('menuitem', { name: 'Report a bug', exact: true })).toBeVisible();
+  await win.keyboard.press('Escape');
   await scheduler.click({ button: 'right' });
   await win.getByRole('menuitem', { name: 'Hide from sidebar', exact: true }).click();
   await expect(scheduler).toHaveCount(0);

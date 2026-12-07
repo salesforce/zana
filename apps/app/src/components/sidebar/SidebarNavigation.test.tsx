@@ -110,6 +110,23 @@ describe('sidebar visibility and customization', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  it('offers Report a bug in the More menu instead of the utility bar', () => {
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    render(<Rail />);
+    const bar = screen.getByLabelText('Sidebar utilities');
+    expect(within(bar).queryByRole('button', { name: 'Report a bug' })).toBeNull();
+    fireEvent.contextMenu(screen.getByTestId('nav-feed'), { clientX: 130, clientY: 240 });
+    expect(screen.queryByRole('menuitem', { name: 'Report a bug' })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    cleanup();
+    render(<Rail />);
+    more();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Report a bug' }));
+    expect(open).toHaveBeenCalledWith(expect.stringContaining('http'), '_blank', 'noopener');
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
   it('hides a destination by right-click and keeps it reachable through More', async () => {
     render(<Rail />);
     fireEvent.contextMenu(screen.getByTestId('nav-feed'), { clientX: 130, clientY: 240 });

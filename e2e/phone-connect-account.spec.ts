@@ -88,8 +88,7 @@ test('Connect enrolls through desktop IPC and serves authenticated phone traffic
       shell.openExternal = async url => { (globalThis as any).__connectApprovalUrl = url; };
     });
     const win = app.window;
-    const bug = win.getByRole('button', { name: 'Report a bug', exact: true });
-    await expect(bug).toBeVisible();
+    await expect(win.getByLabel('Sidebar utilities').getByRole('button', { name: 'More', exact: true })).toBeVisible();
     await expect(win.getByLabel('Sidebar utilities').getByRole('link', { name: 'Remote access', exact: true })).toHaveCount(0);
     await win.getByRole('link', { name: 'Settings', exact: true }).click();
     await win.getByTestId('settings-nav-remote-access').click();

@@ -16,7 +16,7 @@ import type { AppCommandId } from '@zana-ai/zcc-domain/thread-runtime';
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Link } from 'react-router-dom';
-import { Bug, Ellipsis, Settings } from 'lucide-react';
+import { Ellipsis, Settings } from 'lucide-react';
 import { openBugReport } from '../lib/report-bug.js';
 import { useUi } from '../store.js';
 import { useRouteState } from '../hooks/useRouteState.js';
@@ -339,6 +339,7 @@ export function SidebarRail({
           if (profileNavigation) { closePopup(); profileNavigation.customize(); }
           else setPopup({ ...popup, kind: 'customize' });
         }}
+        onReportBug={() => { dismissMobileNav?.(); openBugReport(); }}
         onVisibleChange={(id, visible) => saveHidden(visible ? (hiddenIds ?? []).filter((key) => key !== id) : [...(hiddenIds ?? []), id])}
         onReset={() => {
           useUi.getState().setSidebarCollapseBehavior('two-state');
@@ -361,15 +362,6 @@ export function SidebarRail({
           <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
         </Link>
         <NewWindowButton projectId={newWindowProjectId} />
-        <button
-          type="button"
-          className="sidebar-utility-button sidebar-utility-button--report-bug"
-          aria-label="Report a bug"
-          title="Report a bug"
-          onClick={() => openBugReport()}
-        >
-          <Bug size={18} aria-hidden="true" />
-        </button>
         {footerActions.map((action) => {
           const Icon = resolveIcon(action.icon);
           const active = nav === action.pluginId;
