@@ -15,18 +15,18 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@tailwindcss/node": "4.3.0",
-    "@tailwindcss/oxide": "4.3.0",
     "@zana-ai/zcc-agent-process-utils": "workspace:*",
     "@zana-ai/zcc-domain": "workspace:*",
     "@zana-ai/zcc-plugin-sdk": "workspace:*",
     "esbuild": "0.28.1",
     "pnpm": "11.25.0",
-    "saxes": "^6.0.0",
-    "tailwindcss": "4.3.0"
+    "saxes": "^6.0.0"
   },
   "devDependencies": {
+    "@tailwindcss/node": "4.3.0",
+    "@tailwindcss/oxide": "4.3.0",
     "@types/node": "^26.2.0",
+    "tailwindcss": "4.3.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.10"
   }

@@ -83,6 +83,10 @@ overrides:
   # Next's optional sharp pulls LGPL libvips into the production tree (#1044). The website sets
   # images.unoptimized, so Next never loads it; only website devDependencies use sharp directly.
   'next>sharp': '-'
+  # @expo/metro-config requires lightningcss (MPL-2.0) only to transform CSS files. The mobile app is
+  # native-only (ios/android) with no CSS imports, and `expo export` succeeds with lightningcss
+  # unloadable (#1046). The desktop Tailwind build keeps its own pinned lightningcss.
+  '@expo/metro-config>lightningcss': '-'
 
 minimumReleaseAgeExclude:
   - tar@8.0.5
