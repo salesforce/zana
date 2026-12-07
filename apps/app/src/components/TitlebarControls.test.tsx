@@ -77,7 +77,10 @@ it('dismisses on outside click or tabbing away, and shows the supported Basic ac
   render(view({ basic: true, unread: 2 }));
   fireEvent.click(more());
   expect(controls().queryByRole('button', { name: /^Followed agents|Help$/ })).toBeNull();
-  expect(controls().getByRole('button', { name: 'Notifications 2' })).toBeTruthy();
+  // The visible bell is the only Notifications entry; the menu does not repeat it.
+  expect(screen.getAllByRole('button', { name: /Notifications/ })).toHaveLength(1);
+  expect(controls().queryByRole('button', { name: /Notifications/ })).toBeNull();
+  expect(controls().getByRole('button', { name: /^Switch to .* mode/ })).toBeTruthy();
   fireEvent.pointerDown(more());
   expect(more().getAttribute('aria-expanded')).toBe('true');
   fireEvent.pointerDown(document.body);
