@@ -65,8 +65,8 @@ overrides:
   # electron-builder/winstaller pin @electron/asar 3.x, which pulls vulnerable glob@7 + minimatch@3.
   # asar 4 keeps the same createPackage/extractFile API.
   '@electron/asar@3': 4.3.4
-  # temp@0.9.4 is patched to use fs.rm, so its rimraf@2.6 (glob@7) dependency is never loaded.
-  'temp>rimraf': 6.1.4
+  # temp@0.9.4 is patched to use fs.rm, so drop its rimraf@2.6 (glob@7) dependency entirely.
+  'temp>rimraf': '-'
   'minimatch@11': 11.0.10
   'minimatch@10': 11.0.10
   'minimatch@9': 11.0.10
