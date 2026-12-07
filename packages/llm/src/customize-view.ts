@@ -53,10 +53,9 @@ function parseInput(input: unknown): ViewInput | null {
 }
 
 /** One bounded, read-only inference, shared by the Settings tester and the view editor. */
-export function createViewCustomizer(getEntry: () => LlmPromptEntry | null, run: Run, enabled: () => boolean) {
+export function createViewCustomizer(getEntry: () => LlmPromptEntry | null, run: Run) {
   let active = 0;
   return async (input: unknown): Promise<LlmRunResult> => {
-    if (!enabled()) return { ok: false, text: '', error: 'Enable Custom views in Settings → Experimental to use the view assistant.', provider: 'claude-cli', ms: 0 };
     const entry = getEntry();
     const fail = (error: string): LlmRunResult =>
       ({ ok: false, text: '', error, provider: entry?.provider ?? 'claude-cli', ms: 0 });

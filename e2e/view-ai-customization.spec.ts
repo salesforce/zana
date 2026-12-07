@@ -13,7 +13,7 @@ const editingView = prompt.includes('Focus desk') && prompt.includes('Engineerin
 const toolFlag = args.indexOf('--tools');
 if (!editingView || toolFlag === -1 || args[toolFlag + 1] !== '' || !args.includes('--strict-mcp-config')) process.exit(2);
 process.stdout.write(JSON.stringify({name:'Focus desk'}));\n`, { mode: 0o700 });
-  await page.evaluate(binary => window.cc.config.set({ customViewsEnabled: true, claudeBinary: binary }), binary);
+  await page.evaluate(binary => window.cc.config.set({ claudeBinary: binary }), binary);
   const switcher = (name: string) => page.locator(`summary[aria-label="View: ${name}"]`);
   await expect(switcher('Engineering')).toBeVisible({ timeout: 30_000 });
   await switcher('Engineering').click();

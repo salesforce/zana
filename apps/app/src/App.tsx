@@ -319,8 +319,7 @@ function AppShell() {
   const modules = useMergedModules();
   const pluginAppsReconciled = usePluginAppModules(state => state.reconciled);
   const scopedProjectId = getScopedProjectId();
-  const customViewsEnabled = useData(state => state.customViewsEnabled);
-  const workModes = useWorkModes(customViewsEnabled && !scopedProjectId, pluginAppsReconciled, basicUi);
+  const workModes = useWorkModes(!scopedProjectId, pluginAppsReconciled, basicUi);
   const basicPageAvailable = isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
   const basicUnsupported = basicUi && !basicPageAvailable;
   const { isCompact, setDrawerOpen } = mobileNavigation;

@@ -2195,7 +2195,7 @@ export interface AppConfig {
   projectSidebarNavOrder?: string[];
   /** Hidden global sidebar destinations; hiding does not disable a plugin. */
   sidebarNavHidden?: string[];
-  /** Enable the experimental view switcher, editor and marketplace collection. Defaults to false. */
+  /** Legacy client compatibility. Custom views are always enabled. */
   customViewsEnabled?: boolean;
   /** Local desktop layouts and their default, stored independently of the renderer origin. */
   viewProfilePreferences?: ViewProfilePreferences;

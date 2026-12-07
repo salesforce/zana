@@ -16,14 +16,15 @@ const panels: PluginNavPanelRegistration[] = ['sales', 'support'].map(id => ({
 const modes = pluginWorkModes(panels);
 const directory: ProfileBotDirectory = { providers: [], bots: [], errors: [], loading: false, refresh() {} };
 const rowsFor = (profile: ViewProfile) => profileDestinations(profile, modes.find(mode => mode.key === profile.provider), panels, []);
-const starter = (id: string) => profileCatalogue(modes).find(view => view.id === 'records/' + id)!;
+const starter = (id: string): ViewProfile => ({ id: 'records/' + id, provider: 'records/' + id, name: id,
+  home: 'queue', destinations: [{ id: 'queue', visible: true }, { id: 'app:inbox', visible: true }], showContext: true });
 function saveCopy(source: ViewProfile, target: ViewProfile) {
   const draft = copyViewLayout(source, target, rowsFor, directory);
   const copy = { ...target, id: 'local-copy', home: draft.home, destinations: layoutDestinations(draft.rows, draft.home),
     pinnedBots: draft.pins, connectionId: draft.connectionId, providerSettings: draft.providerSettings, showContext: draft.context };
   saveViewProfile(copy);
   expect(parseViewProfilePreferences(localProfilePreferences())?.entries[copy.id]).toBeDefined();
-  return profileCatalogue(modes).find(view => view.id === copy.id)!;
+  return profileCatalogue().find(view => view.id === copy.id)!;
 }
 
 beforeEach(() => localStorage.clear());

@@ -5,7 +5,6 @@ import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BasicViewShortcuts, WorkModeSwitch, WorkModeSidebar, ProfileSetup, useWorkModes } from './WorkModes.js';
 import { currentWindowProfile, profileCatalogue, openProfileLocation, profileLocation, readDefaultProfile, saveViewProfile, ENGINEERING } from '../../lib/view-profiles.js';
-import { pluginWorkModes } from '../../lib/work-mode.js';
 import type { ViewAiContext } from '@zana-ai/zcc-domain/view-customization';
 import * as productClient from '../../lib/product-client.js';
 
@@ -109,22 +108,22 @@ it('shows installed role suggestions, opens a general chat and edits only the cu
   click('Pin Plans');click('Move Plans up');click('Cancel');expect(screen.queryByRole('button',{name:'Plans',exact:true})).toBeNull();
   click('Edit pinned bots');click('Pin Plans');click('Move Plans up');click('Save view');
   const key='salesforce/sales';
-  expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toEqual([{contributorId:'sample',botId:'b'},{contributorId:'sample',botId:'a'}]);
+  expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toEqual([{contributorId:'sample',botId:'b'},{contributorId:'sample',botId:'a'}]);
   click('Plans');await waitFor(()=>expect(open).toHaveBeenCalledWith('sample','b'));
   await waitFor(()=>expect(screen.getByTestId('path').textContent).toContain('bot-main'));
-  profileMenu('Sales');click('Support');
+  profileMenu('Sales');click('FDE');
   expect(screen.getByRole('button',{name:'Prep',exact:true})).toBeTruthy();
-  profileMenu('Support');click('Sales');click('Edit pinned bots');click('Unpin Plans');click('Unpin Prep');click('Save view');
-  expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toEqual([]);
+  profileMenu('FDE');click('Sales');click('Edit pinned bots');click('Unpin Plans');click('Unpin Prep');click('Save view');
+  expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toEqual([]);
   click('Edit pinned bots'); click('Restore suggestions');click('Save view');
-  expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toBeUndefined();await screen.findByRole('button',{name:'Prep',exact:true});
+  expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toBeUndefined();await screen.findByRole('button',{name:'Prep',exact:true});
 });
 
 it('restores record and Engineering locations, activates a same-turn external request, and preserves the org binding',async()=>{
   mount();
   profileMenu('Engineering');click('Sales');await path('/plugins/salesforce/sales/today');
   click('Set org');
-  expect(profileCatalogue(pluginWorkModes([sales])).find(p=>p.name==='Sales')?.connectionId).toBe('test-org');
+  expect(profileCatalogue().find(p=>p.name==='Sales')?.connectionId).toBe('test-org');
   click('Open record');await path('/plugins/salesforce/sales/record');
   profileMenu('Sales');click('Engineering');await path('/agents');
   act(()=>{expect(openProfileLocation('salesforce/sales')).toBe(true);});
@@ -158,7 +157,7 @@ it('duplicates, edits, hides, reorders, binds and deletes a personal profile ind
   fireEvent.click(within(dialog).getByLabelText('Default for new windows'));
   click('Create view');
   await path('/plugins/salesforce/sales/pipeline~test-org');
-  const copy=profileCatalogue(pluginWorkModes([sales])).find(p=>p.name==='Deal review')!;
+  const copy=profileCatalogue().find(p=>p.name==='Deal review')!;
   expect(copy.id).toBe(readDefaultProfile());expect(copy.showContext).toBe(false);
   expect(copy.destinations[0]?.id).toBe('pipeline');
   expect(copy.destinations.find(row=>row.id==='accounts')?.visible).toBe(false);
@@ -167,11 +166,11 @@ it('duplicates, edits, hides, reorders, binds and deletes a personal profile ind
   click('Delete view');click('Keep view');click('Delete view');click('Confirm delete');
   await path('/agents');
   expect(readDefaultProfile()).toBe('engineering');
-  expect(profileCatalogue([]).some(p=>p.name==='Deal review')).toBe(false);
+  expect(profileCatalogue().some(p=>p.name==='Deal review')).toBe(false);
 });
 
 it('can clear a connection which the provider no longer lists', async () => {
-  const profile = profileCatalogue(pluginWorkModes([sales])).find(row => row.name === 'Sales')!;
+  const profile = profileCatalogue().find(row => row.name === 'Sales')!;
   saveViewProfile({ ...profile, connectionId: 'archived-org' }, true);
   mount('/');
   await path('/plugins/salesforce/sales/today~archived-org');
@@ -183,7 +182,7 @@ it('can clear a connection which the provider no longer lists', async () => {
   expect(screen.getByRole('option', { name: 'archived-org', selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('option', { name: 'Choose later' }));
   click('Save view');
-  expect(profileCatalogue(pluginWorkModes([sales])).find(row => row.id === profile.id)?.connectionId).toBeUndefined();
+  expect(profileCatalogue().find(row => row.id === profile.id)?.connectionId).toBeUndefined();
 });
 
 it('keeps profiles usable pending setup, recovers when the provider loads and handles live removal',async()=>{
@@ -202,7 +201,7 @@ it('keeps profiles usable pending setup, recovers when the provider loads and ha
 });
 
 it('uses configured default in a new window, supports listing retries and detects concurrent editing',async()=>{
-  const deal=profileCatalogue(pluginWorkModes([sales])).find(p=>p.name==='Sales')!;
+  const deal=profileCatalogue().find(p=>p.name==='Sales')!;
   saveViewProfile({...deal,home:'pipeline',connectionId:'old'},true);
   mocks.connections.mockRejectedValueOnce(new Error('offline'));
   mount('/');
@@ -224,8 +223,8 @@ it('commits an explicit per-window choice while plugin registration is still pen
   profileMenu('Engineering');click('Sales');
   expect(currentWindowProfile()).toBe('salesforce/sales');
   expect(screen.getByTestId('profile').textContent).toBe('Sales');
-  profileMenu('Sales');click('Support');
-  expect(currentWindowProfile()).toBe('salesforce/support');
+  profileMenu('Sales');click('FDE');
+  expect(currentWindowProfile()).toBe('salesforce/fde');
 });
 
 it('uses an existing deep link before plugin registration, limits external profile opens to enabled windows and keeps native Engineering copies',async()=>{
@@ -246,12 +245,12 @@ it('opens the FDE workbench when Salesforce is enabled and customizes a personal
   mount();
   expect(readDefaultProfile()).toBe(ENGINEERING.id);
   profileMenu('Engineering');
-  click('Salesforce FDE');
+  click('FDE');
   await path('/extensions/plugins?profileSetup=1');
-  expect(screen.getByRole('heading', { name: 'Set up Salesforce FDE' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Set up FDE' })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Open plugin' }).getAttribute('href')).toBe('/extensions/plugins/salesforce');
 
-  profileMenu('Salesforce FDE');
+  profileMenu('FDE');
   click('Customize view');
   expect(screen.queryByRole('checkbox', { name: 'Show record context' })).toBeNull();
   click('Cancel');
@@ -261,7 +260,7 @@ it('opens the FDE workbench when Salesforce is enabled and customizes a personal
     { id: 'data', label: 'Data' }, { id: 'apex', label: 'Apex & logs' }, { id: 'deployments', label: 'Deployments' },
   ];
   const panel: PluginNavPanelRegistration = {
-    ...sales, id: 'fde', title: 'Salesforce FDE',
+    ...sales, id: 'fde', title: 'FDE',
     experimental_workMode: { sidebar: () => null, destinations, supportsRecordContext: false },
   };
   act(() => {
@@ -269,7 +268,7 @@ it('opens the FDE workbench when Salesforce is enabled and customizes a personal
     for (const listener of mocks.notify) listener();
   });
   await path('/plugins/salesforce/fde/overview');
-  const rail = screen.getByRole('navigation', { name: 'Salesforce FDE navigation' });
+  const rail = screen.getByRole('navigation', { name: 'FDE navigation' });
   expect(within(rail).getByRole('region', { name: 'Machines' })).toBeTruthy();
   expect(within(rail).getAllByRole('link').map(link => link.textContent)).toEqual([
     'Project home', 'Agentforce Studio', 'Data', 'Apex & logs', 'Deployments', 'Inbox',
@@ -281,7 +280,7 @@ it('opens the FDE workbench when Salesforce is enabled and customizes a personal
     return { ok: true, provider: 'claude-cli', ms: 1, text: JSON.stringify({ name: 'Agent delivery', home: studio?.id }) };
   });
   try {
-    profileMenu('Salesforce FDE');
+    profileMenu('FDE');
     click('Duplicate view');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Machines and Projects in sidebar' }));
     expect(screen.queryByRole('checkbox', { name: 'Show record context' })).toBeNull();
@@ -299,7 +298,7 @@ it('opens the FDE workbench when Salesforce is enabled and customizes a personal
     expect(screen.queryByRole('region', { name: 'Machines' })).toBeNull();
     expect(readDefaultProfile()).toBe(ENGINEERING.id);
     profileMenu('Agent delivery');
-    click('Salesforce FDE');
+    click('FDE');
     await path('/plugins/salesforce/fde/overview');
     expect(screen.getByRole('region', { name: 'Machines' })).toBeTruthy();
   } finally {

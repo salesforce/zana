@@ -1,7 +1,5 @@
 import { isViewPage, profileBotPinsSchema, viewProviderSettingsSchema, type ProfileBotRef, type ViewProfilePreferences, type ViewProviderSettings } from '@zana-ai/zcc-domain';
 import { applicationTabId, readApplicationTabs } from './application-tabs.js';
-import { listNavPanels } from '../plugins/plugin-slots.js';
-import { pluginWorkModes, type PluginWorkMode } from './work-mode.js';
 import { STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
 import { PROFILE_PROJECTS_ID } from '../components/sidebarNavOrder.js';
 
@@ -34,6 +32,7 @@ export function isViewCollection(params: URLSearchParams): boolean {
   const collection = params.get('collection');
   return collection === 'views' || collection === 'profiles';
 }
+const retiredSupportViewId = 'salesforce/support';
 const maxProfiles = 64;
 const maxSavedLayoutSize = 160_000;
 const isText = (value: unknown, max = 200): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
@@ -102,27 +101,25 @@ export function replaceLocalProfilePreferences(snapshot: ViewProfilePreferences)
     const value = JSON.stringify({ ...normalize(entry), connectionId: entry.connectionId, providerSettings: entry.providerSettings, source: entry.source });
     if (localStorage.getItem(prefix + id) !== value) { localStorage.setItem(prefix + id, value); changed = true; }
   }
-  const selection = snapshot.defaultId ?? ENGINEERING.id;
+  const selection = snapshot.defaultId && snapshot.defaultId !== retiredSupportViewId ? snapshot.defaultId : ENGINEERING.id;
   if (readDefaultProfile() !== selection) { localStorage.setItem(defaultKey, selection); changed = true; }
   if (changed) window.dispatchEvent(new Event(changeEvent));
 }
 
-export function profileCatalogue(modes: readonly PluginWorkMode[], saved = persistedProfiles()): ViewProfile[] {
+export function profileCatalogue(): ViewProfile[] {
   const starters = STARTER_VIEW_PROFILES.map(template => ({ ...normalize(template), id: template.provider }));
   const profiles = new Map([ENGINEERING, ...starters].map(profile => [profile.id, profile]));
-  for (const mode of modes) {
-    if (profiles.has(mode.key)) continue;
-    const declared = mode.panel.experimental_workMode?.destinations;
-    const rows = declared?.map(row => ({ id: row.id, visible: row.visible !== false })) ?? [{ id: 'overview', visible: true }];
-    profiles.set(mode.key, { id: mode.key, provider: mode.key, name: mode.panel.title, showContext: mode.panel.experimental_workMode?.supportsRecordContext !== false,
-      home: rows.find(row => row.visible)?.id ?? 'app:inbox', destinations: [...rows, { id: 'app:inbox', visible: true }] });
+  for (const row of persistedProfiles()) {
+    if (row.id !== retiredSupportViewId) profiles.set(row.id, row);
   }
-  for (const row of saved) profiles.set(row.id, row);
   return [...profiles.values()];
 }
 
 export function readDefaultProfile(): string {
-  try { return localStorage.getItem(defaultKey) || ENGINEERING.id; } catch { return ENGINEERING.id; }
+  try {
+    const id = localStorage.getItem(defaultKey);
+    return id && id !== retiredSupportViewId ? id : ENGINEERING.id;
+  } catch { return ENGINEERING.id; }
 }
 
 export function hasSavedProfile(id: string): boolean {
@@ -157,7 +154,7 @@ export function saveViewProfile(profile: ViewProfile, makeDefault = false): void
 
 export function installViewProfile(template: ViewProfileTemplate, connectionId?: string, source?: Source): string {
   const id = 'local-' + crypto.randomUUID();
-  const name = uniqueProfileName(template.name, profileCatalogue(pluginWorkModes(listNavPanels())));
+  const name = uniqueProfileName(template.name, profileCatalogue());
   saveViewProfile({ ...normalize(template), name, id, connectionId, source });
   return id;
 }
@@ -183,7 +180,7 @@ export function openProfileLocation(id: string, href?: string): boolean {
 /** Collect one bounded index per drawer render; building the tab index is lazy. */
 export function createAttentionProfileLookup(): (tabId: string, projectId: string) => {id: string; name: string} | undefined {
   if (typeof window === 'undefined') return () => undefined;
-  const profiles = profileCatalogue(pluginWorkModes(listNavPanels()));
+  const profiles = profileCatalogue();
   const byId = new Map(profiles.map(profile => [profile.id, profile]));
   const explicit = new Map(attentionOwners().map(owner => [JSON.stringify([owner.projectId, owner.tabId]), owner.profileId]));
   let byTab: Map<string, string> | undefined;
@@ -249,7 +246,10 @@ export function rememberProfileAttention(tabId: string, projectId: string, profi
 }
 
 export function currentWindowProfile(): string {
-  try { return sessionStorage.getItem(currentKey) || readDefaultProfile(); } catch { return ENGINEERING.id; }
+  try {
+    const id = sessionStorage.getItem(currentKey);
+    return id && id !== retiredSupportViewId ? id : readDefaultProfile();
+  } catch { return ENGINEERING.id; }
 }
 export function rememberWindowProfile(id: string) {
   try { sessionStorage.setItem(currentKey, id); } catch { /* private session */ }

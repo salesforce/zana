@@ -622,12 +622,12 @@ describe('normalizeConfig — catch-up summary flags', () => {
     expect(normalizeConfig({ classicSessionViewEnabled: 1 }).classicSessionViewEnabled).toBeUndefined();
   });
 
-  it('keeps Custom views opt-in and preserves an explicit off setting', () => {
+  it('normalizes legacy Custom views switches for older clients', () => {
     expect(normalizeConfig({}).customViewsEnabled).toBeUndefined();
     // @ts-expect-error intentional bad input
     expect(normalizeConfig({ customViewsEnabled: 'true' }).customViewsEnabled).toBeUndefined();
     expect(normalizeConfig({ customViewsEnabled: true }).customViewsEnabled).toBe(true);
-    expect(normalizeConfig({ customViewsEnabled: false }).customViewsEnabled).toBe(false);
+    expect(normalizeConfig({ customViewsEnabled: false }).customViewsEnabled).toBe(true);
   });
 
   it('retains valid saved views and drops a malformed preferences payload', () => {

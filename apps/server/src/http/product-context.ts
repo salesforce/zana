@@ -711,8 +711,7 @@ export function createProductHttpContext(
         else if (entry.provider === 'gemini') llmService.setProvider(new GeminiProvider(() => process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || null));
         else llmService.setProvider(configuredClaudeProvider());
         return llmService.run(entry, vars);
-      },
-      () => config.getConfig().customViewsEnabled === true
+      }
     ),
     closeSummary,
     terminalSessions,

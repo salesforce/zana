@@ -54,61 +54,71 @@ function seedMode(home: string) {
 }
 
 const options = {
-  initialConfig: { customViewsEnabled: true, theme: 'light', sponsorPromptDismissed: true },
+  initialConfig: { theme: 'light', sponsorPromptDismissed: true },
   env: {
     ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off',
     ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off', ZCC_SKIP_PLUGIN_NPM: '1',
   }
 };
 
-test('Custom views is opt-in and restores a saved view after disabling it and reloading', async ({ home }) => {
-  test.setTimeout(100_000);
-  const app = await launchApp(home, { ...options, initialConfig: { sponsorPromptDismissed: true } });
-  try {
-    const page = app.window;
-    await page.setViewportSize({ width: 1440, height: 850 });
-    const route = (path: string) => page.evaluate(target => {
-      history.pushState({}, '', target);
-      dispatchEvent(new PopStateEvent('popstate'));
-    }, path);
-    const switcher = page.locator('.work-mode-switch > summary');
-    const toggle = page.getByRole('switch', { name: 'Custom views', exact: true });
-    await route('/settings/experimental');
-    await expect(toggle).toBeVisible();
-    await expect(toggle).not.toBeChecked();
-    await expect(switcher).toHaveCount(0);
-    await toggle.click();
-    await expect(switcher).toHaveAccessibleName('View: Engineering');
-    await switcher.click();
-    await page.getByRole('button', { name: 'Duplicate view' }).click();
-    const editor = page.getByRole('dialog');
-    await editor.getByLabel('Name', { exact: true }).fill('My desk');
-    await editor.getByRole('button', { name: 'Create view' }).click();
-    await expect(switcher).toHaveAccessibleName('View: My desk');
-    await expect.poll(() => page.evaluate(async () =>
-      Object.values((await window.cc.config.get()).viewProfilePreferences?.entries ?? {}).some(view => view?.name === 'My desk')
-    )).toBe(true);
-    await route('/settings/experimental');
-    await expect(switcher).toHaveAccessibleName('View: My desk');
-    await toggle.click();
-    await expect(switcher).toHaveCount(0);
-    await page.reload();
-    await expect(toggle).toBeVisible();
-    await expect(toggle).not.toBeChecked();
-    await expect(switcher).toHaveCount(0);
-    await route('/extensions/plugins/browse?collection=views');
-    await expect(page.getByRole('heading', { name: 'Views', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Views', exact: true })).toHaveCount(0);
-    await route('/settings/experimental');
-    await toggle.click();
-    await expect(switcher).toHaveAccessibleName('View: My desk');
-  } finally { await closeApp(app.electron); }
-});
+const recordsView = {
+  name: 'Records', provider: 'work-mode-fixture/records', home: 'overview', showContext: true,
+  destinations: [{ id: 'overview', visible: true }, { id: 'app:inbox', visible: true }]
+};
+const recordsOptions = {
+  ...options,
+  initialConfig: {
+    ...options.initialConfig,
+    viewProfilePreferences: { entries: { 'local-records': recordsView } }
+  }
+};
+
+for (const legacyDisabled of [false, true]) {
+  test(`starter views are always available ${legacyDisabled ? 'with a legacy disabled setting' : 'on a fresh install'}`, async ({ home }) => {
+    test.setTimeout(100_000);
+    const app = await launchApp(home, { ...options, initialConfig: {
+      ...options.initialConfig,
+      ...(legacyDisabled ? { customViewsEnabled: false } : {})
+    } });
+    try {
+      const page = app.window;
+      await page.setViewportSize({ width: 1440, height: 850 });
+      const switcher = page.locator('.work-mode-switch > summary');
+      await expect(switcher).toHaveAccessibleName('View: Engineering');
+      await page.goto(new URL('/settings/experimental', page.url()).href);
+      await expect(page.getByRole('heading', { name: 'Experimental features' })).toBeVisible();
+      await expect(page.getByRole('switch', { name: 'Custom views', exact: true })).toHaveCount(0);
+      const choices = page.locator('.work-mode-options');
+      await switcher.click();
+      await expect.poll(() => choices.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))))
+        .toEqual(['Engineering', 'FDE', 'Sales']);
+
+      for (const name of ['FDE', 'Sales', 'Engineering']) {
+        await choices.getByRole('button', { name, exact: true }).click();
+        await expect(switcher).toHaveAccessibleName('View: ' + name);
+        await switcher.click();
+      }
+      await page.getByRole('button', { name: 'Duplicate view' }).click();
+      const editor = page.getByRole('dialog', { name: 'Duplicate view' });
+      await editor.getByLabel('Name', { exact: true }).fill('My desk');
+      await editor.getByRole('button', { name: 'Create view' }).click();
+      await expect(switcher).toHaveAccessibleName('View: My desk');
+      await expect.poll(() => page.evaluate(async () =>
+        Object.values((await window.cc.config.get()).viewProfilePreferences?.entries ?? {}).some(view => view?.name === 'My desk')
+      )).toBe(true);
+      await page.reload();
+      await expect(switcher).toHaveAccessibleName('View: My desk');
+      await switcher.click();
+      await page.getByRole('button', { name: 'Browse views', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Views', exact: true })).toBeVisible();
+    } finally { await closeApp(app.electron); }
+  });
+}
 
 test('switches the native sidebar and returns to the previous record', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);
-  let app = await launchApp(home, options);
+  let app = await launchApp(home, recordsOptions);
   const page = app.window;
   try {
     await page.setViewportSize({ width: 1440, height: 850 });
@@ -120,12 +130,6 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     const projectsSection = page.getByRole('button', { name: /^(Expand|Collapse) (Projects|Machines) section$/ });
     await expect(projectsSection).toBeVisible();
     const engineeringUrl = page.url();
-    await selector('Engineering').click();
-    await expect(page.getByRole('button', { name: 'Sales', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Support', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Set up Support' })).toBeVisible();
-    await selector('Support').click();
-    await page.getByRole('button', { name: 'Engineering', exact: true }).click();
     await selector('Engineering').click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Record home' })).toBeVisible();
@@ -186,29 +190,16 @@ test('switches the native sidebar and returns to the previous record', async ({ 
   }
 });
 
-test('Basic opts into shared views, opens records, edits a layout and returns to its conversation sidebar', async ({ home }) => {
+test('Basic uses shared views, opens records, edits a layout and returns to its conversation sidebar', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);
-  const app = await launchApp(home, { ...options, initialConfig: { sponsorPromptDismissed: true } });
+  const app = await launchApp(home, recordsOptions);
   try {
     const page = app.window;
     await page.setViewportSize({ width: 1440, height: 850 });
     await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
     const sidebar = page.getByTestId('basic-ui-sidebar');
     const picker = sidebar.locator('.work-mode-switch > summary');
-    const toggle = page.getByRole('switch', { name: 'Custom views', exact: true });
-    const openExperimental = async () => {
-      await sidebar.getByRole('link', { name: 'Settings', exact: true }).click();
-      await page.getByTestId('settings-nav-experimental').click();
-    };
-    const returnToBasic = async () => {
-      await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
-      await expect(sidebar).toBeVisible();
-    };
-    await expect(picker).toHaveCount(0);
-    await openExperimental();
-    await toggle.click();
-    await returnToBasic();
     await expect(picker).toHaveAccessibleName('View: Engineering');
     await picker.click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
@@ -252,15 +243,7 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await picker.click();
     await page.getByRole('button', { name: 'Browse views' }).click();
     await expect(page.getByRole('heading', { name: 'Views', exact: true })).toBeVisible();
-    await openExperimental();
-    await toggle.click();
-    await returnToBasic();
-    await expect(picker).toHaveCount(0);
-    await openExperimental();
     await page.reload();
-    await expect(toggle).not.toBeChecked();
-    await toggle.click();
-    await returnToBasic();
     await expect(picker).toHaveAccessibleName('View: Customer desk');
     await sidebar.getByRole('link', { name: 'New chat', exact: true }).click();
     await expect(page.getByTestId('basic-ui-unsupported')).toHaveCount(0);
@@ -271,7 +254,7 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
 test('adds a borrowed record sidebar to Engineering in the paired phone drawer', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);
-  const app = await launchApp(home, options);
+  const app = await launchApp(home, recordsOptions);
   try {
     await expect.poll(() => app.window.evaluate(async () =>
       (await window.cc.pluginApps.list()).find(row => row.id === 'work-mode-fixture')?.status
@@ -283,6 +266,12 @@ test('adds a borrowed record sidebar to Engineering in the paired phone drawer',
       const browser = await chromium.launch();
       try {
         const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+        // The paired browser stores personal views per origin, independently of desktop config.
+        await context.addInitScript(({ origin, view }) => {
+          if (location.origin !== origin) return;
+          const key = 'zcc.view-profiles.v1/local-records';
+          if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(view));
+        }, { origin: publicUrl, view: recordsView });
         const pairing = await context.request.post(publicUrl + '/_mobile/pair', { data: { code: gateway.pair().code, label: 'View layouts' } });
         const { credential } = await pairing.json();
         expect((await context.request.post(publicUrl + '/_mobile/session', { headers: { authorization: 'Bearer ' + credential } })).ok()).toBe(true);

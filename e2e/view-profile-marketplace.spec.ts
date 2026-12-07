@@ -20,7 +20,7 @@ test('adds a profile catalog, installs offline, and keeps a personal edit across
     id: 'review-desk', version: '1.0.0', bots: [{ contributorId: 'review-manager', templateKey: 'triage', label: 'Review Triage' }]
   }] }));
   publish('1.0.0');
-  const app = await launchApp(home, { initialConfig: { customViewsEnabled: true, theme: 'light', sponsorPromptDismissed: true },
+  const app = await launchApp(home, { initialConfig: { theme: 'light', sponsorPromptDismissed: true },
     env: { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off', ZCC_SKIP_PLUGIN_NPM: '1' } });
   try {
     const page = app.window;

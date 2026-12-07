@@ -18,22 +18,6 @@
       ]
     },
     {
-      "id": "escalation-desk",
-      "version": "1.0.0",
-      "bots": [
-        {
-          "contributorId": "bots",
-          "templateKey": "case-triage",
-          "label": "Case Triage"
-        },
-        {
-          "contributorId": "bots",
-          "templateKey": "queue-analyst",
-          "label": "Queue Analyst"
-        }
-      ]
-    },
-    {
       "id": "release-desk",
       "version": "1.0.0",
       "bots": [

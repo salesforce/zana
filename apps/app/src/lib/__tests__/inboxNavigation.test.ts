@@ -111,8 +111,8 @@ describe('focusInboxEntry', () => {
     const entry = makeEntry();
     focusInboxEntry(entry);
 
-    expect(profiles.profileForAttention).not.toHaveBeenCalled();
-    expect(profiles.openProfileLocation).not.toHaveBeenCalled();
+    expect(profiles.profileForAttention).toHaveBeenCalledWith('', 'proj-1');
+    expect(profiles.openProfileLocation).toHaveBeenCalledWith('engineering', '/inbox');
     expect(useUi.getState().selectedProjectId).toBe('proj-1');
     expect(useUi.getState().nav).toBe('inbox');
     expect(useInboxSelection.getState().selectedEntryId).toBe('entry-1');
@@ -120,8 +120,6 @@ describe('focusInboxEntry', () => {
   });
 
   it('opens the owning view for a notification when Custom views is enabled', async () => {
-    const { useData } = await import('../../store.js');
-    useData.setState({ customViewsEnabled: true });
     const { focusInboxEntry } = await import('../inboxNavigation.js');
     focusInboxEntry(makeEntry());
     expect(profiles.openProfileLocation).toHaveBeenCalledWith('engineering', '/inbox');

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { PluginViewProfileBinding } from '@zana-ai/zcc-plugin-sdk';
 import { copyViewLayout, includesViewProvider, settingsForViewProvider } from '../../lib/compose-view-layout.js';
-import { getPluginPanelRoutePath, getRootRoutePath } from '../../lib/route-paths.js';
+import { legacyPluginSettingsRoute, getPluginPanelRoutePath, getRootRoutePath } from '../../lib/route-paths.js';
 import { isBasicShortcut, isBasicViewPage } from '../../lib/basic-view-page.js';
 import { isBasicUiRouteSupported } from '../../lib/basic-ui.js';
 import { useData, useUi } from '../../store.js';
@@ -28,7 +28,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const modes = useMemo(() => pluginWorkModes(panels), [panels]);
   const [revision, refresh] = useReducer(n => n + 1, 0);
   useEffect(() => displayProfiles ? subscribeViewProfiles(refresh) : undefined, [displayProfiles]);
-  const profiles = useMemo(() => displayProfiles ? profileCatalogue(modes) : [ENGINEERING], [displayProfiles, modes, revision]);
+  const profiles = useMemo(() => displayProfiles ? profileCatalogue() : [ENGINEERING], [displayProfiles, modes, revision]);
   const [requested, setRequested] = useState(currentWindowProfile);
   const [editor, setEditor] = useState<'customize' | 'duplicate' | 'pins'>();
   useEffect(() => {
@@ -113,7 +113,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const enteredBasic = useRef(false);
   const boot = useRef(true);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || legacyPluginSettingsRoute(location)) return;
     if (!providersReady && (location.pathname.startsWith('/plugins/') || requested !== ENGINEERING.id)) return;
     if (!basic) enteredBasic.current = false;
     else if (providersReady && !enteredBasic.current) {
@@ -177,7 +177,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: unknown; href?: unknown }>).detail;
       // An install may synchronously request activation before the registration rerender.
-      const target = detail && profileCatalogue(modes).find(row => row.id === detail.id);
+      const target = detail && profileCatalogue().find(row => row.id === detail.id);
       if (target) { event.preventDefault(); select(target, isLocalProfilePath(detail.href) ? detail.href : undefined); }
     };
     window.addEventListener(OPEN_PROFILE_EVENT, open);
@@ -200,7 +200,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
         showContext: (settings.showContext ?? true) && registration?.supportsRecordContext !== false,
         setConnection(connectionId) {
           // Two sections may change their connections before React renders either update.
-          const latest = profileCatalogue(modes).find(profile => profile.id === activeProfile.id);
+          const latest = profileCatalogue().find(profile => profile.id === activeProfile.id);
           if (!latest || settingsForViewProvider(latest, provider).connectionId === connectionId) return;
           if (latest.provider === provider) saveViewProfile({ ...latest, connectionId });
           else saveViewProfile({ ...latest, providerSettings: { ...latest.providerSettings,

@@ -1209,8 +1209,6 @@ test('the Bot activity tab shows live work and opens the routine result', async 
 });
 
 test.describe('Custom views', () => {
-  test.use({ initialConfig: { ...initialConfig, customViewsEnabled: true } });
-
   test('Engineering uses one Bots group for suggested pins, native chat and the bot directory', async ({ app }, testInfo) => {
     const page = app.window;
     const section = botRail(page);

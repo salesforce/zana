@@ -35,13 +35,6 @@ export function ExperimentalView({
       >
         <ExperimentalPluginToggles />
         <CheckboxField
-          searchId="experimental.custom-views"
-          label="Custom views"
-          checked={config.customViewsEnabled === true}
-          help="Switch between saved sidebar and tab layouts. Turning this off restores standard navigation and keeps your saved views."
-          onChange={(v) => onUpdate({ customViewsEnabled: v })}
-        />
-        <CheckboxField
           searchId="experimental.glass-mode"
           label="Glass Mode"
           help="Use translucent window chrome and floating panes in the macOS desktop app."

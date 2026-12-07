@@ -253,6 +253,6 @@ return `{ supported: false }`.
 
 ### Personal pages in a view
 
-With **Settings → Experimental → Custom views** enabled, open **View → Customize view → Customize with AI**. Describe a page, select **Suggest changes**, and review its name before choosing **Build page**. A project-bound thread builds a local plugin. **Build thread** opens the conversation if the builder needs input.
+Open **View → Customize view → Customize with AI**. Describe a page, select **Suggest changes**, and review its name before choosing **Build page**. A project-bound thread builds a local plugin. **Build thread** opens the conversation if the builder needs input.
 
 Try the working page in the editor. **Add to [view name]** adds the page to the sidebar. **Make Basic home** also makes it the landing page in Basic. Select **Save view** to keep the placement. To revise an existing page, choose it under **Your plugin pages** and describe the change in the same prompt. Its plugin and saved shortcuts keep the same identities.

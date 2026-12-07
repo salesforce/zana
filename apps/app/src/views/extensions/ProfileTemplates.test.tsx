@@ -39,7 +39,7 @@ it('filters offline listings, previews the sidebar, and installs an editable Eng
   const open = vi.fn(); window.addEventListener(OPEN_PROFILE_EVENT, open, { once: true });
   fireEvent.click(within(review).getByRole('button', { name: 'Install and open' }));
   const id = open.mock.calls[0]![0].detail.id;
-  expect(profileCatalogue([]).find(row => row.id === id)).toMatchObject({ home: 'app:agents', provider: 'engineering', source: { version: '1.0.0' } });
+  expect(profileCatalogue().find(row => row.id === id)).toMatchObject({ home: 'app:agents', provider: 'engineering', source: { version: '1.0.0' } });
   expect(screen.getByText(/· Installed$/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Catalog sources' })); expect(actions.onManageSources).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: 'Back to Browse' })); expect(actions.onBack).toHaveBeenCalledOnce();
@@ -61,7 +61,7 @@ it('installs with a locally chosen connection and preserves the original on an u
   expect(screen.getByText(/Update available/)).toBeTruthy();
   const update = preview('Team Review');
   fireEvent.click(within(update).getByRole('button', { name: 'Install update as new copy' }));
-  const copies = profileCatalogue([]).filter(p => p.source?.templateId === base.id);
+  const copies = profileCatalogue().filter(p => p.source?.templateId === base.id);
   expect(copies.map(p => p.name).sort()).toEqual(['Team Review', 'Team Review (2)']);
   expect(copies.find(p => p.source?.version === '1.10.0')?.connectionId).toBe('local-connection-id');
   expect(copies.find(p => p.source?.version === '1.11.0')?.connectionId).toBeUndefined();
@@ -171,7 +171,7 @@ it('installs only opted-in identities with the matching contributor and template
   expect(review.getByText('No installed match')).toBeTruthy();
   fireEvent.click(review.getByRole('checkbox', { name: 'Pin triage' }));
   fireEvent.click(review.getByRole('button', { name: 'Install and open' }));
-  expect(profileCatalogue([]).find(p => p.source?.templateId === base.id)?.pinnedBots).toEqual([{ contributorId: 'helpers', botId: 'a' }]);
+  expect(profileCatalogue().find(p => p.source?.templateId === base.id)?.pinnedBots).toEqual([{ contributorId: 'helpers', botId: 'a' }]);
   expect(open).not.toHaveBeenCalled();
 });
 
@@ -190,7 +190,7 @@ it('requires explicit local resolution for duplicates and for bots without templ
     fireEvent.click(screen.getByRole('option', { name: 'Legacy local bot' }));
   }
   fireEvent.click(review.getByRole('button', { name: 'Install and open' }));
-  expect(profileCatalogue([]).find(p => p.source?.templateId === base.id)?.pinnedBots).toEqual([
+  expect(profileCatalogue().find(p => p.source?.templateId === base.id)?.pinnedBots).toEqual([
     { contributorId: 'helpers', botId: 'b' }, { contributorId: 'helpers', botId: 'manual' }
   ]);
 });
@@ -200,7 +200,7 @@ it('ignores suggestions targeting another version and permits zero pins', () => 
   const review = within(preview(base.name));
   expect(review.queryByRole('group', { name: 'Suggested bots' })).toBeNull();
   fireEvent.click(review.getByRole('button', { name: 'Install and open' }));
-  expect(profileCatalogue([]).find(p => p.source?.templateId === base.id)?.pinnedBots).toEqual([]);
+  expect(profileCatalogue().find(p => p.source?.templateId === base.id)?.pinnedBots).toEqual([]);
 });
 
 it('exports the selected shell profile when the window storage still holds a previous selection', () => {

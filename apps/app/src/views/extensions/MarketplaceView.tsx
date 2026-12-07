@@ -52,7 +52,7 @@ import { filterMarketplaceEntries, type MarketplaceTag } from './marketplace-fil
 import { catalogCountLabel, catalogErrorText, catalogFreshnessDetail, catalogKindLabel } from './marketplace-catalogs.js';
 import { reportHubInstallFailure } from './hub-install.js';
 import { CatalogFreshnessPill } from './CatalogFreshnessPill.js';
-import { useData, useUi } from '@/store';
+import { useUi } from '@/store';
 import { PluginAuthorPage } from './PluginAuthorPage.js';
 import { PluginCatalogGrid } from './PluginCatalogCard.js';
 import { ProfileTemplates } from './ProfileTemplates.js';
@@ -77,7 +77,6 @@ export function MarketplaceView({
   toolbarExtra?: ReactNode;
 } = {}) {
   const navigate = useNavigate();
-  const customViewsEnabled = useData(s => s.customViewsEnabled);
   const [searchParams, setSearchParams] = useSearchParams();
   const creating = searchParams.get('view') === 'create';
   const authorKeyParam = searchParams.get('author');
@@ -538,7 +537,7 @@ export function MarketplaceView({
   );
 
   const browseProfiles = () => setSearchParams({ collection: 'views' });
-  if (customViewsEnabled && isViewCollection(searchParams)) return <>
+  if (isViewCollection(searchParams)) return <>
     <ProfileTemplates catalogs={catalogs ?? []} entries={entries ?? []} onBack={backToBrowse}
       onManageSources={hasDesktopBridge() ? () => setCatalogsOpen(true) : undefined}
       onOpenPlugin={(id, installed) => navigate(getPluginDetailRoutePath(id, installed ? { view: 'installed' } : undefined))} />
@@ -575,7 +574,7 @@ export function MarketplaceView({
       <div className="ext-market-toolbar">
         <div className="settings-btn-row ext-market-toolbar-actions">
           {createSplit}
-          {customViewsEnabled && <button type="button" className="settings-btn" onClick={browseProfiles}>Views</button>}
+          <button type="button" className="settings-btn" onClick={browseProfiles}>Views</button>
           <button type="button" className="settings-btn" onClick={() => setCatalogsOpen(true)}>Catalog sources</button>
           {toolbarExtra}
         </div>

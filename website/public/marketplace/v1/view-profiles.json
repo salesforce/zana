@@ -49,53 +49,6 @@
       ]
     },
     {
-      "id": "escalation-desk",
-      "version": "1.0.0",
-      "name": "Support · Escalation Desk",
-      "description": "Triage escalated cases and prepare customer replies.",
-      "provider": "salesforce/support",
-      "home": "escalations",
-      "destinations": [
-        {
-          "id": "escalations",
-          "label": "Escalations",
-          "visible": true
-        },
-        {
-          "id": "queue",
-          "label": "My queue",
-          "visible": true
-        },
-        {
-          "id": "knowledge",
-          "label": "Knowledge",
-          "visible": true
-        },
-        {
-          "id": "app:inbox",
-          "label": "Inbox",
-          "visible": true
-        },
-        {
-          "id": "app:scheduler",
-          "label": "Scheduler",
-          "visible": false
-        },
-        {
-          "id": "app:plugins",
-          "label": "Plugins",
-          "visible": false
-        }
-      ],
-      "showContext": true,
-      "requires": [
-        {
-          "pluginId": "salesforce",
-          "name": "Salesforce"
-        }
-      ]
-    },
-    {
       "id": "release-desk",
       "version": "1.0.0",
       "name": "Engineering · Release Desk",

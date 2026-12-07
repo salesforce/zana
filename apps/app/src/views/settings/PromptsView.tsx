@@ -1,4 +1,3 @@
-import { CUSTOMIZE_VIEW_PROMPT_ID } from '@zana-ai/zcc-domain/view-customization';
 import { product } from '../../lib/product-client.js';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FolderOpen, Play, RotateCcw } from 'lucide-react';
@@ -49,9 +48,8 @@ function buildProviderOptions(
  * one. Mirrors the QuickPrompt-store pattern: edits write a JSON file in
  * `~/.zcc/llm-prompts/` via `product.llmPrompts.*`.
  */
-export function PromptsView({ customViewsEnabled = false }: { customViewsEnabled?: boolean }) {
-  const [registered, setPrompts] = useState<LlmPromptEntry[]>([]);
-  const prompts = useMemo(() => customViewsEnabled ? registered : registered.filter(p => p.id !== CUSTOMIZE_VIEW_PROMPT_ID), [registered, customViewsEnabled]);
+export function PromptsView() {
+  const [prompts, setPrompts] = useState<LlmPromptEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<LlmPromptEntry | null>(null);
   const [testVars, setTestVars] = useState<Record<string, string>>({});

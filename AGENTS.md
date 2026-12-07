@@ -52,7 +52,7 @@ Guide: `docs/tinynod-local-review.md`. Opt-in is `git config zana.tinynod.enable
 
 ## Product Design Rules
 
-- **Call the switchable app configuration a View.** Engineering, Sales, Support and personal copies are views. Use “view template” for a shareable marketplace layout. Keep account, bot and harness profiles in their own terminology.
+- **Call the switchable app configuration a View.** Engineering, FDE, Sales and personal copies are views. Use “view template” for a shareable marketplace layout. Keep account, bot and harness profiles in their own terminology.
 
 - **Use the shared picklist for single-choice fields and filters.** In the renderer, use `components/ui/PopoverPicklist`. Plugins use `@zana-ai/zcc-ui/popover-picklist` or their wrapper around it. Give the trigger an accessible name, enable search for long lists, and keep short lists directly selectable. Test by opening the listbox and choosing an option. A native HTML `<select>` opens an operating-system menu outside the app theme.
 - **Explore meaningful UI changes interactively.** When building or substantially changing a user-facing Zana feature or plugin, proactively show a realistic, clickable mock early, with meaningful alternatives or a Current / Proposed comparison where useful; do not wait for an explicit mockup request. Make the interactions under review work. In Zana desktop, show the preview in the thread's in-app browser; in remote chat, return an accessible preview or artifact through that conversation. Use the `zana-ui-proposals` skill when available. Keep trivial fixes lightweight, honor explicit requests to implement directly, and continue within existing authorization without adding an automatic approval gate.

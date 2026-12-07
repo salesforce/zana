@@ -17,20 +17,30 @@ const panel: PluginNavPanelRegistration = { pluginId: 'records', generation: 1, 
   component: () => null, placement: 'unlisted', experimental_workMode: { sidebar: () => null,
     destinations: [{ id: 'urgent', label: 'Urgent', visible: false }, { id: 'queue', label: 'My queue' }], destinationPath: (id, org) => [id,org].filter(Boolean).join('~') } };
 const modes = pluginWorkModes([panel]);
-const desk = () => profileCatalogue(modes).find(row => row.provider === 'records/cases')!;
+const desk = () => ({ id: 'records/cases', provider: 'records/cases', name: 'Case desk', home: 'queue', showContext: true,
+  destinations: [{ id: 'urgent', visible: false }, { id: 'queue', visible: true }, { id: 'app:inbox', visible: true }] });
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 
 describe('profile persistence and routing', () => {
+  it('falls back from retired Support and retains personal copies based on its provider', () => {
+    const support = { ...ENGINEERING, id: 'salesforce/support', provider: 'salesforce/support', name: 'Support' };
+    saveViewProfile(support, true);
+    rememberWindowProfile(support.id);
+    const personal = installViewProfile({ ...support, name: 'My cases' });
+    expect(readDefaultProfile()).toBe('engineering');
+    expect(currentWindowProfile()).toBe('engineering');
+    expect(profileCatalogue().map(row => row.id)).toEqual(['engineering', 'salesforce/fde', 'salesforce/sales', personal]);
+  });
   it('registers portable profiles and preserves independent personal copies and update provenance', () => {
-    expect(profileCatalogue([]).map(row => row.name)).toEqual(['Engineering','Sales','Support','Salesforce FDE']);
+    expect(profileCatalogue().map(row => row.name)).toEqual(['Engineering','FDE','Sales']);
     expect(readDefaultProfile()).toBe('engineering');
     const source = { catalog: 'a'.repeat(2048), templateId: 'triage', version: '1.0.0' };
     const id = installViewProfile({ ...desk(), name: 'Triage' }, 'my-org', source);
     const second = installViewProfile({ ...desk(), name: 'Triage' }, undefined, { ...source, version: '2.0.0' });
-    expect(profileCatalogue(modes).find(row => row.id === second)?.name).toBe('Triage (2)');
+    expect(profileCatalogue().find(row => row.id === second)?.name).toBe('Triage (2)');
     expect(getInstalledViewProfileVersions(source.catalog, 'triage').sort()).toEqual(['1.0.0','2.0.0']);
     expect(installedViewProfileSources()).toHaveLength(2);
-    const mine = profileCatalogue(modes).find(row => row.id === id)!;
+    const mine = profileCatalogue().find(row => row.id === id)!;
     expect(mine.home).toBe('queue');
     expect(mine.connectionId).toBe('my-org');
     expect(hasSavedProfile(id)).toBe(true);
@@ -41,7 +51,7 @@ describe('profile persistence and routing', () => {
     rememberWindowProfile('records/cases');
     expect(currentWindowProfile()).toBe('records/cases');
     expect(desk().showContext).toBe(true);
-    expect(profileCatalogue([]).find(row => row.id === id)).toMatchObject({ name: 'Team queue', showContext: false });
+    expect(profileCatalogue().find(row => row.id === id)).toMatchObject({ name: 'Team queue', showContext: false });
     rememberProfileLocation(id, '/inbox?thread=t');
     expect(profileLocation(id)).toBe('/inbox?thread=t');
     deleteViewProfile(id);
@@ -59,12 +69,12 @@ describe('profile persistence and routing', () => {
       expect(() => saveViewProfile({ ...ENGINEERING, ...patch })).toThrow();
     }
     saveViewProfile({ ...ENGINEERING, destinations: ENGINEERING.destinations.map(row => ({ ...row, visible: false })) });
-    expect(profileCatalogue([])[0]?.destinations.filter(row => row.visible).map(row => row.id)).toEqual(['app:agents']);
+    expect(profileCatalogue()[0]?.destinations.filter(row => row.visible).map(row => row.id)).toEqual(['app:agents']);
     localStorage.setItem('zcc.view-profiles.v1/bad', 'oops');
-    const validCatalogue = profileCatalogue([]);
+    const validCatalogue = profileCatalogue();
     localStorage.setItem('zcc.view-profiles.v1/a', 'x'.repeat(61_000));
     localStorage.setItem('zcc.view-profiles.v1/bad key', '{}');
-    expect(profileCatalogue([])).toEqual(validCatalogue);
+    expect(profileCatalogue()).toEqual(validCatalogue);
     for (let i = 0; i < 63; i++) saveViewProfile({ ...ENGINEERING, id: 'local-' + i });
     expect(() => installViewProfile(ENGINEERING)).toThrow(/64/);
     expect(() => saveViewProfile({ ...ENGINEERING, name: 'Old profile' })).not.toThrow();
@@ -138,7 +148,7 @@ describe('profile destinations', () => {
           {providers:[],bots:[],loading:false,errors:[],refresh() {}}).rows;
         const layout = { ...target, home:ENGINEERING.home, destinations:layoutDestinations(copied,ENGINEERING.home) };
         saveViewProfile(layout);
-        const saved = profileCatalogue(modes).find(view => view.id === target.id)!;
+        const saved = profileCatalogue().find(view => view.id === target.id)!;
         expect(rowsFor(saved).filter(item => item.visible).map(item => item.id)).toEqual(expected);
       }
     }
@@ -166,7 +176,7 @@ describe('profile destinations', () => {
     const prefs = localProfilePreferences();
     localStorage.clear();
     replaceLocalProfilePreferences(prefs);
-    expect(profileCatalogue(modes).find(row => row.id === profile.id)).toMatchObject(profile);
+    expect(profileCatalogue().find(row => row.id === profile.id)).toMatchObject(profile);
   });
   it('makes hub and unlisted pages, bots and provider sections optional in the native catalogue', () => {
     const hub = { ...panel, id:'notes', experimental_workMode: undefined, placement:'extensions' as const };
@@ -200,14 +210,14 @@ describe('profile destinations', () => {
     expect(() => layoutDestinations(optional.map(row => ({ ...row, visible:true })), 'queue')).toThrow(/128/);
   });
   it('adds the project tree to pre-existing FDE views while respecting an explicit visibility choice', () => {
-    const fde = profileCatalogue([]).find(row => row.name === 'Salesforce FDE')!;
+    const fde = profileCatalogue().find(row => row.name === 'FDE')!;
     const tree = 'collection:projects';
     const older = { ...fde, destinations: fde.destinations.filter(row => row.id !== tree) };
     const preference = (profile: typeof fde) => profileDestinations(profile, undefined, [], []).find(row => row.id === tree);
     expect(preference(older)).toMatchObject({ visible: true, available: true });
     expect(preference(desk())).toMatchObject({ visible: false, available: true });
     saveViewProfile({ ...older, destinations: [...older.destinations, { id: tree, visible: false }] });
-    expect(preference(profileCatalogue([]).find(row => row.id === fde.id)!)?.visible).toBe(false);
+    expect(preference(profileCatalogue().find(row => row.id === fde.id)!)?.visible).toBe(false);
   });
   it('binds registered page routes locally, resolves missing dependencies and honors template visibility', () => {
     const profile = { ...desk(), connectionId:'org', destinations: [...desk().destinations,
@@ -219,7 +229,7 @@ describe('profile destinations', () => {
     expect(rows.find(row => row.id === 'urgent')?.visible).toBe(false);
     expect(profileHome(profile, [])).toBe(PROFILE_SETUP);
     const legacy = pluginWorkModes([{...panel, experimental_workMode:{ sidebar:() => null }}]);
-    expect(profileDestinations(profileCatalogue(legacy).at(-1)!, legacy[0], [], []).find(row=>row.id==='overview')?.href).toBe(legacy[0]!.href);
+    expect(profileDestinations({ ...desk(), home: 'overview', destinations: [{ id: 'overview', visible: true }] }, legacy[0], [], []).find(row=>row.id==='overview')?.href).toBe(legacy[0]!.href);
     const native = profileDestinations(ENGINEERING,undefined,[],[], {followUps:true,suggestions:true,nativeOrder:['scheduler','agents'],nativeHidden:['extensions']});
     expect(native.slice(0,2).map(row=>row.nativeId)).toEqual(['home','inbox']);
     expect(native.find(row=>row.id==='app:plugins')?.visible).toBe(false);
@@ -233,7 +243,7 @@ it('isolates failing contribution callbacks and retains third-party dependency m
     sidebar:()=>null, destinations:[{id:'oops',label:'Oops'}, {id:'escape',label:'Escape'}],
     destinationPath(id) { if (id==='oops') throw new Error(); return '../outside'; }
   } }]);
-  const profile = profileCatalogue(invalid).at(-1)!;
+  const profile = desk();
   const results = profileDestinations(profile, invalid[0], [], [
     {id:'reports',title:'Reports',panel:()=>null}, {id:'bad',title:'Bad',panel:()=>null,loadError:'broken'},
     {id:'settings',title:'Settings',placement:'settings',panel:()=>null},

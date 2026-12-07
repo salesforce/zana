@@ -19,14 +19,13 @@
 import { resolveBotReply, openBotReply } from './bot-reply-notifications.js';
 import { useThreads } from '../thread-store.js';
 import type { InboxEntry } from '@zana-ai/zcc-domain/product';
-import { useData, useUi, useInboxRead, useInboxSelection } from '../store.js';
+import { useUi, useInboxRead, useInboxSelection } from '../store.js';
 import { getMergedModule } from '../modules/index.js';
 import { getInboxRoutePath, getThreadRoutePath } from './route-paths.js';
 import { getScopedProjectId } from './windowScope.js';
 import { originRecord, rememberRecordNavigation } from './record-conversations.js';
 import { hrefForPluginNavPanel } from '../plugins/plugin-nav-href.js';
 import { listNavPanels } from '../plugins/plugin-slots.js';
-import { pluginWorkModes } from './work-mode.js';
 import { openProfileLocation, profileCatalogue, profileForAttention } from './view-profiles.js';
 
 /** Resolve against locally owned tabs, never against profile names supplied in a notification. */
@@ -40,7 +39,7 @@ export function notificationProfile(entry: InboxEntry, lookup = profileForAttent
 /** Land on the default Inbox detail view for `entry`, marking it read. */
 function focusInboxEntryDefault(entry: InboxEntry): void {
   const ui = useUi.getState();
-  const profile = useData.getState().customViewsEnabled && !getScopedProjectId() && !ui.focusedProjectId && notificationProfile(entry);
+  const profile = !getScopedProjectId() && !ui.focusedProjectId && notificationProfile(entry);
   ui.selectProject(entry.projectId);
   if (!profile || !openProfileLocation(profile.id, getInboxRoutePath())) ui.setNav('inbox');
   useInboxSelection.getState().select(entry.id);
@@ -66,15 +65,15 @@ export function focusInboxEntry(entry: InboxEntry): void {
       });
       return;
     }
-    if (id && useData.getState().customViewsEnabled && !getScopedProjectId() && !useUi.getState().focusedProjectId) {
+    if (id && !getScopedProjectId() && !useUi.getState().focusedProjectId) {
       const location = window.location?.href;
       void originRecord(id).then(page => {
         if (sequence !== notificationSequence || location !== window.location?.href) return;
-        const profile = useData.getState().customViewsEnabled && notificationProfile(entry);
+        const profile = notificationProfile(entry);
         if (page?.page?.mention && page.view && page.projectId === entry.projectId && profile) {
           const panels = listNavPanels();
           const panel = panels.find(row => row.pluginId === page.pluginId && (row.path ?? row.id) === page.panel);
-          const owner = profileCatalogue(pluginWorkModes(panels)).find(row => row.id === profile.id);
+          const owner = profileCatalogue().find(row => row.id === profile.id);
           const inProfile = !!panel && owner?.provider === page.pluginId + '/' + panel.id;
           const href = inProfile ? hrefForPluginNavPanel(page.pluginId, page.panel, page.view) : getThreadRoutePath(id, entry.projectId);
           if (openProfileLocation(profile.id, href)) {

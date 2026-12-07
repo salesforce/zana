@@ -38,10 +38,9 @@ In either view, a neutral highlight marks the conversation open in the sidebar.
 
 ## Custom views
 
-Turn on **Settings → Experimental → Custom views** to choose a view from the
-top bar. In **Customize view**, choose which pages, bots, and project sections
+Choose **Engineering**, **FDE**, or **Sales** from the top bar. New installations start in Engineering. In **Customize view**, choose which pages, bots, and project sections
 appear in your sidebar. Use the move buttons there to reorder sections such as
-**Pinned bots**. You can also choose which pages appear in Basic.
+**Bots**. You can also choose which pages appear in Basic.
 
 To build a personal page, open **Customize with AI** and describe what you
 need. For example, ask “Build a launch checklist with a completion counter.”

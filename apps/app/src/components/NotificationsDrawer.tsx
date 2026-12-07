@@ -64,7 +64,6 @@ export function NotificationsDrawer() {
   const entries = useInbox((s) => s.entries);
   const readIds = useInboxRead((s) => s.readIds);
   const projects = useData((s) => s.projects);
-  const customViewsEnabled = useData(s => s.customViewsEnabled);
   const scopeProjectId = useInboxScopeProjectId();
 
   const sections = useMemo(() => {
@@ -93,7 +92,7 @@ export function NotificationsDrawer() {
   }, [entries, readIds, scopeProjectId]);
 
   const total = sections.worthy.length;
-  const lookup = customViewsEnabled && !scopeProjectId && total ? createAttentionProfileLookup() : undefined;
+  const lookup = !scopeProjectId && total ? createAttentionProfileLookup() : undefined;
 
   const goToInbox = () => {
     setOpen(false);
