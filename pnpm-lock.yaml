@@ -33,6 +33,7 @@ overrides:
   ws@8: 8.23.1
   tar@7: 8.0.5
   next>sharp: '-'
+  '@expo/metro-config>lightningcss': '-'
 
 patchedDependencies:
   '@react-native-cookies/cookies@6.2.1': da4435a0bcb7116870ab28b0d53e6f2d286220a2eca88e919cdbc705a59f4a95
@@ -1035,12 +1036,6 @@ importers:
 
   packages/plugin-build:
     dependencies:
-      '@tailwindcss/node':
-        specifier: 4.3.0
-        version: 4.3.0
-      '@tailwindcss/oxide':
-        specifier: 4.3.0
-        version: 4.3.0
       '@zana-ai/zcc-agent-process-utils':
         specifier: workspace:*
         version: link:../agent-process-utils
@@ -1059,13 +1054,19 @@ importers:
       saxes:
         specifier: ^6.0.0
         version: 6.0.0
-      tailwindcss:
+    devDependencies:
+      '@tailwindcss/node':
         specifier: 4.3.0
         version: 4.3.0
-    devDependencies:
+      '@tailwindcss/oxide':
+        specifier: 4.3.0
+        version: 4.3.0
       '@types/node':
         specifier: ^26.2.0
         version: 26.6.1
+      tailwindcss:
+        specifier: 4.3.0
+        version: 4.3.0
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -12643,7 +12644,6 @@ snapshots:
       glob: 14.0.6
       hermes-parser: 0.36.1
       jsc-safe-url: 0.2.4
-      lightningcss: 1.33.0
       picomatch: 4.0.7
       postcss: 8.5.28
       resolve-from: 5.0.0

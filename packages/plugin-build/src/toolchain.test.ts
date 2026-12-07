@@ -2,7 +2,15 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'no
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PLUGIN_TOOLCHAIN_PINS, resolvePluginBuildToolchain, toolchainCacheDir } from './toolchain.js';
+import {
+  PLUGIN_TAILWIND_PINS,
+  PLUGIN_TOOLCHAIN_PINS,
+  getPluginTailwindToolchain,
+  resolvePluginBuildToolchain,
+  resolvePluginTailwindToolchain,
+  tailwindToolchainCacheDir,
+  toolchainCacheDir,
+} from './toolchain.js';
 import { resolveBundledPnpmCli } from './pnpm-cli.js';
 
 let baseDir: string;
@@ -44,7 +52,7 @@ describe('plugin build toolchain', () => {
     expect(fetch).not.toHaveBeenCalled();
     const esbuild = await import(tools.esbuild) as typeof import('esbuild');
     expect((await esbuild.transform('const x: number = 1', { loader: 'ts' })).code.trim()).toBe('const x = 1;');
-    expect(tools.tailwindNode).toContain('@tailwindcss/node');
+    expect(Object.keys(tools)).toEqual(['esbuild']);
     expect(resolveBundledPnpmCli()).toMatch(/pnpm\.mjs$/);
   });
 
@@ -128,5 +136,44 @@ describe('plugin build toolchain', () => {
     const file = join(baseDir, 'env.json');
     await resolvePluginBuildToolchain(baseDir, await fakePnpm(`fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify({allow:process.env.npm_config_allow_scripts,ignore:process.env.NPM_CONFIG_IGNORE_SCRIPTS,registry:process.env.npm_config_registry,pnpmRegistry:process.env.pnpm_config_registry}));`));
     expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ registry: 'https://registry.example.invalid/', pnpmRegistry: 'https://registry.example.invalid/' });
+  });
+});
+
+describe('plugin build Tailwind toolchain', () => {
+  it('keeps the Tailwind engine out of the always-resolved toolchain pins', () => {
+    expect(Object.keys(PLUGIN_TOOLCHAIN_PINS)).toEqual(['esbuild']);
+    expect(Object.keys(PLUGIN_TAILWIND_PINS).sort()).toEqual(['@tailwindcss/node', '@tailwindcss/oxide', 'tailwindcss']);
+    expect(tailwindToolchainCacheDir(baseDir)).not.toBe(toolchainCacheDir(baseDir));
+    const name = basename(tailwindToolchainCacheDir(baseDir));
+    expect(name).toContain('4.3.0');
+    expect(name).toContain(`${process.platform}-${process.arch}`);
+  });
+
+  it('uses the importable pinned local engine without downloading', async () => {
+    const fetch = vi.fn();
+    const tools = await resolvePluginTailwindToolchain(baseDir, { onFetchStart: fetch });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(tools.tailwindNode).toContain('@tailwindcss/node');
+    expect(tools.tailwindOxide).toContain('@tailwindcss/oxide');
+    expect(tools.tailwindCssDir).toMatch(/tailwindcss$/);
+    await expect(getPluginTailwindToolchain(baseDir)).resolves.toEqual(tools);
+  });
+
+  it('downloads the engine once into its own cache and reuses it offline', async () => {
+    const options = await fakePnpm('', PLUGIN_TAILWIND_PINS);
+    const start = vi.fn();
+    const tools = await Promise.all(Array.from({ length: 4 }, () => resolvePluginTailwindToolchain(baseDir, { ...options, onFetchStart: start })));
+    expect(start).toHaveBeenCalledOnce();
+    expect(tools[0].tailwindNode).toContain('tailwind-toolchain-');
+    const cached = await resolvePluginTailwindToolchain(baseDir, { ignoreLocal: true, pnpmCliPath: '/no/pnpm' });
+    expect(cached).toEqual(tools[0]);
+    expect((await readFile(join(baseDir, 'calls'), 'utf8')).trim()).toBe('install');
+    expect(await readdir(baseDir)).not.toContain(basename(toolchainCacheDir(baseDir)));
+    expect(await leftovers()).toEqual([]);
+  });
+
+  it('rejects a misversioned engine download', async () => {
+    await expect(resolvePluginTailwindToolchain(baseDir, await fakePnpm('', { ...PLUGIN_TAILWIND_PINS, tailwindcss: '0.0.0' }))).rejects.toThrow('incomplete or misversioned');
+    expect(await leftovers()).toEqual([]);
   });
 });

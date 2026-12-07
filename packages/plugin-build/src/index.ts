@@ -12,11 +12,14 @@ export type { PluginArtifactMeta, PluginBundleOptions } from './build-plugin.js'
 export { buildPluginHost, isPublishedHostArtifact } from './build-plugin-host.js';
 export type { PluginHostBuildResult } from './build-plugin-host.js';
 export {
+  PLUGIN_TAILWIND_PINS,
   PLUGIN_TOOLCHAIN_PINS,
   getPluginBuildToolchain,
-  resolvePluginBuildToolchain
+  getPluginTailwindToolchain,
+  resolvePluginBuildToolchain,
+  resolvePluginTailwindToolchain
 } from './toolchain.js';
-export type { PluginBuildToolchain } from './toolchain.js';
+export type { PluginBuildToolchain, PluginTailwindToolchain } from './toolchain.js';
 export { PNPM_ISOLATION_FLAGS, pnpmConfigEnvFromNpm, resolveBundledPnpmCli } from './pnpm-cli.js';
 export {
   assertValidPluginCompactIconSvg,

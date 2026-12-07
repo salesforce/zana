@@ -17,7 +17,11 @@ import {
   TW_ANIMATE_CSS,
 } from "./generated/plugin-theme.generated.js";
 import { RUNTIME_EXPORT_MANIFEST } from "./generated/runtime-export-manifest.generated.js";
-import { type PluginBuildToolchain } from "./toolchain.js";
+import {
+  getPluginTailwindToolchain,
+  type PluginBuildToolchain,
+  type PluginTailwindToolchain,
+} from "./toolchain.js";
 import { createPluginArtifactMeta } from "./plugin-artifact-meta.js";
 import { isRecord, validatePluginBuildManifest } from "./plugin-manifest.js";
 import {
@@ -302,7 +306,7 @@ async function readPluginAppConfig(rootDir: string): Promise<PluginAppConfig> {
 async function buildTailwindCss(
   rootDir: string,
   pluginId: string,
-  toolchain: PluginBuildToolchain,
+  toolchain: PluginTailwindToolchain,
   dependencySources: ScannerSource[],
   bundledInputs: ReadonlySet<string>,
 ): Promise<string> {
@@ -397,6 +401,8 @@ interface PluginAppBuildResult {
 
 interface PluginAppBuildOptions {
   minify: boolean;
+  /** Tailwind engine; resolved (and downloaded when not installed locally) on first use when omitted. */
+  tailwind?: PluginTailwindToolchain;
 }
 
 export async function buildPluginApp(
@@ -460,17 +466,18 @@ export async function buildPluginApp(
       }
       bundledInputs = await bundledInputPaths(bundle.metafile, rootDir);
     }
+    const tailwind = options.tailwind ?? (await getPluginTailwindToolchain());
     const tailwindCss = (
       await buildTailwindCss(
         rootDir,
         pluginId,
-        toolchain,
+        tailwind,
         dependencySources,
         bundledInputs,
       )
     ).trimEnd();
     const { optimize } = (await import(
-      toolchain.tailwindNode
+      tailwind.tailwindNode
     )) as typeof import("@tailwindcss/node");
     const css = optimize(`${tailwindCss}\n${authoredCss}`, {
       minify: options.minify,
