@@ -5,7 +5,7 @@ import { test, expect } from './fixtures/app.js';
 
 test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPromptDismissed: true } });
 
-for (const entry of ['overflow', 'tab menu'] as const) {
+for (const entry of ['overflow', 'tab menu', 'project sidebar'] as const) {
 test(`archiving from ${entry} with a running background process warns, then settles it`, async ({ app }) => {
   test.setTimeout(120_000);
   const { window, home } = app;
@@ -43,7 +43,8 @@ test(`archiving from ${entry} with a running background process warns, then sett
   await expect(badge).toBeVisible({ timeout: 30_000 });
   await expect(badge).toHaveAttribute('aria-label', '1 background process running');
 
-  await window.evaluate(id => { history.pushState({}, '', `/threads/${id}`); dispatchEvent(new PopStateEvent('popstate')); }, id);
+  const path = entry === 'project sidebar' ? `/projects/${(await thread()).projectId}/threads/${id}` : `/threads/${id}`;
+  await window.evaluate(path => { history.pushState({}, '', path); dispatchEvent(new PopStateEvent('popstate')); }, path);
   await expect(window.getByTestId('thread-background-commands')).toContainText('npm run dev');
 
   const prompts: string[] = [];
@@ -51,15 +52,27 @@ test(`archiving from ${entry} with a running background process warns, then sett
     prompts.push(dialog.message());
     void dialog.accept();
   });
-  if (entry === 'overflow') await window.getByTestId('thread-overflow-trigger').click();
-  else await window.getByTestId('application-tabs').getByRole('tab').click({ button: 'right' });
-  await window.getByRole('menuitem', { name: 'Archive' }).click();
+  if (entry === 'project sidebar') {
+    const rail = window.getByTestId('project-session-rail');
+    const row = rail.getByRole('listitem').filter({ has: window.getByTestId('project-thread-row') });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('button', { name: /^Archive / })).toHaveCount(0);
+    await row.getByRole('button', { name: /^Actions for / }).click();
+    await window.getByTestId('thread-context-menu').getByRole('button', { name: 'Archive', exact: true }).click();
+  } else {
+    if (entry === 'overflow') await window.getByTestId('thread-overflow-trigger').click();
+    else await window.getByTestId('application-tabs').getByRole('tab').click({ button: 'right' });
+    await window.getByRole('menuitem', { name: 'Archive' }).click();
+  }
   await expect.poll(() => prompts.length).toBe(1);
   expect(prompts[0]).toContain('This agent still has a background process running, like a dev server. Ending its session stops it.');
 
   // Archive ends the session, so the archived thread must stop reporting the shell as running.
   await expect.poll(async () => Boolean((await thread()).archivedAt)).toBe(true);
   await expect.poll(async () => (await thread()).activity?.activeBackgroundCommandCount).toBe(0);
+  if (entry === 'project sidebar') {
+    await expect(window.getByTestId('project-session-rail').getByTestId('project-thread-row')).toHaveCount(0);
+  }
   if (entry === 'tab menu') {
     await expect(window.getByTestId('application-tabs').getByRole('tab')).toHaveCount(0);
     await expect(window).toHaveURL(/\/agents$/);

@@ -26,6 +26,9 @@ projects** to hide projects with no visible threads or CLI agents. Zana remember
 your choice and keeps machine headings, Default Project, and your selected
 project visible.
 
+To archive a thread from a Project sidebar, open the three-dot menu beside
+its name and choose **Archive**.
+
 ## Basic and Advanced
 
 Switch between **Basic** for conversations and **Advanced** for the full set of

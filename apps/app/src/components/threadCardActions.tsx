@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Archive, Puzzle } from 'lucide-react';
-import { runningProcessCount, withRunningProcessWarning } from '../lib/thread-running-processes.js';
+import { Puzzle } from 'lucide-react';
+import { withRunningProcessWarning } from '../lib/thread-running-processes.js';
 import { threadCloseFollowupConfirm, threadCloseFollowupToast } from '../lib/thread-close-followup.js';
 import { product } from '../lib/product-client.js';
 import { errorMessage, useData, useUi } from '../store.js';
@@ -470,38 +470,5 @@ export function ThreadCardMenu({ menu, setMenu }: ThreadCardMenuProps) {
         />
       ) : null}
     </>
-  );
-}
-
-/** Hover-revealed one-click archive. Same lifecycle as the menu; confirms only when processes are still running. */
-export function ThreadArchiveQuickAction({ thread }: { thread: ThreadListItem }) {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const route = useRouteState();
-  const projectId = route.isProjectFocused ? route.focusedProjectId : null;
-  return (
-    <button
-      type="button"
-      className="project-terminal-close thread-archive-quick"
-      data-testid="thread-archive-quick"
-      aria-label={`Archive ${threadTitle(thread)}`}
-      title="Archive agent"
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (runningProcessCount(thread) > 0
-          && !window.confirm(withRunningProcessWarning(`Archive “${threadTitle(thread)}”?`, thread))) return;
-        void archiveThreadWithoutConfirm(thread, {
-          navigate,
-          pathname: location.pathname,
-          projectId,
-          archive: (id) => product.threads.archive(id),
-          remove: (id) => useThreads.getState().remove(id)
-        });
-      }}
-    >
-      <Archive size={12} />
-    </button>
   );
 }
