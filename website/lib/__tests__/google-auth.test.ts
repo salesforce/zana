@@ -204,3 +204,39 @@ it('keeps the Google connector separate from login and disconnects only that acc
   await disconnectCalendar(account.id);
   expect(await readCalendar(account.id, 0, 1000)).toEqual({ state: 'disconnected' });
 });
+
+it('reports expired access and upstream failures and returns bounded calendar details', async () => {
+  const { readCalendar, saveCalendar, validCalendarRange } = await import('../google-calendar');
+  const account = await upsertGithubUser({githubId:108,login:'agenda-failures'});
+  await saveCalendar(account.id, 'agenda-subject', 'user@example.test', 'fixture');
+  expect(validCalendarRange(0,9*86400_000)).toBe(false);
+  await expect(readCalendar(account.id,100,0)).rejects.toThrow('Invalid calendar range');
+  const request = () => readCalendar(account.id,0,1000);
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch',fetch);
+  const originalClient = process.env.GOOGLE_CLIENT_ID;
+  delete process.env.GOOGLE_CLIENT_ID;
+  try { expect(await request()).toEqual({state:'unavailable'}); }
+  finally { process.env.GOOGLE_CLIENT_ID = originalClient; }
+  expect(fetch).not.toHaveBeenCalled();
+  fetch.mockResolvedValueOnce(Response.json({error:'invalid_grant'},{status:400}));
+  expect(await request()).toEqual({state:'expired'});
+  fetch.mockResolvedValueOnce(Response.json({error:'upstream'},{status:503}));
+  expect(await request()).toEqual({state:'unavailable'});
+  fetch.mockResolvedValueOnce(Response.json({}));
+  expect(await request()).toEqual({state:'unavailable'});
+  for (const [status, state] of [[401,'expired'],[500,'unavailable']] as const) {
+    fetch.mockResolvedValueOnce(Response.json({access_token:'access'})).mockResolvedValueOnce(new Response('',{status}));
+    expect(await request()).toEqual({state});
+  }
+  for (const bad of [{}, {items:[{id:'meeting'}]}, {items:[{start:{date:'2026-12-07'}}]}]) {
+    fetch.mockResolvedValueOnce(Response.json({access_token:'access'})).mockResolvedValueOnce(Response.json(bad));
+    expect(await request()).toEqual({state:'unavailable'});
+  }
+  const start = '2026-12-07T14:00:00Z', end = '2026-12-07T14:30:00Z';
+  fetch.mockResolvedValueOnce(Response.json({access_token:'access'})).mockResolvedValueOnce(Response.json({
+    items:[{status:'cancelled'},{id:'scheduled',summary:'Calendar review',start:{dateTime:start},end:{dateTime:end}}],
+    nextPageToken:'next'
+  }));
+  expect(await request()).toEqual({state:'connected',more:true,items:[{id:'scheduled',title:'Calendar review',when:start,until:end,allDay:false}]});
+});

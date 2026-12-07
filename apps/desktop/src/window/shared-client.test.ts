@@ -321,3 +321,15 @@ it('rejects a malformed Calendar handoff and only signs in on explicit authoriza
     expect(state.external).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('distinguishes signed-out from unavailable when the connector service rejects a request', async () => {
+  cookieList.mockResolvedValue([{value:'test-session'}]);
+  vi.stubGlobal('fetch',vi.fn()
+    .mockResolvedValueOnce(new Response('',{status:401}))
+    .mockResolvedValueOnce(new Response('',{status:503})));
+  try {
+    expect(await client.googleCalendar(100,200)).toEqual({state:'disconnected'});
+    expect(await client.googleCalendar(100,200)).toEqual({state:'unavailable'});
+    expect(state.external).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});

@@ -137,3 +137,21 @@ it('separates consent from login, binds it to the desktop owner and preserves lo
   expect(completeGoogleLogin).not.toHaveBeenCalled();
   expect(success.headers.get('set-cookie')).not.toContain('zcc_session=');
 });
+
+it('shows the outcome and asks for a fresh link if the handoff has expired', async () => {
+  const {GET: landing} = await import('../../../../app/connect/google-calendar/route');
+  const {makeCalendarTicket,matchesCalendarTicket} = await import('../../../../lib/calendar-handoff');
+  const ticket = makeCalendarTicket(account.id);
+  expect(matchesCalendarTicket('invalid',account.id)).toBe(false);
+  const page = async (search:string) => (await landing(new Request(origin + '/connect/google-calendar/?' + search))).text();
+  expect(await page('result=connected')).toContain('Google Calendar is connected');
+  expect(await page('result=declined')).toContain('authorization was canceled');
+  expect(await page('result=failed')).toContain('could not finish');
+  vi.spyOn(Date,'now').mockReturnValue(Date.now()+601_000);
+  try {
+    expect(matchesCalendarTicket(ticket,account.id)).toBe(false);
+    expect(await page('ticket='+ticket)).toContain('Authorization link expired');
+  } finally { vi.restoreAllMocks(); }
+  vi.stubEnv('GOOGLE_CLIENT_SECRET','');
+  expect(await page('ticket='+ticket)).toContain('Google Calendar is unavailable');
+});
