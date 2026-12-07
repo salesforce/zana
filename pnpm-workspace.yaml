@@ -85,7 +85,8 @@ overrides:
   'next>sharp': '-'
   # @expo/metro-config requires lightningcss (MPL-2.0) only to transform CSS files. The mobile app is
   # native-only (ios/android) with no CSS imports, and `expo export` succeeds with lightningcss
-  # unloadable (#1046). The desktop Tailwind build keeps its own pinned lightningcss.
+  # unloadable (#1046). plugin-build's Tailwind engine is a devDependency / on-demand download, so
+  # its lightningcss stays out of the production tree too.
   '@expo/metro-config>lightningcss': '-'
 
 minimumReleaseAgeExclude:
