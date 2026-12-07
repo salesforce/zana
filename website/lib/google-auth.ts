@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { buildSessionCookieValue, mintSession, verifySessionCookie } from './auth';
+import { calendarScope, sealCalendarGrant } from './google-calendar';
 import { connectReturn } from './connect-return';
 import { getDb } from './db';
 
@@ -53,7 +54,7 @@ export function clearGoogleIntent(config: GoogleConfig) {
   return intentCookie('', config.secure, 0);
 }
 
-export function beginGoogleAuth(config: GoogleConfig, returnTo: string | null, linkUserId?: string) {
+export function beginGoogleAuth(config: GoogleConfig, returnTo: string | null, linkUserId?: string, consent = false) {
   const intent: Intent = {
     state: randomBytes(24).toString('base64url'),
     nonce: randomBytes(24).toString('base64url'),
@@ -65,7 +66,7 @@ export function beginGoogleAuth(config: GoogleConfig, returnTo: string | null, l
   const url = new URL('/o/oauth2/v2/auth', ISSUER);
   url.search = new URLSearchParams({
     client_id: config.clientId, redirect_uri: config.redirectUri, response_type: 'code',
-    scope: 'openid', state: intent.state, nonce: intent.nonce, prompt: 'select_account',
+    scope: 'openid ' + calendarScope, access_type: 'offline', state: intent.state, nonce: intent.nonce, prompt: consent ? 'select_account consent' : 'select_account',
     code_challenge: createHash('sha256').update(intent.verifier).digest('base64url'),
     code_challenge_method: 'S256'
   }).toString();
@@ -93,7 +94,7 @@ export async function exchangeGoogleIdentity(config: GoogleConfig, intent: Inten
     })
   });
   if (!response.ok) throw new Error('Google did not accept the authorization code');
-  const body: { id_token?: unknown } = await response.json();
+  const body: { id_token?: unknown; scope?: string; refresh_token?: string } = await response.json();
   if (typeof body.id_token !== 'string' || body.id_token.length > 16_384) throw new Error('Google returned an invalid ID token');
   const { payload } = await jwtVerify(body.id_token, KEYS, {
     issuer: [ISSUER, 'accounts.google.com'], audience: config.clientId, algorithms: ['RS256'],
@@ -104,14 +105,19 @@ export async function exchangeGoogleIdentity(config: GoogleConfig, intent: Inten
     || (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId)) {
     throw new Error('Google identity did not match the sign-in request');
   }
-  return payload.sub;
+  let grant: string | null | undefined;
+  if (typeof body.scope === 'string') {
+    if (!body.scope.split(' ').includes(calendarScope)) grant = null;
+    else if (body.refresh_token) grant = sealCalendarGrant(payload.sub, body.refresh_token);
+  }
+  return { subject: payload.sub, grant };
 }
 
 export class GoogleIdentityConflict extends Error {
   constructor() { super('This Google identity or account already has a different link'); }
 }
 
-export async function completeGoogleLogin(subject: string, linkUserId?: string) {
+export async function completeGoogleLogin(subject: string, linkUserId?: string, grant?: string | null) {
   const conn = await getDb();
   const candidate = linkUserId ?? randomUUID();
   let owner: string;
@@ -122,15 +128,17 @@ export async function completeGoogleLogin(subject: string, linkUserId?: string) 
       const [existing] = await tx.select().from(identities).where(target);
       if (existing) {
         if (linkUserId && existing.userId !== linkUserId) throw new GoogleIdentityConflict();
+        if (grant !== undefined) await tx.update(identities).set({ calendarGrant: grant }).where(target);
         return existing.userId;
       }
       if (!linkUserId) await tx.insert(users).values({ id: candidate, createdAt: Date.now() });
-      const [added] = await tx.insert(identities).values({ issuer: ISSUER, subject, userId: candidate }).onConflictDoNothing().returning();
+      const [added] = await tx.insert(identities).values({ issuer: ISSUER, subject, userId: candidate, calendarGrant: grant }).onConflictDoNothing().returning();
       if (added) return candidate;
       if (linkUserId) throw new GoogleIdentityConflict();
       await tx.delete(users).where(eq(users.id, candidate));
       const [winner] = await tx.select().from(identities).where(target);
       if (!winner) throw new Error('Google account is unavailable');
+      if (grant !== undefined) await tx.update(identities).set({ calendarGrant: grant }).where(target);
       return winner.userId;
     });
   } else {
@@ -139,10 +147,11 @@ export async function completeGoogleLogin(subject: string, linkUserId?: string) 
       const existing = tx.select().from(identities).where(and(eq(identities.issuer, ISSUER), eq(identities.subject, subject))).get();
       if (existing) {
         if (linkUserId && existing.userId !== linkUserId) throw new GoogleIdentityConflict();
+        if (grant !== undefined) tx.update(identities).set({ calendarGrant: grant }).where(and(eq(identities.issuer, ISSUER), eq(identities.subject, subject))).run();
         return existing.userId;
       }
       if (!linkUserId) tx.insert(users).values({ id: candidate, createdAt: Date.now() }).run();
-      const added = tx.insert(identities).values({ issuer: ISSUER, subject, userId: candidate }).onConflictDoNothing().returning().get();
+      const added = tx.insert(identities).values({ issuer: ISSUER, subject, userId: candidate, calendarGrant: grant }).onConflictDoNothing().returning().get();
       if (!added) throw new GoogleIdentityConflict();
       return candidate;
     }, { behavior: 'immediate' });

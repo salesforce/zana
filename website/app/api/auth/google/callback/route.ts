@@ -22,8 +22,8 @@ export async function GET(req: Request) {
     if (intent.linkUserId && (await requireSession(req))?.id !== intent.linkUserId) {
       return withClear(jsonError('invalid_session', 'Sign in again before linking Google', 403));
     }
-    const subject = await exchangeGoogleIdentity(config, intent, code);
-    const session = await completeGoogleLogin(subject, intent.linkUserId);
+    const { subject, grant } = await exchangeGoogleIdentity(config, intent, code);
+    const session = await completeGoogleLogin(subject, intent.linkUserId, grant);
     const res = NextResponse.redirect(new URL(intent.returnTo, config.origin), 303);
     res.headers.append('Set-Cookie', sessionCookieHeader(session.cookieValue, session.expiresAt));
     return withClear(res);

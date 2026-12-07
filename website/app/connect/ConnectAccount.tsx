@@ -136,6 +136,7 @@ export function ConnectAccount({ googleEnabled = false, artifactSharingEnabled =
         <p>Zana works locally without a Connect account.</p>
         <a className={styles.textLink} href="/privacy/">Privacy Policy</a>
       </div>
+      {googleEnabled && <p>Google sign-in also asks to read your calendar for the Sales agenda and authorized Zana agents.</p>}
     </section>}
     {account && <>
       {desktopCode && <DesktopSignIn key={refreshRevision} code={desktopCode} api={api} onError={handleError} />}

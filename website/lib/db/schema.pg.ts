@@ -35,6 +35,7 @@ export const users = pgTable('users', {
 export const authIdentities = pgTable('auth_identities', {
   issuer: text('issuer').notNull(),
   subject: text('subject').notNull(),
+  calendarGrant: text('calendar_grant'),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' })
 }, table => [
   primaryKey({ columns: [table.issuer, table.subject] }),
