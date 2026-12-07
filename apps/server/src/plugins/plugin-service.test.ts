@@ -773,6 +773,30 @@ describe('PluginService', () => {
     await expect(service.install('npm:some-plugin')).rejects.toThrow(/nope|pnpm add failed/);
   });
 
+  it.each([
+    ['pnpm stdout when stderr is empty', { code: 1, stdout: 'ERR_PNPM_FETCH_404', stderr: '' }, /ERR_PNPM_FETCH_404/],
+    ['a generic message when pnpm printed nothing', { code: 1, stdout: '', stderr: '' }, /pnpm add failed for some-plugin/],
+    ['a missing package directory', { code: 0, stdout: '', stderr: '' }, /pnpm add did not produce some-plugin/]
+  ])('reports %s', async (_name, result, message) => {
+    const service = createPluginService({ dataDir: root(), bundledRoot: root(), spawnNpm: async () => result });
+    await expect(service.install('npm:some-plugin')).rejects.toThrow(message);
+  });
+
+  it('records no npm integrity when pnpm wrote no lockfile entry', async () => {
+    const service = createPluginService({ dataDir: root(), bundledRoot: root(), spawnNpm: async (_args, dest) => {
+      writePlugin(join(dest, 'node_modules', 'some-plugin'), 'some');
+      writeFileSync(join(dest, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+      return { code: 0, stdout: '', stderr: '' };
+    } });
+    const row = await service.install('npm:some-plugin', { enable: false });
+    expect(row.npmIntegrity ?? null).toBeNull();
+    const withoutLock = createPluginService({ dataDir: root(), bundledRoot: root(), spawnNpm: async (_args, dest) => {
+      writePlugin(join(dest, 'node_modules', 'some-plugin'), 'some');
+      return { code: 0, stdout: '', stderr: '' };
+    } });
+    expect((await withoutLock.install('npm:some-plugin', { enable: false })).npmIntegrity ?? null).toBeNull();
+  });
+
   it('degrades a plugin that ships a native addon in its own tree', async () => {
     const dataDir = root();
     const pluginDir = writePlugin(join(root(), 'native'), 'native');
