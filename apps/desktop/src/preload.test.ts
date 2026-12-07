@@ -12,6 +12,16 @@ vi.mock('electron', async () => {
     webUtils: {}
   };
 });
+
+it('forwards the new window context and Back destination to main', async () => {
+  await import('./preload.js');
+  const api: CcApi = registration.expose.mock.calls.find(([name]) => name === 'cc')?.[1];
+  registration.invoke.mockResolvedValue(true);
+  await expect(api.windows.openNew('project', 'basic')).resolves.toBe(true);
+  expect(registration.invoke).toHaveBeenLastCalledWith(IPC.windows.openNew, 'project', 'basic');
+  await expect(api.windows.leaveProject('home')).resolves.toBe(true);
+  expect(registration.invoke).toHaveBeenLastCalledWith(IPC.windows.leaveProject, 'home');
+});
 vi.mock('./native/agent-sound-player.js', () => ({ playAgentSound: vi.fn() }));
 
 describe('Connect preload bridge', () => {
