@@ -770,7 +770,7 @@ describe('PluginService', () => {
         return { code: 1, stdout: '', stderr: 'nope' };
       }
     });
-    await expect(service.install('npm:some-plugin')).rejects.toThrow(/nope|npm install failed/);
+    await expect(service.install('npm:some-plugin')).rejects.toThrow(/nope|pnpm add failed/);
   });
 
   it('degrades a plugin that ships a native addon in its own tree', async () => {

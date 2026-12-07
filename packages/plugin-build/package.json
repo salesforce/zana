@@ -21,7 +21,7 @@
     "@zana-ai/zcc-domain": "workspace:*",
     "@zana-ai/zcc-plugin-sdk": "workspace:*",
     "esbuild": "0.28.1",
-    "npm": "11.16.0",
+    "pnpm": "11.25.0",
     "saxes": "^6.0.0",
     "tailwindcss": "4.3.0"
   },

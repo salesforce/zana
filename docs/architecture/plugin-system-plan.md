@@ -87,7 +87,7 @@ first time the server starts.
 **Server-side plugin lifecycle (`apps/server/src/plugins/plugin-service.ts`).**
 `createPluginService()` is materially complete: `install()` handles all four
 source kinds (`path:` / `git:` / `npm:` / `builtin:`) plus `catalog:` (resolved
-against a marketplace index), `npm install --ignore-scripts` for npm sources,
+against a marketplace index), `pnpm add --ignore-scripts` (bundled pnpm) for npm sources,
 `containsNativeAddon()` rejection, `engines.zcc` / `engines.zccPluginSdk`
 range gating (`assertEngines`, using `satisfiesRange`/`compareVersions`
 inspired by `checkApiCompat`/`compareVersions`), and a

@@ -47,7 +47,8 @@ describe('bundled zcc bin', () => {
     expect(offline.stdout).toContain('Built');
     expect(offline.stderr).not.toContain('Downloading');
     expect(existsSync(join(copied, 'node_modules/esbuild'))).toBe(false);
-    expect(existsSync(join(copied, 'runtime/npm/bin/npm-cli.js'))).toBe(true);
+    expect(existsSync(join(copied, 'runtime/pnpm/bin/pnpm.mjs'))).toBe(true);
+    expect(existsSync(join(copied, 'runtime/npm'))).toBe(false);
   }, 150_000);
 
   it('loads plugin ls under plain Node without walking TypeScript sources', async () => {

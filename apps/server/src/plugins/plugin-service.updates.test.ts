@@ -150,7 +150,7 @@ describe('independent plugin updates through PluginService', () => {
       if (args[0] === 'view') return { code: 0, stdout: JSON.stringify({ version: '1.1.0', 'dist.integrity': 'sha512-good', engines: {} }), stderr: '' };
       const version = args[1]!.endsWith('@1.1.0') ? '1.1.0' : '1.0.0';
       writePlugin(join(dest, 'node_modules', 'zcc-plugin-sample'), 'sample', version);
-      writeFileSync(join(dest, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/zcc-plugin-sample': { integrity: tamper ? 'sha512-bad' : 'sha512-good' } } }));
+      writeFileSync(join(dest, 'pnpm-lock.yaml'), `packages:\n\n  zcc-plugin-sample@${version}:\n    resolution: {integrity: ${tamper ? 'sha512-bad' : 'sha512-good'}}\n`);
       return { code: 0, stdout: '', stderr: '' };
     } });
     await f.subject.install('npm:zcc-plugin-sample@^1.0.0', { enable: false }); const old = f.subject.get('sample')!;
