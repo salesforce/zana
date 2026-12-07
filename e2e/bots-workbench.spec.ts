@@ -260,6 +260,56 @@ test('bot tabs share a centered content column at wide and narrow pane sizes', a
   }
 });
 
+test('Salesforce record checkboxes align, wrap, and retain the selected records', async ({ app }) => {
+  const page = app.window;
+  await botsRpc(page, 'create', { templateKey: 'meeting-prep', providerId: 'fake' });
+  await openBotsPanel(page);
+  const panel = page.locator('.bt-root').filter({ has: page.getByRole('navigation', { name: 'Bots' }) });
+  const settings = panel.getByRole('tabpanel', { name: 'Settings' });
+  const records = settings.getByRole('region', { name: 'Show this bot on Salesforce records' });
+  const openSettings = async () => {
+    await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Meeting Prep/ }).click();
+    await panel.getByRole('tab', { name: 'Settings' }).click();
+  };
+  await openSettings();
+  const labels = ['Account', 'Opportunity', 'Case'];
+  const checkbox = (name: string) => records.getByRole('checkbox', { name, exact: true });
+  await expect(records.getByRole('checkbox')).toHaveCount(labels.length);
+  await expect(checkbox('Account')).toBeChecked();
+  await expect(checkbox('Opportunity')).toBeChecked();
+  await expect(checkbox('Case')).not.toBeChecked();
+
+  const measureOptions = async () => {
+    const card = (await records.locator('.bt-card').boundingBox())!;
+    const boxes = [];
+    for (const name of labels) {
+      const input = (await checkbox(name).boundingBox())!;
+      const label = (await records.getByText(name, { exact: true }).boundingBox())!;
+      expect(label.x).toBeGreaterThan(input.x + input.width);
+      expect(Math.abs(label.y + label.height / 2 - input.y - input.height / 2)).toBeLessThan(2);
+      expect(label.x + label.width).toBeLessThan(card.x + card.width);
+      boxes.push(input);
+    }
+    const rowStarts = boxes.filter((box, index) => index === 0 || box.y > boxes[index - 1]!.y + 1);
+    for (const box of rowStarts) expect(box.x - card.x).toBeCloseTo(17, 0);
+    return rowStarts.length;
+  };
+  expect(await measureOptions()).toBe(1);
+  await panel.evaluate(element => { element.style.maxWidth = '250px'; });
+  expect(await measureOptions()).toBeGreaterThan(1);
+
+  await checkbox('Account').uncheck();
+  await records.getByText('Case', { exact: true }).click();
+  await expect(checkbox('Case')).toBeChecked();
+  await panel.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+  await page.reload();
+  await openSettings();
+  await expect(checkbox('Account')).not.toBeChecked();
+  await expect(checkbox('Opportunity')).toBeChecked();
+  await expect(checkbox('Case')).toBeChecked();
+});
+
 test('Advanced bot row actions appear on hover and keyboard focus', async ({ app }) => {
   const page = app.window;
   const rpc = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;

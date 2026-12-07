@@ -71,6 +71,9 @@ const CSS = `
 .bt-conversation:last-child{border-bottom:0}.bt-conversation:hover{background:var(--bg-hover)}
 .bt-conversation .bt-grow{overflow-wrap:anywhere}
 .bt-routine-actions{display:flex;align-items:center;gap:12px;max-width:100%}
+.bt-record-options{display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:4px 18px;padding:6px 16px}
+.bt-record-options label.bt-record-option{display:inline-flex;flex:0 0 auto;flex-direction:row;align-items:center;justify-content:flex-start;gap:8px;min-height:32px;margin:0;padding:0;cursor:pointer}
+.bt-record-options .bt-record-option input[type=checkbox]{width:16px;height:16px;min-width:0;flex:none;margin:0;accent-color:var(--accent-blue)}
 .bt-rowacts{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
 .bt-row.is-routine{flex-wrap:wrap}
 .bt-when{text-align:right;font-size:12px;color:var(--text-muted)}
@@ -1543,10 +1546,16 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
               {visible && <PersonalityEditor value={form.personality} disabled={action.busy} onChange={personality => update({ personality })} />}
             </div>
           </Section>
-          <Section label="Record actions">
-            {recordTypes.map(kind => <label className="bt-row" key={kind}><input type="checkbox" checked={form.recordKinds.split(',').includes(kind)}
-              onChange={event => update({ recordKinds: recordTypes.filter(k => k === kind ? event.target.checked : form.recordKinds.split(',').includes(k)).join(',') })}/>
-              {kind.split('/')[1]}</label>)}
+          <Section label="Show this bot on Salesforce records">
+            <div className="bt-record-options">
+              {recordTypes.map(kind => (
+                <label className="bt-record-option" key={kind}>
+                  <input type="checkbox" checked={form.recordKinds.split(',').includes(kind)}
+                    onChange={event => update({ recordKinds: recordTypes.filter(k => k === kind ? event.target.checked : form.recordKinds.split(',').includes(k)).join(',') })} />
+                  <span>{kind.split('/')[1]}</span>
+                </label>
+              ))}
+            </div>
           </Section>
           <Section label="Provider and model">
             {catalog.error && <p role="alert" className="bt-empty-line bt-alert">Couldn&apos;t load providers: {catalog.error}</p>}
