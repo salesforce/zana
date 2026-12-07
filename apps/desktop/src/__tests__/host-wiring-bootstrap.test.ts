@@ -93,16 +93,19 @@ vi.mock('electron', () => {
         key in target ? target[key as string] : key === 'then' ? undefined : loose() };
       const win: any = new Proxy({
         id,
+        getBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
         isDestroyed: () => h.winDestroyed,
         on: (name: string, fn: (...a: any[]) => any) => {
           handlers.set(name, [...(handlers.get(name) ?? []), fn]);
           return win;
         },
+        loadURL: vi.fn(async (_url: string) => {}),
         setTitleBarOverlay: (options: unknown) => { h.overlays.push(options); },
         setBackgroundColor: vi.fn(),
         setVibrancy: vi.fn(),
         webContents: new Proxy(Object.assign(new h.EventEmitter(), {
           id,
+          getURL: vi.fn(() => ''),
           isDestroyed: () => h.contentsDestroyed(),
           send: (...a: unknown[]) => { h.sent.push(a); }
         }), fallback)
@@ -1999,9 +2002,9 @@ describe('host bootstrap wiring', () => {
 
   it('sends navigation only to the primary window when a project window is open', async () => {
     const primary = ctx().mainWindow();
-    expect(ctx().openNewWindow({})).toBe(false);
-    expect(ctx().openNewWindow('unknown-project')).toBe(false);
-    expect(ctx().openNewWindow(project.id)).toBe(true);
+    expect(ctx().openNewWindow(primary, {})).toBe(false);
+    expect(ctx().openNewWindow(primary, 'unknown-project')).toBe(false);
+    expect(ctx().openNewWindow(primary, project.id)).toBe(true);
     const secondary = h.lastWin;
     expect(secondary.id).not.toBe(primary.id);
     const primarySend = vi.spyOn(primary.webContents, 'send');
@@ -2025,6 +2028,35 @@ describe('host bootstrap wiring', () => {
     }
   });
 
+  it('loads the opener route and requested UI mode in each new shell window', () => {
+    const primary = ctx().mainWindow();
+    const previousWindow = h.lastWin;
+    const renderer = 'http://127.0.0.1:5173';
+    const url = new URL(`/projects/${project.id}/scheduler`, renderer);
+    url.searchParams.set('ui', 'basic');
+    const newWindows = [];
+    vi.stubEnv('ELECTRON_RENDERER_URL', renderer);
+    primary.webContents.getURL.mockReturnValueOnce(url.href).mockReturnValueOnce(url.href);
+    try {
+      expect(ctx().openNewWindow(primary, project.id, 'basic')).toBe(true);
+      newWindows.push(h.lastWin);
+      url.searchParams.set('projectId', project.id);
+      expect(h.lastWin.loadURL).toHaveBeenCalledWith(url.href);
+
+      expect(ctx().openNewWindow(primary, project.id, 'advanced')).toBe(true);
+      newWindows.push(h.lastWin);
+      url.searchParams.delete('ui');
+      expect(h.lastWin.loadURL).toHaveBeenCalledWith(url.href);
+    } finally {
+      for (const win of newWindows) {
+        for (const close of h.windowHandlers.get(win)?.get('closed') ?? []) close();
+        h.windowHandlers.delete(win);
+      }
+      h.lastWin = previousWindow;
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('applies the Glass Mode preference to all loaded macOS workspace windows', () => {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
     const previousWindow = h.lastWin;
@@ -2035,7 +2067,7 @@ describe('host bootstrap wiring', () => {
       Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
       expect(ctx().openNewWindow()).toBe(true);
       workspaceWindows.push(h.lastWin);
-      expect(ctx().openNewWindow(project.id)).toBe(true);
+      expect(ctx().openNewWindow(undefined, project.id)).toBe(true);
       workspaceWindows.push(h.lastWin);
       expect(workspaceWindows[0]).not.toBe(workspaceWindows[1]);
 

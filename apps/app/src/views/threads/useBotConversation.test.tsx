@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, act, cleanup } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import { product } from '../../lib/product-client.js';
+import { buildTimelineViewRows } from '@zana-ai/zcc-thread-view';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
-import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
 import { useThreads } from '../../thread-store.js';
+import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
+
 vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({ callPluginRpc: vi.fn() }));
-vi.mock('../../lib/product-client.js', () => ({ product: { threads: {send:vi.fn()} } }));
+vi.mock('../../lib/product-client.js', () => ({ product: { threads: { send: vi.fn() } } }));
 type PluginSignal = {pluginId: string; channel: string; payload?: {botId?: string}};
 const signals = vi.hoisted(() => ({listener: undefined as ((signal: PluginSignal) => void) | undefined}));
 vi.mock('../../lib/product-ws.js', () => ({subscribeProductEvent: (_event: string, listener: (signal: PluginSignal) => void) => {
@@ -15,74 +17,119 @@ vi.mock('../../lib/product-ws.js', () => ({subscribeProductEvent: (_event: strin
   return () => { signals.listener = undefined; };
 }}));
 
-const update = { author:'bot' as const, id:'notice', text:'Scheduled update', noticeSeq:42, replies:0 };
+const at = Date.UTC(2026, 5, 10, 12);
+const update = { author: 'bot' as const, id: 'notice', text: 'Scheduled update', noticeSeq: 42, replies: 0, at };
+const source = buildOptimisticUserTimelineRow({ threadId: 'home', text: 'The build passed.', now: at });
+const answer = { ...source, id: 'native-answer', role: 'assistant' as const, turnRequest: null, sourceSeqStart: 29, sourceSeqEnd: 31 };
 const open = vi.fn();
 const rpc = vi.mocked(callPluginRpc);
-const input = [{type:'text', text:'Check this'}, {type:'localImage', path:'/p/image.png'}];
-function Chat({owner = 'bots', message = input}: {owner?: string; message?: typeof input | string}) {
+
+function Chat({ owner = 'bots', streaming = false }: { owner?: string; streaming?: boolean }) {
   const state = useBotConversation('home', owner, open);
-  return <>{state.bot && <button onClick={() => void state.send('home', message, 'auto', {model:'selected'}).catch(() => {})}>Send</button>}{state.header('bot-post/notice', Date.UTC(2026, 5, 10, 12), true)}{state.actions('bot-post/notice')}{state.controls}</>;
+  const rows = buildTimelineViewRows(mergeBotPosts([answer], state.feed.posts, 'home'));
+  return <>{state.bot && <button onClick={() => void state.sendReply(31, 'What next?')}>Send draft</button>}{rows.map(row => {
+    if (row.kind !== 'conversation') return null;
+    return <article key={row.id} aria-label={row.text}>
+      {state.header(row, row.id === answer.id, row.id === answer.id && streaming)}
+      {state.actions(row)}
+    </article>;
+  })}{state.controls}</>;
 }
+
 beforeEach(() => {
   vi.clearAllMocks();
-  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? {home:true,id:'b',name:'Bot'} :
-    method === 'conversationFeed' ? {posts:[update],more:false} : {threadId:'child'});
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? { home: true, id: 'b', name: 'Scout' } :
+    method === 'conversationFeed' ? { posts: [update], more: false } :
+    { title: 'The build passed.', text: 'The build passed.', question: 'How did it go?' });
 });
-afterEach(() => { cleanup(); useThreads.setState({threads:[]}); });
+afterEach(() => { cleanup(); useThreads.setState({ threads: [] }); });
 
-it('merges bot roots into existing Home history, preserving native message order and image previews', () => {
-  const old = buildOptimisticUserTimelineRow({threadId:'home', text:'Earlier', now:1});
-  const notice = {...old, sourceSeqStart:42, createdAt:2};
-  const rows = mergeBotPosts([old,notice], [update,{author:'user',id:'q',at:3,text:'Check',imagePaths:['/image']}], 'home');
-  expect(rows.map(row => row.id)).toEqual([old.id,'bot-post/notice','bot-post/q']);
-  expect(rows[1]).toMatchObject({role:'assistant',createdAt:2});
-  expect(rows[2]).toMatchObject({role:'user',attachments:{localImagePaths:['/image']}});
+it('preserves native rows and replaces notice rows with attributed updates at the same sequence', () => {
+  const old = buildOptimisticUserTimelineRow({ threadId: 'home', text: 'Earlier', now: 1 });
+  const notice = { ...old, sourceSeqStart: 42, createdAt: 2 };
+  expect(mergeBotPosts([old], [], 'home')).toEqual([old]);
+  const rows = mergeBotPosts([old, notice], [{ ...update, at: undefined },
+    { author: 'user', id: 'q', at: 3, text: 'Check', imagePaths: ['/image'] }], 'home');
+  expect(rows.map(row => row.id)).toEqual([old.id, 'bot-post/notice', 'bot-post/q']);
+  expect(rows[1]).toMatchObject({ role: 'assistant', createdAt: 2, sourceSeqStart: 42, sourceSeqEnd: 42 });
+  expect(rows[2]).toMatchObject({ role: 'user', attachments: { localImagePaths: ['/image'] } });
 });
 
-it('sends the native input and settings to a durable topic, preserving the request ID on retry', async () => {
-  vi.mocked(product.threads.send).mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ok:true});
-  render(<Chat/>);
-  const send = await screen.findByText('Send');
-  await act(async () => fireEvent.click(send));
-  await act(async () => fireEvent.click(send));
-  const calls = rpc.mock.calls.filter(([,method]) => method === 'prepareConversationPost');
-  expect(calls).toHaveLength(2);
-  expect(calls[1]).toEqual(calls[0]);
-  expect(product.threads.send).toHaveBeenCalledWith('child',input,'auto',{model:'selected'});
+it('opens a draft from an answer without preparing a topic', async () => {
+  const { container } = render(<Chat />);
+  await screen.findByRole('article', { name: update.text });
+  expect(container.querySelector('time')?.dateTime).toBe('2026-06-10T12:00:00.000Z');
+  expect(container.querySelector('.bot-post-day')?.textContent).toContain('2026');
+  const reply = screen.getByRole('article', { name: answer.text }).querySelector('button')!;
+  expect(reply.querySelector('.bot-reply-tooltip')?.textContent).toBe('Continue in thread');
+  fireEvent.click(reply);
+  await waitFor(() => expect(open).toHaveBeenCalledWith(undefined, 'Scout · The build passed.',
+    { sourceSeq: 31, text: answer.text, question: 'How did it go?' }));
+  expect(rpc).toHaveBeenCalledWith('bots', 'replySource', { bot: 'b', threadId: 'home', sourceSeq: 31 });
+  expect(rpc).not.toHaveBeenCalledWith('bots', 'replySource', expect.objectContaining({ prepare: true }));
+});
+
+it('prepares the source on submission and sends only to the returned topic', async () => {
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? { home: true, id: 'b', name: 'Scout' } :
+    method === 'conversationFeed' ? { posts: [], more: false } : { threadId: 'topic' });
+  render(<Chat />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send draft' }));
+  await waitFor(() => expect(product.threads.send).toHaveBeenCalledWith('topic', 'What next?', 'queue-if-active'));
+  expect(rpc).toHaveBeenCalledWith('bots', 'replySource', { bot: 'b', threadId: 'home', sourceSeq: 31, prepare: true });
+});
+
+it('offers a draft from the scheduled update but waits for a streaming answer', async () => {
+  render(<Chat streaming />);
+  const reply = await screen.findByRole('button', { name: 'Continue in thread' });
+  fireEvent.click(reply);
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith('bots', 'replySource',
+    { bot: 'b', threadId: 'home', sourceSeq: 42 }));
+});
+
+it('reopens a linked native thread and keeps existing topic reply counts', async () => {
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? { home: true, id: 'b', name: 'Scout' } :
+    method === 'conversationFeed' ? { posts: [update, {
+      author: 'user', id: 'old', text: 'Old topic', threadId: 'old-child', replies: 3, participants: ['bot', 'user']
+    }], more: false, threadsBySource: [{ sourceSeq: 31, threadId: 'child', lastAnswerSeq: 0 }] } : { threadId: 'child' });
+  render(<Chat />);
+  const legacy = await screen.findByRole('button', { name: '3 replies' });
+  expect(Array.from(legacy.querySelectorAll('[title]'), el => el.getAttribute('title'))).toEqual(['Scout', 'You']);
+  fireEvent.click(screen.getByRole('button', { name: 'View thread' }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith('child', 'Scout · The build passed.', { sourceSeq: 31 }));
+});
+
+it('reports a source lookup failure without opening a tab', async () => {
+  rpc.mockImplementation(async (_plugin, method) => {
+    if (method === 'threadBot') return { home: true, id: 'b', name: 'Scout' };
+    if (method === 'conversationFeed') return { posts: [], more: true };
+    throw new Error('Offline');
+  });
+  render(<Chat />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue in thread' }));
+  await screen.findByRole('alert');
   expect(open).not.toHaveBeenCalled();
-  expect(document.querySelector('.bot-thread-replies')).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'Reply in thread'}));
-  await waitFor(() => expect(open).toHaveBeenCalledWith('child','Bot · Scheduled update'));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Show older posts' }));
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith('bots', 'conversationFeed', { bot: 'b', limit: 40 }));
 });
 
-it('keeps ordinary thread sends on their existing path', () => {
-  render(<Chat owner="another-plugin"/>);
+it('leaves ordinary threads on their existing path', () => {
+  render(<Chat owner="another-plugin" />);
   expect(rpc).not.toHaveBeenCalled();
 });
 
-it('labels a bot post with its actual sender, timestamp and reply participants', async () => {
-  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? {home:true,id:'b',name:'Scout'} :
-    {posts:[{...update, replies:3, participants:['bot','user']}],more:false});
-  const { container } = render(<Chat/>);
-  const link = await screen.findByRole('button', {name:'3 replies'});
-  expect(screen.queryByRole('button', {name:'Reply in thread'})).toBeNull();
-  expect(link.parentElement?.querySelectorAll('button')).toHaveLength(1);
-  expect(screen.getByText('Scout')).toBeTruthy();
-  expect(container.querySelector('time')?.dateTime).toBe('2026-06-10T12:00:00.000Z');
-  expect(container.querySelector('.bot-post-day')?.textContent).toContain('2026');
-  expect(Array.from(link.querySelectorAll('[title]'), el => el.getAttribute('title'))).toEqual(['Scout','You']);
-});
 
-it('opens the reply thread from the Unread marker', async () => {
-  useThreads.setState({threads:[{id:'topic', lastReadSeq:1} as never]});
-  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? {home:true,id:'b',name:'Bot'} :
-    method === 'conversationFeed' ? {posts:[{...update, author:'user', threadId:'topic', replies:1, lastAnswerSeq:2}],more:false} : {threadId:'topic'});
-  render(<Chat/>);
-  fireEvent.click(await screen.findByRole('button', {name:'Open unread replies'}));
-  await waitFor(() => expect(open).toHaveBeenCalledWith('topic', 'Bot · Scheduled update'));
-  expect(rpc).toHaveBeenCalledWith('bots', 'openTopic', {bot:'b', threadId:'topic'});
+it('opens a linked native reply with activity and unread markers', async () => {
+  useThreads.setState({ threads: [{ id: 'topic', lastReadSeq: 1, status: 'active' } as never] });
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? { home: true, id: 'b', name: 'Scout' } :
+    method === 'conversationFeed' ? { posts: [update], more: false,
+      threadsBySource: [{ sourceSeq: 31, threadId: 'topic', lastAnswerSeq: 2 }] } : { threadId: 'topic' });
+  render(<Chat />);
+  await screen.findByRole('status');
+  fireEvent.click(await screen.findByRole('button', { name: 'Open unread replies' }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith('topic', 'Scout · The build passed.', { sourceSeq: 31 }));
+  expect(rpc).toHaveBeenCalledWith('bots', 'openTopic', { bot: 'b', threadId: 'topic' });
 });
-
 
 it('retries unavailable feed data, loads older posts, and refreshes for matching bot signals', async () => {
   const current = { ...update, threadId: 'topic', replies: 8, partialCount: true };
@@ -108,15 +155,5 @@ it('retries unavailable feed data, loads older posts, and refreshes for matching
   fireEvent.click(screen.getByRole('button',{name:'Show older posts'}));
   await waitFor(() => expect(load).toHaveBeenLastCalledWith({bot:'b',limit:40}));
   fireEvent.click(screen.getByRole('button',{name:'8+ replies'}));
-  await waitFor(() => expect(open).toHaveBeenCalledWith('topic','Bot · Scheduled update'));
-});
-
-it('keeps an already accepted post from sending a duplicate provider turn', async () => {
-  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? {home:true,id:'b',name:'Bot'} :
-    method === 'conversationFeed' ? {posts:[],more:false} : {threadId:'child',submitted:true});
-  render(<Chat message=" "/>);
-  const send = await screen.findByText('Send');
-  await act(async () => fireEvent.click(send));
-  expect(rpc).toHaveBeenCalledWith('bots','prepareConversationPost',expect.objectContaining({text:'Attachment', imagePaths:[]}));
-  expect(product.threads.send).not.toHaveBeenCalled();
+  await waitFor(() => expect(open).toHaveBeenCalledWith('topic','Bot · Scheduled update', { sourceSeq: 42 }));
 });

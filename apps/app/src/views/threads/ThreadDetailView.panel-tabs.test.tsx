@@ -2,7 +2,9 @@
 import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach,expect,it,vi } from 'vitest';
-const h=vi.hoisted(() => ({botHome:false,botSend:vi.fn(),openBotReply:null as ((id:string, title:string) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
+import type { BotReplySource } from '../../components/thread/secondary-panel/BotReplyDraft.js';
+import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
+const h=vi.hoisted(() => ({botHome:false,botSend:vi.fn(),openBotReply:null as ((id: string | undefined, title: string, source?: BotReplySource) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),close:vi.fn(),closeTab:vi.fn(async () => {}),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:vi.fn(async () => ({branchName:null})),pullRequest:vi.fn(async () => ({pullRequest:null}))},terminals:{create:h.createTerminal},threads:{get:h.get,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
 vi.mock('../../lib/product-ws.js',() => ({subscribeProductReconnect:(fn:any) => {h.reconnect=fn;return h.off;}}));
@@ -12,7 +14,7 @@ vi.mock('../../hooks/useRouteState.js',() => ({useRouteState:() => ({threadId:'a
 vi.mock('../../hooks/useBasicPanelLayout.js', () => ({useBasicPanelLayout: (_ref:any, basic:boolean) => basic && h.basicCompact}));
 vi.mock('../../hooks/useCompactLayout.js',() => ({useCompactLayout:() => h.compact}));
 vi.mock('../../components/useMobileThreadTitleTarget.js',() => ({useMobileThreadTitleTarget:() => null,useMobileThreadActionsTarget:() => null,useMobileThreadControlsTarget:() => null}));
-vi.mock('../../components/thread/secondary-panel/useThreadSecondaryPanel.js',() => ({useThreadSecondaryPanel:() => ({state:h.state,open:h.open,addTab:h.addTab,selectPin:h.selectPin,activateTab:h.activateTab,patchTab:h.patchTab,setTabState:h.setTabState})}));
+vi.mock('../../components/thread/secondary-panel/useThreadSecondaryPanel.js',() => ({useThreadSecondaryPanel:() => ({state:h.state,open:h.open,close:h.close,closeTab:h.closeTab,addTab:h.addTab,selectPin:h.selectPin,activateTab:h.activateTab,patchTab:h.patchTab,setTabState:h.setTabState})}));
 vi.mock('../../components/thread/secondary-panel/ThreadSecondaryPanel.js',() => ({ThreadSecondaryPanel:(props:any) => { if (props.dock?.side !== 'bottom') h.panelProps=props; else h.bottomProps=props; return <aside data-testid="secondary-panel">{props.children}</aside>; }}));
 vi.mock('../../components/thread/secondary-panel/BrowserTabDeck.js',() => ({BrowserTabDeck:(props:any) => {h.browserProps.push(props);return null;}}));
 vi.mock('../../components/thread/secondary-panel/useInAppBrowserPanel.js',() => ({useInAppBrowserPanel:() => {}}));
@@ -22,7 +24,7 @@ vi.mock('../../components/thread/secondary-panel/useThreadOpenTerminalSignal.js'
 vi.mock('../thread-detail/PaneContext.js',() => ({useOptionalPaneContext:() => null,usePaneSecondaryPanelRegistration:() => {}}));
 vi.mock('../../components/thread/pending-interactions/useOpenPendingInteractions.js',async original => ({...await original<any>(),useOpenPendingInteractions:() => []}));
 vi.mock('../../components/ThreadCommandComposer.js',() => ({ThreadCommandComposer:({serviceTier}:any) => <div data-testid="composer-tier">{serviceTier ?? 'default'}</div>}));
-vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError,onOpenDiff}:any) => <div><button onClick={() => onOpenDiff?.('a.ts')}>Open changed file</button>{rows.length} rows<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
+vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError,onOpenDiff}:any) => <div><button onClick={() => onOpenDiff?.('a.ts')}>Open changed file</button>{rows.length} rows{rows.filter((row: any) => row.id === 'reply-source').map((row: any) => <article key={row.id} data-row-id={row.id}><button aria-label="Continue in thread" /></article>)}<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
 vi.mock('../../components/thread/ThreadWorkspaceBanner.js',() => ({ThreadWorkspaceBanner:() => null}));
 vi.mock('../../components/thread/ThreadDetailOverflow.js',() => ({ThreadDetailOverflow:({onOpenTools}: { onOpenTools?: () => void }) => onOpenTools ? <button onClick={onOpenTools}>Open tools from agent actions</button> : null}));
 vi.mock('../../components/thread/ThreadDetailSearch.js',() => ({ThreadDetailSearch:() => null}));
@@ -42,14 +44,15 @@ vi.mock('../../components/thread/secondary-panel/ThreadInboxTab.js',() => ({Thre
 vi.mock('../../lib/bot-reply-notifications.js', () => ({ resolveBotReply: h.resolveBotReply }));
 vi.mock('./useBotConversation.js', async original => ({
   ...await original<typeof import('./useBotConversation.js')>(),
-  useBotConversation: (_threadId: string, _owner: string, open: (id: string, title: string) => void) => {
+  useBotConversation: (_threadId: string, _owner: string, open: NonNullable<typeof h.openBotReply>) => {
     h.openBotReply = open;
-    return { bot: h.botHome ? { home: true } : null, feed: { posts: [] }, send: h.botSend };
+    return { bot: h.botHome ? { home: true } : null, feed: { posts: [] }, sendReply: h.botSend };
   }
 }));
 vi.mock('../../components/thread/secondary-panel/PanelAgentTab.js', () => ({
-  PanelAgentTab: ({ threadId, onCreated }: { threadId: string; onCreated(id: string): void }) =>
-    <button onClick={() => onCreated('replacement')}>Reply chat {threadId}</button>
+  PanelAgentTab: ({ threadId, onCreated, leadingContent }: {
+    threadId: string; onCreated(id: string): void; leadingContent?: React.ReactNode;
+  }) => <>{leadingContent}<button onClick={() => onCreated('replacement')}>Reply chat {threadId}</button></>
 }));
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
 import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots.js';
@@ -365,11 +368,13 @@ it('opens the exact notification reply on Bot Home and consumes its URL paramete
   h.botHome = true;
   h.get.mockResolvedValue({ thread: { id: 'a', title: 'Helper Home', status: 'idle', createdAt: 1 } });
   h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
-  h.resolveBotReply.mockResolvedValueOnce({ homeId: 'a', threadId: 'reply', name: 'Helper', title: 'Daily update' });
+  h.resolveBotReply.mockResolvedValueOnce({ homeId: 'a', threadId: 'reply', name: 'Helper', title: 'Daily update', sourceSeq: 27 });
   render(<MemoryRouter initialEntries={['/threads/a?replyThread=reply&view=home#latest']}>
     <CurrentLocation/><ThreadDetail threadId="a"/>
   </MemoryRouter>);
-  await waitFor(() => expect(h.addTab).toHaveBeenCalledWith({ kind: 'agent', threadId: 'reply', title: 'Helper · Daily update' }));
+  await waitFor(() => expect(h.addTab).toHaveBeenCalledWith({
+    kind: 'agent', id: 'bot-reply:27', threadId: 'reply', title: 'Helper · Daily update', botReplySourceSeq: 27
+  }));
   expect(screen.getByTestId('current-location').textContent).toBe('/threads/a?view=home#latest');
   act(() => h.openBotReply?.('another', 'Explicit reply'));
   expect(h.addTab).toHaveBeenCalledWith({ kind: 'agent', threadId: 'another', title: 'Explicit reply' });
@@ -385,6 +390,56 @@ it('ignores a notification belonging to a different bot Home', async () => {
   });
   expect(h.resolveBotReply).toHaveBeenCalledWith('reply');
   expect(h.addTab).not.toHaveBeenCalled();
+});
+
+it('opens a local draft, submits to its source, and returns focus to the Home message', async () => {
+  const source = { sourceSeq: 27, text: 'Daily update' };
+  const original = buildOptimisticUserTimelineRow({ threadId: 'a', text: source.text });
+  const row = { ...original, id: 'reply-source', sourceSeqStart: 27, sourceSeqEnd: 27, role: 'assistant', turnRequest: null };
+  h.botHome = true;
+  h.compact = true;
+  h.botSend.mockResolvedValue('reply');
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Helper Home', status: 'idle', createdAt: 1 } });
+  h.timeline.mockResolvedValue({ rows: [row], maxSeq: 27, status: 'idle' });
+  h.state = { ...h.state, tabs: [], activeId: 'info' };
+  const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
+  const view = render(content());
+  await screen.findByRole('button', { name: 'Continue in thread' });
+  act(() => h.openBotReply?.(undefined, 'Daily update', source));
+  expect(h.addTab).toHaveBeenCalledWith({
+    kind: 'agent', id: 'bot-reply:27', title: 'Daily update', botReplySourceSeq: 27, draftBotReply: source
+  });
+  const draftTab = { ...h.addTab.mock.lastCall?.[0], draft: 'Follow up' };
+  h.state = { ...h.state, tabs: [draftTab], activeId: draftTab.id };
+  view.rerender(content());
+  fireEvent.change(screen.getByRole('textbox', { name: 'Reply in thread' }), { target: { value: 'Edited' } });
+  expect(h.patchTab).toHaveBeenCalledWith(draftTab.id, { draft: 'Edited' });
+  fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
+  await waitFor(() => expect(h.patchTab).toHaveBeenCalledWith(draftTab.id, {
+    threadId: 'reply', draft: undefined, draftBotReply: undefined
+  }));
+  expect(h.botSend).toHaveBeenCalledWith(27, 'Follow up');
+  h.state = { ...h.state, tabs: [{ ...draftTab, threadId: 'reply', draftBotReply: undefined }] };
+  view.rerender(content());
+  fireEvent.click(screen.getByRole('button', { name: 'Jump to source message' }));
+  expect(h.close).toHaveBeenCalled();
+  h.state = { ...h.state, isOpen: false };
+  view.rerender(content());
+  const shortcut = screen.getByRole('button', { name: 'Continue in thread' });
+  await waitFor(() => expect(document.activeElement).toBe(shortcut));
+  act(() => h.panelProps.onHide());
+  await act(async () => h.panelProps.onCloseTab(draftTab.id));
+  expect(h.closeTab).toHaveBeenCalledWith(draftTab.id);
+});
+
+it('uses the Home message link when the source row is outside the loaded timeline', async () => {
+  const tab = { id: 'bot-reply:27', kind: 'agent', threadId: 'reply', botReplySourceSeq: 27, title: 'Daily update' };
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Helper Home', status: 'idle', createdAt: 1 } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  h.state = { ...h.state, isOpen: true, tabs: [tab], activeId: tab.id };
+  render(<MemoryRouter initialEntries={['/threads/a?view=home']}><CurrentLocation/><ThreadDetail threadId="a" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Jump to source message' }));
+  await waitFor(() => expect(screen.getByTestId('current-location').textContent).toBe('/threads/a?view=home&message=27'));
 });
 
 it('renders a native agent tab and persists its replacement reply thread', async () => {

@@ -46,7 +46,7 @@ export async function recoverTopics(sdk: Sdk, pluginId: string, store: BotStore,
 }
 
 /** Caller serializes creation with bot edits/deletion and all other creates for this bot. */
-export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, bot: Bot, requestId: unknown, title: string, now: number, root?: BotTopic['root'], deferRoot = false) {
+export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, bot: Bot, requestId: unknown, title: string, now: number, root?: BotTopic['root'], deferRoot = false, replyTarget?: { projectId: string; hostId?: string }) {
   if (typeof requestId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(requestId)) {
     throw new BotValidationError('A topic request ID must be a UUID.');
   }
@@ -60,7 +60,7 @@ export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, b
     if (!topic?.threadId) throw new BotValidationError('Zana could not confirm creation of this conversation. Check thread history before starting another.');
     return { threadId: topic.threadId };
   } else {
-    const target = await localTarget(sdk, bot.projectId, bot.hostId);
+    const target = replyTarget ?? await localTarget(sdk, bot.projectId, bot.hostId);
     const reserved = await store.reserveTopic(bot.id, { title, requestId, createdAt: now, ...(root && { root }) });
     const thread = await sdk.threads.spawn({
       ...target, title, ...(!deferRoot && root?.author === 'user' ? { prompt: root.text } : { deferFirstTurn: true }), visibility: 'visible',

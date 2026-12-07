@@ -1482,8 +1482,8 @@ const api: CcApi = {
   },
   windows: {
     secondary: process.argv.includes('--zcc-secondary-window'),
-    openNew: (projectId?: string) => ipcRenderer.invoke(IPC.windows.openNew, projectId),
-    leaveProject: (destination: 'projects' | 'settings') => ipcRenderer.invoke(IPC.windows.leaveProject, destination),
+    openNew: (projectId?: string, uiMode?: 'basic' | 'advanced') => ipcRenderer.invoke(IPC.windows.openNew, projectId, uiMode),
+    leaveProject: (destination: 'projects' | 'settings' | 'home') => ipcRenderer.invoke(IPC.windows.leaveProject, destination),
     openProject: (projectId: string) =>
       ipcRenderer.invoke(IPC.windows.openProject, projectId),
     openPluginView: (target: PluginViewTarget) =>

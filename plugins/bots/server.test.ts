@@ -281,6 +281,59 @@ describe('bots plugin', () => {
     ]));
   });
 
+  it('creates one explicit reply thread from a completed Home answer and preserves the original question', async () => {
+    const scope = { kind: 'turn', turnId: 'review' };
+    const rows = [
+      { seq: 28, type: 'client/turn/requested', payload: { requestId: 'request', input: [
+        { type: 'text', text: 'Did CI pass?' },
+        { type: 'text', text: 'Private instructions', visibility: 'agent-only' },
+        { type: 'localImage', path: '/image.png' }
+      ] } },
+      { seq: 29, type: 'turn/input/accepted', payload: { clientRequestId: 'request', scope } },
+      { seq: 30, type: 'item/completed', payload: { scope, item: { type: 'agentMessage', phase: 'commentary', text: 'Checking.' } } },
+      { seq: 31, type: 'item/completed', payload: { event: { scope, item: { type: 'agentMessage', text: 'The build passed.' } } } },
+      { seq: 32, type: 'system/plugin/message', payload: { pluginId: 'bots', text: 'New release.' } },
+      { seq: 33, type: 'system/plugin/message', payload: { pluginId: 'other', text: 'Other plugin.' } }
+    ];
+    const post = vi.fn(async () => {});
+    const { harness, spawns, threads, instructions } = await load({
+      listProjects: async () => [local], postThreadMessageOnce: post,
+      listThreadEvents: async ({ threadId, beforeSeq, types, limit }) => threadId === 't1' ? rows
+        .filter(row => (beforeSeq === undefined || row.seq < beforeSeq) && (!types || types.includes(row.type)))
+        .reverse().slice(0, limit) : []
+    });
+    await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
+    const { threadId } = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
+    const args = { bot: 'scout', threadId, sourceSeq: 31 };
+    expect(await harness.callRpc('replySource', args)).toMatchObject({ text: 'The build passed.', question: 'Did CI pass?' });
+    expect(await harness.callRpc('replySource', { ...args, sourceSeq: 32 })).toMatchObject({ text: 'New release.' });
+    expect(spawns).toHaveLength(1);
+    expect(post).not.toHaveBeenCalled();
+    await expect(harness.callRpc('replySource', { ...args, threadId: 'outside' })).rejects.toThrow('does not belong');
+    await expect(harness.callRpc('replySource', { ...args, sourceSeq: 0 })).rejects.toThrow('Choose a bot');
+    await expect(harness.callRpc('replySource', { ...args, sourceSeq: 30 })).rejects.toThrow('Choose a bot');
+    await expect(harness.callRpc('replySource', { ...args, sourceSeq: 33 })).rejects.toThrow('Choose a bot');
+    await expect(harness.callRpc('replySource', { ...args, sourceSeq: 35 })).rejects.toThrow('no longer available');
+    const prepare = () => harness.callRpc('replySource', { ...args, prepare: true }) as Promise<{ threadId: string }>;
+    const [one, two] = await Promise.all([prepare(), prepare()]);
+    expect(one).toEqual(two);
+    expect(spawns).toHaveLength(2);
+    expect(spawns[1]).toMatchObject({ deferFirstTurn: true });
+    expect(instructions(one.threadId)).toContain('Did CI pass?');
+    expect(instructions(one.threadId)).not.toContain('Private instructions');
+    expect(post.mock.calls[0]).toEqual(post.mock.calls[1]);
+    expect(await harness.callRpc('conversationReply', { threadId: one.threadId })).toMatchObject({
+      homeId: threadId, sourceSeq: 31
+    });
+    expect(await harness.callRpc('conversationFeed', { bot: 'scout' })).toMatchObject({
+      posts: [{ text: 'New release.' }],
+      threadsBySource: [{ sourceSeq: 31, threadId: one.threadId }]
+    });
+    threads.get(one.threadId)!.archivedAt = 10;
+    await prepare();
+    expect(threads.get(one.threadId)!.archivedAt).toBeNull();
+  });
+
   it('keeps Home and concurrent local topic opens independent, saves the persona snapshot and enforces membership', async () => {
     const { harness, configure, call, spawns, threads } = await load({ listProjects: async () => [local] });
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a', personality: 'Original personality' });

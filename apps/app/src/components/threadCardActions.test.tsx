@@ -8,7 +8,6 @@ import {
   runThreadMenuAction,
   threadTitle,
   viewingThread,
-  ThreadArchiveQuickAction,
   ThreadCardMenu,
   type ThreadMenuContext
 } from './threadCardActions.js';
@@ -299,8 +298,7 @@ describe('ThreadCardMenu', () => {
   it('portals the right-click menu to document.body', () => {
     const source = readFileSync(new URL('./threadCardActions.tsx', import.meta.url), 'utf8');
     const start = source.indexOf('export function ThreadCardMenu');
-    const end = source.indexOf('export function ThreadArchiveQuickAction');
-    const body = source.slice(start, end);
+    const body = source.slice(start);
     expect(body).toContain('createPortal(node, document.body)');
     expect(body).toContain("typeof document === 'undefined'");
     expect(body).toContain('!menu.renaming &&');
@@ -343,16 +341,6 @@ describe('ThreadCardMenu', () => {
     );
     expect(html).not.toContain('thread-notification-level');
   });
-
-  it('renders a one-click archive control', () => {
-    const html = renderToStaticMarkup(
-      <MemoryRouter>
-        <ThreadArchiveQuickAction thread={thread} />
-      </MemoryRouter>
-    );
-    expect(html).toContain('data-testid="thread-archive-quick"');
-    expect(html).toContain('Archive hello');
-  });
 });
 
 describe('thread context-menu wiring', () => {
@@ -375,7 +363,7 @@ describe('thread context-menu wiring', () => {
     expect(projects).toContain('onContextMenu={(e) => openThreadMenu(e, thread, setThreadMenu)}');
     expect(projects).toContain('<ThreadCardMenu menu={threadMenu}');
     const rows = readFileSync(new URL('./listpane/project-session-rail-rows.tsx', import.meta.url), 'utf8');
-    expect(rows).toContain('<ThreadArchiveQuickAction thread={thread} />');
+    expect(rows).not.toContain('ThreadArchiveQuickAction');
 
     const tray = readFileSync(new URL('./AgentTray.tsx', import.meta.url), 'utf8');
     expect(tray).toContain('openThreadMenu(e, thread, setThreadMenu)');

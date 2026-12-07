@@ -101,7 +101,7 @@ export interface IpcCtx {
   moduleRouter: any;
   offLoudInboxAppended: any;
   openProjectWindow: any;
-  openNewWindow: (projectId?: unknown) => boolean;
+  openNewWindow: (win: import('electron').BrowserWindow, projectId?: unknown, uiMode?: unknown) => boolean;
   leaveProjectWindow: (win: import('electron').BrowserWindow, destination: unknown) => Promise<boolean>;
   overseerAudit: any;
   apiErrorResume: any;

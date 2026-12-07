@@ -93,7 +93,7 @@ async function createBusyWorkspace(page: Page, root: string): Promise<BusyWorksp
   return { globalThread, busyProject, busyThread };
 }
 
-/** Back returns to the last global route, so open a global thread, then the busy project's thread. */
+/** Visit a global CLI session first to make an accidental return to it visible. */
 async function openBusyProjectThread(page: Page, back: Locator, workspace: BusyWorkspace): Promise<void> {
   const go = (path: string) => page.evaluate((to) => {
     history.pushState({}, '', to);
@@ -180,6 +180,7 @@ test('Back from a busy project lands on the global view without blinking the pro
     for (let attempt = 0; attempt < 2; attempt++) {
       await openBusyProjectThread(page, back, workspace);
       const sample = await measureBack(page, cdp, back);
+      await expect(page).toHaveURL(/\/agents$/);
       console.log(`[project-back] attempt ${attempt}: switched after ${sample.switchedMs} ms, project thread missing ${sample.projectThreadMissingMs} ms`);
       expect(sample.switchedMs).not.toBeNull();
       expect(sample.switchedMs!).toBeLessThan(BACK_BUDGET_MS);

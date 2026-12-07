@@ -26,6 +26,13 @@ projects** to hide projects with no visible threads or CLI agents. Zana remember
 your choice and keeps machine headings, Default Project, and your selected
 project visible.
 
+To archive a thread from a Project sidebar, open the three-dot menu beside
+its name and choose **Archive**.
+
+On desktop, **New Window** opens the current page in a separate window and
+keeps the original open. **Back** from a Project returns to a cross-project view
+in the same window.
+
 ## Basic and Advanced
 
 Switch between **Basic** for conversations and **Advanced** for the full set of
@@ -65,6 +72,11 @@ Turning off Custom views restores standard navigation and keeps your saved views
 
 The composer also picks the environment (Work locally, a new or existing
 worktree, or personal scratch). See [Environments](#environments).
+
+Open **Machine and project** to find **Recents** at the top of the picker.
+It shows up to four locations where you last started a thread, newest first.
+Search to find any available project, or on desktop select a machine to browse
+its projects.
 
 Thread messages automatically align each Markdown block with its text
 direction. Hebrew and English can appear in the same message, with list

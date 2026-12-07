@@ -84,6 +84,7 @@ import { PluginOwnedThreadTitle, PluginThreadHeaderActions } from '../../plugins
 import { ThreadPanelOwnerProvider } from '../../plugins/thread-panel-owner.js';
 import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { copyText } from '../../components/thread/secondary-panel/threadSecondaryPanelLogic.js';
+import { BotReplyDraft, type BotReplySource } from '../../components/thread/secondary-panel/BotReplyDraft.js';
 import { useThreadSecondaryPanel } from '../../components/thread/secondary-panel/useThreadSecondaryPanel.js';
 import { useInAppBrowserPanel } from '../../components/thread/secondary-panel/useInAppBrowserPanel.js';
 import { useDesktopBrowserReveal } from '../../lib/use-desktop-browser-reveal.js';
@@ -318,7 +319,7 @@ function ThreadDetailBody({
     paneFocused: pane?.isFocused !== false,
     onOpenCollapsed: mobileControlsTarget ? () => setMobileSearchOpen(true) : undefined
   });
-  const [linkParams] = useSearchParams();
+  const [linkParams, setLinkParams] = useSearchParams();
   const linkSequence = Number(linkParams.get('message'));
   const linkLoads = useRef(0);
   const lastLinkCursor = useRef<string | null>(null);
@@ -353,18 +354,31 @@ function ThreadDetailBody({
     panel
   });
 
-  const botChat = useBotConversation(threadId, pluginOwner?.id, (id, name) => {
-    panel.addTab({ kind: 'agent', title: name, threadId: id });
-  });
+  const openBotReplyPanel = (id: string | undefined, name: string, source?: BotReplySource) => {
+    if (!source) {
+      panel.addTab({ kind: 'agent', title: name, threadId: id });
+      return;
+    }
+    const tabId = 'bot-reply:' + source.sourceSeq;
+    if (id) {
+      panel.patchTab(tabId, { threadId: id, draftBotReply: undefined, draft: undefined });
+      panel.addTab({ kind: 'agent', id: tabId, title: name, threadId: id, botReplySourceSeq: source.sourceSeq });
+    } else if (source.text !== undefined) {
+      panel.addTab({ kind: 'agent', id: tabId, title: name, botReplySourceSeq: source.sourceSeq,
+        draftBotReply: { ...source, text: source.text } });
+    }
+  };
+  const botChat = useBotConversation(threadId, pluginOwner?.id, openBotReplyPanel);
   const replyThread = linkParams.get('replyThread');
-  const openNotificationPanel = useRef(panel.addTab);
-  openNotificationPanel.current = panel.addTab;
+  const openNotificationPanel = useRef(openBotReplyPanel);
+  openNotificationPanel.current = openBotReplyPanel;
   useEffect(() => {
     if (!replyThread || !botChat.bot?.home || embedded) return;
     let cancelled = false;
     void resolveBotReply(replyThread).then(reply => {
       if (cancelled || reply?.homeId !== threadId || reply.threadId !== replyThread) return;
-      openNotificationPanel.current({kind:'agent', threadId: replyThread, title: reply.name + ' · ' + reply.title.slice(0, 60)});
+      openNotificationPanel.current(replyThread, reply.name + ' · ' + reply.title.slice(0, 60),
+        reply.sourceSeq === undefined ? undefined : { sourceSeq: reply.sourceSeq });
       const remaining = new URLSearchParams(location.search);
       remaining.delete('replyThread');
       navigate({pathname:location.pathname, search:remaining.toString(), hash:location.hash}, {replace:true});
@@ -737,13 +751,50 @@ function ThreadDetailBody({
     !hostedSecondary && showSecondaryPanel && panel.state.isMaximized ? 'is-secondary-maximized' : ''
   ].filter(Boolean).join(' ');
 
+  const focusBotReplySource = (sequence: number, jump = false) => {
+    const hit = findTimelineMessageAtSequence(displayRows, sequence);
+    requestAnimationFrame(() => {
+      const source = hit && mainRef.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(hit.id)}"]`);
+      if (jump) {
+        if (source) source.scrollIntoView({ block: 'center' });
+        else setLinkParams(previous => {
+          const params = new URLSearchParams(previous);
+          params.set('message', String(sequence));
+          return params;
+        }, { replace: true });
+      }
+      source?.querySelector<HTMLElement>('.bot-thread-replies button, [aria-label="Continue in thread"]')?.focus({ preventScroll: true });
+    });
+  };
+  const hidePanel = (state: ThreadSecondaryPanelState) => {
+    const sequence = activeClosableTab(state)?.botReplySourceSeq;
+    panel.close();
+    if (sequence) focusBotReplySource(sequence);
+  };
+
   const renderPanelBody = (state: ThreadSecondaryPanelState) => {
   const pin = activePinnedView(state);
   const closable = activeClosableTab(state);
   let panelBody = null;
   if (closable?.kind === 'agent') {
-    panelBody = <PanelAgentTab key={closable.id} threadId={closable.threadId} projectId={projectId ?? undefined}
-      onCreated={id => panel.patchTab(closable.id, { threadId: id })}/>;
+    const sequence = closable.botReplySourceSeq;
+    const draftSource = closable.draftBotReply;
+    const jump = () => {
+      if (!sequence) return;
+      if (compact || basicCompact || state.isMaximized) panel.close();
+      focusBotReplySource(sequence, true);
+    };
+    panelBody = draftSource && !closable.threadId
+      ? <BotReplyDraft key={closable.id} source={draftSource} text={closable.draft ?? ''}
+          onSend={text => botChat.sendReply(draftSource.sourceSeq, text)}
+          onChange={draft => panel.patchTab(closable.id, { draft })}
+          onCreated={id => panel.patchTab(closable.id, { threadId: id, draftBotReply: undefined, draft: undefined })}
+          onSource={jump} />
+      : <PanelAgentTab key={closable.id} threadId={closable.threadId} projectId={projectId ?? undefined}
+          leadingContent={sequence ? <div className="bot-reply-source-bar">
+            <button type="button" onClick={jump}>Jump to source message</button>
+          </div> : undefined}
+          onCreated={id => panel.patchTab(closable.id, { threadId: id })} />;
   } else if (pin === 'info') {
     panelBody = (
       <ThreadInfoContent
@@ -890,11 +941,14 @@ function ThreadDetailBody({
             };
           }) : []}
           canAddBrowser={hasDesktopBridge()}
-          onCloseTab={panel.closeTab}
+          onCloseTab={tabId => {
+            const sequence = closable?.id === tabId ? closable.botReplySourceSeq : undefined;
+            void panel.closeTab(tabId).then(() => { if (sequence) focusBotReplySource(sequence); });
+          }}
           onCloseTabs={panel.closeTabs}
           onActivateTab={activateTool}
           onToggleMaximized={side === 'bottom' ? () => toolDock.update(current => ({ ...current, maximized: !current.maximized, collapsed: false })) : panel.toggleMaximized}
-          onHide={panel.close}
+          onHide={() => hidePanel(state)}
           onResize={panel.setWidth}
         >
           {renderPanelBody(state)}
@@ -1241,7 +1295,6 @@ function ThreadDetailBody({
               />}
               {archivedAt ? <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} /> : <ThreadCommandComposer
                 threadId={threadId}
-                sendMessage={botChat.bot ? botChat.send : undefined}
                 onRunTerminal={startPanelTerminal}
                 project={project ?? undefined}
                 autoFocus={autoFocusComposer && !embedded && pane?.isFocused !== false && pendingInteractions.length === 0}

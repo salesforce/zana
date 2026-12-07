@@ -53,7 +53,8 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     if (!topic?.root) return null;
     const events = await zcc.sdk.threads.events.list({ threadId, types: ['item/completed'], order: 'desc', limit: 500 });
     return { homeId: role.bot.mainThreadId, projectId: role.bot.projectId, threadId,
-      name: role.bot.name, title: topic.root.text, lastAnswerSeq: countReplies(events).lastAnswerSeq };
+      name: role.bot.name, title: topic.root.text, lastAnswerSeq: countReplies(events).lastAnswerSeq,
+      ...(topic.root.sourceSeq !== undefined && { sourceSeq: topic.root.sourceSeq }) };
   });
   zcc.rpc.method('threadBot', async raw => {
     const args = record(raw);
@@ -84,6 +85,10 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
   zcc.rpc.method('conversationFeed', raw => {
     const args = record(raw);
     return service.conversation(ref(args), args.limit);
+  });
+  zcc.rpc.method('replySource', raw => {
+    const args = record(raw);
+    return service.replySource(ref(args), ref(args, 'threadId'), args.sourceSeq, args.prepare === true);
   });
   zcc.rpc.method('prepareConversationPost', async raw => {
     const args = record(raw);

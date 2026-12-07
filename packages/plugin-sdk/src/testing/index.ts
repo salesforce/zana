@@ -176,12 +176,7 @@ export interface FakePluginHostOptions {
   getThread?: (args: { threadId: string }) => Promise<
     import('../server.js').PluginSdkThreadSummary | null
   >;
-  listThreadEvents?: (args: {
-    threadId: string;
-    limit?: number;
-    types?: readonly string[];
-    order?: 'asc' | 'desc';
-  }) => Promise<import('../server.js').PluginSdkThreadEventRow[]>;
+  listThreadEvents?: (args: import('../server.js').PluginSdkThreadEventListArgs) => Promise<import('../server.js').PluginSdkThreadEventRow[]>;
   postThreadMessage?: (args: { threadId: string; text: string }) => Promise<void>;
   postThreadMessageOnce?: (args: { threadId: string; text: string; requestId: string }) => Promise<void>;
   threadStorageFiles?: import('../server.js').PluginSdkThreads['storageFiles'];

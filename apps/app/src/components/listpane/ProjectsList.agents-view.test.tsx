@@ -63,7 +63,6 @@ vi.mock('../agentCardActions.js', () => ({
 vi.mock('../threadCardActions.js', () => ({
   useThreadCardActions: () => ({ menu: null, setMenu: vi.fn() }),
   ThreadCardMenu: () => null,
-  ThreadArchiveQuickAction: () => null,
   openThreadMenu: vi.fn()
 }));
 vi.mock('../ListPaneResizer.js', () => ({ ListPaneResizer: () => null }));

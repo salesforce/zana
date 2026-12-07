@@ -353,10 +353,10 @@ describe('Back links skip a removed thread or session', () => {
     expect(backLinks?.toolsBackRoutePath).toBe('/');
   });
 
-  it("the project rail's Back to all projects drops an archived thread for the Agents list", () => {
+  it("the project rail's Back opens the Agents list even when the previous thread is still open", () => {
     mountAt('/threads/thread-1');
     act(() => useUi.getState().enterProjectFocus(PROJECT_ID));
-    expect(backLinks?.projectBackRoutePath).toBe('/threads/thread-1');
+    expect(backLinks?.projectBackRoutePath).toBe('/agents');
 
     removeThread['archived here']('thread-1');
     expect(backLinks?.projectBackRoutePath).toBe('/agents');
@@ -364,10 +364,11 @@ describe('Back links skip a removed thread or session', () => {
     expect(currentPath).toBe('/agents');
   });
 
-  it("the project rail's Back to all projects drops a dismissed session", async () => {
+  it("the project rail's Back opens the Agents list without selecting a previous CLI session", () => {
     mountAt('/sessions/sess-1');
     act(() => useUi.getState().enterProjectFocus(PROJECT_ID));
-    await removeSession.dismissed('sess-1');
     expect(backLinks?.projectBackRoutePath).toBe('/agents');
+    act(() => useUi.getState().exitProjectFocus(backLinks?.projectBackRoutePath));
+    expect(currentPath).toBe('/agents');
   });
 });

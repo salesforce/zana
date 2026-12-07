@@ -33,6 +33,7 @@ overrides:
   ws@8: 8.23.1
   tar@7: 8.0.5
   next>sharp: '-'
+  '@expo/metro-config>lightningcss': '-'
 
 patchedDependencies:
   '@react-native-cookies/cookies@6.2.1': da4435a0bcb7116870ab28b0d53e6f2d286220a2eca88e919cdbc705a59f4a95
@@ -1035,12 +1036,6 @@ importers:
 
   packages/plugin-build:
     dependencies:
-      '@tailwindcss/node':
-        specifier: 4.3.0
-        version: 4.3.0
-      '@tailwindcss/oxide':
-        specifier: 4.3.0
-        version: 4.3.0
       '@zana-ai/zcc-agent-process-utils':
         specifier: workspace:*
         version: link:../agent-process-utils
@@ -1053,19 +1048,25 @@ importers:
       esbuild:
         specifier: 0.28.1
         version: 0.28.1
-      npm:
-        specifier: 11.16.0
-        version: 11.16.0
+      pnpm:
+        specifier: 11.25.0
+        version: 11.25.0
       saxes:
         specifier: ^6.0.0
         version: 6.0.0
-      tailwindcss:
+    devDependencies:
+      '@tailwindcss/node':
         specifier: 4.3.0
         version: 4.3.0
-    devDependencies:
+      '@tailwindcss/oxide':
+        specifier: 4.3.0
+        version: 4.3.0
       '@types/node':
         specifier: ^26.2.0
         version: 26.6.1
+      tailwindcss:
+        specifier: 4.3.0
+        version: 4.3.0
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -1518,8 +1519,6 @@ importers:
   plugins/github: {}
 
   plugins/google-analytics: {}
-
-  plugins/zana-google-connector: {}
 
   plugins/harness-claude:
     devDependencies:
@@ -2087,6 +2086,8 @@ importers:
       react-dom:
         specifier: ^19.2.4
         version: 19.3.0(react@19.3.0)
+
+  plugins/zana-google-connector: {}
 
   website:
     dependencies:
@@ -9058,77 +9059,6 @@ packages:
     resolution: {integrity: sha512-sHGJy8sOC1YraBywpzQlIKBE4pBbGbiF95U6Auspzyem956E0+FtDtsx1ZxlOJkQCZ1AFXAY/yuvtFYrOxF+Bw==}
     engines: {node: ^16.14.0 || >=18.0.0}
 
-  npm@11.16.0:
-    resolution: {integrity: sha512-A74XL8OxmcegZDMWPkWb5bEQppg8HdYwW3rBD2sPoS4UQHVajfaxBkqyzLeJ3wR0kZ+5xoTjItxXaF7eIXUsyw==}
-    engines: {node: ^20.17.0 || >=22.9.0}
-    hasBin: true
-    bundledDependencies:
-      - '@isaacs/string-locale-compare'
-      - '@npmcli/arborist'
-      - '@npmcli/config'
-      - '@npmcli/fs'
-      - '@npmcli/map-workspaces'
-      - '@npmcli/metavuln-calculator'
-      - '@npmcli/package-json'
-      - '@npmcli/promise-spawn'
-      - '@npmcli/redact'
-      - '@npmcli/run-script'
-      - '@sigstore/tuf'
-      - abbrev
-      - archy
-      - cacache
-      - chalk
-      - ci-info
-      - fastest-levenshtein
-      - fs-minipass
-      - glob
-      - graceful-fs
-      - hosted-git-info
-      - ini
-      - init-package-json
-      - is-cidr
-      - json-parse-even-better-errors
-      - libnpmaccess
-      - libnpmdiff
-      - libnpmexec
-      - libnpmfund
-      - libnpmorg
-      - libnpmpack
-      - libnpmpublish
-      - libnpmsearch
-      - libnpmteam
-      - libnpmversion
-      - make-fetch-happen
-      - minimatch
-      - minipass
-      - minipass-pipeline
-      - ms
-      - node-gyp
-      - nopt
-      - npm-audit-report
-      - npm-install-checks
-      - npm-package-arg
-      - npm-pick-manifest
-      - npm-profile
-      - npm-registry-fetch
-      - npm-user-validate
-      - p-map
-      - pacote
-      - parse-conflict-json
-      - proc-log
-      - qrcode-terminal
-      - read
-      - semver
-      - spdx-expression-parse
-      - ssri
-      - supports-color
-      - tar
-      - text-table
-      - tiny-relative-date
-      - treeverse
-      - validate-npm-package-name
-      - which
-
   nullthrows@1.1.1:
     resolution: {integrity: sha512-2vPPEi+Z7WqML2jZYddDIfy5Dqb0r2fze2zTxNNknZaFpVHU3mFB3R+DWeJWGVx0ecvttSGlJTI+WG+8Z4cDWw==}
 
@@ -9419,6 +9349,11 @@ packages:
   pngjs@5.0.0:
     resolution: {integrity: sha512-40QW5YalBNfQo5yRYmiw7Yz6TKKVr3h6970B2YE+3fQpsWcrbj1PzJgxeJ19DRQjhMbKPIuMY8rFaXc8moolVw==}
     engines: {node: '>=10.13.0'}
+
+  pnpm@11.25.0:
+    resolution: {integrity: sha512-XN6SW08HX3Jetx+64YpC/+eEUkeJ8ZthxzHLhyHsKKruFg4BqNWvT+2ypCzb8wDv4j2zVrDUoXtNY+EfirfJVg==}
+    engines: {node: '>=22.13'}
+    hasBin: true
 
   points-on-curve@0.2.0:
     resolution: {integrity: sha512-0mYKnYYe9ZcqMCWhUjItv/oHjvgEsfKvnUTg8sAtnHr3GVy7rGkXCb6d5cSyqrWqL4k81b9CPg3urd+T7aop3A==}
@@ -12709,7 +12644,6 @@ snapshots:
       glob: 14.0.6
       hermes-parser: 0.36.1
       jsc-safe-url: 0.2.4
-      lightningcss: 1.33.0
       picomatch: 4.0.7
       postcss: 8.5.28
       resolve-from: 5.0.0
@@ -19206,8 +19140,6 @@ snapshots:
       semver: 7.8.5
       validate-npm-package-name: 5.0.1
 
-  npm@11.16.0: {}
-
   nullthrows@1.1.1: {}
 
   nwsapi@2.2.27: {}
@@ -19473,6 +19405,8 @@ snapshots:
   pngjs@3.4.0: {}
 
   pngjs@5.0.0: {}
+
+  pnpm@11.25.0: {}
 
   points-on-curve@0.2.0: {}
 

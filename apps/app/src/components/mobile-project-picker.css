@@ -19,7 +19,9 @@
 .mobile-project-picker-search input { width: 100%; min-width: 0; min-height: 48px; font: inherit; font-size: 16px; color: var(--text-primary); background: transparent; border: 0; }
 .mobile-project-picker-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 8px 0; }
 .mobile-project-picker-list p { padding: 12px; color: var(--text-muted); }
-.mobile-project-picker :is(.mobile-project-picker-list, .mobile-project-picker-actions) > button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; }
+.mobile-project-picker :is(.mobile-project-picker-list, .mobile-project-picker-recents, .mobile-project-picker-actions) > button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; }
+.mobile-project-picker-recents:not(:last-child) { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.mobile-project-picker-recents-heading { display: flex; align-items: center; gap: 6px; padding: 4px 12px; color: var(--text-muted); font-size: 12px; font-weight: 600; }
 .mobile-project-picker button[aria-pressed='true'] { background: var(--bg-hover); }
 .mobile-project-picker button:disabled { opacity: 0.5; }
 .mobile-project-picker-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }

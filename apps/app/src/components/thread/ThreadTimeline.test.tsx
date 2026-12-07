@@ -714,24 +714,26 @@ describe('ThreadTimeline', () => {
 });
 
 
-it('groups bot posts by day and leaves ordinary conversation actions on existing Home history', () => {
+it('groups native Bot Home messages and posts by day while preserving the usual message actions', () => {
   const home = 'home';
   const day = new Date(2026, 5, 10, 12).getTime();
   const makeRow = (id: string, now: number) => buildOptimisticUserTimelineRow({ id, threadId: home, text: id, now });
   const rows = [
     makeRow('existing-history', day), makeRow('bot-post/imported', 0), makeRow('bot-post/first', day),
-    makeRow('bot-post/same-day', day + 30_000), makeRow('bot-post/next-day', day + 86_400_000)
+    makeRow('bot-post/same-day', day + 30_000),
+    { ...makeRow('linked-notice', day + 86_400_000), initiator: 'system' as const },
+    makeRow('bot-post/next-day', day + 86_400_001)
   ];
-  const header = vi.fn((id: string, _time: number, first: boolean) => first ? <span>{id} starts the day</span> : null);
-  const actions = vi.fn((id: string) => id === 'bot-post/first' ? <button>Open replies</button> : null);
+  const header = vi.fn((row: { id: string }, first: boolean) => first ? <span>{row.id} starts the day</span> : null);
+  const actions = vi.fn((row: { id: string }) => row.id === 'bot-post/first' ? <button>Open replies</button> : null);
   const html = renderToStaticMarkup(<ThreadTimeline threadId={home} rows={rows} status="idle" thinking={null}
     onCopy={() => undefined} botConversation={{ header, actions, controls: <button>Show older bot posts</button> }} />);
   expect(html).toContain('aria-label="Bot conversation"');
   expect(html).toContain('Show older bot posts');
   expect(html).toContain('Open replies');
-  expect(header.mock.calls).toEqual([
-    ['existing-history', day, false], ['bot-post/imported', 0, false], ['bot-post/first', day, true],
-    ['bot-post/same-day', day + 30_000, false], ['bot-post/next-day', day + 86_400_000, true]
+  expect(header.mock.calls.map(([row, first]) => [row.id, first])).toEqual([
+    ['existing-history', true], ['bot-post/imported', false], ['bot-post/first', false],
+    ['bot-post/same-day', false], ['linked-notice', false], ['bot-post/next-day', true]
   ]);
-  expect(actions).toHaveBeenCalledWith('existing-history');
+  expect(actions).toHaveBeenCalledWith(expect.objectContaining({ id: 'existing-history' }));
 });

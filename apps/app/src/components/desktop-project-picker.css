@@ -28,7 +28,10 @@
 .desktop-project-picker-heading > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desktop-project-picker-heading svg { flex-shrink: 0; }
 .desktop-project-picker-heading small { flex-shrink: 0; margin-left: auto; font-size: 10px; font-weight: 400; }
+.desktop-project-picker-recents:not(:last-child) { margin-bottom: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--border); }
 .desktop-project-picker-project { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 51px; margin: 2px 0; padding: 8px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--text-primary); text-align: left; }
+.desktop-project-picker-project.is-recent { min-height: 36px; padding-block: 4px; }
+.desktop-project-picker-project.is-recent .desktop-project-picker-project-copy small { margin-top: 1px; }
 .desktop-project-picker-project > svg { flex-shrink: 0; margin: 0 5px; color: var(--text-muted); }
 .desktop-project-picker-project-copy { flex: 1; min-width: 0; }
 .desktop-project-picker-project-copy > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }

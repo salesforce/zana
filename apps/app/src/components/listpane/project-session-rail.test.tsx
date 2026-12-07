@@ -96,7 +96,6 @@ vi.mock('../agentCardActions.js', () => ({
 vi.mock('../threadCardActions.js', () => ({
   useThreadCardActions: () => ({ menu: null, setMenu: vi.fn() }),
   ThreadCardMenu: () => null,
-  ThreadArchiveQuickAction: () => <button data-testid="thread-archive-quick" />,
   openThreadMenu: vi.fn()
 }));
 vi.mock('../PromptModal.js', () => ({ PromptModal: () => null }));
@@ -275,7 +274,7 @@ describe('ProjectSessionRail', () => {
     expect(markup).toContain('Running CLI');
     expect(markup).toContain('data-kind="agent"');
     expect(markup).toContain('data-testid="agent-delete-quick"');
-    expect(markup).toContain('data-testid="thread-archive-quick"');
+    expect(markup).not.toContain('data-testid="thread-archive-quick"');
     expect(markup).not.toContain('Exited CLI');
     expect(markup).not.toContain('Other project CLI');
     expect(markup).not.toContain('Other project thread');

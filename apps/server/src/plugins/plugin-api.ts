@@ -330,6 +330,7 @@ export function createPluginApi(
       pluginId: string;
       threadId: string;
       limit?: number;
+      beforeSeq?: number;
       types?: readonly string[];
       order?: 'asc' | 'desc';
     }) => Promise<PluginSdkThreadEventRow[]>;
@@ -1396,10 +1397,15 @@ export function createPluginApi(
             }
             const threadId = typeof args?.threadId === 'string' ? args.threadId.trim() : '';
             if (!threadId) throw new Error('threadId is required');
+            const beforeSeq = args?.beforeSeq;
+            if (beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq <= 0)) {
+              throw new Error('beforeSeq must be a positive integer');
+            }
             return options.listThreadEvents({
               pluginId,
               threadId,
               limit: args?.limit,
+              ...(beforeSeq !== undefined && { beforeSeq }),
               types: args?.types,
               order: args?.order
             });

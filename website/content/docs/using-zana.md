@@ -14,6 +14,13 @@ projects** to hide projects with no visible threads or CLI agents. Zana remember
 your choice and keeps machine headings, Default Project, and your selected
 project visible.
 
+To archive a thread from a Project sidebar, open the three-dot menu beside
+its name and choose **Archive**.
+
+On desktop, **New Window** opens the current page in a separate window and
+keeps the original open. **Back** from a Project returns to a cross-project view
+in the same window.
+
 ---
 
 ## New Chat
