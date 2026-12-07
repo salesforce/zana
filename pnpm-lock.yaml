@@ -1515,7 +1515,7 @@ importers:
 
   plugins/google-analytics: {}
 
-  plugins/google-calendar: {}
+  plugins/zana-google-connector: {}
 
   plugins/harness-claude:
     devDependencies:

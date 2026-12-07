@@ -8,6 +8,7 @@ export async function startGoogleCalendarBroker(
   dir: string,
   read: (start?: number, end?: number) => Promise<unknown>,
   connect: () => Promise<void>,
+  disconnect: () => Promise<unknown>,
 ) {
   const token = randomBytes(32).toString('base64url');
   const server = createServer(async (req, res) => {
@@ -23,9 +24,13 @@ export async function startGoogleCalendarBroker(
         res.end(JSON.stringify(await read()));
         return;
       }
+      if (url.pathname === '/disconnect') {
+        res.end(JSON.stringify(await disconnect()));
+        return;
+      }
       if (url.pathname === '/connect') {
         await connect();
-        res.end(JSON.stringify({ state: 'complete' }));
+        res.end(JSON.stringify({ state: 'opened' }));
         return;
       }
       const start = Number(url.searchParams.get('start') ?? NaN),

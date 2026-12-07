@@ -28,12 +28,18 @@ export const users = sqliteTable('users', {
 export const authIdentities = sqliteTable('auth_identities', {
   issuer: text('issuer').notNull(),
   subject: text('subject').notNull(),
-  calendarGrant: text('calendar_grant'),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' })
 }, table => [
   primaryKey({ columns: [table.issuer, table.subject] }),
   uniqueIndex('auth_identities_issuer_user').on(table.issuer, table.userId)
 ]);
+
+export const googleCalendarConnections = sqliteTable('google_calendar_connections', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  subject: text('subject').notNull(),
+  account: text('account').notNull(),
+  calendarGrant: text('calendar_grant').notNull()
+});
 
 export const sessions = sqliteTable('sessions', {
   id: text('id').primaryKey(), // random 32B, base64url; cookie value is HMAC(id)

@@ -29,7 +29,7 @@ function projectReturn(value: string): boolean {
 
 /** OAuth can return only to an allowlisted Connect screen. */
 export function connectReturn(value: string | null): string {
-  return value && (projectReturn(value) || value === '/connect/?link=google'
+  return value && (projectReturn(value) || /^\/connect\/google-calendar\/\?ticket=\d{13}\.[\w-]{43}$/.test(value) || value === '/connect/?link=google'
     || /^\/connect\/(?:\?(?:code|slack|browser|phone|desktop)=[A-Za-z0-9_-]{22})?$/.test(value)
     || /^\/artifacts\/(?:share\/[a-f0-9-]{36}\/)?$/.test(value)) ? value : '/dashboard';
 }

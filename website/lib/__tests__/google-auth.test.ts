@@ -57,7 +57,12 @@ it('requires a configured canonical origin and binds a scoped callback to signed
   const { started, config, state, cookie, request, intent } = intentFor('/connect/?link=google');
   expect(config.redirectUri).toBe(callback);
   expect(started.cookie).toContain('HttpOnly; SameSite=Lax; Path=/api/auth/google/callback/');
-  expect(started.url.searchParams.get('scope')).toBe('openid https://www.googleapis.com/auth/calendar.events.readonly');
+  expect(started.url.searchParams.get('scope')).toBe('openid');
+  expect(started.url.searchParams.has('access_type')).toBe(false);
+  const connector = beginGoogleAuth(config, null, undefined, 'current-user');
+  expect(connector.url.searchParams.get('scope')).toBe('openid email https://www.googleapis.com/auth/calendar.events.readonly');
+  expect(connector.url.searchParams.get('access_type')).toBe('offline');
+  expect(connector.cookie.split('=')[0]).not.toBe(cookie.split('=')[0]);
   expect(started.url.searchParams.get('code_challenge_method')).toBe('S256');
   expect(started.url.searchParams.get('nonce')).toBe(intent.nonce);
   expect(intent.returnTo).toBe('/connect/?link=google');
@@ -82,13 +87,13 @@ it('checks a real RSA signature, issuer, audience, nonce and authorized party', 
     return Response.json({ id_token: token, ...permissions });
   });
   vi.stubGlobal('fetch', fetchStub);
-  await expect(exchangeGoogleIdentity(config, intent, 'fixture-code')).resolves.toEqual({subject:'google-subject', grant:undefined});
+  expect((await exchangeGoogleIdentity(config, intent, 'fixture-code')).subject).toBe('google-subject');
   permissions = { scope: 'openid', refresh_token: 'identity-only-refresh' };
-  expect((await exchangeGoogleIdentity(config, intent, 'fixture-code')).grant).toBeNull();
+  const connector = {...intent, calendarUserId:'current-user'};
+  expect((await exchangeGoogleIdentity(config, connector, 'fixture-code')).calendar).toBeUndefined();
   permissions = { scope: 'openid https://www.googleapis.com/auth/calendar.events.readonly', refresh_token: 'calendar-refresh' };
-  const { grant } = await exchangeGoogleIdentity(config, intent, 'fixture-code');
-  expect(grant).toEqual(expect.any(String));
-  expect(grant).not.toContain('calendar-refresh');
+  expect((await exchangeGoogleIdentity(config, intent, 'fixture-code')).calendar).toBeUndefined();
+  expect((await exchangeGoogleIdentity(config, connector, 'fixture-code')).calendar?.refresh).toBe('calendar-refresh');
   token = await sign('different-nonce');
   await expect(exchangeGoogleIdentity(config, intent, 'fixture-code')).rejects.toThrow('did not match');
   token = await sign(intent.nonce, 'other-audience');
@@ -176,13 +181,13 @@ it('rejects an unsuccessful token exchange and malformed or oversized identity t
   await expect(exchangeGoogleIdentity(config, intent, 'code')).rejects.toThrow('invalid ID token');
 });
 
-it('reads only the consenting account calendar and clears access when permission is declined', async () => {
-  const { calendarScope, sealCalendarGrant, readCalendar } = await import('../google-calendar');
+it('keeps the Google connector separate from login and disconnects only that account', async () => {
+  const { calendarScope, saveCalendar, readCalendar, calendarStatus, disconnectCalendar } = await import('../google-calendar');
   const account = await upsertGithubUser({ githubId: 107, login: 'calendar-test' });
-  const grant = sealCalendarGrant('calendar-subject', 'fixture-refresh');
-  expect(grant).not.toContain('fixture-refresh');
-  await completeGoogleLogin('calendar-subject', account.id, grant);
-  await completeGoogleLogin('calendar-subject');
+  await saveCalendar(account.id, 'calendar-subject', 'fixture@example.test', 'fixture-refresh');
+  // The calendar's Google identity is independent from the Zana sign-in identity.
+  await completeGoogleLogin('login-subject', account.id);
+  expect(await calendarStatus(account.id)).toEqual({state:'connected',account:'fixture@example.test'});
   const fetchCalendar = vi.fn(async (input: URL | string, init: RequestInit) => {
     if (String(input) === 'https://oauth2.googleapis.com/token') {
       expect((init.body as URLSearchParams).get('refresh_token')).toBe('fixture-refresh');
@@ -196,6 +201,6 @@ it('reads only the consenting account calendar and clears access when permission
   expect(await readCalendar('different-user', 0, 1000)).toEqual({ state: 'disconnected' });
   expect(fetchCalendar).not.toHaveBeenCalled();
   expect(await readCalendar(account.id, 0, 1000)).toMatchObject({ state: 'connected', items: [{title:'Busy', allDay:true}] });
-  await completeGoogleLogin('calendar-subject', account.id, null);
+  await disconnectCalendar(account.id);
   expect(await readCalendar(account.id, 0, 1000)).toEqual({ state: 'disconnected' });
 });

@@ -3,14 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { startGoogleCalendarBroker } from './google-calendar-broker.js';
-import register from '../../../../plugins/google-calendar/server.mjs';
+import register from '../../../../plugins/zana-google-connector/server.mjs';
 
 it('serves the same account agenda to the desktop and its registered agent tool', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'zana-calendar-test-'));
   const event = { id: '1', title: 'Project review', when: '2026-12-07T12:00:00Z', allDay: false };
   const read = vi.fn().mockResolvedValue({ state: 'connected', items: [event], more: false });
   const connect = vi.fn().mockResolvedValue(undefined);
-  const stop = await startGoogleCalendarBroker(dir, read, connect);
+  const stop = await startGoogleCalendarBroker(dir, read, connect, async () => ({state:"disconnected"}));
   vi.stubEnv('ZCC_DATA_DIR', dir);
   try {
     const method = vi.fn();
