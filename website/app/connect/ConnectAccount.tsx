@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import styles from './connect.module.css';
 import { SlackLink } from './SlackLink';
 import { AddressPicker, BrowserLink, BrowserSignIn } from './BrowserAccess';
@@ -23,6 +23,31 @@ const icons = {
   link: <><path d="m10 13 4-4M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0M13 17a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-1 1" transform="translate(0 -1) scale(.95)" /></>,
   chevron: <path d="m9 5 7 7-7 7" />,
 };
+function GoogleLink({ state }: { state: '' | 'google' | 'failed' }) {
+  const form = useRef<HTMLFormElement>(null);
+  const resumed = state === 'google';
+  // Coming back from the GitHub confirmation: carry on to Google without a second click.
+  useEffect(() => { if (resumed) form.current?.submit(); }, [resumed]);
+  return <div className={styles.googleLink}>
+    <h3>Google sign-in</h3>
+    <p>{resumed ? 'GitHub confirmed. Opening Google…'
+      : state === 'failed' ? 'We couldn’t confirm your GitHub sign-in. Try again.'
+      : 'Use Google to sign in to your existing Connect account. You may be asked to confirm with GitHub first.'}</p>
+    <form ref={form} method="post" action={resumed ? '/api/auth/google/login/?confirmed=1' : '/api/auth/google/login/'}>
+      <button className="zcc-btn zcc-btn-sm" type="submit"><GoogleMark />{resumed ? 'Continue to Google' : 'Link Google'}</button>
+    </form>
+  </div>;
+}
+
+function GoogleMark() {
+  return <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65Z" />
+    <path fill="#FBBC05" d="M10.53 28.59a14.45 14.45 0 0 1 0-9.18l-7.98-6.19a24.03 24.03 0 0 0 0 21.56l7.98-6.19Z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z" />
+  </svg>;
+}
+
 function Icon({ name, className = '' }: { name: keyof typeof icons; className?: string }) {
   return <svg className={className} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icons[name]}</svg>;
 }
@@ -55,7 +80,7 @@ export function ConnectAccount({ googleEnabled = false, artifactSharingEnabled =
   const [phoneCode, setPhoneCode] = useState('');
   const [desktopCode, setDesktopCode] = useState('');
   const [browserCode, setBrowserCode] = useState('');
-  const [linkGoogle, setLinkGoogle] = useState(false);
+  const [linkGoogle, setLinkGoogle] = useState<'' | 'google' | 'failed'>('');
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -77,7 +102,7 @@ export function ConnectAccount({ googleEnabled = false, artifactSharingEnabled =
       setDesktopCode(params.get('desktop') ?? '');
       setRefreshRevision(value => value + 1);
       setBrowserCode(params.get('browser') ?? '');
-      setLinkGoogle(params.get('link') === 'google');
+      const link = params.get('link'); setLinkGoogle(link === 'google' || link === 'failed' ? link : '');
       if (pending) setEnrollment(await api(`/device/info?code=${encodeURIComponent(pending)}`));
     } catch (err) { handleError(err); }
     finally { setRefreshing(false); }
@@ -117,12 +142,7 @@ export function ConnectAccount({ googleEnabled = false, artifactSharingEnabled =
       <p className={styles.signInDescription}>Connect your computers, pair your phone, and manage access in one place.</p>
       <div className={styles.signInProviders}>
         {googleEnabled && <a className={`${styles.providerLink} ${styles.googleSignIn}`} href={`/api/auth/google/login/?returnTo=${signInReturnTo}`}>
-          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" />
-            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65Z" />
-            <path fill="#FBBC05" d="M10.53 28.59a14.45 14.45 0 0 1 0-9.18l-7.98-6.19a24.03 24.03 0 0 0 0 21.56l7.98-6.19Z" />
-            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z" />
-          </svg>
+          <GoogleMark />
           <span>Continue with Google</span>
         </a>}
         <a className={styles.providerLink} href={`/api/auth/github/login/?returnTo=${signInReturnTo}`}>
@@ -169,13 +189,7 @@ export function ConnectAccount({ googleEnabled = false, artifactSharingEnabled =
             <li><a href="/projects/">Organizations and shared Projects <Icon name="arrow" /></a></li>
             {artifactSharingEnabled && <li><a href="/artifacts/">Manage shared artifacts <Icon name="arrow" /></a></li>}
           </ul>
-          {googleEnabled && account.user.githubLinked && <div className={styles.googleLink}>
-            <h3>Google sign-in</h3>
-            <p>Use Google to sign in to your existing Connect account.</p>
-            {linkGoogle
-              ? <form method="post" action="/api/auth/google/login/"><button className="zcc-btn zcc-btn-sm" type="submit" autoFocus>Continue to Google</button></form>
-              : <a className="zcc-btn zcc-btn-sm" href="/api/auth/github/login/?returnTo=%2Fconnect%2F%3Flink%3Dgoogle">Link Google</a>}
-          </div>}
+          {googleEnabled && account.user.githubLinked && <GoogleLink state={linkGoogle} />}
         </section>
       </div>
       {!browserCode && (computers.length > 0 && computers.every(server => server.paired !== false)

@@ -25,7 +25,10 @@ Choose **Sign in to Zana**, select Google or GitHub in your browser, and select
 when the browser confirms approval. The icon changes to your initials. The menu
 shows linked sign-in methods and provides **Manage account** and **Sign out**.
 In the browser dashboard, **Zana instances** shows which computers are online.
-Shared Projects and Google sign-in are in **Account**.
+Shared Projects and Google sign-in are in **Account**. To add Google to a
+GitHub account, choose **Link Google**. If you signed in with GitHub more than
+five minutes ago, Connect asks you to confirm with GitHub first and then
+continues to Google on its own.
 
 You can use local projects and artifacts while signed out. Turn on Remote access
 separately in **Settings → Remote access** when you want to reach this computer
