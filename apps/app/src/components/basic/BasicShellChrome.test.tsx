@@ -20,7 +20,7 @@ vi.mock('../../plugins/plugin-slots.js', () => ({ listNavPanels: () => slots.pan
 const data = vi.hoisted(() => ({ threads: [] as ThreadListItem[], loading: false, scoped: null as string | null, ensure: vi.fn(), remove: vi.fn(), upsert: vi.fn() }));
 const actions = vi.hoisted(() => ({
   archive: vi.fn(), unarchive: vi.fn(), pin: vi.fn(), unpin: vi.fn(), read: vi.fn(), unread: vi.fn(), rename: vi.fn(),
-  copy: vi.fn(), move: vi.fn(), toast: vi.fn()
+  copy: vi.fn(), move: vi.fn(), toast: vi.fn(), openNew: vi.fn(), leaveProject: vi.fn()
 }));
 vi.mock('../../store.js', () => ({
   useData: (selector: (state: unknown) => unknown) => selector({ projects: [{ id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' }] }),
@@ -33,7 +33,7 @@ vi.mock('../../thread-store.js', () => ({
   useThreads: Object.assign((selector: (state: unknown) => unknown) => selector(data), { getState: () => data }),
   onThreadArchived: (listener: () => void) => { archive.listeners.add(listener); return () => archive.listeners.delete(listener); }
 }));
-vi.mock('../../lib/product-client.js', () => ({ product: { threads: { ...actions, history: archive.history } } }));
+vi.mock('../../lib/product-client.js', () => ({ product: { threads: { ...actions, history: archive.history }, windows: { openNew: actions.openNew, leaveProject: actions.leaveProject } } }));
 vi.mock('../../lib/copy-text.js', () => ({ copyTextOrFail: actions.copy }));
 vi.mock('../../lib/session-move.js', () => ({ useSessionMove: { getState: () => ({ open: actions.move }) } }));
 vi.mock('../../hooks/useEnsureThreads.js', () => ({ useEnsureThreads: () => data.ensure() }));
@@ -100,12 +100,23 @@ describe('Basic conversation navigation', () => {
     expect(screen.getByRole('link', { name: /Chat one/ })).toBeTruthy();
   });
 
-  it('omits New Window from the Basic desktop sidebar', () => {
+  it.each([null, 'p1'])('keeps desktop window controls in Basic (%s)', scopedProjectId => {
     vi.stubGlobal('cc', {});
+    actions.openNew.mockClear();
+    actions.leaveProject.mockClear();
     try {
+      data.scoped = scopedProjectId;
       setBasicUiMode('basic');
       sidebar();
-      expect(screen.queryByRole('button', { name: 'New Window' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'New Window' }));
+      expect(actions.openNew).toHaveBeenCalledExactlyOnceWith(scopedProjectId ?? undefined, 'basic');
+      const back = screen.queryByRole('button', { name: 'Back to all projects' });
+      if (scopedProjectId) {
+        fireEvent.click(back!);
+        expect(actions.leaveProject).toHaveBeenCalledExactlyOnceWith('home');
+      } else {
+        expect(back).toBeNull();
+      }
     } finally {
       vi.unstubAllGlobals();
     }

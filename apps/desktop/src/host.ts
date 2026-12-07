@@ -335,7 +335,7 @@ import {
   writeThreadViewBounds
 } from './window/thread-view-windows.js';
 import { createThreadViewHost } from './window/thread-view-host.js';
-import { findUnscopedWindow, isUnscopedRegistration, leaveProjectWindow } from './window/main-window-registry.js';
+import { findUnscopedWindow, isUnscopedRegistration, leaveProjectWindow, newShellWindowStart } from './window/main-window-registry.js';
 import { createWindowsTitleBarOverlays } from './window/titlebar-overlay.js';
 import { resolveThemeSetting, windowThemeOptions } from './window/window-theme.js';
 import { bindWorkspaceVibrancy, supportsMacosWorkspaceVibrancy } from './window/macos-workspace-vibrancy.js';
@@ -4244,9 +4244,19 @@ function openProjectWindow(projectId: string) {
   createWindow(projectId);
 }
 
-function openNewWindow(projectId?: unknown): boolean {
-  if (projectId !== undefined && (typeof projectId !== 'string' || !store.listProjects().some(p => p.id === projectId))) return false;
-  createWindow(projectId, false, { secondary: true });
+function openNewWindow(opener: BrowserWindow | undefined, projectId?: unknown, uiMode?: unknown): boolean {
+  const source = opener && windows.get(opener.id);
+  const start = newShellWindowStart(source, projectId, rendererUrl(), id => store.listProjects().some(project => project.id === id));
+  if (!start) return false;
+  const url = start.url ?? rendererUrl({ projectId: start.projectId });
+  let startUrl = url ?? undefined;
+  if (url && (uiMode === 'basic' || uiMode === 'advanced')) {
+    const target = new URL(url);
+    if (uiMode === 'basic') target.searchParams.set('ui', 'basic');
+    else target.searchParams.delete('ui');
+    startUrl = target.href;
+  }
+  createWindow(start.projectId, false, { secondary: true, opener, startUrl });
   return true;
 }
 
@@ -8644,14 +8654,18 @@ export async function runReviewedScheduledTeamNow(scheduleId: string, previewTok
  */
 /* v8 ignore next -- window construction runs only at the built-Electron boundary */
 function createWindow(projectId?: string, repairOnly = false, options: {
-  view?: PluginViewTarget; threadView?: ThreadViewTarget; secondary?: boolean
+  view?: PluginViewTarget;
+  threadView?: ThreadViewTarget;
+  secondary?: boolean;
+  opener?: BrowserWindow;
+  startUrl?: string;
 } = {}) {
   const { view, threadView } = options;
   const secondary = options.secondary ?? Boolean(projectId || threadView);
   // Capture the window the user invoked from BEFORE creating the new one, so a
   // scoped window cascades off its actual opener (not whatever `mainWindow()`
   // would pick, and never off itself once it's in the map).
-  const opener = BrowserWindow.getFocusedWindow();
+  const opener = options.opener ?? BrowserWindow.getFocusedWindow();
   // Only the primary window restores/persists saved bounds. Additional
   // windows open at the default size, cascaded so stacked ones don't perfectly
   // overlap — per-project bounds persistence is a deliberate later step.
@@ -8917,7 +8931,7 @@ function createWindow(projectId?: string, repairOnly = false, options: {
       : projectId
         ? { projectId }
         : {};
-  const url = rendererUrl(params);
+  const url = options.startUrl ?? rendererUrl(params);
   if (url) {
     win.loadURL(url);
   } else {
@@ -9740,7 +9754,7 @@ function buildAppMenu() {
       submenu: [
         {
           label: 'New Window',
-          click: () => openNewWindow()
+          click: (_item, window) => openNewWindow(window && windows.get(window.id)?.win)
         },
         {
           label: 'New Tab',
