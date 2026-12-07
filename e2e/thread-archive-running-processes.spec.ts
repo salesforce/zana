@@ -55,7 +55,7 @@ test(`archiving from ${entry} with a running background process warns, then sett
   if (entry === 'project sidebar') {
     const rail = window.getByTestId('project-session-rail');
     const row = rail.getByRole('listitem').filter({ has: window.getByTestId('project-thread-row') });
-    await expect(row).toBeVisible();
+    await row.hover();
     await expect(row.getByRole('button', { name: /^Archive / })).toHaveCount(0);
     await row.getByRole('button', { name: /^Actions for / }).click();
     await window.getByTestId('thread-context-menu').getByRole('button', { name: 'Archive', exact: true }).click();
