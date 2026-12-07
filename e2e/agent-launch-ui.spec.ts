@@ -38,11 +38,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
-// This suite exercises the inspector overlay, including its header and pinned panels.
-test.use({
-  e2e: true,
-  initialConfig: { threadTabsEnabled: false, classicSessionViewEnabled: false, sponsorPromptDismissed: true }
-});
+test.use({ e2e: true, initialConfig: { sponsorPromptDismissed: true } });
+// The permission and Plan scenarios exercise the inspector overlay, including its header and panels.
+const inspectorConfig = { threadTabsEnabled: false, classicSessionViewEnabled: false };
 
 type BinaryKey = 'claudeBinary' | 'cursorBinary' | 'codexBinary' | 'piBinary' | 'opencodeBinary' | 'grokBinary' | 'mastracodeBinary';
 type EnableKey = 'harnessCursorEnabled' | 'harnessCodexEnabled' | 'harnessPiEnabled' | 'harnessOpenCodeEnabled' | 'harnessGrokEnabled' | 'harnessMastracodeEnabled';
@@ -264,6 +262,7 @@ for (const row of CLI_CASES) {
 
     try {
       const patch: Record<string, unknown> = {
+        ...inspectorConfig,
         [row.binaryKey]: agent.path,
         defaultHarness: row.family
       };
@@ -401,6 +400,7 @@ for (const row of PLAN_FAMILIES) {
 
     try {
       const patch: Record<string, unknown> = {
+        ...inspectorConfig,
         [row.binaryKey]: agent.path,
         defaultHarness: row.family
       };
@@ -535,10 +535,10 @@ test('launching a remembered Codex CLI Agent without re-clicking the harness tab
     await send.click();
 
     await expect(modal).toBeHidden({ timeout: 30_000 });
-    const agentModal = window.locator('[data-testid="agent-terminal-modal"]');
-    await expect(agentModal).toBeVisible({ timeout: 15_000 });
-    await expect(agentModal.getByTestId('agent-modal-header')).toBeVisible();
-    await expect(agentModal.getByTestId('agent-session-view')).toBeVisible();
+    await expect(window.getByTestId('agent-session-view')).toBeVisible({ timeout: 15_000 });
+    const agentTab = window.getByRole('tablist', { name: 'Open tabs' }).getByRole('tab', { selected: true });
+    await expect(agentTab).toContainText(projectName);
+    await expect(window.getByTestId('agent-terminal-modal')).toHaveCount(0);
   } finally {
     await cleanupLaunch(window, projectId, projectDir);
     agent.cleanup();
