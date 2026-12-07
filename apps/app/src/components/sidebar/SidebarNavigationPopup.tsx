@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode
 import { createPortal } from 'react-dom';
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { EyeOff, GripVertical, SlidersHorizontal } from 'lucide-react';
+import { Bug, EyeOff, GripVertical, SlidersHorizontal } from 'lucide-react';
 import type { SidebarCollapseBehavior } from '../../store.js';
 import type { SidebarRailRow } from '../SidebarRail.js';
 import { SortableNavItem, type useSortableSidebarNav } from '../sidebarSortable.js';
@@ -18,7 +18,7 @@ export interface SidebarNavigationPopupState {
 
 /** Portal keeps the menu clear of the rail's scrolling and clipping containers. */
 export function SidebarNavigationPopup({
-  popup, rows, hidden, pinnedIds, drag, returnFocus, onClose, onCustomize,
+  popup, rows, hidden, pinnedIds, drag, returnFocus, onClose, onCustomize, onReportBug,
   onVisibleChange, onReset, renderHiddenItem, collapseBehavior, onCollapseBehaviorChange
 }: {
   popup: SidebarNavigationPopupState;
@@ -29,6 +29,8 @@ export function SidebarNavigationPopup({
   returnFocus: RefObject<HTMLButtonElement | null>;
   onClose(): void;
   onCustomize(): void;
+  /** Shown in the More menu; undefined hides the action. */
+  onReportBug?(): void;
   onVisibleChange(id: string, visible: boolean): void;
   onReset(): void;
   renderHiddenItem(id: string): ReactNode;
@@ -154,6 +156,12 @@ export function SidebarNavigationPopup({
         <button type="button" role="menuitem" className="sidebar-navigation-menu-action" onClick={onCustomize}>
           <SlidersHorizontal size={16} aria-hidden="true" />Customize navigation
         </button>
+        {popup.kind === 'more' && onReportBug && (
+          <button type="button" role="menuitem" className="sidebar-navigation-menu-action" onClick={() => {
+            onClose();
+            onReportBug();
+          }}><Bug size={16} aria-hidden="true" />Report a bug</button>
+        )}
       </>}
     </div>, returnFocus.current?.closest('[aria-modal="true"]') ?? document.body
   );

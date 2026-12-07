@@ -194,7 +194,8 @@ describe('ProjectScopedNav matches the global sidebar chrome', () => {
     expect(markup).toContain('class="sidebar-resizer"');
     expect(markup).toContain('aria-label="Settings"');
     expect(markup).toContain('href="/projects/proj-1/settings"');
-    expect(markup).toContain('aria-label="Report a bug"');
+    expect(markup).not.toContain('aria-label="Report a bug"');
+    expect(markup).toContain('aria-label="More"');
     expect(markup).toContain('aria-label="New Window"');
     expect(markup).not.toContain('>Settings<');
     expect(markup).not.toContain('>Open in new window<');
@@ -280,7 +281,8 @@ describe('ProjectScopedNav matches the global sidebar chrome', () => {
     expect(markup).toContain('aria-label="New Window"');
     expect(markup).toContain('aria-label="Settings"');
     expect(markup).toContain('href="/projects/proj-1/settings"');
-    expect(markup).toContain('aria-label="Report a bug"');
+    expect(markup).not.toContain('aria-label="Report a bug"');
+    expect(markup).toContain('aria-label="More"');
     expect(markup).not.toContain('aria-label="Go back"');
     expect(markup).toContain('aria-label="Back to all projects"');
     expect(markup).toContain('title="Back to all projects"');

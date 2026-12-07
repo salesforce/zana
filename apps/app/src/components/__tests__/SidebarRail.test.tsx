@@ -163,7 +163,8 @@ describe('SidebarRail', () => {
     expect(markup).toContain('class="sidebar-nav sidebar-nav--sortable"');
     expect(markup).toContain('class="sidebar-utility-bar"');
     expect(markup).toContain('aria-label="Settings"');
-    expect(markup).toContain('aria-label="Report a bug"');
+    expect(markup).not.toContain('aria-label="Report a bug"');
+    expect(markup).toContain('aria-label="More"');
     expect(markup).not.toContain('aria-label="Remote access"');
     expect(markup).not.toContain('href="/settings/remote-access"');
     expect(markup).toContain('href="/settings"');
@@ -334,7 +335,7 @@ describe('SidebarRail', () => {
     expect(source).toContain('consumeNavClick()');
     expect(source).toContain('sidebar-utility-bar');
     expect(source).toContain('openBugReport');
-    expect(source).toContain('Report a bug');
+    expect(source).toContain('onReportBug');
     expect(source).toContain('toPluginPanel');
     expect(source).toContain('hrefForPluginNavPanel');
     expect(source).toContain('<DndContext');

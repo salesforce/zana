@@ -51,8 +51,8 @@ cannot authorize a session. Local Wi-Fi, manual server URLs and native QR pairin
 
 ## User flow
 
-1. On the primary computer for an instance, click the **phone icon beside the bug icon** in the bottom
-   sidebar, or open **Settings → Remote access**. Click **Get a connect code**.
+1. On the primary computer for an instance, open **Settings → Remote access**.
+   Click **Get a connect code**.
    A different Connect service can be selected under Advanced connection settings.
 2. On the Connect account page, choose **Continue with Google** (when available)
    or **Sign in with GitHub**. Local use of Zana works without a Connect account.
@@ -325,8 +325,8 @@ GitHub account configuration or physical cellular reachability.
 ## Remote access settings and BB comparison
 
 The desktop panel uses a master switch, numbered account-code pairing steps,
-connection status, and permanent-address open/copy actions. Its shortcut is next
-to Report a bug. The switch is unavailable until account pairing succeeds; this
+connection status, and permanent-address open/copy actions. It opens from
+Settings; the sidebar utility bar has no shortcut for it. The switch is unavailable until account pairing succeeds; this
 requires an account connection before enabling remote access. Disconnect
 stops the shared gateway and leaves the computer unconfigured.
 
