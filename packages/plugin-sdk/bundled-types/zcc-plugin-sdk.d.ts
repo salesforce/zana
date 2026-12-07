@@ -991,6 +991,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   }
 
   export interface PluginProfileBot {
+    /** Home and reply threads already represented in this bot’s conversation. */
+    conversationThreadIds?: readonly string[];
     id: string;
     name: string;
     projectId: string;
@@ -1054,6 +1056,7 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     experimental_profileBots?: PluginProfileBotDirectory;
   }
   export interface BasicSidebarSectionProps {
+    viewPins?: PluginSidebarSectionProps['viewPins'];
     searchQuery: string;
     compact?: boolean;
     activeThreadId: string | null;
@@ -1062,6 +1065,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     registerThreads(threadIds: readonly string[]): () => void;
   }
   export interface PluginSidebarSectionProps {
+    /** Active view pins use the ids returned by the contributor’s profile directory. */
+    viewPins?: { ids: readonly string[]; canAdd: boolean; set(id: string, pinned: boolean): void; edit(): void };
     activeThreadId: string | null;
     openThread(threadId: string): void;
     panelLink: import('react').ReactNode;

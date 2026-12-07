@@ -514,7 +514,7 @@ it('replaces a provider bot collection with the active view’s pinned section',
     const html = renderToStaticMarkup(<MemoryRouter><Sidebar profileBots={<section>Pinned for Sales</section>}
       profileNavigation={{ order: [], hidden: [], save: vi.fn(), customize: vi.fn() }} /></MemoryRouter>);
     expect(html).toContain('Pinned for Sales');
-    expect(html).toContain('Bot directory');
+    expect(html).not.toContain('Bot directory');
     expect(collection).not.toHaveBeenCalled();
   } finally { h.navPanels = []; }
 });

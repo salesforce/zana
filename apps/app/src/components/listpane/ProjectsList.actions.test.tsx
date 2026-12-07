@@ -43,6 +43,7 @@ vi.mock('../../thread-store.js', () => ({ useThreads: (select: (state: unknown) 
 vi.mock('../../hooks/useEnsureThreads.js', () => ({ useEnsureThreads: () => undefined }));
 vi.mock('../../lib/windowScope.js', () => ({ getScopedProjectId: () => null }));
 vi.mock('../../plugins/plugin-slots.js', () => ({
+  listNavPanels: () => [],
   subscribePluginSlots: () => () => undefined,
   listProjectMenuActions: () => h.actions,
   listCreateProjectActions: () => h.createActions

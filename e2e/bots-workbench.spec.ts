@@ -23,23 +23,27 @@ async function route(page: Page, path: string) {
   }, path);
 }
 
-function profileBotDirectory(page: Page) {
-  return page.getByRole('region', {name:'Pinned bots'}).getByRole('link', { name: 'All bots', exact:true });
+function botRail(page: Page) {
+  return page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
 }
 
 function organizeBots(page: Page) {
   return page.getByRole('button', { name: 'Organize bots', exact: true });
 }
 
+async function showPinnedBots(page: Page) {
+  await organizeBots(page).click();
+  await page.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Pinned only', exact: true }).click();
+}
+
 async function openBotsPanel(page: Page) {
   await organizeBots(page).click();
-  await page.getByRole('link', { name: 'Open Bots panel' }).click();
+  await page.getByRole('dialog', { name: 'Organize bots' }).getByRole('link', { name: 'All bots', exact: true }).click();
   return page.locator('.bt-root').filter({ has: page.getByRole('navigation', { name: 'Bots' }) });
 }
 
-test.beforeEach(async ({ app, initialConfig }) => {
-  const directory = initialConfig.customViewsEnabled ? profileBotDirectory(app.window) : organizeBots(app.window);
-  await expect(directory).toBeVisible({ timeout: 45_000 });
+test.beforeEach(async ({ app }) => {
+  await expect(organizeBots(app.window)).toBeVisible({ timeout: 45_000 });
 });
 
 test('Bots is available on a fresh install and cannot be disabled or uninstalled', async ({ app }) => {
@@ -72,11 +76,13 @@ test('Bots is available on a fresh install and cannot be disabled or uninstalled
 
 test('Advanced sidebar discloses five bots at a time alongside Machines', async ({ app }) => {
   const page = app.window;
-  const section = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  const section = botRail(page);
   const create = (name: string) => page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
     data: { method: 'create', args: { name, personality: 'A local preview bot.' } }
   });
   for (let index = 1; index <= 12; index++) expect((await create(`Sidebar Bot ${index}`)).ok()).toBe(true);
+  await expect(section).toHaveCount(1);
+  await expect(page.locator('.sidebar--global').getByRole('region', { name: 'Pinned bots', exact: true })).toHaveCount(0);
   const rows = section.locator('.project-terminal-row');
   const machines = page.getByTestId('sidebar-projects-heading');
   await expect(machines).toBeVisible();
@@ -695,9 +701,10 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Advanced view', exact: true }));
   await expect(page.locator('.bt-basic')).toHaveCount(0);
   const rail = page.locator('.sidebar--global');
-  const activeThread = rail.locator('[data-testid="project-thread-row"][aria-current="true"]');
-  await expect(activeThread.locator('.bt-av')).toHaveAttribute('data-shape', shape!);
-  expect(await activeThread.locator('.bt-body > g').first().evaluate(avatarColor)).toBe(color);
+  const activeBot = botRail(page).locator('.project-terminal-row[aria-current="true"]').filter({ hasText: 'Interview Coach' });
+  await expect(activeBot).toHaveCount(1);
+  await expect(activeBot.locator('.bt-av')).toHaveAttribute('data-shape', shape!);
+  expect(await activeBot.locator('.bt-body > g').first().evaluate(avatarColor)).toBe(color);
   const regular = await page.request.post(new URL('/api/v1/threads', chat).href, {
     data: { projectId, providerId: 'fake', title: 'Ordinary conversation', input: 'Hello' }
   });
@@ -705,6 +712,8 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const ordinaryIcon = rail.getByRole('button', { name: 'Ordinary conversation', exact: true }).locator('.tab-profile-icon');
   await expect(ordinaryIcon.locator('svg')).toBeVisible();
   await expect(ordinaryIcon.locator('.bt-av')).toHaveCount(0);
+  await expect(rail.getByTestId('project-thread-row').filter({ hasText: 'Interview Coach' })).toHaveCount(0);
+  await expect(rail.getByTestId('project-thread-row').filter({ hasText: 'Hello from the thread composer.' })).toHaveCount(0);
   await renamed.click();
   await expect(profile.getByRole('heading', { name: 'Interview Coach' })).toBeVisible();
   await expect(page).toHaveURL(chat);
@@ -1202,54 +1211,91 @@ test('the Bot activity tab shows live work and opens the routine result', async 
 test.describe('Custom views', () => {
   test.use({ initialConfig: { ...initialConfig, customViewsEnabled: true } });
 
-  test('Engineering offers installed starter bots and links to the real directory', async ({ app }, testInfo) => {
+  test('Engineering uses one Bots group for suggested pins, native chat and the bot directory', async ({ app }, testInfo) => {
     const page = app.window;
-    const section = page.getByRole('region', { name: 'Pinned bots' });
-    const rpc = async (method: string, args: unknown) => {
-      const reply = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href,{data:{method,args}});
-      expect(reply.ok(), await reply.text()).toBe(true);
-      return (await reply.json()).result;
-    };
-    await rpc('create',{name:'Release Scout impostor'});
-    await expect(section.getByRole('button', {name:'Choose pinned bots'})).toBeVisible();
-    await rpc('create',{templateKey:'release-scout', providerId:'fake'});
-    await expect(section.getByRole('button',{name:'Release Scout',exact:true})).toBeVisible();
-    await expect(section.getByText('Release Scout impostor')).toHaveCount(0);
+    const section = botRail(page);
+    await expect(section).toHaveCount(1);
+    await expect(page.locator('.sidebar--global').getByRole('region', { name: 'Pinned bots', exact: true })).toHaveCount(0);
+    await botsRpc(page, 'create', { name: 'Release Scout impostor' });
+    await botsRpc(page, 'create', { templateKey: 'release-scout', providerId: 'fake' });
+    await expect(section.getByRole('button', { name: /^Release Scout impostor/ })).toBeVisible();
+    await showPinnedBots(page);
+    const scout = section.getByRole('button', { name: /^Release Scout (?!impostor)/ });
+    await expect(scout).toBeVisible();
+    await expect(section.getByText('Release Scout impostor', { exact: true })).toHaveCount(0);
     await expect(page.getByTestId('sidebar-projects-heading')).toBeVisible();
-    await section.getByRole('button',{name:'Release Scout',exact:true}).click();
+    await scout.click();
     await expect(page).toHaveURL(botHomeRoute);
     await expect(page.getByTestId('thread-command-input')).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('pinned-bot-conversation.png') });
-    await profileBotDirectory(page).click();
-    const panel=page.locator('.bt-root');
-    await panel.getByRole('button',{name:/New bot/i}).click();
+    const panel = await openBotsPanel(page);
+    await panel.getByRole('button', { name: /New bot/i }).click();
     await panel.getByRole('button', { name: 'Start from template' }).click();
     await page.getByRole('option', { name: 'Case Triage' }).click();
     await expect(panel.getByRole('textbox',{name:'Name',exact:true})).toHaveValue('Case Triage');
     await panel.getByRole('button',{name:'Create bot',exact:true}).click();
-    await expect(panel.getByRole('heading',{name:'Case Triage'})).toBeVisible();
-    await expect(section.getByText('Case Triage',{exact:true})).toHaveCount(0);
+    await expect(panel.getByRole('heading', { name: 'Case Triage' })).toBeVisible();
+    await showPinnedBots(page);
+    await expect(section.getByText('Case Triage', { exact: true })).toHaveCount(0);
   });
 
-  test('the profile editor saves explicit ordered pins and maintains keyboard access', async ({ app }) => {
+  test('ordered pins stay separate across views and the editor remains keyboard accessible', async ({ app }) => {
     const page = app.window;
-    const endpoint = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
-    for (const name of ['First Bot','Second Bot']) {
-      const res=await page.request.post(endpoint,{data:{method:'create',args:{name}}});
-      expect(res.ok()).toBe(true);
-    }
-    const rail=page.getByRole('region',{name:'Pinned bots'});
-    const edit=rail.getByRole('button',{name:'Edit pinned bots'});
-    await edit.focus();await page.keyboard.press('Enter');
-    const dialog=page.getByRole('dialog',{name:'Customize view'});
-    await expect(dialog.getByRole('searchbox',{name:'Find bots to pin'})).toBeFocused();
-    await dialog.getByRole('button',{name:'Pin First Bot',exact:true}).click();
-    await dialog.getByRole('button',{name:'Pin Second Bot',exact:true}).click();
-    await dialog.getByRole('button',{name:'Move Second Bot up'}).click();
-    await dialog.getByRole('button',{name:'Save view'}).click();
-    await expect(rail.locator('.profile-bot-link')).toHaveText(['Second Bot','First Bot']);
-    await edit.click();await dialog.getByRole('button',{name:'Unpin Second Bot'}).click();
-    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
-    await expect(rail.locator('.profile-bot-link')).toHaveText(['Second Bot','First Bot']);
+    for (const name of ['First Bot', 'Second Bot']) await botsRpc(page, 'create', { name });
+    const rail = botRail(page);
+    const names = rail.locator('.project-terminal-name');
+    const edit = page.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Edit pinned bots' });
+    const view = (name: string) => page.locator(`summary[aria-label="View: ${name}"]`);
+    await organizeBots(page).focus();
+    await page.keyboard.press('Enter');
+    await edit.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Customize view' });
+    await expect(dialog.getByRole('searchbox', { name: 'Find bots to pin' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Pin First Bot', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Pin Second Bot', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Move Second Bot up' }).click();
+    await dialog.getByRole('button', { name: 'Save view' }).click();
+    await showPinnedBots(page);
+    await expect(names).toHaveText(['Second Bot', 'First Bot']);
+    await organizeBots(page).click();
+    await edit.click();
+    await dialog.getByRole('button', { name: 'Unpin Second Bot' }).click();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(names).toHaveText(['Second Bot', 'First Bot']);
+
+    await view('Engineering').click();
+    await page.getByRole('button', { name: 'Duplicate view', exact: true }).click();
+    const duplicate = page.getByRole('dialog', { name: 'Duplicate view' });
+    await duplicate.getByLabel('Name', { exact: true }).fill('Bot review desk');
+    await duplicate.getByRole('button', { name: 'Create view', exact: true }).click();
+    await expect(view('Bot review desk')).toBeVisible();
+    await showPinnedBots(page);
+    await expect(names).toHaveText(['Second Bot', 'First Bot']);
+    await rail.getByRole('button', { name: 'Actions for Second Bot', exact: true }).click();
+    await rail.getByRole('dialog', { name: 'Actions for Second Bot' }).getByRole('button', { name: 'Unpin bot', exact: true }).click();
+    await expect(names).toHaveText(['First Bot']);
+
+    await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+    const basicBots = page.getByTestId('basic-ui-sidebar').getByRole('region', { name: 'Bots', exact: true });
+    const first = basicBots.getByRole('button', { name: 'First Bot', exact: true });
+    const second = basicBots.getByRole('button', { name: 'Second Bot', exact: true });
+    await expect(first.locator('.bt-basic-pinned')).toBeVisible();
+    await expect(second.locator('.bt-basic-pinned')).toHaveCount(0);
+    await second.click({ button: 'right' });
+    await basicBots.getByRole('dialog', { name: 'Actions for Second Bot' }).getByRole('button', { name: 'Pin bot', exact: true }).click();
+    await expect(second.locator('.bt-basic-pinned')).toBeVisible();
+    await first.click({ button: 'right' });
+    await basicBots.getByRole('dialog', { name: 'Actions for First Bot' }).getByRole('button', { name: 'Unpin bot', exact: true }).click();
+    await expect(first.locator('.bt-basic-pinned')).toHaveCount(0);
+    await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-advanced'));
+    await showPinnedBots(page);
+    await expect(names).toHaveText(['Second Bot']);
+
+    await view('Bot review desk').click();
+    await page.getByRole('button', { name: 'Engineering', exact: true }).click();
+    await expect(view('Engineering')).toBeVisible();
+    await showPinnedBots(page);
+    await expect(names).toHaveText(['Second Bot', 'First Bot']);
   });
 });

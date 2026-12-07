@@ -1,7 +1,7 @@
 import { placePopoverMenu, PopoverPicklist, useExclusivePopover } from '@zana-ai/zcc-ui/popover-picklist';
 import { Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal, Pin, Plus, RefreshCw } from 'lucide-react';
 import { profileDirectory } from './src/profile-directory.js';
-import { profileTemplate, PROFILE_TEMPLATES, recordTypes, profileBot } from './src/profile-templates.js';
+import { botConversationThreads, profileBotId, profileTemplate, PROFILE_TEMPLATES, recordTypes, profileBot } from './src/profile-templates.js';
 import { VaultPanel } from './src/vault/VaultPanel.js';
 import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory } from './src/BotMemory.js';
@@ -459,19 +459,24 @@ const basicListCss = `
 .bt-basic .bt-note, .bt-basic [role="alert"] { color: var(--text-muted); font-size: 11px; }
 `;
 
-function BasicBotRow({ bot, activeThreadId, opening, onOpen, onUpdate }: {
-  bot: BotView; activeThreadId: string | null; opening: boolean; onOpen(): void; onUpdate(): Promise<void>;
+function botPinRank(viewPins: PluginSidebarSectionProps['viewPins']) {
+  const pinOrder = new Map(viewPins?.ids.map((id, index) => [id, viewPins.ids.length - index]));
+  return (bot: BotView) => viewPins ? pinOrder.get(profileBotId(bot)) ?? -1 : bot.pinnedAt ?? -1;
+}
+
+function BasicBotRow({ bot, viewPins, pinned, activeThreadId, opening, onOpen, onUpdate }: {
+  bot: BotView; viewPins?: BasicSidebarSectionProps['viewPins']; pinned: boolean; activeThreadId: string | null; opening: boolean; onOpen(): void; onUpdate(): Promise<void>;
 }) {
   const current = Boolean(activeThreadId && bot.mainThreadId === activeThreadId);
   const statusId = useId();
-  const pinned = bot.pinnedAt != null;
   const { busy, feedback, run } = useAction(bot.id);
   const { open, setOpen, close, menuId, trigger, menu } = useBotSidebarMenu();
   const label = `Actions for ${bot.name}`;
 
   async function togglePinned() {
     close();
-    if (await run('update', { patch: { pinned: !pinned } })) await onUpdate();
+    if (viewPins) viewPins.set(profileBotId(bot), !pinned);
+    else if (await run('update', { patch: { pinned: !pinned } })) await onUpdate();
   }
 
   return <>
@@ -496,7 +501,7 @@ function BasicBotRow({ bot, activeThreadId, opening, onOpen, onUpdate }: {
           if (event.key === 'Escape') { event.stopPropagation(); close(); }
         }}>
         <button type="button" disabled={opening} onClick={() => { close(); onOpen(); }}>Open chat</button>
-        <button type="button" disabled={busy} onClick={() => void togglePinned()}>{pinned ? 'Unpin bot' : 'Pin bot'}</button>
+        <button type="button" disabled={busy || !!viewPins && !pinned && !viewPins.canAdd} onClick={() => void togglePinned()}>{pinned ? 'Unpin bot' : 'Pin bot'}</button>
       </div>}
     </div>
     {feedback}
@@ -529,7 +534,7 @@ function useOpenBotThread(activeThreadId: string | null, openThread: (threadId: 
   return { openBot, opening, openError };
 }
 
-export function BasicBots({ searchQuery, compact = false, activeThreadId, projectIds, openThread, registerThreads }: BasicSidebarSectionProps) {
+export function BasicBots({ viewPins, searchQuery, compact = false, activeThreadId, projectIds, openThread, registerThreads }: BasicSidebarSectionProps) {
   const { bots, loaded, error, refresh } = useBotList();
   const [creating, setCreating] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -539,12 +544,13 @@ export function BasicBots({ searchQuery, compact = false, activeThreadId, projec
   const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
   const eligible = useMemo(() => bots.filter(bot => projectIds.includes(bot.projectId)), [bots, projectIds]);
   useEffect(() => {
-    const ids = eligible.flatMap(bot => bot.mainThreadId ? [bot.mainThreadId] : []);
+    const ids = eligible.flatMap(botConversationThreads);
     if (ids.length) return registerThreads(ids);
   }, [eligible, registerThreads]);
   const query = searchQuery.trim().toLocaleLowerCase();
+  const pinRank = botPinRank(viewPins);
   const matches = eligible.filter(bot => bot.name.toLocaleLowerCase().includes(query))
-    .sort((a, b) => (b.pinnedAt ?? -1) - (a.pinnedAt ?? -1));
+    .sort((a, b) => pinRank(b) - pinRank(a));
   // Search the whole roster, including the bots behind Show more.
   const visible = showAll || query ? matches : matches.slice(0, BASIC_BOT_LIMIT);
   const expanded = Boolean(query) || !collapsed;
@@ -569,7 +575,7 @@ export function BasicBots({ searchQuery, compact = false, activeThreadId, projec
     {openError && <p role="alert" className="bt-alert">{openError}</p>}
     <div id={`${listId}-section`} hidden={!expanded}>
       <div id={listId} className="bt-basic-list">
-        {expanded && visible.map(bot => <BasicBotRow key={bot.id} bot={bot} activeThreadId={activeThreadId} opening={opening === bot.id}
+        {expanded && visible.map(bot => <BasicBotRow key={bot.id} bot={bot} pinned={pinRank(bot) >= 0} viewPins={viewPins} activeThreadId={activeThreadId} opening={opening === bot.id}
           onOpen={() => void openBot(bot.id)} onUpdate={refresh} />)}
       </div>
       {!query && matches.length > BASIC_BOT_LIMIT && <button type="button" className="bt-basic-more"
@@ -671,19 +677,19 @@ function BotRailOrganize({ pinnedOnly, sort, onShow, onSort, panelLink }: {
   </>;
 }
 
-function AdvancedBotRow({ bot, current, opening, onOpen, onUpdate }: {
-  bot: BotView; current: boolean; opening: boolean; onOpen(): void; onUpdate(): Promise<void>;
+function AdvancedBotRow({ bot, viewPins, pinned, current, opening, onOpen, onUpdate }: {
+  bot: BotView; viewPins?: PluginSidebarSectionProps['viewPins']; pinned: boolean; current: boolean; opening: boolean; onOpen(): void; onUpdate(): Promise<void>;
 }) {
   const navigate = useZccNavigate();
   const { open, setOpen, close, menuId, trigger, menu } = useBotSidebarMenu();
   const { busy, feedback, run } = useAction(bot.id);
   const state = botState(bot);
-  const pinned = bot.pinnedAt != null;
   const label = `Actions for ${bot.name}`;
 
   async function togglePinned() {
     close();
-    if (await run('update', { patch: { pinned: !pinned } })) await onUpdate();
+    if (viewPins) viewPins.set(profileBotId(bot), !pinned);
+    else if (await run('update', { patch: { pinned: !pinned } })) await onUpdate();
   }
 
   return <div>
@@ -693,10 +699,10 @@ function AdvancedBotRow({ bot, current, opening, onOpen, onUpdate }: {
       setOpen(true);
     }}>
       <button type="button" className={`project-terminal-row is-thread${current ? ' active' : ''}`}
-        aria-current={current ? 'true' : undefined} title={bot.name} disabled={opening} onClick={onOpen}>
+        aria-description={pinned ? 'Pinned' : undefined} aria-current={current ? 'true' : undefined} title={bot.name} disabled={opening} onClick={onOpen}>
         <BotAvatar bot={bot} size={24} live={current} />
         <span className="project-terminal-text">
-          <span className="project-terminal-name">{bot.name}</span>
+          <span className="project-terminal-name">{bot.name} {pinned && <Pin size={12} aria-hidden="true" />}</span>
           <span className="project-terminal-detail">{state === 'asleep' ? 'Idle' : STATE_LABEL[state]} · Thread</span>
         </span>
       </button>
@@ -711,14 +717,14 @@ function AdvancedBotRow({ bot, current, opening, onOpen, onUpdate }: {
         }}>
         <button type="button" disabled={opening} onClick={() => { close(); onOpen(); }}>Open chat</button>
         <button type="button" onClick={() => { close(); navigate.toPluginPanel('bots', { subPath: bot.id }); }}>Open bot profile</button>
-        <button type="button" disabled={busy} onClick={() => void togglePinned()}>{pinned ? 'Unpin bot' : 'Pin bot'}</button>
+        <button type="button" disabled={busy || !!viewPins && !pinned && !viewPins.canAdd} onClick={() => void togglePinned()}>{pinned ? 'Unpin bot' : 'Pin bot'}</button>
       </div>}
     </div>
     {feedback}
   </div>;
 }
 
-export function AdvancedBots({ activeThreadId, openThread, panelLink, dragHandle, onNavigate }: PluginSidebarSectionProps) {
+export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, dragHandle, onNavigate }: PluginSidebarSectionProps) {
   const { bots, loaded, error, refresh } = useBotList();
   const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
   const [expanded, setExpanded] = useState(true);
@@ -732,10 +738,12 @@ export function AdvancedBots({ activeThreadId, openThread, panelLink, dragHandle
   const listRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const pendingFocus = useRef<number | 'more' | null>(null);
-  const matches = bots.filter(bot => !pinnedOnly || bot.pinnedAt != null).sort((a, b) => {
+  const pinRank = botPinRank(viewPins);
+  const matches = bots.filter(bot => !pinnedOnly || pinRank(bot) >= 0).sort((a, b) => {
+    if ((pinRank(a) >= 0) !== (pinRank(b) >= 0)) return pinRank(b) - pinRank(a);
     if (sort === 'name') return a.name.localeCompare(b.name);
     if (sort === 'updated') return b.updatedAt - a.updatedAt;
-    return (b.pinnedAt ?? -1) - (a.pinnedAt ?? -1);
+    return pinRank(b) - pinRank(a);
   });
   const visible = matches.slice(0, limit);
   const remaining = matches.length - visible.length;
@@ -764,7 +772,7 @@ export function AdvancedBots({ activeThreadId, openThread, panelLink, dragHandle
         Bots<ChevronRight className={`sidebar-projects-chevron${expanded ? ' open' : ''}`} size={14} aria-hidden="true" />
       </button>
       <div className="list-header-actions">
-        <BotRailOrganize pinnedOnly={pinnedOnly} sort={sort} panelLink={panelLink}
+        <BotRailOrganize pinnedOnly={pinnedOnly} sort={sort} panelLink={<>{viewPins && <button type="button" onClick={viewPins.edit}>Edit pinned bots</button>}{panelLink}</>}
           onShow={value => { setPinnedOnly(value); setLimit(BASIC_BOT_LIMIT); setExpanded(true); }}
           onSort={value => { setSort(value); setLimit(BASIC_BOT_LIMIT); setExpanded(true); }} />
         <button type="button" className="icon-btn" aria-label="Reload bot list" title="Refresh bots"
@@ -788,7 +796,7 @@ export function AdvancedBots({ activeThreadId, openThread, panelLink, dragHandle
       {openError && <p className="bt-rail-note" role="alert">{openError}</p>}
       {!error && !matches.length && <p className="bt-rail-note">{!loaded ? 'Loading bots…' : pinnedOnly ? 'No pinned bots.' : 'No bots yet.'}</p>}
       <div id={listId} className="bt-rail-list" ref={listRef}>
-        {expanded && visible.map(bot => <AdvancedBotRow key={bot.id} bot={bot}
+        {expanded && visible.map(bot => <AdvancedBotRow key={bot.id} bot={bot} pinned={pinRank(bot) >= 0} viewPins={viewPins}
           current={!!activeThreadId && activeThreadId === bot.mainThreadId} opening={opening === bot.id}
           onOpen={() => void openBot(bot.id)} onUpdate={refresh} />)}
       </div>

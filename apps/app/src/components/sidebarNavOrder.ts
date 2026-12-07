@@ -17,8 +17,8 @@ export function defaultGlobalSidebarOrder(moduleIds: readonly string[], panels: 
     (a, b) => Number(!!a.experimental_sidebarSection) - Number(!!b.experimental_sidebarSection)
   );
   return ['conversation-history', 'home', 'inbox', 'followups', 'suggestions', 'agents', 'scheduler', 'extensions',
-    ...moduleIds, ...pluginRows.map(panel => panel.pluginId + '/' + (panel.path ?? panel.id)), PROJECTS_SECTION_SORT_ID,
-    NATIVE_PINNED_BOTS_ID];
+    ...moduleIds, ...pluginRows.map(panel => panel.pluginId + '/' + (panel.path ?? panel.id)), NATIVE_PINNED_BOTS_ID,
+    PROJECTS_SECTION_SORT_ID];
 }
 export function isProjectsSection(id: string): boolean {
   return id === PROJECTS_SECTION_SORT_ID || id === PROFILE_PROJECTS_ID;

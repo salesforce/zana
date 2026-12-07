@@ -103,6 +103,7 @@ it('shows installed role suggestions, opens a general chat and edits only the cu
   mount(); profileMenu('Engineering');click('Sales'); await path('/plugins/salesforce/sales/today');
   await screen.findByRole('button',{name:'Prep',exact:true});
   expect(screen.getByRole('link',{name:'All bots'}).getAttribute('href')).toBe('/plugins/sample/directory');
+  click('Pinned only');
   click('Edit pinned bots');fireEvent.change(screen.getByLabelText('Find bots to pin'),{target:{value:'plan'}});
   expect(screen.queryByRole('button',{name:'Pin Other bot'})).toBeNull();
   click('Pin Plans');click('Move Plans up');click('Cancel');expect(screen.queryByRole('button',{name:'Plans',exact:true})).toBeNull();
@@ -112,10 +113,10 @@ it('shows installed role suggestions, opens a general chat and edits only the cu
   click('Plans');await waitFor(()=>expect(open).toHaveBeenCalledWith('sample','b'));
   await waitFor(()=>expect(screen.getByTestId('path').textContent).toContain('bot-main'));
   profileMenu('Sales');click('Support');
-  expect(screen.queryByRole('button',{name:'Prep',exact:true})).toBeNull();
+  expect(screen.getByRole('button',{name:'Prep',exact:true})).toBeTruthy();
   profileMenu('Support');click('Sales');click('Edit pinned bots');click('Unpin Plans');click('Unpin Prep');click('Save view');
   expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toEqual([]);
-  click('Choose pinned bots'); click('Restore suggestions');click('Save view');
+  click('Edit pinned bots'); click('Restore suggestions');click('Save view');
   expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toBeUndefined();await screen.findByRole('button',{name:'Prep',exact:true});
 });
 

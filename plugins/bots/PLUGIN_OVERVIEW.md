@@ -1,6 +1,6 @@
 Give your bot a name and a role. Choose a starter role or write your own. Other bots, threads and the CLI can message its **Home**.
 
-Bots are always available. In the sidebar’s **Bots** section, choose **New bot** to create your first bot.
+Bots are always available. In the sidebar’s **Bots** section, choose **New bot** to create your first bot. Pinned bots appear first. Use a bot’s row menu to pin or unpin it. In a custom view, these pins belong to that view. **Organize bots** lets you show only pinned bots or open the full directory.
 
 ## What you get
 

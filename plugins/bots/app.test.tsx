@@ -182,7 +182,7 @@ it('organizes the bot roster, reloads it and creates a bot from the sidebar', as
   expect(section.getByRole('button', { name: 'Scout Idle · Thread' })).toBeTruthy();
   option('All bots');
   option('Alphabetical');
-  expect(section.getAllByRole('button', { name: /· Thread/ })[0].textContent).toContain('Fresh');
+  expect(section.getAllByRole('button', { name: /· Thread/ })[0].textContent).toContain('Scout');
   rows = [{ ...fresh, id: 'added', name: 'Analyst' }, ...rows];
   clickAfterEffects(section.getByRole('button', { name: 'Reload bot list' }));
   await section.findByRole('button', { name: 'Analyst Not started · Thread' });
@@ -197,6 +197,21 @@ it('organizes the bot roster, reloads it and creates a bot from the sidebar', as
   clickAfterEffects(form.getByRole('button', { name: 'Create bot' }));
   await section.findByRole('button', { name: 'New analyst Not started · Thread' });
   expect(openThread).not.toHaveBeenCalled();
+});
+
+it('uses the active view’s ordered pins and keeps the global roster independent', async () => {
+  route({ list: () => [{ ...scout, pinnedAt: 500 }, { ...fresh, instanceId: 'new-instance' }] });
+  const viewPins = { ids: ['fresh:new-instance'], canAdd: false, set: vi.fn(), edit: vi.fn() };
+  render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} viewPins={viewPins} />);
+  const first = await screen.findByRole('button', { name: 'Fresh Not started · Thread' });
+  expect(screen.getAllByRole('button', { name: /· Thread$/ })[0]).toBe(first);
+  clickAfterEffects(screen.getByRole('button', { name: 'Actions for Scout' }));
+  expect(screen.getByRole('button', { name: 'Pin bot' }).hasAttribute('disabled')).toBe(true);
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  clickAfterEffects(screen.getByRole('button', { name: 'Actions for Fresh' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Unpin bot' }));
+  expect(viewPins.set).toHaveBeenCalledWith('fresh:new-instance', false);
+  expect(state.rpc.call).not.toHaveBeenCalledWith('update', expect.anything());
 });
 
 it('opens the bot row menu, pins the bot and opens its chat or profile', async () => {
