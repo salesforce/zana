@@ -1,6 +1,7 @@
 import type { Project } from '@zana-ai/zcc-domain/product';
 import type { Host } from '@zana-ai/zcc-domain/thread-runtime';
 import { composerProjectLabel, isScratchWorkspaceProject } from '../components/composer-project-default.js';
+import type { ThreadListItem } from '../thread-store.js';
 
 export interface MachineProjectGroup {
   id: string;
@@ -62,6 +63,24 @@ export function groupProjectsByMachine(projects: readonly Project[], hosts: read
 
 export function locationValue(location: ComposerLocation): string {
   return encodeURIComponent(JSON.stringify([location.projectId, location.hostId ?? null]));
+}
+
+/** Use thread creation time so edits and follow-ups don't reorder the picker. */
+export function recentProjectLocations(
+  threads: readonly Pick<ThreadListItem, 'projectId' | 'hostId' | 'createdAt' | 'visibility' | 'parentThreadId'>[],
+  available: ReadonlySet<string>
+): string[] {
+  const latestStarts = new Map<string, number>();
+  for (const thread of threads) {
+    if (thread.visibility === 'hidden' || thread.parentThreadId) continue;
+    const location = locationValue(thread);
+    if (!available.has(location)) continue;
+    if (thread.createdAt > (latestStarts.get(location) ?? -Infinity)) latestStarts.set(location, thread.createdAt);
+  }
+  return [...latestStarts]
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 4)
+    .map(([location]) => location);
 }
 
 export function machineProjectMatches(group: MachineProjectGroup, project: Project, query: string): boolean {

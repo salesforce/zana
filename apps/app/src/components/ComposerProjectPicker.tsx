@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
 import { FolderPlus, Home, Laptop, Server } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '@zana-ai/zcc-domain/product';
 import { useData } from '../store.js';
+import { useThreads } from '../thread-store.js';
 import { useHosts } from '../hooks/useHosts.js';
-import { groupProjectsByMachine, locationValue, type ComposerLocation, type MachineProjectGroup } from '../lib/machine-projects.js';
+import { groupProjectsByMachine, locationValue, recentProjectLocations, type ComposerLocation, type MachineProjectGroup } from '../lib/machine-projects.js';
 import { useSetupNavigation } from './setup/useSetupNavigation.js';
 import { composerProjectLabel, isScratchWorkspaceProject } from './composer-project-default.js';
 import './listpane/machine-projects.css';
@@ -38,9 +40,12 @@ export function ComposerProjectPicker({
     && (!isScratchWorkspaceProject(project ?? { name: '' }) || row.hostId === hostId))
     ?? groups.find(row => row.projects.some(p => p.id === value)) ?? groups[0];
   const selectedValue = locationValue({ projectId: value, hostId: onStartNewThread ? hostId : group?.hostId });
-  const choices = groups.flatMap(machine => machine.projects.filter(row =>
-    machine.primary || !isScratchWorkspaceProject(row) || onHostChange || onStartNewThread || row.hostId === machine.hostId
-  ).map(row => ({ project: row, group: machine, value: locationValue({ projectId: row.id, hostId: machine.hostId }) })));
+  const allowHostSelection = Boolean(onHostChange || onStartNewThread);
+  const choices = useMemo(() => groups.flatMap(machine => machine.projects.filter(row =>
+    machine.primary || !isScratchWorkspaceProject(row) || allowHostSelection || row.hostId === machine.hostId
+  ).map(row => ({ project: row, group: machine, value: locationValue({ projectId: row.id, hostId: machine.hostId }) }))), [groups, allowHostSelection]);
+  const available = useMemo(() => new Set(choices.map(choice => choice.value)), [choices]);
+  const recentValues = useThreads(useShallow(s => disabled ? [] : recentProjectLocations(s.threads, available)));
   const choose = (location: ComposerLocation) => {
     if (onStartNewThread) { onStartNewThread(location); return; }
     rememberLastProjectId?.(location.projectId);
@@ -60,6 +65,7 @@ export function ComposerProjectPicker({
     className: 'composer-location-picker',
     searchPlaceholder: 'Search machines or projects…',
     emptyHint: 'No matching machines or projects',
+    recentValues,
     options: [
       ...(onStartNewThread && project && !choices.some(choice => choice.value === selectedValue) ? [{
         value: selectedValue, label: `${recordedName ?? 'Unavailable machine'} › ${composerProjectLabel(project)}`,
