@@ -122,7 +122,7 @@ describe('profile destinations', () => {
     const installed = [sectionPanel, plainPanel, panel];
     const legacy = [{id:'docs',title:'Docs',panel:() => null}] as Parameters<typeof profileDestinations>[3];
     const baseOrder = ['app:new','app:inbox','app:history','app:followups','app:suggestions','app:agents','app:scheduler',
-      'app:plugins','module:docs','panel:records/notes','panel:records/directory','collection:projects','collection:bots'];
+      'app:plugins','module:docs','panel:records/notes','panel:records/directory','collection:bots','collection:projects'];
     const expectedFromPartialOrder = [...baseOrder.slice(0,2),'app:followups','app:suggestions','app:agents','app:history',
       ...baseOrder.slice(6).filter(id => id !== 'panel:records/notes')];
     for (const [nativeOrder, nativeHidden, expected] of [

@@ -132,7 +132,7 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await expect(projectsSection).toHaveCount(0);
     const rail = page.getByRole('navigation', { name: 'Records navigation' });
     await expect(rail.getByRole('button', { name: 'Fixture prep', exact: true })).toBeVisible();
-    await rail.getByRole('region', { name: 'Pinned bots' }).hover();
+    await rail.getByRole('region', { name: 'Bots', exact: true }).hover();
     await expect(rail.getByRole('button', { name: /^Reorder / })).toHaveCount(0);
     await rail.getByRole('textbox', { name: 'Fixture search' }).fill('find me');
     await rail.getByRole('button', { name: 'Fixture record' }).click();
@@ -174,8 +174,11 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await closeApp(app.electron);
     app = await launchApp(home, { ...options, env: { ...options.env, ZCC_SERVER_PORT: String(await freePort()) } });
     await expect(app.window.locator('summary[aria-label="View: Review desk"]')).toBeVisible({ timeout: 30_000 });
-    await expect(app.window.getByRole('button', { name: 'Fixture triage', exact: true })).toBeVisible();
-    await expect(app.window.getByRole('button', { name: 'Fixture prep', exact: true })).toHaveCount(0);
+    const bots = app.window.getByRole('region', { name: 'Bots', exact: true });
+    await expect(bots.getByRole('button', { name: 'Fixture prep', exact: true })).toBeVisible();
+    await bots.getByRole('button', { name: 'Pinned only', exact: true }).click();
+    await expect(bots.getByRole('button', { name: 'Fixture triage', exact: true })).toBeVisible();
+    await expect(bots.getByRole('button', { name: 'Fixture prep', exact: true })).toHaveCount(0);
     expect(new URL(app.window.url()).origin).not.toBe(origin);
     await expect(app.window).toHaveURL(/\/inbox(?:[?#]|$)/);
   } finally {

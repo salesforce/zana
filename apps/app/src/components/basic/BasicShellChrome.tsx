@@ -1,5 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import { WorkModeMenu, BasicViewShortcuts } from '../work-modes/WorkModes.js';
+import { WorkModeMenu, BasicViewShortcuts, viewBotPins } from '../work-modes/WorkModes.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, Settings, X } from 'lucide-react';
@@ -144,7 +144,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     });
   }, []);
   const openThread = (id: string) => {
-    navigate(getThreadRoutePath(id, scopedProjectId));
+    navigate(getThreadRoutePath(id, scopedProjectId), views ? { state: { viewProfileId: views.profile.id } } : undefined);
     onNavigate();
   };
   const searchRef = useRef<HTMLInputElement>(null);
@@ -240,11 +240,12 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     </div>
     <div className="basic-ui-conversations">
       {views && <BasicViewShortcuts key={views.profile.id} shell={views} hidden={searching} />}
-      {!views?.useProfileRail && panels.map(panel => {
+      {panels.map(panel => {
+        if (views?.useProfileRail && !(panel.experimental_profileBots && views.destinations.some(row => row.section === 'bots' && row.visible))) return null;
         const Section = panel.experimental_basicSidebarSection;
         return Section && <PluginSlotBoundary key={`${panel.pluginId}:${panel.id}:${panel.generation}`}
           pluginId={panel.pluginId} generation={panel.generation}>
-          <Section searchQuery={query} compact={Boolean(dismissMobileNav)} activeThreadId={activeId} projectIds={eligibleProjectIds}
+          <Section viewPins={views && panel.experimental_profileBots ? viewBotPins(views, panel.pluginId) : undefined} searchQuery={query} compact={Boolean(dismissMobileNav)} activeThreadId={activeId} projectIds={eligibleProjectIds}
             openThread={openThread} registerThreads={registerThreads} />
         </PluginSlotBoundary>;
       })}

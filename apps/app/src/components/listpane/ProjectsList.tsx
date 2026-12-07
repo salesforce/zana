@@ -54,6 +54,7 @@ import { machineSectionKey, pinDefaultProjectFirst, pinFavoriteProjectsFirst, pr
 import { useProjectRailDisclosure } from './useProjectRailDisclosure.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { ProjectAgentRailRow, ProjectThreadRailRow } from './project-session-rail-rows.js';
+import { useProfileBotDirectory } from '../../lib/profile-bots.js';
 import { projectNavigationSessions } from '../../lib/teamRunOrganization.js';
 import { sessionRailTitle } from '../../lib/sessionRailTitle.js';
 import { useAgentCardActions, AgentCardMenu, clampMenuAnchor } from '../agentCardActions.js';
@@ -257,7 +258,13 @@ export function ProjectsList({
   );
   const headerMenuActions = projectMenuActions.filter((row) => row.placement === 'workspace');
   const rowMenuActions = useMemo(() => projectMenuActions.filter((row) => row.placement === 'project'), [projectMenuActions]);
-  const threads = useThreads((s) => s.threads);
+  const roster = useThreads(s => s.threads);
+  const directory = useProfileBotDirectory(inSidebar);
+  const threads = useMemo(() => {
+    if (!inSidebar) return roster;
+    const represented = new Set(directory.bots.flatMap(bot => bot.conversationThreadIds ?? []));
+    return roster.filter(thread => !represented.has(thread.id));
+  }, [inSidebar, roster, directory.bots]);
   useEnsureThreads();
   const navigate = useNavigate();
   const openAssets = (id: string) => { void navigate(assetsPath(id)); dismissMobileNav?.(); };

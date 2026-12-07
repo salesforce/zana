@@ -22,6 +22,8 @@ export interface PluginNavPanelProps {
 
 
 export interface PluginProfileBot {
+  /** Home and reply threads already represented in this bot’s conversation. */
+  conversationThreadIds?: readonly string[];
   id: string;
   name: string;
   projectId: string;
@@ -78,6 +80,7 @@ export function navPanelListsInExtensionsHub(placement?: PluginNavPanelPlacement
 }
 
 export interface BasicSidebarSectionProps {
+  viewPins?: PluginSidebarSectionProps['viewPins'];
   searchQuery: string;
   /** The section is displayed in the compact navigation drawer. */
   compact?: boolean;
@@ -89,6 +92,8 @@ export interface BasicSidebarSectionProps {
 }
 
 export interface PluginSidebarSectionProps {
+  /** Active view pins use the ids returned by the contributor’s profile directory. */
+  viewPins?: { ids: readonly string[]; canAdd: boolean; set(id: string, pinned: boolean): void; edit(): void };
   activeThreadId: string | null;
   openThread(threadId: string): void;
   /** Opens the plugin’s full panel from its expanded sidebar section. */

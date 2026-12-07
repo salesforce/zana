@@ -99,7 +99,7 @@ export function profileDestinations(
     const native = navPanelListsInSidebar(panel.placement);
     const href = panel.placement === 'extensions' ? getExtensionsHubPageRoutePath({ pluginId: panel.pluginId, pageId: path })
       : getPluginPanelRoutePath({ pluginId: panel.pluginId, path });
-    supplied.push({ id: 'panel:' + panel.pluginId + '/' + panel.id, label: panel.title, icon: panel.icon, href,
+    supplied.push({ id: 'panel:' + panel.pluginId + '/' + panel.id, label: panel.experimental_profileBots ? panel.title + ' directory' : panel.title, icon: panel.icon, href,
       visible: nativeEngineering && native, available: true, nativeId: native ? panel.pluginId + '/' + path : undefined,
       group: pluginNames.get(panel.pluginId) || 'Plugins', owner: modes.find(item => item.panel === panel) });
   }
@@ -119,7 +119,7 @@ export function profileDestinations(
     }
   }
   if (panels.some(panel => panel.experimental_profileBots) || profile.pinnedBots?.length) {
-    supplied.push({ id: PROFILE_BOTS_ID, label: 'Pinned bots', icon: 'Pin', available: true,
+    supplied.splice(supplied.findIndex(row => row.id === PROFILE_PROJECTS_ID), 0, { id: PROFILE_BOTS_ID, label: 'Bots', icon: 'Bot', available: true,
       visible: true, group: 'App', section: 'bots', nativeId: NATIVE_PINNED_BOTS_ID });
   }
   for (const row of supplied) row.defaultVisible = row.visible;
@@ -132,11 +132,16 @@ export function profileDestinations(
       href: missingPlugin ? getPluginDetailRoutePath(missingPlugin) : mode || engineering ? unavailableDestination(id) : PROFILE_SETUP };
   });
   const result = [...configured, ...catalogue.values()];
+  if (!profile.destinations.some(row => row.id === PROFILE_BOTS_ID)) {
+    const bots = result.findIndex(row => row.id === PROFILE_BOTS_ID);
+    const projects = result.findIndex(row => row.id === PROFILE_PROJECTS_ID);
+    if (projects >= 0 && bots > projects) result.splice(projects, 0, ...result.splice(bots, 1));
+  }
   if (profile === ENGINEERING || (nativeEngineering && options?.nativeHidden)) {
     const native = new Map(result.filter(row => row.nativeId).map(row => [row.nativeId!, row]));
     const moduleIds = supplied.flatMap(row => row.id.startsWith('module:') && row.nativeId ? [row.nativeId] : []);
     const available = defaultGlobalSidebarOrder(moduleIds, panels).filter(id => native.has(id));
-    const order = normalizeSidebarNavOrder(options?.nativeOrder, available, PINNED_SIDEBAR_NAV_IDS, [NATIVE_PINNED_BOTS_ID]);
+    const order = normalizeSidebarNavOrder(options?.nativeOrder, available, PINNED_SIDEBAR_NAV_IDS);
     const pinned = new Set<string>(PINNED_SIDEBAR_NAV_IDS);
     const displayed = [...order.filter(id => pinned.has(id)), ...order.filter(id => !pinned.has(id))];
     return [...displayed.map(id => ({ ...native.get(id)!, visible: !options?.nativeHidden?.includes(id)

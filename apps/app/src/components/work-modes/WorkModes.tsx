@@ -5,17 +5,20 @@ import { useRouteState } from '../../hooks/useRouteState.js';
 import { basicPageDestination, isBasicShortcut } from '../../lib/basic-view-page.js';
 import { resolveIcon } from '../../lib/resolveIcon.js';
 import { getPluginDetailRoutePath, getPluginPanelRoutePath } from '../../lib/route-paths.js';
-import { ENGINEERING, PROFILE_MARKETPLACE, saveViewProfile } from '../../lib/view-profiles.js';
+import { ENGINEERING, PROFILE_MARKETPLACE, profileCatalogue, saveViewProfile } from '../../lib/view-profiles.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
 import { destinationLabels } from '../../lib/profile-destination-labels.js';
 import { layoutDestinations } from '../../lib/profile-destinations.js';
-import { useSidebarItems } from '../Sidebar.js';
+import { PluginSidebarSection, useSidebarItems } from '../Sidebar.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { SidebarNavRow, SidebarRail, type SidebarRailItem } from '../SidebarRail.js';
 import { ProfileBotsSection } from './ProfileBots.js';
 import { createAuthoredViewPage, getAuthoredViewPage, launchViewPageBuild, listAuthoredViewPages } from '../../lib/view-page-authoring.js';
 import { product } from '../../lib/product-client.js';
 import type { PageBuilder } from './use-view-page-build.js';
+import { MAX_PROFILE_BOT_PINS } from '@zana-ai/zcc-domain';
+import { resolveProfileBotPins } from '../../lib/profile-bots.js';
+import type { PluginSidebarSectionProps } from '@zana-ai/zcc-plugin-sdk';
 import { ProfileEditor } from './ProfileEditor.js';
 import type { ProfileShell } from './use-view-profiles.js';
 import './work-modes.css';
@@ -90,7 +93,40 @@ export function WorkModeEditor(shell: ProfileShell) {
 
 export function profileBotSection(shell: ProfileShell) {
   if (!shell.enabled || !shell.botDirectory.providers.length && !shell.profile.pinnedBots?.length) return undefined;
-  return <ProfileBotsSection key={shell.profile.id} profile={shell.profile} directory={shell.botDirectory} edit={() => shell.setEditor('pins')} />;
+  return <ViewBots key={shell.profile.id} shell={shell} />;
+}
+
+export function viewBotPins(shell: ProfileShell, contributorId: string): NonNullable<PluginSidebarSectionProps['viewPins']> {
+  const { profile, botDirectory: directory } = shell;
+  const pins = resolveProfileBotPins(profile, directory);
+  const directoryReady = !directory.loading && directory.errors.length === 0;
+  return {
+    ids: pins.filter(ref => ref.contributorId === contributorId).map(ref => ref.botId),
+    canAdd: pins.length < MAX_PROFILE_BOT_PINS && directoryReady,
+    edit: () => shell.setEditor('pins'),
+    set(botId, pinned) {
+      const latest = profileCatalogue(shell.modes).find(row => row.id === profile.id);
+      if (!latest || !directoryReady && latest.pinnedBots === undefined) return;
+      const existing = resolveProfileBotPins(latest, directory);
+      const others = existing.filter(ref => ref.contributorId !== contributorId || ref.botId !== botId);
+      if (pinned) {
+        if (others.length !== existing.length || existing.length >= MAX_PROFILE_BOT_PINS) return;
+        saveViewProfile({ ...latest, pinnedBots: [...existing, { contributorId, botId }] });
+      } else if (others.length !== existing.length) {
+        saveViewProfile({ ...latest, pinnedBots: others });
+      }
+    }
+  };
+}
+
+function ViewBots({ shell, ...controls }: { shell: ProfileShell } & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate'>) {
+  const { profile, botDirectory: directory } = shell;
+  const edit = () => shell.setEditor('pins');
+  const panel = directory.providers.length === 1 ? directory.providers[0] : undefined;
+  if (!panel?.experimental_sidebarSection) return <ProfileBotsSection profile={profile} directory={directory} edit={edit} />;
+  const to = getPluginPanelRoutePath({ pluginId: panel.pluginId, path: panel.path ?? panel.id });
+  return <PluginSidebarSection {...controls} panel={panel} Section={panel.experimental_sidebarSection}
+    active={false} to={to} id="collection:bots" viewProfileId={profile.id} viewPins={viewBotPins(shell, panel.pluginId)} />;
 }
 
 export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: ProfileShell; railVariant: 'expanded' | 'rail'; basic?: boolean }) {
@@ -102,12 +138,15 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
   const viewState = { viewProfileId: profile.id };
   const nativeIds = new Map(destinations.flatMap(row => row.nativeId ? [[row.nativeId, row.id] as const] : []));
   const pinnedBotsVisible = !basic && destinations.some(row => row.section === 'bots' && row.visible);
-  const native = useSidebarItems(railVariant, pinnedBotsVisible, { id: profile.id, ids: nativeIds });
+  const native = useSidebarItems(railVariant, true, { id: profile.id, ids: nativeIds });
   const nativeItems = new Map(native.items.map(row => [row.id, row]));
   const visibleLabels = destinationLabels(destinations.filter(row => row.visible));
   const moreLabels = destinationLabels(destinations.filter(row => !row.visible));
   const rows = basic ? destinations.filter(isBasicShortcut) : destinations;
   const items: SidebarRailItem[] = rows.flatMap((row): SidebarRailItem[] => {
+    // The expanded collection already provides its directory links.
+    if (!basic && pinnedBotsVisible && shell.botDirectory.providers.some(panel =>
+      row.id === 'panel:' + panel.pluginId + '/' + panel.id)) return [];
     const label = (row.visible ? visibleLabels : moreLabels).get(row.id) ?? row.label;
     const Icon = resolveIcon(row.icon);
     const icon = <Icon size={16} aria-hidden="true" />;
