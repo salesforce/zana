@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
-import { basename, join, posix, resolve } from 'node:path';
+import { basename, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as tinynod from './tinynod-pre-push-review.mjs';
 
@@ -691,6 +691,41 @@ export function runFullVerification({ oid, root = process.cwd(), run = spawnComm
   });
 }
 
+// CI runs some suites under a second vitest config because the root config excludes them
+// (for example packages/plugin-build/src/build-plugin-app.test.ts). The root run alone reports
+// "No test files found" for those, so route each selected file the root config does not include
+// to the extra config that does. Root-included files always stay on the root run, so the routing
+// never depends on the two include sets being disjoint. Files no config includes keep their
+// existing behavior (they stay on the root run). Suites CI runs under other configs, such as
+// plugins/tasks and plugins/provider-pi, are not routed yet.
+const EXTRA_TEST_CONFIGS = ['vitest.release-coverage.config.ts'];
+
+function listIncludedTests(snapshot, run, env, config, tests) {
+  const args = ['exec', 'vitest', 'list', '--filesOnly', ...(config ? ['--config', config] : []), ...tests];
+  const listed = run('pnpm', args, { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
+  if (listed.status !== 0) throw new Error(`could not list tests for ${config ?? 'the root vitest config'}`);
+  return new Set(String(listed.stdout ?? '').split('\n').map((line) => {
+    const path = line.trim().replaceAll('\\', '/');
+    return isAbsolute(path) ? relative(snapshot, path).replaceAll('\\', '/') : path;
+  }));
+}
+
+export function splitTestsByConfig(tests, snapshot, run, env) {
+  if (!tests.length) return { extra: [], rest: tests };
+  const rootIncluded = listIncludedTests(snapshot, run, env, undefined, tests);
+  const extra = [];
+  let candidates = tests.filter((test) => !rootIncluded.has(test));
+  for (const config of EXTRA_TEST_CONFIGS) {
+    if (!candidates.length) break;
+    const included = listIncludedTests(snapshot, run, env, config, candidates);
+    const matched = candidates.filter((test) => included.has(test));
+    if (matched.length) extra.push({ config, tests: matched });
+    candidates = candidates.filter((test) => !included.has(test));
+  }
+  const routed = new Set(extra.flatMap((group) => group.tests));
+  return { extra, rest: tests.filter((test) => !routed.has(test)) };
+}
+
 function guardTests(snapshot, run) {
   const result = run('fd', ['-e', 'ts', 'guard\\.test'], { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   if (result.status !== 0) throw new Error('could not list source-text guard tests');
@@ -716,8 +751,12 @@ export function runFastVerification({ oid, base, paths = [], root = process.cwd(
       if (tests.some((test) => test.startsWith(SLACK_BRIDGE))) time('slack-assets', () => prepareSlackAssets(snapshot, run, log, 'fast'));
       if (tests.length) {
         log(`pre-push: fast (est. ${tests.length} changed or colocated test${tests.length === 1 ? '' : 's'})`);
-        const testRun = time('tests', () => run('pnpm', ['exec', 'vitest', 'run', ...tests], { cwd: snapshot, stdio: 'inherit', env: withTestTimeoutScale(env) }));
-        if (testRun.status !== 0) throw new Error('verification failed: selected vitest tests');
+        const { extra, rest } = splitTestsByConfig(tests, snapshot, run, env);
+        const runs = [...(rest.length ? [{ args: [], tests: rest }] : []), ...extra.map(({ config, tests: configTests }) => ({ args: ['--config', config], tests: configTests }))];
+        for (const { args, tests: group } of runs) {
+          const testRun = time('tests', () => run('pnpm', ['exec', 'vitest', 'run', ...args, ...group], { cwd: snapshot, stdio: 'inherit', env: withTestTimeoutScale(env) }));
+          if (testRun.status !== 0) throw new Error('verification failed: selected vitest tests');
+        }
       }
     }
     const guards = guardTests(snapshot, run);
