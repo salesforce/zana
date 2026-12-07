@@ -47,8 +47,8 @@ it('opens, closes and lists plugin view windows through their IPC channels', asy
     [IPC.windows.closePluginView, target],
     [IPC.windows.listPluginViews],
     [IPC.windows.showInMain, '/projects/p1'],
-    [IPC.windows.openNew, undefined],
-    [IPC.windows.openNew, 'p1'],
+    [IPC.windows.openNew, undefined, undefined],
+    [IPC.windows.openNew, 'p1', undefined],
     [IPC.windows.leaveProject, 'settings'],
     [IPC.pluginApprovals.request, { pluginId: 'salesforce', title: 'Publish' }]
   ]);
