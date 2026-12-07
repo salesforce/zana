@@ -275,6 +275,7 @@ it('installs dependencies and runs changed tests plus direct colocated tests', (
       ['pnpm', ['install', '--frozen-lockfile', '--prefer-offline']],
       ['pnpm', ['run', 'typecheck']],
       ['pnpm', ['--filter', 'zcc-plugin-slack-bridge-2ff2', 'package']],
+      ['pnpm', ['exec', 'vitest', 'list', '--filesOnly', 'plugins/slack-bridge-2ff2/src/index.test.ts']],
       ['pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--config', 'vitest.release-coverage.config.ts', 'plugins/slack-bridge-2ff2/src/index.test.ts']],
       ['pnpm', ['exec', 'vitest', 'run', 'plugins/slack-bridge-2ff2/src/index.test.ts']],
       ['fd', ['-e', 'ts', 'guard\\.test']],
@@ -385,9 +386,10 @@ it('selects colocated test files with every supported script extension', () => {
 it.each([
   ['install', 5, 'snapshot dependency install failed'],
   ['typecheck', 6, 'verification failed: pnpm run typecheck'],
-  ['extra-config test listing', 7, 'could not list tests for vitest.release-coverage.config.ts'],
-  ['selected vitest', 8, 'verification failed: selected vitest tests'],
-  ['guard discovery', 9, 'could not list source-text guard tests'],
+  ['root test listing', 7, 'could not list tests for the root vitest config'],
+  ['extra-config test listing', 8, 'could not list tests for vitest.release-coverage.config.ts'],
+  ['selected vitest', 9, 'verification failed: selected vitest tests'],
+  ['guard discovery', 10, 'could not list source-text guard tests'],
 ])('fast verification fails when %s fails', (_stage, failedCall, message) => {
   const root = mkdtempSync(join(tmpdir(), 'zana-push-fast-failure-'));
   let calls = 0;
@@ -1502,33 +1504,50 @@ describe('test timeout scale and retry in pre-push (#693)', () => {
 });
 
 describe('splitTestsByConfig', () => {
-  const list = (stdout: string, status = 0) => vi.fn(() => ({ status, stdout }));
+  const CONFIG = 'vitest.release-coverage.config.ts';
+  // Answers `vitest list` per config: `byConfig[config ?? 'root']` is the stdout for that config.
+  const lister = (byConfig: Record<string, string>, status = 0) => vi.fn((_command, args: string[]) => {
+    const at = args.indexOf('--config');
+    return { status, stdout: byConfig[at === -1 ? 'root' : args[at + 1]] ?? '' };
+  });
+  const APP = 'packages/plugin-build/src/build-plugin-app.test.ts';
 
-  it('routes tests the extra config includes away from the root run', () => {
-    const run = list('packages/plugin-build/src/build-plugin-app.test.ts\n');
-    const tests = ['apps/server/src/a.test.ts', 'packages/plugin-build/src/build-plugin-app.test.ts'];
-    expect(splitTestsByConfig(tests, '/snap', run, {})).toEqual({
-      extra: [{ config: 'vitest.release-coverage.config.ts', tests: ['packages/plugin-build/src/build-plugin-app.test.ts'] }],
+  it('routes a test only the extra config includes away from the root run', () => {
+    const run = lister({ root: 'apps/server/src/a.test.ts\n', [CONFIG]: `${APP}\n` });
+    expect(splitTestsByConfig(['apps/server/src/a.test.ts', APP], '/snap', run, {})).toEqual({
+      extra: [{ config: CONFIG, tests: [APP] }],
       rest: ['apps/server/src/a.test.ts'],
     });
-    expect(run).toHaveBeenCalledWith('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--config', 'vitest.release-coverage.config.ts', ...tests], expect.objectContaining({ cwd: '/snap' }));
+    expect(run).toHaveBeenCalledWith('pnpm', ['exec', 'vitest', 'list', '--filesOnly', 'apps/server/src/a.test.ts', APP], expect.objectContaining({ cwd: '/snap' }));
+    expect(run).toHaveBeenCalledWith('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--config', CONFIG, APP], expect.objectContaining({ cwd: '/snap' }));
   });
 
-  it('normalizes Windows separators in listed paths', () => {
-    const run = list('packages\\plugin-build\\src\\build-plugin-app.test.ts\r\n');
-    expect(splitTestsByConfig(['packages/plugin-build/src/build-plugin-app.test.ts'], '/snap', run, {}).rest).toEqual([]);
+  it('keeps a test on the root run when both configs include it', () => {
+    const run = lister({ root: `${APP}\n`, [CONFIG]: `${APP}\n` });
+    expect(splitTestsByConfig([APP], '/snap', run, {})).toEqual({ extra: [], rest: [APP] });
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves everything on the root run when the extra config includes nothing', () => {
-    expect(splitTestsByConfig(['apps/server/src/a.test.ts'], '/snap', list(''), {})).toEqual({ extra: [], rest: ['apps/server/src/a.test.ts'] });
+  it('normalizes Windows separators and absolute paths in listed output', () => {
+    const windows = lister({ [CONFIG]: 'packages\\plugin-build\\src\\build-plugin-app.test.ts\r\n' });
+    expect(splitTestsByConfig([APP], '/snap', windows, {}).rest).toEqual([]);
+    const absolute = lister({ [CONFIG]: `${process.cwd()}/${APP}\n` });
+    expect(splitTestsByConfig([APP], process.cwd(), absolute, {})).toEqual({ extra: [{ config: CONFIG, tests: [APP] }], rest: [] });
+  });
+
+  it('leaves everything on the root run when no config includes the tests', () => {
+    expect(splitTestsByConfig(['a.test.ts'], '/snap', lister({}), {})).toEqual({ extra: [], rest: ['a.test.ts'] });
     expect(splitTestsByConfig(['a.test.ts'], '/snap', vi.fn(() => ({ status: 0 })), {})).toEqual({ extra: [], rest: ['a.test.ts'] });
   });
 
   it('does not list when no tests are selected and throws when listing fails', () => {
-    const run = list('');
+    const run = lister({});
     expect(splitTestsByConfig([], '/snap', run, {})).toEqual({ extra: [], rest: [] });
     expect(run).not.toHaveBeenCalled();
-    expect(() => splitTestsByConfig(['a.test.ts'], '/snap', list('', 1), {})).toThrow('could not list tests for vitest.release-coverage.config.ts');
+    expect(() => splitTestsByConfig(['a.test.ts'], '/snap', lister({}, 1), {})).toThrow('could not list tests for the root vitest config');
+    let calls = 0;
+    const failsOnExtra = vi.fn(() => ({ status: (calls += 1) === 2 ? 1 : 0, stdout: '' }));
+    expect(() => splitTestsByConfig(['a.test.ts'], '/snap', failsOnExtra, {})).toThrow(`could not list tests for ${CONFIG}`);
   });
 });
 
@@ -1536,7 +1555,7 @@ it('runs a selected test under the config that includes it instead of the root c
   const root = mkdtempSync(join(tmpdir(), 'zana-push-fast-extra-config-'));
   const run = vi.fn((command, args) => {
     if (command === 'fd') return { status: 0, stdout: '' };
-    if (args.includes('list')) return { status: 0, stdout: 'packages/plugin-build/src/build-plugin-app.test.ts\n' };
+    if (args.includes('list')) return { status: 0, stdout: args.includes('--config') ? 'packages/plugin-build/src/build-plugin-app.test.ts\n' : 'apps/server/src/service.test.ts\n' };
     return { status: 0 };
   });
   try {

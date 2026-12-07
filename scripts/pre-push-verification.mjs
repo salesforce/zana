@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
-import { basename, join, posix, resolve } from 'node:path';
+import { basename, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as tinynod from './tinynod-pre-push-review.mjs';
 
@@ -693,22 +693,37 @@ export function runFullVerification({ oid, root = process.cwd(), run = spawnComm
 
 // CI runs some suites under a second vitest config because the root config excludes them
 // (for example packages/plugin-build/src/build-plugin-app.test.ts). The root run alone reports
-// "No test files found" for those, so route each selected file to the config that includes it.
+// "No test files found" for those, so route each selected file the root config does not include
+// to the extra config that does. Root-included files always stay on the root run, so the routing
+// never depends on the two include sets being disjoint. Files no config includes keep their
+// existing behavior (they stay on the root run). Suites CI runs under other configs, such as
+// plugins/tasks and plugins/provider-pi, are not routed yet.
 const EXTRA_TEST_CONFIGS = ['vitest.release-coverage.config.ts'];
 
+function listIncludedTests(snapshot, run, env, config, tests) {
+  const args = ['exec', 'vitest', 'list', '--filesOnly', ...(config ? ['--config', config] : []), ...tests];
+  const listed = run('pnpm', args, { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
+  if (listed.status !== 0) throw new Error(`could not list tests for ${config ?? 'the root vitest config'}`);
+  return new Set(String(listed.stdout ?? '').split('\n').map((line) => {
+    const path = line.trim().replaceAll('\\', '/');
+    return isAbsolute(path) ? relative(snapshot, path).replaceAll('\\', '/') : path;
+  }));
+}
+
 export function splitTestsByConfig(tests, snapshot, run, env) {
+  if (!tests.length) return { extra: [], rest: tests };
+  const rootIncluded = listIncludedTests(snapshot, run, env, undefined, tests);
   const extra = [];
-  let rest = tests;
+  let candidates = tests.filter((test) => !rootIncluded.has(test));
   for (const config of EXTRA_TEST_CONFIGS) {
-    if (!rest.length) break;
-    const listed = run('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--config', config, ...rest], { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
-    if (listed.status !== 0) throw new Error(`could not list tests for ${config}`);
-    const included = new Set(String(listed.stdout ?? '').split('\n').map((line) => line.trim().replaceAll('\\', '/')));
-    const matched = rest.filter((test) => included.has(test));
+    if (!candidates.length) break;
+    const included = listIncludedTests(snapshot, run, env, config, candidates);
+    const matched = candidates.filter((test) => included.has(test));
     if (matched.length) extra.push({ config, tests: matched });
-    rest = rest.filter((test) => !included.has(test));
+    candidates = candidates.filter((test) => !included.has(test));
   }
-  return { extra, rest };
+  const routed = new Set(extra.flatMap((group) => group.tests));
+  return { extra, rest: tests.filter((test) => !routed.has(test)) };
 }
 
 function guardTests(snapshot, run) {
