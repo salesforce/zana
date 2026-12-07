@@ -67,7 +67,7 @@ it('binds linking to the canonical origin, a fresh GitHub session and the same a
   expect(exchangeGoogleIdentity).not.toHaveBeenCalled();
 
   vi.mocked(requireSession).mockResolvedValueOnce(account);
-  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce('google');
+  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce({ subject: 'google', grant: 'sealed' });
   vi.mocked(completeGoogleLogin).mockResolvedValueOnce({ sessionId: 'session', cookieValue: 'signed-session', expiresAt: Date.now() + 3600_000 });
   const completed = await callback(arrival(started, { code: 'two' }));
   expect(completed.status).toBe(303);
@@ -75,7 +75,7 @@ it('binds linking to the canonical origin, a fresh GitHub session and the same a
   expect(completed.headers.get('set-cookie')).toContain('zcc_session=signed-session');
   expect(completed.headers.get('set-cookie')).toContain('Max-Age=0');
   expect(completed.headers.get('cache-control')).toBe('no-store');
-  expect(completeGoogleLogin).toHaveBeenCalledExactlyOnceWith('google', account.id);
+  expect(completeGoogleLogin).toHaveBeenCalledExactlyOnceWith('google', account.id, 'sealed');
 });
 
 it('preserves a local return and handles provider outcomes without leaking errors', async () => {
@@ -92,7 +92,7 @@ it('preserves a local return and handles provider outcomes without leaking error
   expect((await callback(arrival(started, { code: 'x'.repeat(4097) }))).status).toBe(400);
   expect(exchangeGoogleIdentity).not.toHaveBeenCalled();
 
-  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce('existing');
+  vi.mocked(exchangeGoogleIdentity).mockResolvedValueOnce({ subject: 'existing', grant: undefined });
   vi.mocked(completeGoogleLogin).mockRejectedValueOnce(new GoogleIdentityConflict());
   expect((await callback(arrival(started, { code: 'one' }))).status).toBe(409);
 

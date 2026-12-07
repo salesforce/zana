@@ -1,0 +1,14 @@
+{
+  "name": "@zcc-ext/google-calendar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "zcc": ">=2.7.0", "zccPluginSdk": ">=0.1.0" },
+  "zcc": {
+    "name": "Google Calendar",
+    "description": "Read your primary calendar through your signed-in Zana account.",
+    "branding": { "icon": "CalendarDays" },
+    "server": "./server.mjs",
+    "app": "./app.js"
+  }
+}

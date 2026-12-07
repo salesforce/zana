@@ -28,6 +28,7 @@ export const users = sqliteTable('users', {
 export const authIdentities = sqliteTable('auth_identities', {
   issuer: text('issuer').notNull(),
   subject: text('subject').notNull(),
+  calendarGrant: text('calendar_grant'),
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' })
 }, table => [
   primaryKey({ columns: [table.issuer, table.subject] }),

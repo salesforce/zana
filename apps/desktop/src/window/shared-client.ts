@@ -156,13 +156,28 @@ export class SharedClient {
     this.assetsWindow?.destroy();
     this.assetsWindow = null;
   }
-  signIn(): Promise<void> {
+  async googleCalendar(start?: number, end?: number) {
+    if (this.signingOut) return {state:'disconnected'};
+    const signal = this.assetsSession.signal;
+    const [cookie] = await this.clientSession().cookies.get({url:ACCOUNT, name:'zcc_session'});
+    signal.throwIfAborted();
+    if (!cookie) return {state:'disconnected'};
+    const url = new URL('/api/connectors/google/calendar/', ACCOUNT);
+    url.search = start === undefined ? 'status=1' : new URLSearchParams({start:String(start),end:String(end)}).toString();
+    const response = await fetch(url,{headers:{Cookie:'zcc_session=' + cookie.value}, redirect:'error',
+      signal:AbortSignal.any([signal,AbortSignal.timeout(25_000)])});
+    if (!response.ok) { await response.body?.cancel(); return {state:response.status === 401 ? 'disconnected' : 'unavailable'}; }
+    const agenda = await readAccountJson(response, 256*1024);
+    signal.throwIfAborted();
+    return agenda;
+  }
+  signIn(calendar = false): Promise<void> {
     if (this.signingOut) return Promise.reject(new Error('Sign-out is in progress'));
     if (this.login) return this.login.promise;
     const controller = new AbortController();
     const promise = (async () => {
       try {
-        const result = await signInWithBrowser({ fetch: (url, init) => this.clientSession().fetch(url, init), openExternal: url => shell.openExternal(url) }, controller.signal);
+        const result = await signInWithBrowser({ fetch: (url, init) => this.clientSession().fetch(url, init), openExternal: url => shell.openExternal(url) }, controller.signal, calendar);
         controller.signal.throwIfAborted();
         await this.clientSession().cookies.set({ url: ACCOUNT, name: 'zcc_session', value: result.cookieValue,
           path: '/', secure: true, httpOnly: true, sameSite: 'lax', expirationDate: result.expiresAt / 1000 });

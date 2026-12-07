@@ -54,6 +54,7 @@ import { registerTerminalAttachmentIpc } from './ipc/terminal-attachments.js';
 import { cliHostProblem, teamHostProblem } from './ipc/cli-host-guard.js';
 import { SHARED_PRODUCT_EVENTS } from '@zana-ai/zcc-contracts/shared-product';
 import { registerConnectIpc } from './ipc/connect.js';
+import { startGoogleCalendarBroker } from './window/google-calendar-broker.js';
 import { SharedClient, allowsSharedNavigation } from './window/shared-client.js';
 import { createHistoryProviders, invalidateHarnessModelCatalog } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { RendererReadiness } from './window/renderer-readiness.js';
@@ -10002,9 +10003,13 @@ async function bootstrap() {
   await runStartupMigration();
 }
 
+let stopGoogleCalendar: (() => void) | undefined;
 async function bootstrapNormal() {
   if (normalBootstrapStarted) return;
   normalBootstrapStarted = true;
+  try {
+    stopGoogleCalendar = await startGoogleCalendarBroker(electronZccDataDir(), (start, end) => sharedClient.googleCalendar(start,end), () => sharedClient.signIn(true));
+  } catch { console.warn('Google Calendar desktop connection is unavailable'); }
   // Repair PATH before startup reconciliation shells out to tmux. Finder/Dock
   // launches otherwise miss Homebrew paths and silently fail to find sessions.
   ensureProcessPath();
@@ -11883,3 +11888,5 @@ app.on('web-contents-created', (_e, contents) => {
 app.on('child-process-gone', (_event, details) => {
   logMainError('child-process-gone', details.type + ':' + details.reason);
 });
+
+app.once('will-quit', () => stopGoogleCalendar?.());

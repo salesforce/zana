@@ -1515,6 +1515,8 @@ importers:
 
   plugins/google-analytics: {}
 
+  plugins/google-calendar: {}
+
   plugins/harness-claude:
     devDependencies:
       '@zana-ai/zcc-plugin-sdk':

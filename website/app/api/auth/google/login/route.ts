@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const config = googleAuthConfig();
   if (!config) return jsonError('google_unavailable', 'Google sign-in is unavailable', 503);
-  const { url, cookie } = beginGoogleAuth(config, new URL(req.url).searchParams.get('returnTo') ?? '/connect/');
+  const { url, cookie } = beginGoogleAuth(config, new URL(req.url).searchParams.get('returnTo') ?? '/connect/', undefined, new URL(req.url).searchParams.get('calendar') === 'connect');
   const res = NextResponse.redirect(url, 302);
   res.headers.append('Set-Cookie', cookie);
   return res;

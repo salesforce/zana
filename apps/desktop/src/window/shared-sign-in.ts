@@ -10,7 +10,7 @@ const CLOCK_SKEW = 60_000;
 export async function signInWithBrowser(deps: {
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   openExternal: (url: string) => Promise<void>;
-}, signal: AbortSignal): Promise<{ cookieValue: string; expiresAt: number }> {
+}, signal: AbortSignal, calendar = false): Promise<{ cookieValue: string; expiresAt: number }> {
   async function request(action: string, body: unknown) {
     signal.throwIfAborted();
     const response = await deps.fetch(`${SHARED_ACCOUNT}/api/connect/desktop/${action}/`, {
@@ -44,7 +44,9 @@ export async function signInWithBrowser(deps: {
   // Service timestamps use a different clock; never extend the local polling budget.
   const deadline = Math.min(login.expiresAt, Date.now() + LOGIN_TTL);
   // Construct the URL from a fixed origin, never a service-supplied redirect.
-  await deps.openExternal(`${SHARED_ACCOUNT}/connect/?desktop=${login.userCode}`);
+  const returnTo = '/connect/?desktop=' + login.userCode;
+  const path = calendar ? '/api/auth/google/login/?' + new URLSearchParams({calendar:'connect', returnTo}) : returnTo;
+  await deps.openExternal(SHARED_ACCOUNT + path);
   while (Date.now() < deadline) {
     const result = await request('poll', { deviceCode: login.deviceCode });
     if (result?.pending === true) { await delay(3000, undefined, { signal }); continue; }

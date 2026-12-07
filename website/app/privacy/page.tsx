@@ -17,8 +17,8 @@ export default function PrivacyPage() {
 
       <section aria-labelledby="google-sign-in">
         <h2 id="google-sign-in">Google sign-in</h2>
-        <p>If you choose Google sign-in, Zana Connect exchanges the authorization code for a Google ID token and verifies it. It requests the <code>openid</code> scope. Zana keeps Google’s stable account identifier and issuer in its account database to sign you in and, if you explicitly link Google to an existing account, preserve that account and its settings.</p>
-        <p>Zana does not retain Google ID, access, or refresh tokens. It does not request access to Gmail, Calendar, Drive, or Contacts for Connect sign-in. Zana uses Google sign-in data only to authenticate you and manage the identity you linked. It does not sell that data or use it for advertising, analytics, or AI training. Our hosting and database providers process this information for us to operate the service.</p>
+        <p>If you choose Google sign-in, Zana Connect exchanges the authorization code for a Google ID token and verifies it. It requests the <code>openid</code> scope for sign-in and read-only Calendar event access for the optional agenda connection. Zana keeps Google’s stable account identifier and issuer in its account database to sign you in and, if you explicitly link Google to an existing account, preserve that account and its settings.</p>
+        <p>If you grant Calendar access, Zana stores an encrypted Google refresh token for your account. Zana uses it to read event titles and times from your primary calendar for the agenda and for agents you authorize. When an agent reads your calendar, the returned event details become available to that agent and its configured model provider. You can revoke this permission in your Google Account’s third-party connections. Zana does not sell Google user data or use it for advertising or AI training. Our hosting and database providers process this information for us to operate the service.</p>
       </section>
 
       <section aria-labelledby="connect-data">
