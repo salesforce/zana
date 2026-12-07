@@ -19,3 +19,13 @@ it('enforces a unique identity per provider and cascades account deletion on bot
     expect(schema.users.githubLogin.notNull).toBe(false);
   }
 });
+
+it('links connector grants to the owning Zana user in each database', () => {
+  const configs = [postgresTable(postgres.googleCalendarConnections), sqliteTable(sqlite.googleCalendarConnections)];
+  for (const table of configs) {
+    expect(table.foreignKeys[0].onDelete).toBe('cascade');
+    const reference = table.foreignKeys[0].reference();
+    expect(reference.columns.map(column=>column.name)).toEqual(['user_id']);
+    expect(reference.foreignColumns.map(column=>column.name)).toEqual(['id']);
+  }
+});

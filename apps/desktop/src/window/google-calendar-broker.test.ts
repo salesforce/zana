@@ -1,8 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { startGoogleCalendarBroker } from './google-calendar-broker.js';
+import { registerGoogleCalendarBroker, startGoogleCalendarBroker } from './google-calendar-broker.js';
 import register from '../../../../plugins/zana-google-connector/server.mjs';
 
 it('serves the same account agenda to the desktop and its registered agent tool', async () => {
@@ -10,7 +10,7 @@ it('serves the same account agenda to the desktop and its registered agent tool'
   const event = { id: '1', title: 'Project review', when: '2026-12-07T12:00:00Z', allDay: false };
   const read = vi.fn().mockResolvedValue({ state: 'connected', items: [event], more: false });
   const connect = vi.fn().mockResolvedValue(undefined);
-  const stop = await startGoogleCalendarBroker(dir, read, connect, async () => ({state:"disconnected"}));
+  const stop = await startGoogleCalendarBroker(dir, {googleCalendar:read, authorizeCalendar:connect, disconnectCalendar:async () => ({state:'disconnected'})});
   vi.stubEnv('ZCC_DATA_DIR', dir);
   try {
     const method = vi.fn();
@@ -31,5 +31,43 @@ it('serves the same account agenda to the desktop and its registered agent tool'
     stop();
     vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('handles owner actions, unavailable reads and cleanup with the Electron lifecycle', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'zana-calendar-owner-'));
+  const on = vi.fn();
+  const account = {
+    googleCalendar:vi.fn().mockResolvedValue({state:'connected',account:'calendar@example.test'}),
+    disconnectCalendar:vi.fn().mockResolvedValue({state:'disconnected'}),
+    authorizeCalendar:vi.fn().mockResolvedValue(undefined)
+  };
+  const warn = vi.spyOn(console,'warn').mockImplementation(() => {});
+  try {
+    await registerGoogleCalendarBroker({on}, dir, account);
+    expect(on).toHaveBeenCalledWith('will-quit',expect.any(Function));
+    const {port,token} = JSON.parse(await readFile(join(dir,'google-calendar-desktop.json'),'utf8'));
+    const post = (path:string) => fetch('http://127.0.0.1:' + port + path, {method:'POST',headers:{Authorization:'Bearer ' + token}});
+    expect(await (await post('/status')).json()).toEqual({state:'connected',account:'calendar@example.test'});
+    expect(await (await post('/connect')).json()).toEqual({state:'opened'});
+    expect(await (await post('/disconnect')).json()).toEqual({state:'disconnected'});
+    expect(account.authorizeCalendar).toHaveBeenCalledOnce();
+    expect(account.disconnectCalendar).toHaveBeenCalledOnce();
+    expect((await post('/events?start=1&end=0')).status).toBe(400);
+    expect((await post('/events')).status).toBe(400);
+    expect((await post('/other')).status).toBe(400);
+    expect((await fetch('http://127.0.0.1:' + port + '/status')).status).toBe(403);
+    account.googleCalendar.mockRejectedValueOnce(new Error('offline'));
+    expect((await post('/events?start=0&end=100')).status).toBe(503);
+
+    const file = join(dir,'file');
+    await writeFile(file,'');
+    await registerGoogleCalendarBroker({on}, file, account);
+    expect(warn).toHaveBeenCalledWith('Google Calendar desktop connection is unavailable');
+    expect(on).toHaveBeenCalledOnce();
+  } finally {
+    on.mock.calls[0]?.[1]();
+    warn.mockRestore();
+    await rm(dir,{recursive:true,force:true});
   }
 });
