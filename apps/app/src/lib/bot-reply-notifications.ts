@@ -12,6 +12,7 @@ export interface BotReply {
   name: string;
   title: string;
   lastAnswerSeq: number;
+  sourceSeq?: number;
 }
 
 export const BotReplyNotifications = createContext<BotReply[]>([]);

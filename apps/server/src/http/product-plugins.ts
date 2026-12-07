@@ -283,9 +283,9 @@ export function createAttachedProductPluginService(
       if (!row) return null;
       return toPluginThreadSummary(row);
     },
-    listThreadEvents: async ({ threadId, limit, types, order }) => {
+    listThreadEvents: async ({ threadId, limit, beforeSeq, types, order }) => {
       const cap = Math.min(500, Math.max(1, Math.floor(limit ?? 500)));
-      const rows = listConversationThreadEventsWindow(ctx.db, threadId, { limit: cap, ...(types?.length && { type: types }) });
+      const rows = listConversationThreadEventsWindow(ctx.db, threadId, { limit: cap, beforeSeq, ...(types?.length && { type: types }) });
       const mapped = rows.map((row) => ({
         seq: row.sequence,
         createdAt: row.createdAt,

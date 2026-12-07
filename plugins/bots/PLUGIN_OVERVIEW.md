@@ -31,7 +31,7 @@ Save a login, card or contact and choose the bots that may use it. Select **All 
 
 In a bot's **Settings → Project and access**, choose **Machine** when the Project has a checkout on more than one enrolled machine. The selected machine runs Home and the work started there. If it goes offline, try again when it reconnects. Changing the machine of an idle bot opens a new chat and keeps the earlier chat in history.
 
-A bot can be reached from any Project. Its Home uses its configured Project and machine, or the Default Project. Home and jobs started in Home run with **full** access. A personal topic runs on the local machine in a local Project. Its jobs inherit that topic’s provider and permissions.
+A bot can be reached from any Project. Its Home uses its configured Project and machine, or the Default Project. Home and jobs started in Home run with **full** access. A topic opened with **New chat** runs on the local machine in a local Project. A reply thread uses the bot’s configured Project and machine. Its jobs inherit that topic’s provider and permissions.
 
 Start one turn in a new topic before scheduling AI work there. The saved routine keeps that turn’s execution permissions when the topic changes mode later. Fixed reminders can be created immediately. For recurring schedules with an explicit time zone, a time skipped by daylight saving is skipped for that day, and a repeated local time fires at its first occurrence.
 
@@ -39,7 +39,7 @@ Home and each topic can check their own background assignments with `bot_job_sta
 
 In a conversation that was open before the tool became available, its shell exposes the same check through `zcc bots job status <child-thread-id> --file reports/brief.pdf --json`. The originating conversation supplies the caller identity automatically.
 
-Click a bot in the sidebar to open its native Home thread. The bot title opens its profile, and the standard agent composer starts discussions. Each new message starts a local topic using the bot’s provider. Replies, requested jobs and topic reminders stay together in the side panel. Independent Home updates appear as separate messages. Earlier Home messages remain in the transcript. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.
+Click a bot in the sidebar to open its Home conversation. Send a message or a follow-up in the main composer and read the answer there. Independent updates appear in the same conversation. Hover over a bot answer or update, or tab to its speech-bubble button, and choose **Continue in thread** to open a draft in the side panel. On touch screens, the button is always available. Sending the first reply starts the thread. Choose **View thread** under the original message to return to it. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.
 
 ## Zana Helper
 

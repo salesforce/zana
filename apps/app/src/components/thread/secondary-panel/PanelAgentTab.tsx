@@ -1,5 +1,5 @@
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ExternalLink, MessageSquare } from 'lucide-react';
 import { PluginAssistantContext, PluginAssistantPageContext } from '../../../plugins/plugin-assistant-context.js';
@@ -56,6 +56,7 @@ export function PanelAgentTab({
   draftSessionKey,
   pluginPanel,
   capturePageContext,
+  leadingContent,
   onCreated,
   onOpenConversation
 }: {
@@ -74,6 +75,7 @@ export function PanelAgentTab({
   draftSessionKey?: string;
   pluginPanel?: { pluginId: string; panel: string; view?: string };
   capturePageContext?: () => PluginPageContext;
+  leadingContent?: ReactNode;
   onCreated: (threadId: string) => void;
   onOpenConversation?: (conversation: PanelConversation) => void;
 }) {
@@ -85,7 +87,7 @@ export function PanelAgentTab({
         <Suspense fallback={null}>
           <PluginAssistantPageContext.Provider value={capturePageContext ?? null}>
           <PluginAssistantContext.Provider value={pluginPanel?.pluginId ?? null}>
-            <ThreadDetailLazy threadId={threadId} embedded />
+            <ThreadDetailLazy threadId={threadId} embedded leadingContent={leadingContent} />
           </PluginAssistantContext.Provider>
           </PluginAssistantPageContext.Provider>
         </Suspense>

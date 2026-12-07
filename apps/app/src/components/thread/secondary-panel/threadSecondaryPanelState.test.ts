@@ -485,6 +485,26 @@ describe('openAgentDraft', () => {
     expect(openAgentDraft(second, { title: 'Agent', draft: 'x' }).tabs[0]!.draftRevision).toBe(2);
   });
 
+  it('keeps a bot reply draft in its tab until submission and persists only the started thread', () => {
+    const id = 'bot-reply:31';
+    const initial = addClosableTab(emptySecondaryPanelState(), {
+      id, kind: 'agent', title: 'Scout · The build passed', botReplySourceSeq: 31,
+      draftBotReply: { sourceSeq: 31, text: 'The build passed.' }
+    });
+    const typed = patchClosableTab(initial, id, { draft: 'What changed?' });
+    expect(typed.tabs[0]?.draft).toBe('What changed?');
+    const hidden = closeSecondaryPanel(typed);
+    expect(activateClosableTab(hidden, id).tabs[0]?.draft).toBe('What changed?');
+    expect(openAgentDraft(typed, { title: 'Regular agent', draft: 'Different work' }).tabs).toHaveLength(2);
+    persistSecondaryPanelState('bot-reply-safety', typed);
+    expect(loadSecondaryPanelState('bot-reply-safety').tabs).toEqual([]);
+    const started = patchClosableTab(typed, id, { threadId: 'topic', draft: undefined, draftBotReply: undefined });
+    persistSecondaryPanelState('bot-reply-safety', started);
+    expect(loadSecondaryPanelState('bot-reply-safety').tabs).toEqual([{
+      id, kind: 'agent', title: 'Scout · The build passed', botReplySourceSeq: 31, threadId: 'topic'
+    }]);
+  });
+
   it('never touches a started conversation and never persists the draft', () => {
     const started = addClosableTab(emptySecondaryPanelState(), { kind: 'agent', title: 'Chat', threadId: 't1' });
     const selection = { version: 1 as const, path: 'README.md', text: 'Private snapshot' };

@@ -387,6 +387,8 @@ export interface PluginSdkThreadEventRow {
 
 export interface PluginSdkThreadEventListArgs {
   threadId: string;
+  /** Read events strictly before this sequence. */
+  beforeSeq?: number;
   limit?: number;
   types?: readonly string[];
   order?: 'asc' | 'desc';

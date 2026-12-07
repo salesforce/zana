@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { PluginSdkThreadEventRow, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
-import type { Bot } from './model.js';
+import { BotValidationError, type Bot, type BotTopic } from './model.js';
 
-export type FeedRoot = { author: 'user' | 'bot'; text: string; imagePaths?: string[] };
+export type FeedRoot = NonNullable<BotTopic['root']>;
 export type FeedPost = FeedRoot & {
   id: string;
   at?: number;
@@ -25,6 +25,53 @@ export function noticeKey(homeId: string, seq: number): string {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
+function eventPayload(row: PluginSdkThreadEventRow) {
+  const data = record(row.payload);
+  return record(data.event ?? data);
+}
+
+export function replyTitle(text: string) {
+  return text.replace(/\s+/gu, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/gu, '').trim().slice(0, 80) || 'Bot conversation';
+}
+
+export async function homeReplySource(threads: Threads, bot: Bot, pluginId: string, sourceSeq: number) {
+  const home = bot.mainThreadId;
+  if (!home) throw new BotValidationError('Open the bot conversation first.');
+  const requestId = noticeKey(home, sourceSeq);
+  const existing = bot.topics?.find(topic => topic.requestId === requestId && topic.root?.author === 'bot');
+  if (existing?.root) return { root: existing.root, requestId, at: existing.createdAt, threadId: existing.threadId };
+
+  const [row] = await threads.events.list({ threadId: home, beforeSeq: sourceSeq + 1,
+    types: ['item/completed', 'system/plugin/message'], limit: 1, order: 'desc' });
+  if (row?.seq !== sourceSeq) throw new BotValidationError('This bot message is no longer available.');
+  const payload = eventPayload(row);
+  const item = record(payload.item);
+  const notice = row.type === 'system/plugin/message' && payload.pluginId === pluginId;
+  const answer = row.type === 'item/completed' && item.type === 'agentMessage' && item.phase !== 'commentary';
+  const text = notice ? payload.text : answer ? item.text : undefined;
+  if (typeof text !== 'string' || !text.trim()) throw new BotValidationError('Choose a bot answer or update to continue.');
+  const turnId = record(payload.scope).turnId;
+  const question = answer && typeof turnId === 'string'
+    ? await originalQuestion(threads, home, sourceSeq, turnId) : undefined;
+  const root: FeedRoot = { author: 'bot', text: text.slice(0, 16_000), sourceSeq, ...(question && { question }) };
+  return { root, requestId, at: row.createdAt, threadId: undefined };
+}
+
+async function originalQuestion(threads: Threads, threadId: string, beforeSeq: number, turnId: string) {
+  const events = await threads.events.list({ threadId, beforeSeq, limit: 500, order: 'desc',
+    types: ['turn/input/accepted', 'client/turn/requested'] });
+  const accepted = events.filter(row => row.type === 'turn/input/accepted').map(eventPayload)
+    .filter(data => record(data.scope).turnId === turnId);
+  const first = accepted.at(-1)?.clientRequestId;
+  if (typeof first !== 'string') return undefined;
+  const request = events.filter(row => row.type === 'client/turn/requested').map(eventPayload)
+    .find(data => data.requestId === first);
+  if (!Array.isArray(request?.input)) return undefined;
+  return request.input.map(record).flatMap(part =>
+    part.type === 'text' && part.visibility !== 'agent-only' && typeof part.text === 'string' ? [part.text] : []
+  ).join('\n').trim().slice(0, 8000) || undefined;
+}
+
 export async function homeNotices(threads: Threads, bot: Bot, pluginId: string): Promise<FeedPost[]> {
   const home = bot.mainThreadId;
   if (!home) return [];
@@ -44,7 +91,7 @@ export function countReplies(rows: PluginSdkThreadEventRow[]) {
   const truncated = rows.length === 500;
   // Count in sequence order. The original post is the first message in a complete window.
   for (const row of [...rows].sort((a, b) => a.seq - b.seq)) {
-    const payload = record(row.payload);
+    const payload = eventPayload(row);
     const item = record(payload.item);
     let author: 'bot' | 'user' | undefined;
     if (row.type === 'turn/input/accepted') author = 'user';
@@ -62,9 +109,16 @@ export function countReplies(rows: PluginSdkThreadEventRow[]) {
 export async function conversationFeed(threads: Threads, bot: Bot, pluginId: string, limit: number) {
   const notices = await homeNotices(threads, bot, pluginId);
   const roots = new Map(notices.map(row => [row.id, row]));
+  const threadsBySource: Array<{ sourceSeq: number; threadId: string; lastAnswerSeq: number }> = [];
   for (const topic of bot.topics ?? []) {
     if (!topic.root || !topic.threadId) continue;
     const existing = roots.get(topic.requestId);
+    if (topic.root.sourceSeq !== undefined && !existing) {
+      if (bot.mainThreadId && noticeKey(bot.mainThreadId, topic.root.sourceSeq) === topic.requestId) {
+        threadsBySource.push({ sourceSeq: topic.root.sourceSeq, threadId: topic.threadId, lastAnswerSeq: 0 });
+      }
+      continue;
+    }
     roots.set(topic.requestId, { ...existing, ...topic.root, id: topic.requestId, threadId: topic.threadId,
       at: existing?.at ?? topic.createdAt });
   }
@@ -78,5 +132,14 @@ export async function conversationFeed(threads: Threads, bot: Bot, pluginId: str
       Object.assign(post, countReplies(events));
     }));
   }
-  return { posts: posts.reverse(), more: posts.length < ordered.length };
+  for (let i = 0; i < threadsBySource.length; i += 4) {
+    await Promise.all(threadsBySource.slice(i, i + 4).map(async reply => {
+      const events = await threads.events.list({ threadId: reply.threadId, types: ['item/completed'], limit: 500, order: 'desc' });
+      reply.lastAnswerSeq = countReplies(events).lastAnswerSeq;
+    }));
+  }
+  return {
+    posts: posts.reverse(), more: posts.length < ordered.length,
+    ...(threadsBySource.length > 0 && { threadsBySource })
+  };
 }

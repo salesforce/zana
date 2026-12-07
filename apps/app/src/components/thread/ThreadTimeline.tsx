@@ -42,7 +42,11 @@ import { ConversationWelcome } from '../ConversationWelcome.js';
 import { PaneEmptyState } from '../PaneEmptyState.js';
 
 export interface ThreadTimelineProps {
-  botConversation?: { header(id: string, at: number, firstOfDay: boolean): React.ReactNode; actions(id: string): React.ReactNode; controls: React.ReactNode };
+  botConversation?: {
+    header(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>, firstOfDay: boolean, streaming: boolean): React.ReactNode;
+    actions(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>): React.ReactNode;
+    controls: React.ReactNode;
+  };
   rows: TimelineRow[];
   status: string;
   thinking: ActiveThinking | null;
@@ -143,7 +147,8 @@ export function ThreadTimeline({
     if (!isBotConversation) return starts;
     let previousDay: string | undefined;
     for (const row of viewRows) {
-      if (!row.id.startsWith('bot-post/') || !row.createdAt) continue;
+      if (row.kind !== 'conversation' || !row.createdAt) continue;
+      if (row.role === 'user' && (row.initiator !== 'user' || row.messageSource)) continue;
       const day = new Date(row.createdAt).toDateString();
       if (day !== previousDay) starts.add(row.id);
       previousDay = day;
@@ -355,7 +360,7 @@ export function ThreadTimeline({
           showWelcome && <ConversationWelcome heading="h2" />
         ) : (
           <TimelineRows
-            botPostHeader={botConversation && (row => botConversation.header(row.id, row.createdAt, dayStarts.has(row.id)))}
+            botPostHeader={botConversation && ((row, streaming) => botConversation.header(row, dayStarts.has(row.id), streaming))}
             botPostActions={botConversation?.actions}
             rows={viewRows}
             historyPage={historyPage}
