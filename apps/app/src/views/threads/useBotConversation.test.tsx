@@ -5,6 +5,7 @@ import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import { product } from '../../lib/product-client.js';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
 import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
+import { useThreads } from '../../thread-store.js';
 vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({ callPluginRpc: vi.fn() }));
 vi.mock('../../lib/product-client.js', () => ({ product: { threads: {send:vi.fn()} } }));
 vi.mock('../../lib/product-ws.js', () => ({subscribeProductEvent: () => () => {}}));
@@ -65,4 +66,15 @@ it('labels a bot post with its actual sender, timestamp and reply participants',
   expect(container.querySelector('time')?.dateTime).toBe('2026-06-10T12:00:00.000Z');
   expect(container.querySelector('.bot-post-day')?.textContent).toContain('2026');
   expect(Array.from(link.querySelectorAll('[title]'), el => el.getAttribute('title'))).toEqual(['Scout','You']);
+});
+
+it('opens the reply thread from the Unread marker', async () => {
+  useThreads.setState({threads:[{id:'topic', lastReadSeq:1} as never]});
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? {home:true,id:'b',name:'Bot'} :
+    method === 'conversationFeed' ? {posts:[{...update, author:'user', threadId:'topic', replies:1, lastAnswerSeq:2}],more:false} : {threadId:'topic'});
+  render(<Chat/>);
+  fireEvent.click(await screen.findByRole('button', {name:'Open unread replies'}));
+  await waitFor(() => expect(open).toHaveBeenCalledWith('topic', 'Bot · Scheduled update'));
+  expect(rpc).toHaveBeenCalledWith('bots', 'openTopic', {bot:'b', threadId:'topic'});
+  useThreads.setState({threads:[]});
 });
