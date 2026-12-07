@@ -116,7 +116,12 @@ describe('describePermissionPolicy', () => {
     expect(failed.chip?.label).toBe('Still on Accept Edits');
     expect(d({ view: view({ status: 'failed', applied: null, unconfirmed: true, reason: 'resume failed' }) }).error).toMatch(/Couldn't resume/);
     expect(d({ view: view({ status: 'failed', applied: null, unconfirmed: true }) }).chip?.label).toBe('Unconfirmed');
-    expect(d({ view: view({ status: 'applied-next-turn', requested: 'full' }) }).chip?.label).toBe('Full Access (next turn)');
+    const nextTurn = d({ view: view({ status: 'applied-next-turn', requested: 'full' }) });
+    expect(nextTurn.chip?.label).toBe('Full Access (next turn)');
+    // Self-resolving notice: one status line, nothing to acknowledge.
+    expect(nextTurn.detail).toBe('Takes effect at the next turn.');
+    expect(nextTurn.actions).toEqual([]);
+    expect(nextTurn.quiet).toBe(true);
   });
   it('unconfirmed, plain and superseded notices', () => {
     expect(d({ view: null, fallbackMode: 'auto' })).toMatchObject({ displayMode: 'auto', chip: { label: 'Unconfirmed' } });

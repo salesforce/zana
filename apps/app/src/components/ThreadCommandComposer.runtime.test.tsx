@@ -755,7 +755,7 @@ describe('Modern composer draft session', () => {
   });
 
   const policyState = (over: Record<string, unknown> = {}) => ({
-    description: { displayMode: 'accept-edits', chip: null, detail: null, error: null, actions: [], applying: false, ...over },
+    description: { displayMode: 'accept-edits', chip: null, detail: null, quiet: false, error: null, actions: [], applying: false, ...over },
     confirm: null, runAction: vi.fn(), confirmOk: vi.fn(), confirmCancel: vi.fn()
   });
 

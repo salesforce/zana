@@ -7,7 +7,7 @@ import type { ThreadPermissionPolicyState } from './useThreadPermissionMode.js';
 
 afterEach(cleanup);
 const state = (over: Partial<ThreadPermissionPolicyState['description']> = {}, rest: Partial<ThreadPermissionPolicyState> = {}): ThreadPermissionPolicyState => ({
-  description: { displayMode: 'accept-edits', chip: null, detail: null, error: null, actions: [], applying: false, ...over },
+  description: { displayMode: 'accept-edits', chip: null, detail: null, quiet: false, error: null, actions: [], applying: false, ...over },
   confirm: null, runAction: vi.fn(), confirmOk: vi.fn(), confirmCancel: vi.fn(), ...rest
 });
 
@@ -74,6 +74,14 @@ describe('ThreadPermissionPolicyNotice', () => {
     render(<ThreadPermissionPolicyNotice policy={state({ detail: 'Takes effect at the next turn.', actions: [{ id: 'dismiss', label: 'OK' }] })} />);
     expect(screen.getByRole('button', { name: 'OK' }).className).toBe('btn');
     expect(screen.getByTestId('permission-policy-status').querySelector('svg')).toBeTruthy();
+  });
+  it('keeps a quiet detail for screen readers only, without the icon', () => {
+    render(<ThreadPermissionPolicyNotice policy={state({ detail: 'Takes effect at the next turn.', quiet: true })} />);
+    const status = screen.getByTestId('permission-policy-status');
+    expect(status.textContent).toBe('Takes effect at the next turn.');
+    expect(status.className).toBe('permission-policy-status sr-only');
+    expect(status.querySelector('svg')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
   });
   it('renders actions without an error as a plain row', () => {
     render(<ThreadPermissionPolicyNotice policy={state({ actions: [{ id: 'dismiss', label: 'OK' }] })} />);

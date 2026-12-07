@@ -107,6 +107,8 @@ export interface PolicyDescription {
   chip: { label: string; tone: PolicyTone } | null;
   /** Polite live-region text for non-failure outcomes. */
   detail: string | null;
+  /** Announce `detail` to screen readers only; nothing is shown on screen. */
+  quiet: boolean;
   /** Failure text for the error slot. */
   error: string | null;
   actions: PolicyAction[];
@@ -129,7 +131,7 @@ export interface DescribeInput {
 
 export function describePermissionPolicy({ view, pending, notice: rawNotice, fallbackMode }: DescribeInput): PolicyDescription {
   const notice = rawNotice && (!view || view.revision <= rawNotice.revision) ? rawNotice : null;
-  const base: PolicyDescription = { displayMode: view ? view.applied : fallbackMode, chip: null, detail: null, error: null, actions: [], applying: false };
+  const base: PolicyDescription = { displayMode: view ? view.applied : fallbackMode, chip: null, detail: null, quiet: false, error: null, actions: [], applying: false };
 
   if (pending || view?.status === 'applying') {
     const target = pending ?? view!.requested;
@@ -202,7 +204,7 @@ export function describePermissionPolicy({ view, pending, notice: rawNotice, fal
   }
   if (status === 'applied-next-turn') {
     return { ...base, displayMode: view?.applied ?? null, chip: { label: `${targetLabel} (next turn)`, tone: 'neutral' },
-      detail: 'Takes effect at the next turn.', actions: [{ id: 'dismiss', label: 'OK' }] };
+      detail: 'Takes effect at the next turn.', quiet: true };
   }
   if (status === 'applied' && notice) {
     let detail = `Permissions changed to ${targetLabel}.`;
