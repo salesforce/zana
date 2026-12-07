@@ -8,22 +8,27 @@ import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
 import { useThreads } from '../../thread-store.js';
 vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({ callPluginRpc: vi.fn() }));
 vi.mock('../../lib/product-client.js', () => ({ product: { threads: {send:vi.fn()} } }));
-vi.mock('../../lib/product-ws.js', () => ({subscribeProductEvent: () => () => {}}));
+type PluginSignal = {pluginId: string; channel: string; payload?: {botId?: string}};
+const signals = vi.hoisted(() => ({listener: undefined as ((signal: PluginSignal) => void) | undefined}));
+vi.mock('../../lib/product-ws.js', () => ({subscribeProductEvent: (_event: string, listener: (signal: PluginSignal) => void) => {
+  signals.listener = listener;
+  return () => { signals.listener = undefined; };
+}}));
 
 const update = { author:'bot' as const, id:'notice', text:'Scheduled update', noticeSeq:42, replies:0 };
 const open = vi.fn();
 const rpc = vi.mocked(callPluginRpc);
 const input = [{type:'text', text:'Check this'}, {type:'localImage', path:'/p/image.png'}];
-function Chat({owner = 'bots'}: {owner?: string}) {
+function Chat({owner = 'bots', message = input}: {owner?: string; message?: typeof input | string}) {
   const state = useBotConversation('home', owner, open);
-  return <>{state.bot && <button onClick={() => void state.send('home', input, 'auto', {model:'selected'}).catch(() => {})}>Send</button>}{state.header('bot-post/notice', Date.UTC(2026, 5, 10, 12), true)}{state.actions('bot-post/notice')}{state.controls}</>;
+  return <>{state.bot && <button onClick={() => void state.send('home', message, 'auto', {model:'selected'}).catch(() => {})}>Send</button>}{state.header('bot-post/notice', Date.UTC(2026, 5, 10, 12), true)}{state.actions('bot-post/notice')}{state.controls}</>;
 }
 beforeEach(() => {
   vi.clearAllMocks();
   rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? {home:true,id:'b',name:'Bot'} :
     method === 'conversationFeed' ? {posts:[update],more:false} : {threadId:'child'});
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); useThreads.setState({threads:[]}); });
 
 it('merges bot roots into existing Home history, preserving native message order and image previews', () => {
   const old = buildOptimisticUserTimelineRow({threadId:'home', text:'Earlier', now:1});
@@ -76,5 +81,42 @@ it('opens the reply thread from the Unread marker', async () => {
   fireEvent.click(await screen.findByRole('button', {name:'Open unread replies'}));
   await waitFor(() => expect(open).toHaveBeenCalledWith('topic', 'Bot · Scheduled update'));
   expect(rpc).toHaveBeenCalledWith('bots', 'openTopic', {bot:'b', threadId:'topic'});
-  useThreads.setState({threads:[]});
+});
+
+
+it('retries unavailable feed data, loads older posts, and refreshes for matching bot signals', async () => {
+  const current = { ...update, threadId: 'topic', replies: 8, partialCount: true };
+  useThreads.setState({threads:[{id:'topic', status:'active'} as never]});
+  const load = vi.fn().mockRejectedValueOnce(new Error('Feed offline'))
+    .mockResolvedValue({posts:[current], more:true});
+  rpc.mockImplementation(async (_plugin, method, args) => method === 'threadBot'
+    ? {home:true,id:'b',name:'Bot',color:'#123456'} : method === 'conversationFeed' ? load(args) : {threadId:'topic'});
+  const { container } = render(<Chat/>);
+  expect((await screen.findByRole('alert')).textContent).toContain('Feed offline');
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}));
+  expect((await screen.findByRole('status')).textContent).toBe('Bot is replying…');
+  expect(container.querySelector<HTMLElement>('.bot-post-avatar')?.style.backgroundColor).toBe('rgb(18, 52, 86)');
+  const presentLoadCount = load.mock.calls.length;
+  await act(async () => {
+    signals.listener?.({pluginId:'another-plugin',channel:'bots:changed'});
+    signals.listener?.({pluginId:'bots',channel:'other-event'});
+    signals.listener?.({pluginId:'bots',channel:'bots:changed',payload:{botId:'elsewhere'}});
+  });
+  expect(load).toHaveBeenCalledTimes(presentLoadCount);
+  await act(async () => signals.listener?.({pluginId:'bots',channel:'bots:changed',payload:{botId:'b'}}));
+  expect(load).toHaveBeenCalledTimes(presentLoadCount + 1);
+  fireEvent.click(screen.getByRole('button',{name:'Show older posts'}));
+  await waitFor(() => expect(load).toHaveBeenLastCalledWith({bot:'b',limit:40}));
+  fireEvent.click(screen.getByRole('button',{name:'8+ replies'}));
+  await waitFor(() => expect(open).toHaveBeenCalledWith('topic','Bot · Scheduled update'));
+});
+
+it('keeps an already accepted post from sending a duplicate provider turn', async () => {
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? {home:true,id:'b',name:'Bot'} :
+    method === 'conversationFeed' ? {posts:[],more:false} : {threadId:'child',submitted:true});
+  render(<Chat message=" "/>);
+  const send = await screen.findByText('Send');
+  await act(async () => fireEvent.click(send));
+  expect(rpc).toHaveBeenCalledWith('bots','prepareConversationPost',expect.objectContaining({text:'Attachment', imagePaths:[]}));
+  expect(product.threads.send).not.toHaveBeenCalled();
 });

@@ -1,5 +1,9 @@
-import { expect, it } from 'vitest';
-import { countReplies } from './conversation-feed.js';
+import { expect, it, vi } from 'vitest';
+import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
+import { conversationFeed, countReplies, noticeKey } from './conversation-feed.js';
+import { newBot } from './model.js';
+import { botConversationThreads } from './profile-templates.js';
+import { mainThreadInstructions, topicThreadInstructions } from './instructions.js';
 
 it('excludes the original sender and deduplicates actual participants in reply order', () => {
   const user = (seq: number) => ({seq,type:'turn/input/accepted',payload:{}});
@@ -7,4 +11,57 @@ it('excludes the original sender and deduplicates actual participants in reply o
   expect(countReplies([bot(4),user(3),bot(2),user(1)])).toMatchObject({replies:3,participants:['bot','user']});
   expect(countReplies([bot(2),user(1)])).toMatchObject({replies:1,participants:['bot']});
   expect(countReplies([user(1)])).toMatchObject({replies:0,participants:[]});
+});
+
+it('keeps independent notices, their discussions, and unfinished topic reservations distinct', async () => {
+  const bot = newBot({ name: 'Scout', projectId: 'p' }, 'scout', 1);
+  const listThreadEvents = vi.fn(async ({ threadId }: { threadId: string }) => {
+    if (threadId !== 'home') return [
+      { seq: 1, type: 'system/plugin/message', payload: {} },
+      { seq: 2, type: 'turn/input/accepted', payload: {} }
+    ];
+    const notice = (seq: number, payload: unknown) => ({ seq, type: 'system/plugin/message', payload, createdAt: 100 });
+    return [
+      notice(5, null), notice(4, { pluginId: 'other', text: 'Ignore' }),
+      notice(3, { pluginId: 'bots', text: '  ' }),
+      notice(2, { pluginId: 'bots', text: 'Second' }), notice(1, { pluginId: 'bots', text: 'First' })
+    ];
+  });
+  const threads = createFakePluginHost({ listThreadEvents }).zcc.sdk.threads;
+  expect(await conversationFeed(threads, bot, 'bots', 10)).toEqual({ posts: [], more: false });
+  expect(listThreadEvents).not.toHaveBeenCalled();
+  expect(botConversationThreads(bot)).toEqual([]);
+
+  bot.mainThreadId = 'home';
+  const root = { author: 'bot' as const, text: 'First' };
+  bot.topics = [
+    { requestId: noticeKey('home', 1), threadId: 'discussion', title: 'First', root, createdAt: 200 },
+    { requestId: 'reserved', title: 'Waiting for host', root, createdAt: 300 },
+    { requestId: 'legacy', threadId: 'old-chat', title: 'Separate chat', createdAt: 400 }
+  ];
+  expect(botConversationThreads(bot)).toEqual(['home', 'discussion']);
+  const feed = await conversationFeed(threads, bot, 'bots', 10);
+  expect(feed.posts).toEqual([
+    expect.objectContaining({ text: 'First', threadId: 'discussion', at: 100, replies: 1, participants: ['user'] }),
+    expect.objectContaining({ text: 'Second', at: 100, replies: 0 })
+  ]);
+  expect(await conversationFeed(threads, bot, 'bots', 1)).toEqual({ posts: [feed.posts[1]], more: true });
+});
+
+it('flags the capped history window and excludes progress and empty agent messages from unread answers', () => {
+  const deliveries = Array.from({ length: 497 }, (_, seq) => ({ seq, type: 'system/plugin/message', payload: {} }));
+  const item = (seq: number, text: string, phase?: string) => ({
+    seq, type: 'item/completed', payload: { item: { type: 'agentMessage', text, phase } }
+  });
+  expect(countReplies([...deliveries, item(497, 'Done'), item(498, 'Checking', 'commentary'), item(499, '')]))
+    .toEqual({ replies: 497, partialCount: true, lastAnswerSeq: 497, participants: ['bot'] });
+});
+
+it('gives Helper discussions their guide tools and ordinary bot topics their own instructions', () => {
+  const bot = newBot({ name: 'Scout', projectId: 'p' }, 'scout', 1);
+  const helper = { ...bot, isHelper: true as const };
+  expect(topicThreadInstructions(helper)).toBe(mainThreadInstructions(helper));
+  expect(topicThreadInstructions(helper)).toContain('bot_search_zana_guides');
+  expect(topicThreadInstructions(bot)).toContain('This topic has its own transcript.');
+  expect(mainThreadInstructions(bot)).toContain('bot_post_update');
 });
