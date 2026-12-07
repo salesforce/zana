@@ -658,8 +658,11 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
     release();
   }
   await expect(page).toHaveURL(chat);
-  const message = feed.getByRole('article').filter({ hasText: 'Hello from the thread composer.' });
+  const message = feed.getByTestId('thread-user-text').filter({
+    has: page.getByText('Hello from the thread composer.', { exact: true })
+  });
   await expect(message).toBeVisible();
+  await expect(feed.getByTestId('thread-assistant-text').getByText('Response to: Hello from the thread composer.', { exact: true })).toBeVisible();
   const scrollGap = () => message.evaluate(el => {
     const pane = el.closest('.thread-detail-timeline')!;
     return pane.getBoundingClientRect().right - el.getBoundingClientRect().right;
@@ -760,8 +763,16 @@ test('Bot Home opens a topic with its reminder while the profile leaves chat cre
   await input.fill('December meetings');
   await page.getByTestId('thread-command-send').click();
   const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
-  const post = feed.getByRole('article').filter({ hasText: 'December meetings' });
-  await expect(post.getByRole('button', { name: '1 reply', exact: true })).toBeVisible();
+  const post = feed.getByTestId('thread-assistant-text').filter({
+    has: page.getByText('Response to: December meetings', { exact: true })
+  });
+  await post.hover();
+  await post.getByRole('button', { name: 'Continue in thread', exact: true }).click();
+  const draft = page.getByRole('region', { name: 'Thread draft' });
+  await draft.getByRole('textbox', { name: 'Reply in thread' }).fill('Summarize the decisions.');
+  await draft.getByRole('button', { name: 'Send to thread', exact: true }).click();
+  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  await expect(nativeChat.getByText('Response to: Summarize the decisions.', { exact: true })).toBeVisible();
   const [{ threadId }] = await botsRpc(page, 'topics', { bot });
   expect(threadId).toBeTruthy();
   expect(homeUrl).not.toContain(threadId);
@@ -771,9 +782,8 @@ test('Bot Home opens a topic with its reminder while the profile leaves chat cre
   } });
   expect(await botsRpc(page, 'runRoutine', { bot, routineId: 'check-notes' })).toMatchObject({ threadId });
   await expect(feed.getByText('Bring the December notes.', { exact: true })).toHaveCount(0);
-  const replies = post.getByRole('button', { name: '2 replies', exact: true });
+  const replies = post.getByRole('button', { name: 'View thread', exact: true });
   await replies.click();
-  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
   const reminder = nativeChat.getByText('Bring the December notes.', { exact: true });
   await expect(reminder).toBeVisible();
   await page.reload();
