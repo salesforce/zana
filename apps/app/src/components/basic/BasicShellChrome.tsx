@@ -2,11 +2,13 @@ import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, ty
 import { WorkModeMenu, BasicViewShortcuts, viewBotPins } from '../work-modes/WorkModes.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, Settings, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, Settings, X } from 'lucide-react';
 import { ZanaIcon } from '../icons/ZanaIcon.js';
 import { SidebarResizer } from '../SidebarResizer.js';
 import { SidebarFooterSlot } from '../sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from '../sidebar/SidebarAccountButton.js';
+import { NewWindowButton } from '../sidebar/NewWindowButton.js';
+import { hasDesktopBridge } from '../../lib/app-surface.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { MobileActionSheet } from '../MobilePageHeader.js';
 import { useData } from '../../store.js';
@@ -127,6 +129,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   pathname.current = location.pathname;
   const activeId = threadIdFromPath(location.pathname) ?? null;
   const scopedProjectId = getScopedProjectId();
+  const showDesktopWindowControls = !compact && hasDesktopBridge();
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const panels = useSyncExternalStore(subscribePluginSlots, listNavPanels, listNavPanels);
@@ -225,6 +228,11 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     </BasicConversationRowActions>;
   };
   return <aside id="basic-conversation-sidebar" className="sidebar basic-ui-sidebar" data-testid="basic-ui-sidebar" aria-label="Conversations" hidden={hidden}>
+    {scopedProjectId && showDesktopWindowControls && <button type="button" className="settings-app-back"
+      data-testid="project-nav-back" aria-label="Back to all projects" title="Back to all projects"
+      onClick={() => void product.windows.leaveProject('home')}>
+      <ArrowLeft size={17} aria-hidden="true" />Back
+    </button>}
     {views && !compact && <WorkModeMenu {...views} />}
     <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)} onClick={onNavigate}><Plus size={17} aria-hidden="true" />New chat</Link>
     <div className="basic-ui-chat-controls">
@@ -273,16 +281,19 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       </nav>
     </div>
     <SidebarFooterSlot />
-    {!scopedProjectId && <div className="basic-ui-account-actions">
-      <SidebarAccountButton />
-      <Link className="sidebar-utility-button sidebar-utility-button--settings" to={getSettingsRoutePath()}
-        aria-label="Settings" title="Settings" onClick={event => {
-          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          setBasicUiMode('advanced');
-          onNavigate();
-        }}>
-        <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
-      </Link>
+    {(!scopedProjectId || showDesktopWindowControls) && <div className="basic-ui-account-actions">
+      {!scopedProjectId && <>
+        <SidebarAccountButton />
+        <Link className="sidebar-utility-button sidebar-utility-button--settings" to={getSettingsRoutePath()}
+          aria-label="Settings" title="Settings" onClick={event => {
+            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            setBasicUiMode('advanced');
+            onNavigate();
+          }}>
+          <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
+        </Link>
+      </>}
+      {showDesktopWindowControls && <NewWindowButton projectId={scopedProjectId ?? undefined} />}
     </div>}
     {!views && <p className="basic-ui-sidebar-note">More tools are available in Advanced.</p>}
     {!dismissMobileNav && <SidebarResizer />}

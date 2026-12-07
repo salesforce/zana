@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { findUnscopedWindow, isUnscopedEntry, isUnscopedRegistration, leaveProjectWindow } from './main-window-registry.js';
+import { findUnscopedWindow, isUnscopedEntry, isUnscopedRegistration, leaveProjectWindow, newShellWindowStart } from './main-window-registry.js';
 
 const win = (destroyed = false) => ({ isDestroyed: () => destroyed });
 
@@ -26,6 +26,48 @@ describe('main window registry', () => {
   });
 });
 
+describe('opening a new shell window', () => {
+  const origin = 'http://localhost:8780';
+  const hasProject = (id: string) => id === 'a' || id === 'b';
+  const source = (route: string, projectId?: string) => ({ win: { webContents: { getURL: () => route } }, projectId });
+
+  it('copies an unscoped route and discards its project query', () => {
+    expect(newShellWindowStart(source(origin + '/inbox?filter=unread&projectId=b#reviews'), undefined, origin, hasProject))
+      .toEqual({ projectId: undefined, url: origin + '/inbox?filter=unread#reviews' });
+  });
+
+  it('copies a focused route and locks the new window to the registered project', () => {
+    expect(newShellWindowStart(source(origin + '/projects/a/scheduler'), undefined, origin, hasProject))
+      .toEqual({ projectId: 'a', url: origin + '/projects/a/scheduler?projectId=a' });
+  });
+
+  it('preserves a project window on a route without a project segment', () => {
+    expect(newShellWindowStart(source(origin + '/suggestions?projectId=b', 'a'), 'a', origin, hasProject))
+      .toEqual({ projectId: 'a', url: origin + '/suggestions?projectId=a' });
+  });
+
+  it('uses the default route when the requested project differs or the route escapes the source scope', () => {
+    expect(newShellWindowStart(source(origin + '/projects/a/scheduler'), 'b', origin, hasProject))
+      .toEqual({ projectId: 'b' });
+    expect(newShellWindowStart(source(origin + '/projects/b/scheduler', 'a'), undefined, origin, hasProject))
+      .toEqual({ projectId: undefined });
+  });
+
+  it.each(['/projects/missing', '/projects/%ZZ', '/?surface=thread-view', 'https://example.com'])(
+    'does not copy an unavailable or unsuitable route %s', route => {
+      const url = route.startsWith('/') ? origin + route : route;
+      expect(newShellWindowStart(source(url), undefined, origin, hasProject)).toEqual({ projectId: undefined });
+    }
+  );
+
+  it('rejects invalid requests and opens the default shell from detached windows', () => {
+    const detached = { ...source(origin + '/projects/a'), view: {} };
+    expect(newShellWindowStart(detached, undefined, origin, hasProject)).toEqual({ projectId: undefined });
+    expect(newShellWindowStart(undefined, 'missing', origin, hasProject)).toBeNull();
+    expect(newShellWindowStart(undefined, 42, origin, hasProject)).toBeNull();
+  });
+});
+
 describe('leaving a project window', () => {
   const origin = 'http://localhost:8780';
   function windowEntry() {
@@ -34,7 +76,7 @@ describe('leaving a project window', () => {
     return { projectId: 'a', win: { loadURL, webContents: { navigationHistory: { clear } } } };
   }
 
-  it.each([['projects', '/agents'], ['settings', '/settings']])('opens %s in this window', async (destination, path) => {
+  it.each([['projects', '/agents'], ['settings', '/settings'], ['home', '/']])('opens %s in this window', async (destination, path) => {
     const entry = windowEntry();
     expect(await leaveProjectWindow(entry, destination, origin)).toBe(true);
     expect(entry.projectId).toBeUndefined();

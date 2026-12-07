@@ -1499,10 +1499,10 @@ export interface CcApi {
      * an existing window for the same project. Resolves `true` once handled.
      */
     openProject(projectId: string): Promise<boolean>;
-    /** Always create an independent shell window, optionally starting in a registered project. */
-    openNew(projectId?: string): Promise<boolean>;
+    /** Create a fresh shell at the caller's route, or start in the requested registered project. */
+    openNew(projectId?: string, uiMode?: 'basic' | 'advanced'): Promise<boolean>;
     /** Return this project window to its cross-project shell. */
-    leaveProject(destination: 'projects' | 'settings'): Promise<boolean>;
+    leaveProject(destination: 'projects' | 'settings' | 'home'): Promise<boolean>;
     /** Auxiliary windows leave app-wide startup work to the primary window. */
     readonly secondary: boolean;
     /**

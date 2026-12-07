@@ -93,7 +93,7 @@ async function pasteImage(page: Page) {
   await expect(page.getByLabel('Attached images')).toBeVisible();
 }
 
-test('the New Window sidebar button is available only in Advanced view', async ({ app }) => {
+test('the New Window sidebar button stays available in Basic and Advanced', async ({ app }) => {
   const page = app.window;
   await dismissConsentOverlays(page);
   const newWindow = page.getByRole('button', { name: 'New Window', exact: true });
@@ -101,16 +101,37 @@ test('the New Window sidebar button is available only in Advanced view', async (
   await expect(newWindow).toBeVisible();
   await selectTitlebarControl(page, basic(page));
   await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
-  await expect(newWindow).toHaveCount(0);
-
-  await selectTitlebarControl(page, advanced(page));
-  await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(newWindow).toBeVisible();
   const opened = app.electron.waitForEvent('window');
   await newWindow.click();
   const secondWindow = await opened;
-  await expect(secondWindow.locator('.app-shell')).toBeVisible();
+  await expect(secondWindow.getByTestId('basic-ui-sidebar')).toBeVisible();
+  const basicUrl = new URL(page.url());
+  basicUrl.searchParams.set('ui', 'basic');
+  await expect(secondWindow).toHaveURL(basicUrl.href);
+  await expect(newWindow).toBeVisible();
   await secondWindow.close();
+
+  const projectPath = join(app.home, 'Basic Window');
+  mkdirSync(projectPath);
+  const projectId = await page.evaluate(async path => {
+    const added = await window.cc.projects.add(path);
+    if (!added.ok) throw new Error(added.message);
+    return added.value.id;
+  }, projectPath);
+  const projectOpened = app.electron.waitForEvent('window');
+  expect(await page.evaluate(id => window.cc.windows.openNew(id, 'basic'), projectId)).toBe(true);
+  const projectWindow = await projectOpened;
+  await expect(projectWindow.getByRole('button', { name: 'New Window', exact: true })).toBeVisible();
+  await projectWindow.getByTestId('project-nav-back').click();
+  await expect(projectWindow).toHaveURL(page.url());
+  await expect(projectWindow.getByRole('button', { name: 'New Window', exact: true })).toBeVisible();
+  await expect(projectWindow.getByTestId('project-nav-back')).toHaveCount(0);
+  await projectWindow.close();
+
+  await selectTitlebarControl(page, advanced(page));
+  await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(newWindow).toBeVisible();
 });
 
 test('desktop view switch and dropdown share a frame clear of tabs and native captions', async ({ app }, testInfo) => {

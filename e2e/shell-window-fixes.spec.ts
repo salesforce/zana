@@ -82,11 +82,16 @@ test('a project window has Back, which shows all projects in the same window', a
   }
 
   const global = await newWindow(window);
+  await expect(global).toHaveURL(originalUrl);
+  await expect(window.getByRole('button', { name: 'New Window', exact: true })).toBeVisible();
   await expect(global.locator('.sidebar--global')).toBeVisible();
   await global.getByRole('button', { name: 'Open Back Target', exact: true }).click();
+  await global.getByTestId('project-nav-scheduler').click();
   const scoped = await newWindow(global);
-  await expect(scoped).toHaveURL(new RegExp(`projectId=${projectId}`));
+  await expect(scoped).toHaveURL(new RegExp(`/projects/${projectId}/scheduler\\?projectId=${projectId}$`));
   const another = await newWindow(scoped);
+  await expect(another).toHaveURL(scoped.url());
+  await expect(scoped.getByRole('button', { name: 'New Window', exact: true })).toBeVisible();
   await expect(another.locator('.project-scoped-nav')).toBeVisible();
   await another.locator('.project-scoped-nav').getByRole('link', { name: 'Settings' }).click();
   await another.getByTestId('project-nav-back').click();
