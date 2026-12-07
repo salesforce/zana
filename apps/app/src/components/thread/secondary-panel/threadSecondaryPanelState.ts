@@ -1,3 +1,4 @@
+import type { BotReplyDraftSource } from './BotReplyDraft.js';
 import type { PanelBotDraft } from './RecordBotComposer.js';
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
 import { browserPreviewIdentity } from '@zana-ai/zcc-desktop-contract';
@@ -47,6 +48,10 @@ export interface ClosableSecondaryTab {
   draftProjectId?: string;
   draftReferences?: ContextReference[];
   draftBot?: PanelBotDraft;
+  /** Unsent bot reply context, local to this panel. */
+  draftBotReply?: BotReplyDraftSource;
+  /** The original Home message of a started bot reply. */
+  botReplySourceSeq?: number;
   /** Agent tab: the view the draft is about, recorded on the thread it starts. */
   draftView?: string;
   /** Bumped whenever `draft` is replaced, so the composer re-seeds its text. */
@@ -158,6 +163,8 @@ function parseTab(value: unknown): ClosableSecondaryTab | null {
     ...(typeof value.url === 'string' ? { url: value.url } : {}),
     ...(typeof value.sessionId === 'string' ? { sessionId: value.sessionId } : {}),
     ...(typeof value.threadId === 'string' && value.threadId.length > 0 ? { threadId: value.threadId } : {}),
+    ...(typeof value.botReplySourceSeq === 'number' && Number.isSafeInteger(value.botReplySourceSeq) && value.botReplySourceSeq > 0
+      ? { botReplySourceSeq: value.botReplySourceSeq } : {}),
     ...(typeof value.moduleId === 'string' ? { moduleId: value.moduleId } : {}),
     ...(typeof value.actionId === 'string' ? { actionId: value.actionId } : {}),
     ...(typeof value.pluginId === 'string' ? { pluginId: value.pluginId } : {}),
@@ -261,7 +268,7 @@ export function persistSecondaryPanelState(ownerId: string, state: ThreadSeconda
   try {
     const persisted = {
       ...state,
-      tabs: state.tabs.filter(tab => !tab.draftBot || tab.threadId).map(({ draftBot: _bot, draft: _draft, draftSelection: _selection, draftReferences: _references,
+      tabs: state.tabs.filter(tab => (!tab.draftBot && !tab.draftBotReply) || tab.threadId).map(({ draftBotReply: _reply, draftBot: _bot, draft: _draft, draftSelection: _selection, draftReferences: _references,
         draftProjectId: _project, draftView: _view, draftRevision: _revision, ...tab }) => tab)
     };
     localStorage.setItem(storageKeyForOwner(ownerId), JSON.stringify(persisted));
@@ -394,7 +401,7 @@ function matchExistingTab(
     if (input.kind === 'file-preview' || input.kind === 'storage-preview') return tab.path === input.path;
     if (input.kind === 'terminal') return tab.sessionId === input.sessionId;
     // A blank agent composer is reused; each started conversation is its own tab.
-    if (input.kind === 'agent') return (tab.threadId ?? null) === (input.threadId ?? null);
+    if (input.kind === 'agent') return !tab.draftBotReply && (tab.threadId ?? null) === (input.threadId ?? null);
     if (input.kind === 'plugin') {
       if (input.actionId) {
         return (
@@ -452,7 +459,7 @@ export function openAgentDraft(
   input: { title: string; draft: string; bot?: PanelBotDraft; projectId?: string; view?: string; references?: ContextReference[]; selection?: EditorSelection }
 ): ThreadSecondaryPanelState {
   const seeded = { draftBot: input.bot, draftReferences: input.references, draftSelection: input.selection, title: input.title, draft: input.draft, draftProjectId: input.projectId, draftView: input.view };
-  const blank = state.tabs.find((tab) => tab.kind === 'agent' && !tab.threadId);
+  const blank = state.tabs.find((tab) => tab.kind === 'agent' && !tab.threadId && !tab.draftBotReply);
   if (!blank) return addClosableTab(state, { kind: 'agent', ...seeded });
   return {
     ...state,
@@ -533,6 +540,8 @@ function patchAlreadyApplied(
   if (patch.url !== undefined && patch.url !== tab.url) return false;
   if (patch.sessionId !== undefined && patch.sessionId !== tab.sessionId) return false;
   if (patch.threadId !== undefined && patch.threadId !== tab.threadId) return false;
+  if ('draft' in patch && patch.draft !== tab.draft) return false;
+  if ('draftBotReply' in patch && patch.draftBotReply !== tab.draftBotReply) return false;
   if (patch.moduleId !== undefined && patch.moduleId !== tab.moduleId) return false;
   if (patch.actionId !== undefined && patch.actionId !== tab.actionId) return false;
   if (patch.pluginId !== undefined && patch.pluginId !== tab.pluginId) return false;

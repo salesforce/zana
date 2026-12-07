@@ -874,7 +874,7 @@ async function botsRpc(page: Page, method: string, args?: Record<string, unknown
   return (await response.json()).value;
 }
 
-test('Bot Home posts through the native composer and opens only explicit replies in the side panel', async ({ app, home }, testInfo) => {
+test('Bot Home answers inline and opens a thread only when the user sends a focused reply', async ({ app, home }, testInfo) => {
   const page = app.window;
   const path = join(home, 'conversation-feed');
   mkdirSync(path);
@@ -883,129 +883,87 @@ test('Bot Home posts through the native composer and opens only explicit replies
   const projectId = (await registration.json()).project.id;
   const bot = 'Feed assistant';
   await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
-  const earlierMessage = 'What did we agree in the previous review?';
   const { threadId: homeThreadId } = await botsRpc(page, 'openThread', { bot });
-  const history = await page.request.post(new URL('/api/v1/threads/' + homeThreadId + '/send', page.url()).href, {
-    data: { input: earlierMessage }
-  });
-  expect(history.ok(), await history.text()).toBe(true);
-  const homeApi = new URL('/api/v1/threads/' + homeThreadId, page.url()).href;
-  await expect.poll(async () => (await (await page.request.get(homeApi)).json()).thread.status).toBe('idle');
-
   const sidebar = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
   await sidebar.getByRole('button', { name: /^Feed assistant/ }).click();
   await expect(page).toHaveURL(new RegExp('/threads/' + homeThreadId + '$'));
   const homeUrl = page.url();
   const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
-  const input = page.getByTestId('thread-command-input');
-  await expect(input).toBeVisible();
-  await expect(feed.getByText(earlierMessage, { exact: true })).toBeVisible();
+  const composer = page.getByTestId('thread-detail').getByTestId('thread-command-input');
   const rootMessage = 'Prepare a briefing for the design review.';
-  const followUp = 'Include the decisions from last week.';
+  const inlineFollowUp = 'What about the Windows build?';
+  const focusedFollowUp = 'Include the decisions from last week.';
   const update = 'New agenda published for the review.';
-  await input.fill(rootMessage);
-  await pasteScreenshot(input);
+
+  await composer.fill(rootMessage);
+  await pasteScreenshot(composer);
   await expect(page.getByRole('button', { name: 'Remove pasted.png' })).toBeVisible();
-  await expect(page.getByTestId('thread-command-send')).toBeEnabled();
   await page.getByTestId('thread-command-send').click();
-  await expect(input).toHaveText('');
-  const topic = feed.getByRole('article').filter({ hasText: rootMessage });
-  await expect(topic.getByText(rootMessage, { exact: true })).toBeVisible();
-  await expect(topic.getByRole('img', { name: /^pasted-.*\.png$/ })).toBeVisible();
-  const userByline = topic.locator('.bot-post-byline');
-  await expect(userByline.getByText('You', { exact: true })).toBeVisible();
-  await expect(userByline.getByTitle('You', { exact: true })).toBeVisible();
-  await expect(userByline.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
-  await expect(userByline.locator('time')).toHaveText(/\d/);
-  await expect(feed.locator('.bot-post-day').first()).toBeVisible();
-  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
-  await expect(nativeChat).toHaveCount(0);
-  const copy = topic.getByRole('group', { name: 'Message actions' }).getByRole('button', { name: 'Copy message', exact: true });
-  const copyTooltip = () => copy.evaluate(button => getComputedStyle(button, '::after').content);
-  await topic.hover();
+  const article = (text: string) => feed.getByRole('article').filter({ has: page.getByText(text, { exact: true }) });
+  const question = article(rootMessage);
+  await expect(question.getByRole('img', { name: /^pasted-.*\.png$/ })).toBeVisible();
+  await expect(question.locator('.bot-post-byline').getByText('You', { exact: true })).toBeVisible();
+  const copy = question.getByRole('button', { name: 'Copy message', exact: true });
+  await question.hover();
   await copy.hover();
-  await expect.poll(copyTooltip).toBe('"Copy message"');
-  await expect(copy.locator('svg')).toHaveAttribute('width', '16');
-  await page.mouse.move(1, 1);
-  await page.keyboard.press('Tab');
-  await copy.focus();
-  await expect.poll(copyTooltip).toBe('"Copy message"');
-  await input.focus();
-  await page.screenshot({ path: testInfo.outputPath('bot-home-native-composer.png') });
-  const replyFooter = (post: Locator) => post.locator('.bot-thread-replies');
-  await replyFooter(topic).getByRole('button', { name: '1 reply', exact: true }).click();
-  await expect(nativeChat.getByText(rootMessage, { exact: true })).toBeVisible();
-  await nativeChat.getByTestId('thread-command-input').fill(followUp);
-  await nativeChat.getByTestId('thread-command-send').click();
-  await expect(nativeChat.getByText(followUp, { exact: true })).toBeVisible();
-  const countedReplies = replyFooter(topic).getByRole('button', { name: /^[2-9] replies$/ });
-  await expect(countedReplies).toBeVisible();
-  await expect(replyFooter(topic).getByRole('button')).toHaveCount(1);
-  await expect(userByline.getByRole('button', { name: 'Reply in thread', exact: true })).toHaveCount(0);
-  const participants = countedReplies.locator('.bot-reply-participants');
-  await expect(participants.getByTitle('You', { exact: true })).toBeVisible();
-  await expect(participants.getByTitle(bot, { exact: true })).toBeVisible();
+  await expect.poll(() => copy.evaluate(button => getComputedStyle(button, '::after').content)).toBe('"Copy message"');
+  await expect(question.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+  await expect(feed.locator('.bot-post-day').first()).toBeVisible();
+  const firstAnswer = 'Response to: ' + rootMessage;
+  await expect(article(firstAnswer).getByText(bot, { exact: true })).toBeVisible();
+  await composer.fill(inlineFollowUp);
+  await page.getByTestId('thread-command-send').click();
+  await expect(article('Response to: ' + inlineFollowUp)).toBeVisible();
+  expect(await botsRpc(page, 'topics', { bot })).toHaveLength(0);
+  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  const draft = page.getByRole('region', { name: 'Thread draft' });
+  await expect(nativeChat).toHaveCount(0);
+
+  const answer = article(firstAnswer);
+  const shortcut = answer.getByRole('button', { name: 'Continue in thread' });
+  await page.locator('.thread-detail-heading').hover();
+  await expect(shortcut).toHaveCSS('opacity', '0');
+  await answer.hover();
+  await expect(shortcut).toHaveCSS('opacity', '1');
+  await shortcut.hover();
+  await expect(shortcut.getByText('Continue in thread', { exact: true })).toBeVisible();
+  await expect(answer.getByRole('button', { name: 'Continue in thread' })).toHaveCount(1);
+  await shortcut.click();
+  const draftInput = draft.getByRole('textbox', { name: 'Reply in thread', exact: true });
+  await expect(draftInput).toBeFocused();
+  await expect(draft.getByText(firstAnswer, { exact: true })).toBeVisible();
+  await expect(draft.getByText('You asked “' + rootMessage + '”', { exact: true })).toBeVisible();
+  expect(await botsRpc(page, 'topics', { bot })).toHaveLength(0);
+
+  await draftInput.fill(focusedFollowUp);
+  await page.getByTestId('thread-secondary-hide').click();
+  await expect(shortcut).toBeFocused();
+  await shortcut.press('Enter');
+  await expect(draftInput).toHaveValue(focusedFollowUp);
+  await draft.getByRole('button', { name: 'Send to thread', exact: true }).click();
+  await expect(nativeChat.getByText(focusedFollowUp, { exact: true })).toBeVisible();
+  await expect(nativeChat.getByText('Response to: ' + focusedFollowUp, { exact: true })).toBeVisible();
+  await expect(feed.getByText(focusedFollowUp, { exact: true })).toHaveCount(0);
+  const viewThread = answer.getByRole('button', { name: 'View thread', exact: true });
+  await expect(viewThread).toBeVisible();
+  expect(await botsRpc(page, 'topics', { bot })).toHaveLength(1);
+  await page.getByTestId('thread-secondary-hide').click();
+  await expect(viewThread).toBeFocused();
+  await viewThread.click();
+  await expect(nativeChat.getByText(focusedFollowUp, { exact: true })).toBeVisible();
+  await nativeChat.getByRole('button', { name: 'Jump to source message' }).click();
+  await expect(viewThread).toBeFocused();
 
   await botsRpc(page, 'addRoutine', { bot, routine: {
     name: 'Review agenda', kind: 'reminder', cron: '0 9 * * 1-5', prompt: update, enabled: false
   } });
   expect(await botsRpc(page, 'runRoutine', { bot, routineId: 'review-agenda' })).toMatchObject({ threadId: homeThreadId });
-  const notice = feed.getByRole('article').filter({ hasText: update });
-  await expect(notice.getByText(update, { exact: true })).toBeVisible();
-  const botByline = notice.locator('.bot-post-byline');
-  await expect(botByline.getByText(bot, { exact: true })).toBeVisible();
-  await expect(botByline.getByTitle(bot, { exact: true })).toBeVisible();
-  await expect(botByline.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
-  await expect(botByline.locator('time')).toHaveText(/\d/);
-  await expect(replyFooter(notice)).toHaveCount(0);
-  const startReply = botByline.getByRole('button', { name: 'Reply in thread', exact: true });
-  await expect(notice.getByRole('button', { name: 'Reply in thread', exact: true })).toHaveCount(1);
-  await page.mouse.move(1, 1);
-  await expect(startReply).toHaveCSS('opacity', '0');
-  await page.keyboard.press('Tab');
-  await startReply.focus();
-  await expect(startReply.getByText('Reply in thread')).toBeVisible();
-  await expect(startReply).toBeFocused();
-  await expect(startReply).toHaveCSS('opacity', '1');
-  await nativeChat.getByTestId('thread-command-input').focus();
-  await expect(startReply).toHaveCSS('opacity', '0');
+  const notice = article(update);
+  await expect(notice.getByText(bot, { exact: true })).toBeVisible();
   await notice.hover();
-  await expect(startReply).toHaveCSS('opacity', '1');
-  await startReply.hover();
-  await expect(startReply).toHaveAccessibleName('Reply in thread');
-  await expect(startReply.getByText('Reply in thread')).toBeVisible();
-  await startReply.click();
-  await expect(nativeChat.getByText(update, { exact: true })).toBeVisible();
-  await expect(nativeChat.getByText(followUp, { exact: true })).toHaveCount(0);
-  const updateReply = 'Thanks, I will bring the notes.';
-  await nativeChat.getByTestId('thread-command-input').fill(updateReply);
-  await nativeChat.getByTestId('thread-command-send').click();
-  await expect(nativeChat.getByText(updateReply, { exact: true })).toBeVisible();
-  await expect(replyFooter(notice).getByRole('button', { name: /^\d+ repl(?:y|ies)$/ })).toBeVisible();
-  await expect(replyFooter(notice).getByRole('button')).toHaveCount(1);
-  await expect(startReply).toHaveCount(0);
-  const readPosts = async () => (await botsRpc(page, 'conversationFeed', { bot })).posts as Array<{text: string; threadId?: string}>;
-  const posts = await readPosts();
-  const messageTopic = posts.find(post => post.text === rootMessage)?.threadId;
-  const updateTopic = posts.find(post => post.text === update)?.threadId;
-  expect(messageTopic).toBeTruthy();
-  expect(updateTopic).toBeTruthy();
-  expect(new Set([homeThreadId, updateTopic, messageTopic]).size).toBe(3);
-  const messageEvents = new URL('/api/v1/threads/' + messageTopic + '/events', page.url()).href;
-  const { events } = await (await page.request.get(messageEvents)).json();
-  expect(events).toContainEqual(expect.objectContaining({
-    type: 'client/turn/requested',
-    payload: expect.objectContaining({ input: expect.arrayContaining([
-      expect.objectContaining({ type: 'text', text: rootMessage }),
-      expect.objectContaining({ type: 'localImage' })
-    ]) })
-  }));
-
-  await page.getByTestId('thread-secondary-hide').click();
-  await expect(nativeChat).toHaveCount(0);
-  await countedReplies.click();
-  await expect(nativeChat.getByText(followUp, { exact: true })).toBeVisible();
-  await expect(nativeChat.getByText(updateReply, { exact: true })).toHaveCount(0);
+  await notice.getByRole('button', { name: 'Continue in thread' }).click();
+  await expect(draft.getByText(update, { exact: true })).toBeVisible();
+  await expect(draft.getByText(focusedFollowUp, { exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(homeUrl);
   await page.screenshot({ path: testInfo.outputPath('bot-conversation-and-replies.png') });
 });
@@ -1025,32 +983,37 @@ test('Bot Home tracks unread replies and opens the exact topic from Notification
   const homeUrl = page.url();
   const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
   const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
-  const send = async (message: string) => {
+  const follow = async (source: string, message: string) => {
     const input = page.getByTestId('thread-command-input');
-    await expect(input).toBeVisible();
-    await input.fill(message);
+    await input.fill(source);
     await page.getByTestId('thread-command-send').click();
+    const post = feed.getByRole('article').filter({ has: page.getByText('Response to: ' + source, { exact: true }) });
+    await expect(post).toBeVisible();
+    await post.hover();
+    await post.getByRole('button', { name: 'Continue in thread', exact: true }).click();
+    const draft = page.getByRole('region', { name: 'Thread draft' });
+    await draft.getByRole('textbox', { name: 'Reply in thread' }).fill(message);
+    await draft.getByRole('button', { name: 'Send to thread' }).click();
+    await expect(nativeChat.getByText(message, { exact: true })).toBeVisible();
+    await page.getByTestId('thread-secondary-hide').click();
+    await expect(nativeChat).toHaveCount(0);
+    return post;
   };
-  const unread = (post: Locator) => post.getByText('Unread', { exact: true });
+  const unread = (post: Locator) => post.getByRole('button', { name: 'Open unread replies' });
 
   const firstMessage = 'delay:9000 Prepare the research briefing.';
-  await send(firstMessage);
-  const first = feed.getByRole('article').filter({ hasText: firstMessage });
+  const first = await follow('Prepare the research briefing.', firstMessage);
   await expect(first.getByText(/is replying/i)).toBeVisible();
   await expect(unread(first)).toHaveCount(0);
-  await expect(nativeChat).toHaveCount(0);
   await expect(unread(first)).toBeVisible({ timeout: 20_000 });
   await expect(first.getByText(/is replying/i)).toHaveCount(0);
-  await first.getByRole('button', { name: /\b1 reply\b/i }).click();
+  await unread(first).click();
   await expect(nativeChat.getByText('Response to: ' + firstMessage, { exact: true })).toBeVisible();
   await expect(unread(first)).toHaveCount(0);
   await page.getByTestId('thread-secondary-hide').click();
-  await expect(nativeChat).toHaveCount(0);
-  await expect(unread(first)).toHaveCount(0);
 
   const secondMessage = 'delay:9000 Check the May itinerary.';
-  await send(secondMessage);
-  const second = feed.getByRole('article').filter({ hasText: secondMessage });
+  const second = await follow('Check the May itinerary.', secondMessage);
   await expect(second.getByText(/is replying/i)).toBeVisible();
   await expect(unread(second)).toBeVisible({ timeout: 20_000 });
   await expect(nativeChat).toHaveCount(0);
@@ -1063,6 +1026,7 @@ test('Bot Home tracks unread replies and opens the exact topic from Notification
   await expect(nativeChat.getByText('Response to: ' + secondMessage, { exact: true })).toBeVisible();
   await expect(nativeChat.getByText('Response to: ' + firstMessage, { exact: true })).toHaveCount(0);
   await expect(unread(second)).toHaveCount(0);
+  await expect(nativeChat.getByRole('button', { name: 'Jump to source message' })).toBeVisible();
 });
 
 async function verifyPastedScreenshot(nativeChat: Locator): Promise<void> {

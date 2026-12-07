@@ -465,6 +465,7 @@ export interface PluginServiceOptions {
     pluginId: string;
     threadId: string;
     limit?: number;
+    beforeSeq?: number;
     types?: readonly string[];
     order?: 'asc' | 'desc';
   }) => Promise<import('@zana-ai/zcc-plugin-sdk/server').PluginSdkThreadEventRow[]>;
