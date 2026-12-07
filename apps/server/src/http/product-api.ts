@@ -12,6 +12,7 @@ import { handlePreviewsApi } from './previews-api.js';
 import { handlePluginPacksApi } from './product-plugin-packs.js';
 import { handleOnboardingApi } from './product-onboarding.js';
 import { PLUGIN_GIT_FAILURE_MESSAGES } from '../plugins/plugin-git-command.js';
+import { InstallPolicyError } from '../plugins/install-policy.js';
 import { libraryDocumentOperation } from '../services/library/library-documents.js';
 import { classifyExpectedRpcError } from '@zana-ai/zcc-contracts/rpc-error';
 import { LibraryDocumentRequestSchema, LIBRARY_DOCUMENT_BODY_LIMIT } from '@zana-ai/zcc-contracts/library-documents';
@@ -259,6 +260,8 @@ function pluginAppErrorStatus(message: string): number {
 
 function marketplaceError(error: unknown): { status: number; error: string } {
   const message = error instanceof Error ? error.message : '';
+  // Install-policy refusals (issue #1053) are fixed server-authored copy, safe to show verbatim.
+  if (error instanceof InstallPolicyError) return { status: 403, error: message };
   if (Object.values(PLUGIN_GIT_FAILURE_MESSAGES).some(safe => message === safe)) {
     return { status: 400, error: message };
   }

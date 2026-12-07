@@ -8,37 +8,14 @@ export const GUIDE_CONTENT: Record<string, string> = {
   'create-extension': `
 A plugin is your own panel or tool, running inside Zana.
 
-## 1. Seed a conversation
+## Install is restricted
 
-Click **Plugins → New plugin** (or **Browse → Create a plugin**, or the composer
-**Plugin** button). That inserts the same prompt: *Create a new zcc plugin that …*
-Send it from the current project — not a dedicated Extensions folder.
+Creating plugins from the app is turned off, and new plugins install only from
+built-in plugins and approved catalogs. Installing from a local folder is an
+experimental option in **Settings → Development**. Git, npm, archive and custom
+catalog installs are refused. Installed plugins keep running.
 
-## 2. Scaffold, install, iterate
-
-The agent loads the plugin-authoring skill and runs:
-
-\`\`\`
-zcc plugin new hello --app
-cd zcc-plugin-hello
-zcc plugin install .
-\`\`\`
-
-After install the plugin is live. Unit-test with vitest (no app). Backend
-edits: \`zcc plugin reload <id>\`. UI watch: optional \`zcc plugin dev\`. Compile:
-\`zcc plugin build\` (no app). Use \`zcc plugin list\` and \`zcc plugin logs <id> -f\`
-to verify.
-
-## 3. Install from source (not create)
-
-**Install from folder / repository** and **Open existing plugin** stay in the
-hub overflow menu. Those install an existing tree; they never start a create
-agent.
-
-A failed reload keeps the last good generation running. Plugins are full-trust
-in-process on the server after install.
-
-## 4. Submit to a marketplace
+## Submit to a marketplace
 
 Open your installed plugin’s details, then **More plugin actions → Submit to
 marketplace**. This prepares a message for an agent using the

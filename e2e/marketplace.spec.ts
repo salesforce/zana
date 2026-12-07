@@ -281,66 +281,28 @@ test.describe('marketplace — catalog sources from the on-disk store', () => {
     }
   });
 
-  test('adds a bare HTTPS Git catalog through Catalog Sources and persists its canonical identity', async ({ home }) => {
-    const fixtureDir = mkdtempSync(join(tmpdir(), 'zcc-marketplace-git-http-'));
-    const git = await startGitHttpServer(fixtureDir, [{
-      repoName: 'catalog',
-      files: {
-        'marketplace.json': JSON.stringify({
-          schemaVersion: 1,
-          name: 'https-git',
-          displayName: 'HTTPS Git catalog',
-          plugins: []
-        })
-      }
-    }]);
-    const source = git.bareUrlFor('catalog');
+  test('refuses a bare HTTPS Git catalog by policy and adds no catalog row', async ({ home }) => {
+    // Policy refuses every non-seeded catalog before any fetch, so the URL needs no server.
+    // Bare-HTTPS-git source parsing stays covered by marketplace-source.test.ts.
+    const source = 'https://catalog.example.test/org/catalog';
     const handle = await launchApp(home, {
-      caCertPath: git.caCertPath,
-      env: {
-        GIT_SSL_CAINFO: git.caCertPath,
-        ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
-        ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off'
-      }
+      env: { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off' }
     });
     try {
       const market = new MarketplacePage(handle.window);
       await market.open();
       await market.openCatalogSources();
-      await handle.window.getByLabel('Marketplace catalog source').fill(source);
-      await handle.window.getByRole('button', { name: 'Add catalog' }).click();
-      await expect(market.catalogNames()).toHaveText(['HTTPS Git catalog'], { timeout: 45_000 });
+      await market.expectCustomCatalogRefused(source);
+      await expect(market.catalogNames()).toHaveCount(0);
 
       const catalogs = await handle.window.evaluate(() =>
         (window as unknown as {
-          cc: { marketplaces: { list: () => Promise<Array<{ source: string; sourceKind: string }>> } };
+          cc: { marketplaces: { list: () => Promise<Array<{ source: string }>> } };
         }).cc.marketplaces.list()
       );
-      expect(catalogs).toEqual([expect.objectContaining({ source: `git:${source}`, sourceKind: 'git' })]);
-      await handle.electron.close();
-
-      const relaunched = await launchApp(home, {
-        caCertPath: git.caCertPath,
-        env: {
-          GIT_SSL_CAINFO: git.caCertPath,
-          ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
-          ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off'
-        }
-      });
-      try {
-        const persisted = await relaunched.window.evaluate(() =>
-          (window as unknown as {
-            cc: { marketplaces: { list: () => Promise<Array<{ source: string }>> } };
-          }).cc.marketplaces.list()
-        );
-        expect(persisted).toEqual([expect.objectContaining({ source: `git:${source}` })]);
-      } finally {
-        await relaunched.electron.close();
-      }
+      expect(catalogs.filter((row) => row.source.includes('catalog.example.test'))).toEqual([]);
     } finally {
       await handle.electron.close().catch(() => undefined);
-      await git.close();
-      rmSync(fixtureDir, { recursive: true, force: true });
     }
-  }, 90_000);
+  });
 });

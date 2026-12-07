@@ -27,6 +27,10 @@ process.env.ZCC_OFFICIAL_MARKETPLACE_URL = 'off';
 process.env.ZCC_INTERNAL_MARKETPLACE_SOURCE = 'off';
 process.env.ZCC_COMMUNITY_MARKETPLACE_SOURCE = 'off';
 
+// Existing plugin fixtures install from arbitrary folders/catalogs; open the install policy
+// (issue 1053). Suites that test the policy reset this flag to false.
+(globalThis as Record<symbol, unknown>)[Symbol.for('zcc.test.openInstallPolicy')] = true;
+
 // Polyfill localStorage for jsdom and happy-dom test environments that don't provide it
 if (!globalThis.localStorage) {
   const storage = new Map<string, string>();

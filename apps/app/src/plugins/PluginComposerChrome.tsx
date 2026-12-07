@@ -33,7 +33,7 @@ export function PluginComposerChrome({
   focus,
   familyId,
   providerId,
-  allowCreatePlugin = true,
+  allowCreatePlugin = false, // Create plugin hidden while installs are restricted (issue #1053)
   children
 }: {
   scope: PluginComposerScope;

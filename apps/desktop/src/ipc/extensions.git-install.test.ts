@@ -7,7 +7,7 @@ import { bindIpcCtx } from './ctx.js';
 
 vi.mock('electron', () => ({ ipcMain: {}, BrowserWindow: { getFocusedWindow: () => null }, dialog: {}, shell: {} }));
 vi.mock('./shared-product-registry.js', () => ({ registerSharedProduct() {} }));
-vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [] }, scratchWorkspaceRoot: () => '/unused', worktreeRoot: () => '/unused' }));
+vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [], getConfig: () => ({}) }, scratchWorkspaceRoot: () => '/unused', worktreeRoot: () => '/unused' }));
 vi.mock('@zana-ai/zcc-server/services/projects/git-clone', () => ({ cloneProject: vi.fn() }));
 vi.mock('@zana-ai/zcc-server/services/extensions/extension-installer', async original => ({
   ...await original<typeof import('@zana-ai/zcc-server/services/extensions/extension-installer')>(), installFromDir: vi.fn()

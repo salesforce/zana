@@ -261,6 +261,16 @@ export const entries: readonly SettingsSearchEntry[] = [
     keywords: ['companion', 'rail', 'minimize to command center'],
     kind: 'setting',
     value: onOff((c) => c.companionEnabled, false)
+  },
+  {
+    id: 'experimental.plugin-install-section', section: 'experimental', anchor: 'plugin-install',
+    label: 'Plugin installs', kind: 'subsection', help: 'Zana installs only built-in plugins and plugins from approved catalogs unless you opt in here.',
+    keywords: ['plugin policy', 'install source']
+  },
+  {
+    id: 'experimental.plugin-folder-install', section: 'experimental', anchor: 'plugin-install',
+    label: 'Install plugins from a local folder', kind: 'setting', value: onOff(c => c.pluginFolderInstallEnabled, false), help: 'Plugins run with full access to your account. By default Zana installs only built-in plugins and plugins from approved catalogs. Turn this on to also install a plugin from a folder on this computer. Git, npm, archive and custom catalog installs stay blocked.',
+    keywords: ['local plugin', 'folder install', 'unlock plugins', 'plugin policy']
   }
 ];
 

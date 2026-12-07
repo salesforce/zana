@@ -125,6 +125,13 @@ export function ExperimentalView({
         />
       </Section>
 
+      <Section searchId="experimental.plugin-install-section" anchorId="plugin-install" title="Plugin installs"
+        help="Zana installs only built-in plugins and plugins from approved catalogs unless you opt in here.">
+        <CheckboxField searchId="experimental.plugin-folder-install" label="Install plugins from a local folder"
+          help="Plugins run with full access to your account. By default Zana installs only built-in plugins and plugins from approved catalogs. Turn this on to also install a plugin from a folder on this computer. Git, npm, archive and custom catalog installs stay blocked."
+          checked={config.pluginFolderInstallEnabled ?? false} onChange={v => onUpdate({ pluginFolderInstallEnabled: v })} />
+      </Section>
+
       <Section searchId="experimental.thread-communication-section" anchorId="thread-communication" title="Thread communication"
         help="Threads can exchange messages with threads and CLI Agents in the same project. Every message waits for your review before delivery. Existing CLI-to-CLI messaging keeps its current behavior.">
         <CheckboxField searchId="experimental.thread-communication" label="Enable thread communication"

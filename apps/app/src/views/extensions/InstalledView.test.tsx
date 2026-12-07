@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PluginAppEntry } from '@zana-ai/zcc-domain/product';
-const state = vi.hoisted(() => ({ desktop: true, compact: false, entries: [] as PluginAppEntry[],
+const state = vi.hoisted(() => ({ desktop: true, compact: false, folder: false, entries: [] as PluginAppEntry[],
   install: vi.fn(), offExt: vi.fn(), offApps: vi.fn(), changed: null as null | ((entries: PluginAppEntry[]) => void) }));
 vi.mock('@/modules', () => ({ useMergedModules: () => [] }));
 vi.mock('@/modules/ModulePanelHost', () => ({ getHost: vi.fn() }));
@@ -20,6 +20,7 @@ vi.mock('@/components/InstallFromGitDialog', () => ({ InstallFromGitDialog: ({ m
   <button onClick={onClose}>{mode === 'open' ? 'Close existing plugin' : 'Close repository install'}</button> }));
 vi.mock('../../lib/product-client.js', () => ({ product: {
   extensions: { list: async () => [], onChanged: () => state.offExt, install: state.install, marketplaceList: async () => ({ ok: true, value: [] }) },
+  config: { get: async () => ({ pluginFolderInstallEnabled: state.folder }), onChanged: () => () => {} },
   pluginApps: { list: async () => state.entries, onChanged: (changed: (entries: PluginAppEntry[]) => void) => { state.changed = changed; return state.offApps; } }
 } }));
 import { useUi } from '@/store';
@@ -28,13 +29,13 @@ function Location() { const location = useLocation(); return <output data-testid
 const toast = vi.fn(), select = vi.fn(), setTab = vi.fn();
 const setup = (onBrowse?: () => void) => render(<MemoryRouter><InstalledView onBrowse={onBrowse} toolbarExtra={<button>More actions</button>} mobileActions={<button>Maintenance</button>} /><Location /></MemoryRouter>);
 beforeEach(() => {
-  vi.clearAllMocks(); state.desktop = true; state.compact = false; state.entries = []; state.install.mockResolvedValue({ ok: true });
+  vi.clearAllMocks(); state.desktop = true; state.compact = false; state.folder = false; state.entries = []; state.install.mockResolvedValue({ ok: true });
   useUi.setState({ settingsExtensionId: null, selectedProjectId: null, pushToast: toast, selectSettingsExtension: select, setExtensionsTab: setTab });
 });
 afterEach(cleanup);
 const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
 
-it('puts creation, catalog browsing and source installation in one dismissible Add menu', async () => {
+it('hides creation and source installs, keeping a dismissible Add menu with catalog browsing', async () => {
   const onBrowse = vi.fn(); setup(onBrowse);
   openMenu();
   expect(screen.getByRole('menu', { name: 'Add a plugin' })).toBeTruthy();
@@ -43,18 +44,20 @@ it('puts creation, catalog browsing and source installation in one dismissible A
   openMenu(); fireEvent.mouseDown(document.body); expect(screen.queryByRole('menu')).toBeNull();
   openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Browse plugins' }));
   expect(onBrowse).toHaveBeenCalledOnce(); expect(screen.queryByRole('menu')).toBeNull();
-  openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Create a plugin' }));
-  const destination = JSON.parse(screen.getByTestId('destination').textContent!);
-  expect(destination.pathname).toBe('/'); expect(destination.state.initialPrompt).toContain('Create a new zcc plugin that');
+  // Plugin creation and source installs are hidden while installs are restricted (issue 1053).
+  openMenu();
+  for (const name of ['Create a plugin', 'Open existing plugin', 'Install from folder', 'Install from repository']) {
+    expect(screen.queryByRole('menuitem', { name })).toBeNull();
+  }
 });
 
-it('keeps folder and repository install actions, including the open-existing flow', () => {
-  setup();
-  openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Open existing plugin' }));
+it('offers folder actions, including open-existing, only with the experimental opt-in', async () => {
+  state.folder = true; setup();
+  openMenu(); fireEvent.click(await screen.findByRole('menuitem', { name: 'Open existing plugin' }));
   fireEvent.click(screen.getByRole('button', { name: 'Close existing plugin' }));
   expect(screen.queryByRole('button', { name: 'Close existing plugin' })).toBeNull();
-  openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Install from repository' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Close repository install' }));
+  openMenu(); expect(screen.queryByRole('menuitem', { name: 'Install from repository' })).toBeNull();
+  fireEvent.keyDown(document, { key: 'Escape' });
   openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Install from folder' }));
   expect(state.install).toHaveBeenCalledWith({ kind: 'localDir' });
 });
@@ -62,15 +65,15 @@ it('keeps folder and repository install actions, including the open-existing flo
 it.each([{ ok: false, message: 'Folder denied' }, new Error('Install failed'), 'bad install'])('surfaces folder installation errors %j', async (failure) => {
   if (typeof failure === 'object' && !(failure instanceof Error)) state.install.mockResolvedValueOnce(failure);
   else state.install.mockRejectedValueOnce(failure);
-  setup(); openMenu(); fireEvent.click(screen.getByRole('menuitem', { name: 'Install from folder' }));
+  state.folder = true; setup(); openMenu(); fireEvent.click(await screen.findByRole('menuitem', { name: 'Install from folder' }));
   await waitFor(() => expect(toast).toHaveBeenCalledWith(failure instanceof Error ? 'Install failed' : typeof failure === 'string' ? 'bad install' : 'Folder denied', 'error'));
 });
 
-it('shows remote/mobile restrictions while keeping creation and maintenance accessible', () => {
-  state.desktop = false; state.compact = true; setup();
+it('shows remote/mobile restrictions while keeping maintenance accessible', async () => {
+  state.desktop = false; state.compact = true; state.folder = true; setup();
   expect(screen.getByRole('button', { name: 'Maintenance' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Create a plugin' })).toBeTruthy();
-  expect((screen.getByRole('button', { name: 'Install from folder' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Create a plugin' })).toBeNull();
+  expect(((await screen.findByRole('button', { name: 'Install from folder' })) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText(/instance owner’s desktop/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Browse plugins' }));
   expect(setTab).toHaveBeenCalledWith('marketplace');

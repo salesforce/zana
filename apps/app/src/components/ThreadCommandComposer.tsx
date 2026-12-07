@@ -1048,7 +1048,7 @@ function ThreadComposerContent({
       insertContextReference={field.insertContextReference}
       focus={field.focus}
       providerId={resolvedProviderId}
-      allowCreatePlugin={!basic && !pluginPanel}
+      allowCreatePlugin={false /* Create plugin hidden while installs are restricted (issue 1053): !basic && !pluginPanel */}
     >
     <div
       ref={composerRoot}

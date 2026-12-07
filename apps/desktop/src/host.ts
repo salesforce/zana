@@ -153,6 +153,7 @@ import { MANAGED_WORKTREE_DIR_NAME, PERSONAL_WORKSPACE_DIR_NAME, type MenubarThr
 import { providerCapabilities, harnessFamilyOf, isClaudeProfile, isCodexProfile, isOpenCodeProfile, seedPromptArgs } from '@zana-ai/zcc-domain/launch-provider';
 import { canonicalThreadProviderId, getThreadProvider, personaEffortForProvider } from '@zana-ai/zcc-server/services/threads/thread-provider-catalog';
 import { EXTENSION_PROJECT_CATEGORY, store, scratchWorkspaceRoot, worktreeRoot, worktreeTargetDir } from '@zana-ai/zcc-server/services/projects/store';
+import { installPolicyViolation } from '@zana-ai/zcc-server/plugins/install-policy';
 import { electronZccDataDir } from '@zana-ai/zcc-server/electron-data-dir';
 import { resolveModernMcpAllowlist } from '@zana-ai/zcc-server/services/threads/persona-mcp-allowlist';
 import { narrowAutomatedSkillIds, providerSkillAllowlist, resolvePersonaSkillSelection } from '@zana-ai/zcc-server/services/threads/persona-skill-selection';
@@ -3241,6 +3242,8 @@ const packAndInstallLocal = async (
 const createLocalExtension = async (
   req: { name: string; description?: string; kind?: unknown }
 ): Promise<Result<CreateLocalExtensionResult>> => {
+  const policyViolation = installPolicyViolation({ kind: 'create-local' }, store.getConfig().pluginFolderInstallEnabled === true);
+  if (policyViolation) return { ok: false, code: 'INSTALL_POLICY', message: policyViolation };
   const name = (req?.name ?? '').trim();
   if (!name) return { ok: false, code: 'BAD_NAME', message: 'A name is required' };
   // Mint an id unique against BOTH installed ids and reserved built-ins so it

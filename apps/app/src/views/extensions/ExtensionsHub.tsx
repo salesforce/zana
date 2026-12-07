@@ -73,6 +73,7 @@ import {
   reportPluginEnabledFailure,
   setHubRowEnabled
 } from './plugin-row-enabled.js';
+import { useFolderInstallEnabled } from '@/lib/use-folder-install-enabled';
 import { reportHubInstallFailure } from './hub-install.js';
 import { uninstallHubRow } from './plugin-row-uninstall.js';
 import {
@@ -350,13 +351,17 @@ export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUp
     if (onBrowse) onBrowse();
     else setExtensionsTab('marketplace');
   };
+  const folderInstallEnabled = useFolderInstallEnabled();
   const installActions = <>
     <button type="button" role={compact ? undefined : 'menuitem'} className="ext-install-menu-item" onClick={browsePlugins}>
       <Search size={14} /> Browse plugins
     </button>
+    {/* Create a plugin is hidden while plugin installs are restricted (issue 1053).
     <button type="button" role={compact ? undefined : 'menuitem'} className="ext-install-menu-item" onClick={() => startCreatePlugin()}>
       <Wand2 size={14} /> Create a plugin
     </button>
+    */}
+    {folderInstallEnabled && <>
     <button
       type="button"
       role={compact ? undefined : "menuitem"}
@@ -388,6 +393,8 @@ export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUp
       <FolderOpen size={14} />
       Install from folder
     </button>
+    </>}
+    {/* Repository installs are blocked by policy (issue 1053).
     <button
       type="button"
       role={compact ? undefined : "menuitem"}
@@ -401,6 +408,7 @@ export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUp
       <GitBranch size={14} />
       Install from repository
     </button>
+    */}
   </>;
 
   return (
@@ -419,7 +427,7 @@ export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUp
           </div>
           {toolbarExtra}
         </> : undefined}
-        mobileHeader={<MobilePageHeader title="Plugins" primary={<button type="button" className="icon-btn" aria-label="Create a plugin" onClick={() => startCreatePlugin()}><Plus size={20} /></button>}>
+        mobileHeader={<MobilePageHeader title="Plugins" primary={undefined /* Create a plugin hidden (issue 1053): <button type="button" className="icon-btn" aria-label="Create a plugin" onClick={() => startCreatePlugin()}><Plus size={20} /></button> */}>
           {installActions}
           {!hasDesktopBridge() && <p className="settings-help">Install from a folder or repository on the instance owner’s desktop.</p>}
           {mobileActions}

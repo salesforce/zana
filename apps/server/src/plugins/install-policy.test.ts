@@ -1,0 +1,93 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  allowedCatalogsForEntry,
+  assertInstallAllowed,
+  catalogEntryAllowed,
+  INTERNAL_CATALOG_ALLOWLIST,
+  OPEN_POLICY_TEST_FLAG,
+  installPolicyViolation,
+  InstallPolicyError,
+  resolveInstallPolicy
+} from './install-policy.js';
+import {
+  DEFAULT_COMMUNITY_MARKETPLACE_SOURCE,
+  DEFAULT_INTERNAL_MARKETPLACE_SOURCE,
+  DEFAULT_OFFICIAL_MARKETPLACE_URL
+} from './default-marketplaces.js';
+import type { MarketplaceCatalogRow } from './marketplace-store.js';
+
+const env = {} as NodeJS.ProcessEnv;
+const locked = resolveInstallPolicy(false, env);
+const folder = resolveInstallPolicy(true, env);
+const row = (source: string, name = 'x') => ({ source, name }) as MarketplaceCatalogRow;
+
+beforeEach(() => { (globalThis as Record<symbol, unknown>)[OPEN_POLICY_TEST_FLAG] = false; });
+afterEach(() => { (globalThis as Record<symbol, unknown>)[OPEN_POLICY_TEST_FLAG] = true; });
+
+describe('install policy', () => {
+  it('always allows builtin installs', () => {
+    expect(() => assertInstallAllowed({ kind: 'builtin' }, locked)).not.toThrow();
+  });
+
+  it.each(['git', 'npm', 'archive'] as const)('refuses %s installs even with the folder opt-in', kind => {
+    expect(() => assertInstallAllowed({ kind }, locked)).toThrow(InstallPolicyError);
+    expect(() => assertInstallAllowed({ kind }, folder)).toThrow(/disabled by policy/);
+  });
+
+  it('allows path and create-local only with the experimental opt-in, and names it in the error', () => {
+    for (const kind of ['path', 'create-local'] as const) {
+      expect(() => assertInstallAllowed({ kind }, locked)).toThrow(/Install plugins from a local folder/);
+      expect(() => assertInstallAllowed({ kind }, folder)).not.toThrow();
+    }
+  });
+
+  it('allows any entry from the official and community catalogs', () => {
+    for (const src of [DEFAULT_OFFICIAL_MARKETPLACE_URL, DEFAULT_COMMUNITY_MARKETPLACE_SOURCE]) {
+      expect(catalogEntryAllowed(src, 'anything', locked)).toBe(true);
+    }
+  });
+
+  it('allows only the five named entries from the internal catalog', () => {
+    expect(INTERNAL_CATALOG_ALLOWLIST).toEqual(['enterprise-integrations', 'gus', 'salesforce', 'salesforce-workspaces', 'work']);
+    for (const id of INTERNAL_CATALOG_ALLOWLIST) {
+      expect(catalogEntryAllowed(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, id, locked)).toBe(true);
+    }
+    for (const id of ['aida', 'sf-estimator', 'page-host']) {
+      expect(catalogEntryAllowed(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, id, locked)).toBe(false);
+      expect(() => assertInstallAllowed({ kind: 'catalog', marketplaceSource: DEFAULT_INTERNAL_MARKETPLACE_SOURCE, entryId: id }, locked)).toThrow(/disabled by policy/);
+    }
+  });
+
+  it('refuses an allowlisted id from a user catalog and unparseable or unknown sources', () => {
+    expect(catalogEntryAllowed('https://evil.example/marketplace.json', 'gus', locked)).toBe(false);
+    expect(catalogEntryAllowed('not a source', 'gus', locked)).toBe(false);
+    expect(catalogEntryAllowed('', 'gus', locked)).toBe(false);
+  });
+
+  it('identifies catalogs by source, so a spoofed name cannot select a blocked row', () => {
+    const spoof = row('https://evil.example/marketplace.json', 'internal');
+    const real = row(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, 'internal');
+    expect(allowedCatalogsForEntry([spoof, real], 'gus', locked)).toEqual([real]);
+    expect(allowedCatalogsForEntry([spoof, real], 'aida', locked)).toEqual([]);
+  });
+
+  it('allows adding only the seeded catalogs', () => {
+    for (const source of [DEFAULT_OFFICIAL_MARKETPLACE_URL, DEFAULT_COMMUNITY_MARKETPLACE_SOURCE, DEFAULT_INTERNAL_MARKETPLACE_SOURCE]) {
+      expect(() => assertInstallAllowed({ kind: 'marketplace-add', source }, locked)).not.toThrow();
+    }
+    expect(() => assertInstallAllowed({ kind: 'marketplace-add', source: 'https://evil.example/m.json' }, folder)).toThrow(/custom plugin catalog/);
+    expect(() => assertInstallAllowed({ kind: 'marketplace-add', source: 'nonsense' }, locked)).toThrow(InstallPolicyError);
+  });
+
+  it('treats a switched-off seeded catalog as having no trusted source', () => {
+    const off = resolveInstallPolicy(false, { ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off' } as NodeJS.ProcessEnv);
+    expect(off.internalSource).toBeNull();
+    expect(catalogEntryAllowed(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, 'gus', off)).toBe(false);
+  });
+
+  it('installPolicyViolation returns a message or null and rethrows unexpected errors', () => {
+    expect(installPolicyViolation({ kind: 'builtin' }, false)).toBeNull();
+    expect(installPolicyViolation({ kind: 'git' }, true)).toMatch(/Git repository/);
+    expect(installPolicyViolation({ kind: 'path' }, true)).toBeNull();
+  });
+});

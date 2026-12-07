@@ -126,6 +126,23 @@ describe('host internal plugin tool-call', () => {
       expect(invokeAgentTool).toHaveBeenCalledWith(expect.objectContaining({ ctx: expect.objectContaining({ desktopPresentation: expected }) }));
     }
   });
+  it('grants desktop presentation to hidden host-bound plugin panel threads only', async () => {
+    vi.stubEnv('ZCC_PRODUCT_SERVER_CREDENTIAL', '');
+    vi.mocked(getHost).mockReturnValue({ id: 'host-1', hostKeyHash: 'hash', enrollmentCapability: 'execution' } as never);
+    vi.mocked(getPrimaryHost).mockReturnValue({ id: 'host-1' } as never);
+    retainProductServerCredential('boot-secret');
+    for (const [metadata, corrupt, expected] of [
+      [{ panelAgent: { panel: 'main' } }, false, true], [{}, false, false], [{ panelAgent: { panel: 'main' } }, true, false]
+    ] as const) {
+      vi.mocked(getConversationThread).mockReturnValue({ ...thread, visibility: 'hidden', originPluginId: 'pr-monitor' } as never);
+      vi.mocked(getThreadPluginMetadata).mockReturnValue({ metadata, corrupt } as never);
+      const invokeAgentTool = vi.fn(async () => ({ success: true, contentItems: [] }));
+      await handleHostInternalHttp(request({ sessionId: 'inst-1', threadId: thread.id, providerThreadId: 'prov-1', turnId: 'turn-1', callId: 'call-1',
+        tool: 'approval_probe', arguments: {} }), captureResponse().response,
+        { config: { getConfig: () => ({}) }, db: {}, plugins: { invokeAgentTool, decideToolPolicy: async () => ({ action: 'allow' }) } } as unknown as ProductHttpContext);
+      expect(invokeAgentTool).toHaveBeenCalledWith(expect.objectContaining({ ctx: expect.objectContaining({ desktopPresentation: expected }) }));
+    }
+  });
   it('stamps remote presentation context from the authenticated thread, ignoring tool arguments', async () => {
     vi.mocked(getHost).mockReturnValue({ id: 'host-1', hostKeyHash: 'hash', enrollmentCapability: 'execution' } as never);
     vi.mocked(getConversationThread).mockReturnValue({ ...thread, originPluginId: 'chat' } as never);

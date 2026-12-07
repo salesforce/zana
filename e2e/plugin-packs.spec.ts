@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
+import { seedInstalls } from './fixtures/policy-seed.js';
 import { startGitDaemon, type GitDaemon } from './fixtures/git-daemon.js';
 import { MarketplacePage } from './fixtures/marketplace.js';
 import { pluginPackageJsonSchema } from '../packages/domain/src/plugin-manifest.js';
@@ -73,7 +74,8 @@ test('pack review preserves existing plugins, retries partial installs, and neve
   const source = `path:${catalogDir}`;
   const env = {
     ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off',
-    ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off', ZCC_SKIP_PLUGIN_NPM: '1',
+    // Issue #1053: custom catalogs cannot be added, so the fixture catalog is the seeded community catalog.
+    ZCC_COMMUNITY_MARKETPLACE_SOURCE: source, ZCC_SKIP_PLUGIN_NPM: '1',
     ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD: '0',
     ZCC_BUNDLED_PLUGINS_DIR: emptyBundled, ZCC_BUNDLED_EXTENSIONS_DIR: emptyBundled,
     // Linux/Xvfb hidden windows throttle the compositor used by screenshot capture.
@@ -81,21 +83,26 @@ test('pack review preserves existing plugins, retries partial installs, and neve
   };
   let app: Awaited<ReturnType<typeof launchApp>> | undefined;
   try {
+    // The shipped app refuses direct Git installs, so the independent starting plugin is seeded through
+    // the real PluginService with the policy seam opened.
+    await seedInstalls(home, env, [{ source: `git:${git.urlFor('pack-existing')}` }]);
     app = await launchApp(home, { env });
     let win = app.window;
+    expect(await win.evaluate(url => window.cc.extensions.install({ kind: 'git', url }), git.urlFor('pack-existing')))
+      .toMatchObject({ ok: false, message: expect.stringContaining('disabled by policy') });
+    await expect.poll(() => win.evaluate(() => window.cc.pluginApps.callRpc('pack-existing', 'version').catch(() => 'pending'))).toBe('1.0.0');
     // Establish an independent, disabled installation with saved state before the pack exists.
-    expect(await win.evaluate(url => window.cc.extensions.install({ kind: 'git', url }), git.urlFor('pack-existing'))).toMatchObject({ ok: true });
     await win.evaluate(() => window.cc.pluginApps.callRpc('pack-existing', 'save'));
     expect(await win.evaluate(() => window.cc.pluginApps.setEnabled('pack-existing', false))).toMatchObject({ ok: true });
     const existingBefore = installed(home).find(row => row.id === 'pack-existing')!;
     publishPlugin(git, 'pack-existing', '2.0.0');
 
-    // Add the catalogue through the same UI users use. All sources are synthetic and under this test HOME.
+    // The seeded catalogue appears; adding any other catalogue is refused by policy.
     const market = new MarketplacePage(win);
     await market.open();
     await market.openCatalogSources();
-    await win.getByLabel('Marketplace catalog source').fill(source);
-    await win.getByRole('button', { name: 'Add catalog', exact: true }).click();
+    await expect(market.catalogNames()).toHaveText(['Pack Fixtures']);
+    await market.expectCustomCatalogRefused(`path:${catalogDir}-other`);
     await expect(market.catalogNames()).toHaveText(['Pack Fixtures']);
     await win.getByRole('dialog', { name: 'Manage marketplaces', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
     const packs = win.getByRole('region', { name: 'Plugin packs', exact: true });

@@ -1102,7 +1102,7 @@ test('Basic composer keeps a simple project context and restores Advanced contro
       await expect(model).toContainText('Fake');
       await expect(thinking).toContainText('Low');
     } else {
-      await expect(page.getByRole('button', { name: 'Create plugin', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create plugin', exact: true })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Machine and project', exact: true })).toBeVisible();
       await expectComposerSetting(page, page, 'reasoning', 'Low');
     }

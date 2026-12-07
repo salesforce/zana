@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   projectCatalogMarketplaceEntries,
   resolveCatalogInstallSpec,
+  resolveCatalogInstallRef,
   mergeShippedWithCatalogs
 } from './catalog-marketplace-entries.js';
 import type { MarketplaceCatalogRow } from './marketplace-store.js';
@@ -148,6 +149,19 @@ describe('resolveCatalogInstallSpec', () => {
   it('returns null for an id no catalog lists', () => {
     expect(resolveCatalogInstallSpec([catalog({ cachedIndex: NOTES })], 'docs')).toBeNull();
     expect(resolveCatalogInstallSpec([], 'notes')).toBeNull();
+  });
+});
+
+describe('resolveCatalogInstallRef', () => {
+  it('keeps catalog identity as <entry>@<catalog name> so the install policy can judge the source', () => {
+    const ref = resolveCatalogInstallRef([catalog({ cachedIndex: NOTES })], ' notes ');
+    expect(ref).toMatch(/^notes@.+/);
+    expect(parsePluginSource(ref!)).toMatchObject({ kind: 'catalog', entryId: 'notes' });
+  });
+
+  it('returns null for blank or unlisted ids', () => {
+    expect(resolveCatalogInstallRef([catalog({ cachedIndex: NOTES })], '  ')).toBeNull();
+    expect(resolveCatalogInstallRef([catalog({ cachedIndex: NOTES })], 'docs')).toBeNull();
   });
 });
 

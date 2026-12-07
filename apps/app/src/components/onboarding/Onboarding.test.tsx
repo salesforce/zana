@@ -32,6 +32,7 @@ vi.mock('../../lib/basic-ui.js', async () => {
     basicView: view,
     useBasicUi: () => view(s => s.mode) === 'basic',
     setBasicUiMode: (mode: 'basic' | 'advanced') => { api.setView(mode); view.setState({ mode }); },
+    isBootLanding: (path: string) => path === '/agents',
     isBasicUiRouteSupported: (path: string) => !path.startsWith('/settings')
   };
 });
@@ -646,6 +647,12 @@ describe('first run starts in Basic', () => {
     setStore();
     expect(startPendingSetupInBasic('/settings/general')).toBe(false);
     expect(api.setView).not.toHaveBeenCalled();
+  });
+
+  it('starts in Basic from the Views boot landing but not from other unsupported pages', () => {
+    setStore();
+    expect(startPendingSetupInBasic('/agents')).toBe(true);
+    expect(api.setView).toHaveBeenCalledWith('basic');
   });
 
   it('treats unavailable session storage as no prior choice', () => {

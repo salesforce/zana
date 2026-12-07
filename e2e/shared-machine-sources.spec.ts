@@ -84,7 +84,8 @@ test('one built Zana shares a project across two real daemon processes and two c
       } }
     });`);
   await buildPluginHost(fixture, '2.3.0');
-  const app = await launchApp(home);
+  // Folder install is an explicit opt-in (issue #1053).
+  const app = await launchApp(home, { initialConfig: { pluginFolderInstallEnabled: true } });
   let appStderr = '';
   app.electron.process().stderr?.on('data', chunk => { appStderr = (appStderr + String(chunk)).slice(-32_768); });
   let child: ChildProcess | undefined;
@@ -626,5 +627,11 @@ test('one built Zana shares a project across two real daemon processes and two c
     expect(readFileSync(join(rootB, '.zcc/library/feed.md'), 'utf8').trim()).toBe('# Browser draft survives offline');
     await app.window.evaluate(() => { (window as any).__stopAvailability(); delete (window as any).__stopAvailability; delete (window as any).__availability; });
     await browser.close();
-  } finally { await stop(child); await app.electron.close(); }
+  } finally {
+    await stop(child);
+    // The Library editor deliberately keeps the unsaved Desktop draft and blocks unload with a beforeunload prompt;
+    // destroy the windows so closing the app neither waits on nor races that prompt.
+    await app.electron.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.destroy(); }).catch(() => undefined);
+    await app.electron.close();
+  }
 });

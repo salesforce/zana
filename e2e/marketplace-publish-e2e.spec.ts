@@ -64,27 +64,30 @@ const EXT_VERSION = '1.0.0';
  */
 function writeDummyPluginArtifact(dir: string): void {
   mkdirSync(dir, { recursive: true });
+  // The remote release channel (extension-registry `decodeArchive`/`applyRelease`)
+  // installs leftover disk extensions and requires `extension.json` in the
+  // archive; a package.json-only plugin archive is rejected with "archive
+  // missing extension.json". Same shape as fixtures/registry.ts's dummy.
   writeFileSync(
-    join(dir, 'package.json'),
+    join(dir, 'extension.json'),
     JSON.stringify(
       {
-        name: `zcc-plugin-${EXT_ID}`,
+        id: EXT_ID,
         version: EXT_VERSION,
-        engines: { zcc: '^1.0.0', zccPluginSdk: '>=0.1.0' },
-        zcc: {
-          name: EXT_TITLE,
-          description: EXT_TITLE,
-          branding: { icon: 'Sparkles' },
-          server: './server.mjs'
-        }
+        title: EXT_TITLE,
+        icon: 'Sparkles',
+        titleLabel: EXT_TITLE,
+        entry: { main: 'main.mjs' },
+        engines: { zccApi: '^1.0.0' },
+        permissions: ['storage']
       },
       null,
       2
     )
   );
   writeFileSync(
-    join(dir, 'server.mjs'),
-    `/** @param {import('@zana-ai/zcc-plugin-sdk').ZccPluginApi} zcc */\nexport default function plugin(zcc) {}\n`
+    join(dir, 'main.mjs'),
+    `export default { id: ${JSON.stringify(EXT_ID)}, setup(ctx) { ctx.log('${EXT_ID} activated'); return { ping: async () => 'pong' }; } };\n`
   );
 }
 

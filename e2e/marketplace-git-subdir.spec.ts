@@ -30,7 +30,8 @@ async function prepareSubdirCatalog(home: string): Promise<{ git: GitDaemon; env
   mkdirSync(catalog); mkdirSync(bundled);
   writeFileSync(join(catalog, 'marketplace.json'), JSON.stringify({ schemaVersion: 1, name: 'subdir-market', displayName: 'Subdir Market',
     plugins: [{ id, displayName: title, description: 'Fixture', author: { name: 'Fixture' }, source: { git: { url: git.urlFor('monorepo'), subdir } } }] }));
-  const env = { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off',
+  // Issue #1053: custom catalogs cannot be added, so the fixture catalog is the seeded community catalog.
+  const env = { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: `path:${catalog}`,
     ZCC_BUNDLED_PLUGINS_DIR: bundled, ZCC_SKIP_PLUGIN_NPM: '1',
     PATH: process.env.PATH ?? process.env.Path ?? '' };
   return { git, env };
@@ -39,8 +40,9 @@ async function prepareSubdirCatalog(home: string): Promise<{ git: GitDaemon; env
 async function installFromCatalog(win: Page, home: string): Promise<void> {
   const market = new MarketplacePage(win);
   await market.open(); await market.openCatalogSources();
-  await win.getByLabel('Marketplace catalog source').fill(`path:${join(home, 'catalog')}`);
-  await win.getByRole('button', { name: 'Add catalog', exact: true }).click();
+  await expect(market.catalogNames()).toHaveText(['Subdir Market']);
+  // Adding any other (custom) catalog is refused by policy.
+  await market.expectCustomCatalogRefused(`path:${join(home, 'catalog')}-other`);
   await expect(market.catalogNames()).toHaveText(['Subdir Market']);
   await win.getByRole('dialog', { name: 'Manage marketplaces', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
   await market.rowButton(title).click(); await market.confirmInstall();

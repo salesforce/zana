@@ -58,6 +58,21 @@ export function resolveCatalogInstallSpec(
   return null;
 }
 
+/**
+ * Catalog-qualified install ref (`<entry>@<catalog name>`). Unlike
+ * {@link resolveCatalogInstallSpec} it keeps the catalog identity so the
+ * install policy can judge which catalog supplied the plugin.
+ */
+export function resolveCatalogInstallRef(
+  catalogs: MarketplaceCatalogRow[],
+  entryId: string
+): string | null {
+  const id = entryId.trim();
+  if (!id) return null;
+  const catalog = catalogs.find((row) => row.cachedIndex?.plugins.some((entry) => entry.id === id));
+  return catalog ? `${id}@${catalog.name}` : null;
+}
+
 function toMarketplaceEntry(
   catalog: MarketplaceCatalogRow,
   plugin: CatalogPlugin,

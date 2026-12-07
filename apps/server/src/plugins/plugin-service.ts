@@ -4,7 +4,7 @@ import { readCatalogIcon } from './catalog-icon.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch } from 'node:fs';
 import { removePluginTemporaryDirectory } from './plugin-cleanup.js';
 import { randomUUID } from 'node:crypto';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { resolveZccDataDir } from '@zana-ai/zcc-host-daemon/host-config';
 import { fileURLToPath } from 'node:url';
 import { scanPluginFiles } from './plugin-file-scan.js';
@@ -25,6 +25,13 @@ import {
   materializeMarketplaceSource,
   parseMarketplaceSource
 } from './marketplace-source.js';
+import {
+  allowedCatalogsForEntry,
+  catalogEntryAllowed,
+  assertInstallAllowed,
+  resolveInstallPolicy,
+  type InstallRequest
+} from './install-policy.js';
 import {
   DEFAULT_MARKETPLACE_SEED_TIMEOUT_MS,
   resolveCommunityMarketplaceSource,
@@ -564,6 +571,7 @@ export interface PluginServiceOptions {
     inAppAgentTerminalsEnabled?: boolean;
     pluginSafeMode?: boolean;
     pluginDevelopmentEnabled?: boolean;
+    pluginFolderInstallEnabled?: boolean;
   };
 }
 
@@ -644,6 +652,20 @@ function resolveBundledDir(bundledRoot: string, name: string): string {
 }
 
 export function createPluginService(opts: PluginServiceOptions): PluginService {
+  const catalogMatches = (row: { name: string; source: string; url?: string; displayName: string }, marketplace: string) =>
+    row.name === marketplace || row.source === marketplace || row.url === marketplace || row.displayName === marketplace;
+  const installPolicy = () => resolveInstallPolicy(opts.getAppConfig?.().pluginFolderInstallEnabled === true);
+  /** A path inside Zana's own shipped plugin roots is bundled code, not a user folder. */
+  const isShippedPluginPath = (path: string): boolean => {
+    let real: string;
+    try { real = realpathSync(path); } catch { return false; }
+    return [opts.bundledRoot, join(opts.bundledRoot, '..', 'plugins'), join(opts.bundledRoot, '..', 'extensions')].some(root => {
+      try {
+        const rel = relative(realpathSync(root), real);
+        return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+      } catch { return false; }
+    });
+  };
   const developmentEnabled = () => opts.getAppConfig?.().pluginDevelopmentEnabled ?? opts.watchBuiltinPluginSources === true;
   const store: PluginStore = createPluginStore({ file: pluginStorePath(opts.dataDir) });
   const uninstalled = createPluginUninstalledStore({ file: pluginUninstalledPath(opts.dataDir) });
@@ -2833,6 +2855,11 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (stopped) throw new Error('plugin service is stopped');
       const existing = store.get(pluginId);
       if (existing) return existing;
+      const memberCatalog = marketplaces.list().find(row => row.name === marketplaceName
+        && catalogEntryAllowed(row.source, pluginId, installPolicy()));
+      if (!memberCatalog) {
+        assertInstallAllowed({ kind: 'catalog', marketplaceSource: '', entryId: pluginId }, installPolicy());
+      }
       const materialized = await materializeMarketplaceEntry(entry);
       // Keep normal remote-install race protection: expectedId is update-only.
       try {
@@ -2979,10 +3006,22 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       const bundled = bundledPluginByName(source.trim());
       const parsed = bundled ? { kind: 'builtin' as const, name: bundled.name } : parsePluginSource(source);
       if (parsed.kind === 'catalog') {
+        const allowedCatalogs = allowedCatalogsForEntry(
+          marketplaces.list().filter(row => catalogMatches(row, parsed.marketplace)),
+          parsed.entryId,
+          installPolicy()
+        );
+        if (allowedCatalogs.length === 0) {
+          const known = marketplaces.list().find(row => catalogMatches(row, parsed.marketplace));
+          assertInstallAllowed(
+            { kind: 'catalog', marketplaceSource: known?.source ?? '', entryId: parsed.entryId },
+            installPolicy()
+          );
+        }
         const entry = await resolveCatalogEntry(
           parsed.marketplace,
           parsed.entryId,
-          marketplaces.list(),
+          allowedCatalogs,
           fetchJson
         );
         const stamped = await installFromMaterialized(
@@ -2996,6 +3035,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         );
         await emitAppsChanged();
         return stamped;
+      }
+      if (!(parsed.kind === 'path' && isShippedPluginPath(parsed.path))) {
+        assertInstallAllowed({ kind: parsed.kind === 'builtin' ? 'builtin' : parsed.kind } as InstallRequest, installPolicy());
       }
       const row = await installParsed(parsed, options?.enable !== false);
       if (started) startBuiltinSourceWatchers();
@@ -3468,6 +3510,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     listMarketplaces: () => marketplaces.list(),
     async addMarketplace(source, extra) {
       const parsed = parseMarketplaceSource(source);
+      assertInstallAllowed({ kind: 'marketplace-add', source: marketplaceSourceDisplay(parsed) }, installPolicy());
       const materialized = await materializeMarketplaceSource(parsed, fetchJson, { includePacks: true, includeViewProfiles: true });
       return marketplaces.add(marketplaceSourceDisplay(materialized.source), materialized.index, {
         ...extra, packs: materialized.packs, packsError: materialized.packsError,

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
+import { seedInstalls } from './fixtures/policy-seed.js';
 
 function plugin(root: string, id: string, version: string) {
   mkdirSync(root, { recursive: true });
@@ -57,11 +58,20 @@ test('independent Git/npm checks persist and manual UI/CLI updates preserve inte
     ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD: '0', ZCC_SKIP_PLUGIN_NPM: '1', npm_config_registry: registryUrl,
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${pathToFileURL(repo).href}.insteadOf`, GIT_CONFIG_VALUE_0: remoteUrl, GIT_ALLOW_PROTOCOL: 'file'
   };
+  // Issue #1053: the shipped app refuses Git/npm installs, so the starting state is seeded through
+  // the real PluginService with the policy seam opened; the update/persist logic under test is unchanged.
+  await seedInstalls(home, env, [
+    { source: `git:${remoteUrl}#subdir=${encodeURIComponent('plugins/remote-git')}` },
+    { source: 'npm:zcc-plugin-remote-npm@^1.0.0' }
+  ]);
   let app = await launchApp(home, { env, initialConfig: { sponsorPromptDismissed: true } });
   try {
     let win = app.window;
-    expect(await win.evaluate(url => window.cc.extensions.install({ kind: 'git', url, subdir: 'plugins/remote-git' }), remoteUrl)).toMatchObject({ ok: true });
-    expect(await win.evaluate(() => window.cc.extensions.install({ kind: 'npm', spec: 'zcc-plugin-remote-npm@^1.0.0' }))).toMatchObject({ ok: true });
+    expect(await win.evaluate(url => window.cc.extensions.install({ kind: 'git', url, subdir: 'plugins/remote-git' }), remoteUrl))
+      .toMatchObject({ ok: false, message: expect.stringContaining('disabled by policy') });
+    expect(await win.evaluate(() => window.cc.extensions.install({ kind: 'npm', spec: 'zcc-plugin-remote-npm@^1.0.0' })))
+      .toMatchObject({ ok: false, message: expect.stringContaining('disabled by policy') });
+    await expect.poll(() => win.evaluate(() => window.cc.pluginApps.callRpc('remote-git', 'version').catch(() => 'pending'))).toBe('1.0.0');
     await win.evaluate(() => window.cc.pluginApps.callRpc('remote-git', 'save'));
     await win.evaluate(() => window.cc.pluginApps.setEnabled('remote-npm', false));
     plugin(join(repo, 'plugins/remote-git'), 'remote-git', '1.1.0'); git(['add', '.']);
