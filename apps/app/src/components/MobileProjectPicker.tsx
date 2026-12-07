@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Clock, Search, X } from 'lucide-react';
 import { Modal } from './Modal.js';
 import { splitPicklistOptions, type PopoverPicklistOption, type PopoverPicklistProps } from './ui/PopoverPicklist.js';
 import './mobile-project-picker.css';
 
 /** A stable scrollport with actions outside it, even with the phone keyboard open. */
-export function MobileProjectPicker({ value, options, onChange, placeholder, disabled, title, triggerIcon, ariaLabel, emptyHint, className, searchPlaceholder = 'Search projects' }: PopoverPicklistProps<string>) {
+export function MobileProjectPicker({ value, options, recentValues = [], onChange, placeholder, disabled, title, triggerIcon, ariaLabel, emptyHint, className, searchPlaceholder = 'Search projects' }: PopoverPicklistProps<string> & { recentValues?: readonly string[] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const closeRef = useRef<HTMLButtonElement>(null);
   const selected = options.find(option => option.value === value);
   const { items, sticky } = splitPicklistOptions(options, query);
+  const recents = query.trim() ? [] : recentValues.flatMap(value => {
+    const option = items.find(item => item.value === value);
+    return option && !option.disabled ? [option] : [];
+  });
   useEffect(() => {
     // Opening the picker should not summon the software keyboard.
     if (open) closeRef.current?.focus({ preventScroll: true });
@@ -53,7 +57,11 @@ export function MobileProjectPicker({ value, options, onChange, placeholder, dis
           onChange={event => setQuery(event.target.value)} />
       </label>
       <div className="mobile-project-picker-list" aria-label="Projects">
-        {items.map(row)}
+        {recents.length > 0 && <div className="mobile-project-picker-recents" role="group" aria-label="Recents">
+          <div className="mobile-project-picker-recents-heading" aria-hidden="true"><Clock size={14} />Recents</div>
+          {recents.map(row)}
+        </div>}
+        {items.filter(option => !recents.includes(option)).map(row)}
         {items.length === 0 && <p role="status">{emptyHint}</p>}
       </div>
     </Modal>}

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Folder, FolderPlus, Home, Laptop, Plus, Search, Server } from 'lucide-react';
+import { Check, ChevronDown, Clock, Folder, FolderPlus, Home, Laptop, Plus, Search, Server } from 'lucide-react';
 import type { Project } from '@zana-ai/zcc-domain/product';
 import type { MachineProjectGroup } from '../lib/machine-projects.js';
 import { composerProjectLabel, isScratchWorkspaceProject } from './composer-project-default.js';
@@ -15,6 +15,7 @@ export interface DesktopProjectOption extends PopoverPicklistOption<string> {
 interface Props extends Pick<PopoverPicklistProps<string>,
   'value' | 'onChange' | 'placeholder' | 'disabled' | 'title' | 'triggerIcon' | 'ariaLabel' | 'className' | 'searchPlaceholder' | 'emptyHint'> {
   options: readonly DesktopProjectOption[];
+  recentValues?: readonly string[];
   machines: readonly MachineProjectGroup[];
   selectedMachineId?: string;
   onAddProject?: (machine: MachineProjectGroup) => void;
@@ -35,12 +36,13 @@ function projectPath(option: DesktopProjectOption, machine?: MachineProjectGroup
 
 /** Browse a machine without changing the draft; only a project commits a location. */
 export function DesktopProjectPicker({
-  value, options, machines, selectedMachineId, onChange, onAddProject, placeholder,
+  value, options, recentValues = [], machines, selectedMachineId, onChange, onAddProject, placeholder,
   disabled, title, triggerIcon, ariaLabel, className, searchPlaceholder, emptyHint
 }: Props) {
   const [open, setOpen] = useExclusivePopover();
   const [query, setQuery] = useState('');
   const [machineId, setMachineId] = useState(selectedMachineId);
+  const [browsingMachine, setBrowsingMachine] = useState(false);
   const [activeValue, setActiveValue] = useState<string>();
   const [position, setPosition] = useState<PopoverMenuPlacement | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -52,17 +54,22 @@ export function DesktopProjectPicker({
   const selected = options.find(option => option.value === value);
   const machine = machines.find(row => row.id === machineId) ?? machines[0];
   const searching = query.trim().length > 0;
-  const items = options.filter(option => !option.sticky && (searching
+  const recents = searching || browsingMachine ? [] : recentValues.flatMap(recentValue => {
+    const option = options.find(row => row.value === recentValue);
+    return option && !option.sticky && !option.disabled ? [option] : [];
+  });
+  const projects = options.filter(option => !option.sticky && !recents.includes(option) && (searching
     ? picklistOptionVisible({ ...option, description: `${option.description ?? ''} ${option.project?.path ?? ''} ${projectPath(option, machines.find(row => row.id === option.machineId))}` }, query)
     : option.machineId === machine?.id));
-  const enabled = items.filter(option => !option.disabled);
+  const enabled = [...recents, ...projects].filter(option => !option.disabled);
   const active = enabled.find(option => option.value === activeValue) ?? enabled[0];
   const optionId = (option: DesktopProjectOption) => `${id}-${option.value}`;
 
   const show = () => {
     setQuery('');
     setMachineId(selectedMachineId);
-    setActiveValue(value);
+    setBrowsingMachine(false);
+    setActiveValue(recentValues.length ? undefined : value);
     setOpen(true);
   };
   const choose = (option: DesktopProjectOption) => {
@@ -71,6 +78,7 @@ export function DesktopProjectPicker({
   };
   const browse = (next: MachineProjectGroup) => {
     setMachineId(next.id);
+    setBrowsingMachine(true);
     setQuery('');
     setActiveValue(undefined);
     if (listRef.current) listRef.current.scrollTop = 0;
@@ -146,6 +154,24 @@ export function DesktopProjectPicker({
   }, [open, active?.value]);
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 
+  const renderProject = (option: DesktopProjectOption, owner: MachineProjectGroup | undefined, recent = false) => {
+    const name = option.project ? composerProjectLabel(option.project) : option.label;
+    const status = owner && machineStatus(owner);
+    const detail = recent
+      ? `${owner?.name ?? 'Unavailable machine'}${status === 'Offline' || status === 'Unavailable' ? ` · ${status}` : ''}`
+      : projectPath(option, owner);
+    return <button key={option.value} type="button" role="option" id={optionId(option)} tabIndex={-1} disabled={option.disabled}
+      aria-disabled={option.disabled || undefined} aria-selected={option.value === value}
+      aria-label={recent ? `${name}, ${detail}` : `${option.label} ${option.description ?? ''}`.trim()}
+      className={`desktop-project-picker-project${recent ? ' is-recent' : ''}${option.value === value ? ' is-selected' : ''}${active?.value === option.value ? ' is-active' : ''}`}
+      title={option.project?.remote?.remotePath ?? option.project?.path ?? option.description}
+      onMouseEnter={() => { if (!option.disabled) setActiveValue(option.value); }} onClick={() => choose(option)}>
+      {option.project && isScratchWorkspaceProject(option.project) ? <Home size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
+      <span className="desktop-project-picker-project-copy"><span>{name}</span><small>{detail}</small></span>
+      {option.value === value && <Check size={14} className="desktop-project-picker-check" aria-hidden="true" />}
+    </button>;
+  };
+
   return <>
     <button ref={triggerRef} type="button" className={`launch-model-picker-trigger ${className ?? ''}${open ? ' is-open' : ''}`}
       disabled={disabled} title={title} aria-label={ariaLabel} aria-haspopup="dialog" aria-expanded={open}
@@ -180,29 +206,23 @@ export function DesktopProjectPicker({
         </nav>
         <div ref={listRef} id={`${id}-projects`} className="desktop-project-picker-projects" role="listbox" aria-label={ariaLabel}
           tabIndex={0} aria-activedescendant={active ? optionId(active) : undefined}>
-          {items.map((option, index) => {
+          {recents.length > 0 && <div className="desktop-project-picker-recents" role="group" aria-label="Recents">
+            <div className="desktop-project-picker-heading" aria-hidden="true"><Clock size={13} /><span>Recents</span></div>
+            {recents.map(option => renderProject(option, machines.find(row => row.id === option.machineId), true))}
+          </div>}
+          {projects.map((option, index) => {
             const owner = machines.find(row => row.id === option.machineId);
-            const heading = index === 0 || items[index - 1].machineId !== option.machineId;
-            const path = projectPath(option, owner);
+            const heading = index === 0 || projects[index - 1].machineId !== option.machineId;
             return <div key={option.value}>
               {heading && <div className="desktop-project-picker-heading" role="presentation">
                 {owner?.primary ? <Laptop size={13} aria-hidden="true" /> : <Server size={13} aria-hidden="true" />}
-                <span>{owner?.name ?? 'Unavailable machine'}</span>
-                {!searching && <small>{items.length} {items.length === 1 ? 'project' : 'projects'}</small>}
+                <span>{recents.some(row => row.machineId === option.machineId) ? 'More on ' : ''}{owner?.name ?? 'Unavailable machine'}</span>
+                {!searching && <small>{projects.length} {projects.length === 1 ? 'project' : 'projects'}</small>}
               </div>}
-              <button type="button" role="option" id={optionId(option)} tabIndex={-1} disabled={option.disabled}
-                aria-disabled={option.disabled || undefined} aria-selected={option.value === value}
-                aria-label={`${option.label} ${option.description ?? ''}`.trim()}
-                className={`desktop-project-picker-project${option.value === value ? ' is-selected' : ''}${active?.value === option.value ? ' is-active' : ''}`}
-                title={option.project?.remote?.remotePath ?? option.project?.path ?? option.description}
-                onMouseEnter={() => { if (!option.disabled) setActiveValue(option.value); }} onClick={() => choose(option)}>
-                {option.project && isScratchWorkspaceProject(option.project) ? <Home size={16} aria-hidden="true" /> : <Folder size={16} aria-hidden="true" />}
-                <span className="desktop-project-picker-project-copy"><span>{option.project ? composerProjectLabel(option.project) : option.label}</span><small>{path}</small></span>
-                {option.value === value && <Check size={14} className="desktop-project-picker-check" aria-hidden="true" />}
-              </button>
+              {renderProject(option, owner)}
             </div>;
           })}
-          {items.length === 0 && <p className="desktop-project-picker-empty" role="status">{searching ? emptyHint : 'No projects on this machine'}</p>}
+          {recents.length === 0 && projects.length === 0 && <p className="desktop-project-picker-empty" role="status">{searching ? emptyHint : 'No projects on this machine'}</p>}
         </div>
       </div>
       {onAddProject && machine && <button type="button" className="desktop-project-picker-add" onClick={() => { setOpen(false); onAddProject(machine); }}>

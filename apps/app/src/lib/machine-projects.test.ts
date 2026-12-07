@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Project } from '@zana-ai/zcc-domain/product';
 import type { Host } from '@zana-ai/zcc-domain/thread-runtime';
-import { groupProjectsByMachine, locationValue, machineProjectMatches, newThreadLocationPath, primaryMachineLabel } from './machine-projects.js';
+import { groupProjectsByMachine, locationValue, machineProjectMatches, newThreadLocationPath, primaryMachineLabel, recentProjectLocations } from './machine-projects.js';
 const host = (id: string, extra: Partial<Host> = {}) => ({ id, name: id, isPrimary: false, status: 'connected', ...extra } as Host);
 const project = (id: string, extra: Partial<Project> = {}) => ({ id, name: id, path: `/repo/${id}`, ...extra } as Project);
 const hosts = [host('local', { isPrimary: true }), host('dev', { sshHost: 'ssh-dev' }), host('empty')];
@@ -43,5 +43,22 @@ describe('machine project locations', () => {
     expect(newThreadLocationPath({ projectId: 'a/b', hostId: 'box@1' })).toBe('/threads/new?locationProject=a%2Fb&host=box%401');
     expect(newThreadLocationPath({ projectId: 'p' })).toBe('/threads/new?locationProject=p');
     expect(['MacIntel', 'Win32', 'Linux'].map(primaryMachineLabel)).toEqual(['This Mac', 'This PC', 'This machine']);
+  });
+  it('ranks four available locations by their latest top-level thread start', () => {
+    const start = (projectId: string, hostId: string, createdAt: number) => ({ projectId, hostId, createdAt });
+    const starts = [start('default', 'local', 1), start('api', 'dev', 3), start('tooling', 'local', 2),
+      start('default', 'dev', 7), start('docs', 'local', 4), start('default', 'local', 5)];
+    const [local, api, , remote, docs] = starts.map(locationValue);
+    const available = new Set(starts.map(locationValue));
+    const updates = [
+      ...starts,
+      { ...start('api', 'dev', 8), visibility: 'hidden' as const },
+      { ...start('tooling', 'local', 9), parentThreadId: 'parent' },
+      start('api', 'moved-host', 10),
+      start('deleted', 'local', 11)
+    ];
+    expect(recentProjectLocations(updates, available)).toEqual([remote, local, docs, api]);
+    expect(recentProjectLocations(updates, new Set())).toEqual([]);
+    expect(recentProjectLocations([...updates, start('api', 'dev', 12)], available)).toEqual([api, remote, local, docs]);
   });
 });

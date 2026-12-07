@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Project } from '@zana-ai/zcc-domain/product';
 import type { Host } from '@zana-ai/zcc-domain/thread-runtime';
 import { ComposerProjectPicker } from './ComposerProjectPicker.js';
+import { useThreads, type ThreadListItem } from '../thread-store.js';
 const h = vi.hoisted(() => ({ remember: vi.fn(), openSetup: vi.fn(), hosts: [] as Host[], compact: false }));
 vi.mock('../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => h.compact }));
 vi.mock('../hooks/useHosts.js', () => ({ useHosts: () => h.hosts }));
@@ -12,7 +13,10 @@ vi.mock('./setup/useSetupNavigation.js', () => ({ useSetupNavigation: () => h.op
 const scratch = { id: 'default', name: 'Default Project', quickAgent: true, path: '/scratch' } as Project;
 const repo = { id: 'repo', name: 'API', hostId: 'remote', path: '/api' } as Project;
 const hosts = [{ id: 'local', name: 'Laptop', isPrimary: true, status: 'connected' }, { id: 'remote', name: 'Devbox', status: 'connected' }, { id: 'offline', name: 'Offline box', status: 'disconnected' }] as Host[];
-afterEach(() => { cleanup(); vi.clearAllMocks(); h.compact = false; });
+afterEach(() => { cleanup(); useThreads.setState({ threads: [] }); vi.clearAllMocks(); h.compact = false; });
+function thread(projectId: string, hostId: string, createdAt: number): ThreadListItem {
+  return { id: String(createdAt), projectId, hostId, createdAt, environmentId: null, providerId: 'codex', status: 'idle', title: null, cwd: null, branchName: null, isWorktree: false };
+}
 function setup(props: Partial<React.ComponentProps<typeof ComposerProjectPicker>> = {}) {
   h.hosts = hosts;
   const change = vi.fn(), hostChange = vi.fn();
@@ -44,6 +48,23 @@ describe('composer machine and project picker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add project on Devbox' }));
     expect(h.openSetup).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project', mode: 'open', group: expect.objectContaining({ hostId: 'remote' }) }));
   });
+  it('shows Recents on mobile, with normal search results and no duplicate rows', () => {
+    h.compact = true;
+    useThreads.setState({ threads: [thread('repo', 'remote', 1)] });
+    const { change, hostChange } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Machine and project' }));
+    const dialog = screen.getByRole('dialog', { name: 'Choose project' });
+    const recents = within(dialog).getByRole('group', { name: 'Recents' });
+    expect(within(recents).getByRole('button', { name: 'Devbox › API /api' })).toBe(within(dialog).getByRole('button', { name: 'Devbox › API /api' }));
+    const search = within(dialog).getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'API' } });
+    expect(within(dialog).queryByRole('group', { name: 'Recents' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Devbox › API /api' })).toBeTruthy();
+    fireEvent.change(search, { target: { value: '' } });
+    fireEvent.click(within(within(dialog).getByRole('group', { name: 'Recents' })).getByRole('button'));
+    expect(change).toHaveBeenCalledWith('repo');
+    expect(hostChange).toHaveBeenCalledWith('remote');
+  });
   it('shows a combined location and searches project and machine names', () => {
     setup(); expect(screen.getByRole('button', { name: 'Machine and project' }).textContent).toContain('Default Project');
     const list = open(); expect(within(list).getAllByRole('option')).toHaveLength(1);
@@ -51,6 +72,43 @@ describe('composer machine and project picker', () => {
     expect(within(list).getAllByRole('option')).toHaveLength(2); // global search includes both projects on Devbox
     fireEvent.change(screen.getByPlaceholderText('Search machines or projects…'), { target: { value: 'unmatched' } });
     expect(screen.getByText('No matching machines or projects')).toBeTruthy();
+  });
+  it('opens on recent locations and lets keyboard users select them across machines', () => {
+    const starts = [thread('default', 'local', 1), thread('default', 'offline', 2), thread('repo', 'remote', 3)];
+    useThreads.setState({ threads: starts });
+    const { change, hostChange } = setup();
+    const list = open();
+    const recents = within(list).getByRole('group', { name: 'Recents' });
+    const search = screen.getByRole('combobox');
+    expect(within(list).getAllByRole('option')).toHaveLength(3);
+    expect(within(recents).getAllByRole('option').map(row => row.getAttribute('aria-label'))).toEqual([
+      'API, Devbox', 'Default Project, Offline box · Offline', expect.stringMatching(/^Default Project, This /)
+    ]);
+    expect(search.getAttribute('aria-activedescendant')).toBe(within(recents).getByRole('option', { name: 'API, Devbox' }).id);
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(change).toHaveBeenCalledWith('default');
+    expect(hostChange).toHaveBeenCalledWith('offline');
+
+    open();
+    expect(within(screen.getByRole('group', { name: 'Recents' })).getAllByRole('option')[0].getAttribute('aria-label')).toBe('API, Devbox');
+    act(() => useThreads.setState({ threads: [...starts, thread('default', 'offline', 4)] }));
+    expect(within(screen.getByRole('group', { name: 'Recents' })).getAllByRole('option')[0].getAttribute('aria-label')).toBe('Default Project, Offline box · Offline');
+  });
+  it('hides the recent section when searching or explicitly browsing a machine', () => {
+    useThreads.setState({ threads: [thread('repo', 'remote', 1)] });
+    setup();
+    const list = open();
+    const search = screen.getByRole('combobox');
+    fireEvent.change(search, { target: { value: 'API' } });
+    expect(within(list).queryByRole('group', { name: 'Recents' })).toBeNull();
+    expect(within(list).getByRole('option', { name: 'Devbox › API /api' })).toBeTruthy();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(within(list).getByRole('group', { name: 'Recents' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Devbox Online 2' }));
+    expect(within(list).queryByRole('group', { name: 'Recents' })).toBeNull();
+    expect(within(list).getAllByRole('option')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Add project on Devbox' })).toBeTruthy();
   });
   it('selects the whole location including a remote default and remembers the project', () => {
     const { change, hostChange } = setup(); open();

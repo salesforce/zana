@@ -73,6 +73,11 @@ Turning off Custom views restores standard navigation and keeps your saved views
 The composer also picks the environment (Work locally, a new or existing
 worktree, or personal scratch). See [Environments](#environments).
 
+Open **Machine and project** to find **Recents** at the top of the picker.
+It shows up to four locations where you last started a thread, newest first.
+Search to find any available project, or on desktop select a machine to browse
+its projects.
+
 Thread messages automatically align each Markdown block with its text
 direction. Hebrew and English can appear in the same message, with list
 markers and quote borders on the corresponding side. Code blocks stay
