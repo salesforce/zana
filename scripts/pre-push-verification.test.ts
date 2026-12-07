@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { acquireSnapshotSlot, changedPaths, configuredAliases, createPhaseTimer, githubRepository, parseTuples, prepareTinynodReview, runFastVerification, runFullVerification, runPrePush, runPrePushWithReview, selectPush, selectedTestFiles, snapshotCacheRoot, snapshotKey, spawnCommand, sweepStaleTempClones, windowsPnpm, withSnapshot, withTestTimeoutScale } from './pre-push-verification.mjs';
+import { acquireSnapshotSlot, changedPaths, configuredAliases, createPhaseTimer, githubRepository, parseTuples, prepareTinynodReview, runFastVerification, runFullVerification, runPrePush, runPrePushWithReview, selectPush, selectedTestFiles, snapshotCacheRoot, snapshotKey, spawnCommand, splitTestsByConfig, sweepStaleTempClones, windowsPnpm, withSnapshot, withTestTimeoutScale } from './pre-push-verification.mjs';
 
 // Spy on spawnSync while keeping real spawning, so tests can check what the hook starts.
 vi.mock('node:child_process', async (importOriginal) => {
@@ -275,6 +275,7 @@ it('installs dependencies and runs changed tests plus direct colocated tests', (
       ['pnpm', ['install', '--frozen-lockfile', '--prefer-offline']],
       ['pnpm', ['run', 'typecheck']],
       ['pnpm', ['--filter', 'zcc-plugin-slack-bridge-2ff2', 'package']],
+      ['pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--config', 'vitest.release-coverage.config.ts', 'plugins/slack-bridge-2ff2/src/index.test.ts']],
       ['pnpm', ['exec', 'vitest', 'run', 'plugins/slack-bridge-2ff2/src/index.test.ts']],
       ['fd', ['-e', 'ts', 'guard\\.test']],
       ['pnpm', ['exec', 'vitest', 'run', 'apps/app/src/__tests__/rule6.guard.test.ts', 'scripts/install-seam.guard.test.ts']],
@@ -384,8 +385,9 @@ it('selects colocated test files with every supported script extension', () => {
 it.each([
   ['install', 5, 'snapshot dependency install failed'],
   ['typecheck', 6, 'verification failed: pnpm run typecheck'],
-  ['selected vitest', 7, 'verification failed: selected vitest tests'],
-  ['guard discovery', 8, 'could not list source-text guard tests'],
+  ['extra-config test listing', 7, 'could not list tests for vitest.release-coverage.config.ts'],
+  ['selected vitest', 8, 'verification failed: selected vitest tests'],
+  ['guard discovery', 9, 'could not list source-text guard tests'],
 ])('fast verification fails when %s fails', (_stage, failedCall, message) => {
   const root = mkdtempSync(join(tmpdir(), 'zana-push-fast-failure-'));
   let calls = 0;
@@ -1451,7 +1453,7 @@ type Flow = 'full' | 'fast-selected' | 'fast-broad';
 const FLOWS: Flow[] = ['full', 'fast-selected', 'fast-broad'];
 const testEnvs = (run: ReturnType<typeof vi.fn>) =>
   run.mock.calls
-    .filter(([command, args]) => command === 'pnpm' && (args[0] === 'verify:full' || (args[0] === 'exec' && args[1] === 'vitest')))
+    .filter(([command, args]) => command === 'pnpm' && (args[0] === 'verify:full' || (args[0] === 'exec' && args[1] === 'vitest' && args[2] === 'run')))
     .map(([, , options]) => options?.env);
 const withRoot = (fn: (root: string) => void) => {
   const root = mkdtempSync(join(tmpdir(), 'zana-push-scale-'));
@@ -1497,4 +1499,52 @@ describe('test timeout scale and retry in pre-push (#693)', () => {
       });
     }
   );
+});
+
+describe('splitTestsByConfig', () => {
+  const list = (stdout: string, status = 0) => vi.fn(() => ({ status, stdout }));
+
+  it('routes tests the extra config includes away from the root run', () => {
+    const run = list('packages/plugin-build/src/build-plugin-app.test.ts\n');
+    const tests = ['apps/server/src/a.test.ts', 'packages/plugin-build/src/build-plugin-app.test.ts'];
+    expect(splitTestsByConfig(tests, '/snap', run, {})).toEqual({
+      extra: [{ config: 'vitest.release-coverage.config.ts', tests: ['packages/plugin-build/src/build-plugin-app.test.ts'] }],
+      rest: ['apps/server/src/a.test.ts'],
+    });
+    expect(run).toHaveBeenCalledWith('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--config', 'vitest.release-coverage.config.ts', ...tests], expect.objectContaining({ cwd: '/snap' }));
+  });
+
+  it('normalizes Windows separators in listed paths', () => {
+    const run = list('packages\\plugin-build\\src\\build-plugin-app.test.ts\r\n');
+    expect(splitTestsByConfig(['packages/plugin-build/src/build-plugin-app.test.ts'], '/snap', run, {}).rest).toEqual([]);
+  });
+
+  it('leaves everything on the root run when the extra config includes nothing', () => {
+    expect(splitTestsByConfig(['apps/server/src/a.test.ts'], '/snap', list(''), {})).toEqual({ extra: [], rest: ['apps/server/src/a.test.ts'] });
+    expect(splitTestsByConfig(['a.test.ts'], '/snap', vi.fn(() => ({ status: 0 })), {})).toEqual({ extra: [], rest: ['a.test.ts'] });
+  });
+
+  it('does not list when no tests are selected and throws when listing fails', () => {
+    const run = list('');
+    expect(splitTestsByConfig([], '/snap', run, {})).toEqual({ extra: [], rest: [] });
+    expect(run).not.toHaveBeenCalled();
+    expect(() => splitTestsByConfig(['a.test.ts'], '/snap', list('', 1), {})).toThrow('could not list tests for vitest.release-coverage.config.ts');
+  });
+});
+
+it('runs a selected test under the config that includes it instead of the root config', () => {
+  const root = mkdtempSync(join(tmpdir(), 'zana-push-fast-extra-config-'));
+  const run = vi.fn((command, args) => {
+    if (command === 'fd') return { status: 0, stdout: '' };
+    if (args.includes('list')) return { status: 0, stdout: 'packages/plugin-build/src/build-plugin-app.test.ts\n' };
+    return { status: 0 };
+  });
+  try {
+    runFastVerification({ oid: OID, base: BASE, paths: ['packages/plugin-build/src/build-plugin-app.test.ts', 'apps/server/src/service.test.ts'], root, run, log: vi.fn() });
+    const runs = run.mock.calls.map(([, args]) => args).filter((args) => args.includes('run') && args.includes('vitest'));
+    expect(runs).toEqual([
+      ['exec', 'vitest', 'run', 'apps/server/src/service.test.ts'],
+      ['exec', 'vitest', 'run', '--config', 'vitest.release-coverage.config.ts', 'packages/plugin-build/src/build-plugin-app.test.ts'],
+    ]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

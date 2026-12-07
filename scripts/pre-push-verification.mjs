@@ -691,6 +691,26 @@ export function runFullVerification({ oid, root = process.cwd(), run = spawnComm
   });
 }
 
+// CI runs some suites under a second vitest config because the root config excludes them
+// (for example packages/plugin-build/src/build-plugin-app.test.ts). The root run alone reports
+// "No test files found" for those, so route each selected file to the config that includes it.
+const EXTRA_TEST_CONFIGS = ['vitest.release-coverage.config.ts'];
+
+export function splitTestsByConfig(tests, snapshot, run, env) {
+  const extra = [];
+  let rest = tests;
+  for (const config of EXTRA_TEST_CONFIGS) {
+    if (!rest.length) break;
+    const listed = run('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--config', config, ...rest], { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
+    if (listed.status !== 0) throw new Error(`could not list tests for ${config}`);
+    const included = new Set(String(listed.stdout ?? '').split('\n').map((line) => line.trim().replaceAll('\\', '/')));
+    const matched = rest.filter((test) => included.has(test));
+    if (matched.length) extra.push({ config, tests: matched });
+    rest = rest.filter((test) => !included.has(test));
+  }
+  return { extra, rest };
+}
+
 function guardTests(snapshot, run) {
   const result = run('fd', ['-e', 'ts', 'guard\\.test'], { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   if (result.status !== 0) throw new Error('could not list source-text guard tests');
@@ -716,8 +736,12 @@ export function runFastVerification({ oid, base, paths = [], root = process.cwd(
       if (tests.some((test) => test.startsWith(SLACK_BRIDGE))) time('slack-assets', () => prepareSlackAssets(snapshot, run, log, 'fast'));
       if (tests.length) {
         log(`pre-push: fast (est. ${tests.length} changed or colocated test${tests.length === 1 ? '' : 's'})`);
-        const testRun = time('tests', () => run('pnpm', ['exec', 'vitest', 'run', ...tests], { cwd: snapshot, stdio: 'inherit', env: withTestTimeoutScale(env) }));
-        if (testRun.status !== 0) throw new Error('verification failed: selected vitest tests');
+        const { extra, rest } = splitTestsByConfig(tests, snapshot, run, env);
+        const runs = [...(rest.length ? [{ args: [], tests: rest }] : []), ...extra.map(({ config, tests: configTests }) => ({ args: ['--config', config], tests: configTests }))];
+        for (const { args, tests: group } of runs) {
+          const testRun = time('tests', () => run('pnpm', ['exec', 'vitest', 'run', ...args, ...group], { cwd: snapshot, stdio: 'inherit', env: withTestTimeoutScale(env) }));
+          if (testRun.status !== 0) throw new Error('verification failed: selected vitest tests');
+        }
       }
     }
     const guards = guardTests(snapshot, run);
