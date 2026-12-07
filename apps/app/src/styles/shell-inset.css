@@ -43,7 +43,8 @@
   border-right: 0;
 }
 
-.app-shell.shell-inset > :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) {
+.app-shell.shell-inset > .sidebar--global:not(.sidebar--rail),
+.app-shell.shell-inset > .project-scoped-nav:not(.sidebar--rail) {
   --sidebar-inset-inline: 4px;
   --sidebar-padding-inline: 4px;
   padding-inline: var(--sidebar-padding-inline);

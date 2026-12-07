@@ -38,7 +38,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
-test.use({ e2e: true });
+// This suite exercises the inspector overlay, including its header and pinned panels.
+test.use({
+  e2e: true,
+  initialConfig: { threadTabsEnabled: false, classicSessionViewEnabled: false, sponsorPromptDismissed: true }
+});
 
 type BinaryKey = 'claudeBinary' | 'cursorBinary' | 'codexBinary' | 'piBinary' | 'opencodeBinary' | 'grokBinary' | 'mastracodeBinary';
 type EnableKey = 'harnessCursorEnabled' | 'harnessCodexEnabled' | 'harnessPiEnabled' | 'harnessOpenCodeEnabled' | 'harnessGrokEnabled' | 'harnessMastracodeEnabled';
