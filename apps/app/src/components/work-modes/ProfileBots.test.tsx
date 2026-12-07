@@ -49,3 +49,20 @@ it('reports open errors, links multiple directories and discards completion afte
   fireEvent.click(button);await waitFor(()=>expect(button.hasAttribute('disabled')).toBe(true));
   view.unmount();await act(async()=>finish('main'));
 });
+
+it('keeps unpinned bots discoverable and distinguishes loading, empty and filtered directories', () => {
+  const profile = {...ENGINEERING, pinnedBots: []};
+  const section = (dir: ProfileBotDirectory) => <MemoryRouter><ProfileBotsSection profile={profile} directory={dir} edit={vi.fn()}/></MemoryRouter>;
+  const mounted = render(section(directory({bots: [], loading: true})));
+  expect(screen.getByText('Loading bots…')).toBeTruthy();
+  mounted.rerender(section(directory({bots: []})));
+  expect(screen.getByText('No bots yet.')).toBeTruthy();
+  mounted.rerender(section(directory()));
+  expect(screen.getByRole('button', {name: 'Agent one'})).toBeTruthy();
+  const filter = screen.getByRole('button', {name: 'Pinned only'});
+  fireEvent.click(filter);
+  expect(filter.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByText('No pinned bots.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name: 'Bots'}));
+  expect(screen.queryByRole('link', {name: 'All bots'})).toBeNull();
+});

@@ -518,3 +518,10 @@ it('replaces a provider bot collection with the active view’s pinned section',
     expect(collection).not.toHaveBeenCalled();
   } finally { h.navPanels = []; }
 });
+
+it('places Bots before Projects when the view has saved pins without an installed directory', () => {
+  const html = renderToStaticMarkup(<MemoryRouter><Sidebar profileBots={<section>Unavailable bot directory</section>}/></MemoryRouter>);
+  expect(html).toContain('Unavailable bot directory');
+  const bots = html.indexOf('Unavailable bot directory');
+  expect(html.indexOf('data-sortable-sidebar-section-id="sidebar-section:projects"')).toBeGreaterThan(bots);
+});

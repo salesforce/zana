@@ -920,6 +920,17 @@ test('Bot Home posts through the native composer and opens only explicit replies
   await expect(feed.locator('.bot-post-day').first()).toBeVisible();
   const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
   await expect(nativeChat).toHaveCount(0);
+  const copy = topic.getByRole('group', { name: 'Message actions' }).getByRole('button', { name: 'Copy message', exact: true });
+  const copyTooltip = () => copy.evaluate(button => getComputedStyle(button, '::after').content);
+  await topic.hover();
+  await copy.hover();
+  await expect.poll(copyTooltip).toBe('"Copy message"');
+  await expect(copy.locator('svg')).toHaveAttribute('width', '16');
+  await page.mouse.move(1, 1);
+  await page.keyboard.press('Tab');
+  await copy.focus();
+  await expect.poll(copyTooltip).toBe('"Copy message"');
+  await input.focus();
   await page.screenshot({ path: testInfo.outputPath('bot-home-native-composer.png') });
   const replyFooter = (post: Locator) => post.locator('.bot-thread-replies');
   await replyFooter(topic).getByRole('button', { name: '1 reply', exact: true }).click();

@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TimelineRow } from '@zana-ai/zcc-server-contract';
+import { buildOptimisticUserTimelineRow } from './timeline/optimistic-timeline-row.js';
 import { ThreadTimeline } from './ThreadTimeline.js';
 import {
   THREAD_WORKING_PHRASES,
@@ -710,4 +711,27 @@ describe('ThreadTimeline', () => {
     expect(html).not.toContain('thread-load-older');
     expect(html).not.toContain('thread-show-earlier');
   });
+});
+
+
+it('groups bot posts by day and leaves ordinary conversation actions on existing Home history', () => {
+  const home = 'home';
+  const day = new Date(2026, 5, 10, 12).getTime();
+  const makeRow = (id: string, now: number) => buildOptimisticUserTimelineRow({ id, threadId: home, text: id, now });
+  const rows = [
+    makeRow('existing-history', day), makeRow('bot-post/imported', 0), makeRow('bot-post/first', day),
+    makeRow('bot-post/same-day', day + 30_000), makeRow('bot-post/next-day', day + 86_400_000)
+  ];
+  const header = vi.fn((id: string, _time: number, first: boolean) => first ? <span>{id} starts the day</span> : null);
+  const actions = vi.fn((id: string) => id === 'bot-post/first' ? <button>Open replies</button> : null);
+  const html = renderToStaticMarkup(<ThreadTimeline threadId={home} rows={rows} status="idle" thinking={null}
+    onCopy={() => undefined} botConversation={{ header, actions, controls: <button>Show older bot posts</button> }} />);
+  expect(html).toContain('aria-label="Bot conversation"');
+  expect(html).toContain('Show older bot posts');
+  expect(html).toContain('Open replies');
+  expect(header.mock.calls).toEqual([
+    ['existing-history', day, false], ['bot-post/imported', 0, false], ['bot-post/first', day, true],
+    ['bot-post/same-day', day + 30_000, false], ['bot-post/next-day', day + 86_400_000, true]
+  ]);
+  expect(actions).toHaveBeenCalledWith('existing-history');
 });

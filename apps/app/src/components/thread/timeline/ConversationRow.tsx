@@ -176,7 +176,7 @@ export const ConversationRow = memo(function ConversationRow({
           type="button"
           className="thread-message-action"
           aria-label={action.title}
-          title={action.title}
+          data-tooltip={action.title}
           onClick={() => {
             const selectedText = readTrimmedSelection() ?? undefined;
             void action.run({
@@ -201,7 +201,7 @@ export const ConversationRow = memo(function ConversationRow({
             });
           }}
         >
-          {Icon ? <Icon size={12} /> : action.title}
+          {Icon ? <Icon size={16} /> : action.title}
         </button>
       </PluginSlotBoundary>
     );
@@ -218,7 +218,7 @@ export const ConversationRow = memo(function ConversationRow({
           className="thread-message-action"
           data-testid={`thread-chat-message-action-${action.id}`}
           aria-label={action.title}
-          title={action.title}
+          data-tooltip={action.title}
           onClick={() => {
             void action.run({
               id: row.id,
@@ -229,7 +229,7 @@ export const ConversationRow = memo(function ConversationRow({
             });
           }}
         >
-          {Icon ? <Icon size={12} /> : action.title}
+          {Icon ? <Icon size={16} /> : action.title}
         </button>
       );
     });

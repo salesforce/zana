@@ -20,7 +20,7 @@ vi.mock('../../modules/index.js', () => ({ useMergedModules: () => mocks.modules
 vi.mock('../../lib/resolveIcon.js', () => ({ resolveIcon: () => () => <i /> }));
 vi.mock('../history/history-store.js', () => ({ useConversationHistory: {getState: () => ({open:mocks.history})} }));
 vi.mock('../../plugins/PluginSlotBoundary.js', () => ({PluginSlotBoundary: ({children}:{children: React.ReactNode}) => children}));
-vi.mock('../Sidebar.js', () => ({ useSidebarItems: () => ({ collapsed: mocks.collapsed, items: [
+vi.mock('../Sidebar.js', async importOriginal => ({ PluginSidebarSection: (await importOriginal<typeof import('../Sidebar.js')>()).PluginSidebarSection, useSidebarItems: () => ({ collapsed: mocks.collapsed, items: [
   {kind:'section',id:'sidebar-section:projects',node:<section aria-label="Machines">Native project tree</section>},
   {kind:'row',id:'home',label:'New Chat',to:'/agents',active:false},
   {kind:'row',id:'scheduler',label:'Scheduler',to:'/scheduler',active:false,disabled:true,disabledReason:'Offline'},
@@ -419,4 +419,41 @@ it('keeps collapsed global navigation collapsed when switching views, and restor
   ui.rerender(<MemoryRouter><Harness enabled ready /></MemoryRouter>);
   const rail = screen.getByRole('navigation', {name:'Sales navigation'});
   expect(within(rail).getByRole('link', {name:'Pipeline'}).getAttribute('href')).toBe('/plugins/salesforce/sales/pipeline');
+});
+
+it('renders the provider collection in the selected view and edits that view’s pins without losing changes from another window', async () => {
+  const collection: NonNullable<PluginNavPanelRegistration['experimental_sidebarSection']> = ({viewPins, panelLink}) =>
+    <section aria-label="Directory collection">{panelLink}<output data-testid="pins">{viewPins?.ids.join(',')}</output>
+      <button onClick={() => viewPins?.set('scout', true)}>Pin Scout</button>
+      <button onClick={() => viewPins?.set('scout', false)}>Unpin Scout</button>
+      <button onClick={viewPins?.edit}>Manage pins</button>
+      <output data-testid="can-pin">{String(viewPins?.canAdd)}</output>
+    </section>;
+  let release!: (bots: []) => void;
+  const pending = new Promise<[]>(resolve => { release = resolve; });
+  mocks.panels = [sales, {pluginId: 'crew', id: 'directory', title: 'Directory', icon: 'Bot', generation: 1, component: () => null,
+    experimental_profileBots: {list: () => pending, open: async () => 'home'}, experimental_sidebarSection: collection}];
+  mount(); profileMenu('Engineering'); click('Sales');
+  const salesProfile = () => profileCatalogue().find(row => row.name === 'Sales')!;
+  await screen.findByRole('region', {name: 'Directory collection'});
+  expect(screen.getByRole('link', {name: 'All bots'}).getAttribute('href')).toBe('/plugins/crew/directory');
+  expect(screen.getByTestId('can-pin').textContent).toBe('false');
+  click('Pin Scout');
+  expect(salesProfile().pinnedBots).toBeUndefined();
+  await act(async () => release([]));
+  expect(screen.getByTestId('can-pin').textContent).toBe('true');
+  const foreign = {contributorId: 'other', botId: 'scout'};
+  act(() => saveViewProfile({...salesProfile(), pinnedBots: [foreign]}));
+  click('Pin Scout'); click('Pin Scout');
+  expect(salesProfile().pinnedBots).toEqual([foreign, {contributorId: 'crew', botId: 'scout'}]);
+  expect(screen.getByTestId('pins').textContent).toBe('scout');
+  click('Unpin Scout'); click('Unpin Scout');
+  expect(salesProfile().pinnedBots).toEqual([foreign]);
+  const full = Array.from({length: 12}, (_, id) => ({contributorId: 'crew', botId: String(id)}));
+  act(() => saveViewProfile({...salesProfile(), pinnedBots: full}));
+  expect(screen.getByTestId('can-pin').textContent).toBe('false');
+  click('Pin Scout');
+  expect(salesProfile().pinnedBots).toEqual(full);
+  click('Manage pins');
+  expect(screen.getByRole('dialog')).toBeTruthy();
 });

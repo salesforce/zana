@@ -211,3 +211,9 @@ it('exports the selected shell profile when the window storage still holds a pre
   fireEvent.click(screen.getByRole('button', { name: 'Export a view' }));
   expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'View' }).textContent).toBe('My active profile');
 });
+
+it('opens export with the window profile outside the view shell', () => {
+  render(view());
+  fireEvent.click(screen.getByRole('button', {name: 'Export a view'}));
+  expect(within(screen.getByRole('dialog')).getByRole('button', {name: 'View'}).textContent).toBe('Engineering');
+});

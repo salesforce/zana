@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { act,cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach,expect,it,vi } from 'vitest';
-const h=vi.hoisted(() => ({event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
+const h=vi.hoisted(() => ({botHome:false,botSend:vi.fn(),openBotReply:null as ((id:string, title:string) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:vi.fn(async () => ({branchName:null})),pullRequest:vi.fn(async () => ({pullRequest:null}))},terminals:{create:h.createTerminal},threads:{get:h.get,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
 vi.mock('../../lib/product-ws.js',() => ({subscribeProductReconnect:(fn:any) => {h.reconnect=fn;return h.off;}}));
@@ -12,7 +12,7 @@ vi.mock('../../hooks/useRouteState.js',() => ({useRouteState:() => ({threadId:'a
 vi.mock('../../hooks/useBasicPanelLayout.js', () => ({useBasicPanelLayout: (_ref:any, basic:boolean) => basic && h.basicCompact}));
 vi.mock('../../hooks/useCompactLayout.js',() => ({useCompactLayout:() => h.compact}));
 vi.mock('../../components/useMobileThreadTitleTarget.js',() => ({useMobileThreadTitleTarget:() => null,useMobileThreadActionsTarget:() => null,useMobileThreadControlsTarget:() => null}));
-vi.mock('../../components/thread/secondary-panel/useThreadSecondaryPanel.js',() => ({useThreadSecondaryPanel:() => ({state:h.state,open:h.open,addTab:h.addTab,selectPin:h.selectPin,activateTab:h.activateTab,patchTab:() => {},setTabState:h.setTabState})}));
+vi.mock('../../components/thread/secondary-panel/useThreadSecondaryPanel.js',() => ({useThreadSecondaryPanel:() => ({state:h.state,open:h.open,addTab:h.addTab,selectPin:h.selectPin,activateTab:h.activateTab,patchTab:h.patchTab,setTabState:h.setTabState})}));
 vi.mock('../../components/thread/secondary-panel/ThreadSecondaryPanel.js',() => ({ThreadSecondaryPanel:(props:any) => { if (props.dock?.side !== 'bottom') h.panelProps=props; else h.bottomProps=props; return <aside data-testid="secondary-panel">{props.children}</aside>; }}));
 vi.mock('../../components/thread/secondary-panel/BrowserTabDeck.js',() => ({BrowserTabDeck:(props:any) => {h.browserProps.push(props);return null;}}));
 vi.mock('../../components/thread/secondary-panel/useInAppBrowserPanel.js',() => ({useInAppBrowserPanel:() => {}}));
@@ -39,12 +39,24 @@ vi.mock('../../components/thread/secondary-panel/ThreadTerminalTab.js',() => ({T
 vi.mock('../../components/thread/secondary-panel/ThreadPluginTab.js',() => ({ThreadPluginTab:(props:any) => <div data-testid="tab-ThreadPluginTab" data-props={JSON.stringify(props,(_k,v) => typeof v === 'function' ? undefined : v)} onClick={() => props.onTabStateChange({ place: 3 })}/>}));
 vi.mock('../../components/thread/secondary-panel/ThreadExplorerTab.js',() => ({ThreadExplorerTab:(props:any) => <div data-testid="tab-ThreadExplorerTab" data-props={JSON.stringify(props,(_k,v) => typeof v === 'function' ? undefined : v)}/>}));
 vi.mock('../../components/thread/secondary-panel/ThreadInboxTab.js',() => ({ThreadInboxTab:(props:any) => <div data-testid="tab-ThreadInboxTab" data-props={JSON.stringify(props,(_k,v) => typeof v === 'function' ? undefined : v)}/>}));
+vi.mock('../../lib/bot-reply-notifications.js', () => ({ resolveBotReply: h.resolveBotReply }));
+vi.mock('./useBotConversation.js', async original => ({
+  ...await original<typeof import('./useBotConversation.js')>(),
+  useBotConversation: (_threadId: string, _owner: string, open: (id: string, title: string) => void) => {
+    h.openBotReply = open;
+    return { bot: h.botHome ? { home: true } : null, feed: { posts: [] }, send: h.botSend };
+  }
+}));
+vi.mock('../../components/thread/secondary-panel/PanelAgentTab.js', () => ({
+  PanelAgentTab: ({ threadId, onCreated }: { threadId: string; onCreated(id: string): void }) =>
+    <button onClick={() => onCreated('replacement')}>Reply chat {threadId}</button>
+}));
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
 import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots.js';
 import { readThreadRecentItems } from '../../components/thread/secondary-panel/threadRecentItems.js';
 import { ThreadDetail } from './ThreadDetailView.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
-afterEach(() => {cleanup();setBasicUiMode('advanced');vi.clearAllMocks();h.dockEnabled=false;h.basicCompact=false;h.compact=false;h.bottomProps=null;h.browserProps=[];localStorage.clear();});
+afterEach(() => {cleanup();setBasicUiMode('advanced');vi.clearAllMocks();h.botHome=false;h.openBotReply=null;h.dockEnabled=false;h.basicCompact=false;h.compact=false;h.bottomProps=null;h.browserProps=[];localStorage.clear();});
 
 const tabs = [
   { id: 't-new', kind: 'new-tab', title: 'New Tab' },
@@ -341,4 +353,46 @@ it('quick-add shows registered project shortcuts for threads and reuses the tab 
     view.unmount();
     clearPluginSlots('example');
   }
+});
+
+
+function CurrentLocation() {
+  const { pathname, search, hash } = useLocation();
+  return <output data-testid="current-location">{pathname + search + hash}</output>;
+}
+
+it('opens the exact notification reply on Bot Home and consumes its URL parameter', async () => {
+  h.botHome = true;
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Helper Home', status: 'idle', createdAt: 1 } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  h.resolveBotReply.mockResolvedValueOnce({ homeId: 'a', threadId: 'reply', name: 'Helper', title: 'Daily update' });
+  render(<MemoryRouter initialEntries={['/threads/a?replyThread=reply&view=home#latest']}>
+    <CurrentLocation/><ThreadDetail threadId="a"/>
+  </MemoryRouter>);
+  await waitFor(() => expect(h.addTab).toHaveBeenCalledWith({ kind: 'agent', threadId: 'reply', title: 'Helper · Daily update' }));
+  expect(screen.getByTestId('current-location').textContent).toBe('/threads/a?view=home#latest');
+  act(() => h.openBotReply?.('another', 'Explicit reply'));
+  expect(h.addTab).toHaveBeenCalledWith({ kind: 'agent', threadId: 'another', title: 'Explicit reply' });
+});
+
+it('ignores a notification belonging to a different bot Home', async () => {
+  h.botHome = true;
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Helper Home', status: 'idle', createdAt: 1 } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  h.resolveBotReply.mockResolvedValueOnce({ homeId: 'different', threadId: 'reply', name: 'Other Bot', title: 'Other post' });
+  await act(async () => {
+    render(<MemoryRouter initialEntries={['/threads/a?replyThread=reply']}><ThreadDetail threadId="a"/></MemoryRouter>);
+  });
+  expect(h.resolveBotReply).toHaveBeenCalledWith('reply');
+  expect(h.addTab).not.toHaveBeenCalled();
+});
+
+it('renders a native agent tab and persists its replacement reply thread', async () => {
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Helper Home', status: 'idle', createdAt: 1, projectId: 'project' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  const tab = { id: 'reply-tab', kind: 'agent', title: 'Daily update', threadId: 'reply' };
+  h.state = { ...h.state, tabs: [tab], activeId: tab.id, isOpen: true };
+  render(<MemoryRouter><ThreadDetail threadId="a"/></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Reply chat reply' }));
+  expect(h.patchTab).toHaveBeenCalledWith('reply-tab', { threadId: 'replacement' });
 });

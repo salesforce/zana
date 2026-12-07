@@ -251,6 +251,36 @@ describe('bots plugin', () => {
     expect(post).toHaveBeenCalledWith({threadId:home.threadId,text:'New build.',requestId:'update-build-9'});
   });
 
+  it('routes a notification to its rooted discussion and reports the latest completed answer', async () => {
+    const events = vi.fn(async () => [
+      { seq: 19, type: 'item/completed', payload: { item: { type: 'agentMessage', text: 'Working', phase: 'commentary' } } },
+      { seq: 18, type: 'item/completed', payload: { item: { type: 'agentMessage', text: 'Ready' } } }
+    ]);
+    const { harness } = await load({ listProjects: async () => [local], listThreadEvents: events });
+    const bot = 'scout';
+    await harness.callRpc('create', { name: 'Scout', projectId: local.id });
+    const reply = (threadId: string) => harness.callRpc('conversationReply', { threadId });
+    const legacy = await harness.callRpc('createTopic', { bot, requestId: topicRequest, title: 'Old chat' }) as { threadId: string };
+    expect(await reply(legacy.threadId)).toBeNull();
+    const home = await harness.callRpc('openThread', { bot }) as { threadId: string };
+    expect(await reply(home.threadId)).toBeNull();
+    expect(await reply(legacy.threadId)).toBeNull();
+    expect(await reply('ordinary-thread')).toBeNull();
+    const topic = await harness.callRpc('prepareConversationPost', {
+      ...home, requestId: '11db1c24-b1c4-4d38-adda-e3891bf96283', text: 'Check today’s build'
+    }) as { threadId: string };
+    expect(await reply(topic.threadId)).toEqual({
+      homeId: home.threadId, threadId: topic.threadId, projectId: local.id,
+      name: 'Scout', title: 'Check today’s build', lastAnswerSeq: 18
+    });
+    expect(events).toHaveBeenLastCalledWith(expect.objectContaining({
+      threadId: topic.threadId, types: ['item/completed'], order: 'desc', limit: 500
+    }));
+    expect(await harness.callRpc('profileDirectory', {})).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Scout', conversationThreadIds: [home.threadId, topic.threadId] })
+    ]));
+  });
+
   it('keeps Home and concurrent local topic opens independent, saves the persona snapshot and enforces membership', async () => {
     const { harness, configure, call, spawns, threads } = await load({ listProjects: async () => [local] });
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a', personality: 'Original personality' });

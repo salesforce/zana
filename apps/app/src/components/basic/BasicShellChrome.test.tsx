@@ -7,6 +7,8 @@ import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadListItem } from '../../thread-store.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUiModeSwitch, BasicUnsupportedDestination, MobileInterfaceView } from './BasicShellChrome.js';
+import type { ProfileShell } from '../work-modes/use-view-profiles.js';
+import { ENGINEERING } from '../../lib/view-profiles.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
 import zanaGlyph from '../../assets/zana-glyph.svg';
 import { MobileNavDismiss } from '../mobile-nav-context.js';
@@ -605,4 +607,27 @@ it('opens Settings in Advanced without changing modes for modified clicks', () =
   expect(getBasicUiMode()).toBe('advanced');
   expect(onNavigate).toHaveBeenCalledOnce();
   expect(screen.getByTestId('route').textContent).toBe('/settings');
+});
+
+it('shows the view’s bot collection in Basic and preserves the view when a bot opens', () => {
+  const botPanel: PluginNavPanelRegistration = {id: 'directory', pluginId: 'crew', title: 'Directory', icon: 'Bot', generation: 1,
+    component: () => null, experimental_profileBots: {list: async () => [], open: async () => 'home'},
+    experimental_basicSidebarSection: ({viewPins, openThread}) => <button onClick={() => openThread('home')}>Open {viewPins?.ids.join(',')}</button>};
+  slots.panels = [botPanel, {...botPanel, id: 'misc', experimental_profileBots: undefined, experimental_basicSidebarSection: () => <p>Other collection</p>}];
+  const profile = {...ENGINEERING, pinnedBots: [{contributorId: 'crew', botId: 'scout'}]};
+  const view = (visible: boolean) => {
+    const shell = {profile, profiles: [profile], modes: [], useProfileRail: true,
+      destinations: [{section: 'bots', visible}], botDirectory: {providers: [botPanel], bots: [], loading: false, errors: [], refresh: vi.fn()}} as unknown as ProfileShell;
+    return <MemoryRouter><BasicConversationSidebar views={shell} onNavigate={vi.fn()} /><CurrentView/></MemoryRouter>;
+  };
+  function CurrentView() {
+    const location = useLocation();
+    return <output data-testid="active-view">{location.state?.viewProfileId} {location.pathname}</output>;
+  }
+  const mounted = render(view(false));
+  expect(screen.queryByRole('button', {name: 'Open scout'})).toBeNull();
+  mounted.rerender(view(true));
+  expect(screen.queryByText('Other collection')).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: 'Open scout'}));
+  expect(screen.getByTestId('active-view').textContent).toBe('engineering /threads/home');
 });
