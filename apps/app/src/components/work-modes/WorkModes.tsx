@@ -105,7 +105,7 @@ export function viewBotPins(shell: ProfileShell, contributorId: string): NonNull
     canAdd: pins.length < MAX_PROFILE_BOT_PINS && directoryReady,
     edit: () => shell.setEditor('pins'),
     set(botId, pinned) {
-      const latest = profileCatalogue(shell.modes).find(row => row.id === profile.id);
+      const latest = profileCatalogue().find(row => row.id === profile.id);
       if (!latest || !directoryReady && latest.pinnedBots === undefined) return;
       const existing = resolveProfileBotPins(latest, directory);
       const others = existing.filter(ref => ref.contributorId !== contributorId || ref.botId !== botId);

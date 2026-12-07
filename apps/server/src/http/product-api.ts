@@ -3363,9 +3363,7 @@ export async function handleProductHttp(
     const viewPage = routeParams(path, '/api/v1/view-pages/:id');
     const buildViewPage = routeParams(path, '/api/v1/view-pages/:id/build');
     if ((path === '/api/v1/view-pages' && (method === 'POST' || method === 'GET')) || (viewPage && method === 'GET') || (buildViewPage && method === 'POST')) {
-      if (!ctx.config.getConfig().customViewsEnabled) {
-        sendJson(response, 404, { error: 'Custom views are disabled.' });
-      } else if (method === 'POST' && (request.headers['x-zcc-caller-session-id'] !== undefined || request.headers['x-zcc-caller-credential'] !== undefined)) {
+      if (method === 'POST' && (request.headers['x-zcc-caller-session-id'] !== undefined || request.headers['x-zcc-caller-credential'] !== undefined)) {
         sendJson(response, 403, { code: 'FORBIDDEN_AGENT', message: 'Create personal pages from the view editor.' });
       } else if (buildViewPage && method === 'POST') {
         const body = await readJsonBody(request);

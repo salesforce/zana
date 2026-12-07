@@ -12,7 +12,7 @@ vi.mock('@/lib/product-client', () => ({ product: {
 } }));
 vi.mock('@/components/plugin/browse-hero/BrowseHeroCarousel', () => ({ BrowseHeroCarousel: () => <p>Create your plugin</p>, BrowseArchetypeCards: () => null }));
 vi.mock('@/components/InstallFromGitDialog', () => ({ InstallFromGitDialog: ({ onClose }: { onClose: () => void }) => <button onClick={onClose}>Close repository install</button> }));
-import { useData, useUi } from '@/store';
+import { useUi } from '@/store';
 import { hasDesktopBridge } from '@/lib/app-surface';
 import { MarketplaceView } from './MarketplaceView.js';
 const entry = (id: string, over: Partial<MarketplaceEntry> = {}): MarketplaceEntry => ({ id, title: id, version: '1.0', compatible: true, installed: false, hasUpdate: false, source: 'bundled', category: 'Workflow management', ...over });
@@ -23,9 +23,7 @@ beforeEach(() => { vi.clearAllMocks(); api.list.mockResolvedValue({ ok: true, va
 afterEach(cleanup);
 
 it('opens built-in view templates by link on a connected client', async () => {
-  const previous = useData.getState().customViewsEnabled;
   vi.mocked(hasDesktopBridge).mockReturnValue(false);
-  useData.setState({customViewsEnabled: true});
   try {
     render(<MemoryRouter initialEntries={['/plugins/browse?collection=views']}><MarketplaceView /></MemoryRouter>);
     expect(await screen.findByRole('button', {name: 'Preview Engineering · Release Desk'})).toBeTruthy();
@@ -34,14 +32,11 @@ it('opens built-in view templates by link on a connected client', async () => {
     expect(await screen.findByTestId('desktop-plugin-install-notice')).toBeTruthy();
   } finally {
     cleanup();
-    useData.setState({customViewsEnabled: previous});
     vi.mocked(hasDesktopBridge).mockReturnValue(true);
   }
 });
 
 it.each([true, false])('opens a view dependency in the appropriate marketplace tab (installed = %s)', async installed => {
-  const previous = useData.getState().customViewsEnabled;
-  useData.setState({customViewsEnabled: true});
   try {
     api.list.mockResolvedValue({ok: true, value: [entry('tools', {installed})]});
     api.catalogs.mockResolvedValue([catalog('Team', {viewProfiles: {schemaVersion: 1, profiles: [{
@@ -60,7 +55,6 @@ it.each([true, false])('opens a view dependency in the appropriate marketplace t
     expect(screen.getByTestId('location').textContent).toMatch(installed ? /tools\?view=installed$/ : /tools$/);
   } finally {
     cleanup();
-    useData.setState({customViewsEnabled: previous});
   }
 });
 it('treats a malformed catalogue list as empty and keeps plugin discovery usable', async () => {

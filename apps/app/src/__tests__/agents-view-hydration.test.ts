@@ -67,7 +67,7 @@ it.each([undefined, true, false])('hydrates dockable thread tools with default e
   expect(useData.getState().dockableThreadToolsEnabled).toBe(false);
 });
 
-it.each(['glassModeEnabled', 'customViewsEnabled'] as const)('defaults %s to off and mirrors config changes from other windows', async key => {
+it.each(['glassModeEnabled'] as const)('defaults %s to off and mirrors config changes from other windows', async key => {
   config.value = { walkthroughCompleted: true, setupDismissed: true };
   await useData.getState().init();
   expect(useData.getState()[key]).toBe(false);

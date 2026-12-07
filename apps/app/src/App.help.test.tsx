@@ -251,12 +251,12 @@ it('passes the focused project to the tab bar only while its project rail is sho
   store.useUi.setState({ focusedProjectId: 'p-heading' });
   try {
     const view = render(<MemoryRouter><App /></MemoryRouter>);
-    expect(screen.getByTestId('thread-tabs-shell').textContent).toBe('Project heading');
+    expect(screen.getByTestId('thread-tabs-shell').textContent).toContain('Project heading');
     act(() => store.useData.setState({ projects: [{ ...store.useData.getState().projects[0]!, name: 'Renamed project heading' }] }));
-    expect(screen.getByTestId('thread-tabs-shell').textContent).toBe('Renamed project heading');
+    expect(screen.getByTestId('thread-tabs-shell').textContent).toContain('Renamed project heading');
     fixtures.nav = 'agents';
     view.rerender(<MemoryRouter><App /></MemoryRouter>);
-    expect(screen.getByTestId('thread-tabs-shell').textContent).toBe('');
+    expect(screen.getByTestId('thread-tabs-shell').textContent).not.toContain('Renamed project heading');
   } finally {
     fixtures.nav = 'home';
     store.useData.setState({ projects: originalData.projects, threadTabsEnabled: originalData.threadTabsEnabled });
@@ -553,17 +553,17 @@ it('renders the project-scoped rail in a project window and when a project is fo
 
 it('switches the tab strip and sidebar to the selected view and opens setup for a missing contributor', async () => {
   const previous = store.useData.getState();
-  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: true });
+  store.useData.setState({ threadTabsEnabled: true });
   try {
     const ui = render(<MemoryRouter initialEntries={['/agents']}><App /></MemoryRouter>);
     const tabs = screen.getByTestId('thread-tabs-shell');
     const picker = within(tabs).getByLabelText('View: Engineering');
     fireEvent.click(picker);
-    fireEvent.click(within(tabs).getByRole('button', { name: 'Support', exact: true }));
-    await screen.findByRole('heading', { name: 'Set up Support' });
-    expect(tabs.getAttribute('data-profile')).toBe('salesforce/support');
+    fireEvent.click(within(tabs).getByRole('button', { name: 'FDE', exact: true }));
+    await screen.findByRole('heading', { name: 'Set up FDE' });
+    expect(tabs.getAttribute('data-profile')).toBe('salesforce/fde');
     expect(tabs.getAttribute('data-home')).toContain('profileSetup');
-    expect(screen.getByRole('navigation', { name: 'Support navigation' })).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: 'FDE navigation' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to Engineering' }));
     expect(within(tabs).getByLabelText('View: Engineering')).toBeTruthy();
     ui.unmount();
@@ -573,7 +573,7 @@ it('switches the tab strip and sidebar to the selected view and opens setup for 
 it('offers customization from the compact view picker and closes navigation while editing', async () => {
   const previous = store.useData.getState();
   fixtures.compact = true;
-  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: false });
+  store.useData.setState({ threadTabsEnabled: false });
   try {
     render(<MemoryRouter><App /></MemoryRouter>);
     fireEvent.click(screen.getByLabelText('View: Engineering'));
@@ -587,7 +587,7 @@ it('offers customization from the compact view picker and closes navigation whil
 
 it('keeps views accessible with no tabs and moves the picker into the Basic sidebar', () => {
   const previous = store.useData.getState();
-  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: false });
+  store.useData.setState({ threadTabsEnabled: false });
   try {
     render(<MemoryRouter><App /></MemoryRouter>);
     expect(screen.queryByTestId('thread-tabs-shell')).toBeNull();
@@ -607,7 +607,6 @@ it('keeps views accessible with no tabs and moves the picker into the Basic side
 
 it('holds an unresolved plugin deep link until bundle reconciliation and redirects when its contributor is absent', async () => {
   const previous = store.useData.getState();
-  store.useData.setState({ customViewsEnabled: true });
   const setNav = vi.spyOn(store.useUi.getState(), 'setNav').mockImplementation(() => {});
   fixtures.nav = 'no-longer-installed';
   fixtures.reconciled = false;

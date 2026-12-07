@@ -2,7 +2,7 @@
 
 ## Custom views in Basic and Advanced
 
-Both interfaces use the same Custom views experiment and saved selection. Basic starts on chat and only shows pages checked under **Available in Basic** in the editor. Work mode plugins can identify related routes with `destinationForPath` so a selected page can open its records without exposing sibling pages. Project-scoped windows retain their project navigation.
+Both interfaces use the same always-on view switcher and saved selection. Basic starts on chat and only shows pages checked under **Available in Basic** in the editor. Work mode plugins can identify related routes with `destinationForPath` so a selected page can open its records without exposing sibling pages. Project-scoped windows retain their project navigation.
 
 ## Shared CSS classes for disk extensions
 

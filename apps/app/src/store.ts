@@ -931,7 +931,6 @@ function mirroredConfigFlags(config: AppConfig) {
     closeWrapUpEnabled: config.closeWrapUpEnabled ?? false,
     cliFriendlyModeEnabled: config.cliFriendlyModeEnabled === true,
     classicSessionViewEnabled: config.classicSessionViewEnabled ?? false,
-    customViewsEnabled: config.customViewsEnabled === true,
     threadTabsEnabled: config.threadTabsEnabled ?? true,
     dockableThreadToolsEnabled: config.dockableThreadToolsEnabled ?? true,
     glassModeEnabled: config.glassModeEnabled === true,
@@ -1920,7 +1919,6 @@ interface DataState {
    *  and open CLI agents / threads as full pages (EXPERIMENTAL). Hydrated on init,
    *  kept live by the Settings toggle. Default off. */
   classicSessionViewEnabled: boolean;
-  customViewsEnabled: boolean;
   threadTabsEnabled: boolean;
   dockableThreadToolsEnabled: boolean;
   glassModeEnabled: boolean;
@@ -2479,7 +2477,6 @@ export const useData = create<DataState>((set, get) => ({
   closeWrapUpEnabled: false,
   cliFriendlyModeEnabled: false,
   classicSessionViewEnabled: false,
-  customViewsEnabled: false,
   threadTabsEnabled: true,
   dockableThreadToolsEnabled: true,
   glassModeEnabled: false,

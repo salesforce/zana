@@ -2,7 +2,7 @@
 import { MemoryRouter } from 'react-router-dom';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ tab: 'skills', customViewsEnabled: false, desktop: false, pluginId: null as string | null, panel: null as string | null }));
+const state = vi.hoisted(() => ({ tab: 'skills', desktop: false, pluginId: null as string | null, panel: null as string | null }));
 vi.mock('@/lib/app-surface', () => ({ hasDesktopBridge: () => state.desktop }));
 vi.mock('@/store', () => ({ useData: (pick: (s: typeof state) => unknown) => pick(state), useUi: (pick: (s: unknown) => unknown) => pick({ extensionsTab: state.tab, setExtensionsTab: vi.fn() }) }));
 vi.mock('@/hooks/useRouteState', () => ({ useRouteState: () => ({ extensionsHubPluginId: state.pluginId, pluginPanelPath: state.panel }) }));
@@ -12,7 +12,7 @@ vi.mock('@/views/extensions/McpView', () => ({ McpBody: () => <div>Desktop MCP c
 vi.mock('@/views/extensions/ExtensionsHub', () => ({ ExtensionsHub: ({ tab }: { tab: string }) => <div>Plugins {tab}</div> }));
 vi.mock('@/views/thread-detail/PluginPanelPaneView', () => ({ PluginPanelPaneView: () => <div>Contributed page</div> }));
 import { ExtensionsView } from './ExtensionsView';
-afterEach(() => { cleanup(); state.customViewsEnabled = false; state.desktop = false; state.pluginId = null; state.panel = null; });
+afterEach(() => { cleanup(); state.desktop = false; state.pluginId = null; state.panel = null; });
 
 it.each(['skills', 'mcp', 'marketplace'])('shows an explicit desktop requirement for the %s catalogue on mobile/web', (tab) => {
   state.tab = tab;
@@ -49,11 +49,6 @@ it('retains contributed plugin pages', () => {
 it.each(['views', 'profiles'])('opens the %s collection link on web without mounting plugin install actions', collection => {
   state.tab = 'marketplace';
   const route = <MemoryRouter initialEntries={[`/extensions/plugins/browse?collection=${collection}`]}><ExtensionsView /></MemoryRouter>;
-  const disabled = render(route);
-  expect(screen.queryByRole('link', { name: 'Views' })).toBeNull();
-  expect(screen.queryByRole('heading', { name: 'Web views' })).toBeNull();
-  disabled.unmount();
-  state.customViewsEnabled = true;
   render(route);
   expect(screen.getByRole('heading', { name: 'Web views' })).toBeTruthy();
   expect(screen.queryByText('Plugins marketplace')).toBeNull();

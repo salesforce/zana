@@ -42,7 +42,7 @@ beforeEach(() => {
   calls.cards = [];
   localStorage.clear();
   useUi.setState({ favoritesDrawerOpen: false, notificationsDrawerOpen: false, focusedProjectId: null });
-  useData.setState({ customViewsEnabled: false, projects: [{ id: 'p1', name: 'Design', color: '#234567' }] as Project[] });
+  useData.setState({ projects: [{ id: 'p1', name: 'Design', color: '#234567' }] as Project[] });
   useInbox.setState({ entries: [] });
   useInboxRead.setState({ readIds: {} });
   useFavoriteAgents.setState({ favoriteIds: {} });
@@ -178,7 +178,6 @@ describe('notification content', () => {
 
   it('preserves priority groups, unread filtering and loud updates, with separate preview and project/date', () => {
     const question = entry('Choose a direction', { question: { prompt: 'Which direction?' } as InboxEntry['question'] });
-    useData.setState({ customViewsEnabled: true });
     const report = entry('Review ready', { comments: 'Read the summary.' });
     useInbox.setState({ entries: [report, question, entry('Goal complete', { dedupeKey: 'goal:123' }),
       entry('Read already'), entry('Quiet run', { scheduled: true }),

@@ -27,8 +27,8 @@ it('round trips layout and visible dependencies, excluding local identifiers and
   for (const privateValue of ['private-org-id', 'private-sales-id', 'providerSettings', 'path:/internal/team', 'local-personal', 'team-desk']) expect(JSON.stringify(portable)).not.toContain(privateValue);
   expect(parsed.destinations).toEqual(edited.destinations);
   const id = installViewProfile(parsed);
-  expect(profileCatalogue([]).find(p => p.id === id)).toMatchObject({ provider: edited.provider, name: edited.name, home: edited.home, destinations: edited.destinations });
-  expect(profileCatalogue([]).find(p => p.id === id)?.connectionId).toBeUndefined();
+  expect(profileCatalogue().find(p => p.id === id)).toMatchObject({ provider: edited.provider, name: edited.name, home: edited.home, destinations: edited.destinations });
+  expect(profileCatalogue().find(p => p.id === id)?.connectionId).toBeUndefined();
 });
 it('keeps edits when reselecting a view and resets the form if that view is removed', () => {
   const props = { selectedId: edited.id, onClose: vi.fn(), pluginNames: new Map<string, string>() };

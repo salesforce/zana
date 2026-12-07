@@ -146,6 +146,7 @@ export function createConfigStore(
     autoModeEnabled: true,
     tmuxScope: 'all',
     menubarPopoverEnabled: true,
+    customViewsEnabled: true,
     threadCommunicationEnabled: true,
     threadCommunicationGeneration: 0,
     localExtensionHotReloadEnabled: true,

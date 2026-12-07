@@ -74,8 +74,7 @@ describe('product HTTP', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-view-pages-route-'));
     server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
     const url = `${server.url}api/v1/view-pages`;
-    expect((await fetch(url)).status).toBe(404);
-    await server.ctx.config.setConfig({ customViewsEnabled: true });
+    await server.ctx.config.setConfig({ customViewsEnabled: false });
     expect(await (await fetch(url)).json()).toEqual({ pages: [] });
     const agent = await fetch(url, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-zcc-caller-session-id': 'agent' },
