@@ -123,6 +123,21 @@ it('opens a separate AI panel and keeps its draft when the panel closes', async 
   expect(screen.queryByRole('complementary', { name: 'Agent panel' })).toBeNull();
 });
 
+it('returns focus when the panel closes and Escape cancels the editor from its fields', () => {
+  const { onCancel } = setup();
+  const toggle = button('Customize with AI');
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(toggle);
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.keyDown(name(), { key: 'Escape' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(onCancel).not.toHaveBeenCalled();
+  fireEvent.keyDown(name(), { key: 'Escape' });
+  expect(onCancel).toHaveBeenCalledOnce();
+});
+
 it('expires a reply when the draft changes and preserves manual edits', async () => {
   setup();
   const pending = send('First try');

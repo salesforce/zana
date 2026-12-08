@@ -135,6 +135,22 @@ it('keeps Basic chat-first and applies only the checked page shortcuts', async (
   expect(screen.getByTestId('basic-path').textContent).toBe('/inbox');
 });
 
+it('saves the Basic order from the sidebar without changing the existing Advanced order', () => {
+  const order = ['app:scheduler', 'basic-section:conversations'];
+  function BasicRail() {
+    const shell = useWorkModes(true, true, true);
+    return <button onClick={() => shell.saveBasicSidebarOrder(order)}>Move Basic shortcuts</button>;
+  }
+  render(<MemoryRouter><BasicRail /></MemoryRouter>);
+  click('Move Basic shortcuts');
+  const engineering = profileCatalogue().find(view => view.id === ENGINEERING.id)!;
+  expect(engineering.basicSidebarOrder).toEqual(order);
+  expect(engineering.home).toEqual(ENGINEERING.home);
+  const savedAdvanced = engineering.destinations;
+  click('Move Basic shortcuts');
+  expect(profileCatalogue().find(view => view.id === ENGINEERING.id)?.destinations).toEqual(savedAdvanced);
+});
+
 it('shows installed role suggestions, opens a general chat and edits only the current profile',async()=>{
   const open=vi.fn().mockResolvedValue('bot-main');
   const directory: PluginNavPanelRegistration={id:'directory',pluginId:'sample',generation:1,title:'Bot directory',icon:'Bot',component:()=>null,
