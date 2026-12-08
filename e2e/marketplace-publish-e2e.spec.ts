@@ -270,14 +270,15 @@ test.describe('marketplace publish E2E — publish via API, install via the real
       await expect(market.rowButton(EXT_TITLE)).toBeEnabled({ timeout: 20_000 });
       await expect(market.rowButton(EXT_TITLE)).toHaveText(/Install/);
 
-      await market.rowButton(EXT_TITLE).click();
-      await market.confirmInstall();
-      await market.waitForInstalledDetail(EXT_TITLE);
+      // Issue #1053: a registry-channel release is not an entry of a seeded catalog, so a
+      // fresh install is refused in main before any download. The publish -> serve -> list
+      // chain above is what this spec still proves end to end.
+      const res = await market.ipc<{ ok: boolean; code?: string }>('install', { kind: 'marketplace', id: EXT_ID });
+      expect(res.ok).toBe(false);
+      expect(res.code).toBe('INSTALL_POLICY');
 
-      const list = await market.ipc<Array<{ id: string; enabled: boolean }>>('list');
-      const installed = list.find((e) => e.id === EXT_ID);
-      expect(installed).toBeTruthy();
-      expect(installed!.enabled).toBe(true);
+      const list = await market.ipc<Array<{ id: string }>>('list');
+      expect(list.some((e) => e.id === EXT_ID)).toBe(false);
     } finally {
       if (app) await app.electron.close();
       try {
