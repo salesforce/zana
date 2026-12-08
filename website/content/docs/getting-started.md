@@ -23,6 +23,12 @@ variable takes precedence. A bare command name in Settings applies to CLI
 Agent tabs only, so Modern tabs keep looking for `claude` on your PATH. If you
 use a different agent, Zana does not check for Claude when it starts.
 
+Zana needs Claude Code **2.1.337 or newer**. Modern tabs talk to the CLI over
+an interface Anthropic does not document, so Zana only supports versions it has
+tested. On an older install, the Claude provider and the composer ask you to
+update. A daily automated check runs the newest Claude Code release against
+Zana, so a breaking release is found quickly.
+
 ## 2. Add a project
 
 Click **Add project** in the sidebar and choose your folder. Each project

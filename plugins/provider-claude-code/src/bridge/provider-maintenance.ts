@@ -24,6 +24,9 @@ import {
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
 import { z } from "zod";
 
+/** Oldest `claude` CLI whose stream-json control protocol was recorded and tested (see __fixtures__/cli-wire).
+ * Keep in sync with CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION in apps/host-daemon/src/provider-cli-health.ts. */
+export const CLAUDE_MINIMUM_SUPPORTED_VERSION = "2.1.337";
 const CLAUDE_NPM_PACKAGE = "@anthropic-ai/claude-code";
 const CLAUDE_INSTALL_SCRIPT_URL = "https://claude.ai/install.sh";
 
@@ -281,7 +284,7 @@ function healthResult(
       accountEmail: args.accountEmail ?? null,
       planLabel: args.planLabel ?? null,
       installedVersion: args.installedVersion ?? null,
-      minimumSupportedVersion: null,
+      minimumSupportedVersion: CLAUDE_MINIMUM_SUPPORTED_VERSION,
       canInstall: true,
       canUpdate: status !== "not_installed",
       loginCommand: args.loginCommand === undefined ? "claude auth login" : args.loginCommand,
