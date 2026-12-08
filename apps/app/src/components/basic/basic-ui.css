@@ -100,11 +100,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background-color: color-mix(in srgb, var(--basic-chat-project-color, var(--text-muted)) 28%, var(--sidebar-bg));
-  color: color-mix(in srgb, var(--basic-chat-project-color, var(--text-muted)) 20%, var(--text-primary));
-  font-weight: 600;
+  color: var(--text-muted);
+  font-weight: 400;
 }
 .basic-ui-chat-statuses { display: inline-flex; align-items: baseline; gap: 6px; }
 .basic-ui-chat-status { flex-shrink: 0; font-size: 10px; color: var(--text-muted); }
@@ -273,9 +270,12 @@
 
 .basic-ui-sidebar > .work-mode-switch { flex: none; align-self: flex-start; max-width: 100%; margin-bottom: 9px; }
 .basic-ui-sidebar > .work-mode-switch > summary { min-height: 30px; padding-inline: 8px; }
-.basic-view-group { margin-bottom: 8px; }
-.basic-view-group > summary { cursor: pointer; padding: 7px 8px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
-.basic-view-shortcuts { display: grid; gap: 2px; }
+.basic-ui-conversations :is([data-basic-sidebar-item], .sidebar-nav-sortable) > .nav-item { margin-bottom: 2px; }
+.basic-ui-conversations .basic-ui-conversations-toggle[aria-roledescription='sortable'] {
+  cursor: grab;
+  touch-action: none;
+}
+.basic-ui-conversations .basic-ui-conversations-toggle[aria-roledescription='sortable']:active { cursor: grabbing; }
 .basic-ui-settings-link { flex: none; padding: 6px; color: var(--text-muted); font-size: 11px; text-decoration: none; }
 .basic-ui-settings-link:hover { text-decoration: underline; }
-.mobile-nav-dialog .basic-view-group > summary, .mobile-nav-dialog .basic-view-shortcuts .nav-item, .mobile-nav-dialog .basic-ui-settings-link { min-height: 44px; align-content: center; }
+.mobile-nav-dialog [data-basic-sidebar-item] > .nav-item, .mobile-nav-dialog .basic-ui-settings-link { min-height: 44px; align-content: center; }

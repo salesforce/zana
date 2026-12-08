@@ -4,6 +4,7 @@ import {
   PointerSensor,
   closestCenter,
   pointerWithin,
+  rectIntersection,
   useSensor,
   useSensors,
   type CollisionDetection,
@@ -39,13 +40,16 @@ function sortableTranslateStyle(transform: Parameters<typeof CSS.Translate.toStr
 
 export function SortableNavItem({
   id,
+  role,
   children
 }: {
   id: string;
+  role?: 'link';
   children: ReactElement;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({
     id,
+    attributes: role ? { role } : undefined,
     animateLayoutChanges: disableSortableLayoutAnimation
   });
   return (
@@ -65,9 +69,11 @@ export function SortableNavItem({
 export function SortableSidebarSection({
   id,
   children,
-  footer
+  footer,
+  disabled = false,
 }: {
   id: string;
+  disabled?: boolean;
   footer?: ReactNode;
   children: ReactElement<{
     dragHandle?: HTMLAttributes<HTMLElement>;
@@ -76,6 +82,7 @@ export function SortableSidebarSection({
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({
     id,
+    disabled,
     animateLayoutChanges: disableSortableLayoutAnimation
   });
   return (
@@ -87,15 +94,17 @@ export function SortableSidebarSection({
       // to the height of a nav row while it crosses one.
       style={sortableTranslateStyle(transform)}
     >
-      {cloneElement(children, { dragHandle: { ...attributes, ...listeners } })}
+      {cloneElement(children, { dragHandle: disabled ? undefined : { ...attributes, ...listeners } })}
       {footer}
     </div>
   );
 }
 
 const navCollisionDetection: CollisionDetection = (args) => {
-  const pointerCollisions = pointerWithin(args);
-  return pointerCollisions.length > 0 ? pointerCollisions : closestCenter(args);
+  // Keyboard moves align with the target's edge, which can be far from the
+  // center of a tall collection. Test overlap before falling back to centers.
+  const collisions = args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args);
+  return collisions.length > 0 ? collisions : closestCenter(args);
 };
 
 /** Shared drag-and-drop order for the global Sidebar and the project rail. */

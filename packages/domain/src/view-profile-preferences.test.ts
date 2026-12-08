@@ -49,3 +49,12 @@ it('keeps the independent Basic home only when it is a visible Basic page', () =
   expect(parseViewProfilePreferences({entries:{one:saved}})?.entries.one?.basicHome).toBe(saved.basicHome);
   expect(parseViewProfilePreferences({entries:{one:{...saved,basicHome:'unknown'}}})).toBeUndefined();
 });
+
+it('round-trips the Basic sidebar order and rejects malformed, duplicate or oversized lists', () => {
+  const order = ['basic-section:conversations', 'today', 'basic-section:example/bots'];
+  const parse = (basicSidebarOrder: unknown) => parseViewProfilePreferences({ entries: { one: { ...entry, basicSidebarOrder } } });
+  expect(parse(order)?.entries.one?.basicSidebarOrder).toEqual(order);
+  for (const invalid of [null, 'today', ['today', 'today'], ['bad id'], Array.from({ length: 257 }, (_, index) => String(index))]) {
+    expect(parse(invalid)).toBeUndefined();
+  }
+});

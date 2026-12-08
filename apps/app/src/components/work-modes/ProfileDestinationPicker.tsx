@@ -1,34 +1,51 @@
 import { ArrowDown, ArrowUp, Search } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ProfileDestination } from '../../lib/profile-destinations.js';
 import { PopoverPicklist } from '../ui/PopoverPicklist.js';
 import { canShowInBasic } from '../../lib/basic-view-page.js';
+import { orderBasicSidebarItems } from '../../lib/basic-sidebar-layout.js';
+import { reorderSidebarNavItems } from '../sidebarNavOrder.js';
 
-export function ProfileDestinationPicker({ rows, home, labels, onChange, basicHome, onBasicHome }: {
-  basicHome?: string; onBasicHome?(id: string | undefined): void;
+function isOnSidebar(row: ProfileDestination, home: string): boolean {
+  return row.visible || row.id === home || !!row.fixedVisible;
+}
+
+type SidebarDraft = {
   rows: ProfileDestination[];
   home: string;
   labels: ReadonlyMap<string, string>;
   onChange(rows: ProfileDestination[]): void;
-}) {
+};
+
+function SidebarOrderButtons({ label, index, count, move }: { label: string; index: number; count: number; move(to: number): void }) {
+  return <div className="profile-sidebar-order">
+    <button type="button" className="icon-btn" aria-label={`Move ${label} up`}
+      disabled={index === 0} onClick={() => move(index - 1)}><ArrowUp size={14} /></button>
+    <button type="button" className="icon-btn" aria-label={`Move ${label} down`}
+      disabled={index === count - 1} onClick={() => move(index + 1)}><ArrowDown size={14} /></button>
+  </div>;
+}
+
+export function ProfileDestinationPicker({ rows, home, labels, onChange }: SidebarDraft) {
+  const itemId = useId();
   const [query, setQuery] = useState('');
   const [announcement, announce] = useState('');
   const fieldset = useRef<HTMLFieldSetElement>(null);
   const focusAfterToggle = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (focusAfterToggle.current !== null) {
-      const checkbox = Array.from(fieldset.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])
+      const checkbox = Array.from(fieldset.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"][value]') ?? [])
         .find(element => element.value === focusAfterToggle.current);
       (checkbox ?? fieldset.current?.querySelector<HTMLInputElement>('input[type="search"]'))?.focus();
       focusAfterToggle.current = null;
     }
   }, [rows]);
-  const visible = (row: ProfileDestination) => row.visible || row.id === home || !!row.fixedVisible;
+  const visible = (row: ProfileDestination) => isOnSidebar(row, home);
   const selected = rows.filter(visible);
+  const available = rows.filter(row => !visible(row));
   const groups = new Map<string, ProfileDestination[]>();
   const filter = query.trim().toLowerCase();
-  for (const row of rows) {
-    if (visible(row)) continue;
+  for (const row of available) {
     const group = row.group || row.owner?.panel.title || 'App';
     if (!(row.label + ' ' + group).toLowerCase().includes(filter)) continue;
     const items = groups.get(group);
@@ -38,6 +55,7 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange, basicHo
   function toggle(row: ProfileDestination) {
     const show = !visible(row);
     focusAfterToggle.current = row.id;
+    if (!show || available.length === 1) setQuery('');
     onChange(rows.map(item => item.id === row.id ? { ...item, visible: show } : item));
     announce(labels.get(row.id) + (show ? ' added to the sidebar.' : ' removed from the sidebar.'));
   }
@@ -49,59 +67,114 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange, basicHo
     onChange(next);
     announce(labels.get(selected[from]!.id) + ' moved to position ' + (to + 1) + ' of ' + selected.length + '.');
   }
-  const choice = (row: ProfileDestination, checked: boolean) => <label>
-    <input type="checkbox" aria-label={`Show ${labels.get(row.id)} in sidebar`} value={row.id} checked={checked}
+  const choice = (row: ProfileDestination, checked: boolean, id?: string) =>
+    <input id={id} type="checkbox" aria-label={`Show ${labels.get(row.id)} in sidebar`} value={row.id} checked={checked}
       disabled={row.id === home || row.fixedVisible || (!checked && !row.available)}
-      onChange={() => toggle(row)} />
-    <span>{row.label}{checked && row.group && <small>{row.group}</small>}
-      {!row.available && <small>Unavailable</small>}</span>
-  </label>;
-  const basicChoices = selected.filter(canShowInBasic);
-  return <><fieldset className="profile-destinations profile-composer"><legend>Advanced sidebar</legend>
+      onChange={() => toggle(row)} />;
+  return <fieldset ref={fieldset} className="profile-destinations profile-composer">
+    <legend>Sidebar</legend>
     <span className="sr-only" aria-live="polite">{announcement}</span>
-    <div className="profile-composer-columns">
-      <div className="profile-composer-pane">
-        <h4>On sidebar</h4>
-        <div className="profile-composer-items" role="group" aria-label="On sidebar">
-          {selected.map((row, index) => <div key={row.id} className="profile-destination">
-            {choice(row, true)}
-            <button type="button" className="icon-btn" aria-label={`Move ${labels.get(row.id)} up`}
-              disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp size={14} /></button>
-            <button type="button" className="icon-btn" aria-label={`Move ${labels.get(row.id)} down`}
-              disabled={index === selected.length - 1} onClick={() => move(index, index + 1)}><ArrowDown size={14} /></button>
-          </div>)}
-        </div>
-      </div>
-      <div className="profile-composer-pane">
-        <h4>Available to add</h4>
+    <div className="profile-sidebar-grid">
+      <table className="profile-sidebar-table" aria-label="On sidebar">
+        <thead><tr>
+          <th scope="col">Item</th>
+          <th scope="col">Show</th>
+          <th scope="col">Order</th>
+        </tr></thead>
+        <tbody>{selected.map((row, index) => {
+          const checkboxId = itemId + '-' + index;
+          return <tr key={row.id}>
+            <th scope="row">
+              <label htmlFor={checkboxId}>{row.label}</label>
+              {row.group && <small>{row.group}</small>}
+              {!row.available && <small>Unavailable</small>}
+            </th>
+            <td><label className="profile-sidebar-check">{choice(row, true, checkboxId)}</label></td>
+            <td><SidebarOrderButtons label={labels.get(row.id) ?? row.label} index={index} count={selected.length} move={to => move(index, to)} /></td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+    {available.length > 0 &&
+      <section className="profile-sidebar-catalog" aria-label="Available to add">
+        <h3>Available to add</h3>
         <label className="profile-catalog-search"><Search size={14} aria-hidden="true" />
           <input type="search" aria-label="Search available items" placeholder="Search items or sources" value={query} onChange={e => setQuery(e.target.value)} />
         </label>
-        <div className="profile-composer-items" role="group" aria-label="Available to add">
+        <div className="profile-composer-items">
           {Array.from(groups, ([group, items]) => <div key={group}>
-            <h5>{group}</h5>
-            {items.map(row => <div key={row.id} className="profile-destination">{choice(row, false)}</div>)}
+            <h4>{group}</h4>
+            {items.map(row => <div key={row.id} className="profile-destination"><label>
+              {choice(row, false)}
+              <span>{row.label}{!row.available && <small>Unavailable</small>}</span>
+            </label></div>)}
           </div>)}
-          {!groups.size && <p className="profile-bot-note" role="status">{query.trim() ? 'No matching items.' : 'All items are on the sidebar.'}</p>}
+          {!groups.size && <p className="profile-bot-note" role="status">No matching items.</p>}
         </div>
-      </div>
+      </section>}
+  </fieldset>;
+}
+
+export function BasicProfileSidebar({ rows, home, labels, onChange, basicHome, onBasicHome, sections, order, onOrder }: SidebarDraft & {
+  basicHome?: string;
+  onBasicHome(id: string | undefined): void;
+  sections: readonly { id: string; label: string }[];
+  order?: readonly string[];
+  onOrder(order: string[]): void;
+}) {
+  const [announcement, announce] = useState('');
+  const fieldset = useRef<HTMLFieldSetElement>(null);
+  const focusAfterToggle = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!focusAfterToggle.current) return;
+    Array.from(fieldset.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])
+      .find(element => element.value === focusAfterToggle.current)?.focus();
+    focusAfterToggle.current = undefined;
+  }, [rows]);
+  const pages = rows.filter(row => isOnSidebar(row, home) && canShowInBasic(row));
+  const onSidebar = orderBasicSidebarItems([
+    ...pages.filter(row => row.basic).map(page => ({ id: page.id, label: labels.get(page.id) ?? page.label, page })),
+    ...sections.map(section => ({ ...section, page: undefined })),
+  ], order);
+  const shortcuts = onSidebar.flatMap(item => item.page ? [item.page] : []);
+  const available = pages.filter(row => !row.basic);
+  const choice = (page: ProfileDestination) =>
+    <input type="checkbox" aria-label={`Show ${labels.get(page.id)} in Basic`} value={page.id} checked={page.basic === true}
+      onChange={event => {
+        focusAfterToggle.current = page.id;
+        onChange(rows.map(row => row.id === page.id ? { ...row, basic: event.target.checked } : row));
+      }} />;
+  function move(from: number, to: number) {
+    const ids = onSidebar.map(item => item.id);
+    const item = onSidebar[from]!;
+    onOrder(reorderSidebarNavItems(ids, item.id, ids[to]!, []));
+    announce(item.label + ' moved to position ' + (to + 1) + ' of ' + ids.length + '.');
+  }
+  return <fieldset ref={fieldset} className="profile-destinations profile-composer">
+    <legend>Sidebar</legend>
+    <span className="sr-only" aria-live="polite">{announcement}</span>
+    <div className="profile-sidebar-grid">
+      <table className="profile-sidebar-table" aria-label="On sidebar">
+        <thead><tr><th scope="col">Item</th><th scope="col">Show</th><th scope="col">Order</th></tr></thead>
+        <tbody>{onSidebar.map(({ id, label, page }, index) => <tr key={id}>
+          <th scope="row">{label}</th>
+          <td>{page && <label className="profile-sidebar-check">{choice(page)}</label>}</td>
+          <td><SidebarOrderButtons label={label} index={index} count={onSidebar.length} move={to => move(index, to)} /></td>
+        </tr>)}</tbody>
+      </table>
     </div>
-  </fieldset>
-    <fieldset className="profile-destinations profile-basic-choices"><legend>Available in Basic</legend>
-      <p className="profile-bot-note">Choose which of these pages to add to Basic’s View shortcuts.</p>
-      {onBasicHome && basicChoices.some(row => row.basic) && <label>Basic home
-        <PopoverPicklist ariaLabel="Basic home" value={basicHome ?? ''} searchable={basicChoices.length > 8}
-          options={[{value:'',label:'First shortcut'}, ...basicChoices.filter(row => row.basic).map(row => ({value:row.id,label:labels.get(row.id)!}))]}
-          onChange={id => onBasicHome(id || undefined)}/>
-      </label>}
+    {available.length > 0 && <section className="profile-sidebar-catalog" aria-label="Available to add">
+      <h3>Available to add</h3>
       <div className="profile-composer-items">
-        {basicChoices.map(row => <label className="profile-toggle" key={row.id}>
-          <input type="checkbox" aria-label={`Show ${labels.get(row.id)} in Basic`} checked={row.basic === true}
-            onChange={event => onChange(rows.map(item => item.id === row.id ? { ...item, basic: event.target.checked } : item))} />
-          {labels.get(row.id)}
-        </label>)}
-        {!basicChoices.length && <p className="profile-bot-note">Add a page to the Advanced sidebar to make it available here.</p>}
+        {available.map(page => <div className="profile-destination" key={page.id}>
+          <label>{choice(page)}<span>{labels.get(page.id)}</span></label>
+        </div>)}
       </div>
-    </fieldset>
-  </>;
+    </section>}
+    {shortcuts.length > 0 && <label className="profile-basic-home">Basic home
+      <PopoverPicklist ariaLabel="Basic home" value={basicHome ?? ''} searchable={shortcuts.length > 8}
+        options={[{ value: '', label: shortcuts.some(row => row.defaultBasicHome) ? 'View default' : 'First page' }, ...shortcuts.map(row => ({ value: row.id, label: labels.get(row.id)! }))]}
+        onChange={id => onBasicHome(id || undefined)} />
+    </label>}
+  </fieldset>;
 }

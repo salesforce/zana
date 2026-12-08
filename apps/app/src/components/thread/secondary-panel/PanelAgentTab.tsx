@@ -1,10 +1,10 @@
-import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
+import type { ContextReference, ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ExternalLink, MessageSquare } from 'lucide-react';
 import { PluginAssistantContext, PluginAssistantPageContext } from '../../../plugins/plugin-assistant-context.js';
 import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
-import { ThreadCommandComposer } from '../../ThreadCommandComposer.js';
+import { ThreadCommandComposer, type ThreadCommandComposerProps } from '../../ThreadCommandComposer.js';
 import { ComposerDraftProvider } from '../../composer/ComposerDraft.js';
 import { product } from '../../../lib/product-client.js';
 import { useData } from '../../../store.js';
@@ -57,6 +57,8 @@ export function PanelAgentTab({
   pluginPanel,
   capturePageContext,
   leadingContent,
+  prepareInput,
+  messageActions,
   onCreated,
   onOpenConversation
 }: {
@@ -76,6 +78,8 @@ export function PanelAgentTab({
   pluginPanel?: { pluginId: string; panel: string; view?: string };
   capturePageContext?: () => PluginPageContext;
   leadingContent?: ReactNode;
+  prepareInput?: ThreadCommandComposerProps['prepareInput'];
+  messageActions?: readonly ThreadChatMessageAction[];
   onCreated: (threadId: string) => void;
   onOpenConversation?: (conversation: PanelConversation) => void;
 }) {
@@ -87,7 +91,7 @@ export function PanelAgentTab({
         <Suspense fallback={null}>
           <PluginAssistantPageContext.Provider value={capturePageContext ?? null}>
           <PluginAssistantContext.Provider value={pluginPanel?.pluginId ?? null}>
-            <ThreadDetailLazy threadId={threadId} embedded leadingContent={leadingContent} />
+            <ThreadDetailLazy threadId={threadId} embedded leadingContent={leadingContent} prepareInput={prepareInput} messageActions={messageActions} />
           </PluginAssistantContext.Provider>
           </PluginAssistantPageContext.Provider>
         </Suspense>
@@ -112,6 +116,7 @@ export function PanelAgentTab({
         initialText={draft}
         initialSelection={draftSelection}
         initialReferences={draftReferences}
+        prepareInput={prepareInput}
         project={project}
         composerProjectId={draftProjectId ?? projectId}
         pluginPanel={pluginPanel}

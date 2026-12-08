@@ -28,6 +28,7 @@ export function copyViewLayout(source: ViewProfile, target: ViewProfile, rowsFor
   }
   const home = copiedDestinationId(source.home, source.provider, target.provider);
   const basicHome = source.basicHome && copiedDestinationId(source.basicHome, source.provider, target.provider);
+  const basicSidebarOrder = source.basicSidebarOrder?.map(id => copiedDestinationId(id, source.provider, target.provider));
   const destinations = rowsFor(source).map(row => ({
     id: copiedDestinationId(row.id, source.provider, target.provider), label: row.label, visible: row.visible, basic: row.basic,
   }));
@@ -38,5 +39,5 @@ export function copyViewLayout(source: ViewProfile, target: ViewProfile, rowsFor
   const connectionId = primary?.connectionId;
   const context = primary?.showContext ?? true;
   const rows = rowsFor({ ...target, home, destinations, connectionId, providerSettings, showContext: context });
-  return { home, basicHome, rows, pins: resolveProfileBotPins(source, bots), context, connectionId, providerSettings };
+  return { home, basicHome, basicSidebarOrder, rows, pins: resolveProfileBotPins(source, bots), context, connectionId, providerSettings };
 }

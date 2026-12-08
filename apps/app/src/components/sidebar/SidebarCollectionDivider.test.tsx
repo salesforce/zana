@@ -36,19 +36,20 @@ function flush() {
   callbacks.forEach(callback => callback(0));
 }
 
-function setup({ reverse = false, content = 320, space = 600, neighbor = true } = {}) {
+function setup({ reverse = false, content = 320, space = 600, neighbor = true, basic = false } = {}) {
   const bots = <div key="bots" className="sidebar-section-sortable">
     <section aria-label="Bots"><header>Bots</header><div id="bots-body" data-sidebar-collection-body /></section>
   </div>;
   const projects = <div key="projects" className="sidebar-section-sortable">
-    <section className="sidebar-projects">
+    {basic ? <div data-sidebar-collection-fill="Conversations"><header>Conversations</header><div id="tree" data-sidebar-collection-body /></div>
+      : <section className="sidebar-projects">
       <button className="sidebar-projects-heading">Machines</button><div id="tree" className="sidebar-projects-body" />
-    </section>
+      </section>}
     <SidebarCollectionDivider storageKey="view-profile/engineering" />
   </div>;
   const view = render(<nav><button>Home</button>{neighbor && !reverse && bots}{projects}{neighbor && reverse && bots}</nav>);
   const nav = view.container.querySelector('nav')!;
-  const projectsSection = nav.querySelector<HTMLElement>('.sidebar-projects')!;
+  const projectsSection = nav.querySelector<HTMLElement>('.sidebar-projects, [data-sidebar-collection-fill]')!;
   const tree = nav.querySelector<HTMLElement>('#tree')!;
   const body = nav.querySelector<HTMLElement>('#bots-body');
   const wrapper = body?.closest<HTMLElement>('.sidebar-section-sortable');
@@ -147,6 +148,25 @@ describe('sidebar collection divider', () => {
       expect(wrapper!.style.getPropertyValue('--sidebar-collection-height')).toBe(initial);
     }
     expect(localStorage.getItem(storageKey)).toBe('0.4');
+  });
+
+  it('resizes a Basic collection alongside Conversations with either section first', () => {
+    const { nav, divider, wrapper, tree } = setup({ basic: true });
+    expect(divider.getAttribute('aria-label')).toBe('Resize Bots and Conversations');
+    expect(divider.getAttribute('aria-controls')).toBe('bots-body');
+    const initial = Number(divider.getAttribute('aria-valuenow'));
+    fireEvent.keyDown(divider, { key: 'ArrowDown' });
+    expect(Number(divider.getAttribute('aria-valuenow'))).toBeGreaterThan(initial);
+    nav.append(wrapper!);
+    refresh();
+    flush();
+    expect(divider.getAttribute('aria-label')).toBe('Resize Conversations and Bots');
+    expect(divider.getAttribute('aria-controls')).toBe('tree');
+    tree.hidden = true;
+    refresh();
+    flush();
+    expect(divider.hidden).toBe(true);
+    expect(wrapper!.dataset.sidebarCollectionPane).toBe('fill');
   });
 
   it.each([{ content: 20 }, { space: 140 }, { neighbor: false }])(

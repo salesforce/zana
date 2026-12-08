@@ -399,10 +399,14 @@ export function BotActivityPanel({ projectId, onNavigate, onWorkingCountChange }
 const BASIC_BOT_LIMIT = 5;
 
 const basicListCss = `
-.bt-basic { margin-bottom: 18px; font-size: 13px; line-height: 1.5; color: var(--text-primary); }
+.bt-basic { margin-bottom: 18px; font-size: 13px; line-height: 1.5; color: var(--text-primary); --bt-rail-footer-height: 24px; }
+.bt-basic-body { position: relative; }
 .bt-basic .bt-list-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: inherit; }
 .bt-basic .bt-list-head button { color: inherit; font-family: inherit; }
 .bt-basic-toggle { display: flex; align-items: center; gap: 5px; padding: 3px 0; border: 0; background: transparent; cursor: pointer; }
+.bt-basic .bt-list-head h2:has(> .bt-basic-toggle[aria-roledescription="sortable"]) { flex: 1; }
+.bt-basic-toggle[aria-roledescription="sortable"] { width: 100%; cursor: grab; touch-action: none; }
+.bt-basic-toggle[aria-roledescription="sortable"]:active { cursor: grabbing; }
 .bt-basic-toggle:disabled { cursor: default; }
 .bt-basic-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .bt-basic-list { display: grid; gap: 2px; }
@@ -536,32 +540,40 @@ function useOpenBotThread(activeThreadId: string | null, openThread: (threadId: 
   return { openBot, opening, openError };
 }
 
-export function BasicBots({ viewPins, searchQuery, compact = false, activeThreadId, projectIds, openThread, registerThreads }: BasicSidebarSectionProps) {
+export function BasicBots({ viewPins, searchQuery, compact = false, activeThreadId, projectIds, openThread, registerThreads, dragHandle, onNavigate }: BasicSidebarSectionProps) {
   const { bots, loaded, error, refresh } = useBotList();
   const [creating, setCreating] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [collapseOverride, setCollapsed] = useState<boolean>();
   const collapsed = collapseOverride ?? compact;
   const listId = useId();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLElement>(null);
   const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
   const eligible = useMemo(() => bots.filter(bot => projectIds.includes(bot.projectId)), [bots, projectIds]);
   useEffect(() => {
-    const ids = eligible.flatMap(botConversationThreads);
+    const ids = eligible.flatMap(bot => bot.mainThreadId ? [bot.mainThreadId] : []);
     if (ids.length) return registerThreads(ids);
   }, [eligible, registerThreads]);
   const query = searchQuery.trim().toLocaleLowerCase();
   const pinRank = botPinRank(viewPins);
   const matches = eligible.filter(bot => bot.name.toLocaleLowerCase().includes(query))
     .sort((a, b) => pinRank(b) - pinRank(a));
-  // Search the whole roster, including the bots behind Show more.
-  const visible = showAll || query ? matches : matches.slice(0, BASIC_BOT_LIMIT);
   const expanded = Boolean(query) || !collapsed;
+  const { capacity, intrinsicHeight } = useBotRailSizing(expanded && !query ? matches.length : 0, BASIC_BOT_LIMIT,
+    bodyRef, listRef, footerRef, '.bt-basic-item');
+  // Search the whole roster, including the bots behind Show more.
+  const visible = showAll || query ? matches : matches.slice(0, capacity);
   if (!matches.length && !error && (!loaded || query || !projectIds.length)) return null;
   return <section className="bt-basic" aria-label="Bots">
     <style>{CSS + basicListCss}</style>
     <div className="bt-list-head">
-      <h2><button type="button" className="bt-basic-toggle" aria-expanded={expanded} aria-controls={`${listId}-section`}
-        disabled={Boolean(query)} onClick={() => setCollapsed(!collapsed)}><ChevronDown size={12} aria-hidden="true" />Bots</button></h2>
+      <h2><button {...dragHandle} type="button" className="bt-basic-toggle" aria-expanded={expanded} aria-controls={`${listId}-section`}
+        disabled={Boolean(query)} onClick={event => {
+          onNavigate?.(event);
+          if (!event.defaultPrevented) setCollapsed(!collapsed);
+        }}><ChevronDown size={12} aria-hidden="true" />Bots</button></h2>
       <button type="button" className="bt-btn is-ghost is-sm" aria-label="New bot" title="New bot" aria-haspopup="dialog"
         onClick={() => setCreating(true)}><Plus size={14} aria-hidden="true" /><span>New bot</span></button>
     </div>
@@ -575,16 +587,20 @@ export function BasicBots({ viewPins, searchQuery, compact = false, activeThread
       }} />}
     {error && <p role="alert">Couldn’t load bots. <button type="button" onClick={() => void refresh()}>Retry</button></p>}
     {openError && <p role="alert" className="bt-alert">{openError}</p>}
-    <div id={`${listId}-section`} hidden={!expanded}>
-      <div id={listId} className="bt-basic-list">
+    <div id={`${listId}-section`} className="bt-basic-body" ref={bodyRef} data-sidebar-collection-body
+      data-sidebar-collection-intrinsic-height={intrinsicHeight > 0 ? intrinsicHeight : undefined}
+      style={intrinsicHeight > 0 ? { flexBasis: intrinsicHeight } : undefined} hidden={!expanded}>
+      <div id={listId} className="bt-basic-list" ref={listRef} data-sidebar-collection-content>
         {expanded && visible.map(bot => <BasicBotRow key={bot.id} bot={bot} pinned={pinRank(bot) >= 0} viewPins={viewPins} activeThreadId={activeThreadId} opening={opening === bot.id}
           onOpen={() => void openBot(bot.id)} onUpdate={refresh} />)}
       </div>
-      {!query && matches.length > BASIC_BOT_LIMIT && <button type="button" className="bt-basic-more"
+    </div>
+    {!query && matches.length > capacity && <footer ref={footerRef} hidden={!expanded}>
+      <button type="button" className="bt-basic-more"
         aria-expanded={showAll} aria-controls={listId} onClick={() => setShowAll(!showAll)}>
         {showAll ? (compact ? 'Show fewer bots' : 'Show less') : (compact ? 'Show more bots' : 'Show more')}
-      </button>}
-    </div>
+      </button>
+    </footer>}
   </section>;
 }
 

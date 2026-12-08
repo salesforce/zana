@@ -187,9 +187,11 @@
   padding-bottom: 2px;
 }
 
-:where(.app-shell[data-mobile='false']) :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) .sidebar-nav--sortable .nav-item {
+:where(.app-shell[data-mobile='false']) :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) .sidebar-nav--sortable .nav-item,
+:where(.app-shell[data-mobile='false']) .sidebar.basic-ui-sidebar .basic-ui-conversations .nav-item {
   min-height: 26px;
   padding-block: 3px;
+  line-height: 1.4;
 }
 
 :where(.app-shell[data-mobile='false']) :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) .sidebar-projects .machine-project-heading {
@@ -258,23 +260,31 @@
   padding-block: 5px;
 }
 
-.sidebar .sidebar-nav[data-sidebar-collection-split] {
+.sidebar :is(.sidebar-nav, .basic-ui-conversations)[data-sidebar-collection-split] {
   overflow-y: auto;
   overflow-anchor: none;
 }
 
-.sidebar-nav[data-sidebar-collection-split] > .sidebar-section-sortable[data-sidebar-collection-pane='limited'] {
+.basic-ui-conversations[data-sidebar-collection-split] {
+  display: flex;
+  flex-direction: column;
+}
+
+.basic-ui-conversations[data-sidebar-collection-split] > [data-basic-sidebar-item] {
+  flex-shrink: 0;
+}
+
+[data-sidebar-collection-split] > .sidebar-section-sortable[data-sidebar-collection-pane='limited'] {
   flex: 0 0 auto;
   max-height: var(--sidebar-collection-height, none);
 }
 
-/* A paged list can render fewer rows than fit. Give it the assigned height
- * so its viewport can measure how many rows to render. */
+/* Assign a measurable viewport to collection lists that page their rows. */
 .sidebar-section-sortable[data-sidebar-collection-pane='limited']:has(> section > [data-sidebar-collection-intrinsic-height]) {
   height: var(--sidebar-collection-height, auto);
 }
 
-.sidebar-nav[data-sidebar-collection-split] > .sidebar-section-sortable[data-sidebar-collection-pane='fill'] {
+[data-sidebar-collection-split] > .sidebar-section-sortable[data-sidebar-collection-pane='fill'] {
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -294,7 +304,7 @@
   flex-shrink: 0;
 }
 
-.sidebar-section-sortable:is([data-sidebar-collection-pane='limited'], [data-sidebar-collection-pane='fill']) > section:has(> [data-sidebar-collection-body]) {
+.sidebar-section-sortable:is([data-sidebar-collection-pane='limited'], [data-sidebar-collection-pane='fill']) > :is(section, [data-sidebar-collection-fill]):has(> [data-sidebar-collection-body]) {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -305,11 +315,15 @@
   padding-block-end: 0;
 }
 
-.sidebar-section-sortable[data-sidebar-collection-pane] > section > [data-sidebar-collection-body] {
+.sidebar-section-sortable[data-sidebar-collection-pane] > :is(section, [data-sidebar-collection-fill]) > [data-sidebar-collection-body] {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.basic-ui-conversations[data-sidebar-collection-split] [data-sidebar-collection-body] {
+  scrollbar-width: none;
 }
 
 .sidebar-section-sortable[data-sidebar-collection-pane] [data-sidebar-collection-body] > [data-sidebar-collection-content] {
@@ -318,7 +332,7 @@
   overflow: visible;
 }
 
-.sidebar-section-sortable[data-sidebar-collection-pane] > section:has(> [data-sidebar-collection-body]) > :not([data-sidebar-collection-body]) {
+.sidebar-section-sortable[data-sidebar-collection-pane] > :is(section, [data-sidebar-collection-fill]):has(> [data-sidebar-collection-body]) > :not([data-sidebar-collection-body]) {
   flex-shrink: 0;
 }
 

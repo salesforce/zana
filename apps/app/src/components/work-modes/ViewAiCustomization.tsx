@@ -1,15 +1,24 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Sparkles } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
+import type { PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 import { VIEW_AI_MAX_REQUEST } from '@zana-ai/zcc-domain/view-customization';
 import { PopoverPicklist } from '../ui/PopoverPicklist.js';
+import { PanelAgentTab } from '../thread/secondary-panel/PanelAgentTab.js';
+import { ThreadSecondaryPanel } from '../thread/secondary-panel/ThreadSecondaryPanel.js';
+import { activeClosableTab } from '../thread/secondary-panel/threadSecondaryPanelState.js';
+import type { useSecondaryPanel } from '../thread/secondary-panel/useThreadSecondaryPanel.js';
 import { ViewPagePreview } from './ViewPagePreview.js';
 import { useViewPageBuild, type PageBuilder } from './use-view-page-build.js';
-import { requestViewCustomization } from '../../lib/product-client.js';
 import {
-  buildViewAiContext, parseViewAiProposal, viewAiDraftKey, type ViewAiDraft, type ViewAiOptions
+  parseViewAiProposal, viewAiDraftKey, viewAiThreadContext, viewAiThreadPatch,
+  type ViewAiDraft, type ViewAiOptions, type ViewAiProposal,
 } from '../../lib/view-ai-customization.js';
 
-type Review = { key: string; request: string; proposal: ReturnType<typeof parseViewAiProposal> };
+const REQUEST_LIMIT = 24;
+export const VIEW_AI_TAB_TITLE = 'View assistant';
+
+type Request = { tabId: string; request: string; draft: ViewAiDraft; options: ViewAiOptions };
+type Review = Pick<Request, 'tabId' | 'request'> & { key: string; proposal: ViewAiProposal };
 type Undo = { key?: string; before: ViewAiDraft };
 
 export interface EditorPageAuthoring {
@@ -21,151 +30,151 @@ export interface EditorPageAuthoring {
   place(destination: string, basicHome: boolean): void;
 }
 
-export function ViewAiCustomization({ draft, options: layoutOptions, authoring, onApply }: {
+export function ViewAiCustomization({ ownerId, panel, onClose, draft, options: layoutOptions, authoring, onApply }: {
+  ownerId: string;
+  panel: ReturnType<typeof useSecondaryPanel>;
+  onClose(): void;
   authoring?: EditorPageAuthoring;
   draft: ViewAiDraft;
   options: ViewAiOptions;
   onApply(draft: ViewAiDraft): void;
 }) {
-  const panelId = useId();
-  const inputId = useId();
-  const [open, setOpen] = useState(false);
-  const [request, setRequest] = useState('');
+  const open = panel.state.isOpen;
+  const active = activeClosableTab(panel.state);
   const builder = useViewPageBuild(authoring?.api, authoring?.id ?? '', open, authoring?.routePageId);
-  const options: ViewAiOptions = authoring ? { ...layoutOptions, editablePages: builder.pages.map(page => ({id: page.pluginId, name: page.name})),
-    selectedPageId: builder.page?.pluginId } : layoutOptions;
+  const options: ViewAiOptions = authoring ? {
+    ...layoutOptions,
+    editablePages: builder.pages.map(page => ({ id: page.pluginId, name: page.name })),
+    selectedPageId: builder.page?.pluginId,
+  } : layoutOptions;
   const pageDestination = builder.page && 'panel:' + builder.page.pluginId + '/main';
-  const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<Review>();
   const [undo, setUndo] = useState<Undo>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const sequence = useRef(0);
-  const pending = useRef(false);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const suggest = useRef<HTMLButtonElement>(null);
-  useEffect(() => () => { sequence.current++; }, []);
-  useEffect(() => { if (open) input.current?.focus(); }, [open]);
+  const requests = useRef(new Map<string, Request>());
+  const key = open ? viewAiDraftKey(draft, options) : '';
+  const selectedReview = review?.tabId === active?.id ? review : undefined;
+  const current = selectedReview?.key === key ? selectedReview : undefined;
+  const canUndo = undo?.key === key;
 
-  const key = useMemo(() => open ? viewAiDraftKey(draft, options) : '', [open, draft, options]);
   useLayoutEffect(() => {
-    // Applying a layout can change which contributor supplies record context.
-    // Capture the actual committed editor state so Undo survives that change.
     if (undo && undo.key === undefined) setUndo({ ...undo, key });
   }, [undo, key]);
-  const current = review && review.key === key && review.request === request.trim() ? review : undefined;
-  const canUndo = undo && undo.key === key;
-  const example = draft.rows.find(row => row.id !== draft.home && row.available && row.href);
-  const exampleText = example ? `Open on ${example.label} and put it first in my sidebar.` : 'Rename this view to Daily review.';
 
-  function changeRequest(text: string) {
-    ++sequence.current;
-    setRequest(text);
-    setReview(undefined);
-    setNotice('');
+  if (!open || active?.kind !== 'agent') return null;
+  const tabId = active.id;
+
+  function prepareInput(input: PromptInput[]): PromptInput[] {
+    const request = input.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim();
+    if (!request || request.length > VIEW_AI_MAX_REQUEST)
+      throw new Error('Enter a View request of up to 2,000 characters.');
+    if (builder.resolvingRoute) throw new Error('Wait for the page to load before sending.');
+    const id = crypto.randomUUID();
+    const context = viewAiThreadContext(id, draft, { ...options, request });
+    if (requests.current.size >= REQUEST_LIMIT) {
+      const oldest = requests.current.keys().next().value;
+      if (oldest) requests.current.delete(oldest);
+    }
+    requests.current.set(id, { tabId, request, draft, options });
     setError('');
+    return [{ type: 'text', text: context, mentions: [], visibility: 'agent-only' }, ...input];
   }
 
-  async function generate() {
-    const instruction = request.trim();
-    if (!instruction || pending.current) return;
-    const token = ++sequence.current;
-    pending.current = true;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    setReview(undefined);
-    try {
-      const inventory = { ...options, request: instruction };
-      const context = buildViewAiContext(draft, inventory);
-      const response = await requestViewCustomization(instruction, context);
-      if (token !== sequence.current) return;
-      if (!response.ok) {
-        setError(response.error || 'AI could not suggest changes. Try again.');
+  const reviewAction: ThreadChatMessageAction = {
+    id: 'review-view-changes',
+    title: 'Review View changes',
+    icon: 'ListChecks',
+    roles: ['assistant'],
+    run({ text }) {
+      setReview(undefined);
+      setNotice('');
+      const change = viewAiThreadPatch(text);
+      const submitted = change && requests.current.get(change.id);
+      if (!change) {
+        setError('Ask the agent for a View proposal in this conversation.');
         return;
       }
-      const proposal = parseViewAiProposal(response.text, draft, inventory);
-      setReview({ key, request: instruction, proposal });
-    } catch (cause) {
-      if (token === sequence.current) setError(cause instanceof Error ? cause.message : 'Could not generate a suggestion. Try again.');
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }
+      if (!submitted || submitted.tabId !== tabId) {
+        setError('Ask for a new proposal based on the current View draft.');
+        return;
+      }
+      try {
+        const proposal = parseViewAiProposal(change.patch, draft, { ...options, request: submitted.request }, submitted);
+        setReview({ tabId, key, request: submitted.request, proposal });
+        setError('');
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not review the proposed changes.');
+      }
+    },
+  };
 
   function apply() {
-    if (!current) return;
+    if (!current || current.proposal.page) return;
     setUndo({ before: draft });
     onApply(current.proposal.draft);
     setReview(undefined);
     setNotice('Changes applied to the editor.');
-    suggest.current?.focus();
   }
 
-  return <section className="view-ai-customization">
-    <button type="button" className="view-ai-toggle" aria-expanded={open} aria-controls={panelId}
-      onClick={() => setOpen(!open)}>
-      <Sparkles size={15} aria-hidden="true" /> Customize with AI
-      <ChevronDown size={14} aria-hidden="true" />
-    </button>
-    <div id={panelId} hidden={!open} className="view-ai-panel">
-      <label htmlFor={inputId}>What would you like to change?</label>
-      <textarea ref={input} id={inputId} rows={2} maxLength={VIEW_AI_MAX_REQUEST} value={request}
-        placeholder={authoring ? 'Reorder my sidebar, or build me a weekly review page.' : exampleText} onChange={event => changeRequest(event.target.value)} />
-      <p className="view-ai-hint">Your AI provider receives your request, the view’s layout and bot names{authoring ? ', and your local page names' : ''}.</p>
-      <button ref={suggest} className="btn small" type="button" disabled={busy || builder.busy || builder.resolvingRoute || !request.trim()} onClick={() => void generate()}>
-        {busy ? 'Suggesting changes…' : 'Suggest changes'}
-      </button>
-      {busy && <span role="status" className="sr-only">Generating a suggestion.</span>}
-      {error && <p role="alert" className="modal-error">{error}</p>}
-      {review && !current && <p role="status">The view changed. Request a new suggestion for the current layout.</p>}
-      {current?.proposal.page && authoring && <div className="view-ai-review">
-        <strong>{current.proposal.page.kind === 'create' ? 'Build a plugin page' : 'Edit your plugin page'}</strong>
-        <p>{current.proposal.page.name}</p>
-        <button type="button" className="btn primary small" disabled={builder.busy} onClick={() => {
-          const intent = current.proposal.page!;
-          setNotice('');
-          void builder.start(intent, current.request, draft.name);
-          setReview(undefined);
-        }}>{current.proposal.page.kind === 'create' ? 'Build page' : 'Update page'}</button>
-      </div>}
-      {current && !current.proposal.page && <div className="view-ai-review">
-        <strong>Proposed changes</strong>
-        <ul aria-label="Proposed changes">{current.proposal.changes.map(change => <li key={change}>{change}</li>)}</ul>
-        <div className="view-ai-actions">
-          <button className="btn small" type="button" onClick={apply}>Apply to editor</button>
-          <button className="link-btn" type="button" onClick={() => { setReview(undefined); suggest.current?.focus(); }}>Dismiss</button>
-        </div>
-      </div>}
-      {authoring && <>
-        {builder.pages.length > 0 && <label className="view-page-picker">Your plugin pages
-          <PopoverPicklist ariaLabel="Your plugin pages" placeholder="Choose a page…" value={builder.ticket?.pluginId ?? ''}
-            disabled={builder.busy} searchable={builder.pages.length > 8}
-            options={[{value:'',label:'Choose a page…'}, ...builder.pages.map(item => ({value:item.pluginId,label:item.name}))]}
-            onChange={id => { builder.select(id); setReview(undefined); }}/>
-        </label>}
-        {builder.inventoryError && <p role="alert">{builder.inventoryError} <button type="button" className="link-btn" onClick={builder.retry}>Reload pages</button></p>}
-        {builder.launchError && <p role="alert">{builder.launchError}</p>}
-        {builder.page && pageDestination && <ViewPagePreview page={builder.page} threadId={builder.ticket?.threadId} status={builder.status} ready={builder.ready} busy={builder.busy}
-          viewName={draft.name} canPlace={draft.rows.some(row => row.id === pageDestination && row.available && !!row.href)} added={draft.rows.some(row => row.id === pageDestination && row.visible && (!authoring.basic || row.basic))} basicHome={authoring.basicHome === pageDestination}
-          onPlace={home => { authoring.place(pageDestination, home); setNotice(home ? 'Basic home selected. Save the view to apply it.' : 'Page added to the editor. Save the view to apply it.'); }}/>}
-        {builder.ticket?.retryRequest && builder.page && !builder.busy && <button type="button" className="btn small" onClick={() => {
-          const {page,ticket} = builder;
-          if (page && ticket?.retryRequest) void builder.start({kind:ticket.mode,id:page.pluginId,name:page.name}, ticket.retryRequest, draft.name, true);
-        }}>Retry build</button>}
-      </>}
-      <div className="view-ai-feedback" role="status">
-        {current && <span className="sr-only">{current.proposal.changes.length} proposed changes ready to review.</span>}
-        {notice && <span>{notice}</span>}
-        {canUndo && <button className="link-btn" type="button" onClick={() => {
-          onApply(undo.before);
-          setUndo(undefined);
-          setReview(undefined);
-          setNotice('AI changes undone.');
-          input.current?.focus();
-        }}>Undo AI changes</button>}
-      </div>
+  return <ThreadSecondaryPanel state={panel.state} showInfoPin={false} showDiffPin={false} showPlanPin={false}
+    onSelectInfo={() => undefined} onSelectDiff={() => undefined}
+    onNewTab={() => panel.addTab({ kind: 'agent', title: VIEW_AI_TAB_TITLE })}
+    onCloseTab={panel.closeTab} onCloseTabs={panel.closeTabs} onActivateTab={panel.activateTab}
+    onToggleMaximized={panel.toggleMaximized} onHide={onClose} onResize={panel.setWidth}>
+    <div className="view-ai-thread">
+      {(error || selectedReview || authoring && (builder.pages.length > 0 || builder.inventoryError || builder.launchError) || notice || canUndo) &&
+        <div className="view-ai-panel">
+          {error && <p role="alert" className="modal-error">{error}</p>}
+          {selectedReview && !current && <p role="status">The View draft changed. Ask for a new proposal.</p>}
+          {current?.proposal.page && authoring && <div className="view-ai-review">
+            <strong>{current.proposal.page.kind === 'create' ? 'Build a plugin page' : 'Edit your plugin page'}</strong>
+            <p>{current.proposal.page.name}</p>
+            <button type="button" className="btn primary small" disabled={builder.busy} onClick={() => {
+              const intent = current.proposal.page!;
+              setNotice('');
+              void builder.start(intent, current.request, draft.name);
+              setReview(undefined);
+            }}>{current.proposal.page.kind === 'create' ? 'Build page' : 'Update page'}</button>
+          </div>}
+          {current && !current.proposal.page && <div className="view-ai-review">
+            <strong>Proposed changes</strong>
+            <ul aria-label="Proposed changes">{current.proposal.changes.map(change => <li key={change}>{change}</li>)}</ul>
+            <div className="view-ai-actions">
+              <button className="btn small" type="button" onClick={apply}>Apply to editor</button>
+              <button className="link-btn" type="button" onClick={() => setReview(undefined)}>Dismiss</button>
+            </div>
+          </div>}
+          {authoring && <>
+            {builder.pages.length > 0 && <label className="view-page-picker">Your plugin pages
+              <PopoverPicklist ariaLabel="Your plugin pages" placeholder="Choose a page…" value={builder.ticket?.pluginId ?? ''}
+                disabled={builder.busy} searchable={builder.pages.length > 8}
+                options={[{value:'',label:'Choose a page…'}, ...builder.pages.map(item => ({value:item.pluginId,label:item.name}))]}
+                onChange={id => { builder.select(id); setReview(undefined); }}/>
+            </label>}
+            {builder.inventoryError && <p role="alert">{builder.inventoryError} <button type="button" className="link-btn" onClick={builder.retry}>Reload pages</button></p>}
+            {builder.launchError && <p role="alert">{builder.launchError}</p>}
+            {builder.page && pageDestination && <ViewPagePreview page={builder.page} threadId={builder.ticket?.threadId} status={builder.status} ready={builder.ready} busy={builder.busy}
+              viewName={draft.name} canPlace={draft.rows.some(row => row.id === pageDestination && row.available && !!row.href)} added={draft.rows.some(row => row.id === pageDestination && row.visible && (!authoring.basic || row.basic))} basicHome={authoring.basicHome === pageDestination}
+              onPlace={home => { authoring.place(pageDestination, home); setNotice(home ? 'Basic home selected. Save the View to apply it.' : 'Page added to the editor. Save the View to apply it.'); }}/>}
+            {builder.ticket?.retryRequest && builder.page && !builder.busy && <button type="button" className="btn small" onClick={() => {
+              const {page,ticket} = builder;
+              if (page && ticket?.retryRequest) void builder.start({kind:ticket.mode,id:page.pluginId,name:page.name}, ticket.retryRequest, draft.name, true);
+            }}>Retry build</button>}
+          </>}
+          <div className="view-ai-feedback" role="status">
+            {notice && <span>{notice}</span>}
+            {canUndo && undo && <button className="link-btn" type="button" onClick={() => {
+              onApply(undo.before);
+              setUndo(undefined);
+              setReview(undefined);
+              setNotice('AI changes undone.');
+            }}>Undo AI changes</button>}
+          </div>
+        </div>}
+      <PanelAgentTab key={tabId} threadId={active.threadId} resourceLabel={draft.name + ' View'}
+        draftSessionKey={JSON.stringify([ownerId, tabId])} prepareInput={prepareInput} messageActions={[reviewAction]}
+        onCreated={threadId => panel.patchTab(tabId, { threadId })} />
     </div>
-  </section>;
+  </ThreadSecondaryPanel>;
 }

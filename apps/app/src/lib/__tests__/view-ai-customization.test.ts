@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { viewAiContextSchema } from '@zana-ai/zcc-domain/view-customization';
-import { buildViewAiContext, parseViewAiProposal, viewAiDraftKey, type ViewAiDraft, type ViewAiOptions } from '../view-ai-customization.js';
+import { buildViewAiContext, parseViewAiProposal, viewAiDraftKey, viewAiThreadContext, viewAiThreadPatch, type ViewAiDraft, type ViewAiOptions } from '../view-ai-customization.js';
 import type { ProfileBot } from '../profile-bots.js';
 import type { ProfileDestination } from '../profile-destinations.js';
 
@@ -28,6 +28,32 @@ const options: ViewAiOptions = { provider, supportsRecordContext: true, director
   bots: [{ ...bot('secret-bot-1', 'Research'), suggestedProfiles: [provider] }, bot('secret-bot-2', 'Meeting prep')],
 } };
 const patch = (value: unknown, draft = initial, opts = options) => parseViewAiProposal(JSON.stringify(value), draft, opts);
+
+it('reads one request-bound proposal from a normal assistant reply', () => {
+  const id = '6d706731-7a2e-419d-83af-5d43ec16d5db';
+  const change = ['```view-change', id, '{"name":"Desk"}', '```'].join('\r\n');
+  expect(viewAiThreadPatch('I suggest this rename.\r\n\r\n' + change)).toEqual({ id, patch: '{"name":"Desk"}' });
+  expect(viewAiThreadPatch('I suggest this rename.\n\n<!--\n' + change + '\n-->')).toEqual({ id, patch: '{"name":"Desk"}' });
+  expect(viewAiThreadPatch(change + '\r\n\r\n' + change)).toBeUndefined();
+  expect(viewAiThreadPatch(change.replace(id, 'missing'))).toBeUndefined();
+  expect(viewAiThreadPatch('x'.repeat(64 * 1024) + '\n' + change)).toBeUndefined();
+  const context = viewAiThreadContext(id, initial, options);
+  expect(context).toContain('Request ID: ' + id);
+  expect(context).toContain(buildViewAiContext(initial, options));
+  expect(context).not.toContain(provider);
+});
+
+it('reviews renames and new pages across unrelated inventory refreshes', () => {
+  const startingOptions = { ...options, editablePages: [], directory: { ...options.directory, loading: true } };
+  const current = { ...initial, rows: [...initial.rows, row('calendar', 'Calendar')] };
+  const currentOptions = { ...options, editablePages: [{ id: 'weekly-review', name: 'Weekly Review' }] };
+  expect(parseViewAiProposal('{"name":"Desk"}', current, currentOptions, { draft: initial, options: startingOptions }).draft)
+    .toMatchObject({ name: 'Desk', rows: current.rows });
+  expect(parseViewAiProposal('{"createPage":"A checklist"}', current, currentOptions, { draft: initial, options: startingOptions }).page)
+    .toEqual({ kind: 'create', name: 'A checklist' });
+  expect(() => parseViewAiProposal('{"pin":["b0"]}', current, currentOptions, { draft: initial, options: startingOptions }))
+    .toThrow('current View draft');
+});
 
 it('projects only editable display data and aliases into the entire outbound context', () => {
   const draft = { ...initial, source: { catalog: 'secret-catalog' }, connectionId: 'secret-connection', extraRecord: 'secret-account' };

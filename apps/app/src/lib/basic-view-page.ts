@@ -9,6 +9,10 @@ export function isBasicShortcut(row: ProfileDestination): boolean {
   return row.basic === true && row.visible && canShowInBasic(row);
 }
 
+export function resolveBasicHome(rows: readonly ProfileDestination[], savedHome?: string): ProfileDestination | undefined {
+  return rows.find(row => (savedHome ? row.id === savedHome : row.defaultBasicHome) && isBasicShortcut(row));
+}
+
 /** Match the destination before checking its selection so sibling pages stay independent. */
 export function basicPageDestination(pathname: string, rows: readonly ProfileDestination[]): ProfileDestination | undefined {
   const pages = rows.filter(row => row.available && row.href);

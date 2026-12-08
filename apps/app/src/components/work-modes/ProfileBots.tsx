@@ -82,7 +82,7 @@ export function ProfileBotPicker({ profile, directory, pins, onChange, focus }: 
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!focus) return;
-    // Let the modal capture its opener before moving focus to the search field.
+    // Let the editor capture its opener before moving focus to the search field.
     const frame = requestAnimationFrame(() => input.current?.focus());
     return () => cancelAnimationFrame(frame);
   }, [focus]);

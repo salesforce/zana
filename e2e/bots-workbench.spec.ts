@@ -597,6 +597,52 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   await expect(settingsVault.getByRole('region', { name: 'Connections' })).toHaveCount(0);
 });
 
+test('Basic shares the resize grip between Bots and Conversations', async ({ app }) => {
+  const page = app.window;
+  for (let index = 1; index <= 16; index++) {
+    const response = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
+      data: { method: 'create', args: { name: `Resize Bot ${index}` } }
+    });
+    expect(response.ok()).toBe(true);
+  }
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
+  const sidebar = page.getByTestId('basic-ui-sidebar');
+  const divider = sidebar.getByRole('separator', { name: 'Resize Bots and Conversations' });
+  const botBody = sidebar.getByRole('region', { name: 'Bots', exact: true }).locator('[data-sidebar-collection-body]');
+  const conversations = sidebar.getByRole('navigation', { name: 'Recent conversations' });
+  const chatBody = conversations.locator('[data-sidebar-collection-body]');
+  const rows = botBody.locator('.bt-basic-item');
+  await expect(divider).toBeVisible();
+  await expect(botBody).toHaveCSS('overflow-y', 'auto');
+  await expect(chatBody).toHaveCSS('overflow-y', 'auto');
+  await expect(botBody).toHaveAttribute('data-sidebar-collection-intrinsic-height', /^\d/);
+  const initial = await divider.getAttribute('aria-valuenow');
+  const visible = await rows.count();
+  const botsBefore = (await botBody.boundingBox())!.height;
+  const chatsBefore = (await chatBody.boundingBox())!.height;
+  const grip = (await divider.boundingBox())!;
+  const x = grip.x + grip.width / 2;
+  const y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 54, { steps: 12 });
+  await expect.poll(async () => (await botBody.boundingBox())!.height).toBeLessThan(botsBefore);
+  await expect.poll(async () => (await chatBody.boundingBox())!.height).toBeGreaterThan(chatsBefore);
+  await page.mouse.up();
+  await expect.poll(() => rows.count()).toBeLessThan(visible);
+  const resized = await divider.getAttribute('aria-valuenow');
+  await page.reload();
+  await expect(divider).toHaveAttribute('aria-valuenow', resized!);
+  await divider.dblclick();
+  await expect(divider).toHaveAttribute('aria-valuenow', initial!);
+  await divider.press('ArrowUp');
+  await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeLessThan(Number(initial));
+  await conversations.getByRole('button', { name: 'Conversations', exact: true }).click();
+  await expect(divider).toBeHidden();
+  await conversations.getByRole('button', { name: 'Conversations', exact: true }).click();
+  await expect(divider).toBeVisible();
+});
+
 test('Basic sidebar opens bot conversations and leaves Advanced navigation intact', async ({ app, home }) => {
   const page = app.window;
   const path = join(home, 'sidebar-bot-project');

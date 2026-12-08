@@ -79,8 +79,7 @@ export function navPanelListsInExtensionsHub(placement?: PluginNavPanelPlacement
   return placement === 'extensions';
 }
 
-export interface BasicSidebarSectionProps {
-  viewPins?: PluginSidebarSectionProps['viewPins'];
+export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'> {
   searchQuery: string;
   /** The section is displayed in the compact navigation drawer. */
   compact?: boolean;
@@ -138,6 +137,8 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
   experimental_activityPanel?: ComponentType<PluginActivityPanelProps>;
   /** Presents this page as a switchable mode in the unscoped desktop shell. */
   experimental_workMode?: PluginWorkModeRegistration;
+  /** Offers this page as the Basic home for an existing View ID with no saved home. */
+  experimental_basicHomeFor?: string;
   experimental_profileBots?: PluginProfileBotDirectory;
   headerContent?: ComponentType<PluginNavPanelProps>;
 }
@@ -1745,6 +1746,10 @@ export function collectPluginApp(
           throw new Error(`${kind}: "placement" must be "sidebar", "extensions", or "unlisted"`);
         }
         const directory = validateProfileBotDirectory(kind, registration.experimental_profileBots);
+        const basicHomeFor = registration.experimental_basicHomeFor;
+        if (basicHomeFor !== undefined && (typeof basicHomeFor !== 'string' || !PLUGIN_SLOT_ID_PATTERN.test(basicHomeFor))) {
+          throw new Error(`${kind}: "experimental_basicHomeFor" must be a View ID`);
+        }
         const workMode = registration.experimental_workMode;
         if (workMode !== undefined && (!workMode || registration.placement === 'extensions')) {
           throw new Error(`${kind}: work modes require a standalone plugin page`);
@@ -1766,6 +1771,7 @@ export function collectPluginApp(
               : {}),
             ...(registration.headerContent ? { headerContent: registration.headerContent } : {}),
             ...(directory ? { experimental_profileBots: directory } : {}),
+            ...(basicHomeFor ? { experimental_basicHomeFor: basicHomeFor } : {}),
             ...(registeredMode ? { experimental_workMode: registeredMode } : {})
           })
         );

@@ -23,9 +23,9 @@ describe('Basic conversation rows', () => {
       thread('old'), thread('middle', { projectId: 'web', updatedAt: 10 }),
       thread('newest', { updatedAt: 20 }), thread('created', { projectId: 'web', createdAt: 15 })
     ]);
-    expect(list(rows).map(row => [row.thread.id, row.projectName, row.projectColor])).toEqual([
-      ['newest', 'Default Project', undefined], ['created', 'Website', '#2f81f7'],
-      ['middle', 'Website', '#2f81f7'], ['old', 'Default Project', undefined]
+    expect(list(rows).map(row => [row.thread.id, row.projectName])).toEqual([
+      ['newest', 'Default Project'], ['created', 'Website'],
+      ['middle', 'Website'], ['old', 'Default Project']
     ]);
     expect(rows.map(row => row.id)).toEqual(['old', 'middle', 'newest', 'created']);
   });

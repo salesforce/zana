@@ -42,6 +42,7 @@ export interface ProfileDestination {
   section?: 'provider' | 'bots';
   group?: string;
   defaultVisible?: boolean;
+  defaultBasicHome?: boolean;
 }
 
 function modePages(profile: ViewProfile, owner: PluginWorkMode): ProfileDestination[] {
@@ -97,10 +98,12 @@ export function profileDestinations(
     if (panel.experimental_workMode && panel.placement === 'unlisted') continue;
     const path = panel.path ?? panel.id;
     const native = navPanelListsInSidebar(panel.placement);
+    const defaultBasicHome = panel.experimental_basicHomeFor === profile.id;
     const href = panel.placement === 'extensions' ? getExtensionsHubPageRoutePath({ pluginId: panel.pluginId, pageId: path })
       : getPluginPanelRoutePath({ pluginId: panel.pluginId, path });
     supplied.push({ id: 'panel:' + panel.pluginId + '/' + panel.id, label: panel.experimental_profileBots ? panel.title + ' directory' : panel.title, icon: panel.icon, href,
-      visible: nativeEngineering && native, available: true, nativeId: native ? panel.pluginId + '/' + path : undefined,
+      visible: defaultBasicHome || (nativeEngineering && native), available: true, nativeId: native ? panel.pluginId + '/' + path : undefined,
+      ...(defaultBasicHome ? { basic: true, defaultBasicHome } : {}),
       group: pluginNames.get(panel.pluginId) || 'Plugins', owner: modes.find(item => item.panel === panel) });
   }
   // Older saved views have no tree preference. Use their provider's starter default.
@@ -128,7 +131,7 @@ export function profileDestinations(
     const row = catalogue.get(id);
     catalogue.delete(id);
     const missingPlugin = viewDestinationPluginId(id);
-    return row ? { ...row, visible, basic } : { id, label: label ?? id, icon: 'Blocks', visible, basic, available: false,
+    return row ? { ...row, visible, basic: basic ?? row.basic } : { id, label: label ?? id, icon: 'Blocks', visible, basic, available: false,
       href: missingPlugin ? getPluginDetailRoutePath(missingPlugin) : mode || engineering ? unavailableDestination(id) : PROFILE_SETUP };
   });
   const result = [...configured, ...catalogue.values()];

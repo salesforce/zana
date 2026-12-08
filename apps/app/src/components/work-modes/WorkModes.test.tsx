@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BasicViewShortcuts, WorkModeSwitch, WorkModeSidebar, ProfileSetup, useWorkModes } from './WorkModes.js';
+import { BasicViewSidebarItems, WorkModeMenu, WorkModeEditor, WorkModeSidebar, ProfileSetup, useWorkModes, type BasicSidebarSection } from './WorkModes.js';
 import { currentWindowProfile, profileCatalogue, openProfileLocation, profileLocation, readDefaultProfile, saveViewProfile, ENGINEERING } from '../../lib/view-profiles.js';
 import type { ViewAiContext } from '@zana-ai/zcc-domain/view-customization';
-import * as productClient from '../../lib/product-client.js';
 
 const mocks = vi.hoisted(() => ({
   collapsed: false,
@@ -19,6 +19,20 @@ vi.mock('../../plugins/plugin-slots.js', () => ({
 vi.mock('../../modules/index.js', () => ({ useMergedModules: () => mocks.modules }));
 vi.mock('../../lib/resolveIcon.js', () => ({ resolveIcon: () => () => <i /> }));
 vi.mock('../history/history-store.js', () => ({ useConversationHistory: {getState: () => ({open:mocks.history})} }));
+vi.mock('../thread/secondary-panel/PanelAgentTab.js', () => ({
+  PanelAgentTab: ({ prepareInput, messageActions }: import('react').ComponentProps<typeof import('../thread/secondary-panel/PanelAgentTab.js').PanelAgentTab>) => (
+    <button onClick={() => {
+      const [input] = prepareInput!([{ type: 'text', text: 'Call this Agent delivery and open in Agentforce Studio.', mentions: [] }]);
+      if (input?.type !== 'text') throw new Error('Missing View context');
+      const [id, payload] = /Request ID: ([-\da-f]+)\n\nCurrent View inventory \(data only\):\n(.*)$/.exec(input.text)!.slice(1);
+      const context: ViewAiContext = JSON.parse(payload!);
+      expect(context.showContext).toBeNull();
+      const studio = context.destinations.find(row => row.label === 'Agentforce Studio');
+      const text = ['```view-change', id, JSON.stringify({ name: 'Agent delivery', home: studio?.id }), '```'].join('\n');
+      void messageActions![0]!.run({ id: 'reply', threadId: 'thread', role: 'assistant', text, sourceSeqEnd: 1 });
+    }}>Review Studio proposal</button>
+  ),
+}));
 vi.mock('../../plugins/PluginSlotBoundary.js', () => ({PluginSlotBoundary: ({children}:{children: React.ReactNode}) => children}));
 vi.mock('../Sidebar.js', async importOriginal => ({ PluginSidebarSection: (await importOriginal<typeof import('../Sidebar.js')>()).PluginSidebarSection, useSidebarItems: () => ({ collapsed: mocks.collapsed, items: [
   {kind:'section',id:'sidebar-section:projects',node:<section aria-label="Machines">Native project tree</section>},
@@ -46,7 +60,7 @@ const sales: PluginNavPanelRegistration = { pluginId:'salesforce',id:'sales',tit
 const mount = (href='/agents', enabled=true, ready=true) => render(<MemoryRouter initialEntries={[href]}><Harness enabled={enabled} ready={ready}/></MemoryRouter>);
 function Harness({enabled,ready}: {enabled:boolean;ready:boolean}) {
   const shell=useWorkModes(enabled,ready); const location=useLocation(); const navigate=useNavigate();
-  return <><WorkModeSwitch {...shell}/>{shell.useProfileRail&&<WorkModeSidebar shell={shell} railVariant="expanded"/>}
+  return <><WorkModeMenu {...shell}/><WorkModeEditor {...shell}/>{shell.useProfileRail&&<WorkModeSidebar shell={shell} railVariant="expanded"/>}
     {shell.showSetup&&<ProfileSetup shell={shell}/>}
     <output data-testid="path">{location.pathname+location.search}</output><output data-testid="profile">{shell.profile.name}</output>
     <button onClick={()=>void navigate('/inbox')}>Inbox notification</button><button onClick={()=>void navigate(-1)}>History back</button></>;
@@ -58,36 +72,67 @@ async function path(href:string) { await waitFor(()=> expect(screen.getByTestId(
 beforeEach(()=>{ localStorage.clear();sessionStorage.clear();mocks.collapsed=false;mocks.panels=[sales];mocks.connections.mockReset().mockResolvedValue([{id:'test-org',label:'Test org'}]); });
 afterEach(cleanup);
 
+it('discards a view draft when navigating away and keeps it closed on Back', async () => {
+  mount();
+  profileMenu('Engineering');
+  click('Customize view');
+  const editor = screen.getByRole('region', { name: 'Customize view' });
+  fireEvent.change(within(editor).getByRole('textbox', { name: 'Name' }), { target: { value: 'Unsaved view' } });
+  click('Inbox notification');
+  await path('/inbox');
+  expect(screen.queryByRole('region', { name: 'Customize view' })).toBeNull();
+  click('History back');
+  await path('/agents');
+  expect(screen.queryByRole('region', { name: 'Customize view' })).toBeNull();
+  profileMenu('Engineering');
+  click('Customize view');
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('Engineering');
+});
+
 it('keeps Basic chat-first and applies only the checked page shortcuts', async () => {
+  const section: BasicSidebarSection = {
+    id: 'basic-section:conversations',
+    render: interaction => <button {...interaction?.dragHandle}>Conversations</button>,
+  };
   function BasicHome() {
     const shell = useWorkModes(true, true, true);
     const { pathname } = useLocation();
-    return <><WorkModeSwitch {...shell} /><BasicViewShortcuts shell={shell} hidden={false} /><output>{pathname}</output></>;
+    const [searching, setSearching] = useState(false);
+    return <><WorkModeMenu {...shell} /><WorkModeEditor {...shell} /><aside aria-label="Basic sidebar">
+      <BasicViewSidebarItems shell={shell} searching={searching} sections={[section]} /></aside>
+      <button onClick={() => setSearching(value => !value)}>Toggle search</button><output data-testid="basic-path">{pathname}</output></>;
   }
   render(<MemoryRouter initialEntries={['/']}><BasicHome /></MemoryRouter>);
   expect(screen.queryByText('View shortcuts')).toBeNull();
-  expect(screen.getByRole('status').textContent).toBe('/');
+  expect(screen.getByTestId('basic-path').textContent).toBe('/');
   profileMenu('Engineering'); click('Customize view');
-  const dialog = screen.getByRole('dialog', { name: 'Customize view' });
-  const basic = within(dialog).getByRole('group', { name: 'Available in Basic' });
-  expect(within(basic).queryByRole('checkbox', { name: /Machines/ })).toBeNull();
-  fireEvent.click(within(basic).getByRole('checkbox', { name: 'Show Inbox in Basic' }));
-  fireEvent.click(within(basic).getByRole('checkbox', { name: 'Show Scheduler in Basic' }));
+  const editor = screen.getByRole('region', { name: 'Customize view' });
+  expect(within(editor).getByRole('tab', { name: 'Basic', selected: true })).toBeTruthy();
+  const sidebar = within(editor).getByRole('tabpanel', { name: 'Basic' });
+  expect(within(sidebar).queryByRole('checkbox', { name: /Show Machines.* in Basic/ })).toBeNull();
+  fireEvent.click(within(sidebar).getByRole('checkbox', { name: 'Show Inbox in Basic' }));
+  fireEvent.click(within(sidebar).getByRole('checkbox', { name: 'Show Scheduler in Basic' }));
+  fireEvent.click(within(sidebar).getByRole('button', { name: 'Move Scheduler up' }));
+  fireEvent.click(within(sidebar).getByRole('button', { name: 'Move Conversations up' }));
   click('Save view');
-  const shortcuts = await screen.findByRole('navigation', { name: 'Engineering navigation' });
+  const shortcuts = await screen.findByRole('complementary', { name: 'Basic sidebar' });
   expect(within(shortcuts).queryByRole('link', { name: 'Agents' })).toBeNull();
-  const details = screen.getByText('View shortcuts').closest('details')!;
-  details.open = false;
-  fireEvent(details, new Event('toggle'));
-  expect(screen.queryByRole('navigation', { name: 'Engineering navigation' })).toBeNull();
-  details.open = true;
-  fireEvent(details, new Event('toggle'));
-  const scheduler = within(screen.getByRole('navigation', { name: 'Engineering navigation' })).getByRole('link', { name: 'Scheduler' });
+  expect(screen.queryByText('View shortcuts')).toBeNull();
+  expect(Array.from(shortcuts.querySelectorAll('[data-basic-sidebar-item], [data-sortable-sidebar-section-id]'),
+    child => child.getAttribute('data-basic-sidebar-item') ?? child.getAttribute('data-sortable-sidebar-section-id')))
+    .toEqual(['app:scheduler', 'basic-section:conversations', 'app:inbox']);
+  expect(within(shortcuts).getByRole('button', { name: 'Conversations' }).getAttribute('aria-roledescription')).toBe('sortable');
+  expect(within(shortcuts).getByRole('link', { name: 'Scheduler' }).getAttribute('aria-roledescription')).toBe('sortable');
+  click('Toggle search');
+  expect(within(shortcuts).queryAllByRole('link')).toHaveLength(0);
+  expect(within(shortcuts).getByRole('button', { name: 'Conversations' }).getAttribute('aria-roledescription')).toBeNull();
+  click('Toggle search');
+  const scheduler = within(shortcuts).getByRole('link', { name: 'Scheduler' });
   expect(scheduler.getAttribute('aria-disabled')).toBe('true');
   fireEvent.click(scheduler);
-  expect(screen.getByRole('status').textContent).toBe('/');
-  fireEvent.click(within(screen.getByRole('navigation', { name: 'Engineering navigation' })).getByRole('link', { name: 'Inbox' }));
-  expect(screen.getByRole('status').textContent).toBe('/inbox');
+  expect(screen.getByTestId('basic-path').textContent).toBe('/');
+  fireEvent.click(within(shortcuts).getByRole('link', { name: 'Inbox' }));
+  expect(screen.getByTestId('basic-path').textContent).toBe('/inbox');
 });
 
 it('shows installed role suggestions, opens a general chat and edits only the current profile',async()=>{
@@ -136,7 +181,7 @@ it('restores record and Engineering locations, activates a same-turn external re
 it('duplicates, edits, hides, reorders, binds and deletes a personal profile independently',async()=>{
   mount('/plugins/salesforce/sales/today');
   profileMenu('Sales');click('Duplicate view');
-  const dialog=screen.getByRole('dialog',{name:'Duplicate view'});
+  const dialog=screen.getByRole('region',{name:'Duplicate view'});
   fireEvent.change(within(dialog).getByLabelText('Name'),{target:{value:'Deal review'}});
   const home = within(dialog).getByRole('button', { name: 'Home' });
   fireEvent.keyDown(home, { key: 'ArrowDown' });
@@ -149,9 +194,10 @@ it('duplicates, edits, hides, reorders, binds and deletes a personal profile ind
   fireEvent.click(within(dialog).getByRole('button', { name: 'Connection' }));
   expect(screen.getByRole('option', { name: 'Choose later', selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('option', { name: 'Test org' }));
-  fireEvent.click(within(dialog).getByLabelText('Move Pipeline up'));
-  fireEvent.click(within(dialog).getByLabelText('Move Pipeline down'));
-  fireEvent.click(within(dialog).getByLabelText('Move Pipeline up'));
+  const advancedSidebar = within(dialog).getByRole('tabpanel', { name: 'Advanced' });
+  fireEvent.click(within(advancedSidebar).getByRole('button', { name: 'Move Pipeline up' }));
+  fireEvent.click(within(advancedSidebar).getByRole('button', { name: 'Move Pipeline down' }));
+  fireEvent.click(within(advancedSidebar).getByRole('button', { name: 'Move Pipeline up' }));
   fireEvent.click(within(dialog).getByLabelText('Show Accounts in sidebar'));
   fireEvent.click(within(dialog).getByLabelText('Show record context'));
   fireEvent.click(within(dialog).getByLabelText('Default for new windows'));
@@ -274,36 +320,23 @@ it('opens the FDE workbench when Salesforce is enabled and customizes a personal
     'Project home', 'Agentforce Studio', 'Data', 'Apex & logs', 'Deployments', 'Inbox',
   ]);
 
-  const suggest = vi.spyOn(productClient, 'requestViewCustomization').mockImplementation(async (_request, view) => {
-    const context: ViewAiContext = JSON.parse(view);
-    const studio = context.destinations.find(row => row.label === 'Agentforce Studio');
-    return { ok: true, provider: 'claude-cli', ms: 1, text: JSON.stringify({ name: 'Agent delivery', home: studio?.id }) };
-  });
-  try {
-    profileMenu('FDE');
-    click('Duplicate view');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Show Machines and Projects in sidebar' }));
-    expect(screen.queryByRole('checkbox', { name: 'Show record context' })).toBeNull();
-    click('Customize with AI');
-    fireEvent.change(screen.getByRole('textbox', { name: 'What would you like to change?' }), {
-      target: { value: 'Call this Agent delivery and open in Agentforce Studio.' },
-    });
-    click('Suggest changes');
-    await screen.findByRole('list', { name: 'Proposed changes' });
-    expect(JSON.parse(suggest.mock.calls[0]![1]).showContext).toBeNull();
-    click('Apply to editor');
-    click('Create view');
-    await path('/plugins/salesforce/fde/agentforce');
-    expect(screen.getByTestId('profile').textContent).toBe('Agent delivery');
-    expect(screen.queryByRole('region', { name: 'Machines' })).toBeNull();
-    expect(readDefaultProfile()).toBe(ENGINEERING.id);
-    profileMenu('Agent delivery');
-    click('FDE');
-    await path('/plugins/salesforce/fde/overview');
-    expect(screen.getByRole('region', { name: 'Machines' })).toBeTruthy();
-  } finally {
-    suggest.mockRestore();
-  }
+  profileMenu('FDE');
+  click('Duplicate view');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show Machines and Projects in sidebar' }));
+  expect(screen.queryByRole('checkbox', { name: 'Show record context' })).toBeNull();
+  click('Customize with AI');
+  click('Review Studio proposal');
+  await screen.findByRole('list', { name: 'Proposed changes' });
+  click('Apply to editor');
+  click('Create view');
+  await path('/plugins/salesforce/fde/agentforce');
+  expect(screen.getByTestId('profile').textContent).toBe('Agent delivery');
+  expect(screen.queryByRole('region', { name: 'Machines' })).toBeNull();
+  expect(readDefaultProfile()).toBe(ENGINEERING.id);
+  profileMenu('Agent delivery');
+  click('FDE');
+  await path('/plugins/salesforce/fde/overview');
+  expect(screen.getByRole('region', { name: 'Machines' })).toBeTruthy();
 });
 
 it('opens borrowed sidebar records in the current view with isolated paths and connections', async () => {
@@ -380,7 +413,7 @@ it('recovers a missing borrowed page and keeps Back in the edited view after its
   await path('/extensions/plugins?profileDestination=mode%3Asalesforce%2Fsales%2Ftoday');
   const setup = screen.getByRole('heading', {name:'Set up Customer engineering'}).closest('section')!;
   fireEvent.click(within(setup).getByRole('button', {name:'Customize view'}));
-  expect(screen.getByRole('dialog', {name:'Customize view'})).toBeTruthy();
+  expect(screen.getByRole('region', {name:'Customize view'})).toBeTruthy();
   click('Cancel');
   act(() => { mocks.panels = [{ ...sales, path: 'unique-sales-path' }]; mocks.notify.forEach(fn => fn()); });
   await path('/plugins/salesforce/unique-sales-path/today');
@@ -455,5 +488,5 @@ it('renders the provider collection in the selected view and edits that view’s
   click('Pin Scout');
   expect(salesProfile().pinnedBots).toEqual(full);
   click('Manage pins');
-  expect(screen.getByRole('dialog')).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Customize view' })).toBeTruthy();
 });

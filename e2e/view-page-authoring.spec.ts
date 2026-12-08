@@ -34,28 +34,6 @@ async function listPages(page: Page): Promise<AuthoredPage[]> {
   });
 }
 
-// Keep CI independent of model credentials. The intent crosses the normal CLI
-// boundary and the builder starts a real thread; only the model outputs are fixtures.
-function installIntentProvider(home: string) {
-  const executable = join(home, 'view-page-intent');
-  writeFileSync(executable, `#!${process.execPath}
-const args = process.argv.slice(2);
-const prompt = args.at(-1);
-const match = /Current view JSON:\\s*([^\\n]+)\\s*User request:\\s*([\\s\\S]*)/.exec(prompt);
-if (!match || args[args.indexOf('--tools') + 1] !== '' || !args.includes('--strict-mcp-config')) process.exit(2);
-const view = JSON.parse(match[1]);
-const request = match[2].trim();
-if (!Array.isArray(view.editablePages)) process.exit(3);
-if (request === ${JSON.stringify(build)}) process.stdout.write(JSON.stringify({createPage:${JSON.stringify(title)}}));
-else if (request === ${JSON.stringify(edit)}) {
-  const page = view.editablePages.find(item => item.label === ${JSON.stringify(title)});
-  if (!page || !/^p[0-9]+$/.test(page.id) || view.selectedPage !== page.id) process.exit(4);
-  process.stdout.write(JSON.stringify({editPage:page.id}));
-} else process.exit(5);
-`, {mode: 0o700});
-  return executable;
-}
-
 async function publishExample(page: Page, home: string, authored: AuthoredPage, showOwner: boolean) {
   const project = await page.evaluate(async id => (await window.cc.projects.list()).find(p => p.id === id), authored.projectId);
   expect(project).toBeDefined();
@@ -82,15 +60,24 @@ test('builds, previews, adds and updates the same authored page from the view ed
   test.setTimeout(150_000);
   const page = app.window;
   await page.setViewportSize({width: 1440, height: 950});
-  await page.evaluate(binary => window.cc.config.set({claudeBinary: binary}), installIntentProvider(home));
-  const editor = page.getByRole('dialog', {name: 'Customize view', exact:true});
+  const editor = page.getByRole('region', {name: 'Customize view', exact:true});
   const switcher = page.locator('.work-mode-switch > summary:visible').first();
   async function propose(instruction: string, action: string) {
     await switcher.click();
     await page.getByRole('button', {name:'Customize view', exact:true}).click();
-    await editor.getByRole('button', {name:'Customize with AI'}).click();
-    await editor.getByRole('textbox', {name:'What would you like to change?'}).fill(instruction);
-    await editor.getByRole('button', {name:'Suggest changes'}).click();
+    const panel = editor.getByTestId('thread-secondary-panel');
+    const toggle = editor.getByRole('button', { name: 'Customize with AI', exact: true });
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    if (instruction === edit) await expect(panel.getByRole('region', { name: title + ' preview' })).toBeVisible();
+    const suggestions = panel.getByRole('article').filter({ hasText: 'Here is the update I suggest.' });
+    const previous = await suggestions.count();
+    await panel.getByTestId('thread-command-input').fill(instruction);
+    await panel.getByTestId('thread-command-send').click();
+    await expect(suggestions).toHaveCount(previous + 1);
+    const suggestion = suggestions.last();
+    await expect(suggestion).toBeVisible();
+    await suggestion.hover();
+    await suggestion.getByTestId('thread-chat-message-action-review-view-changes').click();
     await expect(editor.getByRole('button', {name:action, exact:true})).toBeVisible();
   }
 
