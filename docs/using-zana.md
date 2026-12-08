@@ -21,6 +21,17 @@ With one machine, the expanded desktop sidebar lists projects directly under
 to add a project on that machine. With multiple machines, the sidebar groups
 projects by machine.
 
+In Advanced, hover in the narrow gap between **Bots** and **Machines** (or
+**Projects**) to reveal the resize grip. Drag it to give either list more room.
+Both lists scroll with hidden scrollbars. The headers, project filter and
+**Show more** button stay visible when their lists scroll. Bots shows as many
+rows as fit. **Show more** adds another batch sized to the pane. Use **Show fewer**
+in **Organize bots** to return to the rows that fit. **Show fewer** appears below
+the list once you reach the end. Bots you reveal remain available by scrolling
+if you shrink the pane. Focus the divider and press **Up** or **Down** to resize
+with the keyboard. Double-click the divider to reset it. Zana remembers the
+split for each View on this device.
+
 In the sidebar, open **Organize projects** and turn on **Hide empty
 projects** to hide projects with no visible threads or CLI agents. Zana remembers
 your choice and keeps machine headings, Default Project, and your selected

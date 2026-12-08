@@ -1,4 +1,4 @@
-import { cloneElement, useRef, type HTMLAttributes, type ReactElement } from 'react';
+import { cloneElement, useRef, type HTMLAttributes, type ReactElement, type ReactNode } from 'react';
 import {
   KeyboardSensor,
   PointerSensor,
@@ -64,9 +64,11 @@ export function SortableNavItem({
 
 export function SortableSidebarSection({
   id,
-  children
+  children,
+  footer
 }: {
   id: string;
+  footer?: ReactNode;
   children: ReactElement<{
     dragHandle?: HTMLAttributes<HTMLElement>;
     onNavigate?: (event: { preventDefault: () => void }) => void;
@@ -86,6 +88,7 @@ export function SortableSidebarSection({
       style={sortableTranslateStyle(transform)}
     >
       {cloneElement(children, { dragHandle: { ...attributes, ...listeners } })}
+      {footer}
     </div>
   );
 }

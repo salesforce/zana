@@ -74,8 +74,9 @@ test('Bots is available on a fresh install and cannot be disabled or uninstalled
   await expect(panel.getByRole('button', { name: /New bot/ })).toBeVisible();
 });
 
-test('Advanced sidebar discloses five bots at a time alongside Machines', async ({ app }) => {
+test('Advanced sidebar sizes bot pages to the available space alongside Machines', async ({ app }) => {
   const page = app.window;
+  const sidebar = page.locator('.sidebar--global');
   const section = botRail(page);
   const create = (name: string) => page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
     data: { method: 'create', args: { name, personality: 'A local preview bot.' } }
@@ -86,7 +87,6 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   const rows = section.locator('.project-terminal-row');
   const machines = page.getByTestId('sidebar-projects-heading');
   await expect(machines).toBeVisible();
-  await expect(rows).toHaveCount(5);
   const avatar = rows.first().locator('.bt-av');
   await expect(avatar).toBeVisible();
   expect(Math.round((await avatar.boundingBox())!.width)).toBe(24);
@@ -95,7 +95,80 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   const botsActions = section.locator('header .list-header-actions');
   const projectsHeader = machines.locator('xpath=..');
   const machineActions = projectsHeader.locator('.list-header-actions');
+  const showMore = section.getByRole('button', { name: /^Show more \d+ left$/ });
+  const divider = sidebar.getByRole('separator', { name: /^Resize Bots and (Machines|Projects)$/ });
+  const botBody = section.locator('[data-sidebar-collection-body]');
+  const projectsBody = sidebar.locator('.sidebar-projects-body');
   const away = page.getByRole('link', { name: 'New Chat', exact: true });
+  const gripOpacity = () => divider.evaluate(handle =>
+    ['::before', '::after'].map(pseudo => getComputedStyle(handle, pseudo).opacity)
+  );
+  await expect(divider).toBeVisible();
+  await expect(botBody).toHaveAttribute('data-sidebar-collection-intrinsic-height', /^\d/);
+  await expect(sidebar.getByTestId('sidebar-navigation')).toHaveCSS('scrollbar-width', 'none');
+  await expect(botBody).toHaveCSS('scrollbar-width', 'none');
+  await expect(botBody.locator('[data-sidebar-collection-content]')).toHaveCSS('scrollbar-width', 'none');
+  await expect(projectsBody).toHaveCSS('scrollbar-width', 'none');
+  const [footerBox, headerBox, settingsBox] = await Promise.all([
+    showMore.boundingBox(), projectsHeader.boundingBox(), sidebar.getByRole('link', { name: 'Settings', exact: true }).boundingBox()
+  ]);
+  expect(headerBox!.y - (footerBox!.y + footerBox!.height)).toBeLessThanOrEqual(10);
+  const treeContentBottom = await projectsBody.evaluate(tree =>
+    tree.getBoundingClientRect().bottom - parseFloat(getComputedStyle(tree).paddingBottom)
+  );
+  expect(settingsBox!.y - treeContentBottom).toBeGreaterThanOrEqual(0);
+  expect(settingsBox!.y - treeContentBottom).toBeLessThanOrEqual(8);
+  const split = await divider.getAttribute('aria-valuenow');
+  const initialRows = await rows.count();
+  const botHeight = (await botBody.boundingBox())!.height;
+  const projectHeight = (await projectsBody.boundingBox())!.height;
+  const dividerBox = (await divider.boundingBox())!;
+  const x = dividerBox.x + dividerBox.width / 2;
+  const y = dividerBox.y + dividerBox.height / 2;
+  await away.hover();
+  await expect.poll(gripOpacity).toEqual(['0', '0']);
+  await page.mouse.move(x, y);
+  await expect.poll(gripOpacity).toEqual(['1', '1']);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 36, { steps: 8 });
+  await expect.poll(gripOpacity).toEqual(['1', '1']);
+  await expect.poll(async () => (await botBody.boundingBox())!.height).toBeLessThan(botHeight);
+  await expect.poll(async () => (await projectsBody.boundingBox())!.height).toBeGreaterThan(projectHeight);
+  await page.mouse.up();
+  await expect.poll(() => rows.count()).toBeLessThan(initialRows);
+  const smallPage = await rows.count();
+  await expect(showMore).toBeInViewport({ ratio: 1 });
+  await expect(showMore).toHaveAccessibleName(`Show more ${13 - smallPage} left`);
+  await showMore.click();
+  await expect(rows).toHaveCount(smallPage * 2);
+  await expect(rows.nth(smallPage)).toBeFocused();
+  await botBody.evaluate(list => { list.scrollTop = 0; });
+  const showMoreTop = (await showMore.boundingBox())!.y;
+  await botBody.hover();
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => botBody.evaluate(list => list.scrollTop)).toBeGreaterThan(0);
+  expect((await showMore.boundingBox())!.y).toBeCloseTo(showMoreTop, 0);
+  const resized = await divider.getAttribute('aria-valuenow');
+  await page.reload();
+  await expect(divider).toHaveAttribute('aria-valuenow', resized!);
+  await divider.dblclick();
+  await expect(divider).toHaveAttribute('aria-valuenow', split!);
+  await expect(rows).toHaveCount(initialRows);
+  await divider.press('End');
+  await expect.poll(() => rows.count()).toBeGreaterThan(initialRows);
+  await divider.press('Home');
+  await expect.poll(() => divider.evaluate(handle =>
+    handle.getAttribute('aria-valuenow') === handle.getAttribute('aria-valuemin')
+  )).toBe(true);
+  await expect(rows).toHaveCount(1);
+  await expect(showMore).toBeInViewport({ ratio: 1 });
+  const minimum = (await divider.getAttribute('aria-valuemin'))!;
+  await divider.press('ArrowDown');
+  await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeGreaterThan(Number(minimum));
+  await divider.press('ArrowUp');
+  await expect(divider).toHaveAttribute('aria-valuenow', minimum);
+  await divider.dblclick();
+  await expect(rows).toHaveCount(initialRows);
   await away.focus();
   await away.hover();
   await expect(botsActions).toHaveCSS('opacity', '0');
@@ -127,17 +200,28 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   await away.focus();
   await away.hover();
   await expect(machineActions).toHaveCSS('opacity', '0');
-  await section.getByRole('button', { name: 'Show more 8 left' }).click();
-  await expect(rows).toHaveCount(10);
-  await expect(rows.nth(5)).toBeFocused();
-  await section.getByRole('button', { name: 'Show more 3 left' }).click();
-  await expect(rows).toHaveCount(13);
-  await section.getByRole('button', { name: 'Show fewer' }).click();
-  await expect(rows).toHaveCount(5);
+  await showMore.click();
+  const revealed = Math.min(13, initialRows * 2);
+  await expect(rows).toHaveCount(revealed);
+  await expect(rows.nth(initialRows)).toBeFocused();
+  await divider.press('Home');
+  await expect(rows).toHaveCount(revealed);
+  if (revealed < 13) {
+    await expect(section.getByRole('button', { name: 'Show fewer' })).toHaveCount(0);
+    await organizeBots(page).click();
+    await section.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Show fewer' }).click();
+  } else {
+    await section.getByRole('button', { name: 'Show fewer' }).click();
+  }
+  await expect(rows).toHaveCount(1);
+  await divider.dblclick();
+  await expect(rows).toHaveCount(initialRows);
   await section.getByRole('button', { name: 'Bots', exact: true }).click();
   await expect(rows.first()).toBeHidden();
   await expect(machines).toBeVisible();
+  await expect(divider).toBeHidden();
   await section.getByRole('button', { name: 'Bots', exact: true }).click();
+  await expect(divider).toBeVisible();
   await rows.first().click();
   await expect(page).toHaveURL(botHomeRoute);
   await expect(rows.first()).toHaveAttribute('aria-current', 'true');
@@ -154,7 +238,7 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   const refresh = section.getByRole('button', { name: 'Reload bot list' });
   await refresh.click();
   await expect(refresh).toBeEnabled();
-  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(initialRows);
   await section.getByRole('button', { name: 'New bot' }).click();
   const createDialog = page.getByRole('dialog', { name: 'New bot' });
   await createDialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Fresh bot');
