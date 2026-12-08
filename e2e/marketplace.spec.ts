@@ -38,7 +38,7 @@ test.describe('marketplace — bundled catalog without a remote registry', () =>
 test.describe('marketplace — signed registry configured', () => {
   test.use({ useRegistry: true, isolateBundledCatalog: true });
 
-  test('browses the catalog and installs the dummy extension via the UI', async ({
+  test('browses the catalog and refuses a fresh registry-channel install by policy', async ({
     app,
     registry,
   }) => {
@@ -50,22 +50,18 @@ test.describe('marketplace — signed registry configured', () => {
     // card itself proves configured registry discovery.
     await expect(market.rows()).not.toHaveCount(0);
     await app.window.getByRole('textbox', { name: 'Search plugins' }).fill('E2E Dummy');
-    const titleRow = market.row('E2E Dummy');
-    await expect(titleRow).toBeVisible();
+    await expect(market.row('E2E Dummy')).toBeVisible();
 
-    // Button reads "Install" (not installed yet, compatible).
-    const button = market.rowButton('E2E Dummy');
-    await expect(button).toHaveText(/Install/);
-
-    // Click install → confirm full trust → downloads, verifies sha256 + Ed25519, stages to disk.
-    await button.click();
-    await market.confirmInstall();
-
-    await market.waitForInstalledDetail('E2E Dummy');
-
-    // Verify on disk via the installed-list IPC (returns a bare ExtensionEntry[]).
+    // Issue #1053: registry-channel releases are not entries of a seeded catalog, so a
+    // fresh install is refused in main before any download. Updates stay ungated.
+    const res = await market.ipc<{ ok: boolean; code?: string; message?: string }>('install', {
+      kind: 'marketplace',
+      id,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('INSTALL_POLICY');
     const list = await market.ipc<Array<{ id: string }>>('list');
-    expect(list.some((e) => e.id === id)).toBe(true);
+    expect(list.some((e) => e.id === id)).toBe(false);
   });
 
   test('marketplaceList projects install state after a fresh boot', async ({ app, registry }) => {
@@ -88,15 +84,15 @@ test.describe('marketplace — integrity gates (signed registry)', () => {
   test('a tampered release is rejected by the install path', async ({ app }) => {
     const market = new MarketplacePage(app.window);
 
-    // Drive install for an id the registry doesn't actually offer → the engine
-    // can't resolve a release (NOT_FOUND). Proves install won't fabricate a
-    // release, and the typed failure surfaces rather than a silent success.
+    // Drive install for an id the registry doesn't actually offer. Policy (issue #1053)
+    // refuses any fresh registry-channel install before release resolution, so the typed
+    // failure surfaces rather than a silent success or a fabricated release.
     const bad = await market.ipc<{ ok: boolean; code?: string }>('install', {
       kind: 'marketplace',
       id: 'no-such-extension',
     });
     expect(bad.ok).toBe(false);
-    expect(bad.code).toBe('NOT_FOUND');
+    expect(bad.code).toBe('INSTALL_POLICY');
   });
 });
 
