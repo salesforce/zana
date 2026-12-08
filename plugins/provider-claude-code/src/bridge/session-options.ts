@@ -6,14 +6,21 @@ import {
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { Options, Settings } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  ClaudeHooks,
+  ClaudeLocalPlugin,
+  ClaudeSandboxSettings,
+  ClaudeSettings,
+  ClaudeSystemPrompt,
+  ClaudeThinkingConfig,
+} from "./claude-wire-types.js";
 import type { ClaudePermissionMode } from "../interactive-contract.js";
 import { buildReadonlyBashUpdatedInput } from "./readonly-bash-policy.js";
 import type {
   ClaudeMutableFlagSettings,
-  ClaudeSdkReasoningEffort,
-  SdkSessionOptions,
-} from "./sdk-session.js";
+  ClaudeReasoningEffort,
+  ClaudeCliSessionOptions,
+} from "./claude-cli-session.js";
 
 export interface BuildSessionOptionsArgs {
   additionalWorkspaceWriteRoots?: readonly string[];
@@ -27,7 +34,7 @@ export interface BuildSessionOptionsArgs {
   ) => PermissionEscalation | null;
   permissionMode: ClaudePermissionMode;
   permissionScope: RuntimePermissionScope;
-  plugins?: Options["plugins"];
+  plugins?: ClaudeLocalPlugin[];
   skills?: string[];
   reasoningLevel?: ReasoningLevel;
   workflowsEnabled: boolean;
@@ -71,7 +78,7 @@ const READONLY_ASK_REASON =
 const SUMMARIZED_ADAPTIVE_THINKING = {
   type: "adaptive",
   display: "summarized",
-} satisfies Exclude<Options["thinking"], undefined>;
+} satisfies ClaudeThinkingConfig;
 const CLAUDE_CODE_EXECUTABLE_ENV = "ZCC_CLAUDE_CODE_EXECUTABLE";
 
 /**
@@ -110,14 +117,14 @@ export function mergeClaudePlanChecklistAllowedTools(
 
 export function toSdkEffort(
   reasoningLevel: ReasoningLevel,
-): ClaudeSdkReasoningEffort {
+): ClaudeReasoningEffort {
   if (reasoningLevel === "ultracode") return "xhigh";
   if (reasoningLevel === "none") return "low";
   if (reasoningLevel === "ultra") return "max";
   return reasoningLevel;
 }
 
-function buildFlagSettings(params: BuildSessionOptionsArgs): Settings {
+function buildFlagSettings(params: BuildSessionOptionsArgs): ClaudeSettings {
   return {
     autoMemoryEnabled: params.memoryEnabled ?? true,
     enableWorkflows: params.workflowsEnabled,
@@ -127,7 +134,7 @@ function buildFlagSettings(params: BuildSessionOptionsArgs): Settings {
 
 export function buildChromeExtraArgs(
   chromeEnabled: boolean,
-): Options["extraArgs"] | undefined {
+): Record<string, string | null> | undefined {
   return chromeEnabled ? { chrome: null } : undefined;
 }
 
@@ -156,7 +163,7 @@ export function buildWorkspaceWriteDenialMessage(): string {
 
 function buildReadonlyHooks(
   params: BuildSessionOptionsArgs,
-): Options["hooks"] | undefined {
+): ClaudeHooks | undefined {
   if (
     params.permissionMode !== "default" &&
     params.permissionMode !== "dontAsk"
@@ -233,7 +240,7 @@ function usesWorkspaceSandbox(params: BuildSessionOptionsArgs): boolean {
 
 function buildWorkspaceWriteSandbox(
   params: BuildSessionOptionsArgs,
-): Options["sandbox"] | undefined {
+): ClaudeSandboxSettings | undefined {
   if (params.sandboxEnabled === false || !usesWorkspaceSandbox(params)) {
     return undefined;
   }
@@ -254,6 +261,14 @@ function buildWorkspaceWriteSandbox(
 function isExecutableFile(candidatePath: string): boolean {
   try {
     accessSync(candidatePath, constants.X_OK);
+    return statSync(candidatePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isRegularFile(candidatePath: string): boolean {
+  try {
     return statSync(candidatePath).isFile();
   } catch {
     return false;
@@ -281,7 +296,7 @@ function resolveExecutableOnPath(
 }
 
 /**
- * The SDK spawns the CLI without a shell, so on Windows only a PE image can
+ * The bridge spawns the CLI without a shell, so on Windows only a PE image can
  * launch. npm's global install puts `claude.cmd` on PATH and the real image
  * at `node_modules/@anthropic-ai/claude-code/bin/claude.exe`. Every existing
  * file passes `X_OK` there, so matching the bare name would accept an
@@ -328,10 +343,15 @@ function isInsideDirectory(candidate: string, directory: string): boolean {
   return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
 }
 
-function claudeExeTargetFromCmdToken(raw: string, shimDir: string): string | null {
+function npmClaudeTargetFromCmdToken(
+  raw: string,
+  shimDir: string,
+  fileName: string,
+): string | null {
   const hasDp0 = /%~dp0%?|%dp0%/iu.test(raw);
   const stripped = raw.replace(/%~dp0%?/giu, "").replace(/%dp0%/giu, "");
-  if (stripped.includes("%") || !/claude\.exe$/iu.test(stripped)) return null;
+  const lowerName = fileName.toLowerCase();
+  if (stripped.includes("%") || !stripped.toLowerCase().endsWith(lowerName)) return null;
   let resolved: string;
   if (!hasDp0 && (isAbsolute(stripped) || /^[A-Za-z]:[\\/]/u.test(stripped))) {
     resolved = stripped;
@@ -340,7 +360,7 @@ function claudeExeTargetFromCmdToken(raw: string, shimDir: string): string | nul
     if (
       segments.length === 0 ||
       segments.some((segment) => segment === "." || segment === "..") ||
-      segments[segments.length - 1]?.toLowerCase() !== "claude.exe"
+      segments[segments.length - 1]?.toLowerCase() !== lowerName
     ) {
       return null;
     }
@@ -351,7 +371,15 @@ function claudeExeTargetFromCmdToken(raw: string, shimDir: string): string | nul
     : null;
 }
 
-function claudeExeFromNpmCmdShim(cmdPath: string): string | null {
+/**
+ * The file an npm `claude.cmd` shim runs, when it is `fileName` inside the
+ * shim folder's `@anthropic-ai/claude-code` package (`claude.exe` for the
+ * native build, `cli.js` for the Node build). Null for any other shim.
+ */
+export function npmClaudeShimTarget(
+  cmdPath: string,
+  fileName: "claude.exe" | "cli.js",
+): string | null {
   let text: string;
   try {
     const stat = statSync(cmdPath);
@@ -362,10 +390,17 @@ function claudeExeFromNpmCmdShim(cmdPath: string): string | null {
   }
   const shimDir = dirname(cmdPath);
   for (const match of text.matchAll(/"([^"\r\n]*)"/gu)) {
-    const resolved = claudeExeTargetFromCmdToken(match[1] ?? "", shimDir);
-    if (resolved && isExecutableFile(resolved)) return resolved;
+    const resolved = npmClaudeTargetFromCmdToken(match[1] ?? "", shimDir, fileName);
+    if (!resolved) continue;
+    if (fileName === "claude.exe" ? isExecutableFile(resolved) : isRegularFile(resolved)) {
+      return resolved;
+    }
   }
   return null;
+}
+
+function claudeExeFromNpmCmdShim(cmdPath: string): string | null {
+  return npmClaudeShimTarget(cmdPath, "claude.exe");
 }
 
 function windowsNpmShimDirectories(env: NodeJS.ProcessEnv): string[] {
@@ -452,8 +487,8 @@ export function resolveClaudeCodeExecutable(
 export function buildSessionOptions(
   params: BuildSessionOptionsArgs,
   env: NodeJS.ProcessEnv,
-): SdkSessionOptions {
-  const systemPrompt: Exclude<Options["systemPrompt"], undefined> =
+): ClaudeCliSessionOptions {
+  const systemPrompt: ClaudeSystemPrompt =
     params.instructionMode === "replace"
       ? (params.baseInstructions ?? "You are a helpful coding assistant.")
       : {

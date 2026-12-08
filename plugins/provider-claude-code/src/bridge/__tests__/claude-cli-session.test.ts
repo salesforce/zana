@@ -2,11 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ClaudeQueryOptions as Options } from "../claude-cli-query.js";
 import type {
-  Options,
-  SDKMessage,
-  SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+  ClaudeStreamMessage as SDKMessage,
+  ClaudeUserInputMessage as SDKUserMessage,
+} from "../claude-wire-types.js";
 
 const mockQueryInstance = {
   applyFlagSettings: vi.fn(),
@@ -22,11 +22,14 @@ const { queryMock } = vi.hoisted(() => ({
   queryMock: vi.fn(),
 }));
 
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+vi.mock("../claude-cli-query.js", () => ({
   query: queryMock,
 }));
 
-import { SdkSession, type SdkSessionOptions } from "../sdk-session.js";
+import {
+  ClaudeCliSession as SdkSession,
+  type ClaudeCliSessionOptions as SdkSessionOptions,
+} from "../claude-cli-session.js";
 
 const defaultOptions: SdkSessionOptions = {
   cwd: "/tmp/test",
@@ -57,7 +60,7 @@ function isClaudeQueryPromptCall(
 function getLatestQueryCall(): ClaudeQueryPromptCall {
   const latestCall = queryMock.mock.calls.at(-1)?.[0];
   if (!isClaudeQueryPromptCall(latestCall)) {
-    throw new Error("Expected Claude SDK query call");
+    throw new Error("Expected Claude Code query call");
   }
   return latestCall;
 }
@@ -96,7 +99,7 @@ function waitForAsyncWork(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-describe("SdkSession", () => {
+describe("ClaudeCliSession", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     queryMock.mockImplementation(() => mockQueryInstance);
@@ -146,7 +149,7 @@ describe("SdkSession", () => {
     session.stop();
   });
 
-  it("resolves pushed input after the SDK prompt iterator yields it", async () => {
+  it("resolves pushed input after the CLI prompt iterator yields it", async () => {
     keepSdkStreamOpen();
     const session = new SdkSession(defaultOptions, vi.fn(), vi.fn());
     const promptId = "00000000-0000-0000-0000-000000000001";
@@ -170,7 +173,7 @@ describe("SdkSession", () => {
     session.stop();
   });
 
-  it("rejects queued input when the SDK input stream closes before consumption", async () => {
+  it("rejects queued input when the CLI input stream closes before consumption", async () => {
     const session = new SdkSession(defaultOptions, vi.fn(), vi.fn());
     const consumed = session.pushInput("hello");
 
@@ -178,7 +181,7 @@ describe("SdkSession", () => {
     expect(session.canPushInput()).toBe(false);
 
     await expect(consumed).rejects.toThrow(
-      "Claude SDK session stopped before input consumed",
+      "Claude Code session stopped before input consumed",
     );
   });
 
@@ -192,7 +195,7 @@ describe("SdkSession", () => {
     session.stop();
   });
 
-  it("stopTask propagates SDK rejections", async () => {
+  it("stopTask propagates CLI rejections", async () => {
     keepSdkStreamOpen();
     mockQueryInstance.stopTask.mockRejectedValue(new Error("no such task"));
     const session = new SdkSession(defaultOptions, vi.fn(), vi.fn());
@@ -201,7 +204,7 @@ describe("SdkSession", () => {
     session.stop();
   });
 
-  it("stopTask returns false without calling the SDK when no query is running", async () => {
+  it("stopTask returns false without calling the CLI when no query is running", async () => {
     mockQueryInstance.stopTask.mockClear();
     const session = new SdkSession(defaultOptions, vi.fn(), vi.fn());
     await expect(session.stopTask("task-1")).resolves.toBe(false);
@@ -218,14 +221,11 @@ describe("SdkSession", () => {
     );
     session.start();
     await expect(session.rename("Reviewer")).resolves.toBe(true);
-    expect(mockQueryInstance.renameSession).toHaveBeenCalledWith(
-      "Reviewer",
-      "session-rename",
-    );
+    expect(mockQueryInstance.renameSession).toHaveBeenCalledWith("Reviewer");
     session.stop();
   });
 
-  it("rename returns false without calling the SDK when no query is running", async () => {
+  it("rename returns false without calling the CLI when no query is running", async () => {
     mockQueryInstance.renameSession.mockClear();
     const session = new SdkSession(defaultOptions, vi.fn(), vi.fn());
     await expect(session.rename("Reviewer")).resolves.toBe(false);
@@ -241,7 +241,7 @@ describe("SdkSession", () => {
     expect(mockQueryInstance.close).toHaveBeenCalled();
   });
 
-  it("waits for the SDK stream to finish during graceful close", async () => {
+  it("waits for the CLI stream to finish during graceful close", async () => {
     let finishStream:
       | ((result: IteratorResult<SDKMessage>) => void)
       | undefined;
@@ -263,7 +263,7 @@ describe("SdkSession", () => {
 
     expect(mockQueryInstance.close).not.toHaveBeenCalled();
     if (!finishStream) {
-      throw new Error("Expected Claude SDK stream to be pending");
+      throw new Error("Expected Claude Code stream to be pending");
     }
     finishStream({ value: undefined, done: true });
     await closePromise;
@@ -271,7 +271,7 @@ describe("SdkSession", () => {
     expect(mockQueryInstance.close).not.toHaveBeenCalled();
   });
 
-  it("forwards local plugins to the SDK without a skills allowlist", () => {
+  it("forwards local plugins to the CLI without a skills allowlist", () => {
     const onMessage = vi.fn();
     const onDone = vi.fn();
     const session = new SdkSession(
@@ -295,7 +295,7 @@ describe("SdkSession", () => {
     expect(queryMock.mock.calls[0]?.[0]?.options).not.toHaveProperty("skills");
   });
 
-  it("forwards a skills allowlist to the SDK, including an empty one", () => {
+  it("forwards a skills allowlist to the CLI, including an empty one", () => {
     for (const skills of [["review", "zcc-inbox"], []]) {
       queryMock.mockClear();
       new SdkSession({ ...defaultOptions, skills }, vi.fn(), vi.fn()).start();
@@ -331,7 +331,7 @@ describe("SdkSession", () => {
     expect(queryMock.mock.calls[0]?.[0]?.options?.settingSources).toEqual([]);
   });
 
-  it("forwards max reasoning effort and thinking display to the SDK when configured", () => {
+  it("forwards max reasoning effort and thinking display to the CLI when configured", () => {
     const onMessage = vi.fn();
     const onDone = vi.fn();
     const session = new SdkSession(
@@ -362,7 +362,7 @@ describe("SdkSession", () => {
     );
   });
 
-  it("forwards an explicit Claude Code executable path to the SDK", () => {
+  it("forwards an explicit Claude Code executable path to the CLI", () => {
     const onMessage = vi.fn();
     const onDone = vi.fn();
     const session = new SdkSession(
@@ -471,7 +471,7 @@ describe("SdkSession", () => {
     );
   });
 
-  it("includes captured Claude stderr in SDK stream failures", async () => {
+  it("includes captured Claude stderr in CLI stream failures", async () => {
     rejectSdkStream({
       error: new Error("Claude Code process exited with code 1"),
     });
@@ -498,7 +498,7 @@ describe("SdkSession", () => {
     );
   });
 
-  it("forwards sandbox and hooks to the SDK when configured", () => {
+  it("forwards sandbox and hooks to the CLI when configured", () => {
     const onMessage = vi.fn();
     const onDone = vi.fn();
     const hooks: NonNullable<SdkSessionOptions["hooks"]> = {
@@ -576,6 +576,97 @@ describe("Plan permission capabilities", () => {
     session.start();
     mockQueryInstance.applyFlagSettings.mockRejectedValueOnce(new Error("policy rejected"));
     await expect(session.applyPermissionSettings({ sandbox: { enabled: false }, permissions: { additionalDirectories: [] } })).rejects.toThrow("policy rejected");
+    session.stop();
+  });
+
+  it("re-forks from the source until the forked session completes a turn", async () => {
+    const result = { type: "result", subtype: "success", session_id: "fork-1", usage: {} };
+    let emit: ((value: IteratorResult<SDKMessage>) => void) | null = null;
+    mockQueryInstance[Symbol.asyncIterator].mockReturnValue({
+      next: vi.fn(() => new Promise<IteratorResult<SDKMessage>>((resolve) => { emit = resolve; })),
+      return: vi.fn().mockResolvedValue({ value: undefined, done: true }),
+    });
+    const options: SdkSessionOptions = {
+      ...defaultOptions,
+      sessionId: "fork-1",
+      pendingFork: { sourceSessionId: "source-1", resumeSessionAt: "msg-7" },
+    };
+    const session = new SdkSession(options, vi.fn(), vi.fn());
+    session.start("fork-1");
+    expect(getLatestQueryCall().options).toMatchObject({
+      resume: "source-1",
+      forkSession: true,
+      sessionId: "fork-1",
+      resumeSessionAt: "msg-7",
+    });
+    await waitForAsyncWork();
+    emit!({ value: result as SDKMessage, done: false });
+    await waitForAsyncWork();
+    expect(options.pendingFork).toBeUndefined();
+    session.stop();
+
+    const resumed = new SdkSession(options, vi.fn(), vi.fn());
+    resumed.start("fork-1");
+    expect(getLatestQueryCall().options).toMatchObject({ resume: "fork-1" });
+    expect(getLatestQueryCall().options.forkSession).toBeUndefined();
+    resumed.stop();
+  });
+
+  async function finishForkTurn(options: SdkSessionOptions, result: Record<string, unknown>): Promise<void> {
+    let emit: ((value: IteratorResult<SDKMessage>) => void) | null = null;
+    mockQueryInstance[Symbol.asyncIterator].mockReturnValue({
+      next: vi.fn(() => new Promise<IteratorResult<SDKMessage>>((resolve) => { emit = resolve; })),
+      return: vi.fn().mockResolvedValue({ value: undefined, done: true }),
+    });
+    const session = new SdkSession(options, vi.fn(), vi.fn());
+    session.start("fork-1");
+    await waitForAsyncWork();
+    emit!({ value: result as SDKMessage, done: false });
+    await waitForAsyncWork();
+    session.stop();
+  }
+
+  it.each([
+    ["an error subtype", { subtype: "error_during_execution", is_error: true }],
+    ["a success subtype flagged is_error", { subtype: "success", is_error: true }],
+  ])("keeps the pending fork after %s when the fork was not written", async (_label, fields) => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "zcc-fork-missing-"));
+    onTestFinished(() => rmSync(configDir, { recursive: true, force: true }));
+    const options: SdkSessionOptions = {
+      ...defaultOptions,
+      env: { CLAUDE_CONFIG_DIR: configDir },
+      sessionId: "fork-1",
+      pendingFork: { sourceSessionId: "source-1" },
+    };
+    await finishForkTurn(options, { type: "result", session_id: "fork-1", usage: {}, ...fields });
+    expect(options.pendingFork).toEqual({ sourceSessionId: "source-1" });
+
+    const retried = new SdkSession(options, vi.fn(), vi.fn());
+    retried.start("fork-1");
+    expect(getLatestQueryCall().options).toMatchObject({ resume: "source-1", forkSession: true, sessionId: "fork-1" });
+    retried.stop();
+  });
+
+  it("clears the pending fork after an error result once the forked transcript exists", async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "zcc-fork-written-"));
+    onTestFinished(() => rmSync(configDir, { recursive: true, force: true }));
+    const projectDir = path.join(configDir, "projects", "-tmp-test");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(path.join(projectDir, "fork-1.jsonl"), "{}\n");
+    const options: SdkSessionOptions = {
+      ...defaultOptions,
+      env: { CLAUDE_CONFIG_DIR: configDir },
+      sessionId: "fork-1",
+      pendingFork: { sourceSessionId: "source-1" },
+    };
+    await finishForkTurn(options, { type: "result", subtype: "error_during_execution", is_error: true, session_id: "fork-1", usage: {} });
+    expect(options.pendingFork).toBeUndefined();
+  });
+
+  it("forwards the recording hook only while provider I/O is recorded", () => {
+    const session = new SdkSession(defaultOptions, vi.fn(), vi.fn());
+    session.start();
+    expect(getLatestQueryCall().options.onSpawn).toBeUndefined();
     session.stop();
   });
 });

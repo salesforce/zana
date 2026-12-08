@@ -153,7 +153,7 @@ Consumer (host-daemon, server)
        │   └─ decodeToolCallRequest()
        │
        └─ Bridge Process          plugin host artifact (or daemon-bundled Pi)
-           ├─ claude-code         dedicated plugin → Claude Agent SDK
+           ├─ claude-code         dedicated plugin → claude CLI (stream-json)
            ├─ codex               dedicated plugin → `codex app-server`
            ├─ acp-cursor / acp-opencode  shared ACP plugin
            └─ pi                  daemon-bundled Node bridge → Pi SDK
@@ -164,7 +164,7 @@ The runtime never interprets provider-specific wire content. Each adapter owns i
 ### Dedicated vs ACP vs Pi
 
 Modern Claude Code and Codex are **dedicated plugins** (`provider-claude-code`,
-`provider-codex`). Claude talks to the Claude Agent SDK; Codex talks to
+`provider-codex`). Claude drives the user-installed `claude` CLI over stream-json; Codex talks to
 `codex app-server`. Cursor and OpenCode share `provider-acp`. Pi stays
 daemon-bundled in this package (`src/pi/`) rather than a plugin-hosted
 `pi --mode rpc` child.
@@ -177,6 +177,5 @@ mapping, unhandled-event envelopes, command-output normalization) live in
 
 - `@zana-ai/zcc-domain/thread-runtime` — shared types (ThreadEvent, ProviderThreadEvent, PromptInput, ToolCallRequest, etc.)
 - `@zcc/templates` — markdown templates for provider instructions
-- `@anthropic-ai/claude-agent-sdk` — Claude Code
 - `@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` — Pi
 - `zod` — schema validation at provider boundaries

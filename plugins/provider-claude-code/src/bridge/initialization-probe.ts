@@ -1,32 +1,34 @@
 // Adapted from BB da3e60b81d56, initialization-probe.ts; see docs/third-party/BB-LICENSE.
-import { query, type Query, type SDKControlInitializeResponse, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { idleClaudePrompt, query, type ClaudeQuery } from "./claude-cli-query.js";
+import type { ClaudeInitializeResponse } from "./claude-wire-types.js";
+import { MissingClaudeCliError } from "./missing-cli-error.js";
 import { resolveClaudeCodeExecutable } from "./session-options.js";
-
-async function* idlePrompt(signal: AbortSignal): AsyncGenerator<SDKUserMessage> {
-  if (signal.aborted) return;
-  await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-}
 
 /** Initialize the native CLI without sending a model turn or persisting a conversation.
  * Let it resolve env, apiKeyHelper, config dir, and enterprise gateway settings.
+ * Throws {@link MissingClaudeCliError} without spawning anything when no CLI resolves.
  */
 export async function withInitializedClaude<T>(
-  read: (session: Query, initialization: SDKControlInitializeResponse) => Promise<T>,
+  read: (session: ClaudeQuery, initialization: ClaudeInitializeResponse) => Promise<T>,
   { env = process.env, cwd = process.cwd(), timeoutMs = 7_000 }: {
     env?: NodeJS.ProcessEnv; cwd?: string; timeoutMs?: number;
   } = {},
 ): Promise<T> {
-  const promptEnd = new AbortController();
   const executable = resolveClaudeCodeExecutable({ env });
-  let session: Query | undefined;
+  if (!executable) {
+    throw new MissingClaudeCliError(new Error("claude executable not found"));
+  }
+  const promptEnd = new AbortController();
+  let session: ClaudeQuery | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     session = query({
-      prompt: idlePrompt(promptEnd.signal),
+      prompt: idleClaudePrompt(promptEnd.signal),
       options: {
         cwd, env, persistSession: false,
         settingSources: ["user", "project", "local"],
-        ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
+        pathToClaudeCodeExecutable: executable,
+        initializeTimeoutMs: timeoutMs,
       },
     });
     const active = session;

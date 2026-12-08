@@ -33,6 +33,7 @@ import {
   updateConversationPluginMetadata
 } from '../services/threads/conversation-plugin-metadata.js';
 import { listThreadProviders } from '../services/threads/thread-provider-catalog.js';
+import { selectModelCatalogPrewarmProviders } from '../services/threads/model-catalog-prewarm.js';
 import type { ProductHttpContext } from './product-context.js';
 import { conversationThreadOutput } from '../plugins/thread-events.js';
 import { readHostFile } from './files-via-host.js';
@@ -551,8 +552,13 @@ export async function startAttachedProductPluginService(
 ): Promise<void> {
   await plugins.start();
   if (ctx.plugins !== plugins) return;
+  const prewarmProviders = selectModelCatalogPrewarmProviders({
+    providers: listThreadProviders(),
+    config: ctx.config.getConfig(),
+    projectDefaults: ctx.projects.list().map((project) => project.defaultThreadProviderId)
+  });
   for (const hostId of ctx.hostHub.connectedHostIds()) {
-    for (const provider of listThreadProviders().filter((row) => row.models?.scope === 'host')) {
+    for (const provider of prewarmProviders) {
       try {
         void ctx.modelCatalogs.read({
           hostId,

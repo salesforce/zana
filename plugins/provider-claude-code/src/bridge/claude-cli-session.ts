@@ -1,16 +1,22 @@
-import { spawn } from "node:child_process";
 import {
   query,
-  type CanUseTool,
-  type McpServerConfig,
-  type Options,
-  type Query,
-  type Settings,
-  type SDKMessage,
-  type SDKUserMessage,
-  type SpawnedProcess,
-  type SpawnOptions,
-} from "@anthropic-ai/claude-agent-sdk";
+  type ClaudeQuery,
+  type ClaudeQueryOptions,
+} from "./claude-cli-query.js";
+import type {
+  ClaudeCanUseTool,
+  ClaudeEffort,
+  ClaudeHooks,
+  ClaudeLocalPlugin,
+  ClaudeMcpServerConfig,
+  ClaudeSandboxSettings,
+  ClaudeSettings,
+  ClaudeSettingSource,
+  ClaudeStreamMessage,
+  ClaudeSystemPrompt,
+  ClaudeThinkingConfig,
+  ClaudeUserInputMessage,
+} from "./claude-wire-types.js";
 import {
   experimental_isProviderBridgeRecording,
   experimental_recordProviderChildIo,
@@ -21,64 +27,70 @@ import {
   missingClaudeCliGuidance,
   translateMissingClaudeCliError,
 } from "./missing-cli-error.js";
-import { readResumeSessionName } from "./session-name.js";
+import { findClaudeTranscript, readResumeSessionName } from "./session-name.js";
 
-export interface SdkSessionOptions {
+/**
+ * A fork Claude has not persisted yet. The CLI writes the forked transcript
+ * only once a turn runs, so every start before then re-forks from the source.
+ */
+export interface ClaudePendingFork {
+  sourceSessionId: string;
+  resumeSessionAt?: string;
+}
+
+export interface ClaudeCliSessionOptions {
   cwd: string;
-  systemPrompt: Exclude<Options["systemPrompt"], undefined>;
+  systemPrompt: ClaudeSystemPrompt;
   model?: string;
   additionalDirectories?: readonly string[];
-  effort?: Options["effort"];
+  effort?: ClaudeEffort;
   sessionId?: string;
   permissionMode?: ClaudePermissionMode;
   allowBypassPermissions: boolean;
-  sandbox?: Options["sandbox"];
-  hooks?: Options["hooks"];
-  mcpServers?: Record<string, McpServerConfig>;
+  sandbox?: ClaudeSandboxSettings;
+  hooks?: ClaudeHooks;
+  mcpServers?: Record<string, ClaudeMcpServerConfig>;
   allowedTools?: string[];
   disallowedTools?: string[];
-  canUseTool?: CanUseTool;
+  canUseTool?: ClaudeCanUseTool;
   env?: NodeJS.ProcessEnv;
-  pathToClaudeCodeExecutable?: Options["pathToClaudeCodeExecutable"];
-  plugins?: Options["plugins"];
-  skills?: Options["skills"];
-  thinking?: Options["thinking"];
-  settings?: Options["settings"];
+  /** Resolved `claude` executable; resolved from env/PATH at start when absent. */
+  pathToClaudeCodeExecutable?: string;
+  plugins?: ClaudeLocalPlugin[];
+  skills?: string[];
+  thinking?: ClaudeThinkingConfig;
+  settings?: ClaudeSettings;
   /** Defaults to the full user/project/local cascade; automated sessions pass `[]`. */
-  settingSources?: Options["settingSources"];
-  extraArgs?: Options["extraArgs"];
+  settingSources?: ClaudeSettingSource[];
+  extraArgs?: Record<string, string | null>;
+  pendingFork?: ClaudePendingFork;
   recordThreadId?: () => string;
 }
 
-export type ClaudeSdkReasoningEffort =
-  | "low"
-  | "medium"
-  | "high"
-  | "xhigh"
-  | "max";
+export type ClaudeReasoningEffort = ClaudeEffort;
 
 export type ClaudeMutableFlagSettings = {
   autoMemoryEnabled: boolean;
   enableWorkflows: boolean;
-  effortLevel?: ClaudeSdkReasoningEffort;
+  effortLevel?: ClaudeReasoningEffort;
   ultracode: boolean;
 };
 
-type SdkSessionMessageHandler = (message: SDKMessage) => void;
-type SdkSessionDoneHandler = (error?: unknown) => void;
+type ClaudeCliSessionMessageHandler = (message: ClaudeStreamMessage) => void;
+type ClaudeCliSessionDoneHandler = (error?: unknown) => void;
 
-interface QueuedSdkInputMessage {
-  message: SDKUserMessage;
+interface QueuedClaudeInputMessage {
+  message: ClaudeUserInputMessage;
   rejectConsumed: (error: Error) => void;
   resolveConsumed: () => void;
 }
 
-interface SdkPermissionOptions {
+interface CliPermissionOptions {
   allowDangerouslySkipPermissions?: true;
   permissionMode: ClaudePermissionMode;
 }
 
-interface BuildSdkPermissionOptionsArgs {
+interface BuildPermissionOptionsArgs {
   allowBypassPermissions: boolean;
   permissionMode: ClaudePermissionMode | undefined;
 }
@@ -88,12 +100,12 @@ interface AppendBoundedTextArgs {
   current: string;
 }
 
-interface BuildSdkDoneErrorMessageArgs {
+interface BuildDoneErrorMessageArgs {
   error: unknown;
   stderrTail: string;
 }
 
-const SDK_STDERR_TAIL_MAX_CHARS = 4_000;
+const STDERR_TAIL_MAX_CHARS = 4_000;
 
 export function isBypassPermissionsAvailable(): boolean {
   return process.getuid?.() !== 0;
@@ -101,10 +113,10 @@ export function isBypassPermissionsAvailable(): boolean {
 
 function appendBoundedText(args: AppendBoundedTextArgs): string {
   const next = `${args.current}${args.chunk}`;
-  if (next.length <= SDK_STDERR_TAIL_MAX_CHARS) {
+  if (next.length <= STDERR_TAIL_MAX_CHARS) {
     return next;
   }
-  return next.slice(next.length - SDK_STDERR_TAIL_MAX_CHARS);
+  return next.slice(next.length - STDERR_TAIL_MAX_CHARS);
 }
 
 function getErrorMessage(error: unknown): string {
@@ -114,7 +126,7 @@ function getErrorMessage(error: unknown): string {
     : message;
 }
 
-function buildSdkDoneErrorMessage(args: BuildSdkDoneErrorMessageArgs): string {
+function buildDoneErrorMessage(args: BuildDoneErrorMessageArgs): string {
   const errorMessage = getErrorMessage(args.error);
   const stderrTail = args.stderrTail.trim();
   if (stderrTail.length === 0 || errorMessage.includes(stderrTail)) {
@@ -123,28 +135,9 @@ function buildSdkDoneErrorMessage(args: BuildSdkDoneErrorMessageArgs): string {
   return `${errorMessage}\n\nClaude Code stderr:\n${stderrTail}`;
 }
 
-function spawnRecordedClaudeProcess(args: {
-  onStderr: (data: string) => void;
-  spawnOptions: SpawnOptions;
-  threadId: string | null;
-}): SpawnedProcess {
-  const child = spawn(args.spawnOptions.command, args.spawnOptions.args, {
-    cwd: args.spawnOptions.cwd,
-    env: args.spawnOptions.env,
-    signal: args.spawnOptions.signal,
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  child.stderr?.setEncoding("utf8").on("data", (data: string) => {
-    args.onStderr(data);
-  });
-  experimental_recordProviderChildIo(child, { threadId: args.threadId });
-  return child as SpawnedProcess;
-}
-
-function buildSdkPermissionOptions(
-  args: BuildSdkPermissionOptionsArgs,
-): SdkPermissionOptions {
+function buildPermissionOptions(
+  args: BuildPermissionOptionsArgs,
+): CliPermissionOptions {
   const permissionMode = args.permissionMode ?? "default";
   if (!args.allowBypassPermissions) {
     return { permissionMode };
@@ -163,17 +156,13 @@ function buildSdkPermissionOptions(
   };
 }
 
-interface RenamableQuery {
-  renameSession(title: string, sessionId?: string): Promise<void>;
-}
-
-export class SdkSession {
-  private query: Query | undefined;
+export class ClaudeCliSession {
+  private query: ClaudeQuery | undefined;
   private sessionId: string | undefined;
   private inputResolve:
-    | ((value: IteratorResult<SDKUserMessage>) => void)
+    | ((value: IteratorResult<ClaudeUserInputMessage>) => void)
     | null = null;
-  private readonly inputQueue: QueuedSdkInputMessage[] = [];
+  private readonly inputQueue: QueuedClaudeInputMessage[] = [];
   private inputDone = false;
   private readonly abortController = new AbortController();
   private readonly completion: Promise<void>;
@@ -181,9 +170,9 @@ export class SdkSession {
   private stderrTail = "";
 
   constructor(
-    private readonly options: SdkSessionOptions,
-    private readonly onMessage: SdkSessionMessageHandler,
-    private readonly onDone: SdkSessionDoneHandler,
+    private readonly options: ClaudeCliSessionOptions,
+    private readonly onMessage: ClaudeCliSessionMessageHandler,
+    private readonly onDone: ClaudeCliSessionDoneHandler,
   ) {
     this.completion = new Promise((resolve) => {
       this.complete = resolve;
@@ -203,7 +192,7 @@ export class SdkSession {
     this.options.permissionMode = mode;
   }
 
-  async applyPermissionSettings(settings: Pick<Settings, "sandbox" | "permissions">): Promise<void> {
+  async applyPermissionSettings(settings: Pick<ClaudeSettings, "sandbox" | "permissions">): Promise<void> {
     await this.query?.applyFlagSettings(settings);
   }
 
@@ -221,12 +210,8 @@ export class SdkSession {
    */
   async rename(title: string): Promise<boolean> {
     if (this.query === undefined) return false;
-    // Sends `rename_session` with source "host", which Claude Code records as
-    // a user rename. The SDK implements it but does not type it on Query yet.
-    await (this.query as Query & RenamableQuery).renameSession(
-      title,
-      this.sessionId,
-    );
+    // `rename_session` with source "host" is recorded as a user rename.
+    await this.query.renameSession(title);
     return true;
   }
 
@@ -236,7 +221,7 @@ export class SdkSession {
   }
 
   async applyMutableSettings(args: {
-    effort: ClaudeSdkReasoningEffort | undefined;
+    effort: ClaudeReasoningEffort | undefined;
     settings: ClaudeMutableFlagSettings;
   }): Promise<void> {
     await this.query?.applyFlagSettings(args.settings);
@@ -258,7 +243,7 @@ export class SdkSession {
     }
 
     this.stderrTail = "";
-    const permissionOptions = buildSdkPermissionOptions({
+    const permissionOptions = buildPermissionOptions({
       allowBypassPermissions: this.options.allowBypassPermissions,
       permissionMode: this.options.permissionMode,
     });
@@ -270,7 +255,13 @@ export class SdkSession {
     };
     const recordThreadId = this.options.recordThreadId;
     const env = this.options.env ?? process.env;
-    const resumeName = resumeSessionId
+    const pendingFork =
+      resumeSessionId !== undefined &&
+      this.options.pendingFork !== undefined &&
+      resumeSessionId === this.options.sessionId
+        ? this.options.pendingFork
+        : undefined;
+    const resumeName = resumeSessionId && !pendingFork
       ? readResumeSessionName({
           sessionId: resumeSessionId,
           cwd: this.options.cwd,
@@ -280,17 +271,15 @@ export class SdkSession {
     const extraArgs = resumeName
       ? { ...this.options.extraArgs, name: resumeName }
       : this.options.extraArgs;
-    const sdkOptions: Options = {
+    const queryOptions: ClaudeQueryOptions = {
       abortController: this.abortController,
       cwd: this.options.cwd,
       systemPrompt: this.options.systemPrompt,
       ...permissionOptions,
       ...(experimental_isProviderBridgeRecording()
         ? {
-            spawnClaudeCodeProcess: (spawnOptions: SpawnOptions) =>
-              spawnRecordedClaudeProcess({
-                onStderr,
-                spawnOptions,
+            onSpawn: (child) =>
+              experimental_recordProviderChildIo(child, {
                 threadId: recordThreadId?.() ?? null,
               }),
           }
@@ -304,6 +293,11 @@ export class SdkSession {
       persistSession: true,
       env,
       stderr: onStderr,
+      // Resolved again at spawn when absent, so a CLI installed after the
+      // thread was configured is still found.
+      ...(this.options.pathToClaudeCodeExecutable
+        ? { pathToClaudeCodeExecutable: this.options.pathToClaudeCodeExecutable }
+        : {}),
       ...(this.options.mcpServers
         ? { mcpServers: this.options.mcpServers }
         : {}),
@@ -318,7 +312,18 @@ export class SdkSession {
         : {}),
       ...(this.options.sandbox ? { sandbox: this.options.sandbox } : {}),
       ...(this.options.hooks ? { hooks: this.options.hooks } : {}),
-      ...(resumeSessionId ? { resume: resumeSessionId } : {}),
+      ...(pendingFork
+        ? {
+            resume: pendingFork.sourceSessionId,
+            forkSession: true,
+            sessionId: resumeSessionId,
+            ...(pendingFork.resumeSessionAt !== undefined
+              ? { resumeSessionAt: pendingFork.resumeSessionAt }
+              : {}),
+          }
+        : resumeSessionId
+          ? { resume: resumeSessionId }
+          : {}),
       ...(!resumeSessionId && this.options.sessionId
         ? { sessionId: this.options.sessionId }
         : {}),
@@ -327,11 +332,6 @@ export class SdkSession {
         ? { additionalDirectories: [...this.options.additionalDirectories] }
         : {}),
       ...(this.options.effort ? { effort: this.options.effort } : {}),
-      ...(this.options.pathToClaudeCodeExecutable
-        ? {
-            pathToClaudeCodeExecutable: this.options.pathToClaudeCodeExecutable,
-          }
-        : {}),
       ...(this.options.plugins ? { plugins: this.options.plugins } : {}),
       ...(this.options.skills ? { skills: this.options.skills } : {}),
       ...(this.options.thinking ? { thinking: this.options.thinking } : {}),
@@ -342,7 +342,7 @@ export class SdkSession {
     try {
       this.query = query({
         prompt: this.createInputIterable(),
-        options: sdkOptions,
+        options: queryOptions,
       });
     } catch (error) {
       throw translateMissingClaudeCliError(error);
@@ -353,9 +353,9 @@ export class SdkSession {
 
   pushInput(
     text: string,
-    promptId?: NonNullable<SDKUserMessage["uuid"]>,
+    promptId?: string,
   ): Promise<void> {
-    const message: SDKUserMessage = {
+    const message: ClaudeUserInputMessage = {
       type: "user",
       message: { role: "user", content: text },
       parent_tool_use_id: null,
@@ -364,7 +364,7 @@ export class SdkSession {
     };
 
     if (this.inputDone) {
-      return Promise.reject(new Error("Claude SDK input stream is closed"));
+      return Promise.reject(new Error("Claude Code input stream is closed"));
     }
 
     let resolveConsumed = (): void => {};
@@ -392,7 +392,7 @@ export class SdkSession {
 
   stop(): void {
     this.inputDone = true;
-    this.rejectQueuedInputs("Claude SDK session stopped before input consumed");
+    this.rejectQueuedInputs("Claude Code session stopped before input consumed");
     this.resolveInputDone();
     this.abortController.abort();
     this.query?.close();
@@ -401,7 +401,7 @@ export class SdkSession {
 
   async closeGracefully(timeoutMs: number): Promise<void> {
     this.inputDone = true;
-    this.rejectQueuedInputs("Claude SDK session closed before input consumed");
+    this.rejectQueuedInputs("Claude Code session closed before input consumed");
     this.resolveInputDone();
 
     if (!this.query) {
@@ -416,7 +416,7 @@ export class SdkSession {
           timeout = setTimeout(() => {
             reject(
               new Error(
-                `Claude SDK session did not close within ${timeoutMs}ms`,
+                `Claude Code session did not close within ${timeoutMs}ms`,
               ),
             );
           }, timeoutMs);
@@ -431,12 +431,12 @@ export class SdkSession {
     }
   }
 
-  private createInputIterable(): AsyncIterable<SDKUserMessage> {
+  private createInputIterable(): AsyncIterable<ClaudeUserInputMessage> {
     const self = this;
     return {
       [Symbol.asyncIterator]() {
         return {
-          async next(): Promise<IteratorResult<SDKUserMessage>> {
+          async next(): Promise<IteratorResult<ClaudeUserInputMessage>> {
             if (self.inputQueue.length > 0) {
               const queued = self.inputQueue.shift();
               if (!queued) {
@@ -448,14 +448,14 @@ export class SdkSession {
             if (self.inputDone) {
               return { value: undefined, done: true };
             }
-            return new Promise<IteratorResult<SDKUserMessage>>((resolve) => {
+            return new Promise<IteratorResult<ClaudeUserInputMessage>>((resolve) => {
               self.inputResolve = resolve;
             });
           },
-          async return(): Promise<IteratorResult<SDKUserMessage>> {
+          async return(): Promise<IteratorResult<ClaudeUserInputMessage>> {
             self.inputDone = true;
             self.rejectQueuedInputs(
-              "Claude SDK input iterator closed before input consumed",
+              "Claude Code input iterator closed before input consumed",
             );
             self.resolveInputDone();
             return { value: undefined, done: true };
@@ -490,13 +490,16 @@ export class SdkSession {
     try {
       for await (const message of q) {
         this.captureSessionId(message);
+        if (message.type === "result" && this.forkPersisted(message)) {
+          delete this.options.pendingFork;
+        }
         this.onMessage(message);
       }
       this.onDone();
     } catch (error) {
       this.onDone(
         new Error(
-          buildSdkDoneErrorMessage({
+          buildDoneErrorMessage({
             error,
             stderrTail: this.stderrTail,
           }),
@@ -504,7 +507,7 @@ export class SdkSession {
       );
     } finally {
       this.inputDone = true;
-      this.rejectQueuedInputs("Claude SDK stream ended before input consumed");
+      this.rejectQueuedInputs("Claude Code stream ended before input consumed");
       this.resolveInputDone();
       this.query = undefined;
       if (this.complete) {
@@ -514,7 +517,28 @@ export class SdkSession {
     }
   }
 
-  private captureSessionId(message: SDKMessage): void {
+  /**
+   * Whether the forked transcript now exists, so the next start resumes it
+   * instead of forking again. An error result (auth failure, error during
+   * execution) can land before the CLI wrote the fork; then keep re-forking.
+   */
+  private forkPersisted(
+    message: { subtype?: unknown; is_error?: unknown },
+  ): boolean {
+    if (this.options.pendingFork === undefined) return false;
+    if (message.subtype === "success" && message.is_error !== true) return true;
+    const sessionId = this.options.sessionId;
+    return (
+      sessionId !== undefined &&
+      findClaudeTranscript({
+        sessionId,
+        cwd: this.options.cwd,
+        env: this.options.env ?? process.env,
+      }) !== undefined
+    );
+  }
+
+  private captureSessionId(message: ClaudeStreamMessage): void {
     const { session_id } = message;
     const providerThreadId = session_id?.trim() ?? "";
     if (providerThreadId.length > 0) {

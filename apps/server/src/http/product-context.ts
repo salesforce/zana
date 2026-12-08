@@ -72,6 +72,7 @@ import { capturePluginToolApprovalIdentity, createPluginApprovalVerifier, signPl
 import { createNativeToolPolicyVerifier } from './native-tool-policy-proof.js';
 import { createDetailedInteractionProofVerifier, type InteractionProofBinding } from './interaction-proof.js';
 import { bridgeLaunchForProvider, listThreadProviders } from '../services/threads/thread-provider-catalog.js';
+import { selectModelCatalogPrewarmProviders } from '../services/threads/model-catalog-prewarm.js';
 import { createDbTunnelHostStore, createTunnelHostReopener, type TunnelHostStore } from '../services/hosts/tunnel-hosts.js';
 import { reconcileRemoteProjectBindings, repairHost, tunnelLocalPort } from '../services/hosts/host-bootstrap.js';
 import { createCoalescedReconciler, type CoalescedReconciler } from '../services/hosts/coalesced-reconciler.js';
@@ -326,7 +327,12 @@ export function createProductHttpContext(
         void resumeOpenConversationSessionsAfterHostRestart(ctx, hostId).catch(() => undefined);
       }
       void flushDueConversationSendsForHost(ctx, hostId).catch(() => undefined);
-      for (const provider of listThreadProviders().filter((row) => row.models?.scope === 'host')) {
+      const prewarmProviders = selectModelCatalogPrewarmProviders({
+        providers: listThreadProviders(),
+        config: ctx.config.getConfig(),
+        projectDefaults: ctx.projects.list().map((project) => project.defaultThreadProviderId)
+      });
+      for (const provider of prewarmProviders) {
         try {
           void ctx.modelCatalogs.read({
             hostId,
