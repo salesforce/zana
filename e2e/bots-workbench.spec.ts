@@ -125,23 +125,28 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   expect(settingsBox!.y - treeContentBottom).toBeGreaterThanOrEqual(0);
   expect(settingsBox!.y - treeContentBottom).toBeLessThanOrEqual(8);
   const split = await divider.getAttribute('aria-valuenow');
-  const initialRows = await rows.count();
-  const botHeight = (await botBody.boundingBox())!.height;
-  const projectHeight = (await projectsBody.boundingBox())!.height;
+  await divider.press('Home');
+  await expect(rows).toHaveCount(1);
+  for (let step = 0; step < 4; step++) await divider.press('ArrowDown');
+  await expect.poll(() => rows.count()).toBeGreaterThan(1);
+  await away.focus();
   await away.hover();
   await expect.poll(gripOpacity).toEqual(['0', '0']);
   await divider.hover();
   await expect.poll(gripOpacity).toEqual(['1', '1']);
-  const dividerBox = (await divider.boundingBox())!;
-  const x = dividerBox.x + dividerBox.width / 2;
-  const y = dividerBox.y + dividerBox.height / 2;
+  const [botBox, projectBox, dividerBox] = await Promise.all([
+    botBody.boundingBox(), projectsBody.boundingBox(), divider.boundingBox()
+  ]);
+  const x = dividerBox!.x + dividerBox!.width / 2;
+  const y = dividerBox!.y + dividerBox!.height / 2;
   await page.mouse.down();
-  await page.mouse.move(x, y - 36, { steps: 8 });
+  await expect(divider).toHaveAttribute('data-dragging', '');
+  await page.mouse.move(x, y - 80, { steps: 8 });
   await expect.poll(gripOpacity).toEqual(['1', '1']);
-  await expect.poll(async () => (await botBody.boundingBox())!.height).toBeLessThan(botHeight);
-  await expect.poll(async () => (await projectsBody.boundingBox())!.height).toBeGreaterThan(projectHeight);
+  await expect.poll(async () => (await botBody.boundingBox())!.height).toBeLessThan(botBox!.height - 24);
+  await expect.poll(async () => (await projectsBody.boundingBox())!.height).toBeGreaterThan(projectBox!.height + 24);
   await page.mouse.up();
-  await expect.poll(() => rows.count()).toBeLessThan(initialRows);
+  await expect(rows).toHaveCount(1);
   const smallPage = await rows.count();
   await expect(showMore).toBeInViewport({ ratio: 1 });
   await expect(showMore).toHaveAccessibleName(`Show more ${13 - smallPage} left`);
