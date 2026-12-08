@@ -25,7 +25,7 @@ import {
 import { z } from "zod";
 
 /** Oldest `claude` CLI whose stream-json control protocol was recorded and tested (see __fixtures__/cli-wire).
- * Keep in sync with CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION in apps/host-daemon/src/provider-cli-health.ts. */
+ * Applies to Modern tabs only; the shared host-daemon definition has no floor so CLI Agent (PTY) tabs are not gated. */
 export const CLAUDE_MINIMUM_SUPPORTED_VERSION = "2.1.337";
 const CLAUDE_NPM_PACKAGE = "@anthropic-ai/claude-code";
 const CLAUDE_INSTALL_SCRIPT_URL = "https://claude.ai/install.sh";

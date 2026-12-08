@@ -22,7 +22,6 @@ const INSTALL_OUTPUT_CAP = 512 * 1024;
 const CLAUDE_CODE_INSTALL_SCRIPT_URL = 'https://claude.ai/install.sh';
 const CURSOR_INSTALL_SCRIPT_URL = 'https://cursor.com/install';
 export const CODEX_MINIMUM_SUPPORTED_VERSION = '0.136.0';
-export const CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION = '2.1.337';
 export const PI_MINIMUM_SUPPORTED_VERSION = '0.84.0';
 
 const npmGlobalListResponseSchema = z
@@ -161,7 +160,9 @@ const PROVIDER_CLI_DEFINITIONS = {
     displayName: 'Claude Code',
     executableName: 'claude',
     npmPackageName: '@anthropic-ai/claude-code',
-    minimumSupportedVersion: CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION,
+    // No floor here: this definition also gates CLI Agent (PTY) tabs, which do not use the
+    // stream-json protocol. The Modern floor lives in the Claude provider plugin.
+    minimumSupportedVersion: null,
     installCommand: { kind: 'downloadedShellScript', scriptUrl: CLAUDE_CODE_INSTALL_SCRIPT_URL },
     updateCommand: {
       commandKind: 'exec',
