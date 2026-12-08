@@ -6,6 +6,7 @@ name: Claude CLI canary
 # relies on (initialize, set_permission_mode, apply_flag_settings, get_settings).
 # It needs no credentials and sends no model turn. A failure here means the
 # bridge or the supported-version floor needs attention, not that main is broken.
+# Pull requests run against the floor version, not latest.
 # Floor: CLAUDE_MINIMUM_SUPPORTED_VERSION in
 # plugins/provider-claude-code/src/bridge/provider-maintenance.ts.
 
@@ -49,11 +50,18 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      # PR runs pin the supported floor so an upstream release cannot turn an
+      # unrelated bridge PR red; the daily and manual runs track the newest CLI.
       - name: Install the Claude CLI
         env:
           CLAUDE_VERSION: ${{ github.event.inputs.claude-version || 'latest' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ]; then
+            CLAUDE_VERSION=$(sed -nE 's/^export const CLAUDE_MINIMUM_SUPPORTED_VERSION = "([^"]+)";$/\1/p' plugins/provider-claude-code/src/bridge/provider-maintenance.ts)
+            test -n "$CLAUDE_VERSION"
+          fi
           npm install --prefix "$RUNNER_TEMP/claude" --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_VERSION}"
           bin="$RUNNER_TEMP/claude/node_modules/.bin/claude"
           "$bin" --version

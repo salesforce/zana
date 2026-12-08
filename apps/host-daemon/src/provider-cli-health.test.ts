@@ -987,6 +987,6 @@ describe('Claude Code minimum supported version', () => {
       path.resolve(__dirname, '../../../plugins/provider-claude-code/src/bridge/provider-maintenance.ts'),
       'utf8'
     );
-    expect(/CLAUDE_MINIMUM_SUPPORTED_VERSION = "([^"]+)"/.exec(source)?.[1]).toBe(CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION);
+    expect(/CLAUDE_MINIMUM_SUPPORTED_VERSION\s*=\s*["']([^"']+)["']/.exec(source)?.[1]).toBe(CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION);
   });
 });
