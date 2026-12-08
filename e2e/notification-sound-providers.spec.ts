@@ -4,7 +4,10 @@ import { test, expect } from './fixtures/app.js';
 import { stubNativeDialogs, stubOpenDialog } from './sdk/native-dialog.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 
-test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPromptDismissed: true, agentSoundNeedsYou: true } });
+test.use({
+  launchEnv: { ZCC_FAKE_PROVIDER: '1' },
+  initialConfig: { sponsorPromptDismissed: true, agentSoundNeedsYou: true, pluginFolderInstallEnabled: true },
+});
 
 test('sound providers share Settings, inspect safely, activate exclusively and survive reload/removal', async ({ app, home }, info) => {
   test.setTimeout(120_000);
