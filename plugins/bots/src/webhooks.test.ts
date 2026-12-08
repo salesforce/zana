@@ -133,6 +133,26 @@ describe('bot webhook routines', () => {
     expect(await harness.runCli(['webhook', 'resume', bot, created.id], { threadId: undefined })).toMatchObject({ exitCode: 0 });
   });
 
+  test('explains invalid CLI actions and lists webhooks without exposing the secret', async () => {
+    const { harness } = await load();
+    expect(await harness.runCli(['webhook'])).toMatchObject({ exitCode: 1, stderr: expect.stringContaining('zcc bots webhook add') });
+    expect(await harness.runCli(['webhook', 'unknown', bot])).toMatchObject({ exitCode: 1, stderr: expect.stringContaining('zcc bots webhook add') });
+    expect(await harness.runCli(['webhook', 'list', bot])).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('No webhook routines.') });
+    const created = await harness.callRpc('addWebhook', { bot, routine }) as WebhookCreated;
+    const listed = await harness.runCli(['webhook', 'list', bot]);
+    expect(listed.stdout).toContain(created.url);
+    expect(listed.stdout).not.toContain(created.secret);
+  });
+
+  test('refuses to bind a legacy bot identity after its Project changes', async () => {
+    const { zcc } = makeHost();
+    const saved = newBot({ name: 'Hook Bot', projectId }, bot, 100);
+    await zcc.storage.kv.set('bots:v1', [saved]);
+    const store = new BotStore(zcc.storage.kv);
+    await store.update(bot, { projectId: 'project-two' });
+    await expect(store.ensureInstance(saved)).rejects.toThrow('The bot changed.');
+  });
+
   test('rejects malformed and unauthorized deliveries, and cancels queued work on pause', async () => {
     const { harness, inference } = await load();
     const created = await harness.callRpc('addWebhook', { bot, routine }) as WebhookCreated;
