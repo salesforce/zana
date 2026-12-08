@@ -218,6 +218,19 @@ describe('normalizeConfig — window state', () => {
       windowBounds: { x: 10, y: 20, width: 1000, height: 700 }
     });
   });
+
+  it('preserves a safe-integer displayId on windowBounds and drops invalid values', () => {
+    expect(
+      normalizeConfig({ windowBounds: { x: -436, y: -1415, width: 1400, height: 900, displayId: 2077751018 } })
+    ).toMatchObject({
+      windowBounds: { x: -436, y: -1415, width: 1400, height: 900, displayId: 2077751018 }
+    });
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, '2' as unknown as number]) {
+      expect(
+        normalizeConfig({ windowBounds: { x: 0, y: 0, width: 1000, height: 700, displayId: bad } }).windowBounds
+      ).toEqual({ x: 0, y: 0, width: 1000, height: 700 });
+    }
+  });
 });
 
 describe('normalizeConfig — plugin view window state', () => {

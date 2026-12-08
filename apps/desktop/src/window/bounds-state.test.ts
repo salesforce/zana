@@ -247,6 +247,9 @@ describe('createBoundsStateController', () => {
 });
 
 describe('restoreWindowState', () => {
+  const macbook: DisplayWorkArea = { id: 10, workArea: { x: 0, y: 38, width: 1512, height: 944 } };
+  const dellAbove: DisplayWorkArea = { id: 20, workArea: { x: -436, y: -1415, width: 2560, height: 1415 } };
+
   it('relocates stale bounds and clamps dimensions to target work area', () => {
     expect(restoreWindowState({ x: 5000, y: 0, width: 2000, height: 1000 }, undefined, [primary, secondary], primary)).toMatchObject({
       bounds: { x: 0, y: 0, width: 1440, height: 900 }
@@ -267,4 +270,260 @@ describe('restoreWindowState', () => {
     });
   });
 
+  it('restores onto a negative-Y offset-X secondary display above primary', () => {
+    expect(
+      restoreWindowState(
+        { x: -300, y: -1200, width: 1400, height: 900, displayId: dellAbove.id },
+        true,
+        [macbook, dellAbove],
+        macbook
+      )
+    ).toEqual({
+      bounds: { x: -300, y: -1200, width: 1400, height: 900 },
+      minWidth: 900,
+      minHeight: 600,
+      maximized: true,
+      displayId: dellAbove.id
+    });
+  });
+
+  it('prefers saved displayId when connected even if normal coordinates are on another display', () => {
+    expect(
+      restoreWindowState(
+        { x: 80, y: 80, width: 1200, height: 800, displayId: dellAbove.id },
+        true,
+        [macbook, dellAbove],
+        macbook
+      )
+    ).toEqual({
+      bounds: { x: -436, y: -1415, width: 1200, height: 800 },
+      minWidth: 900,
+      minHeight: 600,
+      maximized: true,
+      displayId: dellAbove.id
+    });
+  });
+
+  it('falls back to coordinate overlap when saved displayId changed, and to primary when display is missing', () => {
+    const repluggedDell: DisplayWorkArea = { id: 99, workArea: dellAbove.workArea };
+    expect(
+      restoreWindowState(
+        { x: -200, y: -1100, width: 1200, height: 800, displayId: dellAbove.id },
+        false,
+        [macbook, repluggedDell],
+        macbook
+      )
+    ).toMatchObject({
+      bounds: { x: -200, y: -1100, width: 1200, height: 800 },
+      displayId: repluggedDell.id
+    });
+
+    expect(
+      restoreWindowState(
+        { x: -200, y: -1100, width: 1200, height: 800, displayId: dellAbove.id },
+        false,
+        [macbook],
+        macbook
+      )
+    ).toMatchObject({
+      bounds: { x: 0, y: 38, width: 1200, height: 800 },
+      displayId: macbook.id
+    });
+  });
+
+  it('nudges partly off-screen windows into the target display instead of snapping to top-left', () => {
+    // Slightly past left edge of negative-coordinate display: keep Y, clamp X only.
+    expect(
+      restoreWindowState(
+        { x: -480, y: -1100, width: 1400, height: 800, displayId: dellAbove.id },
+        false,
+        [macbook, dellAbove],
+        macbook
+      )
+    ).toMatchObject({
+      bounds: { x: -436, y: -1100, width: 1400, height: 800 },
+      displayId: dellAbove.id
+    });
+
+    // Slightly past right and bottom edges of secondary display: nudge back inside workArea.
+    expect(
+      restoreWindowState(
+        { x: 1000, y: -700, width: 1400, height: 800, displayId: dellAbove.id },
+        false,
+        [macbook, dellAbove],
+        macbook
+      )
+    ).toMatchObject({
+      bounds: { x: 724, y: -800, width: 1400, height: 800 },
+      displayId: dellAbove.id
+    });
+  });
+});
+
+describe('multi-monitor persistence and restoration', () => {
+  const macbook: DisplayWorkArea = { id: 10, workArea: { x: 0, y: 38, width: 1512, height: 944 } };
+  const dellAbove: DisplayWorkArea = { id: 20, workArea: { x: -436, y: -1415, width: 2560, height: 1415 } };
+  const getDisplays = () => ({ displays: [macbook, dellAbove], primary: macbook });
+
+  it('records displayId on normal moves and fullscreen transitions', () => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    const controller = createBoundsStateController({
+      win: windowStub({
+        getNormalBounds: () => ({ x: -200, y: -1200, width: 1200, height: 800 }),
+        getBounds: () => ({ x: -200, y: -1200, width: 1200, height: 800 })
+      }),
+      getDisplays,
+      write
+    });
+    controller.scheduleBounds();
+    vi.advanceTimersByTime(400);
+    expect(write).toHaveBeenLastCalledWith({
+      windowBounds: { x: -200, y: -1200, width: 1200, height: 800, displayId: dellAbove.id },
+      windowMaximized: false
+    });
+
+    controller.beginFullscreenTransition();
+    expect(write).toHaveBeenLastCalledWith({
+      windowBounds: { x: -200, y: -1200, width: 1200, height: 800, displayId: dellAbove.id },
+      windowMaximized: false
+    });
+  });
+
+  it('persists external display when zoomed on secondary monitor even if normal bounds were on primary', () => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    let liveBounds = { x: 80, y: 80, width: 1200, height: 800 };
+    let zoomed = false;
+    const controller = createBoundsStateController({
+      win: windowStub({
+        isMaximized: () => zoomed,
+        getNormalBounds: () => ({ x: 80, y: 80, width: 1200, height: 800 }),
+        getBounds: () => liveBounds
+      }),
+      initialBounds: { x: 80, y: 80, width: 1200, height: 800, displayId: macbook.id },
+      getDisplays,
+      write
+    });
+
+    // User moves/zooms Zana onto the external Dell monitor above the MacBook.
+    liveBounds = { ...dellAbove.workArea };
+    zoomed = true;
+    controller.setMaximized(true);
+
+    expect(write).toHaveBeenLastCalledWith({
+      windowBounds: { x: -436, y: -1415, width: 1200, height: 800, displayId: dellAbove.id },
+      windowMaximized: true
+    });
+
+    // Next restart restores directly onto the Dell display and maximizes there.
+    const savedState = write.mock.calls.at(-1)?.[0];
+    expect(
+      restoreWindowState(savedState.windowBounds, savedState.windowMaximized, [macbook, dellAbove], macbook)
+    ).toEqual({
+      bounds: { x: -436, y: -1415, width: 1200, height: 800 },
+      minWidth: 900,
+      minHeight: 600,
+      maximized: true,
+      displayId: dellAbove.id
+    });
+  });
+
+  it('tracks moving an already-zoomed window onto another monitor and flushes on close without maximize event', () => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    let liveBounds = { ...macbook.workArea };
+    const controller = createBoundsStateController({
+      win: windowStub({
+        isMaximized: () => true,
+        getNormalBounds: () => ({ x: 80, y: 80, width: 1200, height: 800 }),
+        getBounds: () => liveBounds
+      }),
+      initialBounds: { x: 80, y: 80, width: 1200, height: 800, displayId: macbook.id },
+      initialMaximized: false,
+      getDisplays,
+      write
+    });
+
+    // Same display move while zoomed is a no-op.
+    controller.scheduleBounds();
+    vi.advanceTimersByTime(400);
+    expect(write).not.toHaveBeenCalled();
+
+    // Window tiled/moved onto external Dell while zoomed (no maximize event emitted).
+    liveBounds = { ...dellAbove.workArea };
+    controller.scheduleBounds();
+    vi.advanceTimersByTime(400);
+    expect(write).toHaveBeenLastCalledWith({
+      windowBounds: { x: -436, y: -1415, width: 1200, height: 800, displayId: dellAbove.id },
+      windowMaximized: false
+    });
+
+    // Closing detects native zoom and persists both maximized state and external display.
+    controller.flushForClose();
+    expect(write).toHaveBeenLastCalledWith({
+      windowBounds: { x: -436, y: -1415, width: 1200, height: 800, displayId: dellAbove.id },
+      windowMaximized: true
+    });
+  });
+
+  it('preserves exact normal coordinates when maximizing on the same display', () => {
+    const write = vi.fn();
+    const controller = createBoundsStateController({
+      win: windowStub({
+        isMaximized: () => true,
+        getNormalBounds: () => ({ x: 80, y: 120, width: 1100, height: 700 }),
+        getBounds: () => ({ ...macbook.workArea })
+      }),
+      initialBounds: { x: 80, y: 120, width: 1100, height: 700 },
+      getDisplays,
+      write
+    });
+    controller.setMaximized(true);
+    expect(write).toHaveBeenLastCalledWith({
+      windowBounds: { x: 80, y: 120, width: 1100, height: 700, displayId: macbook.id },
+      windowMaximized: true
+    });
+  });
+
+  it('retains displayId through restore and re-applies setBounds once on cross-DPI drift', () => {
+    const write = vi.fn();
+    const target = { x: -436, y: -1415, width: 1200, height: 800 };
+    let actual = { x: 0, y: 0, width: 1200, height: 800 };
+    const setBounds = vi.fn((next) => {
+      // Simulate first cross-DPI move drifting in coordinates, second call landing exactly.
+      actual = setBounds.mock.calls.length === 1 ? { ...next, x: next.x + 100 } : { ...next };
+    });
+    const maximize = vi.fn();
+    const controller = createBoundsStateController({
+      win: windowStub({
+        setBounds,
+        getBounds: () => actual,
+        maximize
+      }),
+      restorePending: true,
+      getDisplays,
+      write
+    });
+
+    controller.restore({ bounds: target, maximized: true, displayId: dellAbove.id });
+    expect(setBounds).toHaveBeenCalledTimes(2);
+    expect(setBounds).toHaveBeenNthCalledWith(1, target);
+    expect(setBounds).toHaveBeenNthCalledWith(2, target);
+    expect(maximize).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+
+    // When getBounds already matches on the first setBounds, do not call it twice.
+    setBounds.mockClear();
+    setBounds.mockImplementation((next) => { actual = { ...next }; });
+    controller.restore({ bounds: target, maximized: false, displayId: dellAbove.id });
+    expect(setBounds).toHaveBeenCalledTimes(1);
+
+    // Subsequent maximize flush retains the restored displayId.
+    controller.setMaximized(true);
+    expect(write).toHaveBeenLastCalledWith({
+      windowBounds: { ...target, displayId: dellAbove.id },
+      windowMaximized: true
+    });
+  });
 });

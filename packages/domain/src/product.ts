@@ -2203,7 +2203,7 @@ export interface AppConfig {
   projectSidebarNavHidden?: string[];
   /** Nav sidebar width in px. Absent ⇒ CSS default (256). Clamped [256, 480]. */
   sidebarWidth?: number;
-  windowBounds?: { x?: number; y?: number; width: number; height: number };
+  windowBounds?: { x?: number; y?: number; width: number; height: number; displayId?: number };
   /** macOS Option-green zoom/maximize state; native fullscreen is never restored. */
   windowMaximized?: boolean;
   /**
@@ -2212,13 +2212,13 @@ export interface AppConfig {
    */
   pluginViewWindowBounds?: Record<
     string,
-    { bounds?: { x?: number; y?: number; width: number; height: number }; maximized?: boolean; at: number }
+    { bounds?: { x?: number; y?: number; width: number; height: number; displayId?: number }; maximized?: boolean; at: number }
   >;
   /**
    * Geometry of the last thread view window, shared by every thread so a new
    * one opens where the previous one was. Main owns it.
    */
-  threadViewWindowBounds?: { bounds?: { x?: number; y?: number; width: number; height: number }; maximized?: boolean };
+  threadViewWindowBounds?: { bounds?: { x?: number; y?: number; width: number; height: number; displayId?: number }; maximized?: boolean };
   /** Global default model passed to claude CLI (absent = let claude decide). */
   defaultModel?: 'opus' | 'sonnet' | 'haiku' | 'default';
   /** Global default permission mode for new claude sessions. */
