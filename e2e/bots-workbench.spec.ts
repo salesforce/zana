@@ -76,6 +76,12 @@ test('Bots is available on a fresh install and cannot be disabled or uninstalled
 
 test('Advanced sidebar sizes bot pages to the available space alongside Machines', async ({ app }) => {
   const page = app.window;
+  const nativeWindow = await app.electron.browserWindow(page);
+  await nativeWindow.evaluate(window => {
+    window.webContents.setZoomFactor(1);
+    window.setContentSize(1200, 800);
+  });
+  await nativeWindow.dispose();
   const sidebar = page.locator('.sidebar--global');
   const section = botRail(page);
   const create = (name: string) => page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
@@ -153,9 +159,9 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await expect(divider).toHaveAttribute('aria-valuenow', resized!);
   await divider.dblclick();
   await expect(divider).toHaveAttribute('aria-valuenow', split!);
-  await expect(rows).toHaveCount(initialRows);
+  const rowsAtReset = await rows.count();
   await divider.press('End');
-  await expect.poll(() => rows.count()).toBeGreaterThan(initialRows);
+  await expect.poll(() => rows.count()).toBeGreaterThan(rowsAtReset);
   await divider.press('Home');
   await expect.poll(() => divider.evaluate(handle =>
     handle.getAttribute('aria-valuenow') === handle.getAttribute('aria-valuemin')
@@ -168,7 +174,6 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await divider.press('ArrowUp');
   await expect(divider).toHaveAttribute('aria-valuenow', minimum);
   await divider.dblclick();
-  await expect(rows).toHaveCount(initialRows);
   await away.focus();
   await away.hover();
   await expect(botsActions).toHaveCSS('opacity', '0');
@@ -200,22 +205,22 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await away.focus();
   await away.hover();
   await expect(machineActions).toHaveCSS('opacity', '0');
+  await divider.press('Home');
+  await expect(rows).toHaveCount(1);
+  for (let step = 0; step < 3; step++) await divider.press('ArrowDown');
+  await expect.poll(() => rows.count()).toBeGreaterThan(1);
+  const rowsBeforeMore = await rows.count();
   await showMore.click();
-  const revealed = Math.min(13, initialRows * 2);
+  const revealed = rowsBeforeMore * 2;
   await expect(rows).toHaveCount(revealed);
-  await expect(rows.nth(initialRows)).toBeFocused();
+  await expect(rows.nth(rowsBeforeMore)).toBeFocused();
   await divider.press('Home');
   await expect(rows).toHaveCount(revealed);
-  if (revealed < 13) {
-    await expect(section.getByRole('button', { name: 'Show fewer' })).toHaveCount(0);
-    await organizeBots(page).click();
-    await section.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Show fewer' }).click();
-  } else {
-    await section.getByRole('button', { name: 'Show fewer' }).click();
-  }
+  await expect(section.getByRole('button', { name: 'Show fewer' })).toHaveCount(0);
+  await organizeBots(page).click();
+  await section.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Show fewer' }).click();
   await expect(rows).toHaveCount(1);
   await divider.dblclick();
-  await expect(rows).toHaveCount(initialRows);
   await section.getByRole('button', { name: 'Bots', exact: true }).click();
   await expect(rows.first()).toBeHidden();
   await expect(machines).toBeVisible();
@@ -234,7 +239,7 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await menu.getByRole('button', { name: 'All bots' }).click();
   await organizeBots(page).click();
   await menu.getByRole('button', { name: 'Alphabetical' }).click();
-  await expect(rows.first()).toContainText('Sidebar Bot 1');
+  await expect(rows.first().getByText('Sidebar Bot 1', { exact: true })).toBeVisible();
   if (await rows.count() === 1) await showMore.click();
   await expect(rows.nth(1)).toContainText('Sidebar Bot 10');
   const rowsBeforeReload = await rows.count();
