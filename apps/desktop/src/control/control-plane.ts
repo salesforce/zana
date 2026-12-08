@@ -115,6 +115,8 @@ function constantTimeEqual(a: string, b: string): boolean {
  * handlers use — main authorizes, the CLI just asks.
  */
 export interface ControlPlaneDeps {
+  /** Live app config for the process-local plugin service (install-policy opt-in). */
+  getAppConfig?: () => { pluginFolderInstallEnabled?: boolean };
   requestPluginToolApproval?: (input: unknown) => Promise<PluginApprovalResult>;
   respondInteraction?: (input: unknown, actor: import('@zana-ai/zcc-domain').InteractionActor, source: string) => Promise<unknown>;
   invokeSharedProduct?: (input: unknown) => Promise<unknown>;
@@ -520,6 +522,9 @@ let controlPlanePluginService: Awaited<
   ReturnType<typeof import('@zana-ai/zcc-server/plugins/plugin-service')['createPluginService']>
 > | null = null;
 
+/** Latest config reader; the cached fallback service reads it at call time. */
+let fallbackAppConfig: (() => { pluginFolderInstallEnabled?: boolean }) | undefined;
+
 async function ensureFallbackPluginService(): Promise<NonNullable<typeof controlPlanePluginService>> {
   if (controlPlanePluginService) return controlPlanePluginService;
   const { createPluginService, defaultBundledRoot, defaultPluginDataDir } = await import(
@@ -531,6 +536,7 @@ async function ensureFallbackPluginService(): Promise<NonNullable<typeof control
   controlPlanePluginService = createPluginService({
     dataDir: defaultPluginDataDir(),
     bundledRoot: defaultBundledRoot(),
+    getAppConfig: () => fallbackAppConfig?.() ?? {},
     onAgentCapabilitiesChanged: (contributors) => {
       void applyPluginAgentCapabilities(contributors);
     }
@@ -545,6 +551,7 @@ export async function dispatchOp(
   caller: { class: CallerClass; sessionId?: string } = { class: 'operator' }
 ): Promise<Result<unknown>> {
   const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+  if (deps.getAppConfig) fallbackAppConfig = deps.getAppConfig;
   // Per-field size caps for the values that flow to a live TTY / argv verbatim.
   // The 256KB line cap bounds memory, but a quarter-MB shoved at a prompt or
   // into a pty write is a nuisance/escape vector; keep these well under it.

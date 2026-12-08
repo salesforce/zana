@@ -23,6 +23,7 @@ import { registerThreadContextTarget } from './thread-context-target.js';
 import { ComposerApiContext } from './plugin-composer-api.js';
 import { resolveIcon } from '../lib/resolveIcon.js';
 import { CREATE_PLUGIN_PROMPT } from '../lib/create-resource-prompts.js';
+import { PLUGIN_CREATE_UI_ENABLED } from '../lib/plugin-create-ui.js';
 
 export function PluginComposerChrome({
   scope,
@@ -33,7 +34,7 @@ export function PluginComposerChrome({
   focus,
   familyId,
   providerId,
-  allowCreatePlugin = false, // Create plugin hidden while installs are restricted (issue #1053)
+  allowCreatePlugin = PLUGIN_CREATE_UI_ENABLED,
   children
 }: {
   scope: PluginComposerScope;

@@ -323,6 +323,16 @@ export function registerExtensionsIpc(): void {
           }
           return { ok: true, value: { id } };
         }
+        // Registry-channel releases are not entries of a seeded catalog, so a FRESH
+        // install is refused (fail closed). An UPDATE of an already-installed
+        // extension stays ungated: it only moves bytes the user already trusted.
+        if (!ctx.extensionEntries.some((e) => e.id === source.id)) {
+          const violation = installPolicyViolation(
+            { kind: 'catalog', marketplaceSource: 'registry-channel', entryId: source.id },
+            store.getConfig().pluginFolderInstallEnabled === true
+          );
+          if (violation) return { ok: false, code: 'INSTALL_POLICY', message: violation };
+        }
         const resolved = await resolveMarketplaceRelease(source.id, ctx.logMainError);
         if (!resolved) {
           return {

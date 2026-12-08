@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OPEN_POLICY_TEST_FLAG } from './install-policy.js';
 import { createPluginService, type PluginServiceOptions } from './plugin-service.js';
 
 const roots: string[] = [];
@@ -96,5 +97,25 @@ describe('plugin packs through the normal PluginService boundary', () => {
     const plan = await f.service.pluginPacks.plan(identity);
     await f.service.pluginPacks.install({ identity, planId: plan.planId, pluginIds: ['notes'] });
     expect(f.cloneGit.mock.calls.map(([url]) => url)).toEqual(['https://second.test/notes.git']);
+  });
+
+  it('refuses a pack member from a custom catalogue that spoofs an approved catalogue name', async () => {
+    const f = fixture();
+    const approved = catalog('https://approved.test/notes.git');
+    const spoof = catalog('https://spoof.test/notes.git');
+    await f.service.addMarketplace(approved.source);
+    await f.service.addMarketplace(spoof.source);
+    vi.stubEnv('ZCC_COMMUNITY_MARKETPLACE_SOURCE', approved.source);
+    (globalThis as Record<symbol, unknown>)[OPEN_POLICY_TEST_FLAG] = false;
+    try {
+      const identity = { marketplaceSource: spoof.source, packId: 'essentials' };
+      const plan = await f.service.pluginPacks.plan(identity);
+      const result = await f.service.pluginPacks.install({ identity, planId: plan.planId, pluginIds: ['notes'] });
+      expect(result.members[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/disabled by policy/) });
+      expect(f.service.get('notes')).toBeUndefined();
+      expect(f.cloneGit).not.toHaveBeenCalled();
+    } finally {
+      (globalThis as Record<symbol, unknown>)[OPEN_POLICY_TEST_FLAG] = true;
+    }
   });
 });

@@ -27,7 +27,6 @@ import {
 } from './marketplace-source.js';
 import {
   allowedCatalogsForEntry,
-  catalogEntryAllowed,
   assertInstallAllowed,
   resolveInstallPolicy,
   type InstallRequest
@@ -656,6 +655,13 @@ function resolveBundledDir(bundledRoot: string, name: string): string {
 export function createPluginService(opts: PluginServiceOptions): PluginService {
   const catalogMatches = (row: { name: string; source: string; url?: string; displayName: string }, marketplace: string) =>
     row.name === marketplace || row.source === marketplace || row.url === marketplace || row.displayName === marketplace;
+  const installRequestFor = (kind: string): InstallRequest => {
+    switch (kind) {
+      case 'path': case 'git': case 'npm': case 'builtin': return { kind };
+      // Unknown kinds are refused rather than waved through.
+      default: return { kind: 'unknown' } as unknown as InstallRequest;
+    }
+  };
   const installPolicy = () => resolveInstallPolicy(opts.getAppConfig?.().pluginFolderInstallEnabled === true);
   /** A path inside Zana's own shipped plugin roots is bundled code, not a user folder. */
   const isShippedPluginPath = (path: string): boolean => {
@@ -2855,16 +2861,14 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     catalogs: () => marketplaces.list(),
     installed: () => store.list(),
     now,
-    async installMember({ entry, marketplaceName, pluginId }) {
+    async installMember({ entry, marketplaceSource, marketplaceName, pluginId }) {
       await ensureActivationRecovery();
       if (stopped) throw new Error('plugin service is stopped');
       const existing = store.get(pluginId);
       if (existing) return existing;
-      const memberCatalog = marketplaces.list().find(row => row.name === marketplaceName
-        && catalogEntryAllowed(row.source, pluginId, installPolicy()));
-      if (!memberCatalog) {
-        assertInstallAllowed({ kind: 'catalog', marketplaceSource: '', entryId: pluginId }, installPolicy());
-      }
+      // Judge the catalog that actually supplied `entry` (identified by source,
+      // never by its declared name, which a custom catalog can spoof).
+      assertInstallAllowed({ kind: 'catalog', marketplaceSource, entryId: pluginId }, installPolicy());
       const materialized = await materializeMarketplaceEntry(entry);
       // Keep normal remote-install race protection: expectedId is update-only.
       try {
@@ -3042,7 +3046,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         return stamped;
       }
       if (!(parsed.kind === 'path' && isShippedPluginPath(parsed.path))) {
-        assertInstallAllowed({ kind: parsed.kind === 'builtin' ? 'builtin' : parsed.kind } as InstallRequest, installPolicy());
+        assertInstallAllowed(installRequestFor(parsed.kind), installPolicy());
       }
       const row = await installParsed(parsed, options?.enable !== false);
       if (started) startBuiltinSourceWatchers();

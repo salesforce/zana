@@ -1,4 +1,5 @@
 import { product } from '../../lib/product-client.js';
+import { PLUGIN_CREATE_UI_ENABLED } from '../../lib/plugin-create-ui.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
 import { DelayedStencilList } from '../../components/ui/Skeleton.js';
 /**
@@ -82,9 +83,9 @@ export function MarketplaceView({
   const creating = searchParams.get('view') === 'create';
   const authorKeyParam = searchParams.get('author');
   const [prompt, setPrompt] = useState(CREATE_PLUGIN_PROMPT);
-  const [composing, setComposing] = useState(false && creating) // Create a plugin hidden (issue 1053);
+  const [composing, setComposing] = useState(PLUGIN_CREATE_UI_ENABLED && creating);
   const [heroRequest, setHeroRequest] = useState<{ nonce: number; seed?: string } | null>(() =>
-    creating ? { nonce: nextComposerRequestNonce(), seed: CREATE_PLUGIN_PROMPT } : null
+    PLUGIN_CREATE_UI_ENABLED && creating ? { nonce: nextComposerRequestNonce(), seed: CREATE_PLUGIN_PROMPT } : null
   );
   const [entries, setEntries] = useState<MarketplaceEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -10,6 +10,7 @@ Invariants:
 - Opens Creator agent (`builtin:ext-creator`, `baseProfile: claude`, `permissionMode: acceptEdits`) bounded to working dir.
 - Agent output INERT until main path-installs via `PluginService`.
 - No "trust local" fast-path; same install/enable confirm as any plugin.
+- Path installs (incl. this one and `zcc plugin install .`) are refused unless the user enabled Settings → Experimental → Install plugins from a local folder; git/npm/archive/custom-catalog are always refused.
 
 Why: Scaffold includes `AGENTS.md`/`CLAUDE.md` for orient + trust boundary + `zcc plugin dev` loop. Local stored beside install in `local.json` (`discovery.markLocal`/`getLocalRecord`/`clearLocal`, keyed id → `{ workingDir }`), never inside plugin dir.
 
@@ -73,6 +74,7 @@ Verification: `plugin-service.externalized.test.ts`, `plugin-source-repair.test.
 Invariants:
 - CLI `scripts/postbuild.mjs` includes esbuild's platform binaries and SDK app facade/types in `dist/`; `extraResources` copies complete tree.
 - Scaffolds teach in `AGENTS.md`, `CLAUDE.md`, and `LIVE_TEST.md`; skills `zcc-plugin-authoring` / `extension-creator` aligned.
+- Path install is gated by the folder-install opt-in; live verification (`e2e/plugin-authoring-live.spec.ts`, manual) must enable it first.
 - `plugin dev --once` must return nonzero on failure; reload HTTP ack insufficient (PluginService preserves last-good generation).
 
 Why: Repo-local CLI test can hide missing packaged dependencies.

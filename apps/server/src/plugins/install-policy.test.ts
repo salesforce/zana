@@ -34,6 +34,18 @@ describe('install policy', () => {
     expect(() => assertInstallAllowed({ kind }, folder)).toThrow(/disabled by policy/);
   });
 
+  it('refuses (fails closed) an unknown install kind', () => {
+    expect(() => assertInstallAllowed({ kind: 'bogus' } as never, folder)).toThrow(InstallPolicyError);
+  });
+
+  it('official override replaces the trusted official source; off falls back to the default', () => {
+    const custom = resolveInstallPolicy(false, { ZCC_OFFICIAL_MARKETPLACE_URL: 'https://mirror.example/m.json' } as NodeJS.ProcessEnv);
+    expect(custom.officialSource).toContain('mirror.example');
+    expect(catalogEntryAllowed(DEFAULT_OFFICIAL_MARKETPLACE_URL, 'x', custom)).toBe(false);
+    const off = resolveInstallPolicy(false, { ZCC_OFFICIAL_MARKETPLACE_URL: 'off' } as NodeJS.ProcessEnv);
+    expect(catalogEntryAllowed(DEFAULT_OFFICIAL_MARKETPLACE_URL, 'x', off)).toBe(true);
+  });
+
   it('allows path and create-local only with the experimental opt-in, and names it in the error', () => {
     for (const kind of ['path', 'create-local'] as const) {
       expect(() => assertInstallAllowed({ kind }, locked)).toThrow(/Install plugins from a local folder/);

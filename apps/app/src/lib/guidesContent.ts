@@ -12,7 +12,7 @@ A plugin is your own panel or tool, running inside Zana.
 
 Creating plugins from the app is turned off, and new plugins install only from
 built-in plugins and approved catalogs. Installing from a local folder is an
-experimental option in **Settings → Development**. Git, npm, archive and custom
+experimental option in **Settings → Experimental → Install plugins from a local folder**. Git, npm, archive and custom
 catalog installs are refused. Installed plugins keep running.
 
 ## Submit to a marketplace

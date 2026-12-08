@@ -221,4 +221,6 @@ zcc marketplace add https://<PUBLIC_BASE_URL>/marketplace/v1/marketplace.json
 zcc marketplace install tasks@official
 ```
 
+Installing from a folder is refused unless **Settings → Experimental → Install plugins from a local folder** is on.
+
 A one-release shim still reads legacy `extension.json` directories.

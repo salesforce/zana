@@ -684,6 +684,8 @@ zcc marketplace ls
 zcc plugin install tasks
 ```
 
+Installing from a folder is refused unless **Settings → Experimental → Install plugins from a local folder** is on.
+
 Bundled plugin names resolve to the installed Zana release, without a network
 download. Bundled IDs cannot be replaced by Git/npm/catalog packages and update
 with Zana releases. `plugin outdated` / `plugin update` target independent

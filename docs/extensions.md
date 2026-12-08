@@ -121,11 +121,8 @@ installed artifact.
 
 Catalog Git subdirectories and tag prefixes are recorded at installation, so an
 installed plugin can still update when its catalog is removed or edited. Direct
-Git sources support the same monorepo options, for example:
-
-```sh
-zcc plugin install 'git:https://example.com/team/plugins.git@semver:^1.0.0#subdir=plugins%2Fnotes&tagPrefix=notes-'
-```
+Git sources (`zcc plugin install 'git:…'`) are refused; use an approved catalog
+entry instead.
 
 Older catalog Git installs that lack recorded subdirectory metadata show a
 reinstall notice instead of guessing their update source.
@@ -296,5 +293,7 @@ zcc plugin reload <id>
 zcc marketplace add https://<PUBLIC_BASE_URL>/marketplace/v1/marketplace.json
 zcc plugin install tasks
 ```
+
+Installing from a folder is refused unless **Settings → Experimental → Install plugins from a local folder** is on.
 
 A one-release shim still reads legacy `extension.json` directories.

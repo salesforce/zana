@@ -41,3 +41,20 @@ it('ignores a late config result after unmount', async () => {
   await act(async () => { resolve({ pluginFolderInstallEnabled: true }); await Promise.resolve(); });
   expect(result.current).toBe(false);
 });
+
+it('treats a null config result as off', async () => {
+  h.get.mockResolvedValue(null);
+  const { result } = renderHook(() => useFolderInstallEnabled());
+  await act(async () => { await Promise.resolve(); });
+  expect(result.current).toBe(false);
+  act(() => h.listener!(null));
+  expect(result.current).toBe(false);
+});
+
+it('ignores a config change delivered after unmount', async () => {
+  h.get.mockResolvedValue({});
+  const { result, unmount } = renderHook(() => useFolderInstallEnabled());
+  unmount();
+  act(() => h.listener!({ pluginFolderInstallEnabled: true }));
+  expect(result.current).toBe(false);
+});

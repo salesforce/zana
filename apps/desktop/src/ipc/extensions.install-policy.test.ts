@@ -87,3 +87,26 @@ it('adoptLocal/adoptLocalGit proceed when the policy is open', async () => {
   expect(cloneProject).toHaveBeenCalledOnce();
   expect(await handlers.get(IPC.extensions.adoptLocal)!()).toMatchObject({ code: 'NO_WINDOW' });
 });
+
+const resolveRelease = vi.hoisted(() => vi.fn());
+vi.mock('@zana-ai/zcc-server/services/extensions/extension-registry', async (orig) => ({
+  ...(await orig<object>()), resolveMarketplaceRelease: resolveRelease, applyRelease: vi.fn()
+}));
+
+it('registry-channel marketplace install of a non-installed id is refused before resolving', async () => {
+  const result = await install({ kind: 'marketplace', id: 'not-a-catalog-entry' });
+  expect(result).toMatchObject({ ok: false, code: 'INSTALL_POLICY' });
+  expect(resolveRelease).not.toHaveBeenCalled();
+});
+
+it('registry-channel update of an already-installed id is not policy-gated', async () => {
+  handlers.clear();
+  bindIpcCtx({ safeHandle: (c: string, h: (...a: any[]) => any) => handlers.set(c, h),
+    runtimeSupervisor: { installPlugin }, mainWindow: () => null,
+    extensionEntries: [{ id: 'installed-ext' }], builtinIds: new Set(), safeSend() {}, logMainError() {} } as any);
+  registerExtensionsIpc();
+  resolveRelease.mockResolvedValue(null);
+  const result = await install({ kind: 'marketplace', id: 'installed-ext' });
+  expect(result).toMatchObject({ ok: false, code: 'NOT_FOUND' });
+  expect(resolveRelease).toHaveBeenCalledOnce();
+});

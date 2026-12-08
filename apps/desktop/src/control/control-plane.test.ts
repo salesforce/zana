@@ -407,6 +407,50 @@ describe('dispatchOp', () => {
     } finally { vi.doUnmock('@zana-ai/zcc-server/plugins/plugin-service'); }
   });
 
+  it('wires live app config into the fallback plugin service and passes policy errors through verbatim', async () => {
+    vi.resetModules();
+    let captured: (() => { pluginFolderInstallEnabled?: boolean }) | undefined;
+    const message = 'Installing a plugin from a local folder is disabled by policy. Enable "Install plugins from a local folder" in Settings > Experimental to install from a folder.';
+    vi.doMock('@zana-ai/zcc-server/plugins/plugin-service', () => ({
+      defaultPluginDataDir: () => '/isolated-plugin-fixture',
+      defaultBundledRoot: () => '/isolated-bundled-fixture',
+      createPluginService: (opts: { getAppConfig?: () => { pluginFolderInstallEnabled?: boolean } }) => {
+        captured = opts.getAppConfig;
+        return {
+          install: async () => { if (!captured?.().pluginFolderInstallEnabled) throw new Error(message); return { id: 'fixture' }; },
+          addMarketplace: async () => ({})
+        };
+      }
+    }));
+    try {
+      const mod = await import('./control-plane.js');
+      const config = { pluginFolderInstallEnabled: false };
+      const deps = makeDeps({ getAppConfig: () => config });
+      expect(await mod.dispatchOp('plugin.install', { source: 'path:/x' }, deps)).toEqual({ ok: false, code: 'PLUGIN_ERROR', message });
+      config.pluginFolderInstallEnabled = true;
+      expect(await mod.dispatchOp('plugin.install', { source: 'path:/x' }, deps)).toEqual({ ok: true, value: { id: 'fixture' } });
+      expect(captured).toBeTypeOf('function');
+    } finally { vi.doUnmock('@zana-ai/zcc-server/plugins/plugin-service'); vi.resetModules(); }
+  });
+
+  it('defaults the fallback plugin service to a closed policy when no app config reader is supplied', async () => {
+    vi.resetModules();
+    let captured: (() => { pluginFolderInstallEnabled?: boolean }) | undefined;
+    vi.doMock('@zana-ai/zcc-server/plugins/plugin-service', () => ({
+      defaultPluginDataDir: () => '/isolated-plugin-fixture',
+      defaultBundledRoot: () => '/isolated-bundled-fixture',
+      createPluginService: (opts: { getAppConfig?: () => { pluginFolderInstallEnabled?: boolean } }) => {
+        captured = opts.getAppConfig;
+        return { install: async () => ({ id: 'fixture' }) };
+      }
+    }));
+    try {
+      const mod = await import('./control-plane.js');
+      expect(await mod.dispatchOp('plugin.install', { source: 'path:/x' }, makeDeps())).toMatchObject({ ok: true });
+      expect(captured?.()).toEqual({});
+    } finally { vi.doUnmock('@zana-ai/zcc-server/plugins/plugin-service'); vi.resetModules(); }
+  });
+
   it('returns SDK command errors without falling back to a different plugin runtime', async () => {
     const fail = vi.fn(async () => { throw new Error('product server disconnected'); });
     const fallback = { cliContributions: vi.fn(), runCliCommand: vi.fn() };

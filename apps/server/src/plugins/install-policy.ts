@@ -73,8 +73,9 @@ export function resolveInstallPolicy(
 ): InstallPolicy {
   return {
     folderInstallEnabled,
-    // The shipped default is always trusted, so an env override cannot silently
-    // swap the official feed for an arbitrary one without also being seeded.
+    // ZCC_OFFICIAL_MARKETPLACE_URL REPLACES the trusted official source (the
+    // override is the seeded feed, so it is the one trusted). `off` disables the
+    // override and falls back to the shipped default, which stays trusted.
     officialSource: canonical(resolveOfficialMarketplaceUrl(env) ?? DEFAULT_OFFICIAL_MARKETPLACE_URL),
     communitySource: canonical(resolveCommunityMarketplaceSource(env)),
     internalSource: canonical(resolveInternalMarketplaceSource(env)),
@@ -150,6 +151,10 @@ export function assertInstallAllowed(request: InstallRequest, policy: InstallPol
     case 'marketplace-add':
       if (isSeededSource(request.source, policy)) return;
       return refuse('a custom plugin catalog');
+    default: {
+      const unknown: never = request;
+      return refuse(`an install of unknown kind "${String((unknown as { kind?: unknown }).kind)}"`);
+    }
   }
 }
 

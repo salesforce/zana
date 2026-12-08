@@ -1,6 +1,7 @@
 import { PluginSourceRecovery } from './PluginSourceRecovery.js';
 import { product } from '../../lib/product-client.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
+import { PLUGIN_CREATE_UI_ENABLED } from '../../lib/plugin-create-ui.js';
 import { useCompactLayout } from '@/hooks/useCompactLayout';
 import { MobilePageHeader } from '@/components/MobilePageHeader';
 import { DesktopOnlyPlugin } from './DesktopOnlyPlugin.js';
@@ -356,11 +357,9 @@ export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUp
     <button type="button" role={compact ? undefined : 'menuitem'} className="ext-install-menu-item" onClick={browsePlugins}>
       <Search size={14} /> Browse plugins
     </button>
-    {/* Create a plugin is hidden while plugin installs are restricted (issue 1053).
-    <button type="button" role={compact ? undefined : 'menuitem'} className="ext-install-menu-item" onClick={() => startCreatePlugin()}>
+    {PLUGIN_CREATE_UI_ENABLED && <button type="button" role={compact ? undefined : 'menuitem'} className="ext-install-menu-item" onClick={() => startCreatePlugin()}>
       <Wand2 size={14} /> Create a plugin
-    </button>
-    */}
+    </button>}
     {folderInstallEnabled && <>
     <button
       type="button"
@@ -427,7 +426,7 @@ export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUp
           </div>
           {toolbarExtra}
         </> : undefined}
-        mobileHeader={<MobilePageHeader title="Plugins" primary={undefined /* Create a plugin hidden (issue 1053): <button type="button" className="icon-btn" aria-label="Create a plugin" onClick={() => startCreatePlugin()}><Plus size={20} /></button> */}>
+        mobileHeader={<MobilePageHeader title="Plugins" primary={PLUGIN_CREATE_UI_ENABLED ? <button type="button" className="icon-btn" aria-label="Create a plugin" onClick={() => startCreatePlugin()}><Plus size={20} /></button> : undefined}>
           {installActions}
           {!hasDesktopBridge() && <p className="settings-help">Install from a folder or repository on the instance owner’s desktop.</p>}
           {mobileActions}

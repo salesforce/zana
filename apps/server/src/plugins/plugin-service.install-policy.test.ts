@@ -71,3 +71,54 @@ it('still installs a plugin shipped inside the bundled root from its path', asyn
   const { subject } = service({}, bundled);
   await expect(subject.install(shipped)).resolves.toMatchObject({ id: 'shipped' });
 });
+
+it('refuses an unknown parsed source kind instead of failing open', async () => {
+  const mod = await import('@zana-ai/zcc-domain');
+  const spy = vi.spyOn(mod, 'parsePluginSource').mockReturnValue({ kind: 'weird' } as never);
+  try {
+    const { subject } = service({ pluginFolderInstallEnabled: true });
+    await expect(subject.install('whatever')).rejects.toThrow(/disabled by policy/);
+  } finally { spy.mockRestore(); }
+});
+
+function catalogDir(pluginId = 'notes') {
+  const dir = root();
+  writeFileSync(join(dir, 'marketplace.json'), JSON.stringify({ schemaVersion: 1, name: 'test', displayName: 'Test Catalog', plugins: [{
+    id: pluginId, displayName: 'Notes', description: 'Notes', author: { name: 'Author' }, source: { git: { url: 'https://example.test/notes.git', ref: 'v1.0.0' } }
+  }] }));
+  return `path:${dir}`;
+}
+const cloneGit = async (_url: string, dest: string) => { plugin(dest, 'notes'); return { commit: 'a'.repeat(40), refKind: 'tag' as const }; };
+const open = (value: boolean) => { (globalThis as Record<symbol, unknown>)[OPEN_POLICY_TEST_FLAG] = value; };
+
+it.each(['test', 'Test Catalog'])('refuses a known but untrusted catalog matched by %s', async (marketplace) => {
+  const { subject } = service();
+  open(true);
+  await subject.addMarketplace(catalogDir());
+  open(false);
+  await expect(subject.install(`notes@${marketplace}`)).rejects.toThrow(/disabled by policy/);
+  expect(subject.list()).toEqual([]);
+});
+
+it('refuses a known untrusted catalog matched by its source', async () => {
+  const { subject } = service();
+  const source = catalogDir();
+  open(true);
+  await subject.addMarketplace(source);
+  open(false);
+  await expect(subject.install(`notes@${source}`)).rejects.toThrow(/disabled by policy/);
+});
+
+it('installs from a catalog whose source is the seeded community catalog', async () => {
+  const source = catalogDir();
+  vi.stubEnv('ZCC_COMMUNITY_MARKETPLACE_SOURCE', source);
+  const subject = createPluginService({ dataDir: root(), bundledRoot: root(), getAppConfig: () => ({}), cloneGit });
+  services.push(subject);
+  await subject.addMarketplace(source);
+  await expect(subject.install('notes@test')).resolves.toMatchObject({ id: 'notes' });
+});
+
+it('refuses a folder path that does not exist (shipped-path check fails closed)', async () => {
+  const { subject } = service({}, root());
+  await expect(subject.install(join(root(), 'missing'))).rejects.toThrow(/disabled by policy|local folder/);
+});

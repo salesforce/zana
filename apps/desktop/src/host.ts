@@ -153,7 +153,7 @@ import { MANAGED_WORKTREE_DIR_NAME, PERSONAL_WORKSPACE_DIR_NAME, type MenubarThr
 import { providerCapabilities, harnessFamilyOf, isClaudeProfile, isCodexProfile, isOpenCodeProfile, seedPromptArgs } from '@zana-ai/zcc-domain/launch-provider';
 import { canonicalThreadProviderId, getThreadProvider, personaEffortForProvider } from '@zana-ai/zcc-server/services/threads/thread-provider-catalog';
 import { EXTENSION_PROJECT_CATEGORY, store, scratchWorkspaceRoot, worktreeRoot, worktreeTargetDir } from '@zana-ai/zcc-server/services/projects/store';
-import { installPolicyViolation } from '@zana-ai/zcc-server/plugins/install-policy';
+import { assertGitInstallAllowed, createLocalPolicyRefusal } from './extensions/git-install-gate.js';
 import { electronZccDataDir } from '@zana-ai/zcc-server/electron-data-dir';
 import { resolveModernMcpAllowlist } from '@zana-ai/zcc-server/services/threads/persona-mcp-allowlist';
 import { narrowAutomatedSkillIds, providerSkillAllowlist, resolvePersonaSkillSelection } from '@zana-ai/zcc-server/services/threads/persona-skill-selection';
@@ -3111,6 +3111,8 @@ extProcessHost = new ExtensionProcessHost({
       }
     },
     installExtensionFromGit: async ({ url }) => {
+      /* v8 ignore next -- SDK git-install capability; gate logic unit-tested in git-install-gate.test.ts */
+      assertGitInstallAllowed(store.getConfig().pluginFolderInstallEnabled === true);
       const gitRes = await installFromGit(
         url,
         { onProgress: (line) => safeSend(IPC.extensions.installProgress, line) },
@@ -3242,8 +3244,10 @@ const packAndInstallLocal = async (
 const createLocalExtension = async (
   req: { name: string; description?: string; kind?: unknown }
 ): Promise<Result<CreateLocalExtensionResult>> => {
-  const policyViolation = installPolicyViolation({ kind: 'create-local' }, store.getConfig().pluginFolderInstallEnabled === true);
-  if (policyViolation) return { ok: false, code: 'INSTALL_POLICY', message: policyViolation };
+  /* v8 ignore start -- gate covered by built-Electron E2E e2e/create-local-install-policy.spec.ts; logic unit-tested in git-install-gate.test.ts */
+  const refusal = createLocalPolicyRefusal(store.getConfig().pluginFolderInstallEnabled === true);
+  if (refusal) return refusal;
+  /* v8 ignore stop */
   const name = (req?.name ?? '').trim();
   if (!name) return { ok: false, code: 'BAD_NAME', message: 'A name is required' };
   // Mint an id unique against BOTH installed ids and reserved built-ins so it
@@ -11508,6 +11512,8 @@ async function bootstrapNormal() {
     socketPath: join(controlDir, 'control.sock'),
     tokenPath: join(controlDir, 'control.token'),
     log: (m) => console.log(m),
+    /* v8 ignore next -- wiring read by the control-plane service at call time; consumer unit-tested in control-plane.test.ts */
+    getAppConfig: () => store.getConfig(),
     listProjects: () =>
       store.listProjects().map((p) => ({ id: p.id, name: p.name, tag: p.tag, path: p.path })),
     listTerminals: (projectId?: string) =>

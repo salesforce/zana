@@ -29,6 +29,8 @@ Id: \`${opts.id}\`.
 zcc plugin install .
 \`\`\`
 
+Folder installs need Settings → Experimental → Install plugins from a local folder.
+
 After install the plugin is live. Then, only as needed:
 
 ${isTodos ? '- `npm test` — unit tests, no running app.\n' : ''}- Backend edits: \`zcc plugin reload ${opts.id}\` (\`zcc plugin dev\` optional).
@@ -65,7 +67,7 @@ Use the running ZCC instance. Keep \`ZCC_SERVER_URL\` and \`ZCC_DATA_DIR\`
 pointed at the same instance (normally port 8780; dev uses 8781 and ~/.zcc-dev).
 Do not change session credentials or edit installed-plugin records.
 
-1. Run \`zcc status --json\`, then \`zcc plugin install .\` from this directory.
+1. Run \`zcc status --json\`, then \`zcc plugin install .\` from this directory (needs Settings → Experimental → Install plugins from a local folder).
 2. After edits run \`zcc plugin dev --once\`. It rebuilds the UI and reloads;
    a build or unhealthy reload must return a nonzero exit. Use
    \`zcc plugin logs ${opts.id} -n 50\` to diagnose backend failures.
@@ -88,6 +90,8 @@ function readmeMd(opts: PluginScaffoldFiles): string {
 \`\`\`bash
 zcc plugin install .
 \`\`\`
+
+Folder installs need Settings → Experimental → Install plugins from a local folder.
 
 After install the plugin is live.${isTodos ? ' Then `npm test` (no running app).' : ''} Backend: \`zcc plugin reload ${opts.id}\`. UI watch: optional \`zcc plugin dev\`. Compile: \`zcc plugin build\`.
 
