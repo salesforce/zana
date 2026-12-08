@@ -1,7 +1,7 @@
 // A stand-in for the `claude` CLI in stream-json mode, driven by a JSON step
 // script (FAKE_CLAUDE_SCRIPT). Every stdin line, plus argv and selected env,
 // is appended to FAKE_CLAUDE_RECORD so tests can assert on the client's wire.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const steps = JSON.parse(readFileSync(process.env.FAKE_CLAUDE_SCRIPT, "utf8"));
@@ -9,10 +9,25 @@ const recordFile = process.env.FAKE_CLAUDE_RECORD;
 const record = (value) => {
   if (recordFile) appendFileSync(recordFile, `${JSON.stringify(value)}\n`);
 };
+const argv = process.argv.slice(2);
+// What the client wrote for each path-valued config flag, read at start-up as
+// the real CLI does.
+const configFiles = {};
+for (const flag of ["--mcp-config", "--settings"]) {
+  const at = argv.indexOf(flag);
+  if (at < 0) continue;
+  const file = argv[at + 1];
+  try {
+    configFiles[flag] = { path: file, mode: statSync(file).mode & 0o777, json: JSON.parse(readFileSync(file, "utf8")) };
+  } catch {
+    configFiles[flag] = { path: file, unreadable: true };
+  }
+}
 record({
-  argv: process.argv.slice(2),
+  argv,
   entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT ?? null,
   cwd: process.cwd(),
+  configFiles,
 });
 
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);

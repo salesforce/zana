@@ -41,6 +41,7 @@ import { HostCommandError } from './host-command-error.js';
 import { deliverSubmittedTurn } from './submitted-turn-delivery.js';
 import { ThreadSerialChain } from './thread-serial-chain.js';
 import { syncProviderBridgeRecordDirEnv } from './provider-bridge-record-env.js';
+import { bridgeEnvPassthroughDefaults } from './harness/bridge-env-defaults.js';
 import type { ThreadRuntimeAdapter } from './thread-runtime-types.js';
 import type { ThreadArchiveInput, ThreadResumeInput, ThreadRewindPrepareInput, ThreadWorkInput } from './command-dispatch.js';
 import { packedBridgeBundleDir } from './packed-bridge-dir.js';
@@ -420,8 +421,12 @@ export function createAgentRuntimeAdapter(options: {
       fetchPluginHostArtifact: options.fetchPluginHostArtifact,
       logger: options.artifactCacheLogger
     });
+    const envPassthroughDefaults = options.loadConfig
+      ? bridgeEnvPassthroughDefaults(options.loadConfig(), resolved.envPassthrough)
+      : undefined;
+    const withDefaults = envPassthroughDefaults ? { ...resolved, envPassthroughDefaults } : resolved;
     const environmentRevision = options.getEnvironmentRevision?.();
-    return environmentRevision ? { ...resolved, environmentRevision } : resolved;
+    return environmentRevision ? { ...withDefaults, environmentRevision } : withDefaults;
   }
 
   function effectiveAcpLaunchSpec(providerId: string, bridgeLaunch?: HostBridgeLaunch, providerOptions?: Record<string, unknown>): HostDaemonAcpLaunchSpec | undefined {

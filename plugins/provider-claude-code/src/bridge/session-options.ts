@@ -267,6 +267,14 @@ function isExecutableFile(candidatePath: string): boolean {
   }
 }
 
+function isRegularFile(candidatePath: string): boolean {
+  try {
+    return statSync(candidatePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function resolveExecutableOnPath(
   args: ResolveExecutableOnPathArgs,
 ): string | null {
@@ -335,10 +343,15 @@ function isInsideDirectory(candidate: string, directory: string): boolean {
   return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
 }
 
-function claudeExeTargetFromCmdToken(raw: string, shimDir: string): string | null {
+function npmClaudeTargetFromCmdToken(
+  raw: string,
+  shimDir: string,
+  fileName: string,
+): string | null {
   const hasDp0 = /%~dp0%?|%dp0%/iu.test(raw);
   const stripped = raw.replace(/%~dp0%?/giu, "").replace(/%dp0%/giu, "");
-  if (stripped.includes("%") || !/claude\.exe$/iu.test(stripped)) return null;
+  const lowerName = fileName.toLowerCase();
+  if (stripped.includes("%") || !stripped.toLowerCase().endsWith(lowerName)) return null;
   let resolved: string;
   if (!hasDp0 && (isAbsolute(stripped) || /^[A-Za-z]:[\\/]/u.test(stripped))) {
     resolved = stripped;
@@ -347,7 +360,7 @@ function claudeExeTargetFromCmdToken(raw: string, shimDir: string): string | nul
     if (
       segments.length === 0 ||
       segments.some((segment) => segment === "." || segment === "..") ||
-      segments[segments.length - 1]?.toLowerCase() !== "claude.exe"
+      segments[segments.length - 1]?.toLowerCase() !== lowerName
     ) {
       return null;
     }
@@ -358,7 +371,15 @@ function claudeExeTargetFromCmdToken(raw: string, shimDir: string): string | nul
     : null;
 }
 
-function claudeExeFromNpmCmdShim(cmdPath: string): string | null {
+/**
+ * The file an npm `claude.cmd` shim runs, when it is `fileName` inside the
+ * shim folder's `@anthropic-ai/claude-code` package (`claude.exe` for the
+ * native build, `cli.js` for the Node build). Null for any other shim.
+ */
+export function npmClaudeShimTarget(
+  cmdPath: string,
+  fileName: "claude.exe" | "cli.js",
+): string | null {
   let text: string;
   try {
     const stat = statSync(cmdPath);
@@ -369,10 +390,17 @@ function claudeExeFromNpmCmdShim(cmdPath: string): string | null {
   }
   const shimDir = dirname(cmdPath);
   for (const match of text.matchAll(/"([^"\r\n]*)"/gu)) {
-    const resolved = claudeExeTargetFromCmdToken(match[1] ?? "", shimDir);
-    if (resolved && isExecutableFile(resolved)) return resolved;
+    const resolved = npmClaudeTargetFromCmdToken(match[1] ?? "", shimDir, fileName);
+    if (!resolved) continue;
+    if (fileName === "claude.exe" ? isExecutableFile(resolved) : isRegularFile(resolved)) {
+      return resolved;
+    }
   }
   return null;
+}
+
+function claudeExeFromNpmCmdShim(cmdPath: string): string | null {
+  return npmClaudeShimTarget(cmdPath, "claude.exe");
 }
 
 function windowsNpmShimDirectories(env: NodeJS.ProcessEnv): string[] {

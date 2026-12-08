@@ -15,10 +15,13 @@ runs in your terminal, you can use it in Zana.
 Claude threads, in both Modern and CLI Agent tabs, run the `claude` command
 you installed. Zana does not include its own copy of Claude Code. If Zana can't
 find `claude`, the Claude provider shows **Not installed** with an **Install**
-action. Install [Claude Code](https://claude.com/claude-code), or set
-`ZCC_CLAUDE_CODE_EXECUTABLE` to the full path of the `claude` binary, then
-restart Zana. If you use a different agent, Zana does not check for Claude when
-it starts.
+action. Install [Claude Code](https://claude.com/claude-code), or point Zana
+at an existing install: enter the full path of the `claude` binary in the
+Claude binary field in Settings, or set `ZCC_CLAUDE_CODE_EXECUTABLE` to it and
+restart Zana. Both tab types use a full path from Settings; the environment
+variable takes precedence. A bare command name in Settings applies to CLI
+Agent tabs only, so Modern tabs keep looking for `claude` on your PATH. If you
+use a different agent, Zana does not check for Claude when it starts.
 
 ## 2. Add a project
 

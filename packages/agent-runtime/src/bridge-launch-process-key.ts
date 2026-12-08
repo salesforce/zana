@@ -56,6 +56,9 @@ export function bridgeLaunchProcessKey(
     capabilities: bridgeLaunch.capabilities,
     providerOptions: bridgeLaunch.providerOptions,
     envPassthrough: [...(bridgeLaunch.envPassthrough ?? [])].sort(),
+    ...(bridgeLaunch.envPassthroughDefaults && Object.keys(bridgeLaunch.envPassthroughDefaults).length > 0
+      ? { envPassthroughDefaults: bridgeLaunch.envPassthroughDefaults }
+      : {}),
     ...(bridgeLaunch.environmentRevision ? { environmentRevision: bridgeLaunch.environmentRevision } : {}),
   })}`;
 }

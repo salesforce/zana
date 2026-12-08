@@ -10,6 +10,9 @@
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import type { ClaudePermissionMode } from "../interactive-contract.js";
@@ -48,9 +51,10 @@ import {
   type ClaudeUsageResponse,
   type ClaudeUserInputMessage,
 } from "./claude-wire-types.js";
-import { MissingClaudeCliError } from "./missing-cli-error.js";
+import { MissingClaudeCliError, unstartableClaudeCliGuidance } from "./missing-cli-error.js";
 import { resolveClaudeCodeExecutable } from "./session-options.js";
 import { findClaudeTranscript, readClaudeTranscriptCwd } from "./session-name.js";
+import { resolveClaudeLaunch } from "./windows-claude-launch.js";
 
 export const MAX_STDOUT_LINE_CHARS = 32 * 1024 * 1024;
 export const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 30_000;
@@ -95,6 +99,8 @@ export interface ClaudeQueryOptions {
   onSpawn?: (child: ChildProcessWithoutNullStreams) => void;
   controlRequestTimeoutMs?: number;
   initializeTimeoutMs?: number;
+  /** Parent of the per-query private config dir (tests); the OS temp dir otherwise. */
+  configDirRoot?: string;
   /** Lower the stdout line cap (tests); never raises it past the default. */
   maxStdoutLineChars?: number;
 }
@@ -128,7 +134,21 @@ function isInProcessMcpServer(
   return config.type === "sdk";
 }
 
-export function buildClaudeCliArgs(options: ClaudeQueryOptions): string[] {
+/**
+ * Writes one JSON config the CLI reads by path (`--mcp-config`, `--settings`)
+ * and returns that path. External MCP definitions carry `env` and HTTP
+ * headers and settings can carry `env` / `apiKeyHelper`, so they never go on
+ * argv, which any local user can read through `ps` or `/proc`.
+ */
+export type ClaudeCliConfigFileWriter = (
+  name: "mcp-config.json" | "settings.json",
+  json: string,
+) => string;
+
+export function buildClaudeCliArgs(
+  options: ClaudeQueryOptions,
+  writeConfigFile: ClaudeCliConfigFileWriter,
+): string[] {
   const args = [
     "--output-format",
     "stream-json",
@@ -166,7 +186,13 @@ export function buildClaudeCliArgs(options: ClaudeQueryOptions): string[] {
     ),
   );
   if (Object.keys(externalMcpServers).length > 0) {
-    args.push("--mcp-config", JSON.stringify({ mcpServers: externalMcpServers }));
+    args.push(
+      "--mcp-config",
+      writeConfigFile(
+        "mcp-config.json",
+        JSON.stringify({ mcpServers: externalMcpServers }),
+      ),
+    );
   }
   args.push(
     `--setting-sources=${(options.settingSources ?? ["user", "project", "local"]).join(",")}`,
@@ -202,9 +228,47 @@ export function buildClaudeCliArgs(options: ClaudeQueryOptions): string[] {
     ...(options.sandbox ? { sandbox: options.sandbox } : {}),
   };
   if (Object.keys(settings).length > 0) {
-    args.push("--settings", JSON.stringify(settings));
+    args.push("--settings", writeConfigFile("settings.json", JSON.stringify(settings)));
   }
   return args;
+}
+
+/**
+ * One query's private config directory: created on first write under the OS
+ * temp dir (mode 0700, files 0600), removed by {@link dispose}. The query
+ * disposes it on every exit path: child close, spawn failure, abort, and a
+ * throw while starting.
+ */
+export class ClaudeCliConfigDir {
+  private dir: string | undefined;
+
+  constructor(private readonly root: string = tmpdir()) {}
+
+  /** The directory, once a file was written; undefined after dispose. */
+  get path(): string | undefined {
+    return this.dir;
+  }
+
+  readonly write: ClaudeCliConfigFileWriter = (name, json) => {
+    if (this.dir === undefined) {
+      this.dir = mkdtempSync(join(this.root, "zcc-claude-cli-"));
+      chmodSync(this.dir, 0o700);
+    }
+    const file = join(this.dir, name);
+    writeFileSync(file, json, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    return file;
+  };
+
+  dispose(): void {
+    const dir = this.dir;
+    this.dir = undefined;
+    if (dir === undefined) return;
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Best effort: the OS temp cleaner reclaims a directory left behind.
+    }
+  }
 }
 
 interface InitializeRequestParts {
@@ -383,12 +447,25 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isEnoent(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (error as { code?: unknown }).code === "ENOENT"
-  );
+function errorCode(error: unknown): unknown {
+  return typeof error === "object" && error !== null
+    ? (error as { code?: unknown }).code
+    : undefined;
+}
+
+/**
+ * ENOENT: no CLI. EINVAL / EACCES: the file exists but cannot be started (on
+ * Windows, a `.cmd` shim spawned without a shell). Both surface as the
+ * not-installed error, with guidance that names the fix.
+ */
+export function toSpawnError(error: unknown, command: string): unknown {
+  const code = errorCode(error);
+  const cause = error instanceof Error ? error : new Error(String(error));
+  if (code === "ENOENT") return new MissingClaudeCliError(cause);
+  if (code === "EINVAL" || code === "EACCES") {
+    return new MissingClaudeCliError(cause, unstartableClaudeCliGuidance(command, code));
+  }
+  return error;
 }
 
 function resolveExecutable(options: ClaudeQueryOptions): string {
@@ -461,6 +538,7 @@ class ClaudeCliQuery implements ClaudeQuery {
   private skippedLines = 0;
   private readonly onAbort = (): void => this.close();
   private readonly splitter: NdjsonLineSplitter;
+  private readonly configDir: ClaudeCliConfigDir;
 
   constructor(
     prompt: AsyncIterable<ClaudeUserInputMessage>,
@@ -487,17 +565,29 @@ class ClaudeCliQuery implements ClaudeQuery {
         ),
     );
 
+    this.configDir = new ClaudeCliConfigDir(options.configDirRoot);
+    let launch: ReturnType<typeof resolveClaudeLaunch>;
     try {
-      this.child = spawn(command, buildClaudeCliArgs(options), {
+      launch = resolveClaudeLaunch(
+        command,
+        buildClaudeCliArgs(options, this.configDir.write),
+        { env: options.env ?? process.env },
+      );
+    } catch (error) {
+      this.configDir.dispose();
+      throw error;
+    }
+    try {
+      this.child = spawn(launch.command, launch.args, {
         cwd: options.cwd,
         env: buildChildEnv(options.env),
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
+        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
-      throw isEnoent(error)
-        ? new MissingClaudeCliError(error instanceof Error ? error : new Error(String(error)))
-        : error;
+      this.configDir.dispose();
+      throw toSpawnError(error, command);
     }
     options.onSpawn?.(this.child);
     this.child.stdin.on("error", () => {
@@ -508,9 +598,8 @@ class ClaudeCliQuery implements ClaudeQuery {
     this.child.stderr.setEncoding("utf8");
     this.child.stderr.on("data", (chunk: string) => options.stderr?.(chunk));
     this.child.on("error", (error) => {
-      this.fail(
-        isEnoent(error) ? new MissingClaudeCliError(error) : error,
-      );
+      const mapped = toSpawnError(error, command);
+      this.fail(mapped instanceof Error ? mapped : error);
     });
     this.child.on("close", (code, signal) => this.handleClose(code, signal));
     options.abortController?.signal.addEventListener("abort", this.onAbort, {
@@ -904,6 +993,7 @@ class ClaudeCliQuery implements ClaudeQuery {
     if (this.finished) return;
     this.finished = true;
     this.stdinEnded = true;
+    this.configDir.dispose();
     if (this.killTimer) clearTimeout(this.killTimer);
     this.options.abortController?.signal.removeEventListener("abort", this.onAbort);
     this.rejectAllPending(

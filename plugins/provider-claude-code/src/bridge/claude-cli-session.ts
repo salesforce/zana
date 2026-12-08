@@ -27,7 +27,7 @@ import {
   missingClaudeCliGuidance,
   translateMissingClaudeCliError,
 } from "./missing-cli-error.js";
-import { readResumeSessionName } from "./session-name.js";
+import { findClaudeTranscript, readResumeSessionName } from "./session-name.js";
 
 /**
  * A fork Claude has not persisted yet. The CLI writes the forked transcript
@@ -490,8 +490,7 @@ export class ClaudeCliSession {
     try {
       for await (const message of q) {
         this.captureSessionId(message);
-        if (message.type === "result") {
-          // A finished turn persisted the forked transcript.
+        if (message.type === "result" && this.forkPersisted(message)) {
           delete this.options.pendingFork;
         }
         this.onMessage(message);
@@ -516,6 +515,27 @@ export class ClaudeCliSession {
         this.complete = null;
       }
     }
+  }
+
+  /**
+   * Whether the forked transcript now exists, so the next start resumes it
+   * instead of forking again. An error result (auth failure, error during
+   * execution) can land before the CLI wrote the fork; then keep re-forking.
+   */
+  private forkPersisted(
+    message: { subtype?: unknown; is_error?: unknown },
+  ): boolean {
+    if (this.options.pendingFork === undefined) return false;
+    if (message.subtype === "success" && message.is_error !== true) return true;
+    const sessionId = this.options.sessionId;
+    return (
+      sessionId !== undefined &&
+      findClaudeTranscript({
+        sessionId,
+        cwd: this.options.cwd,
+        env: this.options.env ?? process.env,
+      }) !== undefined
+    );
   }
 
   private captureSessionId(message: ClaudeStreamMessage): void {

@@ -11,7 +11,8 @@ import type { Locator, Page } from '@playwright/test';
 import { makeFakeAgentBinary } from './sdk/harness.js';
 
 const PTY_ALIAS_IDS = ['haiku', 'sonnet', 'opus', 'fable'] as const;
-const catalogAgent = makeFakeAgentBinary({ script: [
+const MODEL_CLI = resolve('e2e/fixtures/claude-model-cli.cjs');
+const catalogAgent = makeFakeAgentBinary({ streamJsonFixture: MODEL_CLI, script: [
   'if [ "$1" = "--version" ]; then echo "2.1.284 (Claude Code)"; exit 0; fi',
   'exit 78'
 ].join('\n') });
@@ -85,7 +86,7 @@ test('CLI Agent offers Opus 5.5 1M and launches its exact model id', async ({ ho
   writeFileSync(join(home, '.zcc', 'projects.json'), JSON.stringify([
     { id: 'opus-project', name: 'Opus project', path: projectPath }
   ]));
-  const agent = makeFakeAgentBinary({ script: [
+  const agent = makeFakeAgentBinary({ streamJsonFixture: MODEL_CLI, script: [
     'if [ "$1" = "--version" ]; then echo "2.1.284 (Claude Code)"; exit 0; fi',
     'printf "%s\\n" "$@" > .claude-launch-argv',
     'while [ "$#" -gt 0 ]; do',

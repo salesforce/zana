@@ -1368,6 +1368,35 @@ describe('agent runtime thread adapter', () => {
     } finally { adapter.dispose(); }
   });
 
+  it('fills a declared executable variable from the configured binary at each launch', async () => {
+    let config: Record<string, unknown> = { version: 1, theme: 'dark', shell: '/bin/zsh', claudeBinary: '/opt/claude/bin/claude', fontSize: 13, lastProjectId: null };
+    const captured: Record<string, unknown>[] = [];
+    const bridgeLaunch = {
+      pluginId: 'provider-fixture', source: { kind: 'daemon-bundled' as const, id: 'fake' },
+      envPassthrough: ['ZCC_CLAUDE_CODE_EXECUTABLE'],
+      capabilities: { supportsServiceTier: false, permissionModes: ['full'], supportsThreadArchive: false, supportsThreadRename: false, fork: 'tip' }
+    };
+    const adapter = createAgentRuntimeAdapter({
+      dataDir: cwd, emit: () => {},
+      loadConfig: () => config as never,
+      createRuntime: options => {
+        const runtime = createAgentRuntimeWithAdapters({ ...options, adapterFactory: () => createFakeAdapter({ scriptPath: fakeProviderScriptPath }) });
+        vi.spyOn(runtime, 'providerHealth').mockImplementation(async input => { captured.push(input.bridgeLaunch as never); return { supported: false }; });
+        return runtime;
+      }
+    });
+    try {
+      await adapter.providerHealth({ providerId: 'claude-like', bridgeLaunch, cwd });
+      expect(captured.at(-1)).toMatchObject({ envPassthroughDefaults: { ZCC_CLAUDE_CODE_EXECUTABLE: '/opt/claude/bin/claude' } });
+      config = { ...config, harnesses: { byId: { claude: { binary: '/canonical/claude' } } } };
+      await adapter.providerHealth({ providerId: 'claude-like', bridgeLaunch, cwd });
+      expect(captured.at(-1)).toMatchObject({ envPassthroughDefaults: { ZCC_CLAUDE_CODE_EXECUTABLE: '/canonical/claude' } });
+      config = { ...config, harnesses: undefined, claudeBinary: 'claude' };
+      await adapter.providerHealth({ providerId: 'claude-like', bridgeLaunch, cwd });
+      expect(captured.at(-1)).not.toHaveProperty('envPassthroughDefaults');
+    } finally { adapter.dispose(); }
+  });
+
   it('forwards automated session admission through starts, forks, and resumes', async () => {
     const captured: Record<string, unknown>[] = [];
     const adapter = createAgentRuntimeAdapter({

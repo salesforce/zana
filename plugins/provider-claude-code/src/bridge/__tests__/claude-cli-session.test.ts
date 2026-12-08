@@ -612,6 +612,57 @@ describe("Plan permission capabilities", () => {
     resumed.stop();
   });
 
+  async function finishForkTurn(options: SdkSessionOptions, result: Record<string, unknown>): Promise<void> {
+    let emit: ((value: IteratorResult<SDKMessage>) => void) | null = null;
+    mockQueryInstance[Symbol.asyncIterator].mockReturnValue({
+      next: vi.fn(() => new Promise<IteratorResult<SDKMessage>>((resolve) => { emit = resolve; })),
+      return: vi.fn().mockResolvedValue({ value: undefined, done: true }),
+    });
+    const session = new SdkSession(options, vi.fn(), vi.fn());
+    session.start("fork-1");
+    await waitForAsyncWork();
+    emit!({ value: result as SDKMessage, done: false });
+    await waitForAsyncWork();
+    session.stop();
+  }
+
+  it.each([
+    ["an error subtype", { subtype: "error_during_execution", is_error: true }],
+    ["a success subtype flagged is_error", { subtype: "success", is_error: true }],
+  ])("keeps the pending fork after %s when the fork was not written", async (_label, fields) => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "zcc-fork-missing-"));
+    onTestFinished(() => rmSync(configDir, { recursive: true, force: true }));
+    const options: SdkSessionOptions = {
+      ...defaultOptions,
+      env: { CLAUDE_CONFIG_DIR: configDir },
+      sessionId: "fork-1",
+      pendingFork: { sourceSessionId: "source-1" },
+    };
+    await finishForkTurn(options, { type: "result", session_id: "fork-1", usage: {}, ...fields });
+    expect(options.pendingFork).toEqual({ sourceSessionId: "source-1" });
+
+    const retried = new SdkSession(options, vi.fn(), vi.fn());
+    retried.start("fork-1");
+    expect(getLatestQueryCall().options).toMatchObject({ resume: "source-1", forkSession: true, sessionId: "fork-1" });
+    retried.stop();
+  });
+
+  it("clears the pending fork after an error result once the forked transcript exists", async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "zcc-fork-written-"));
+    onTestFinished(() => rmSync(configDir, { recursive: true, force: true }));
+    const projectDir = path.join(configDir, "projects", "-tmp-test");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(path.join(projectDir, "fork-1.jsonl"), "{}\n");
+    const options: SdkSessionOptions = {
+      ...defaultOptions,
+      env: { CLAUDE_CONFIG_DIR: configDir },
+      sessionId: "fork-1",
+      pendingFork: { sourceSessionId: "source-1" },
+    };
+    await finishForkTurn(options, { type: "result", subtype: "error_during_execution", is_error: true, session_id: "fork-1", usage: {} });
+    expect(options.pendingFork).toBeUndefined();
+  });
+
   it("forwards the recording hook only while provider I/O is recorded", () => {
     const session = new SdkSession(defaultOptions, vi.fn(), vi.fn());
     session.start();

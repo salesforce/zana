@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,12 +11,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildClaudeCliArgs,
   buildInitializeRequest,
+  ClaudeCliConfigDir,
   ControlChannelMcpTransport,
   idleClaudePrompt,
   NdjsonLineSplitter,
   query,
   renameClaudeSession,
   type ClaudeQuery,
+  toSpawnError,
   type ClaudeQueryOptions,
 } from "../claude-cli-query.js";
 import type {
@@ -152,6 +154,10 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const noFiles = (): string => {
+  throw new Error("no config file expected");
+};
+
 describe("buildClaudeCliArgs", () => {
   it("matches the argv recorded from the reference client for the same options", () => {
     const golden = JSON.parse(readFileSync(path.join(WIRE, "all-options.json"), "utf8")) as {
@@ -193,7 +199,19 @@ describe("buildClaudeCliArgs", () => {
       canUseTool: async () => ({ behavior: "allow" }),
       hooks: { PreToolUse: [{ hooks: [async () => ({})] }] },
     };
-    expect(buildClaudeCliArgs(options)).toEqual(golden.argv);
+    // The reference client inlines both JSON configs; this client writes them
+    // to private files and passes the paths, with the same JSON.
+    const written = new Map<string, string>();
+    const args = buildClaudeCliArgs(options, (name, json) => {
+      written.set(name, json);
+      return `<${name}>`;
+    });
+    const inlined = (flag: string) => golden.argv[golden.argv.indexOf(flag) + 1];
+    expect(written.get("mcp-config.json")).toBe(inlined("--mcp-config"));
+    expect(written.get("settings.json")).toBe(inlined("--settings"));
+    expect(args).toEqual(golden.argv.map((arg, index) =>
+      golden.argv[index - 1] === "--mcp-config" ? "<mcp-config.json>"
+        : golden.argv[index - 1] === "--settings" ? "<settings.json>" : arg));
     expect(buildInitializeRequest(options).request).toEqual(golden.initialize);
   });
 
@@ -208,7 +226,7 @@ describe("buildClaudeCliArgs", () => {
       maxTurns: 0,
       settingSources: [],
       thinking: { type: "disabled" },
-    });
+    }, noFiles);
     expect(args).toEqual([
       "--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
       "--thinking", "disabled", "--max-turns", "0", "--setting-sources=",
@@ -216,7 +234,7 @@ describe("buildClaudeCliArgs", () => {
       "--session-id=new", "--no-session-persistence",
     ]);
     // A plain resume keeps its own id; --session-id would mint a new one.
-    expect(buildClaudeCliArgs({ cwd: "/w", resume: "src", sessionId: "src" })).not.toContain(
+    expect(buildClaudeCliArgs({ cwd: "/w", resume: "src", sessionId: "src" }, noFiles)).not.toContain(
       "--session-id=src",
     );
   });
@@ -636,6 +654,121 @@ describe("query against a fake claude CLI", () => {
       options: baseOptions([{ expect: "initialize" }, { hang: true }]),
     });
     await expect(collect(session)).rejects.toThrow("Claude input stream failed: input broke");
+  });
+});
+
+describe("private CLI config files", () => {
+  const SECRET = "sk-test-secret-value";
+  const secretOptions = (): Partial<ClaudeQueryOptions> => ({
+    mcpServers: {
+      ext: { type: "stdio", command: "/bin/false", env: { API_TOKEN: SECRET } },
+      web: { type: "http", url: "http://127.0.0.1:9/x", headers: { Authorization: `Bearer ${SECRET}` } },
+    },
+    settings: { env: { ANTHROPIC_API_KEY: SECRET }, apiKeyHelper: `/bin/echo ${SECRET}` } as never,
+  });
+  let root: string;
+  beforeEach(() => {
+    root = path.join(dir, "config-root");
+    mkdirSync(root);
+  });
+
+  posixOnly("passes MCP config and settings as private files and removes them on exit", async () => {
+    const abort = new AbortController();
+    const session = query({
+      prompt: idleClaudePrompt(abort.signal),
+      options: baseOptions([{ expect: "initialize" }], { ...secretOptions(), configDirRoot: root }),
+    });
+    await session.initializationResult();
+    const [privateDir] = readdirSync(root);
+    expect(privateDir).toMatch(/^zcc-claude-cli-/u);
+    expect(statSync(path.join(root, privateDir!)).mode & 0o777).toBe(0o700);
+    const start = recorded()[0] as { argv: string[]; configFiles: Record<string, { path: string; mode: number; json: unknown }> };
+    expect(start.argv.join(" ")).not.toContain(SECRET);
+    expect(start.configFiles["--mcp-config"]).toMatchObject({
+      path: path.join(root, privateDir!, "mcp-config.json"),
+      mode: 0o600,
+      json: { mcpServers: { ext: { env: { API_TOKEN: SECRET } }, web: { headers: { Authorization: `Bearer ${SECRET}` } } } },
+    });
+    expect(start.configFiles["--settings"]).toMatchObject({
+      path: path.join(root, privateDir!, "settings.json"),
+      mode: 0o600,
+      json: { env: { ANTHROPIC_API_KEY: SECRET } },
+    });
+    abort.abort();
+    await collect(session);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  posixOnly("removes the files when the host aborts the query", async () => {
+    const controller = new AbortController();
+    const session = query({
+      prompt: idleClaudePrompt(new AbortController().signal),
+      options: baseOptions([{ expect: "initialize" }], { ...secretOptions(), configDirRoot: root, abortController: controller }),
+    });
+    await session.initializationResult();
+    expect(readdirSync(root)).toHaveLength(1);
+    controller.abort();
+    await collect(session);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  posixOnly("removes the files when the executable fails to spawn", async () => {
+    const session = query({
+      prompt: idleClaudePrompt(new AbortController().signal),
+      options: { cwd: dir, ...secretOptions(), configDirRoot: root, pathToClaudeCodeExecutable: path.join(dir, "gone", "claude") },
+    });
+    await expect(collect(session)).rejects.toBeInstanceOf(MissingClaudeCliError);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("removes the files when spawn throws synchronously", () => {
+    expect(() => query({
+      prompt: idleClaudePrompt(new AbortController().signal),
+      options: { cwd: "bad\0cwd", ...secretOptions(), configDirRoot: root, pathToClaudeCodeExecutable: executable },
+    })).toThrow();
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("starts nothing when the private directory cannot be created", () => {
+    expect(() => query({
+      prompt: idleClaudePrompt(new AbortController().signal),
+      options: { cwd: dir, ...secretOptions(), configDirRoot: path.join(dir, "missing-root"), pathToClaudeCodeExecutable: executable },
+    })).toThrow(/ENOENT/u);
+    expect(recorded()).toEqual([]);
+  });
+
+  it("creates the directory lazily and disposes idempotently", () => {
+    const configDir = new ClaudeCliConfigDir(root);
+    expect(configDir.path).toBeUndefined();
+    configDir.dispose();
+    const file = configDir.write("settings.json", "{}");
+    expect(readFileSync(file, "utf8")).toBe("{}");
+    expect(() => configDir.write("settings.json", "{}")).toThrow(/EEXIST/u);
+    configDir.dispose();
+    configDir.dispose();
+    expect(configDir.path).toBeUndefined();
+    expect(readdirSync(root)).toEqual([]);
+  });
+});
+
+describe("toSpawnError", () => {
+  const coded = (code: string) => Object.assign(new Error(`spawn ${code}`), { code });
+
+  it("maps a missing CLI and an unstartable one to the not-installed error", () => {
+    expect(toSpawnError(coded("ENOENT"), "claude")).toBeInstanceOf(MissingClaudeCliError);
+    for (const code of ["EINVAL", "EACCES"]) {
+      const mapped = toSpawnError(coded(code), "C:\\npm\\claude.cmd") as Error;
+      expect(mapped).toBeInstanceOf(MissingClaudeCliError);
+      expect(mapped.message).toContain(`could not start it (${code})`);
+      expect(mapped.message).toContain("ZCC_CLAUDE_CODE_EXECUTABLE");
+      expect(mapped.message).toContain("C:\\npm\\claude.cmd");
+    }
+  });
+
+  it("passes other failures through", () => {
+    const other = coded("EPERM");
+    expect(toSpawnError(other, "claude")).toBe(other);
+    expect(toSpawnError("text", "claude")).toBe("text");
   });
 });
 

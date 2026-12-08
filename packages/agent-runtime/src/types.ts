@@ -228,6 +228,12 @@ export interface AgentRuntimeBridgeLaunch {
   /** Opaque provider-owned launch statics included in the process key. */
   providerOptions?: JsonObject;
   envPassthrough?: readonly string[];
+  /**
+   * Host-configured values for names in `envPassthrough` that the host
+   * process env leaves unset (an explicit host env value wins). Names outside
+   * `envPassthrough` are ignored. Part of the process key.
+   */
+  envPassthroughDefaults?: Readonly<Record<string, string>>;
 }
 
 export interface EnsureProviderArgs {

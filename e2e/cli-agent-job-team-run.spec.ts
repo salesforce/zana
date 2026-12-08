@@ -28,7 +28,9 @@ test('CLI Agent starts a durable Job Team, surfaces its question, and completes'
   const diagnostics: string[] = [];
   window.on('console', (message) => diagnostics.push(`[renderer:${message.type()}] ${message.text()}`));
   app.electron.process()?.stderr?.on('data', (chunk) => diagnostics.push(`[main] ${String(chunk)}`));
-  const agent = makeJobTeamCoordinatorBinary();
+  const agent = makeJobTeamCoordinatorBinary({
+    streamJsonFixture: fileURLToPath(new URL('./fixtures/claude-model-cli.cjs', import.meta.url))
+  });
   const projectDir = mkdtempSync(join(tmpdir(), 'zcc-cli-job-team-'));
   const projectName = basename(projectDir);
   let projectId: string | null = null;

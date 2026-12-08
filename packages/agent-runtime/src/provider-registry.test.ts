@@ -497,6 +497,26 @@ describe("provider registry", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it("fills declared names the host env leaves unset from host-configured defaults", () => {
+    vi.stubEnv("ZCC_TEST_PROVIDER_OVERRIDE", "host-value");
+    vi.stubEnv("ZCC_MISSING_PROVIDER_SETTING", undefined);
+    try {
+      const provider = createProviderForId("pi", { additionalWorkspaceWriteRoots: [], bridgeLaunch: {
+        ...PI_BRIDGE_LAUNCH,
+        envPassthrough: ["ZCC_TEST_PROVIDER_OVERRIDE", "ZCC_MISSING_PROVIDER_SETTING"],
+        envPassthroughDefaults: {
+          ZCC_TEST_PROVIDER_OVERRIDE: "configured",
+          ZCC_MISSING_PROVIDER_SETTING: "/configured/bin",
+          ZCC_UNDECLARED_PROVIDER_SETTING: "ignored",
+        },
+      } });
+      expect(provider.process.env).toEqual({
+        ZCC_TEST_PROVIDER_OVERRIDE: "host-value",
+        ZCC_MISSING_PROVIDER_SETTING: "/configured/bin",
+      });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   // Every bridge-bound command carries a launch, so a missing one means the
   // caller has no bridge for this provider at all — not a lookup miss.
   it("rejects a provider with no bridge launch", () => {
