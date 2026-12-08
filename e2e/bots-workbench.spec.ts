@@ -716,12 +716,9 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const more = sidebar.getByRole('button', { name: 'Show more', exact: true });
   await expect(more).toBeVisible();
   await expect(sidebar.locator('.bt-basic-row')).toHaveCount(5);
-  const bots = sidebar.getByRole('region', { name: 'Bots', exact: true });
-  const [botsBox, headingBox] = await Promise.all([
-    bots.boundingBox(),
-    sidebar.getByRole('heading', { name: 'Conversations' }).boundingBox()
-  ]);
-  expect(headingBox!.y - botsBox!.y).toBeLessThan(250);
+  // The desktop divider allocates space proportionally to the sidebar height.
+  // Loading more bots must leave the Conversations heading in view.
+  await expect(sidebar.getByRole('heading', { name: 'Conversations' })).toBeInViewport({ ratio: 1 });
   await more.click();
   const overflow = sidebar.getByRole('button', { name: 'Reviewer', exact: true });
   const actions = sidebar.getByRole('button', { name: 'Actions for Reviewer', exact: true });
