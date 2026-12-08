@@ -12,6 +12,14 @@ import {
 } from './peer-invitation.js';
 import { PAIRING_CODE_MISMATCH_LIMIT, pairingCodeOf } from './pairing-code.js';
 
+// The approval-code KDF is scrypt N=16384 (~45ms, synchronous). The bound tests mint 70+ invitations, which took ~7s locally
+// and blew the 20s test timeout on loaded CI runners, starving sibling files in the shard. The tests assert protocol
+// behaviour, not KDF cost, so run scrypt at minimum cost here; the module-under-test and the test helpers share this mock.
+vi.mock('node:crypto', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:crypto')>();
+  return { ...actual, scryptSync: ((pw: never, salt: never, len: number, opts: object) => actual.scryptSync(pw, salt, len, { ...opts, N: 2 })) as typeof actual.scryptSync };
+});
+
 const PLUGIN = 'sync-plugin';
 const SCOPE = 'repo:alpha';
 const TEST_CODE = 'ABCD-2345';
