@@ -148,6 +148,12 @@ it('shows five bots at a time in the Advanced sidebar and preserves the thread a
   expect(document.activeElement).toBe(firstNew);
   clickAfterEffects(firstNew);
   await waitFor(() => expect(openThread).toHaveBeenCalledWith('thread-4'));
+  expect(section.queryByRole('button', { name: 'Show fewer' })).toBeNull();
+  clickAfterEffects(organize);
+  clickAfterEffects(within(section.getByRole('dialog', { name: 'Organize bots' })).getByRole('button', { name: 'Show fewer' }));
+  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
+  expect(document.activeElement).toBe(organize);
+  clickAfterEffects(section.getByRole('button', { name: 'Show more 7 left' }));
   clickAfterEffects(section.getByRole('button', { name: 'Show more 2 left' }));
   expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(12);
   expect(section.queryByRole('button', { name: /Show more/ })).toBeNull();

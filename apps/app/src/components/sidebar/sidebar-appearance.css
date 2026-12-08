@@ -62,7 +62,16 @@
 .sidebar .sidebar-nav--with-collection {
   gap: 1px;
   overflow-y: auto;
-  scrollbar-width: thin;
+}
+
+.sidebar .sidebar-nav--sortable,
+.sidebar .sidebar-nav--sortable :is([data-sidebar-collection-body], [data-sidebar-collection-content]) {
+  scrollbar-width: none;
+}
+
+.sidebar .sidebar-nav--sortable::-webkit-scrollbar,
+.sidebar .sidebar-nav--sortable :is([data-sidebar-collection-body], [data-sidebar-collection-content])::-webkit-scrollbar {
+  display: none;
 }
 
 .sidebar .sidebar-nav--with-collection > .sidebar-section-sortable:has(> .sidebar-projects:not(.sidebar-projects--collapsed)) {
@@ -165,6 +174,19 @@
 }
 
 /* Give the project tree more room in the expanded desktop sidebar. */
+:where(.app-shell[data-mobile='false']) .sidebar--global .sidebar-section-sortable + .sidebar-section-sortable > .sidebar-projects {
+  margin-top: 0;
+}
+
+:where(.app-shell[data-mobile='false']) .sidebar--global .sidebar-section-sortable + .sidebar-section-sortable > .sidebar-projects > .sidebar-projects-header {
+  min-height: 26px;
+  padding-block: 0 3px;
+}
+
+:where(.app-shell[data-mobile='false']) .sidebar--global .sidebar-section-sortable:last-child > .sidebar-projects > .sidebar-projects-body {
+  padding-bottom: 2px;
+}
+
 :where(.app-shell[data-mobile='false']) :is(.sidebar--global, .project-scoped-nav):not(.sidebar--rail) .sidebar-nav--sortable .nav-item {
   min-height: 26px;
   padding-block: 3px;
@@ -224,10 +246,132 @@
   padding-top: 4px;
 }
 
+:where(.app-shell[data-mobile='false']) .sidebar--global:has(.sidebar-section-sortable:last-child > .sidebar-projects:not(.sidebar-projects--collapsed)) .sidebar-utility-bar {
+  min-height: 32px;
+  margin-top: 2px;
+  padding-top: 0;
+}
+
 .sidebar:has(.sidebar-nav--with-collection) .onb-pill {
   width: auto;
   margin: 4px 6px 0;
   padding-block: 5px;
+}
+
+.sidebar .sidebar-nav[data-sidebar-collection-split] {
+  overflow-y: auto;
+  overflow-anchor: none;
+}
+
+.sidebar-nav[data-sidebar-collection-split] > .sidebar-section-sortable[data-sidebar-collection-pane='limited'] {
+  flex: 0 0 auto;
+  max-height: var(--sidebar-collection-height, none);
+}
+
+/* A paged list can render fewer rows than fit. Give it the assigned height
+ * so its viewport can measure how many rows to render. */
+.sidebar-section-sortable[data-sidebar-collection-pane='limited']:has(> section > [data-sidebar-collection-intrinsic-height]) {
+  height: var(--sidebar-collection-height, auto);
+}
+
+.sidebar-nav[data-sidebar-collection-split] > .sidebar-section-sortable[data-sidebar-collection-pane='fill'] {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.sidebar-nav[data-sidebar-collection-split] > .sidebar-section-sortable[data-sidebar-collection-pane='fill']:has(> .sidebar-projects) {
+  /* Leave room for the heading, filter, and a row on very short windows. */
+  min-height: 110px;
+}
+
+.sidebar-section-sortable[data-sidebar-collection-pane='fill'] > .sidebar-projects {
+  flex: 1 1 auto;
+  max-height: none;
+  margin-top: 0;
+}
+
+.sidebar-section-sortable[data-sidebar-collection-pane] > .sidebar-projects > :is(.sidebar-projects-header, .mobile-sticky-search) {
+  flex-shrink: 0;
+}
+
+.sidebar-section-sortable:is([data-sidebar-collection-pane='limited'], [data-sidebar-collection-pane='fill']) > section:has(> [data-sidebar-collection-body]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sidebar-section-sortable[data-sidebar-collection-pane='limited'] > section:has(> [data-sidebar-collection-body]) {
+  padding-block-end: 0;
+}
+
+.sidebar-section-sortable[data-sidebar-collection-pane] > section > [data-sidebar-collection-body] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sidebar-section-sortable[data-sidebar-collection-pane] [data-sidebar-collection-body] > [data-sidebar-collection-content] {
+  flex: none;
+  max-height: none;
+  overflow: visible;
+}
+
+.sidebar-section-sortable[data-sidebar-collection-pane] > section:has(> [data-sidebar-collection-body]) > :not([data-sidebar-collection-body]) {
+  flex-shrink: 0;
+}
+
+.sidebar-section-sortable[data-sidebar-collection-pane='fill'] .sidebar-projects-body {
+  overscroll-behavior: contain;
+}
+
+.sidebar-collection-divider {
+  position: relative;
+  flex: 0 0 8px;
+  margin-inline: 8px;
+  border-radius: 4px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.sidebar-collection-divider[data-side='before'] {
+  order: -1;
+}
+
+.sidebar-collection-divider::before {
+  position: absolute;
+  inset: 3px 0 auto;
+  height: 1px;
+  background: var(--border);
+  content: '';
+  opacity: 0;
+}
+
+.sidebar-collection-divider::after {
+  position: absolute;
+  inset: 2px calc(50% - 12px) auto;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--text-muted);
+  content: '';
+  opacity: 0;
+}
+
+.sidebar-collection-divider:is(:hover, :focus-visible, [data-dragging])::before,
+.sidebar-collection-divider:is(:hover, :focus-visible, [data-dragging])::after {
+  background: var(--focus-ring);
+  opacity: 1;
+}
+
+.sidebar-collection-divider:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+body:has(.sidebar-collection-divider[data-dragging]) {
+  cursor: row-resize;
+  user-select: none;
 }
 
 .sidebar .sidebar-utility-button--more {

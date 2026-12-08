@@ -31,6 +31,7 @@ import { SidebarResizer } from './SidebarResizer.js';
 import { NewWindowButton } from './sidebar/NewWindowButton.js';
 import { SidebarFooterSlot } from './sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from './sidebar/SidebarAccountButton.js';
+import { SidebarCollectionDivider } from './sidebar/SidebarCollectionDivider.js';
 import {
   SortableNavItem,
   SortableSidebarSection,
@@ -229,6 +230,9 @@ export function SidebarRail({
     const collection = item.kind === 'section' ? item.node
       : !rail && !dismissMobileNav && !inMenu ? item.expandedSection : undefined;
     if (collection) {
+      const divider = !dismissMobileNav && !rail && sortable && isProjectsSection(id)
+        ? <SidebarCollectionDivider storageKey={storageKey} />
+        : undefined;
       const section = cloneElement(
         collection as ReactElement<{
           dragHandle?: HTMLAttributes<HTMLElement>;
@@ -244,7 +248,7 @@ export function SidebarRail({
         );
       }
       return (
-        <SortableSidebarSection key={id} id={id}>
+        <SortableSidebarSection key={id} id={id} footer={divider}>
           {section}
         </SortableSidebarSection>
       );
