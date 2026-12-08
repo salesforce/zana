@@ -239,7 +239,7 @@ test('one built Zana shares a project across two real daemon processes and two c
     const textbox = editor.getByRole('textbox');
     await textbox.focus(); await textbox.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
     await browser.keyboard.insertText('machine-a-ui');
-    await browser.getByTitle('Save (⌘S)', { exact: true }).click();
+    await browser.getByTitle(/^Save \(/).click();
     await expect.poll(() => readFileSync(join(rootA, 'owner.txt'), 'utf8')).toBe('machine-a-ui');
     expect(readFileSync(join(rootB, 'owner.txt'), 'utf8')).toBe('machine-b-edited');
     await expect(browser.locator('.explorer-viewer .opener-bar')).toHaveCount(0);
@@ -303,7 +303,7 @@ test('one built Zana shares a project across two real daemon processes and two c
     await editor.getByRole('textbox').focus();
     await editor.getByRole('textbox').press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A');
     await browser.keyboard.insertText('machine-b-ui');
-    await browser.getByTitle('Save (⌘S)', { exact: true }).click();
+    await browser.getByTitle(/^Save \(/).click();
     await expect.poll(() => readFileSync(join(rootB, 'owner.txt'), 'utf8')).toBe('machine-b-ui');
     expect(readFileSync(join(rootA, 'owner.txt'), 'utf8')).toBe('machine-a-ui');
     // Deferred Team execution must reject before reading goal sources or
