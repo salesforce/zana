@@ -35,7 +35,7 @@ test('a bot webhook accepts authenticated input and runs one report through the 
   const { url, secret } = JSON.parse(stdout) as { url: string; secret: string };
 
   await page.getByRole('button', { name: 'Organize bots', exact: true }).click();
-  await page.getByRole('link', { name: 'Open Bots panel' }).click();
+  await page.getByRole('dialog', { name: 'Organize bots' }).getByRole('link', { name: 'All bots', exact: true }).click();
   const panel = page.locator('.bt-root');
   await panel.getByRole('button', { name: /^Release Scout/ }).click();
   const routine = panel.getByRole('group', { name: 'Release summary', exact: true });
