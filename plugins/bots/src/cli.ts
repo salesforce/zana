@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BotValidationError, type Bot, type BotRoutine } from './model.js';
 import { errorMessage, type BotService, type Sender } from './service.js';
 import { botSummary } from './tools.js';
+import type { WebhookRoutines } from './webhooks.js';
 
 export const CLI_COMMANDS: PluginCliCommandInfo[] = [
   { name: 'list', summary: 'List bots', usage: 'zcc bots list [--json]' },
@@ -13,10 +14,11 @@ export const CLI_COMMANDS: PluginCliCommandInfo[] = [
   { name: 'send', summary: 'Message or assign a task to a bot', usage: 'zcc bots send <bot> <message...>' },
   { name: 'topic', summary: 'Create or reopen a local bot conversation', usage: 'zcc bots topic list <bot> | new <bot> [--name <title>] [--request-id <uuid>] | open <bot> <thread-id>' },
   { name: 'job', summary: 'Check a background job from the conversation that started it', usage: 'zcc bots job status <child-thread-id> [--file <relative-path>] [--json]' },
-  { name: 'routine', summary: 'Manage routines', usage: 'zcc bots routine add <bot> --name <n> (--run-at <timestamp-with-offset> | --cron "<cron>" [--timezone <IANA-zone>]) [--kind agent|reminder --prompt "<text>" | --kind price --asset BTC --currencies USD,CHF] | update <bot> <routine> [...] | remove <bot> <routine> | run <bot> <routine>' }
+  { name: 'routine', summary: 'Manage routines', usage: 'zcc bots routine add <bot> --name <n> (--run-at <timestamp-with-offset> | --cron "<cron>" [--timezone <IANA-zone>]) [--kind agent|reminder --prompt "<text>" | --kind price --asset BTC --currencies USD,CHF] | update <bot> <routine> [...] | remove <bot> <routine> | run <bot> <routine>' },
+  { name: 'webhook', summary: 'Set up a webhook routine to report on events', usage: 'zcc bots webhook add <bot> --name <name> --prompt <instructions> --fields <field,field> [--sender bearer|github] [--event <name>] [--json] | list <bot> | pause|resume|rotate|remove <bot> <webhook-id>' }
 ];
 
-const FLAG_NAMES = new Set(['color', 'personality', 'project', 'machine', 'provider', 'model', 'name', 'cron', 'run-at', 'timezone', 'prompt', 'enabled', 'kind', 'asset', 'currencies', 'request-id', 'file']);
+const FLAG_NAMES = new Set(['color', 'personality', 'project', 'machine', 'provider', 'model', 'name', 'cron', 'run-at', 'timezone', 'prompt', 'enabled', 'kind', 'asset', 'currencies', 'request-id', 'file', 'fields', 'sender', 'event']);
 const BOOLEAN_FLAGS = new Set(['json', 'archive-threads']);
 
 export interface ParsedArgs {
@@ -108,7 +110,7 @@ function cliSender(ctx: PluginCliContext): Sender {
   return ctx.threadId ? { kind: 'agent', threadId: ctx.threadId } : { kind: 'user', via: 'zcc CLI' };
 }
 
-export async function runCli(service: BotService, argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> {
+export async function runCli(service: BotService, argv: string[], ctx: PluginCliContext, webhooks?: WebhookRoutines): Promise<PluginCliResult> {
   try {
     const [command, ...rest] = argv;
     if (!command || command === 'help' || command === '--help' || command === '-h') return { exitCode: 0, stdout: help() };
@@ -116,6 +118,29 @@ export async function runCli(service: BotService, argv: string[], ctx: PluginCli
     const json = switches.has('json');
     const out = (value: unknown, text: string): PluginCliResult => ({ exitCode: 0, stdout: json ? JSON.stringify(value, null, 2) : text });
     switch (command) {
+      case 'webhook': {
+        if (!webhooks) throw new BotValidationError('Start Zana to manage webhook routines.');
+        const [action, botRef, id] = positionals;
+        if (!action || !['add', 'list', 'pause', 'resume', 'rotate', 'remove'].includes(action)) {
+          throw new BotValidationError(CLI_COMMANDS.find(item => item.name === 'webhook')!.usage);
+        }
+        const bot = need(botRef, 'bot');
+        if (action === 'list') {
+          const rows = await webhooks.list(bot, ctx);
+          return out(rows, rows.map(row => `${row.name} (${row.id}) · ${row.enabled ? 'Enabled' : 'Paused'} · ${row.url}`).join('\n') || 'No webhook routines.');
+        }
+        if (action === 'add') {
+          const created = await webhooks.add(bot, Object.fromEntries(flags), ctx);
+          return out(created, `Webhook ${created.id}\nURL: ${created.url}\nSecret: ${created.secret}`);
+        }
+        if (action === 'pause' || action === 'resume' || action === 'rotate' || action === 'remove') {
+          const changed = await webhooks.change(bot, need(id, 'webhook ID'), action, ctx);
+          return out(changed, 'secret' in changed
+            ? `Webhook ${changed.id}\nURL: ${changed.url}\nSecret: ${changed.secret}`
+            : `${action} complete for webhook ${changed.id}`);
+        }
+        throw new BotValidationError('Unknown webhook action.');
+      }
       case 'list': {
         const bots = await service.store.list();
         return out(bots.map(botSummary), bots.length ? bots.map(botLine).join('\n') : 'No bots yet. Create one with: zcc bots create <name>');

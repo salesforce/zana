@@ -464,6 +464,23 @@ describe('plugin storage and settings', () => {
 });
 
 describe('plugin CLI, HTTP, events, and sdk', () => {
+  it('constructs a loopback URL only for a registered route using the current listener port', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-http-url-'));
+    try {
+      const origins = { serverPort: 0 };
+      const handle = createPluginApi('demo', dir, { productContext: { origins } as never });
+      handle.api.http.route('POST', '/events', () => ({ status: 202 }));
+      expect(handle.api.http.localUrl?.('/events')).toBeNull();
+      origins.serverPort = 40291;
+      expect(handle.api.http.localUrl?.('/other')).toBeNull();
+      expect(handle.api.http.localUrl?.('/events')).toBe('http://127.0.0.1:40291/api/v1/plugins/demo/http/events');
+      await handle.dispose();
+      expect(() => handle.api.http.localUrl?.('/events')).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects reserved and duplicate CLI names, then runs with the 1MiB cap', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-cli-'));
     try {

@@ -833,6 +833,12 @@ export function createPluginApi(
       }
     },
     http: {
+      localUrl: (path) => {
+        assertLive();
+        const port = options?.productContext?.origins?.serverPort;
+        if (!port || !httpRoutes.some(route => route.path === path)) return null;
+        return `http://127.0.0.1:${port}/api/v1/plugins/${encodeURIComponent(pluginId)}/http${path}`;
+      },
       route: (method, path, handler) => {
         assertLive();
         if (!path.startsWith('/')) throw new Error('http route path must start with /');

@@ -636,7 +636,10 @@ describe('bots plugin', () => {
       ['bot_create', 'bot_job_start', 'bot_job_status', 'bot_list', 'bot_post_update', 'bot_reply', 'bot_routines', 'bot_search_zana_guides', 'bot_send', 'bot_vault_list']
     );
     await expect(harness.callRpc('desktop.botConnection', { action: 'status', bot: 'scout' })).rejects.toThrow(/unknown rpc|has no rpc method/);
-    expect(harness.schedules).toEqual([expect.objectContaining({ name: 'routines', cron: '* * * * *' })]);
+    expect(harness.schedules).toEqual([
+      expect.objectContaining({ name: 'webhook-recovery', cron: '* * * * *' }),
+      expect.objectContaining({ name: 'routines', cron: '* * * * *' })
+    ]);
     expect(instructions('')).toBeNull();
     expect(instructions('random')).toBeNull();
     expect(harness.extraInstructionProviders).toHaveLength(0);

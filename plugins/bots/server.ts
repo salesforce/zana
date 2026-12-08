@@ -12,6 +12,7 @@ import { registerProfileMemory } from './src/profile-memory.js';
 import { registerBotFiles } from './src/bot-files.js';
 import { BotStore } from './src/store.js';
 import { registerBotTools, toolsFor } from './src/tools.js';
+import { WEBHOOK_ROUTE, WebhookRoutines } from './src/webhooks.js';
 
 export { BOTS_CHANGED_CHANNEL } from './src/service.js';
 
@@ -188,12 +189,29 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   registerVault(zcc, service);
   registerProfileMemory(zcc, service);
   registerRpc(zcc, service, provisionHelper);
+  const webhooks = new WebhookRoutines(zcc, service);
+  zcc.http.route('POST', WEBHOOK_ROUTE, request => webhooks.receive(request));
+  zcc.rpc.method('listWebhooks', raw => webhooks.list(ref(record(raw))));
+  zcc.rpc.method('addWebhook', raw => {
+    const args = record(raw);
+    return webhooks.add(ref(args), record(args.routine));
+  });
+  zcc.rpc.method('changeWebhook', raw => {
+    const args = record(raw);
+    const action = args.action;
+    if (action !== 'pause' && action !== 'resume' && action !== 'rotate' && action !== 'remove') {
+      throw new BotValidationError('Choose pause, resume, rotate or remove.');
+    }
+    return webhooks.change(ref(args), ref(args, 'id'), action);
+  });
+  zcc.background.service('webhook-delivery', () => webhooks.start());
+  zcc.background.schedule('webhook-recovery', '* * * * *', () => webhooks.kick());
 
   zcc.cli.register({
     name: 'bots',
     summary: 'Persistent bots: one main thread, a personality, routines and background jobs',
     commands: CLI_COMMANDS,
-    run: (argv, ctx) => runCli(service, argv, ctx)
+    run: (argv, ctx) => runCli(service, argv, ctx, webhooks)
   });
 
   zcc.background.schedule('routines', '* * * * *', async () => {
