@@ -132,7 +132,9 @@ test('CLI Agent offers Opus 5.5 1M and launches its exact model id', async ({ ho
       try { return readFileSync(join(projectPath, '.claude-launch-argv'), 'utf8'); }
       catch { return ''; }
     }).toContain('--model\nclaude-opus-5-5[1m]\n');
-    await expect(window.getByTestId('agent-modal-state')).toHaveAttribute('data-state', 'working');
+    // Launched agents now open as an active thread tab, not AgentTerminalModal.
+    const agentTab = window.getByTestId('application-tabs').getByRole('tab', { name: /Check the selected model/, selected: true });
+    await expect(agentTab.locator('.titlebar-thread-status.status-working')).toHaveAccessibleName('Working', { timeout: 15_000 });
   } finally {
     try {
       await app.window.evaluate(async () => {
