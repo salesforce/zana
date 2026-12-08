@@ -8,7 +8,7 @@ const title = 'Renewal Desk';
 const build = 'Build me a Renewal Desk showing renewals due this month.';
 const edit = 'Add an account owner column to it.';
 test.use({
-  initialConfig: { sponsorPromptDismissed: true, theme: 'light' },
+  initialConfig: { sponsorPromptDismissed: true, theme: 'light', pluginFolderInstallEnabled: true },
   launchEnv: { ZCC_FAKE_PROVIDER: '1', ZCC_SKIP_PLUGIN_NPM: '1', ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
     ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off' },
 });

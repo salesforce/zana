@@ -75,7 +75,8 @@ layout, eligible bot names, and local page names. Use **Review View changes**
 on the reply and **Apply to editor** to update the draft, then **Save view**.
 On a phone or in a narrow window, close the panel to return to settings.
 
-To build a personal page, ask the agent to build it. Review the reply, choose
+To build a personal page, turn on **Install plugins from a local folder** under
+**Settings → Experimental**. Ask the agent to build the page, review the reply, and choose
 **Build page**, and try the preview. Choose **Add to** your View or **Make
 Basic home**, then **Save view** to keep that placement. Open the page and
 use **Customize with AI** again to request an edit.
