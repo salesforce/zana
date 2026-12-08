@@ -4,13 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { PluginComposerChrome } from './PluginComposerChrome.js';
 import { getActiveComposerApi } from './plugin-composer-api.js';
 
-function render(scope: Parameters<typeof PluginComposerChrome>[0]['scope']) {
+function render(scope: Parameters<typeof PluginComposerChrome>[0]['scope'], allowCreatePlugin?: boolean) {
   return renderToStaticMarkup(
     <PluginComposerChrome
       scope={scope}
       text=""
       setText={() => undefined}
       focus={() => undefined}
+      allowCreatePlugin={allowCreatePlugin}
     >
       <span>composer</span>
     </PluginComposerChrome>
@@ -32,22 +33,28 @@ describe('PluginComposerChrome create-plugin action', () => {
   });
 
   it('labels the new-thread action Create plugin', () => {
-    const html = render({ kind: 'new-thread', projectId: null });
+    const html = render({ kind: 'new-thread', projectId: null }, true);
     expect(html).toContain('data-testid="composer-create-plugin"');
     expect(html).toContain('Create plugin');
     expect(html).not.toMatch(/>Plugin</);
   });
 
   it('keeps Create plugin on the new-thread CLI composer as well as Modern', () => {
-    const html = render({ kind: 'new-thread', projectId: 'proj-1' });
+    const html = render({ kind: 'new-thread', projectId: 'proj-1' }, true);
     expect(html).toContain('data-testid="composer-create-plugin"');
     expect(html).toContain('Create plugin');
   });
 
   it('keeps Create plugin on the CLI Agent composer scope', () => {
-    const html = render({ kind: 'cli-agent', projectId: 'proj-1' });
+    const html = render({ kind: 'cli-agent', projectId: 'proj-1' }, true);
     expect(html).toContain('data-testid="composer-create-plugin"');
     expect(html).toContain('Create plugin');
+  });
+
+  it('hides Create plugin by default while installs are restricted (issue #1053)', () => {
+    for (const scope of [{ kind: 'new-thread', projectId: 'p' }, { kind: 'cli-agent', projectId: 'p' }] as const) {
+      expect(render(scope)).not.toContain('composer-create-plugin');
+    }
   });
 
   it('drops the action when the host composer turns it off', () => {

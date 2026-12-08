@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
+import { seedInstalls } from './fixtures/policy-seed.js';
 
 test('failed migrations and interrupted activation restore owned state before old code runs in built Electron', async ({ home }) => {
   test.setTimeout(180_000);
@@ -32,11 +33,12 @@ test('failed migrations and interrupted activation restore owned state before ol
   const url = 'https://plugin-fixture.test/recovery';
   const env = { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD: '0', ZCC_SKIP_PLUGIN_NPM: '1',
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${pathToFileURL(repo).href}.insteadOf`, GIT_CONFIG_VALUE_0: url, GIT_ALLOW_PROTOCOL: 'file' };
+  // Issue #1053: Git installs are refused in the shipped app; seed the starting state through the real PluginService.
+  await seedInstalls(home, env, [{ source: `git:${url}` }]);
   let app = await launchApp(home, { env, initialConfig: { sponsorPromptDismissed: true } });
   try {
     let win = app.window;
-    expect(await win.evaluate(url => window.cc.extensions.install({ kind: 'git', url }), url)).toMatchObject({ ok: true });
-    await win.evaluate(() => window.cc.pluginApps.callRpc('recovery-fixture', 'seed'));
+    await expect.poll(() => win.evaluate(() => window.cc.pluginApps.callRpc('recovery-fixture', 'seed').then(() => 'ok', () => 'pending')), { timeout: 30_000 }).toBe('ok');
     await win.evaluate(() => window.cc.pluginApps.setSettings('recovery-fixture', { name: 'before', token: 'secret-before' }));
     const before = await win.evaluate(() => window.cc.pluginApps.callRpc('recovery-fixture', 'read'));
     publish('2.0.0', mutate + `throw Error('failed migration');`);

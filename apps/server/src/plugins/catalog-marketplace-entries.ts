@@ -1,6 +1,7 @@
 import { categoryFromMarketplaceFields, type MarketplaceEntry as CatalogPlugin } from '@zana-ai/zcc-domain';
 import type { MarketplaceEntry } from '@zana-ai/zcc-domain/product';
 import { marketplaceInstallSpec } from './marketplace.js';
+import { catalogEntryAllowed, resolveInstallPolicy, type InstallPolicy } from './install-policy.js';
 import type { MarketplaceCatalogRow } from './marketplace-store.js';
 
 /**
@@ -56,6 +57,26 @@ export function resolveCatalogInstallSpec(
     }
   }
   return null;
+}
+
+/**
+ * Catalog-qualified install ref (`<entry>@<catalog name>`). Unlike
+ * {@link resolveCatalogInstallSpec} it keeps the catalog identity so the
+ * install policy can judge which catalog supplied the plugin.
+ */
+export function resolveCatalogInstallRef(
+  catalogs: MarketplaceCatalogRow[],
+  entryId: string,
+  policy: InstallPolicy = resolveInstallPolicy(false)
+): string | null {
+  const id = entryId.trim();
+  if (!id) return null;
+  const listing = catalogs.filter((row) => row.cachedIndex?.plugins.some((entry) => entry.id === id));
+  // Prefer a catalog the policy approves for this id, so an earlier custom
+  // catalog cannot shadow an approved one. `install` re-filters rows sharing
+  // the name by source, so duplicate names still resolve to the approved row.
+  const catalog = listing.find((row) => catalogEntryAllowed(row.source, id, policy)) ?? listing[0];
+  return catalog ? `${id}@${catalog.name}` : null;
 }
 
 function toMarketplaceEntry(

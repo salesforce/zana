@@ -38,7 +38,10 @@ test('top-level Extensions view fills the content area, not the narrow list colu
   for (const plugin of pluginApps) {
     const row = win.getByTestId(`plugin-row-${plugin.id}`);
     await expect(row).toBeVisible();
-    await expect(row.getByRole('switch', { name: new RegExp(plugin.name, 'i') })).toBeVisible();
+    // Always-enabled built-ins (e.g. Bots) have no enable switch by design.
+    const toggle = row.getByRole('switch', { name: new RegExp(plugin.name, 'i') });
+    if ((plugin as { alwaysEnabled?: boolean }).alwaysEnabled) await expect(toggle).toHaveCount(0);
+    else await expect(toggle).toBeVisible();
   }
 
   // The --col-list track is 280px (see .app-shell in global.css). A panel stuck
@@ -65,38 +68,31 @@ test('top-level Extensions view fills the content area, not the narrow list colu
   expect(listBox!.width).toBeGreaterThan(innerBox!.width * 0.85);
 });
 
-test('Plugins Create a plugin seeds the home composer with the shared prefix', async ({ app }) => {
+test('Plugins hides Create a plugin while plugin installs are restricted', async ({ app }) => {
+  // Issue #1053: Create a plugin is only offered when folder install is opted in.
   const win = app.window;
   await win.locator('.nav-item').filter({ hasText: 'Plugins' }).first().click();
   await win.waitForSelector('.ext-hub-shell', { timeout: 15_000 });
   await win.getByTestId('extensions-nav-installed').click();
-  await expect(win.getByRole('button', { name: 'Add plugin' })).toBeVisible();
-  await win.getByRole('button', { name: 'Add plugin' }).click();
-  await win.getByRole('menuitem', { name: 'Create a plugin', exact: true }).click();
-  const composer = win.locator('.home-agent-composer, .thread-command-composer, .new-thread-view').first();
-  await expect(composer).toBeVisible({ timeout: 15_000 });
-  await expect(composer.locator('.ProseMirror, [contenteditable="true"]').first()).toContainText(
-    'Create a new zcc plugin that',
-    { timeout: 15_000 }
-  );
+  const add = win.getByRole('button', { name: 'Add plugin' });
+  if (await add.isVisible()) {
+    await add.click();
+    await expect(win.getByRole('menuitem', { name: 'Create a plugin', exact: true })).toHaveCount(0);
+  }
+  await expect(win.getByRole('button', { name: 'Create a plugin' })).toHaveCount(0);
 });
 
-test('Browse Create a plugin stays on the hub with the shared prefix', async ({ app }) => {
+test('Browse hides Create a plugin while plugin installs are restricted', async ({ app }) => {
   const win = app.window;
   await win.locator('.nav-item').filter({ hasText: 'Plugins' }).first().click();
   await win.waitForSelector('.ext-hub-shell', { timeout: 15_000 });
   await win.getByTestId('extensions-nav-marketplace').click();
-  await win.getByRole('button', { name: 'Add plugin', exact: true }).click();
-  await win.getByRole('menuitem', { name: 'Create a plugin', exact: true }).click();
-  await expect(win.locator('.ext-hub-shell')).toBeVisible();
-  await expect(win).toHaveURL(/\/extensions\/plugins\/browse/);
-  await expect(win.getByRole('button', { name: 'Back to Browse' })).toBeVisible();
-  const composer = win.locator('.home-agent-composer, .thread-command-composer').first();
-  await expect(composer).toBeVisible({ timeout: 15_000 });
-  await expect(composer.locator('.ProseMirror, [contenteditable="true"]').first()).toContainText(
-    'Create a new zcc plugin that',
-    { timeout: 15_000 }
-  );
+  const add = win.getByRole('button', { name: 'Add plugin', exact: true });
+  if (await add.isVisible()) {
+    await add.click();
+    await expect(win.getByRole('menuitem', { name: 'Create a plugin', exact: true })).toHaveCount(0);
+  }
+  await expect(win.getByRole('button', { name: 'Create a plugin' })).toHaveCount(0);
 });
 
 test('Browse fills wide screens with readable cards and adapts to smaller windows', async ({ app }, testInfo) => {
@@ -120,8 +116,10 @@ test('Browse fills wide screens with readable cards and adapts to smaller window
 
     const panelBox = (await win.locator('.extensions-panel').boundingBox())!;
     const marketBox = (await marketplace.boundingBox())!;
-    // Catalogue gutters stay small even when there is room beyond the old 1024px cap.
-    expect(marketBox.width).toBeGreaterThan(panelBox.width - 100);
+    // The catalogue fills the panel up to its 1200px readable cap (plugin-workbench.css),
+    // then centres; gutters stay small below the cap. Chromium may round just above 1200.
+    expect(marketBox.width).toBeLessThan(1201);
+    expect(marketBox.width).toBeGreaterThan(Math.min(panelBox.width - 100, 1150));
 
     const layout = await grid.evaluate((el) => {
       const style = getComputedStyle(el);
@@ -138,7 +136,7 @@ test('Browse fills wide screens with readable cards and adapts to smaller window
     expect(await marketplace.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 
     if (width === 1920) {
-      expect(marketBox.width).toBeGreaterThan(1400);
+      expect(marketBox.width).toBeGreaterThan(1150);
       await expect(win.locator('.ext-browse-hero-hook')).toHaveCount(0);
       await captureElectronScreenshot(app.electron, win, testInfo.outputPath('plugins-browse-wide.png'));
     }

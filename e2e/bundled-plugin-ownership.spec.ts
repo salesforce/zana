@@ -39,7 +39,8 @@ test('Development settings are searchable, persist, and apply bundled source wat
     writeFileSync(manifestPath, JSON.stringify(manifest));
   };
   writeSource('1.0.0'); writePlugin(local, '9.0.0');
-  const options = { env: env(bundle), initialConfig: { sponsorPromptDismissed: true } };
+  // Folder install is an explicit opt-in (issue #1053); this spec exercises the folder override path.
+  const options = { env: env(bundle), initialConfig: { sponsorPromptDismissed: true, pluginFolderInstallEnabled: true } };
   const app = await launchApp(home, options);
   try {
     const win = app.window;
@@ -149,7 +150,8 @@ test('the Git install IPC cannot turn a remote bundled identity into a local dev
     expect(await win.evaluate(() => window.cc.extensions.install({ kind: 'bundled', id: 'tasks' }))).toMatchObject({ ok: true });
     const rejected = await win.evaluate(url => window.cc.extensions.install({ kind: 'git', url }), url);
     expect(rejected, JSON.stringify(rejected)).toMatchObject({ ok: false });
-    expect(JSON.stringify(rejected)).toContain('reserved');
+    // Git installs are refused outright by the install policy (issue #1053).
+    expect(JSON.stringify(rejected)).toContain('disabled by policy');
     expect(await win.evaluate(() => window.cc.pluginApps.callRpc('tasks', 'read'))).toMatchObject({ version: '1.0.0' });
     await win.getByTestId('nav-extensions').click();
     await win.getByTestId('extensions-nav-installed').click();

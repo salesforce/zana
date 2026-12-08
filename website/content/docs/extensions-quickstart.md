@@ -1,5 +1,10 @@
 # Plugin quickstart
 
+> **Install restriction.** Zana installs only built-in plugins and plugins from
+> approved catalogs. `zcc plugin install .` (a folder install) is refused until
+> you turn on **Settings → Experimental → Install plugins from a local folder**.
+> Scaffolding with `zcc plugin new` always works.
+
 ```
 zcc plugin new hello --app    # ./zcc-plugin-hello
 cd zcc-plugin-hello

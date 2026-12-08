@@ -24,6 +24,11 @@ export function isBasicUiRouteSupported(pathname: string): boolean {
   return kind === 'home' || kind === 'new-thread' || kind === 'thread';
 }
 
+let bootLanding: string | undefined;
+/** The route the Views boot redirect chose for this window, before any user navigation. */
+export function markBootLanding(pathname: string | undefined): void { bootLanding = pathname; }
+export function isBootLanding(pathname: string): boolean { return bootLanding !== undefined && bootLanding === pathname; }
+
 /** Each renderer owns its choice; no AppConfig writes or cross-window events. */
 export function createBasicUiStore(search = '', storage?: SessionStorage) {
   let remembered: SessionChoice | undefined;

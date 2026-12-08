@@ -4,7 +4,7 @@
  *
  * These tests exercise:
  *   1. Search filtering in the marketplace UI
- *   2. Install from marketplace (download + verify + stage)
+ *   2. Fresh registry installs are refused by install policy (issue #1053)
  *   3. Extension becomes enabled and live-loaded (reconcile picks it up)
  *   4. Uninstall removes it from disk and tears down the live child
  *   5. All without an app relaunch
@@ -69,49 +69,22 @@ test.describe('marketplace lifecycle — search', () => {
 test.describe('marketplace lifecycle — install and uninstall', () => {
   test.use({ useRegistry: true, isolateBundledCatalog: true });
 
-  test('installs extension → surfaces live → uninstalls → gone', async ({ app, registry }) => {
+  test('refuses a fresh registry install by policy and leaves the row installable', async ({ app, registry }) => {
     const id = registry!.extension.id;
     const market = new MarketplacePage(app.window);
 
-    // === Phase 1: Not installed ===
     await market.open();
     await expect(market.rows()).toHaveCount(1);
     await expect(market.rowButton('E2E Dummy')).toHaveText(/Install/);
 
-    // Verify not in installed list yet
-    let list = await market.ipc<Array<{ id: string; enabled: boolean }>>('list');
+    // Issue #1053: registry-channel releases are not entries of a seeded catalog, so main
+    // refuses a fresh install before any download. Updates of installed plugins stay ungated.
+    const res = await market.ipc<{ ok: boolean; code?: string }>('install', { kind: 'marketplace', id });
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('INSTALL_POLICY');
+
+    const list = await market.ipc<Array<{ id: string }>>('list');
     expect(list.some((e) => e.id === id)).toBe(false);
-
-    // === Phase 2: Install ===
-    await market.rowButton('E2E Dummy').click();
-    await market.confirmInstall();
-    await market.waitForInstalledDetail('E2E Dummy');
-
-    // Verify now present in installed list
-    list = await market.ipc<Array<{ id: string; enabled: boolean }>>('list');
-    const installed = list.find((e) => e.id === id);
-    expect(installed).toBeTruthy();
-    expect(installed!.enabled).toBe(true); // Auto-enabled after install
-
-    // === Phase 3: Extension is live-loaded on Installed detail ===
-    await expect(app.window.locator('.ext-hub-about')).toBeVisible();
-
-    // === Phase 4: Uninstall from the installed detail ===
-    await app.window.getByRole('region', { name: 'Installed plugin' }).getByRole('tab', { name: 'Installation', exact: true }).click();
-    await app.window.getByTitle('Uninstall this plugin').click();
-    await app.window.getByRole('button', { name: 'Confirm remove' }).click();
-
-    // === Phase 5: Verify gone ===
-    await expect(app.window.locator('.ext-hub-about-titles h3', { hasText: 'E2E Dummy' })).not.toBeVisible({
-      timeout: 15_000
-    });
-
-    // Verify removed from IPC list
-    list = await market.ipc<Array<{ id: string }>>('list');
-    expect(list.some((e) => e.id === id)).toBe(false);
-
-    // Navigate back to Browse — the Plugins rail, not a hub tab.
-    await app.window.getByTestId('extensions-nav-marketplace').click();
     await expect(market.rowButton('E2E Dummy')).toHaveText(/Install/);
   });
 
@@ -147,24 +120,35 @@ test.describe('marketplace lifecycle — install and uninstall', () => {
     expect(found).toBeTruthy();
   });
 
-  test('uninstall tears down the extension without relaunch', async ({ app, registry }) => {
-    const id = registry!.extension.id;
-    const market = new MarketplacePage(app.window);
+  test('uninstall tears down the extension without relaunch', async ({ app, home }) => {
+    // A fresh registry install is refused by policy (issue #1053), so seed an installed
+    // extension the way a manual install lands: files under ~/.zcc/extensions, then reconcile.
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { HELLO_SAMPLE_FILES } = await import('./fixtures/sample-extensions.js');
+    const installDir = join(home, '.zcc', 'extensions', 'hello-sample');
+    await mkdir(installDir, { recursive: true });
+    for (const [rel, contents] of Object.entries(HELLO_SAMPLE_FILES)) {
+      await writeFile(join(installDir, rel), contents);
+    }
+    await app.window.locator('.nav-item', { hasText: 'Plugins' }).first().click();
+    await app.window.getByTestId('extensions-nav-installed').click();
+    const rescan = app.window.locator('button', { hasText: /Reload|Rescan/ });
+    if (await rescan.isVisible({ timeout: 2000 }).catch(() => false)) await rescan.click();
 
-    // Install the extension first
-    await market.open();
-    await market.rowButton('E2E Dummy').click();
-    await market.confirmInstall();
-    await market.waitForInstalledDetail('E2E Dummy');
+    const market = new MarketplacePage(app.window);
+    await expect
+      .poll(async () => (await market.ipc<Array<{ id: string }>>('list')).some((e) => e.id === 'hello-sample'), { timeout: 15_000 })
+      .toBe(true);
 
     // Uninstall via IPC (simulating the renderer's uninstall call)
-    const uninstallResult = await market.ipc<{ ok: boolean }>('uninstall', id);
+    const uninstallResult = await market.ipc<{ ok: boolean }>('uninstall', 'hello-sample');
     expect(uninstallResult.ok).toBe(true);
 
     // Verify it's gone from the list (reconcile tore it down live)
-    await app.window.waitForTimeout(1000); // Brief settle time
-    const list = await market.ipc<Array<{ id: string }>>('list');
-    expect(list.some((e) => e.id === id)).toBe(false);
+    await expect
+      .poll(async () => (await market.ipc<Array<{ id: string }>>('list')).some((e) => e.id === 'hello-sample'), { timeout: 15_000 })
+      .toBe(false);
   });
 });
 

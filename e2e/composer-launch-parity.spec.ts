@@ -136,7 +136,7 @@ test('composer attached plan survives repeated previews and launch', async ({ ap
     const checkout = modal.getByRole('button', { name: 'Squad target', exact: true });
     const reviewed = modal.getByLabel('Reviewed launch settings');
     await expect(modal.getByRole('heading', { name: 'New Chat' })).toBeVisible();
-    await expect(modal.getByTestId('composer-create-plugin')).toBeVisible();
+    await expect(modal.getByTestId('composer-create-plugin')).toHaveCount(0);
     await expect(checkout).toContainText('New worktree from main');
     await expect(reviewed).toBeHidden();
     await settings.click();

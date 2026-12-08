@@ -13,12 +13,13 @@ import {
   listBundledPluginCatalog,
   loadManifestFromDir
 } from '@zana-ai/zcc-server/plugins/plugin-service';
+import { installPolicyViolation } from '@zana-ai/zcc-server/plugins/install-policy';
 import { assertBundledPluginInstall } from '@zana-ai/zcc-server/plugins/bundled-plugin-policy';
 import { createPluginStore, pluginStorePath } from '@zana-ai/zcc-server/plugins/plugin-store';
 import { createMarketplaceStore, listPublicMarketplaceCatalogs, marketplaceStorePath } from '@zana-ai/zcc-server/plugins/marketplace-store';
 import {
   projectCatalogMarketplaceEntries,
-  resolveCatalogInstallSpec,
+  resolveCatalogInstallRef,
   mergeShippedWithCatalogs
 } from '@zana-ai/zcc-server/plugins/catalog-marketplace-entries';
 import { applyRelease, listMarketplace, maybeCheckRemoteUpdates, resolveMarketplaceRelease } from '@zana-ai/zcc-server/services/extensions/extension-registry';
@@ -265,6 +266,12 @@ export function registerExtensionsIpc(): void {
     async (source: ExtensionInstallSource): Promise<Result<{ id: string }>> => {
       const installOpts = { reservedIds: ctx.builtinIds, log: ctx.logMainError };
       let res: Result<{ id: string }>;
+      // Install-source policy (issue #1053): main authorizes before any picker or clone.
+      const policyKind = { localDir: 'path', localArchive: 'archive', git: 'git', npm: 'npm' }[source.kind];
+      if (policyKind) {
+        const violation = installPolicyViolation({ kind: policyKind }, store.getConfig().pluginFolderInstallEnabled === true);
+        if (violation) return { ok: false, code: 'INSTALL_POLICY', message: violation };
+      }
       const win = BrowserWindow.getFocusedWindow() ?? ctx.mainWindow();
       if (source.kind === 'localDir') {
         if (!win) return { ok: false, code: 'NO_WINDOW', message: 'No window to host the picker' };
@@ -300,7 +307,7 @@ export function registerExtensionsIpc(): void {
         }
         res = await installFromArchiveFile(pick.filePaths[0], installOpts);
       } else if (source.kind === 'marketplace') {
-        const catalogSpec = resolveCatalogInstallSpec(
+        const catalogSpec = resolveCatalogInstallRef(
           createMarketplaceStore({ file: marketplaceStorePath(defaultPluginDataDir()) }).list(),
           source.id
         );
@@ -315,6 +322,16 @@ export function registerExtensionsIpc(): void {
             return { ok: false, code: 'INSTALL_FAILED', message: 'plugin install did not return an id' };
           }
           return { ok: true, value: { id } };
+        }
+        // Registry-channel releases are not entries of a seeded catalog, so a FRESH
+        // install is refused (fail closed). An UPDATE of an already-installed
+        // extension stays ungated: it only moves bytes the user already trusted.
+        if (!ctx.extensionEntries.some((e) => e.id === source.id)) {
+          const violation = installPolicyViolation(
+            { kind: 'catalog', marketplaceSource: 'registry-channel', entryId: source.id },
+            store.getConfig().pluginFolderInstallEnabled === true
+          );
+          if (violation) return { ok: false, code: 'INSTALL_POLICY', message: violation };
         }
         const resolved = await resolveMarketplaceRelease(source.id, ctx.logMainError);
         if (!resolved) {
@@ -549,6 +566,8 @@ export function registerExtensionsIpc(): void {
   ctx.safeHandle(
     IPC.extensions.adoptLocal,
     async (): Promise<Result<CreateLocalExtensionResult>> => {
+      const violation = installPolicyViolation({ kind: 'path' }, store.getConfig().pluginFolderInstallEnabled === true);
+      if (violation) return { ok: false, code: 'INSTALL_POLICY', message: violation };
       const win = BrowserWindow.getFocusedWindow() ?? ctx.mainWindow();
       if (!win) return { ok: false, code: 'NO_WINDOW', message: 'No window to host the picker' };
       const pick = await dialog.showOpenDialog(win, {
@@ -582,6 +601,8 @@ export function registerExtensionsIpc(): void {
   ctx.safeHandle(
     IPC.extensions.adoptLocalGit,
     async (req: AdoptLocalExtensionGitRequest): Promise<Result<CreateLocalExtensionResult>> => {
+      const violation = installPolicyViolation({ kind: 'git' }, store.getConfig().pluginFolderInstallEnabled === true);
+      if (violation) return { ok: false, code: 'INSTALL_POLICY', message: violation };
       const cloned = await cloneProject({
         url: req?.url ?? '',
         ref: req?.ref,

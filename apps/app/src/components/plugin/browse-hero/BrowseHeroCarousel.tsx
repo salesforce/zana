@@ -11,7 +11,7 @@ import {
 } from './browse-hero-archetypes.js';
 
 export const BROWSE_HERO_DESCRIPTION =
-  'Plugins add app surfaces, commands, services, schedules, and skills to ZCC. Install an official plugin, or describe your own and build it from a prompt.';
+  'Plugins add app surfaces, commands, services, schedules, and skills to ZCC. Install an official or approved plugin.';
 
 export function BrowseHeroCarousel({
   composing,

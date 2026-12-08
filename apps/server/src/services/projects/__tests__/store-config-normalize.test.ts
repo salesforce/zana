@@ -24,6 +24,12 @@ describe('normalizeConfig — provider tiers and plugin safe mode', () => {
   it.each([undefined, 'true', 1, null])('rejects malformed plugin development preference (%s)', value => {
     expect(normalizeConfig({ pluginDevelopmentEnabled: value as never })).not.toHaveProperty('pluginDevelopmentEnabled');
   });
+  it.each([true, false])('keeps the plugin folder-install opt-in (%s)', value => {
+    expect(normalizeConfig({ pluginFolderInstallEnabled: value })).toMatchObject({ pluginFolderInstallEnabled: value });
+  });
+  it.each([undefined, 'true', 1, null])('rejects malformed folder-install opt-in (%s)', value => {
+    expect(normalizeConfig({ pluginFolderInstallEnabled: value as never })).not.toHaveProperty('pluginFolderInstallEnabled');
+  });
   it.each([true, false])('preserves explicitly configured booleans (%s)', value => {
     expect(normalizeConfig({ providerServiceTiersDisabled: value, pluginSafeMode: value })).toMatchObject({
       providerServiceTiersDisabled: value, pluginSafeMode: value

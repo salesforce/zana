@@ -3,7 +3,7 @@ import type { PluginViewProfileBinding } from '@zana-ai/zcc-plugin-sdk';
 import { copyViewLayout, includesViewProvider, settingsForViewProvider } from '../../lib/compose-view-layout.js';
 import { legacyPluginSettingsRoute, getPluginPanelRoutePath, getRootRoutePath } from '../../lib/route-paths.js';
 import { isBasicShortcut, isBasicViewPage } from '../../lib/basic-view-page.js';
-import { isBasicUiRouteSupported } from '../../lib/basic-ui.js';
+import { isBasicUiRouteSupported, isBootLanding, markBootLanding } from '../../lib/basic-ui.js';
 import { useData, useUi } from '../../store.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useMergedModules } from '../../modules/index.js';
@@ -115,6 +115,12 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   useEffect(() => {
     if (!enabled || legacyPluginSettingsRoute(location)) return;
     if (!providersReady && (location.pathname.startsWith('/plugins/') || requested !== ENGINEERING.id)) return;
+    if (basic && isBootLanding(location.pathname) && !isBasicUiRouteSupported(location.pathname)) {
+      // First-run setup chose Basic after the boot redirect left the root; Basic has no page for that landing.
+      markBootLanding(undefined);
+      void navigate(getRootRoutePath(), { replace: true, state: { viewProfileId: activeProfile.id } });
+      return;
+    }
     if (!basic) enteredBasic.current = false;
     else if (providersReady && !enteredBasic.current) {
       enteredBasic.current = true;
@@ -154,6 +160,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
       if (!basic && location.pathname === '/' && !location.search && !location.hash && !historyId) {
         const target = profileLocation(activeProfile.id) ?? homeOf(activeProfile);
         if (target !== href) {
+          markBootLanding(target.split(/[?#]/)[0]);
           void navigate(target, { replace: true, state: { viewProfileId: activeProfile.id } });
           return;
         }

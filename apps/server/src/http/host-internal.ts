@@ -16,7 +16,7 @@ import {
   HostEnrollRequestSchema,
   HostEnrollResponseSchema
 } from '@zana-ai/zcc-contracts/host-rpc';
-import { getConversationThread, getHost, getPrimaryHost, upsertHost } from '@zana-ai/zcc-db';
+import { getConversationThread, getHost, getPrimaryHost, getThreadPluginMetadata, upsertHost } from '@zana-ai/zcc-db';
 import { productServerHasDesktopCredential } from './cli-agent-ops.js';
 import {
   hostDaemonInteractiveInterruptRequestSchema,
@@ -611,7 +611,7 @@ async function handleHostToolCall(
         threadId: thread.id,
         projectId: thread.projectId,
         desktopPresentation: !remoteInteractionSurface(ctx.db, thread.id) && productServerHasDesktopCredential()
-          && thread.hostId === getPrimaryHost(ctx.db)?.id && thread.visibility === 'visible' && !thread.archivedAt,
+          && thread.hostId === getPrimaryHost(ctx.db)?.id && (thread.visibility === 'visible' || isPluginPanelThread(ctx.db, thread)) && !thread.archivedAt,
         signal: ac.signal
       }
     });
@@ -752,4 +752,19 @@ function connectSocketAllowed(request: IncomingMessage, ctx: ProductHttpContext,
   if (!machine) return !headerValue(request.headers, 'x-zcc-connect-machine-host');
   return machine.hostId === hostId && machine.instanceId === ctx.productInstanceId
     && (capability === 'execution' || capability === 'peer.forward');
+}
+
+/**
+ * Side-panel agent threads are hidden by design (they belong to the open plugin
+ * page, not the Agents list) yet drive that page's desktop UI. Only the
+ * host-written panelAgent binding qualifies; tool arguments cannot assert it.
+ */
+function isPluginPanelThread(
+  db: Parameters<typeof getThreadPluginMetadata>[0],
+  thread: { id: string; originPluginId?: string | null }
+): boolean {
+  if (!thread.originPluginId) return false;
+  const { metadata, corrupt } = getThreadPluginMetadata(db, thread.id, thread.originPluginId);
+  const binding = metadata.panelAgent;
+  return !corrupt && !!binding && typeof binding === 'object' && !Array.isArray(binding);
 }

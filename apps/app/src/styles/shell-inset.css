@@ -119,3 +119,9 @@
 .app-shell.shell-inset .thread-secondary-panel {
   background: var(--inset-side-bg);
 }
+
+/* A sticky prompt inside the side panel must blend into the panel's own tone,
+ * which differs from the conversation sheet in dark mode. */
+.app-shell.shell-inset .thread-secondary-panel .panel-agent-tab .thread-timeline-current-turn > .thread-timeline-item.is-user {
+  background: var(--inset-side-bg);
+}

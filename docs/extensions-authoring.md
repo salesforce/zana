@@ -8,6 +8,8 @@ zcc plugin install .
 zcc plugin dev
 ```
 
+Installing from a folder is refused unless **Settings → Experimental → Install plugins from a local folder** is on.
+
 Path installs load `./server.ts` from source. Published git/npm/builtin packages
 declare their JS entry (often under `dist`).
 

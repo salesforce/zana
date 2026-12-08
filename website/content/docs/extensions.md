@@ -44,11 +44,24 @@ before building a dependency between plugins.
 
 ## Installation and trust
 
-Install from **Plugins → Browse**, a marketplace entry, or a `path:`, `git:`,
-`npm:`, or `builtin:` source. Marketplace entries point to packages; browsing
-or refreshing the catalog does not execute plugin code. Install records the
-resolved npm version or Git commit, while a local path stays connected to its
-working directory.
+Install from **Plugins → Browse** or a `builtin:` source. Marketplace entries
+point to packages; browsing or refreshing the catalog does not execute plugin
+code. Install records the resolved npm version or Git commit, while a local path
+stays connected to its working directory.
+
+**Install sources are restricted.** Because plugins run full-trust, the server
+accepts only:
+
+- built-in plugins;
+- any entry of the seeded official and community catalogs;
+- a short named list of plugins from the seeded internal catalog.
+
+Installing from a local folder (`path:`) is refused unless you turn on
+**Settings → Experimental → Install plugins from a local folder**.
+`git:`, `npm:`, archive and custom-catalog installs are refused in every mode.
+The same rules apply to the UI, `zcc plugin install` and agents, because the
+server enforces them. Already-installed plugins keep running and updates are not
+gated. The in-app "Create a plugin" entry points are hidden.
 
 PluginService validates the manifest and compatible engine versions, then
 loads the enabled contributions. **Install and enable are trust decisions:**
@@ -207,5 +220,7 @@ zcc plugin reload <id>
 zcc marketplace add https://<PUBLIC_BASE_URL>/marketplace/v1/marketplace.json
 zcc marketplace install tasks@official
 ```
+
+Installing from a folder is refused unless **Settings → Experimental → Install plugins from a local folder** is on.
 
 A one-release shim still reads legacy `extension.json` directories.

@@ -13,7 +13,7 @@ const profile = (source: string) => ({ id: 'salesforce-employees', organization:
 function envFor(home: string, source: string) {
   const empty = join(home, 'empty-bundled'); mkdirSync(empty, { recursive: true });
   return { ZCC_ONBOARDING_PROFILE: JSON.stringify(profile(source)), ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
-    ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off', ZCC_SKIP_PLUGIN_NPM: '1',
+    ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: source, ZCC_SKIP_PLUGIN_NPM: '1', // custom catalogs are refused by policy (#1053); trust the fixture as the seeded community source
     ZCC_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD: '0', ZCC_BUNDLED_PLUGINS_DIR: empty, ZCC_BUNDLED_EXTENSIONS_DIR: empty };
 }
 const wizard = (win: Page) => win.getByRole('complementary', { name: 'Set up Zana', exact: true });

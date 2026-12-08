@@ -2612,6 +2612,8 @@ export interface AppConfig {
   pluginSafeMode?: boolean;
   /** Allow local bundled-plugin overrides and source watching. Saved choices override the startup flag. */
   pluginDevelopmentEnabled?: boolean;
+  /** Experimental: allow installing a plugin from a local folder. Default off (issue #1053). */
+  pluginFolderInstallEnabled?: boolean;
   /** Suppress non-default service tiers for this instance. */
   providerServiceTiersDisabled?: boolean;
   /**

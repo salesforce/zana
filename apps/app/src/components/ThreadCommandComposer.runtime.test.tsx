@@ -379,10 +379,10 @@ describe('Modern composer beside a plugin page', () => {
     expect(screen.getByTestId('plugin-chrome').dataset.createPlugin).toBe('false');
   });
 
-  it('keeps Create plugin on an ordinary new-thread composer', () => {
+  it('hides Create plugin on an ordinary new-thread composer (issue 1053)', () => {
     h.threads = [];
     render(composer({ threadId: undefined }));
-    expect(screen.getByTestId('plugin-chrome').dataset.createPlugin).toBe('true');
+    expect(screen.getByTestId('plugin-chrome').dataset.createPlugin).toBe('false');
   });
 });
 

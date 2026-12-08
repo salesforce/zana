@@ -4,7 +4,7 @@ import { test, expect } from './fixtures/app.js';
 import { stubNativeDialogs, stubOpenDialog } from './sdk/native-dialog.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 
-test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPromptDismissed: true } });
+test.use({ launchEnv: { ZCC_FAKE_PROVIDER: '1' }, initialConfig: { sponsorPromptDismissed: true, pluginFolderInstallEnabled: true } });
 
 test('optional sound plugin imports audio, runs with its panel closed, and disposes in built Electron', async ({ app, home }, info) => {
   test.setTimeout(150_000);

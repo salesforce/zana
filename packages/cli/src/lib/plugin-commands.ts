@@ -218,7 +218,7 @@ export async function runPluginCommand(
     const npmNote = installScaffoldDeps(dest);
     return {
       exitCode: 0,
-      stdout: `${npmNote}Created plugin scaffold in ${dest}\nNext: cd ${dest} && zcc plugin install .\n`
+      stdout: `${npmNote}Created plugin scaffold in ${dest}\nNext: cd ${dest} && zcc plugin install .\n(Folder installs need Settings → Experimental → Install plugins from a local folder.)\n`
     };
   }
   if (subcommand === 'types') {

@@ -36,7 +36,7 @@ it('shares on the selected machine, copies, opens in-app and revokes', async () 
 it('lists the primary host once, as the Zana computer default', async () => {
   render(<SharedPreviews />); await screen.findByText('No shared previews.');
   fireEvent.click(screen.getByLabelText('Machine'));
-  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Zana computer (laptop.local)', 'Remote']);
+  await waitFor(() => expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Zana computer (laptop.local)', 'Remote']));
   fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
   fireEvent.change(screen.getByLabelText('Port'), { target: { value: '5173' } });
   fireEvent.click(screen.getByText('Share preview')); await screen.findByText('Laptop:5173');

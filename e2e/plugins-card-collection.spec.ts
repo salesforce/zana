@@ -35,6 +35,9 @@ test('brand logos load in installed rows, detail pages and offline Browse in bot
   expect(await disabled.evaluate(async (img: HTMLImageElement) => (await fetch(img.src)).status)).toBe(200);
   await win.getByRole('navigation', { name: 'Plugin collections' }).getByRole('button', { name: 'Browse', exact: true }).click();
   await expectImage(win.getByTestId('plugin-card-github').locator('img.plugin-brand-icon'));
+  // Installed entries are collapsed to the first six until "Show all".
+  const showAll = win.getByRole('button', { name: /^Show all \d+$/ });
+  if (await showAll.isVisible()) await showAll.click();
   const card = win.getByTestId('plugin-card-provider-codex');
   await expectImage(card.locator('img.plugin-brand-icon'));
   await expect(card.locator('img')).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/);
@@ -50,7 +53,8 @@ test('installed plugin rows support search, grouping, status changes and details
   await win.getByTestId('extensions-nav-installed').click();
   const collection = win.locator('.ext-installed-collection');
   await expect(collection).toBeVisible();
-  const cards = collection.locator('.ext-installed-panel').first();
+  // Coding agents are collapsed by default; the first visible panel is the tools list.
+  const cards = collection.getByRole('list', { name: 'Installed plugins' });
   await expect(cards.locator('.ext-installed-row').first()).toBeVisible();
   const recording = !!process.env.ZCC_E2E_RECORD_VIDEO;
   const pause = async () => { if (recording) await win.waitForTimeout(1200); };
@@ -85,7 +89,7 @@ test('installed plugin rows support search, grouping, status changes and details
   await search.fill('');
 
   // Toggle an ordinary tool through IPC and verify the server-owned state.
-  const ordinary = snapshot.find((plugin) => !plugin.collection && plugin.enabled)!;
+  const ordinary = snapshot.find((plugin) => !plugin.collection && plugin.enabled && !(plugin as { alwaysEnabled?: boolean }).alwaysEnabled)!;
   expect(ordinary).toBeTruthy();
   await search.fill(ordinary.name);
   const toolCard = win.getByTestId(`plugin-row-${ordinary.id}`);
@@ -112,9 +116,10 @@ test('installed plugin rows support search, grouping, status changes and details
   await pause();
   await collection.getByRole('navigation', { name: 'Plugin collections' }).getByRole('button', { name: /^Installed/ }).click();
   await collection.getByRole('button', { name: 'Add plugin' }).click();
-  await expect(win.getByRole('menuitem', { name: 'Create a plugin', exact: true })).toBeVisible();
-  await expect(win.getByRole('menuitem', { name: 'Install from folder' })).toBeVisible();
-  await expect(win.getByRole('menuitem', { name: 'Install from repository' })).toBeVisible();
+  // Plugin installs are restricted (issue 1053): create, folder and repository entries are absent.
+  await expect(win.getByRole('menuitem', { name: 'Create a plugin', exact: true })).toHaveCount(0);
+  await expect(win.getByRole('menuitem', { name: 'Install from folder' })).toHaveCount(0);
+  await expect(win.getByRole('menuitem', { name: 'Install from repository' })).toHaveCount(0);
   await pause();
   await win.keyboard.press('Escape');
   await expect(win.getByRole('menu', { name: 'Add a plugin' })).toBeHidden();
@@ -133,7 +138,7 @@ test('installed rows adapt their metadata columns to content width in light and 
   });
   await win.locator('.nav-item').filter({ hasText: 'Plugins' }).first().click();
   await win.getByTestId('extensions-nav-installed').click();
-  const grid = win.locator('.ext-installed-collection .ext-installed-panel').first();
+  const grid = win.locator('.ext-installed-collection').getByRole('list', { name: 'Installed plugins' });
   await expect(grid).toBeVisible();
   const firstRow = grid.locator('.ext-installed-row').first();
   const columns = () => firstRow.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);

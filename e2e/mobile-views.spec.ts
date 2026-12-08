@@ -293,7 +293,8 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
       await expect(drawer).toBeHidden();
       await page.unroute(rosterUrl, badgeRoster);
       for (const [name, path, selector] of [
-        ['home', '/', '.home-panel'],
+        // Views are on by default: '/' lands on the Engineering profile home, which is New Chat.
+        ['home', '/', '.new-thread-view'],
         ['inbox', '/inbox', '.inbox-view'],
         ['agents', '/agents', '.agents-board'],
         ['scheduler', '/scheduler', '.scheduler-panel'],
@@ -487,7 +488,7 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
           await page.setViewportSize({ width: 1280, height: 900 });
           await expect(page.getByRole('button', { name: /^Run settings:/ })).toHaveCount(0);
           await expect(page.getByRole('button', { name: 'Workspace', exact: true })).toBeVisible();
-          await expect(page.getByTestId('composer-create-plugin')).toBeVisible();
+          await expect(page.getByTestId('composer-create-plugin')).toHaveCount(0);
           await expect(composer).toHaveText('Keep my mobile draft');
           await page.setViewportSize({ width, height: 900 });
           await expect(composer).toHaveText('Keep my mobile draft');

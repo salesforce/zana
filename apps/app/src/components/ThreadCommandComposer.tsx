@@ -1,5 +1,6 @@
 import { registerThreadContextControls, notifyThreadSubmitted } from '../plugins/thread-context-target.js';
 import { usePluginAssistantPageContext } from '../plugins/plugin-assistant-context.js';
+import { PLUGIN_CREATE_UI_ENABLED } from '../lib/plugin-create-ui.js';
 import { z } from 'zod';
 import { promptInputSchema, type PluginPageContext, type PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
@@ -1048,7 +1049,7 @@ function ThreadComposerContent({
       insertContextReference={field.insertContextReference}
       focus={field.focus}
       providerId={resolvedProviderId}
-      allowCreatePlugin={!basic && !pluginPanel}
+      allowCreatePlugin={PLUGIN_CREATE_UI_ENABLED && !basic && !pluginPanel}
     >
     <div
       ref={composerRoot}
