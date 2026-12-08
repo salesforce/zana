@@ -660,6 +660,8 @@ export interface PluginSdkProjectMachine {
       };
     };
     readonly http: {
+      /** Loopback URL for a route registered by this plugin, when the product server is listening. */
+      localUrl?(path: string): string | null;
       route(
         method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
         path: string,

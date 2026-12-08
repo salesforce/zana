@@ -7,6 +7,7 @@ import { Section, botSectionCss } from './src/BotSection.js';
 import { BotMemory } from './src/BotMemory.js';
 import { HelperLibrary } from './src/helper/HelperLibrary.js';
 import { BotFiles } from './src/BotFiles.js';
+import { useWebhooks, WebhookForm, WebhookRow } from './src/WebhooksPanel.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
@@ -1209,6 +1210,7 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
   bot: BotView; jobs: ReturnType<typeof useJobs>; openLibrary(): void; visible: boolean; topicThreadId?: string;
 }) {
   const [adding, setAdding] = useState(false);
+  const webhooks = useWebhooks(bot.id, visible && !topicThreadId);
   const [nextRuns, setNextRuns] = useState<Record<string, number | null>>({});
   const rpc = useRpc();
   const scheduleKey = JSON.stringify(bot.routines.map(r => [r.id, r.enabled, r.cron, r.timezone, r.runAt]));
@@ -1234,8 +1236,10 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
   return <>
     <Section label="Routines" action={!adding && <button className="bt-btn is-sm" onClick={() => setAdding(true)}><Plus size={14} aria-hidden="true" />Add routine</button>}>
       {bot.routines.map(routine => <RoutineRow key={routine.id} bot={bot} routine={routine} nextRun={nextRuns[routine.id]} />)}
-      {!adding && !bot.routines.length && <p className="bt-empty-line">No routines scheduled.</p>}
-      {adding && <RoutineForm bot={bot} topicThreadId={topicThreadId} onDone={() => setAdding(false)} />}
+      {webhooks.rows.map(webhook => <WebhookRow key={webhook.id} bot={bot.id} webhook={webhook} onChange={webhooks.refresh} />)}
+      {webhooks.error && <p className="bt-alert" role="alert">{webhooks.error}</p>}
+      {!adding && !bot.routines.length && !webhooks.rows.length && <p className="bt-empty-line">No routines scheduled.</p>}
+      {adding && <RoutineForm bot={bot} topicThreadId={topicThreadId} onDone={() => setAdding(false)} onWebhookSaved={webhooks.refresh} />}
     </Section>
     <Section label="Recent activity" action={<button className="bt-btn is-ghost is-sm" onClick={openLibrary}>Open library →</button>}>
       {jobs.error && <p className="bt-empty-line">Couldn’t load job activity. {jobs.error}</p>}
@@ -1330,8 +1334,9 @@ export function cronFor(freq: Frequency, time: string, day: string, custom: stri
   return custom.trim();
 }
 
-function RoutineForm({ bot, routine, onDone, topicThreadId }: { bot: BotView; routine?: BotRoutine; onDone(): void; topicThreadId?: string }) {
+function RoutineForm({ bot, routine, onDone, topicThreadId, onWebhookSaved }: { bot: BotView; routine?: BotRoutine; onDone(): void; topicThreadId?: string; onWebhookSaved?(): void }) {
   const action = useAction(bot.id);
+  const [webhook, setWebhook] = useState(false);
   const [name, setName] = useState(routine?.name ?? '');
   const [kind, setKind] = useState<RoutineKind>(routine?.kind ?? 'agent');
   const [asset, setAsset] = useState(routine?.asset ?? 'BTC');
@@ -1363,6 +1368,9 @@ function RoutineForm({ bot, routine, onDone, topicThreadId }: { bot: BotView; ro
     if (saved) onDone();
   };
 
+  if (webhook && onWebhookSaved) return <WebhookForm bot={bot.id} initialName={name}
+    onSchedule={nextName => { setName(nextName); setWebhook(false); }} onDone={onDone} onSaved={onWebhookSaved} />;
+
   return (
     <form aria-label={routine ? "Edit routine" : "Add routine"} onSubmit={(event) => void submit(event)} className="bt-form settings-field">
       <label className="bt-form-row">Name<input value={name} onChange={edit(setName)} placeholder="Morning digest" /></label>
@@ -1376,9 +1384,12 @@ function RoutineForm({ bot, routine, onDone, topicThreadId }: { bot: BotView; ro
           }} searchPlaceholder="Search actions" />
       </div>
       <div className="bt-form-row">When
-        <PopoverPicklist ariaLabel="When" className="bt-picker" value={freq}
-          options={FREQUENCIES.filter(([value]) => value !== 'ten' || kind !== 'agent').map(([value, label]) => ({ value, label }))}
-          onChange={setFreq} searchPlaceholder="Search frequencies" />
+        <PopoverPicklist<Frequency | 'webhook'> ariaLabel="When" className="bt-picker" value={freq}
+          options={[
+            ...FREQUENCIES.filter(([value]) => value !== 'ten' || kind !== 'agent').map(([value, label]) => ({ value, label })),
+            ...(!routine && !topicThreadId && onWebhookSaved ? [{ value: 'webhook' as const, label: 'Webhook' }] : [])
+          ]}
+          onChange={next => { if (next === 'webhook') setWebhook(true); else setFreq(next); }} searchPlaceholder="Search frequencies" />
       </div>
       {freq === 'hourly' && (
         <label className="bt-form-row">Minute past the hour<input type="number" min={0} max={59} value={minute} onChange={edit(setMinute)} /></label>

@@ -352,6 +352,16 @@ export class BotService {
     return this.serialize(target.id, () => this.openMainThreadNow(target.id, text));
   }
 
+  async openWebhookHome(botId: string, instance: string, projectId: string): Promise<string> {
+    return this.serialize(botId, async () => {
+      const bot = await this.requireBot(botId);
+      if (bot.id !== botId || (bot.instanceId ?? String(bot.createdAt)) !== instance || bot.projectId !== projectId) {
+        throw new BotValidationError('The webhook no longer targets this bot.');
+      }
+      return (await this.openMainThreadNow(botId)).threadId;
+    });
+  }
+
   async postIndependentUpdate(threadId: string, message: unknown, requestId: string) {
     const bot = this.botForMainThread(threadId);
     if (!bot || bot.isHelper) throw new BotValidationError('Only a bot in its own Home can post an independent update.');

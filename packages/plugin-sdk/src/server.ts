@@ -171,6 +171,8 @@ export interface PluginHttpResponse {
 }
 
 export interface PluginHttp {
+  /** Loopback URL for a route registered by this plugin, when the product server is listening. */
+  localUrl?(path: string): string | null;
   route(
     method: PluginHttpMethod,
     path: string,

@@ -50,7 +50,7 @@ const fresh = { ...scout, id: 'fresh', name: 'Fresh', color: undefined, personal
 function route(handlers: Record<string, (args: any) => unknown>) {
   state.rpc.call.mockImplementation(async (method: string, args: unknown) => {
     const defaults: typeof handlers = {
-      jobs: () => [], topics: () => [], nextRuns: () => ({digest: 1795509000000}),
+      jobs: () => [], topics: () => [], listWebhooks: () => [], nextRuns: () => ({digest: 1795509000000}),
       files: () => ({ sources: [], threadId: null, files: [], truncated: false }),
       catalog: () => ({ projects: [], providers: [], models: [], modelError: null })
     };
@@ -551,6 +551,133 @@ it('edits routines with human-readable schedules, confirmations and switches', a
   clickAfterEffects(within(form).getByText('Add routine', { selector: 'button' }));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('addRoutine', { bot: 'scout', routine: { name: 'Newer', cron: '15 7 * * *', prompt: 'go' } }));
   await waitFor(() => expect(screen.queryByRole('form', { name: 'Add routine' })).toBeNull());
+});
+
+it('creates a webhook from the When picklist and shows only the issued secret during setup', async () => {
+  const url = 'http://127.0.0.1:8780/api/v1/plugins/bots/http/webhook?id=hook';
+  let webhooks: unknown[] = [];
+  route({
+    list: () => [scout],
+    listWebhooks: () => webhooks,
+    addWebhook: ({ routine }) => {
+      webhooks = [{ ...routine, fields: ['release.tag_name'], id: 'hook', url, enabled: true,
+        receipts: [{ id: 'receipt', eventId: 'setup-1', at: 500, status: 'test' }] }];
+      return { id: 'hook', url, secret: 'example-secret' };
+    },
+    changeWebhook: ({ action }) => {
+      webhooks = webhooks.map(row => ({ ...row as object, enabled: action !== 'pause' }));
+      return action === 'rotate' ? { id: 'hook', url, secret: 'new-secret' } : { id: 'hook' };
+    }
+  });
+  render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('button', { name: 'Add routine' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'When', exact: true }));
+  clickAfterEffects(await screen.findByRole('option', { name: 'Webhook' }));
+  const form = screen.getByRole('form', { name: 'Add webhook routine' });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'Name' }), { target: { value: 'Release summary' } });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'JSON fields to include' }), { target: { value: 'release.tag_name' } });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'Instructions' }), { target: { value: 'Summarize the release.' } });
+  clickAfterEffects(within(form).getByRole('button', { name: 'Add webhook' }));
+  const setup = await screen.findByRole('group', { name: 'Webhook setup' });
+  expect((within(setup).getByRole('textbox', { name: 'Secret', exact: true }) as HTMLInputElement).value).toBe('example-secret');
+  clickAfterEffects(within(setup).getByRole('button', { name: 'Done' }));
+  const row = screen.getByRole('group', { name: 'Release summary' });
+  clickAfterEffects(within(row).getByRole('button', { name: 'Setup' }));
+  expect(within(row).queryByRole('textbox', { name: 'Secret', exact: true })).toBeNull();
+  expect((within(row).getByRole('textbox', { name: 'Test URL' }) as HTMLInputElement).value).toBe(url + '&test=1');
+  clickAfterEffects(within(row).getByRole('button', { name: 'Pause' }));
+  await within(row).findByText(/Paused/);
+  clickAfterEffects(within(row).getByRole('button', { name: 'Rotate secret' }));
+  clickAfterEffects(within(row).getByRole('button', { name: 'Replace secret' }));
+  expect((await within(row).findByRole('textbox', { name: 'Secret', exact: true }) as HTMLInputElement).value).toBe('new-secret');
+});
+
+it('sets up a GitHub webhook, recovers from errors, and copies its URL', async () => {
+  const url = 'http://127.0.0.1:8780/api/v1/plugins/bots/http/webhook?id=release';
+  const name = 'GitHub releases';
+  let listFailed = false;
+  let addFailed = false;
+  let resumeFailed = false;
+  let rows: Array<{ id: string; name: string; sender: string; enabled: boolean; url: string; receipts: unknown[] }> = [];
+  route({
+    list: () => [scout],
+    listWebhooks: () => {
+      if (!listFailed) {
+        listFailed = true;
+        throw new Error('Could not load webhooks');
+      }
+      return rows;
+    },
+    addWebhook: () => {
+      if (!addFailed) {
+        addFailed = true;
+        throw new Error('Could not save webhook');
+      }
+      rows = [{ id: 'release', name, sender: 'github', enabled: false, url, receipts: [] }];
+      return { id: 'release', url, secret: 'example-signing-secret' };
+    },
+    changeWebhook: ({ action }) => {
+      if (action === 'remove') {
+        rows = [];
+      } else if (!resumeFailed) {
+        resumeFailed = true;
+        throw new Error('Could not resume webhook');
+      } else {
+        rows = rows.map(row => ({ ...row, enabled: true }));
+      }
+      return { id: 'release' };
+    }
+  });
+  const copy = vi.spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Clipboard unavailable'));
+  try {
+    render(<BotsPanel />);
+    expect(await screen.findByRole('alert', { name: '' })).toHaveProperty('textContent', 'Could not load webhooks');
+    clickAfterEffects(screen.getByRole('button', { name: 'Add routine' }));
+    const pick = async (field: string, choice: string) => {
+      clickAfterEffects(screen.getByRole('button', { name: field, exact: true }));
+      clickAfterEffects(await screen.findByRole('option', { name: choice, exact: true }));
+    };
+    await pick('When', 'Webhook');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name', exact: true }), { target: { value: name } });
+    await pick('When', 'On a schedule');
+    expect((screen.getByRole('textbox', { name: 'Name', exact: true }) as HTMLInputElement).value).toBe(name);
+    await pick('When', 'Webhook');
+    await pick('Sender', 'GitHub');
+    const form = screen.getByRole('form', { name: 'Add webhook routine' });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Event name (optional)', exact: true }), { target: { value: 'release' } });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'JSON fields to include' }), { target: { value: 'release.tag_name' } });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Instructions' }), { target: { value: 'Report new releases.' } });
+    clickAfterEffects(within(form).getByRole('button', { name: 'Add webhook' }));
+    expect((await within(form).findByRole('alert')).textContent).toBe('Could not save webhook');
+    clickAfterEffects(within(form).getByRole('button', { name: 'Add webhook' }));
+
+    const setup = await screen.findByRole('group', { name: 'Webhook setup' });
+    expect(within(setup).getByText(/GitHub.com needs an HTTPS receiver/)).toBeTruthy();
+    expect(within(setup).queryByRole('textbox', { name: 'Test URL' })).toBeNull();
+    fireEvent.focus(within(setup).getByRole('textbox', { name: 'Webhook URL' }));
+    clickAfterEffects(within(setup).getByRole('button', { name: 'Copy Webhook URL' }));
+    await within(setup).findByText('Copied');
+    expect(copy).toHaveBeenCalledWith(url);
+    clickAfterEffects(within(setup).getByRole('button', { name: 'Copy Webhook URL' }));
+    await within(setup).findByText('Select the text to copy it.');
+    clickAfterEffects(within(setup).getByRole('button', { name: 'Done' }));
+
+    const row = await screen.findByRole('group', { name });
+    expect(within(row).getByText('No deliveries yet.')).toBeTruthy();
+    clickAfterEffects(within(row).getByRole('button', { name: 'Resume' }));
+    expect((await within(row).findByRole('alert')).textContent).toBe('Could not resume webhook');
+    clickAfterEffects(within(row).getByRole('button', { name: 'Resume' }));
+    await within(row).findByRole('button', { name: 'Pause' });
+    clickAfterEffects(within(row).getByRole('button', { name: 'Setup' }));
+    clickAfterEffects(within(row).getByRole('button', { name: 'Remove', exact: true }));
+    clickAfterEffects(within(row).getByRole('button', { name: 'Cancel', exact: true }));
+    clickAfterEffects(within(row).getByRole('button', { name: 'Remove', exact: true }));
+    clickAfterEffects(within(row).getByRole('button', { name: 'Remove webhook', exact: true }));
+    await waitFor(() => expect(screen.queryByRole('group', { name })).toBeNull());
+  } finally {
+    copy.mockRestore();
+  }
 });
 
 it('labels quiet, running, posted and failed routine runs', async () => {

@@ -195,6 +195,15 @@ export class BotStore {
     return this.mutate(ref, bot => ({ ...bot, mainThreadId: threadId, updatedAt: this.now() }));
   }
 
+  ensureInstance(bot: Bot): Promise<Bot> {
+    return this.mutate(bot.id, current => {
+      if (current.id !== bot.id || current.createdAt !== bot.createdAt || current.projectId !== bot.projectId) {
+        throw new BotValidationError('The bot changed. Open it again.');
+      }
+      return { ...current, instanceId: current.instanceId ?? randomUUID() };
+    });
+  }
+
   reserveTopic(ref: string, topic: BotTopic): Promise<Bot> {
     return this.mutate(ref, bot => {
       const topics = bot.topics ?? [];
