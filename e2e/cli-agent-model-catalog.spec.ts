@@ -162,7 +162,13 @@ test('local project switches reuse models while remote discovery remains pending
     { id: remoteId, name: 'Remote first in store', path: '/remote', hostId: remoteHost },
     ...localProjects
   ]));
-  const app = await launchApp(home, { initialConfig: { lastProjectId: remoteId, defaultHarness: 'claude' } });
+  const app = await launchApp(home, {
+    // The CLI Agent launcher only resolves a harness family (and so a model
+    // picker provider) when the Claude CLI is installed; head PATH with the fixture.
+    allowLiveClaude: true,
+    env: catalogEnv,
+    initialConfig: { claudeBinary: catalogAgent.path, lastProjectId: remoteId, defaultHarness: 'claude' }
+  });
   const { window } = app;
   let releaseRemote!: () => void;
   const remoteGate = new Promise<void>((resolve) => { releaseRemote = resolve; });
@@ -195,6 +201,8 @@ test('local project switches reuse models while remote discovery remains pending
     await expect(project).not.toContainText('Remote first in store');
     const choose = async (name: string) => {
       await project.click();
+      // The picker lists one machine at a time; search spans every machine.
+      await window.getByRole('combobox', { name: 'Search machines or projects…' }).fill(name);
       await window.getByRole('listbox', { name: 'Machine and project' }).getByRole('option', { name, exact: false }).click();
       await expect(project).toContainText(name);
     };
