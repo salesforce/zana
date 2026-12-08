@@ -265,6 +265,12 @@
 
 .sidebar-nav[data-sidebar-collection-split] > .sidebar-section-sortable[data-sidebar-collection-pane='limited'] {
   flex: 0 0 auto;
+  max-height: var(--sidebar-collection-height, none);
+}
+
+/* A paged list can render fewer rows than fit. Give it the assigned height
+ * so its viewport can measure how many rows to render. */
+.sidebar-section-sortable[data-sidebar-collection-pane='limited']:has(> section > [data-sidebar-collection-intrinsic-height]) {
   height: var(--sidebar-collection-height, auto);
 }
 
