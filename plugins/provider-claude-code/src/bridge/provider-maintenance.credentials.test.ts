@@ -1,18 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClaudeAccountInfo as AccountInfo } from './claude-wire-types.js';
 
-const fixture = vi.hoisted(() => ({ account: {} as AccountInfo, usage: vi.fn(), probe: vi.fn(), resolve: vi.fn(), settings: vi.fn() }));
+const fixture = vi.hoisted(() => ({ account: {} as AccountInfo, usage: vi.fn(), probe: vi.fn(), resolve: vi.fn(), settings: vi.fn(), version: '2.1.400' }));
 vi.mock('./initialization-probe.js', () => ({ withInitializedClaude: fixture.probe }));
 vi.mock('@zana-ai/zcc-plugin-sdk/provider-bridge', async (original) => ({
   ...(await original<typeof import('@zana-ai/zcc-plugin-sdk/provider-bridge')>()),
   experimental_resolveExecutablePath: fixture.resolve,
-  experimental_readCliVersion: () => Promise.resolve('2.1.0'),
+  experimental_readCliVersion: () => Promise.resolve(fixture.version),
 }));
 import { CLAUDE_MINIMUM_SUPPORTED_VERSION, getClaudeProviderHealth, getClaudeProviderUsage } from './provider-maintenance.js';
 
 beforeEach(() => {
   vi.clearAllMocks();
   for (const key of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) vi.stubEnv(key, undefined);
+  fixture.version = '2.1.400';
   fixture.settings.mockResolvedValue({ effective: {} });
   fixture.resolve.mockResolvedValue('/fixture/claude');
   fixture.account = { apiProvider: 'firstParty', tokenSource: 'none', apiKeySource: 'none' };
@@ -24,9 +25,17 @@ afterEach(() => vi.unstubAllEnvs());
 describe('effective Claude credentials', () => {
   it('reports the tested minimum CLI version with every health result', async () => {
     fixture.account = { apiProvider: 'gateway' };
-    expect(await getClaudeProviderHealth()).toMatchObject({ health: { status: 'ready', installedVersion: '2.1.0', minimumSupportedVersion: CLAUDE_MINIMUM_SUPPORTED_VERSION } });
+    expect(await getClaudeProviderHealth()).toMatchObject({ health: { status: 'ready', installedVersion: '2.1.400', minimumSupportedVersion: CLAUDE_MINIMUM_SUPPORTED_VERSION } });
     fixture.probe.mockRejectedValueOnce(new Error('probe failed'));
     expect(await getClaudeProviderHealth()).toMatchObject({ health: { status: 'unknown', minimumSupportedVersion: CLAUDE_MINIMUM_SUPPORTED_VERSION } });
+  });
+  it('reports unsupported_version below the floor and ready at the floor', async () => {
+    fixture.account = { apiProvider: 'gateway' };
+    fixture.version = '2.1.336';
+    expect(await getClaudeProviderHealth()).toMatchObject({ health: { status: 'unsupported_version', installedVersion: '2.1.336', statusMessage: expect.stringContaining(CLAUDE_MINIMUM_SUPPORTED_VERSION) } });
+    expect(fixture.probe).not.toHaveBeenCalled();
+    fixture.version = CLAUDE_MINIMUM_SUPPORTED_VERSION;
+    expect(await getClaudeProviderHealth()).toMatchObject({ health: { status: 'ready' } });
   });
   it.each(['gateway', 'bedrock', 'vertex', 'foundry'] as const)('keeps %s accounts ready without OAuth files or public usage requests', async (apiProvider) => {
     fixture.account = { apiProvider };

@@ -25,7 +25,7 @@ import {
 import { z } from "zod";
 
 /** Oldest `claude` CLI whose stream-json control protocol was recorded and tested (see __fixtures__/cli-wire).
- * Keep in sync with CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION in apps/host-daemon/src/provider-cli-health.ts. */
+ * Applies to Modern tabs only; the shared host-daemon definition has no floor so CLI Agent (PTY) tabs are not gated. */
 export const CLAUDE_MINIMUM_SUPPORTED_VERSION = "2.1.337";
 const CLAUDE_NPM_PACKAGE = "@anthropic-ai/claude-code";
 const CLAUDE_INSTALL_SCRIPT_URL = "https://claude.ai/install.sh";
@@ -267,7 +267,7 @@ async function hasManagedAuthenticationSettings(session: ClaudeQuery): Promise<b
 }
 
 function healthResult(
-  status: "ready" | "not_installed" | "unauthenticated" | "expired" | "unknown",
+  status: "ready" | "not_installed" | "unauthenticated" | "expired" | "unsupported_version" | "unknown",
   args: {
     accountEmail?: string | null;
     planLabel?: string | null;
@@ -298,6 +298,12 @@ export async function getClaudeProviderHealth(): Promise<ProviderHealthResult> {
     return healthResult("not_installed");
   }
   const version = await readCliVersion(command);
+  if (version && compareVersions(version, CLAUDE_MINIMUM_SUPPORTED_VERSION) < 0) {
+    return healthResult("unsupported_version", {
+      installedVersion: version,
+      statusMessage: `Claude Code ${version} is older than the supported minimum ${CLAUDE_MINIMUM_SUPPORTED_VERSION}. Update Claude Code to use Modern tabs.`,
+    });
+  }
   try {
     return await withInitializedClaude(async (session, { account }) => {
       const external = account.apiProvider && account.apiProvider !== "firstParty";
