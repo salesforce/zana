@@ -16,8 +16,10 @@ export function botRailSizing({
   const pitch = rowHeight + rowGap;
   const intrinsicHeight = listInset + Math.max(0, total * pitch - rowGap);
   const withoutFooter = bodyHeight + (footerVisible ? footerHeight : 0);
-  const listHeight = withoutFooter >= intrinsicHeight ? withoutFooter : withoutFooter - footerHeight;
-  const capacity = Math.max(1, Math.floor((listHeight - listInset + rowGap) / pitch));
+  // A zoomed layout can round its aggregate height by a fraction of a pixel.
+  // Treat that boundary the same with and without the pagination footer.
+  if (withoutFooter + 0.5 >= intrinsicHeight) return { capacity: total, intrinsicHeight };
+  const capacity = Math.max(1, Math.floor((withoutFooter - footerHeight - listInset + rowGap) / pitch));
   return { capacity, intrinsicHeight };
 }
 
@@ -41,13 +43,13 @@ export function useBotRailSizing(
       if (!rowHeight) return;
       const pane = body!.closest<HTMLElement>('[data-sidebar-collection-pane]')?.dataset.sidebarCollectionPane;
       const footer = footerRef.current;
-      const visibleFooterHeight = footer?.offsetHeight ?? 0;
+      const visibleFooterHeight = footer?.getBoundingClientRect().height ?? 0;
       const next = botRailSizing({
         total,
         rowHeight,
         rowGap: parseFloat(getComputedStyle(list!).rowGap) || 0,
         listInset: list!.offsetTop,
-        bodyHeight: body!.clientHeight,
+        bodyHeight: body!.getBoundingClientRect().height,
         footerHeight: visibleFooterHeight || parseFloat(getComputedStyle(body!).getPropertyValue('--bt-rail-footer-height')) || 26,
         footerVisible: visibleFooterHeight > 0
       });

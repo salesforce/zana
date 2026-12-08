@@ -58,8 +58,8 @@ function setup({ reverse = false, content = 320, space = 600, neighbor = true } 
   Object.defineProperty(projectsSection, 'offsetHeight', { value: 300 });
   Object.defineProperty(tree, 'offsetHeight', { value: 240 });
   if (body && wrapper) {
-    Object.defineProperty(wrapper, 'offsetHeight', { value: 196 });
-    Object.defineProperty(body, 'offsetHeight', { value: 160 });
+    vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ height: 196.25 }));
+    vi.spyOn(body, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ height: 160.25 }));
     Object.defineProperty(body, 'scrollHeight', { value: content });
   }
   let captured: number | undefined;

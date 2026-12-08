@@ -148,9 +148,9 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       // A paged collection can report its full list height while it renders only the current page.
       const intrinsicHeight = Number(body.dataset.sidebarCollectionIntrinsicHeight);
       const contentHeight = Number.isFinite(intrinsicHeight) && intrinsicHeight > 0 ? intrinsicHeight : body.scrollHeight;
+      const chrome = Math.max(collection.getBoundingClientRect().height, collection.scrollHeight) - body.getBoundingClientRect().height;
       bounds = bothOpen ? collectionBounds(
-        availableHeight(next), Math.max(collection.offsetHeight, collection.scrollHeight) - body.offsetHeight, contentHeight,
-        projects.offsetHeight - tree.offsetHeight
+        availableHeight(next), chrome, contentHeight, projects.offsetHeight - tree.offsetHeight
       ) : undefined;
       const hidden = !bounds || bounds.max <= bounds.min;
       if (divider!.hidden !== hidden) divider!.hidden = hidden;

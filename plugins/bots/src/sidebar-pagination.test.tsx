@@ -17,6 +17,9 @@ it('fits whole rows and accounts for the space occupied by the pagination button
   expect(botRailSizing({ ...base, bodyHeight: 8 }).capacity).toBe(1);
   expect(botRailSizing({ ...base, bodyHeight: 97, footerVisible: false }).capacity).toBe(2);
   expect(botRailSizing({ ...base, total: 3, bodyHeight: 72, listInset: 1 }).capacity).toBe(3);
+  const zoomed = { ...base, total: 3, rowHeight: 31.125 };
+  expect(botRailSizing({ ...zoomed, bodyHeight: 71 }).capacity).toBe(3);
+  expect(botRailSizing({ ...zoomed, bodyHeight: 97, footerVisible: false }).capacity).toBe(3);
 });
 
 it('responds to the body resize, exposes the full roster height, and stops observing when it closes', () => {
@@ -44,8 +47,8 @@ it('responds to the body resize, exposes the full roster height, and stops obser
   const body = screen.getByTestId('body');
   let height = 97;
   let footerHeight = 26;
-  Object.defineProperty(body, 'clientHeight', { get: () => height });
-  Object.defineProperty(screen.getByTestId('footer'), 'offsetHeight', { get: () => footerHeight });
+  vi.spyOn(body, 'getBoundingClientRect').mockImplementation(() => DOMRect.fromRect({ height }));
+  vi.spyOn(screen.getByTestId('footer'), 'getBoundingClientRect').mockImplementation(() => DOMRect.fromRect({ height: footerHeight }));
   vi.spyOn(screen.getByTestId('row'), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ height: 31 }));
   act(measure);
   expect(screen.getByText('3 / 328')).toBeTruthy();
