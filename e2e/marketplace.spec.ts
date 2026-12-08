@@ -14,6 +14,8 @@ import { startGitHttpServer } from './fixtures/git-http.js';
 import { MarketplacePage } from './fixtures/marketplace.js';
 
 test.describe('marketplace — bundled catalog without a remote registry', () => {
+  // Hermetic: the seeded official catalog would otherwise be fetched wherever the network is up.
+  test.use({ launchEnv: { ZCC_OFFICIAL_MARKETPLACE_URL: 'off' } });
   // No `useRegistry` → no ~/.zcc/extension-registry.json → remote channel stays off.
   // First-party plugins under `plugins/` still populate Browse (shipped-with-the-app).
   test('lists bundled first-party plugins with zero network', async ({ app }) => {
