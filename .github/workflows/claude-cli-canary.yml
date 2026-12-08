@@ -1,0 +1,69 @@
+name: Claude CLI canary
+
+# Modern Claude drives the installed `claude` CLI over its undocumented
+# stream-json control protocol. A CLI release can break that silently, so this
+# job installs the newest CLI daily and replays the control requests the bridge
+# relies on (initialize, set_permission_mode, apply_flag_settings, get_settings).
+# It needs no credentials and sends no model turn. A failure here means the
+# bridge or the supported-version floor needs attention, not that main is broken.
+# Floor: CLAUDE_MINIMUM_SUPPORTED_VERSION in
+# plugins/provider-claude-code/src/bridge/provider-maintenance.ts.
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      claude-version:
+        description: 'npm dist-tag or version of @anthropic-ai/claude-code'
+        default: latest
+  pull_request:
+    paths:
+      - 'plugins/provider-claude-code/src/bridge/**'
+      - '.github/workflows/claude-cli-canary.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claude-cli-canary-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  canary:
+    name: Claude CLI protocol canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install the Claude CLI
+        env:
+          CLAUDE_VERSION: ${{ github.event.inputs.claude-version || 'latest' }}
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/claude" --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_VERSION}"
+          bin="$RUNNER_TEMP/claude/node_modules/.bin/claude"
+          "$bin" --version
+          echo "CLAUDE_CLI_CANARY_EXECUTABLE=$bin" >> "$GITHUB_ENV"
+
+      - name: Run the protocol canary
+        env:
+          CLAUDE_CLI_CANARY: '1'
+          # A fresh, empty home: no credentials or user settings reach the CLI.
+          HOME: ${{ runner.temp }}/canary-home
+        run: |
+          mkdir -p "$HOME"
+          pnpm exec vitest run plugins/provider-claude-code/src/bridge/claude-cli-canary.test.ts

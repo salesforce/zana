@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION,
   CODEX_MINIMUM_SUPPORTED_VERSION,
   brewFormulaNameFromPath,
   classifyProviderCliUpdate,
@@ -203,6 +205,8 @@ describe('provider CLI health', () => {
     expect(missingStatus.installed).toBe(false);
     expect(missingStatus.installAction?.kind).toBe('install');
     expect(missingStatus.minimumSupportedVersion).toBe(CODEX_MINIMUM_SUPPORTED_VERSION);
+
+    expect(getProviderCliDefinition('claudeCode').minimumSupportedVersion).toBe(CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION);
 
     const piDefinition = getProviderCliDefinition('pi');
     expect(piDefinition.minimumSupportedVersion).toBe('0.84.0');
@@ -954,5 +958,35 @@ describe('provider CLI update classification', () => {
       kind: 'externalManaged',
       pathLabel: '/Users/me/.local/bin/opencode'
     })).toBe('ZCC cannot update this CLI. PATH is /Users/me/.local/bin/opencode.');
+  });
+});
+
+describe('Claude Code minimum supported version', () => {
+  const inspectWithVersion = (version: string) => inspectProviderCli({
+    definition: getProviderCliDefinition('claudeCode'),
+    runner: new FakeProviderCliCommandRunner((args) => {
+      const key = commandKey(args);
+      if (key.includes('which claude')) return { stdout: '/usr/local/bin/claude\n' };
+      if (key.includes('claude --version')) return { stdout: `${version} (Claude Code)\n` };
+      return {};
+    }),
+    nodePlatform: 'darwin',
+    ...isolatedFs()
+  });
+
+  it('flags a CLI older than the tested floor and accepts the floor itself', async () => {
+    const below = await inspectWithVersion('2.1.336');
+    expect(below.versionUnsupported).toBe(true);
+    expect(below.minimumSupportedVersion).toBe(CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION);
+    expect((await inspectWithVersion(CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION)).versionUnsupported).toBe(false);
+    expect((await inspectWithVersion('2.2.0')).versionUnsupported).toBe(false);
+  });
+
+  it('matches the constant the Claude provider plugin reports', () => {
+    const source = readFileSync(
+      path.resolve(__dirname, '../../../plugins/provider-claude-code/src/bridge/provider-maintenance.ts'),
+      'utf8'
+    );
+    expect(/CLAUDE_MINIMUM_SUPPORTED_VERSION = "([^"]+)"/.exec(source)?.[1]).toBe(CLAUDE_CODE_MINIMUM_SUPPORTED_VERSION);
   });
 });

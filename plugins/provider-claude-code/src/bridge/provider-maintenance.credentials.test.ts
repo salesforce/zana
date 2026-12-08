@@ -8,7 +8,7 @@ vi.mock('@zana-ai/zcc-plugin-sdk/provider-bridge', async (original) => ({
   experimental_resolveExecutablePath: fixture.resolve,
   experimental_readCliVersion: () => Promise.resolve('2.1.0'),
 }));
-import { getClaudeProviderHealth, getClaudeProviderUsage } from './provider-maintenance.js';
+import { CLAUDE_MINIMUM_SUPPORTED_VERSION, getClaudeProviderHealth, getClaudeProviderUsage } from './provider-maintenance.js';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -22,6 +22,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('effective Claude credentials', () => {
+  it('reports the tested minimum CLI version with every health result', async () => {
+    fixture.account = { apiProvider: 'gateway' };
+    expect(await getClaudeProviderHealth()).toMatchObject({ health: { status: 'ready', installedVersion: '2.1.0', minimumSupportedVersion: CLAUDE_MINIMUM_SUPPORTED_VERSION } });
+    fixture.probe.mockRejectedValueOnce(new Error('probe failed'));
+    expect(await getClaudeProviderHealth()).toMatchObject({ health: { status: 'unknown', minimumSupportedVersion: CLAUDE_MINIMUM_SUPPORTED_VERSION } });
+  });
   it.each(['gateway', 'bedrock', 'vertex', 'foundry'] as const)('keeps %s accounts ready without OAuth files or public usage requests', async (apiProvider) => {
     fixture.account = { apiProvider };
     expect(await getClaudeProviderHealth()).toMatchObject({ supported: true, health: { status: 'ready', loginCommand: null } });
