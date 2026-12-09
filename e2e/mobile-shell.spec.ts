@@ -276,7 +276,8 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       const preview = prompt.locator('.mobile-message-preview');
       const more = preview.getByRole('button', { name: 'Show more', exact: true });
       await expect(more).toBeVisible();
-      const promptBox = (await prompt.boundingBox())!;
+      // Measure the clamped bubble, not the whole row: the row also holds the message action bar.
+      const promptBox = (await prompt.locator('.thread-timeline-bubble').boundingBox())!;
       expect(promptBox.height).toBeLessThanOrEqual(140);
       expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect((await preview.locator('.composer-image-thumb-preview').boundingBox())!.height).toBe(44);
@@ -290,7 +291,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       );
       await preview.getByRole('button', { name: 'Show less', exact: true }).click();
       await expect(more).toBeVisible();
-      expect((await prompt.boundingBox())!.height).toBeLessThanOrEqual(140);
+      expect((await prompt.locator('.thread-timeline-bubble').boundingBox())!.height).toBeLessThanOrEqual(140);
       await phone.screenshot({ path: testInfo.outputPath(`mobile-single-row-header-${width}.png`) });
     }
     await phone.setViewportSize({ width: 390, height: 844 });
