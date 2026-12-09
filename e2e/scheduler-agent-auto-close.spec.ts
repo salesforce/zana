@@ -1,6 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
+
+const MODEL_CLI = fileURLToPath(new URL('./fixtures/claude-model-cli.cjs', import.meta.url));
 
 for (const remote of [false, true]) {
   test(`scheduled Claude closes after the Stop hook (${remote ? 'SSH' : 'local'})`, async ({ home }) => {
@@ -25,6 +28,10 @@ const args = process.argv.slice(2);
 if (args.includes('--version')) {
   console.log('2.1.296 (Claude Code)');
   process.exit(0);
+}
+if (args.includes('--input-format')) {
+  require(${JSON.stringify(MODEL_CLI)});
+  return;
 }
 const mcp = args[args.indexOf('--mcp-config') + 1];
 const url = process.env.ZCC_MCP_URL ?? JSON.parse(mcp).mcpServers['zcc-inbox'].url;
