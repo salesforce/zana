@@ -858,7 +858,10 @@ describe('AgentStatusTracker (lifecycle-first state)', () => {
     const tracker = new AgentStatusTracker();
     tracker.turnFinished('s1');
     vi.advanceTimersByTime(250);
+    expect(tracker.isCurrentlyIdle('s1')).toBe(true);
     tracker.turnStarted('s1');
+    expect(tracker.get('s1')).toBe('idle');
+    expect(tracker.isCurrentlyIdle('s1')).toBe(false);
     vi.advanceTimersByTime(250);
 
     expect(tracker.get('s1')).toBe('working');
