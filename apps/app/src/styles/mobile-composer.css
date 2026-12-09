@@ -119,6 +119,27 @@ body:has(.app-shell[data-mobile='true']) .thread-command-toolbar .thread-command
   grid-row: 1;
   grid-column: 2;
 }
+/* A neutral status (for example "Unconfirmed") has no action on a phone and would push Send out of
+   view. Keep it for assistive technology; warning and error chips stay visible. */
+body:has(.app-shell[data-mobile='true']) .thread-command-permission .permission-policy-chip[data-tone='neutral'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* The phone toolbar is too narrow for the model and permission names plus a chevron each. Both
+   stay buttons (the permission pill keeps its tinted background); the names get that room. */
+body:has(.app-shell[data-mobile='true']) .thread-command-toolbar :is(.model-reasoning-picker-trigger, .thread-command-permission .launch-model-picker-trigger) > svg.lucide-chevron-down {
+  display: none;
+}
+body:has(.app-shell[data-mobile='true']) .thread-command-toolbar .thread-command-model .model-reasoning-picker-trigger {
+  padding-right: 2px;
+}
 body:has(.app-shell[data-mobile='true']) .thread-command-permission .launch-model-picker-trigger {
   min-height: 44px;
   padding: 0 8px;
@@ -169,7 +190,9 @@ body:has(.app-shell[data-mobile='true']) .thread-command-model .model-reasoning-
 body:has(.app-shell[data-mobile='true']) .thread-command-permission .launch-model-picker-trigger {
   padding: 0 6px;
   font-size: 12px;
+  min-width: 44px;
   max-width: 84px;
+  justify-content: center;
 }
 body:has(.app-shell[data-mobile='true']) .thread-command-permission .launch-model-picker-trigger > span {
   min-width: 0;

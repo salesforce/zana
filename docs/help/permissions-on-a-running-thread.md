@@ -22,7 +22,7 @@ You can change a thread's permissions while it is running. Use the permission pi
 | Offline | **Offline** | "Host is offline or updating. Choose again when it's back." Zana does not retry on its own. |
 | Failed | **Unconfirmed** (or the old mode name) | The change did not apply and the old mode stays. For a failed restart the reason is "Couldn't resume with new permissions". |
 | Limited by host | **Limited by host** | "This host allows up to [mode name]." |
-| Unconfirmed | **Unconfirmed** | A neutral chip shown until the provider's first acknowledgement, for example after a host restart. |
+| Unconfirmed | **Unconfirmed** | A neutral chip shown until the provider's first acknowledgement, for example after a host restart. On a phone the chip is hidden so the composer keeps room for Send; screen readers still announce it. |
 | Cannot change now | **Can't change now** with an error | "This agent can't change permissions while it is running." Some providers do not support live changes and have no fallback behavior. |
 
 ## Good to know
