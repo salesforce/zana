@@ -12,4 +12,4 @@ The dotted grid fills each cockpit, including behind the canvas controls. Use **
 
 To change the landing page, open the View switcher and choose **Customize view**. In **Basic**, choose a page under **Basic home**, then save. To add a page, enable it in **Advanced**, then select it under **Available to add** in **Basic**.
 
-On desktop, drag page rows or section headings in the Basic sidebar. You can also use the arrows in the **Sidebar** table. Start a conversation with **New chat**.
+On desktop, collapse the sidebar to give the current page more room. Drag page rows or section headings in the Basic sidebar to reorder them. You can also use the arrows in the **Sidebar** table. Start a conversation with **New chat**.
