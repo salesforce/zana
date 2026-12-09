@@ -26,6 +26,8 @@ export interface CockpitCanvasProps {
   defaultLayout: CanvasLayout;
   /** Optional migration layout used once when there is no saved canvas. */
   initialLayout?: CanvasLayout;
+  /** Pane width in CSS pixels below which the canvas uses its narrow layout. Defaults to 700. */
+  stackBelow?: number;
   className?: string;
 }
 
@@ -82,9 +84,9 @@ export function CockpitCanvas(props: CockpitCanvasProps) {
   return <Canvas key={props.storageKey} {...props} />;
 }
 
-function Canvas({ label, storageKey, cards, defaultLayout, initialLayout, className }: CockpitCanvasProps) {
+function Canvas({ label, storageKey, cards, defaultLayout, initialLayout, stackBelow, className }: CockpitCanvasProps) {
   const definitions = new Map(cards.map(card => [card.id, card]));
-  const canvas = useCockpitCanvas(storageKey, definitions, defaultLayout, initialLayout);
+  const canvas = useCockpitCanvas(storageKey, definitions, defaultLayout, initialLayout, stackBelow);
   const canArrange = canvas.tool === 'hand';
   const hintId = useId();
   const [arranging, setArranging] = useState<string>();

@@ -26,7 +26,7 @@ interface Gesture {
 const position = (event: { clientX: number; clientY: number }): CanvasPoint => ({ x: event.clientX, y: event.clientY });
 
 export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<string, CanvasCardLimits & { hidden?: boolean }>,
-  defaultLayout: CanvasLayout, initialLayout?: CanvasLayout) {
+  defaultLayout: CanvasLayout, initialLayout?: CanvasLayout, stackBelow = canvasBreakpoint) {
   const viewport = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState({ width: 1000, height: 730 });
   useLayoutEffect(() => {
@@ -42,7 +42,7 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const size: CanvasSize = bounds.width < canvasBreakpoint ? 'narrow' : 'wide';
+  const size: CanvasSize = bounds.width < stackBelow ? 'narrow' : 'wide';
   const [sessions, setSessions] = useState<Record<CanvasSize, Session>>(() => ({
     wide: { preference: readCanvasPreference(storageKey + ':wide', definitions), history: [] },
     narrow: { preference: readCanvasPreference(storageKey + ':narrow', definitions), history: [] },

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CockpitCanvas, type CanvasCard } from './cockpit-canvas.js';
+import { CockpitCanvas, createCockpitLayout, type CanvasCard } from './cockpit-canvas.js';
 const cards = [
   { id: 'notes', title: 'Summary', minWidth: 225, minHeight: 120, render: () => <h1>Delivery</h1> },
   { id: 'queue', title: 'Work queue', minWidth: 250, minHeight: 230, render: () => <p>Work queue</p> },
@@ -191,4 +191,37 @@ it('starts with supplied geometry and keeps a keyboard-focused card control on s
   const inside = camera();
   fireEvent.focusIn(open);
   expect(camera()).toBe(inside);
+});
+
+it('switches at the configured pane width and restores each layout without saving the resize', () => {
+  let measure = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { measure = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const saved = JSON.stringify({ camera: { x: 8, y: 8, scale: 1 }, cards: props.defaultLayout(), fit: true });
+  localStorage.setItem('test:delivery:wide', saved);
+  const resize = (nextWidth: number) => act(() => { width = nextWidth; measure(); });
+  try {
+    render(<CockpitCanvas {...props} stackBelow={940} defaultLayout={createCockpitLayout({
+      summary: { id: 'notes', height: 150 },
+      main: [{ id: 'queue', height: 380 }],
+      side: [{ id: 'meeting-list', height: 520 }]
+    })} />);
+
+    resize(940);
+    expect(card('meeting-list').style.transform).toBe('translate(449px, 164px)');
+    resize(939);
+    expect(card('meeting-list').style.width).toBe('915px');
+    expect(card('meeting-list').style.transform).toBe('translate(0px, 164px)');
+    expect(camera()).toBe('translate(8px, 8px) scale(1)');
+    expect(localStorage.getItem('test:delivery:narrow')).toBeNull();
+    resize(1000);
+    expect(card('meeting-list').style.transform).toBe('translate(449px, 164px)');
+    expect(localStorage.getItem('test:delivery:wide')).toBe(saved);
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
 });
