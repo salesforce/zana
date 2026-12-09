@@ -2,6 +2,8 @@
 
 Each View can open its own home in Basic. With the GUS plugin installed, the Engineering View opens **Engineering home** with your current sprint assignments, progress, and related work.
 
+Engineering home uses its narrow layout below 940 px, including while you drag the divider next to the side panel. The default narrow layout stacks the cards in a single column. The wide and narrow layouts keep their own saved card positions and zoom.
+
 The Sales View opens **Today** with your pipeline, opportunities that need attention, and one agenda for Google Calendar and Salesforce meetings. Click a meeting to see its details and any available join or calendar links. Salesforce meetings have a **Salesforce** label and link to the original record. Pick a day or select **Now** to jump to the current time. **Upcoming closes** appears below **Opportunities** and shows open deals due to close in the next seven days. Use **Salesforce org** to choose the connection and **Sales record scope** to choose which records to show.
 
 Engineering, Sales, Support, and Operations share the same cockpit controls. Support opens **My queue** with your cases and escalations. Operations opens **Overview** with schedules, upcoming runs, and the Inbox review queue. Each home is available when its plugin is installed. A plugin’s Basic home uses the connection selected for the View, including when it opens beside a conversation.
