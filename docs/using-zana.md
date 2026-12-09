@@ -61,17 +61,22 @@ links. In Basic, project names appear below conversation titles. Hover between
 and press **Up** or **Down**, to give either list more room. Double-click the
 divider to reset the saved split.
 
-Choose **Zana** above **New chat** in the main Basic sidebar to open your built-in
+Choose **Zana** at the top of the Basic sidebar to open your built-in
 assistant’s latest conversation. The Zana shortcut is highlighted while that
 conversation is open. The header shows Zana’s name and logo.
 Hover over a message or focus its action buttons to see the compact toolbar.
 The toolbar stays visible on touch screens. Choose **Continue in thread** on
 an answer to draft a reply in the side panel. After you send it, **View thread**
-reopens the reply. Choose **New chat** to start a separate conversation.
+reopens the reply. Choose **New chat** at the bottom of the sidebar to start a
+separate conversation. Every View keeps **New chat** and **Projects** there in
+Basic and Advanced. Open **Projects** to search for a registered project and go
+to its Agents board. Opening a project from Basic switches to Advanced.
 
 ## Custom views
 
-Choose **Engineering**, **FDE**, or **Sales** from the top bar. **Customize
+Use **View** in the top bar to switch layouts. After an upgrade, **Default**
+opens with your usual sidebar and tabs. Saved Views remain in the picker, and
+Salesforce starter Views appear when their provider is installed. **Customize
 view** opens the editor in the center. If a browser tab is open in the side
 panel, closing the editor returns you to the same browser page.
 

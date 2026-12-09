@@ -41,8 +41,9 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange }: Sideb
     }
   }, [rows]);
   const visible = (row: ProfileDestination) => isOnSidebar(row, home);
-  const selected = rows.filter(visible);
-  const available = rows.filter(row => !visible(row));
+  const configurable = rows.filter(row => row.id !== 'app:new');
+  const selected = configurable.filter(visible);
+  const available = configurable.filter(row => !visible(row));
   const groups = new Map<string, ProfileDestination[]>();
   const filter = query.trim().toLowerCase();
   for (const row of available) {

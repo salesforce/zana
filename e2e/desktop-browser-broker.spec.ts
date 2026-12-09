@@ -93,8 +93,7 @@ test('Playwright controls the visible scoped browser and disconnects on Take ove
       BrowserWindow.getAllWindows().some(win => win.contentView.children.some(view =>
         'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === target && view.getVisible())), url);
     await expect.poll(nativeBrowserVisible).toBe(true);
-    await app.window.evaluate(() => window.cc.config.set({ customViewsEnabled: true }));
-    await app.window.locator('summary[aria-label="View: Engineering"]').click();
+    await app.window.locator('summary[aria-label="View: Default"]').click();
     await app.window.getByRole('button', { name: 'Customize view', exact: true }).click();
     const editor = app.window.getByRole('region', { name: 'Customize view' });
     await expect(editor).toBeVisible();

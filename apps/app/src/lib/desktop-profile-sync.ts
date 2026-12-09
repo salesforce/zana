@@ -1,5 +1,5 @@
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
-import type { ViewProfilePreferences } from '@zana-ai/zcc-domain';
+import { DEFAULT_VIEW_ID, type ViewProfilePreferences } from '@zana-ai/zcc-domain';
 import { hasDesktopBridge } from './app-surface.js';
 import {
   PROFILE_WRITE_EVENT, localProfilePreferences, replaceLocalProfilePreferences
@@ -47,7 +47,7 @@ export function syncDesktopProfiles(host: ConfigHost, ready: () => void, failed:
     if (config.viewProfilePreferences) restore(config.viewProfilePreferences);
     else {
       const local = localProfilePreferences();
-      if (Object.keys(local.entries).length || local.defaultId !== 'engineering') await persist(local);
+      if (Object.keys(local.entries).length || local.defaultId !== DEFAULT_VIEW_ID) await persist(local);
     }
   }).catch(() => { if (alive) failed(); }).finally(() => { if (alive) ready(); });
   return () => {

@@ -14,7 +14,7 @@ import { desktopProfileHost, syncDesktopProfiles } from '../../lib/desktop-profi
 import { botRef, botRefKey, resolveProfileBotPins, useProfileBotDirectory } from '../../lib/profile-bots.js';
 import { layoutDestinations, profileDestinations, profileHome, unavailableDestination } from '../../lib/profile-destinations.js';
 import {
-  ENGINEERING, OPEN_PROFILE_EVENT, PROFILE_SETUP, currentWindowProfile, deleteViewProfile, hasSavedProfile,
+  DEFAULT_VIEW, OPEN_PROFILE_EVENT, PROFILE_SETUP, currentWindowProfile, deleteViewProfile, hasLegacyWindowProfile, hasSavedProfile,
   isLocalProfilePath, profileCatalogue, profileLocation, readDefaultProfile, rememberProfileLocation,
   rememberWindowProfile, saveViewProfile, subscribeViewProfiles, type ViewProfile
 } from '../../lib/view-profiles.js';
@@ -29,7 +29,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const modes = useMemo(() => pluginWorkModes(panels), [panels]);
   const [revision, refresh] = useReducer(n => n + 1, 0);
   useEffect(() => displayProfiles ? subscribeViewProfiles(refresh) : undefined, [displayProfiles]);
-  const profiles = useMemo(() => displayProfiles ? profileCatalogue() : [ENGINEERING], [displayProfiles, modes, revision]);
+  const profiles = useMemo(() => displayProfiles ? profileCatalogue(modes) : [DEFAULT_VIEW], [displayProfiles, modes, revision]);
   const [requested, setRequested] = useState(currentWindowProfile);
   const [editSession, setEditSession] = useState<{ kind: 'customize' | 'duplicate' | 'pins'; locationKey: string; profileId: string }>();
   useEffect(() => {
@@ -46,11 +46,13 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const location = useLocation();
   const navigate = useNavigate();
   const historyEntries = useRef(new Map<string, string>());
+  const upgradingWindow = useRef(hasLegacyWindowProfile());
   const owner = workModeAt(location.pathname, modes);
   const historyId: unknown = location.state?.viewProfileId ?? historyEntries.current.get(location.key);
   const historical = profiles.find(row => row.id === historyId);
   const desired = historical ?? profiles.find(row => row.id === requested);
-  const activeProfile = (owner && !historical && (!desired || !includesViewProvider(desired, owner.key))
+  const activeProfile = upgradingWindow.current ? profiles.find(row => row.id === DEFAULT_VIEW.id)! :
+    (owner && !historical && (!desired || !includesViewProvider(desired, owner.key))
     ? profiles.find(row => row.id === owner.key) : desired) ?? profiles[0]!;
   const editor = editSession?.locationKey === location.key && editSession.profileId === activeProfile.id
     ? editSession.kind : undefined;
@@ -68,7 +70,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const nativeHidden = useUi(state => state.sidebarNavHidden);
   const rowsFor = useCallback((profile: ViewProfile) => profileDestinations(profile,
     modes.find(row => row.key === profile.provider), panels, modules, {
-      suggestions, followUps, nativeOrder, nativeHidden: profile === ENGINEERING ? nativeHidden : undefined,
+      suggestions, followUps, nativeOrder, nativeHidden: profile === DEFAULT_VIEW ? nativeHidden : undefined,
     }), [modes, panels, modules, suggestions, followUps, nativeOrder, nativeHidden]);
   const destinations = useMemo(() => rowsFor(activeProfile), [activeProfile, rowsFor]);
   const knownRoots = useRef(new Map<string, string>());
@@ -115,7 +117,6 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     }
     // Consumers outside this React tree may read the window's selection before providers finish loading.
     rememberWindowProfile(profile.id);
-    setRequested(profile.id);
     void navigate(target, { state: { viewProfileId: profile.id } });
   }, [navigate, modes, homeOf, panels, modules, basic, rowsFor]);
 
@@ -125,7 +126,18 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const boot = useRef(true);
   useEffect(() => {
     if (!enabled || legacyPluginSettingsRoute(location)) return;
-    if (!providersReady && (location.pathname.startsWith('/plugins/') || requested !== ENGINEERING.id)) return;
+    if (!providersReady && (location.pathname.startsWith('/plugins/') || requested !== DEFAULT_VIEW.id)) {
+      if (historical && requested !== historical.id && !upgradingWindow.current) setRequested(historical.id);
+      return;
+    }
+    if (upgradingWindow.current) {
+      upgradingWindow.current = false;
+      boot.current = false;
+      rememberWindowProfile(DEFAULT_VIEW.id);
+      setRequested(DEFAULT_VIEW.id);
+      void navigate(href, { replace: true, state: { ...location.state, viewProfileId: DEFAULT_VIEW.id } });
+      return;
+    }
     if (basic && isBootLanding(location.pathname) && !isBasicUiRouteSupported(location.pathname)) {
       // First-run setup chose Basic after the boot redirect left the root; Basic has no page for that landing.
       markBootLanding(undefined);
@@ -144,7 +156,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
         enteredBasic.current = true;
       }
     }
-    if (historical && owner && !includesViewProvider(historical, owner.key)) {
+    if (historical && historical.id !== DEFAULT_VIEW.id && owner && !includesViewProvider(historical, owner.key)) {
       void navigate(homeOf(historical), { replace: true, state: { viewProfileId: historical.id } });
       return;
     }
@@ -171,7 +183,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     }
     if (boot.current) {
       boot.current = false;
-      if (!basic && location.pathname === '/' && !location.search && !location.hash && !historyId) {
+      if (!basic && activeProfile !== DEFAULT_VIEW && location.pathname === '/' && !location.search && !location.hash && !historyId) {
         const target = profileLocation(activeProfile.id) ?? homeOf(activeProfile);
         if (target !== href) {
           markBootLanding(target.split(/[?#]/)[0]);
@@ -180,11 +192,8 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
         }
       }
     }
-    // Direct links and native pushState calls may share React Router's fallback key.
-    // Stamp those entries individually so returning to Settings keeps the selected view.
-    if (location.key === 'default' && !location.state?.viewProfileId) {
-      void navigate(href, { replace: true, state: { ...location.state, viewProfileId: activeProfile.id } });
-    } else {
+    // Native pushState calls can share the fallback React Router key.
+    if (location.key !== 'default') {
       historyEntries.current.set(location.key, activeProfile.id);
       if (historyEntries.current.size > 128) historyEntries.current.delete(historyEntries.current.keys().next().value!);
     }
@@ -198,7 +207,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: unknown; href?: unknown }>).detail;
       // An install may synchronously request activation before the registration rerender.
-      const target = detail && profileCatalogue().find(row => row.id === detail.id);
+      const target = detail && profileCatalogue(modes).find(row => row.id === detail.id);
       if (target) { event.preventDefault(); select(target, isLocalProfilePath(detail.href) ? detail.href : undefined); }
     };
     window.addEventListener(OPEN_PROFILE_EVENT, open);
@@ -221,7 +230,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
         showContext: (settings.showContext ?? true) && registration?.supportsRecordContext !== false,
         setConnection(connectionId) {
           // Two sections may change their connections before React renders either update.
-          const latest = profileCatalogue().find(profile => profile.id === activeProfile.id);
+          const latest = profileCatalogue(modes).find(profile => profile.id === activeProfile.id);
           if (!latest || settingsForViewProvider(latest, provider).connectionId === connectionId) return;
           if (latest.provider === provider) saveViewProfile({ ...latest, connectionId });
           else saveViewProfile({ ...latest, providerSettings: { ...latest.providerSettings,
@@ -248,7 +257,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     const currentIds = destinations.filter(row => row.visible && row.href === href).map(row => row.id);
     return currentIds.length > 0 && !nextRows.some(row => row.visible && currentIds.includes(row.id));
   }
-  const useProfileRail = enabled && (activeProfile.provider !== ENGINEERING.id || activeProfile.id !== ENGINEERING.id || hasSavedProfile(activeProfile.id));
+  const useProfileRail = enabled && (activeProfile.provider !== DEFAULT_VIEW.provider || activeProfile.id !== DEFAULT_VIEW.id || hasSavedProfile(activeProfile.id));
   return {
     enabled, basic, modes, mode, profiles, profile: activeProfile, destinations, botDirectory, binding, bindingFor, copyLayout, layoutSources, select, editor, setEditor,
     basicSections: basicSidebarPluginSections(panels).filter(({ panel }) =>
@@ -259,10 +268,10 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
       if (removedCurrentPage(after)) select(next, profileHome(next, after));
     },
     saveBasicSidebarOrder(order: string[]) {
-      const latest = profileCatalogue().find(profile => profile.id === activeProfile.id);
+      const latest = profileCatalogue(modes).find(profile => profile.id === activeProfile.id);
       if (!latest) return;
       try {
-        const destinations = latest === ENGINEERING ? layoutDestinations(rowsFor(latest), latest.home) : latest.destinations;
+        const destinations = latest === DEFAULT_VIEW ? layoutDestinations(rowsFor(latest), latest.home) : latest.destinations;
         saveViewProfile({ ...latest, destinations, basicSidebarOrder: order });
       } catch {
         useUi.getState().pushToast('Could not save the Basic sidebar order.', 'error');
@@ -271,7 +280,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     defaultId: readDefaultProfile(), home: profileHome(activeProfile, destinations),
     useProfileRail,
     missingDestination, missingContributor,
-    showSetup: enabled && (Boolean(missingDestination) || activeProfile.provider !== ENGINEERING.id && href === PROFILE_SETUP),
+    showSetup: enabled && (Boolean(missingDestination) || activeProfile.provider !== DEFAULT_VIEW.provider && href === PROFILE_SETUP),
     edit(value: ViewProfile, makeDefault: boolean) {
       const duplicate = editor === 'duplicate';
       const next = duplicate ? { ...value, id: 'local-' + crypto.randomUUID(), source: undefined } : value;
@@ -298,7 +307,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     remove() {
       deleteViewProfile(activeProfile.id);
       setEditor(undefined);
-      select(profiles.find(row => row.id === ENGINEERING.id)!);
+      select(profiles.find(row => row.id === DEFAULT_VIEW.id)!);
     }
   };
 }

@@ -2,7 +2,7 @@
 
 ## Custom views in Basic and Advanced
 
-Both interfaces use the same always-on view switcher and saved selection. Basic starts on chat and only shows pages checked under **Available in Basic** in the editor. Work mode plugins can identify related routes with `destinationForPath` so a selected page can open its records without exposing sibling pages. Project-scoped windows retain their project navigation.
+Both interfaces use the same saved View selection. Default inherits the existing native sidebar and main-window tabs. Work mode starters appear when their provider registers them. The editor’s **Basic** tab controls which pages appear as direct sidebar links and saves a separate Basic order for those pages and sections. Work mode plugins can identify related routes with `destinationForPath` so a selected page can open its records without exposing sibling pages. Project-scoped windows retain their project navigation.
 
 ## Calendar agendas
 

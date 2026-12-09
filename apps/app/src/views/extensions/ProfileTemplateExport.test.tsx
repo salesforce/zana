@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { viewProfileCatalogSchema } from '@zana-ai/zcc-domain';
 import { downloadBlob } from '../../lib/mermaidExport.js';
-import { ENGINEERING, installViewProfile, profileCatalogue, type ViewProfile } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW, installViewProfile, profileCatalogue, type ViewProfile } from '../../lib/view-profiles.js';
 import { portableViewProfile, ProfileTemplateExport } from './ProfileTemplateExport.js';
 vi.mock('../../lib/mermaidExport.js', () => ({ downloadBlob: vi.fn() }));
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); });
@@ -32,15 +32,15 @@ it('round trips layout and visible dependencies, excluding local identifiers and
 });
 it('keeps edits when reselecting a view and resets the form if that view is removed', () => {
   const props = { selectedId: edited.id, onClose: vi.fn(), pluginNames: new Map<string, string>() };
-  const { rerender } = render(<ProfileTemplateExport {...props} profiles={[ENGINEERING, edited]} />);
+  const { rerender } = render(<ProfileTemplateExport {...props} profiles={[DEFAULT_VIEW, edited]} />);
   const description = screen.getByLabelText('Description') as HTMLTextAreaElement;
   fireEvent.change(description, { target: { value: 'Team layout' } });
   const picker = screen.getByRole('button', { name: 'View' });
   fireEvent.click(picker);
   fireEvent.click(screen.getByRole('option', { name: edited.name, selected: true }));
   expect(description.value).toBe('Team layout');
-  rerender(<ProfileTemplateExport {...props} profiles={[ENGINEERING]} />);
-  expect(picker.textContent).toBe(ENGINEERING.name);
+  rerender(<ProfileTemplateExport {...props} profiles={[DEFAULT_VIEW]} />);
+  expect(picker.textContent).toBe(DEFAULT_VIEW.name);
   expect(description.value).toBe('');
   expect((screen.getByLabelText('Version') as HTMLInputElement).value).toBe('1.0.0');
 });
@@ -48,7 +48,7 @@ it('exports the live sidebar order, implicit native items, and hidden defaults w
   const row = (id:string, visible:boolean, defaultVisible:boolean) => ({id, label:id, icon:'Blocks', available:true, visible, defaultVisible});
   const destinationsFor = vi.fn(() => [row('panel:charts/summary',true,false), row('app:agents',true,true),
     row('collection:projects',false,true), row('panel:private/debug',false,false)]);
-  render(<ProfileTemplateExport profiles={[ENGINEERING]} selectedId={ENGINEERING.id} pluginNames={new Map()}
+  render(<ProfileTemplateExport profiles={[DEFAULT_VIEW]} selectedId={DEFAULT_VIEW.id} pluginNames={new Map()}
     destinationsFor={destinationsFor} onClose={vi.fn()} />);
   fireEvent.change(screen.getByLabelText('Description'), { target:{value:'My engineering sidebar'} });
   fireEvent.click(screen.getByRole('button', { name:'Download template' }));
@@ -62,8 +62,8 @@ it('exports the live sidebar order, implicit native items, and hidden defaults w
 
 it('downloads a validated sidecar under the required filename', async () => {
   const close = vi.fn();
-  render(<ProfileTemplateExport profiles={[ENGINEERING, edited]} selectedId="missing" onClose={close} pluginNames={new Map()} />);
-  expect((screen.getByLabelText('Template ID') as HTMLInputElement).value).toBe('engineering');
+  render(<ProfileTemplateExport profiles={[DEFAULT_VIEW, edited]} selectedId="missing" onClose={close} pluginNames={new Map()} />);
+  expect((screen.getByLabelText('Template ID') as HTMLInputElement).value).toBe('default');
   const profilePicker = screen.getByRole('button', { name: 'View', exact: true });
   fireEvent.click(profilePicker);
   fireEvent.click(screen.getByRole('option', { name: edited.name }));

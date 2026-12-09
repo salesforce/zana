@@ -554,18 +554,21 @@ it('renders the project-scoped rail in a project window and when a project is fo
 it('switches the tab strip and sidebar to the selected view and opens setup for a missing contributor', async () => {
   const previous = store.useData.getState();
   store.useData.setState({ threadTabsEnabled: true });
+  localStorage.setItem('zcc.view-profiles.v1/salesforce/support', JSON.stringify({
+    name: 'Support', provider: 'salesforce/support', home: 'queue', destinations: [{ id: 'queue', visible: true }], showContext: true,
+  }));
   try {
     const ui = render(<MemoryRouter initialEntries={['/agents']}><App /></MemoryRouter>);
     const tabs = screen.getByTestId('thread-tabs-shell');
-    const picker = within(tabs).getByLabelText('View: Engineering');
+    const picker = within(tabs).getByLabelText('View: Default');
     fireEvent.click(picker);
     fireEvent.click(within(tabs).getByRole('button', { name: 'Support', exact: true }));
     await screen.findByRole('heading', { name: 'Set up Support' });
     expect(tabs.getAttribute('data-profile')).toBe('salesforce/support');
     expect(tabs.getAttribute('data-home')).toContain('profileSetup');
     expect(screen.getByRole('navigation', { name: 'Support navigation' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Engineering' }));
-    expect(within(tabs).getByLabelText('View: Engineering')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Default' }));
+    expect(within(tabs).getByLabelText('View: Default')).toBeTruthy();
     ui.unmount();
   } finally { cleanup(); store.useData.setState(previous); }
 });
@@ -577,8 +580,8 @@ it.each(['advanced', 'basic'] as const)('offers customization from the compact %
   store.useData.setState({ threadTabsEnabled: false });
   try {
     const { container } = render(<MemoryRouter><App /></MemoryRouter>);
-    expect(within(container.querySelector<HTMLElement>('.titlebar')!).queryByLabelText('View: Engineering')).toBeNull();
-    fireEvent.click(screen.getByLabelText('View: Engineering'));
+    expect(within(container.querySelector<HTMLElement>('.titlebar')!).queryByLabelText('View: Default')).toBeNull();
+    fireEvent.click(screen.getByLabelText('View: Default'));
     fireEvent.click(screen.getByRole('button', { name: 'Customize view', exact: true }));
     const editor = await screen.findByRole('region', { name: 'Customize view' });
     expect(fixtures.drawer).toHaveBeenCalledWith(false);
@@ -593,14 +596,14 @@ it.each([false, true])('keeps the desktop View picker in the title bar in both m
   try {
     const { container } = render(<MemoryRouter><App /></MemoryRouter>);
     const titlebar = within(container.querySelector<HTMLElement>('.titlebar')!);
-    expect(titlebar.getByLabelText('View: Engineering')).toBeTruthy();
+    expect(titlebar.getByLabelText('View: Default')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Basic view' }));
     const sidebar = screen.getByTestId('basic-ui-sidebar');
-    expect(within(sidebar).queryByLabelText('View: Engineering')).toBeNull();
+    expect(within(sidebar).queryByLabelText('View: Default')).toBeNull();
     fireEvent.click(titlebar.getByRole('button', { name: 'Collapse sidebar' }));
     expect(sidebar.hidden).toBe(true);
-    fireEvent.click(titlebar.getByLabelText('View: Engineering'));
+    fireEvent.click(titlebar.getByLabelText('View: Default'));
     fireEvent.click(titlebar.getByRole('button', { name: 'Customize view', exact: true }));
     expect(screen.getByRole('region', { name: 'Customize view' })).toBeTruthy();
   } finally {

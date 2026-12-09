@@ -1,6 +1,6 @@
 import { resolveProfileBotPins, type ProfileBotDirectory } from './profile-bots.js';
 import { modeDestinationId, type ProfileDestination } from './profile-destinations.js';
-import { ENGINEERING, type ViewProfile } from './view-profiles.js';
+import { DEFAULT_VIEW, type ViewProfile } from './view-profiles.js';
 
 /** A link inside a contributed page can open any record belonging to that provider. */
 export function includesViewProvider(view: ViewProfile, provider: string): boolean {
@@ -33,7 +33,7 @@ export function copyViewLayout(source: ViewProfile, target: ViewProfile, rowsFor
     id: copiedDestinationId(row.id, source.provider, target.provider), label: row.label, visible: row.visible, basic: row.basic,
   }));
   const providerSettings = { ...source.providerSettings };
-  if (source.provider !== ENGINEERING.provider) providerSettings[source.provider] = settingsForViewProvider(source, source.provider);
+  if (source.provider !== DEFAULT_VIEW.provider) providerSettings[source.provider] = settingsForViewProvider(source, source.provider);
   const primary = providerSettings[target.provider];
   delete providerSettings[target.provider];
   const connectionId = primary?.connectionId;

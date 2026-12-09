@@ -171,6 +171,7 @@ export function createConfigStore(
   const withFallback = (stored: Partial<AppConfig>): AppConfig => ({
     ...fallback(),
     ...stored,
+    customViewsEnabled: true,
     shell: stored.shell ?? fallbackShell(),
     version: 1
   });
