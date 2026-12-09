@@ -39,17 +39,17 @@ it('offers the cockpit only to its View and honors saved Basic home and shortcut
 });
 
 describe('profile persistence and routing', () => {
-  it('falls back from retired Support and retains personal copies based on its provider', () => {
-    const support = { ...ENGINEERING, id: 'salesforce/support', provider: 'salesforce/support', name: 'Support' };
-    saveViewProfile(support, true);
-    rememberWindowProfile(support.id);
-    const personal = installViewProfile({ ...support, name: 'My cases' });
+  it('falls back from paused FDE and retains personal copies based on its provider', () => {
+    const fde = { ...ENGINEERING, id: 'salesforce/fde', provider: 'salesforce/fde', name: 'FDE' };
+    saveViewProfile(fde, true);
+    rememberWindowProfile(fde.id);
+    const personal = installViewProfile({ ...fde, name: 'My delivery view' });
     expect(readDefaultProfile()).toBe('engineering');
     expect(currentWindowProfile()).toBe('engineering');
-    expect(profileCatalogue().map(row => row.id)).toEqual(['engineering', 'salesforce/fde', 'salesforce/sales', personal]);
+    expect(profileCatalogue().map(row => row.id)).toEqual(['engineering', 'salesforce/sales', 'salesforce/support', personal]);
   });
   it('registers portable profiles and preserves independent personal copies and update provenance', () => {
-    expect(profileCatalogue().map(row => row.name)).toEqual(['Engineering','FDE','Sales']);
+    expect(profileCatalogue().map(row => row.name)).toEqual(['Engineering','Sales','Support']);
     expect(readDefaultProfile()).toBe('engineering');
     const source = { catalog: 'a'.repeat(2048), templateId: 'triage', version: '1.0.0' };
     const id = installViewProfile({ ...desk(), name: 'Triage' }, 'my-org', source);
@@ -227,7 +227,7 @@ describe('profile destinations', () => {
     expect(() => layoutDestinations(optional.map(row => ({ ...row, visible:true })), 'queue')).toThrow(/128/);
   });
   it('adds the project tree to pre-existing FDE views while respecting an explicit visibility choice', () => {
-    const fde = profileCatalogue().find(row => row.name === 'FDE')!;
+    const fde = { ...desk(), id: 'local-fde', provider: 'salesforce/fde', name: 'Delivery' };
     const tree = 'collection:projects';
     const older = { ...fde, destinations: fde.destinations.filter(row => row.id !== tree) };
     const preference = (profile: typeof fde) => profileDestinations(profile, undefined, [], []).find(row => row.id === tree);
