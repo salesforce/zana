@@ -273,10 +273,12 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       }
       await phone.keyboard.press('Escape');
       const prompt = phone.getByTestId('thread-user-text').first();
-      const preview = prompt.locator('.mobile-message-preview');
+      // The touch action bar occupies a separate row underneath the bubble.
+      const bubble = prompt.locator('.thread-timeline-bubble');
+      const preview = bubble.locator('.mobile-message-preview');
       const more = preview.getByRole('button', { name: 'Show more', exact: true });
       await expect(more).toBeVisible();
-      const promptBox = (await prompt.boundingBox())!;
+      const promptBox = (await bubble.boundingBox())!;
       expect(promptBox.height).toBeLessThanOrEqual(140);
       expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect((await preview.locator('.composer-image-thumb-preview').boundingBox())!.height).toBe(44);
@@ -290,7 +292,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       );
       await preview.getByRole('button', { name: 'Show less', exact: true }).click();
       await expect(more).toBeVisible();
-      expect((await prompt.boundingBox())!.height).toBeLessThanOrEqual(140);
+      expect((await bubble.boundingBox())!.height).toBeLessThanOrEqual(140);
       await phone.screenshot({ path: testInfo.outputPath(`mobile-single-row-header-${width}.png`) });
     }
     await phone.setViewportSize({ width: 390, height: 844 });
@@ -351,7 +353,9 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       390
     );
     const drawer = phone.getByRole('dialog', { name: 'Navigation', exact: true });
-    const viewPicker = drawer.locator('summary[aria-label="View: Engineering"]');
+    const viewPicker = drawer.locator('summary[aria-label="View: Default"]');
+    const shortcuts = drawer.getByRole('group', { name: 'Sidebar shortcuts', exact: true });
+    const projectsTile = drawer.locator('.mobile-tools-grid').getByRole('button', { name: 'Projects', exact: true });
     const expectFullscreenDrawer = async (width: number, height = 844) => {
       await expect.poll(() => drawer.boundingBox()).toEqual({ x: 0, y: 0, width, height });
       await expect(drawer).toHaveCSS('border-radius', '0px');
@@ -365,7 +369,8 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await expect(viewPicker).toBeVisible();
       await expect(drawer.locator('[data-sortable-nav-id]')).toHaveCount(0);
       await expect(drawer.locator('.sidebar-resizer')).toHaveCount(0);
-      await expect(drawer.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
+      await expect(shortcuts.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
+      await expect(shortcuts.getByRole('button', { name: 'Projects', exact: true })).toBeVisible();
       await expect(drawer.getByTestId('mobile-nav-inbox')).toBeVisible();
       const overviewShortcut = drawer.getByTestId('mobile-nav-agents');
       await expect(overviewShortcut).toHaveAttribute('href', '/agents');
@@ -444,7 +449,8 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await expect(drawer.getByTestId('nav-extensions')).toBeVisible();
       await expect(drawer.getByTestId('nav-agents')).toBeVisible();
       await expect(drawer.getByTestId('nav-scheduler')).toBeVisible();
-      await expect(drawer.getByTestId('nav-home')).toHaveCount(0);
+      await expect(drawer.locator('.mobile-tools-grid').getByTestId('nav-home')).toHaveCount(0);
+      await expect(shortcuts.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
       await expect(drawer.getByTestId('nav-inbox')).toHaveCount(0);
       // More lives in the utility bar beside Settings, so it stays in the drawer's tools view.
       await expect(drawer.getByRole('button', { name: 'More', exact: true })).toBeVisible();
@@ -473,7 +479,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await expect(toolsSearch).toBeFocused();
       await drawer.locator('.mobile-tools-scroll').evaluate(el => { el.scrollTop = el.scrollHeight; });
       expect(await toolsSearch.boundingBox()).toEqual(toolsSearchBox);
-      await drawer.getByRole('button', { name: 'Projects', exact: true }).click();
+      await projectsTile.click();
       const pickerBack = drawer.getByRole('button', { name: 'Plugins & tools', exact: true });
       await expect(pickerBack).toBeFocused();
       await expect(drawer.getByRole('list', { name: 'Sessions in mobile-project' })).toBeVisible();
@@ -489,6 +495,8 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
         await expectFullscreenDrawer(width, 568);
         await expect(filter).toBeVisible();
         expect((await menuScroll.boundingBox())!.height).toBeGreaterThan(100);
+        await expect(shortcuts.getByRole('link', { name: 'New Chat', exact: true })).toBeInViewport();
+        await expect(shortcuts.getByRole('button', { name: 'Projects', exact: true })).toBeInViewport();
         await phone.screenshot({ path: testInfo.outputPath('mobile-project-picker-short.png') });
         await phone.setViewportSize({ width, height: 844 });
       }
@@ -506,7 +514,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await drawer.getByRole('button', { name: /Expand sessions for mobile-project/ }).click();
       await expect(drawer.getByRole('list', { name: 'Sessions in mobile-project' })).toBeVisible();
       await pickerBack.click();
-      await expect(drawer.getByRole('button', { name: 'Projects', exact: true })).toBeFocused();
+      await expect(projectsTile).toBeFocused();
       await expect(drawer.getByTestId('nav-extensions')).toBeVisible();
       await drawer.getByRole('button', { name: 'Close navigation', exact: true }).click();
       await expect(drawer).toBeHidden();
@@ -579,7 +587,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
     // project selection and handing focus back to the ordinary launcher.
     await openNavigation();
     await drawer.getByRole('button', { name: 'Tools', exact: true }).click();
-    await drawer.getByRole('button', { name: 'Projects', exact: true }).click();
+    await projectsTile.click();
     await drawer.getByRole('button', { name: 'Project actions for mobile-project', exact: true }).click();
     await drawer.getByRole('button', { name: 'New Chat', exact: true }).click();
     await expect(drawer).toBeHidden();

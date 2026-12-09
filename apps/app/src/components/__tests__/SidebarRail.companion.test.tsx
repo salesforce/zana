@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   ui: { sidebarCollapsed: false },
-  data: { companionEnabled: true },
+  data: { companionEnabled: true, projects: [] },
   bridge: true,
   mac: true,
   enter: vi.fn(),
