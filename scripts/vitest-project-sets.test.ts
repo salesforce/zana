@@ -36,6 +36,7 @@ const FLAKY_SERIAL_FILES = [
   'apps/server/src/services/feed/project-feed.test.ts',
   'plugins/design-docs/src/server/pairing.test.ts',
   'plugins/design-docs/src/server/peer-apply-fence.test.ts',
+  'plugins/design-docs/src/server/peer-group.test.ts',
   'plugins/provider-acp/src/bridge/acp-health.test.ts',
   'plugins/provider-acp/src/bridge/bridge.test.ts',
   'packages/host-workspace/src/worktree-start-point.test.ts',
