@@ -799,6 +799,7 @@ function AppShell() {
   const shellLayout = resolveShellLayout(nav, projectRailLocked);
   const titlebarProject = scopedProject ?? (projectRailLocked ? focusedProject : null);
   const { useProfileRail, enabled: profilesEnabled } = workModes;
+  const desktopViewMenu = profilesEnabled && !isCompact ? <WorkModeMenu {...workModes} /> : undefined;
   // Settings, plugin management and project focus have their own working navigation.
   // A plugin's content page in the Extensions hub can itself be a view destination.
   const showViewRail = useProfileRail && !scopedProject && !(focusedProject && projectRailLocked)
@@ -838,6 +839,7 @@ function AppShell() {
           onToggleNavigation={mobileNavigation.isCompact
             ? () => mobileNavigation.setDrawerOpen(!mobileNavigation.drawerOpen)
             : () => setBasicSidebarCollapsed(value => !value)} />}
+        {basicUi && desktopViewMenu}
         {mobileNavigation.isCompact && <MobileSettingsBack hidden={mobileNavigation.drawerOpen} />}
         {/* Keep portal targets mounted while independent viewport subscribers update. */}
         <div id={MOBILE_THREAD_TITLE_ID} className="mobile-thread-title-slot" />
@@ -847,10 +849,10 @@ function AppShell() {
             project={titlebarProject}
             profileHome={profilesEnabled ? workModes.home : undefined}
             profileId={profilesEnabled ? workModes.profile.id : undefined}
-            leading={profilesEnabled && !basicUi ? <WorkModeMenu {...workModes} /> : undefined}
+            leading={basicUi ? undefined : desktopViewMenu}
           />
         ) : (<>
-          {profilesEnabled && !basicUi && !isCompact && <WorkModeMenu {...workModes} />}
+          {!basicUi && desktopViewMenu}
           <ShellTitlebarTitle
             project={titlebarProject}
             label={titlebarLabel}
