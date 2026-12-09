@@ -33,6 +33,8 @@
 .basic-ui .basic-ui-sidebar { padding: 12px 14px 15px; border-right: 0; }
 .basic-ui .basic-ui-sidebar[hidden] { display: none; }
 .basic-ui-new-chat { display: flex; align-items: center; gap: 9px; padding: 11px 12px; border: 1px solid var(--border-strong); border-radius: 9px; text-decoration: none; color: var(--text-primary); font-size: 12px; background: var(--bg-panel); }
+.basic-ui-new-chat svg { color: var(--accent-blue); }
+.basic-ui-new-chat:hover { background: var(--bg-hover); }
 .basic-ui-assistant { display: flex; align-items: center; gap: 6px; padding: 4px 8px; min-height: 32px; flex-shrink: 0; margin-bottom: 5px; border: 1px solid transparent; border-radius: 7px; color: var(--text-primary); background: transparent; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .basic-ui-assistant .zana-brand-icon { color: var(--accent-blue); }
 .basic-ui-assistant:hover { background: var(--sidebar-hover); }
@@ -139,12 +141,8 @@
   padding: 3px 8px;
   gap: 6px;
   border-radius: 7px;
-  border-color: color-mix(in srgb, var(--accent-blue) 22%, var(--border));
-  background: color-mix(in srgb, var(--accent-blue) 10%, var(--bg-panel));
   font-weight: 600;
 }
-[data-mobile='false'] .basic-ui-new-chat svg { color: var(--accent-blue); }
-[data-mobile='false'] .basic-ui-new-chat:hover { background: color-mix(in srgb, var(--accent-blue) 17%, var(--bg-panel)); }
 [data-mobile='false'] .basic-ui-sidebar .basic-ui-chat-search.list-filter {
   min-height: 30px;
   margin: 6px 0 4px;
@@ -205,12 +203,9 @@
 .mobile-nav-dialog .basic-ui-new-chat {
   min-height: 44px;
   padding-block: 0;
-  border-color: color-mix(in srgb, var(--accent-blue) 25%, var(--border));
-  background: color-mix(in srgb, var(--accent-blue) 9%, var(--bg-panel));
   font-size: 14px;
   font-weight: 600;
 }
-.mobile-nav-dialog .basic-ui-new-chat svg { color: var(--accent-blue); }
 .mobile-nav-dialog .basic-ui-chat-controls { display: flex; align-items: stretch; gap: 8px; flex: 0 0 auto; margin-block: 8px 4px; }
 .mobile-nav-dialog .basic-ui-chat-search.list-filter {
   flex: 1;

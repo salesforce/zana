@@ -62,7 +62,8 @@ and press **Up** or **Down**, to give either list more room. Double-click the
 divider to reset the saved split.
 
 Choose **Zana** above **New chat** in the main Basic sidebar to open your built-in
-assistant’s latest conversation. The header shows Zana’s name and logo.
+assistant’s latest conversation. The Zana shortcut is highlighted while that
+conversation is open. The header shows Zana’s name and logo.
 Hover over a message or focus its action buttons to see the compact toolbar.
 The toolbar stays visible on touch screens. Choose **Continue in thread** on
 an answer to draft a reply in the side panel. After you send it, **View thread**
