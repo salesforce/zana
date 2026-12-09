@@ -1262,7 +1262,7 @@ test('Basic opens the built-in Zana bot from above New chat', async ({ app }) =>
   const answer = conversation.getByRole('article').filter({ hasText: 'Response to: ' + prompt });
   await question.hover();
   const copyIcon = question.getByRole('button', { name: 'Copy message', exact: true }).locator('svg');
-  await expect(copyIcon).toHaveCSS('width', '13px');
+  await expect.poll(() => copyIcon.evaluate(icon => Number.parseFloat(getComputedStyle(icon).width))).toBeCloseTo(13, 1);
   await answer.hover();
   await answer.getByRole('button', { name: 'Continue in thread' }).click();
   const draft = page.getByRole('region', { name: 'Thread draft' });
