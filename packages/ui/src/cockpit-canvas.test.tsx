@@ -167,3 +167,28 @@ it('retains saved geometry through card additions, removals and viewport changes
   expect(card('meeting-list').style.width).toBe('420px');
   expect(camera()).toContain('scale(1)');
 });
+
+it('starts with supplied geometry and keeps a keyboard-focused card control on screen', () => {
+  const initialLayout = (): CanvasCard[] => props.defaultLayout().map(item => ({ ...item, width: item.width + 20 }));
+  render(<CockpitCanvas {...props} className="example-canvas" initialLayout={initialLayout}
+    cards={cards.map(item => item.id === 'queue' ? { ...item, render: () => <button>Open work</button> } : item)} />);
+  expect(card('queue').style.width).toBe('455px');
+  expect(region().closest('.example-canvas')).toBeTruthy();
+  const open = button('Open work');
+  vi.spyOn(open, 'matches').mockReturnValue(true);
+  const bounds = vi.fn(() => new DOMRect(-30, -30, 100, 28));
+  Object.defineProperty(open, 'getBoundingClientRect', { value: bounds });
+  const original = camera();
+  fireEvent.focusIn(open);
+  expect(camera()).not.toBe(original);
+  expect(card('queue').style.width).toBe('455px');
+
+  bounds.mockReturnValue(new DOMRect(1100, 850, 100, 28));
+  const fromLeft = camera();
+  fireEvent.focusIn(open);
+  expect(camera()).not.toBe(fromLeft);
+  bounds.mockReturnValue(new DOMRect(100, 100, 100, 28));
+  const inside = camera();
+  fireEvent.focusIn(open);
+  expect(camera()).toBe(inside);
+});
