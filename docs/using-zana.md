@@ -64,7 +64,10 @@ divider to reset the saved split.
 ## Custom views
 
 Choose **Engineering**, **FDE**, or **Sales** from the top bar. **Customize
-view** opens the editor in the center. In Basic on desktop, drag a page row or
+view** opens the editor in the center. If a browser tab is open in the side
+panel, closing the editor returns you to the same browser page.
+
+In Basic on desktop, drag a page row or
 section heading to save the sidebar order for the current View. The **Basic**
 and **Advanced** tabs in the editor also offer move buttons for their
 respective sidebars. In **Basic**, add pages from **Available to add** or
