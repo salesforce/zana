@@ -441,24 +441,25 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await expect(sidebar(page).getByRole('button', { name: 'Website', exact: true })).toHaveCount(0);
   await expect(rows).toHaveCount(30);
   const releaseRow = sidebar(page).getByTestId(`basic-chat-row-${release.ids[0]}`);
-  const releasePill = releaseRow.locator('.basic-ui-chat-project');
-  const websitePill = sidebar(page).getByTestId(`basic-chat-row-${website.ids[0]}`).locator('.basic-ui-chat-project');
+  const releaseLabel = releaseRow.locator('.basic-ui-chat-project');
+  const websiteLabel = sidebar(page).getByTestId(`basic-chat-row-${website.ids[0]}`).locator('.basic-ui-chat-project');
   await search.fill('release');
   await expect(rows).toHaveCount(2);
-  await expect(releasePill).toHaveText('Zana release');
-  await expect(releasePill).toHaveCSS('--basic-chat-project-color', '#39c5cf');
-  await expect(releasePill).toHaveCSS('border-radius', '999px');
-  const releaseFill = await releasePill.evaluate(el => getComputedStyle(el).backgroundColor);
-  expect(releaseFill).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(releaseLabel).toHaveText('Zana release');
+  await expect(releaseLabel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(releaseLabel).toHaveCSS('font-weight', '400');
+  const lightLabelColor = await releaseLabel.evaluate(el => getComputedStyle(el).color);
+  await expect(releaseRow.locator('.basic-ui-chat-name')).not.toHaveCSS('color', lightLabelColor);
   await expect(releaseRow).toHaveCSS('height', '36px');
   const [rowBox, titleBox, projectBox] = await Promise.all([
     releaseRow.boundingBox(),
     releaseRow.locator('.basic-ui-chat-name').boundingBox(),
-    releaseRow.locator('.basic-ui-chat-project').boundingBox()
+    releaseLabel.boundingBox()
   ]);
   expect(titleBox!.y).toBeGreaterThanOrEqual(rowBox!.y);
   expect(titleBox!.y + titleBox!.height).toBeLessThanOrEqual(projectBox!.y);
   expect(projectBox!.y + projectBox!.height).toBeLessThanOrEqual(rowBox!.y + rowBox!.height);
+  expect(projectBox!.x).toBe(titleBox!.x);
   await search.fill('');
   const roster = sidebar(page).locator('.basic-ui-conversations');
   await resize(app, 1440, 500);
@@ -475,11 +476,9 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await page.getByTestId('thread-command-input').fill('Keep this draft while searching');
   await search.fill('INTRODUCTION');
   await expect(rows).toHaveCount(1);
-  await expect(websitePill).toHaveText('Website');
-  await expect(websitePill).toHaveCSS('--basic-chat-project-color', '#2f81f7');
-  const websiteFill = await websitePill.evaluate(el => getComputedStyle(el).backgroundColor);
-  expect(websiteFill).not.toBe(releaseFill);
-  expect(websiteFill).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(websiteLabel).toHaveText('Website');
+  await expect(websiteLabel).toHaveCSS('color', lightLabelColor);
+  await expect(websiteLabel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await search.fill('no project matches');
   await expect(sidebar(page).getByRole('status')).toHaveText('No matching conversations.');
   await search.fill('  WEBSITE  ');
@@ -494,7 +493,8 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await page.evaluate(() => window.cc.config.set({ theme: 'dark' }));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await resize(app, 640, 800);
-  await expect(websitePill).not.toHaveCSS('background-color', websiteFill);
+  await expect(websiteLabel).not.toHaveCSS('color', lightLabelColor);
+  await expect(websiteLabel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.getByTestId('thread-command-input')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureTrialScreenshot(app, testInfo.outputPath('basic-conversations-dark-narrow.png'));
