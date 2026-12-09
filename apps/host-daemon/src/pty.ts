@@ -1235,10 +1235,10 @@ export class PtyManager extends EventEmitter {
      */
     persona?: Persona;
     /**
-     * Inject a Stop hook so the session auto-closes when Claude finishes its
-     * response. Used by scheduler fires that opt into `autoCloseOnFinish`.
-     * Ignored for non-claude profiles (shell has no Stop event) and when the
-     * local callback server URL isn't known yet.
+     * Schedule setting for closing the session after the agent finishes.
+     * Hook-capable harnesses deliver completion to the scheduler, which owns
+     * the decision to close. SSH-backed runs need the reverse tunnel to deliver
+     * that callback to the local server.
      */
     autoCloseOnFinish?: boolean;
     /**
@@ -3074,11 +3074,9 @@ export class PtyManager extends EventEmitter {
    * Spawn a local `ssh` subprocess that allocates a PTY on the remote host
    * (`-t`) and runs either the user's login shell or a claude CLI session.
    *
-   * For claude-family profiles we apply the same global / per-project
-   * flag stack as local spawns, but we deliberately skip MCP injection
-   * (`--mcp-config`, `ZCC_MCP_URL`, the inbox allowlist) — those point at
-   * our local http listener and aren't reachable from the remote without
-   * a reverse tunnel. Inbox push is a local-only feature in v1.
+   * For Claude profiles we apply the same global and per-project flag layers
+   * as local spawns. Remote lifecycle callbacks and opt-in MCP use the SSH
+   * reverse tunnel to reach the local listener.
    */
   private createRemote(opts: {
     /** Main coordinator-owned identity, allocated before authorization/commit. */
@@ -3109,6 +3107,7 @@ export class PtyManager extends EventEmitter {
     skillSettings?: SkillSettings;
     headless?: boolean;
     scheduled?: boolean;
+    autoCloseOnFinish?: boolean;
     inboxLevel?: InboxNotifyLevel;
     /** See {@link create}'s `autonomous` — forces acceptEdits + AskUserQuestion deny. */
     autonomous?: boolean;
@@ -3260,20 +3259,15 @@ export class PtyManager extends EventEmitter {
     // …) on that host — so `create()` injects `authInjection`, `createRemote`
     // does not. If remote auth override is ever wanted, forward it over the same
     // `ssh -R` tunnel as the hooks, never as argv/env.
-    // Reverse-tunnel + hook wiring (remote live-status / auto-naming parity).
-    // The remote claude's hook commands `curl` a loopback URL; an `ssh -R`
-    // reverse forward maps that remote loopback port back to our LOCAL MCP/hook
-    // http server (bound to 127.0.0.1:<mcpPort>). Only for interactive claude
-    // profiles once the MCP server is up — a shell tab, a scheduled/headless
-    // run, or a boot before the server binds all fall through to the historical
-    // no-hooks remote spawn. Overseer (synchronous, blocks the agent) and the
-    // MCP/inbox server (a larger reachable surface) are deliberately NOT wired
-    // over the tunnel in this pass — only the async, fire-and-forget status /
-    // auto-naming hooks.
+    // The SSH reverse forward carries lifecycle hooks to the local MCP server.
+    // Interactive runs use it for status and auto-naming. Scheduled auto-close
+    // runs also need it so the scheduler hears when the agent finishes.
+    const remoteCaps = remoteProvider.capabilities(remoteEffectiveProfile);
+    const requiresRemoteAutoClose = opts.scheduled && opts.autoCloseOnFinish && remoteCaps.canAutoCloseOnFinish;
     const wantsRemoteHooks =
-      remoteProvider.capabilities(remoteEffectiveProfile).supportsHooks &&
+      remoteCaps.supportsHooks &&
       !!this.mcpBaseUrl &&
-      !opts.headless;
+      (!opts.headless || requiresRemoteAutoClose);
     // Durable Team sessions require execution.* tools to close assigned work.
     // Unlike optional inbox MCP for ordinary remote tabs, this capability is
     // part of the host-stamped execution contract and must also reach headless
@@ -3315,8 +3309,7 @@ export class PtyManager extends EventEmitter {
         //  - a `-c`-hooks provider (codex) consumes `remoteHookUrls` in
         //    `buildRemoteCommand` → `hookArgs`.
         // So codex remote reaches the identical `/hook/*` routes as claude remote.
-        // Every hook-capable session reports turn completion; interactive sessions
-        // additionally report UserPromptSubmit for prompt-start/first-prompt.
+        // Interactive sessions also get the first-prompt callback.
         remoteHookUrls = {
           notify: `${base}/hook/notify/${opts.projectId}/${sessionId}`,
           subagent: `${base}/hook/subagent/${opts.projectId}/${sessionId}`,
@@ -3356,7 +3349,7 @@ export class PtyManager extends EventEmitter {
         : undefined);
     const remoteLifecycle = registrationFor(remoteEffectiveProfile)?.renderLifecycle?.({
       profile: remoteEffectiveProfile,
-      caps: remoteProvider.capabilities(remoteEffectiveProfile),
+      caps: remoteCaps,
       config: opts.config,
       scheduled: !!opts.scheduled,
       headless: !!opts.headless,
@@ -3514,10 +3507,10 @@ export class PtyManager extends EventEmitter {
     // folded in here so it rides on the SAME argv the reattach recipe captures —
     // a reconnect re-establishes the `-R` forward for free. Guarded so a
     // hooks-off spawn adds nothing.
-    // A seat's tool gate and MCP tools live behind the forward: if ssh cannot bind it, it exits instead of
-    // leaving an agent running with no way to reach back.
+    // Squad seats and scheduled auto-close depend on the forward. Exit if SSH
+    // cannot bind it so the agent cannot get stuck without its callbacks.
     const forwardOpts = remoteForward
-      ? ['-R', remoteForward.reverse, ...(remoteSeatPlugin ? ['-o', 'ExitOnForwardFailure=yes'] : [])]
+      ? ['-R', remoteForward.reverse, ...(remoteSeatPlugin || requiresRemoteAutoClose ? ['-o', 'ExitOnForwardFailure=yes'] : [])]
       : [];
     const sshArgs = [...keepaliveOpts, ...jumpOpts, ...forwardOpts, '-t', target, remoteCmd];
     const spawnEnv: Record<string, string> = {
