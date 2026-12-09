@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { test, expect } from './fixtures/app.js';
+import { test, expect, dismissConsentOverlays } from './fixtures/app.js';
+import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
 
 const exec = promisify(execFile);
 test.use({ initialConfig: { sponsorPromptDismissed: true, pluginFolderInstallEnabled: true } });
@@ -112,4 +113,36 @@ test('a fresh cockpit plugin reuses canvas and agenda interactions', async ({ ap
   expect(await transform()).toBe(movedWork);
   expect(await size()).toBe(originalHeight - 155);
   await expect(agenda.getByRole('region', { name: 'Day agenda list' })).toBeVisible();
+});
+
+test('New Chat shows the animated background in Basic and respects reduced motion', async ({ app }) => {
+  const page = app.window;
+  await dismissConsentOverlays(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+  await expect(page.getByTestId('thread-command-input')).toBeVisible();
+  const grid = page.locator('.home-panel > .aurora-grid');
+  const beam = grid.locator('.aurora-grid-beam.b1');
+  await expect(grid).toBeVisible();
+  await expect(beam).toHaveCSS('animation-name', 'basic-new-chat-beam');
+  expect(await beam.evaluate(element => {
+    const animation = element.getAnimations()[0]!;
+    const top = () => element.getBoundingClientRect().top;
+    animation.pause();
+    animation.currentTime = 0;
+    const initialTop = top();
+    const immediatelyVisible = getComputedStyle(element).opacity === '1'
+      && initialTop >= element.parentElement!.getBoundingClientRect().top;
+    animation.currentTime = 2000;
+    const moved = top() > initialTop;
+    animation.play();
+    return { immediatelyVisible, moved };
+  })).toEqual({ immediatelyVisible: true, moved: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(grid).toBeVisible();
+  await expect(beam).toBeHidden();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-advanced'));
+  await expect(beam).toHaveCSS('animation-name', 'home-aurora-beam-v');
 });
