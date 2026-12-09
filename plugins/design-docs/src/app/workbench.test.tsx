@@ -99,7 +99,9 @@ describe('side-panel page context', () => {
 });
 
 function configuredPeers(syncNow: () => Promise<{ attempted: number; synced: number; blocked: number }>, replicas = ['a', 'b']) {
-  return { status: () => ({ configured: true, replicaId: 'r-a', members: replicas.map((name) => ({ replicaId: `r-${name}`, machineId: `app-${name}` })) }), syncNow } as never;
+  return { status: () => ({ configured: true, replicaId: 'r-a', members: replicas.map((name) => ({ replicaId: `r-${name}`, machineId: `app-${name}` })) }),
+    // The doc list polls per-doc sync state; without this the poll rejects and warns on every render.
+    docSyncStatuses: () => [], syncNow } as never;
 }
 /** Which other computers the pairing layer reports as connected right now. */
 function connectedPairing(connected: () => string[]) {
