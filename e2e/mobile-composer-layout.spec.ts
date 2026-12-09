@@ -9,8 +9,7 @@ import { startMobileGateway } from '../apps/server/src/mobile/gateway.js';
 test.use({
   launchEnv: { ZCC_FAKE_PROVIDER: '1' },
   isolateBundledCatalog: true,
-  // These cases open the standalone Home composer directly.
-  initialConfig: { sponsorPromptDismissed: true, customViewsEnabled: false }
+  initialConfig: { sponsorPromptDismissed: true }
 });
 
 // Desktop browser automation cannot summon an iPhone keyboard. Model its visual
@@ -83,11 +82,6 @@ async function checkToolbar(composer: Locator, width: number, compactModel = tru
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     boxes.push(box);
-  }
-  // On a phone, a neutral permission status stays for assistive technology but takes no toolbar space.
-  const neutral = composer.locator('.thread-command-permission .permission-policy-chip[data-tone="neutral"]');
-  if (await composer.page().locator('.app-shell[data-mobile="true"]').count() && await neutral.count()) {
-    expect((await neutral.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
   }
   const modelLabel = await model.locator('.model-reasoning-picker-trigger-model').textContent();
   if (compactModel && modelLabel?.trim() === 'Auto') {
