@@ -9,7 +9,8 @@ import { startMobileGateway } from '../apps/server/src/mobile/gateway.js';
 test.use({
   launchEnv: { ZCC_FAKE_PROVIDER: '1' },
   isolateBundledCatalog: true,
-  initialConfig: { sponsorPromptDismissed: true }
+  // These cases open the standalone Home composer directly.
+  initialConfig: { sponsorPromptDismissed: true, customViewsEnabled: false }
 });
 
 // Desktop browser automation cannot summon an iPhone keyboard. Model its visual
