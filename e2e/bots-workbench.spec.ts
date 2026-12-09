@@ -683,7 +683,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(row).toBeHidden();
   await botsToggle.click();
   await expect(row).toBeVisible();
-  await expect(page.locator('.home-panel > .aurora-grid')).toHaveCount(0);
+  await expect(page.locator('.home-panel > .aurora-grid')).toBeVisible();
   await expect(sidebar.getByRole('button', { name: 'Show more', exact: true })).toHaveCount(0);
   for (const name of ['Scout', 'Guide', 'Editor', 'Planner']) {
     const created = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
