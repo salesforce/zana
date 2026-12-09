@@ -26,6 +26,7 @@ import { PluginRuntimeContext } from './PluginSlotBoundary.js';
 import { onPluginPanelAgentRequest } from './plugin-panel-agent.js';
 import { parsePanelAgentTarget } from './plugin-panel-agent.js';
 import { getPluginPageContext, onPluginPanelToolRequest, PluginPagePanelProvider } from './plugin-page-panel.js';
+import { OPEN_IN_APP_BROWSER_EVENT } from '../lib/in-app-browser-link-preference.js';
 
 afterEach(cleanup);
 
@@ -54,6 +55,28 @@ function renderRuntime(pluginId: string, wrap: (children: ReactNode) => ReactNod
 function renderNavigate(pluginId: string): ZccNavigate {
   return renderRuntime(pluginId).navigate;
 }
+
+it('requests a browser only from the plugin that owns the page panel', () => {
+  const page = { pluginId: 'notes', page: 'main' };
+  const beside = (children: ReactNode) => <PluginPagePanelProvider page={page} browserOwnerId="plugin-panel:notes:main">
+    {children}
+  </PluginPagePanelProvider>;
+  const url = 'https://example.com/docs';
+  const open = vi.fn((event: Event) => { event.preventDefault(); });
+  Object.assign(window, { cc: { browser: {} } });
+  window.addEventListener(OPEN_IN_APP_BROWSER_EVENT, open);
+  try {
+    expect(renderNavigate('notes').openPanelBrowser?.(url)).toBe(false);
+    expect(renderRuntime('other', beside).navigate.openPanelBrowser?.(url)).toBe(false);
+    expect(renderRuntime('notes', beside).navigate.openPanelBrowser?.(url)).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      detail: { url, ownerId: 'plugin-panel:notes:main' }
+    }));
+  } finally {
+    window.removeEventListener(OPEN_IN_APP_BROWSER_EVENT, open);
+    Reflect.deleteProperty(window, 'cc');
+  }
+});
 
 describe('navigate.openPanelAgent', () => {
   it('publishes current page context only for the enclosing plugin page', () => {

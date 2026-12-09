@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -52,6 +53,44 @@ function seedMode(home: string) {
     gitResolvedCommit: null, catalogMarketplace: null, catalogEntryId: null, installedAt: Date.now(), updatedAt: Date.now()
   }] }));
 }
+
+test('opens a plugin link in its own desktop browser panel', async ({ home }) => {
+  const fixture = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end('<title>Plugin browser fixture</title>');
+  });
+  await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = fixture.address();
+    if (!address || typeof address === 'string') throw Error('Missing browser fixture port');
+    const url = `http://127.0.0.1:${address.port}/docs`;
+    seedMode(home);
+    const appPath = join(home, 'work-mode-fixture', 'app.js');
+    const source = readFileSync(appPath, 'utf8');
+    writeFileSync(appPath, source.replace("component: ({ subPath }) => h('h1', {}, subPath ? 'Record detail' : 'Record home'),", `
+      component: () => {
+        const navigate = globalThis.__ZCC_PLUGIN_RUNTIME__.useZccNavigate();
+        return h('a', { href: ${JSON.stringify(url)}, onClick: event => {
+          if (navigate.openPanelBrowser?.(event.currentTarget.href)) event.preventDefault();
+        } }, 'Open fixture docs');
+      },
+    `));
+    const app = await launchApp(home, options);
+    try {
+      const page = app.window;
+      await page.setViewportSize({ width: 1440, height: 850 });
+      await page.goto(new URL('/plugins/work-mode-fixture/records', page.url()).href);
+      await page.getByRole('link', { name: 'Open fixture docs' }).click();
+      await expect(page.getByTestId('thread-browser-address')).toHaveValue(url);
+      await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records$/);
+      await expect(page.getByRole('link', { name: 'Open fixture docs' })).toBeVisible();
+    } finally {
+      await closeApp(app.electron);
+    }
+  } finally {
+    await new Promise<void>(resolve => fixture.close(() => resolve()));
+  }
+});
 
 test('Basic opens the cockpit as home and saves an independent sidebar order', async ({ home }) => {
   test.setTimeout(100_000);

@@ -103,6 +103,24 @@ it('supports legacy native events and web-only panels', () => {
   expect(mocks.legacy.size).toBe(0);
 });
 
+it('only opens explicitly addressed events in a plugin page panel', () => {
+  const current = panel('source');
+  const owner = 'plugin-panel:notes:main';
+  mocks.scopedAvailable = false;
+  renderHook(() => useInAppBrowserPanel(owner, current, true));
+  const url = 'https://example.test/docs';
+  act(() => {
+    for (const cb of mocks.product) cb({ url });
+    window.dispatchEvent(new CustomEvent(OPEN_IN_APP_BROWSER_EVENT, { detail: { url } }));
+  });
+  expect(mocks.legacy.size).toBe(0);
+  expect(current.addTab).not.toHaveBeenCalled();
+  act(() => {
+    window.dispatchEvent(new CustomEvent(OPEN_IN_APP_BROWSER_EVENT, { detail: { url, ownerId: owner } }));
+  });
+  expect(current.addTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url }));
+});
+
 it('removes only closed browser tabs owned by this panel, using current callbacks', () => {
   const first = panel('owned');
   const other = panel('other');

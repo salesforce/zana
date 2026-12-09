@@ -303,6 +303,11 @@ npm version or git commit and asks for confirmation.
 Plugin panels mount in `.module-panel-slot`. Do not set `grid-column` on the
 root; fill 100% and put `max-width` only on an inner reading-width wrapper.
 
+Use `useZccNavigate().openPanelBrowser?.(url)` from an ordinary link click to
+open an HTTP(S) page in the browser beside the plugin. When the call returns
+true, prevent the link’s default navigation. Keep the link destination for
+Cmd/Ctrl-click and hosts without a native browser panel.
+
 ### Cockpits
 
 Set `experimental_workMode.basicHome` to the destination ID for a cockpit

@@ -18,6 +18,7 @@ import { ThreadPluginTab } from '../../components/thread/secondary-panel/ThreadP
 import { onPluginPanelAgentRequest, type PanelAgentTarget } from '../../plugins/plugin-panel-agent.js';
 import { getPluginPageContext, onPluginPanelToolRequest, onPluginPanelScopeRequest, getPluginPanelScope, type PanelToolTarget, PLUGIN_PAGE_PANEL_OWNER_PREFIX, PluginPagePanelProvider, type PluginPanelScope } from '../../plugins/plugin-page-panel.js';
 import { useSecondaryPanel } from '../../components/thread/secondary-panel/useThreadSecondaryPanel.js';
+import { useInAppBrowserPanel } from '../../components/thread/secondary-panel/useInAppBrowserPanel.js';
 import {
   activeClosableTab
 } from '../../components/thread/secondary-panel/threadSecondaryPanelState.js';
@@ -93,6 +94,7 @@ function PluginPageSidePanelHost({
   const panelProjectId = scopeId ?? (resourceId ? undefined : resource?.projectId);
   const viewRef = useRef<HTMLDivElement>(null);
   const compact = useCompactLayout();
+  const basicUi = useBasicUi();
   const controller = useRef<PanelController | null>(null);
   const pending = useRef<Array<{ ownerId: string; request: PanelRequest }>>([]);
   const connect = useMemo(() => (next: PanelController) => {
@@ -124,7 +126,8 @@ function PluginPageSidePanelHost({
       style={presentation.isOpen ? { ['--thread-secondary-width' as string]: `${presentation.widthPx}px` } : undefined}
     >
       <div className="split-plugin-main">
-        <PluginPagePanelProvider page={page} open={presentation.isOpen} publicationScope={publicationScope}>{children}</PluginPagePanelProvider>
+        <PluginPagePanelProvider page={page} open={presentation.isOpen} publicationScope={publicationScope}
+          browserOwnerId={compact || basicUi ? undefined : ownerId}>{children}</PluginPagePanelProvider>
       </div>
       {/* Only the side panel changes ownership. The plugin editor and its live
           runners above retain their React identity when another resource opens. */}
@@ -172,6 +175,7 @@ function PluginResourceSidePanel({
   const panel = useSecondaryPanel(ownerId, {
     getContainerWidthPx: () => viewRef.current?.clientWidth ?? 0
   });
+  useInAppBrowserPanel(ownerId, panel, true);
   const { isOpen, isMaximized, widthPx } = panel.state;
   useLayoutEffect(() => {
     onPresentation({ isOpen, isMaximized, widthPx });

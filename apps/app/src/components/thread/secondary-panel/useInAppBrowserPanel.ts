@@ -15,7 +15,7 @@ interface PanelCommands {
   closeTab: (tabId: string) => void;
 }
 
-export function useInAppBrowserPanel(ownerId: string, panel: PanelCommands): void {
+export function useInAppBrowserPanel(ownerId: string, panel: PanelCommands, scopedOnly = false): void {
   const addTabRef = useRef(panel.addTab);
   addTabRef.current = panel.addTab;
   const tabsRef = useRef(panel.state.tabs);
@@ -48,7 +48,7 @@ export function useInAppBrowserPanel(ownerId: string, panel: PanelCommands): voi
       if (request.openedTabId) openUrl('', { id: request.openedTabId });
       else openUrl(request.url);
     });
-    const unsubOpen = unsubScoped ? null : api.onOpenTab((request) => {
+    const unsubOpen = unsubScoped || scopedOnly ? null : api.onOpenTab((request) => {
       openUrl(request.url);
     });
     const unsubAuto = api.onAutomationOpen?.((request) => {
@@ -72,12 +72,13 @@ export function useInAppBrowserPanel(ownerId: string, panel: PanelCommands): voi
       unsubAuto?.();
       unsubClosed?.();
     };
-  }, [ownerId]);
+  }, [ownerId, scopedOnly]);
 
   useEffect(() => {
     const onOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ url?: string; ownerId?: string }>).detail;
       if (!detail?.url) return;
+      if (scopedOnly && detail.ownerId !== ownerId) return;
       if (!inAppBrowserEventMatchesOwner(detail.ownerId, ownerId)) return;
       event.preventDefault();
       addTabRef.current({
@@ -93,11 +94,12 @@ export function useInAppBrowserPanel(ownerId: string, panel: PanelCommands): voi
     };
     window.addEventListener(OPEN_IN_APP_BROWSER_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_IN_APP_BROWSER_EVENT, onOpen);
-  }, [ownerId]);
+  }, [ownerId, scopedOnly]);
 
   useEffect(() => {
     return subscribeProductEvent<{ threadId?: string; url?: string }>('threads:browser', (payload) => {
       if (!payload?.url) return;
+      if (scopedOnly && payload.threadId !== ownerId) return;
       if (payload.threadId && payload.threadId !== ownerId) return;
       addTabRef.current({
         kind: 'browser',
@@ -110,5 +112,5 @@ export function useInAppBrowserPanel(ownerId: string, panel: PanelCommands): voi
         title: getBrowserUrlHost(payload.url) || null
       });
     });
-  }, [ownerId]);
+  }, [ownerId, scopedOnly]);
 }
