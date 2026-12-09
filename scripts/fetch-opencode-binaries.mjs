@@ -11,9 +11,9 @@
  * arch on Windows/Linux. Windows packages contain bin/opencode.exe.
  *
  * Fetches the tarball directly from registry.npmjs.org via plain HTTPS rather
- * than `npm pack`/`npm install` — this workspace's npm is configured against a
- * corporate proxy (nexus-proxy) that does not mirror every upstream version,
- * so `npm pack opencode-darwin-arm64@<version>` can fail with ETARGET even
+ * than `npm pack`/`npm install` — an npm configured against a private or
+ * mirrored registry may not carry every upstream version, so
+ * `npm pack opencode-darwin-arm64@<version>` can fail with ETARGET even
  * with an explicit --registry flag. A direct tarball fetch bypasses that.
  * Extraction shells out to the system `tar` (present on every mac/Linux CI
  * runner, including Windows) rather than adding a build-time-only
