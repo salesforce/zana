@@ -35,7 +35,7 @@ The Project selects the code/context and execution machine. The destination sele
 
 In a connected channel, a direct mention uses its saved defaults immediately. Use `/zana` when you want to choose the harness or model. In an unconnected channel, a task uses **Default Project for mentions** from the plugin settings, or the connected built-in Default Project. If no default is connected, it offers the Project/profile picker. A bare `@Zana` offers the task form; a bare mention in an existing Zana task shows status. Status messages are plain text; Stop, Mute and Open in Zana controls stay in Home. Starting another job creates a separate conversation. Slackbot can also honor a requested harness/model: it discovers available IDs with `zana_launch_options`, then includes them in `zana_launch_job`. Its destination remains an approved Project channel.
 
-**Private Slack agent:** activated in Internal-Sandbox on 4 October 2026. Zana now displays the **AGENT** badge and an editable Messages tab. In the desktop plugin, enable **Private agent chat** after Slack scope approval/reinstallation. Describe a task in Zana's Messages tab. The conversational integration infers a connected Project and asks one clarification when needed; saved agent settings apply, and plain threaded replies continue that agent. Mentions are optional. Launch and follow-up were verified against the connected computer. The conversational upgrade and native Stop have production-boundary tests; live deployment requires the updated Zana core. Until then, use `@Zana stop` in the task thread or Stop in Zana Home. Keep the connected Zana computer online. See [the configuration guide](slack-configuration/README.md).
+**Private Slack agent:** activated in the test workspace on 4 October 2026. Zana now displays the **AGENT** badge and an editable Messages tab. In the desktop plugin, enable **Private agent chat** after Slack scope approval/reinstallation. Describe a task in Zana's Messages tab. The conversational integration infers a connected Project and asks one clarification when needed; saved agent settings apply, and plain threaded replies continue that agent. Mentions are optional. Launch and follow-up were verified against the connected computer. The conversational upgrade and native Stop have production-boundary tests; live deployment requires the updated Zana core. Until then, use `@Zana stop` in the task thread or Stop in Zana Home. Keep the connected Zana computer online. See [the configuration guide](slack-configuration/README.md).
 
 ### Use @Zana in an existing channel with Default Project
 
@@ -150,7 +150,7 @@ Use these controls in the same thread:
 
 A new top-level task with `@Zana` starts a separate conversation. Once the agent is linked, its original launcher can reply in that Slack thread without another mention; other people's messages are ignored. If a turn is still running, a follow-up waits for it to finish. `@Zana` also works for follow-ups and controls.
 
-Plain replies require Slack's `message.channels` / `message.groups` events and `channels:history` / `groups:history` scopes. These were activated and verified in Internal-Sandbox on 3 October 2026. Other installations must activate them and reinstall the app. A deleted or archived agent cannot continue through a plain reply: launch again with `@Zana`. Replies missed before activation must be sent again.
+Plain replies require Slack's `message.channels` / `message.groups` events and `channels:history` / `groups:history` scopes. These were activated and verified in the test workspace on 3 October 2026. Other installations must activate them and reinstall the app. A deleted or archived agent cannot continue through a plain reply: launch again with `@Zana`. Replies missed before activation must be sent again.
 
 ## 5. Use /zana shortcuts
 
@@ -240,7 +240,7 @@ Slack may take a few seconds to process a new diagram. Zana keeps the working no
 @Zana Show a tiny JavaScript add function in a code block and share it here. Do not modify files or run commands.
 ```
 
-A live test in BT Internal Sandbox confirmed a code block with a Copy button, preserved indentation, and an inline example. The bridge now removes language fences when producing Slack's native code blocks, so `typescript` or `python` no longer appears as a stray first code line. The custom task panel separates fence language labels from the code. Syntax highlighting and downloadable code attachments are not implemented.
+A live test in a sandbox workspace confirmed a code block with a Copy button, preserved indentation, and an inline example. The bridge now removes language fences when producing Slack's native code blocks, so `typescript` or `python` no longer appears as a stray first code line. The custom task panel separates fence language labels from the code. Syntax highlighting and downloadable code attachments are not implemented.
 
 **Visibility:** Channel members can see posted task prompts and shared answers. Only the linked owner can control their bridge conversations. Permissions and agent questions stay in Zana; open Zana when a task needs your input.
 

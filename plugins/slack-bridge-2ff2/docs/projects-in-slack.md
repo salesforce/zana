@@ -28,7 +28,6 @@ The desktop section is now **Connected Projects**, with the same **Connect anoth
 
 
 - Thread: `325942e9-ae89-4c88-a446-94200e2bf540`.
-- [Verified Slack conversation](https://zana-wky9354.slack.com/archives/C0C4BK70ZJB/p1790543130848639?thread_ts=1790543130.848639&cid=C0C4BK70ZJB).
 
 **Installed product:** the actual Electron Slack Bridge panel rendered Connected Projects; Connect another Project opened the existing mapping form, and Cancel editing left configuration unchanged. The Slack setup link opened the installed server in Chrome; after the startup handoff fix, a fresh load reached the connection form directly.
 

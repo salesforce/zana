@@ -32,8 +32,8 @@ For full connected-feature review, provide a separately approved reviewer enviro
 ## Publisher setup
 
 - Approved Expo owner/project: `<expo-account>/zana-mobile`, EAS UUID `<expo-project-id>`.
-- Approved Apple Developer team: `S7RVD35N33`.
-- App Store Connect record: `Zana-ide`, numeric app ID `6817069720`, intended bundle identifier `ai.zana.mobile`.
+- Approved Apple Developer team: `<apple-team-id>`.
+- App Store Connect record: `Zana-ide`, numeric app ID `<app-store-app-id>`, intended bundle identifier `ai.zana.mobile`.
 
 ## Publisher information still required
 
@@ -43,7 +43,7 @@ For full connected-feature review, provide a separately approved reviewer enviro
 
 ## Confirmed distribution choices
 
-- Store build **2.3.0 (2)**, Apple build ID `44c62eba-f183-447b-b901-8b2249afd955`, passed signed-IPA verification and Apple processing. SHA-256: `2f5f134c4f40ba41deaf46d21e01c193ada11f320f8fe5cbde302ac483549f5c`.
+- Store build **2.3.0 (2)**, Apple build ID `<apple-build-id>`, passed signed-IPA verification and Apple processing. SHA-256: `2f5f134c4f40ba41deaf46d21e01c193ada11f320f8fe5cbde302ac483549f5c`.
 - **Release testing** is the internal group; the owner is invited.
 - **Zana beta** is the external group. The owner approved a shared public invitation after external beta approval, with an initial limit of 1,000 testers. The link is still disabled while review metadata is incomplete.
 - Desktop Settings already supports the eventual Apple invitation link and QR. Phone-to-desktop pairing remains a separate authenticated step.
