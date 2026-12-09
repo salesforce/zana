@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import { product } from '../../lib/product-client.js';
@@ -156,4 +156,12 @@ it('retries unavailable feed data, loads older posts, and refreshes for matching
   await waitFor(() => expect(load).toHaveBeenLastCalledWith({bot:'b',limit:40}));
   fireEvent.click(screen.getByRole('button',{name:'8+ replies'}));
   await waitFor(() => expect(open).toHaveBeenCalledWith('topic','Bot · Scheduled update', { sourceSeq: 42 }));
+});
+
+it('identifies Zana on a reply thread while keeping the bot feed on Home', async () => {
+  rpc.mockResolvedValue({ id: 'b', name: 'Zana', isPrimaryAssistant: true, topicTitle: 'Follow-up' });
+  const { result } = renderHook(() => useBotConversation('reply', 'bots', open));
+  await waitFor(() => expect(result.current.isPrimaryAssistant).toBe(true));
+  expect(result.current.bot).toBeNull();
+  expect(rpc).not.toHaveBeenCalledWith('bots', 'conversationFeed', expect.anything());
 });

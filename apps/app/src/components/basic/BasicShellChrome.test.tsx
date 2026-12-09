@@ -73,6 +73,34 @@ it('shows the current interface view in mobile navigation and dismisses it after
 });
 
 describe('Basic conversation navigation', () => {
+  it('opens the primary assistant above New chat and reuses its conversation', async () => {
+    const open = vi.fn().mockResolvedValue('one');
+    slots.panels = [{
+      id: 'directory', pluginId: 'example', title: 'Bots', icon: 'Bot', generation: 1, component: () => null,
+      experimental_profileBots: { open, list: async () => [
+        { id: 'primary', name: 'Zana', projectId: 'p1', primaryInBasic: true, mainThreadId: 'one' }
+      ] }
+    }];
+    data.threads = [thread('one')];
+    const onNavigate = sidebar();
+    const assistant = await screen.findByRole('button', { name: 'Zana', exact: true });
+    const newChat = screen.getByRole('link', { name: 'New chat' });
+    expect(assistant.nextElementSibling).toBe(newChat);
+    expect(screen.queryByRole('link', { name: /Chat one/ })).toBeNull();
+    fireEvent.click(assistant);
+    await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/one'));
+    expect(assistant.getAttribute('aria-current')).toBe('page');
+    expect(open).toHaveBeenCalledWith('example', 'primary');
+    expect(onNavigate).toHaveBeenCalledOnce();
+    fireEvent.click(assistant);
+    expect(open).toHaveBeenCalledOnce();
+    fireEvent.click(newChat);
+    open.mockRejectedValueOnce(new Error('Assistant is offline'));
+    fireEvent.click(assistant);
+    expect((await screen.findByRole('alert')).textContent).toBe('Assistant is offline');
+    fireEvent.click(assistant);
+    await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/one'));
+  });
   it('keeps conversations collapsed after reopening the drawer and shows results during search', () => {
     data.threads = [thread('one'), thread('two', { title: 'Website outline' })];
     const drawer = (open: boolean) => <MemoryRouter><MobileNavDismiss.Provider value={() => {}}>

@@ -9,6 +9,7 @@ import { subscribeProductEvent } from '../../lib/product-ws.js';
 import { createCoalescedRunner } from '../../lib/coalesced-runner.js';
 import { product } from '../../lib/product-client.js';
 import { useThreads } from '../../thread-store.js';
+import { ZanaIcon } from '../../components/icons/ZanaIcon.js';
 
 interface Post {
   id: string;
@@ -24,7 +25,7 @@ interface Post {
   participants?: Array<'bot' | 'user'>;
   imagePaths?: string[];
 }
-type Identity = { id: string; name: string; color?: string; home?: boolean };
+type Identity = { id: string; name: string; color?: string; home?: boolean; isPrimaryAssistant?: true };
 type Feed = {
   posts: Post[];
   more: boolean;
@@ -41,7 +42,7 @@ function AuthorAvatar({ author, bot }: { author: Post['author']; bot: Identity }
   const isBot = author === 'bot';
   return <span className={'bot-post-avatar' + (isBot ? ' is-bot' : '')} title={isBot ? bot.name : 'You'}
     style={isBot && bot.color ? { backgroundColor:bot.color } : undefined} aria-hidden="true">
-    {isBot ? <BotIcon/> : <UserRound/>}
+    {isBot ? bot.isPrimaryAssistant ? <ZanaIcon size={19} /> : <BotIcon /> : <UserRound />}
   </span>;
 }
 
@@ -70,7 +71,8 @@ export function useBotConversation(
 ) {
   const [identity, setIdentity] = useState<{ threadId: string; bot: Identity } | null>(null);
   const [result, setResult] = useState<{ threadId: string; feed: Feed } | null>(null);
-  const bot = owner === 'bots' && identity?.threadId === threadId ? identity.bot : null;
+  const threadBot = owner === 'bots' && identity?.threadId === threadId ? identity.bot : null;
+  const bot = threadBot?.home ? threadBot : null;
   const feed = bot && result?.threadId === threadId ? result.feed : empty;
   const [limit, setLimit] = useState(20);
   const [error, setError] = useState('');
@@ -84,7 +86,7 @@ export function useBotConversation(
     let active = true;
     void callPluginRpc('bots', 'threadBot', { threadId }).then(value => {
       const bot = value as Identity | null;
-      if (active) setIdentity(bot?.home ? { threadId, bot } : null);
+      if (active) setIdentity(bot ? { threadId, bot } : null);
     }).catch(() => {});
     return () => { active = false; };
   }, [threadId, owner, retry]);
@@ -194,7 +196,7 @@ export function useBotConversation(
       {unread && <button type="button" className="bot-reply-unread" aria-label="Open unread replies" onClick={openThread}>Unread</button>}
     </div>;
   };
-  return { bot, feed, header, actions, sendReply, controls: <>
+  return { bot, isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, actions, sendReply, controls: <>
     {error && <p role="alert">{error} <button onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</button></p>}
     {feed.more && <button type="button" onClick={() => setLimit(value => value + 20)}>Show older posts</button>}
   </> };

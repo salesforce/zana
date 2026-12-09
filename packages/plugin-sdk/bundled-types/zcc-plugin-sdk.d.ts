@@ -999,6 +999,9 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     name: string;
     projectId: string;
     color?: string;
+    /** Offer this bot above New chat in the global Basic sidebar. */
+    primaryInBasic?: boolean;
+    mainThreadId?: string;
     /** Stable template identity within this contributor's namespace. */
     templateKey?: string;
     suggestedProfiles?: readonly string[];

@@ -30,6 +30,8 @@ import { useBasicConversationView } from './basic-conversation-view.js';
 import { useArchivedConversations } from './useArchivedConversations.js';
 import { listNavPanels, subscribePluginSlots } from '../../plugins/plugin-slots.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
+import { BasicAssistantShortcut } from './BasicAssistantShortcut.js';
+import { useProfileBotDirectory } from '../../lib/profile-bots.js';
 import './basic-ui.css';
 
 /** Conversations shown per page in the Basic sidebar. */
@@ -130,6 +132,9 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   pathname.current = location.pathname;
   const activeId = threadIdFromPath(location.pathname) ?? null;
   const scopedProjectId = getScopedProjectId();
+  const botDirectory = useProfileBotDirectory(!scopedProjectId);
+  const assistant = botDirectory.bots.find(bot => bot.primaryInBasic === true);
+  const assistantProvider = botDirectory.providers.find(panel => panel.pluginId === assistant?.contributorId)?.experimental_profileBots;
   const showDesktopWindowControls = !compact && hasDesktopBridge();
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
@@ -178,11 +183,12 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   }, newChatPath(scopedProjectId));
   const conversations = useMemo(() => {
     const represented = new Set([...sectionThreads].flat());
+    if (assistant?.mainThreadId) represented.add(assistant.mainThreadId);
     const live = new Set(threads.map(thread => thread.id));
     // The live roster wins over a stale archived history row for the same thread.
     const rows = view.status === 'active' ? threads : [...threads, ...archived.rows.filter(row => !live.has(row.id))];
     return basicConversationRows(rows.filter(thread => !represented.has(thread.id)), projects, primaryHostId, query, scopedProjectId, view);
-  }, [threads, archived.rows, projects, primaryHostId, query, scopedProjectId, sectionThreads, view]);
+  }, [threads, archived.rows, projects, primaryHostId, query, scopedProjectId, sectionThreads, assistant?.mainThreadId, view]);
   const viewSummary = basicConversationViewSummary(view);
   const listLoading = loading || archived.loading;
   const visible = conversations.slice(0, limit);
@@ -271,6 +277,9 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       <ArrowLeft size={17} aria-hidden="true" />Back
     </button>}
     {views && !compact && <WorkModeMenu {...views} />}
+    {assistant && assistantProvider && <BasicAssistantShortcut
+      key={JSON.stringify([assistant.contributorId, assistant.id])}
+      bot={assistant} open={assistantProvider.open} viewId={views?.profile.id} onNavigate={onNavigate} />}
     <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)} onClick={onNavigate}><Plus size={17} aria-hidden="true" />New chat</Link>
     <div className="basic-ui-chat-controls">
       <div className="basic-ui-chat-search list-filter">

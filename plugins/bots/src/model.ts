@@ -91,6 +91,8 @@ export interface Bot {
   name: string;
   /** Set exclusively by the built-in Helper provisioning path. */
   isHelper?: true;
+  /** Set by built-in assistant provisioning. */
+  isPrimaryAssistant?: true;
   /** Most recently pinned bots appear first in the Basic sidebar. */
   pinnedAt?: number;
   /** Profile color for the bot's avatar blob (#rrggbb). */
@@ -409,7 +411,10 @@ export function patchBot(bot: Bot, input: BotPatch, now: number): Bot {
     if (input.pinned) next.pinnedAt ??= now;
     else delete next.pinnedAt;
   }
-  if (input.name !== undefined) next.name = validateName(input.name);
+  if (input.name !== undefined) {
+    next.name = validateName(input.name);
+    if (bot.isPrimaryAssistant && next.name !== bot.name) throw new BotValidationError('The built-in assistant is named Zana.');
+  }
   if (input.color !== undefined) {
     const color = validateColor(input.color);
     if (color) next.color = color;

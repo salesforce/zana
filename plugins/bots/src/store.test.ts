@@ -40,6 +40,21 @@ describe('BotStore', () => {
     await store.provisionHelper(project);
     expect(await store.get(HELPER_ID)).toMatchObject({ isHelper: true, projectId: 'default' });
   });
+  it('reserves one slot for the built-in assistant even when the bot roster is full', async () => {
+    const { store } = makeStore();
+    for (let index = 0; index < MAX_BOTS; index++) {
+      await store.create({ name: `Bot ${index}`, projectId: 'repo' });
+    }
+    const project = async () => 'default';
+    await store.provisionPrimaryAssistant(project);
+    expect(await store.get('Zana')).toMatchObject({ isPrimaryAssistant: true, projectId: 'default' });
+    expect(await store.list()).toHaveLength(MAX_BOTS + 1);
+    await expect(store.create({ name: 'Extra', projectId: 'repo' })).rejects.toThrow('at most');
+    await store.remove('bot-0');
+    await store.provisionHelper(project);
+    expect(await store.get(HELPER_ID)).toMatchObject({ isHelper: true });
+    expect(await store.list()).toHaveLength(MAX_BOTS + 1);
+  });
   it('creates, lists and isolates copies', async () => {
     const { store, map } = makeStore();
     expect(store.snapshot()).toEqual([]);
