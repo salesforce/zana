@@ -151,6 +151,8 @@ export type PluginViewGeometry = {
   options: { width: number; height: number; x?: number; y?: number; minWidth: number; minHeight: number };
   /** Saved bounds fitted to a visible display, when this view had any. */
   bounds?: FullBounds;
+  /** Display matched during restoration, when this view had saved geometry. */
+  displayId?: number;
   maximized: boolean;
 };
 
@@ -181,6 +183,7 @@ export function pluginViewWindowGeometry(
       minHeight: Math.min(PLUGIN_VIEW_MIN_SIZE.height, restored.minHeight)
     },
     bounds: restored.bounds,
+    displayId: restored.displayId,
     maximized: restored.maximized
   };
 }

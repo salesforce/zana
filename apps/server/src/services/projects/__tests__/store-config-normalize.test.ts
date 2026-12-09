@@ -313,6 +313,26 @@ describe('normalizeConfig — plugin view window state', () => {
     store.setConfig({ theme: 'dark' });
     expect(store.getConfig().pluginViewWindowBounds).toEqual({ [key]: { bounds: { width: 1000, height: 700 }, at: 3 } });
   });
+
+  it('preserves a safe-integer displayId on plugin and thread view bounds and drops invalid values', () => {
+    expect(
+      normalizeConfig({
+        pluginViewWindowBounds: { [key]: { bounds: { x: -436, y: -1415, width: 1200, height: 800, displayId: 20 }, maximized: true, at: 10 } },
+        threadViewWindowBounds: { bounds: { x: -300, y: -1200, width: 1100, height: 750, displayId: 20 }, maximized: true }
+      })
+    ).toMatchObject({
+      pluginViewWindowBounds: { [key]: { bounds: { x: -436, y: -1415, width: 1200, height: 800, displayId: 20 }, maximized: true, at: 10 } },
+      threadViewWindowBounds: { bounds: { x: -300, y: -1200, width: 1100, height: 750, displayId: 20 }, maximized: true }
+    });
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 1.5, '2' as unknown as number]) {
+      const result = normalizeConfig({
+        pluginViewWindowBounds: { [key]: { bounds: { x: 0, y: 0, width: 1000, height: 700, displayId: bad }, at: 10 } },
+        threadViewWindowBounds: { bounds: { x: 0, y: 0, width: 1000, height: 700, displayId: bad } }
+      });
+      expect(result.pluginViewWindowBounds?.[key]?.bounds).toEqual({ x: 0, y: 0, width: 1000, height: 700 });
+      expect(result.threadViewWindowBounds?.bounds).toEqual({ x: 0, y: 0, width: 1000, height: 700 });
+    }
+  });
 });
 
 describe('normalizeProjectSettings — harness routing reset', () => {

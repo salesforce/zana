@@ -134,9 +134,12 @@ describe('plugin view bounds', () => {
     expect(readPluginViewBounds(undefined, 'k')).toEqual({ bounds: undefined, maximized: false });
   });
 
-  it('round-trips bounds and maximize state', () => {
-    const record = writePluginViewBounds(undefined, 'k', { windowBounds: bounds, windowMaximized: true }, 10);
-    expect(readPluginViewBounds(record, 'k')).toEqual({ bounds, maximized: true });
+  it('round-trips bounds, displayId and maximize state', () => {
+    const withDisplay = { ...bounds, displayId: 2 };
+    const record = writePluginViewBounds(undefined, 'k', { windowBounds: withDisplay, windowMaximized: true }, 10);
+    expect(readPluginViewBounds(record, 'k')).toEqual({ bounds: withDisplay, maximized: true });
+    const updated = writePluginViewBounds(record, 'k', { windowMaximized: false }, 20);
+    expect(readPluginViewBounds(updated, 'k')).toEqual({ bounds: withDisplay, maximized: false });
   });
 
   it('keeps earlier bounds when only maximize state changes', () => {
@@ -202,6 +205,21 @@ describe('pluginViewWindowGeometry', () => {
     expect(pluginViewWindowGeometry({ bounds, maximized: true }, [primary, external], primary)).toEqual({
       options: { ...bounds, minWidth: 720, minHeight: 480 },
       bounds,
+      displayId: external.id,
+      maximized: true
+    });
+  });
+
+  it('prefers a persisted displayId when restoring a view window', () => {
+    const geometry = pluginViewWindowGeometry(
+      { bounds: { x: 80, y: 80, width: 1200, height: 800, displayId: external.id }, maximized: true },
+      [primary, external],
+      primary
+    );
+    expect(geometry).toEqual({
+      options: { x: 1440, y: 0, width: 1200, height: 800, minWidth: 720, minHeight: 480 },
+      bounds: { x: 1440, y: 0, width: 1200, height: 800 },
+      displayId: external.id,
       maximized: true
     });
   });

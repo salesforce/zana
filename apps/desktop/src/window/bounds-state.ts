@@ -43,6 +43,12 @@ function sameBounds(a: WindowBounds, b: WindowBounds): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
+function toWindowBounds(saved: AppConfig['windowBounds'] | undefined): WindowBounds | undefined {
+  return saved && saved.x !== undefined && saved.y !== undefined
+    ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
+    : undefined;
+}
+
 function selectDisplay(
   bounds: WindowBounds | undefined,
   savedDisplayId: number | undefined,
@@ -60,15 +66,16 @@ function selectDisplay(
   );
 }
 
-function fitToWorkArea(bounds: WindowBounds | undefined, area: WindowBounds): WindowBounds {
-  const width = Math.min(bounds?.width ?? DEFAULT_BOUNDS.width, area.width);
-  const height = Math.min(bounds?.height ?? DEFAULT_BOUNDS.height, area.height);
-  if (!bounds || overlap(bounds, area) === 0) {
+function fitToWorkArea(saved: AppConfig['windowBounds'] | undefined, area: WindowBounds): WindowBounds {
+  const width = Math.min(saved?.width ?? DEFAULT_BOUNDS.width, area.width);
+  const height = Math.min(saved?.height ?? DEFAULT_BOUNDS.height, area.height);
+  const rect = toWindowBounds(saved);
+  if (!rect || overlap(rect, area) === 0) {
     return { x: area.x, y: area.y, width, height };
   }
   return {
-    x: clamp(bounds.x, area.x, area.x + area.width - width),
-    y: clamp(bounds.y, area.y, area.y + area.height - height),
+    x: clamp(rect.x, area.x, area.x + area.width - width),
+    y: clamp(rect.y, area.y, area.y + area.height - height),
     width,
     height
   };
@@ -81,16 +88,14 @@ export function restoreWindowState(
   displays: DisplayWorkArea[],
   primary: DisplayWorkArea
 ): RestoredWindowState {
-  const normalized = saved && saved.x !== undefined && saved.y !== undefined
-    ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
-    : undefined;
+  const normalized = toWindowBounds(saved);
   const savedDisplayId = typeof saved?.displayId === 'number' && Number.isSafeInteger(saved.displayId)
     ? saved.displayId
     : undefined;
   const display = selectDisplay(normalized, savedDisplayId, displays, primary);
   const area = display.workArea;
   return {
-    bounds: fitToWorkArea(normalized, area),
+    bounds: fitToWorkArea(saved, area),
     // Electron must not force dimensions larger than a small display's work area.
     minWidth: Math.min(MIN_WIDTH, area.width),
     minHeight: Math.min(MIN_HEIGHT, area.height),
@@ -149,21 +154,16 @@ export function createBoundsStateController(options: {
   };
 
   const syncMaximizedDisplay = (): boolean => {
+    // Drop any queued normal-move geometry so a subsequent flush cannot
+    // overwrite the display captured for a maximized/zoomed window.
+    pendingBounds = undefined;
     if (!options.getDisplays || !options.win.getBounds) return false;
     const snapshot = options.getDisplays();
     const display = selectDisplay(options.win.getBounds(), undefined, snapshot.displays, snapshot.primary);
-    const current = bounds;
-    const onTargetDisplay =
-      current !== undefined &&
-      current.x !== undefined &&
-      current.y !== undefined &&
-      overlap({ x: current.x, y: current.y, width: current.width, height: current.height }, display.workArea) > 0;
-    if (current?.displayId === display.id && onTargetDisplay) return false;
-    const width = Math.min(current?.width ?? DEFAULT_BOUNDS.width, display.workArea.width);
-    const height = Math.min(current?.height ?? DEFAULT_BOUNDS.height, display.workArea.height);
-    bounds = onTargetDisplay
-      ? { ...current, displayId: display.id }
-      : { x: display.workArea.x, y: display.workArea.y, width, height, displayId: display.id };
+    const currentRect = toWindowBounds(bounds);
+    const fitted = fitToWorkArea(bounds, display.workArea);
+    if (bounds?.displayId === display.id && currentRect && sameBounds(currentRect, fitted)) return false;
+    bounds = { ...fitted, displayId: display.id };
     boundsDirty = true;
     return true;
   };

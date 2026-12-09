@@ -8865,10 +8865,13 @@ function createWindow(projectId?: string, repairOnly = false, options: {
   // Project windows open at the default size.
   if (useMainBounds || viewKey || threadView) {
     const getDisplays = () => ({ displays: screen.getAllDisplays(), primary: screen.getPrimaryDisplay() });
+    const viewInitialBounds = viewGeometry?.bounds
+      ? { ...viewGeometry.bounds, ...(viewGeometry.displayId !== undefined ? { displayId: viewGeometry.displayId } : {}) }
+      : undefined;
     const controller = threadView
       ? createBoundsStateController({
           win,
-          initialBounds: viewGeometry?.bounds,
+          initialBounds: viewInitialBounds,
           initialMaximized: viewGeometry?.maximized,
           getDisplays,
           write: (state) =>
@@ -8877,7 +8880,7 @@ function createWindow(projectId?: string, repairOnly = false, options: {
       : viewKey
       ? createBoundsStateController({
           win,
-          initialBounds: viewGeometry?.bounds,
+          initialBounds: viewInitialBounds,
           initialMaximized: viewGeometry?.maximized,
           getDisplays,
           // Read-modify-write in one synchronous turn, so writes cannot interleave.

@@ -526,4 +526,83 @@ describe('multi-monitor persistence and restoration', () => {
       windowMaximized: true
     });
   });
+
+  it('discards stale pending normal bounds when maximized moves across displays without a maximize event', () => {
+    vi.useFakeTimers();
+    for (const finish of ['debounce', 'close'] as const) {
+      const write = vi.fn();
+      let zoomed = false;
+      let normalBounds = { x: 120, y: 140, width: 1100, height: 700 };
+      let liveBounds = normalBounds;
+      const controller = createBoundsStateController({
+        win: windowStub({
+          isMaximized: () => zoomed,
+          getNormalBounds: () => normalBounds,
+          getBounds: () => liveBounds
+        }),
+        initialBounds: { x: 80, y: 80, width: 1100, height: 700, displayId: macbook.id },
+        initialMaximized: false,
+        getDisplays,
+        write
+      });
+
+      // Normal move on primary queues pendingBounds before debounce elapses.
+      controller.scheduleBounds();
+
+      // Window then becomes zoomed on the external Dell without emitting `maximize`.
+      zoomed = true;
+      liveBounds = { ...dellAbove.workArea };
+      if (finish === 'debounce') {
+        controller.scheduleBounds();
+        vi.advanceTimersByTime(400);
+        expect(write).toHaveBeenLastCalledWith({
+          windowBounds: { x: -436, y: -1415, width: 1100, height: 700, displayId: dellAbove.id },
+          windowMaximized: false
+        });
+      } else {
+        controller.flushForClose();
+        expect(write).toHaveBeenLastCalledWith({
+          windowBounds: { x: -436, y: -1415, width: 1100, height: 700, displayId: dellAbove.id },
+          windowMaximized: true
+        });
+      }
+    }
+  });
+
+  it('persists live displayId on close for a view window started maximized without an initial displayId', () => {
+    // Saved bounds without displayId (e.g. legacy view config) closed without move/resize.
+    const writeWithBounds = vi.fn();
+    const withBounds = createBoundsStateController({
+      win: windowStub({
+        isMaximized: () => true,
+        getBounds: () => ({ ...dellAbove.workArea })
+      }),
+      initialBounds: { x: -200, y: -1100, width: 1200, height: 800 },
+      initialMaximized: true,
+      getDisplays,
+      write: writeWithBounds
+    });
+    withBounds.flushForClose();
+    expect(writeWithBounds).toHaveBeenLastCalledWith({
+      windowBounds: { x: -200, y: -1100, width: 1200, height: 800, displayId: dellAbove.id },
+      windowMaximized: true
+    });
+
+    // Brand-new view window (no initialBounds at all) opened maximized and closed without move/resize.
+    const writeEmpty = vi.fn();
+    const withoutBounds = createBoundsStateController({
+      win: windowStub({
+        isMaximized: () => true,
+        getBounds: () => ({ ...dellAbove.workArea })
+      }),
+      initialMaximized: true,
+      getDisplays,
+      write: writeEmpty
+    });
+    withoutBounds.flushForClose();
+    expect(writeEmpty).toHaveBeenLastCalledWith({
+      windowBounds: { x: -436, y: -1415, width: 1400, height: 900, displayId: dellAbove.id },
+      windowMaximized: true
+    });
+  });
 });
