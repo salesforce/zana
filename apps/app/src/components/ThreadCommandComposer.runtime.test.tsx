@@ -316,6 +316,23 @@ describe('Modern composer catalogue scope', () => {
   });
 });
 
+describe('Modern composer request context', () => {
+  it.each(['typed', 'voice'] as const)('passes the prepared %s prompt to the thread', async mode => {
+    const context: PromptInput = { type: 'text', text: 'Current View', mentions: [], visibility: 'agent-only' };
+    const prepareInput = vi.fn((input: PromptInput[]) => [context, ...input]);
+    const references = [{ start: 0, end: 5, reference: { version: 1 as const, label: 'Draft', text: 'Details' } }];
+    h.references = references;
+    if (mode === 'voice') h.voice.state = 'recording';
+    render(composer({ prepareInput }));
+    if (mode === 'voice') await transcribeAndSend();
+    else fireEvent.click(screen.getByTestId('thread-command-send'));
+    const text = mode === 'voice' ? 'Draft\nSpoken words' : 'Draft';
+    const visible: PromptInput = { type: 'text', text, mentions: [], references };
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1', [context, visible], 'queue-if-active', expect.any(Object)));
+    expect(prepareInput).toHaveBeenCalledWith([visible]);
+  });
+});
+
 describe('Modern composer beside a plugin page', () => {
   it('captures current context on initial and follow-up sends, before asynchronous uploads', async () => {
     let current: PluginPageContext = { pluginId: 'notes', panel: 'main', page: { title: 'A', resourceId: 'a' } };

@@ -24,7 +24,7 @@ const actions = vi.hoisted(() => ({
 }));
 vi.mock('../../store.js', () => ({
   useData: (selector: (state: unknown) => unknown) => selector({ projects: [{ id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' }] }),
-  useUi: { getState: () => ({ pushToast: actions.toast }) },
+  useUi: Object.assign((selector: (state: unknown) => unknown) => selector({}), { getState: () => ({ pushToast: actions.toast }) }),
   errorMessage: (error: Error) => error.message,
   SIDEBAR_MIN: 256, SIDEBAR_MAX: 480
 }));
@@ -38,6 +38,7 @@ vi.mock('../../lib/copy-text.js', () => ({ copyTextOrFail: actions.copy }));
 vi.mock('../../lib/session-move.js', () => ({ useSessionMove: { getState: () => ({ open: actions.move }) } }));
 vi.mock('../../hooks/useEnsureThreads.js', () => ({ useEnsureThreads: () => data.ensure() }));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [{ id: 'local', isPrimary: true }], primaryHost: (hosts: { id: string }[]) => hosts[0] }));
+vi.mock('../Sidebar.js', () => ({ useSidebarItems: () => ({ items: [], collapsed: false }) }));
 vi.mock('../../lib/windowScope.js', () => ({ getScopedProjectId: () => data.scoped }));
 
 function thread(id: string, patch: Partial<ThreadListItem> = {}): ThreadListItem {
@@ -251,9 +252,9 @@ describe('Basic conversation navigation', () => {
     expect(rows.map(link => link.getAttribute('aria-label'))).toEqual(['Chat one, Personal', 'Design a homepage, Website, Working', 'Chat three, Website']);
     const personal = within(rows[0]!).getByText('Personal');
     const website = within(rows[1]!).getByText('Website');
-    expect(personal.style.getPropertyValue('--basic-chat-project-color')).toBe('');
+    expect(personal.className).toBe('basic-ui-chat-project');
     expect(website.className).toBe('basic-ui-chat-project');
-    expect(website.style.getPropertyValue('--basic-chat-project-color')).toBe('#2f81f7');
+    expect(website.getAttribute('style')).toBeNull();
     expect(within(rows[1]!).getByText('Working')).toBeTruthy();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '  WEBSITE  ' } });
     expect(screen.getAllByRole('link').filter(link => link.dataset.testid?.startsWith('basic-chat-row-'))).toHaveLength(2);
@@ -628,7 +629,8 @@ it('shows the view’s bot collection in Basic and preserves the view when a bot
   const profile = {...ENGINEERING, pinnedBots: [{contributorId: 'crew', botId: 'scout'}]};
   const view = (visible: boolean) => {
     const shell = {profile, profiles: [profile], modes: [], useProfileRail: true,
-      destinations: [{section: 'bots', visible}], botDirectory: {providers: [botPanel], bots: [], loading: false, errors: [], refresh: vi.fn()}} as unknown as ProfileShell;
+      basicSections: visible ? [{ id: 'basic-section:crew/directory', panel: botPanel, Component: botPanel.experimental_basicSidebarSection }] : [],
+      destinations: [{id: 'collection:bots', label: 'Bots', section: 'bots', visible, available: true}], botDirectory: {providers: [botPanel], bots: [], loading: false, errors: [], refresh: vi.fn()}} as unknown as ProfileShell;
     return <MemoryRouter><BasicConversationSidebar views={shell} onNavigate={vi.fn()} /><CurrentView/></MemoryRouter>;
   };
   function CurrentView() {

@@ -54,19 +54,32 @@ appearance.
 
 In either view, a neutral highlight marks the conversation open in the sidebar.
 
+On desktop, Basic and Advanced use the same compact height for sidebar page
+links. In Basic, project names appear below conversation titles. Hover between
+**Bots** and **Conversations** to reveal the resize grip. Drag it, or focus it
+and press **Up** or **Down**, to give either list more room. Double-click the
+divider to reset the saved split.
+
 ## Custom views
 
-Choose **Engineering**, **FDE**, or **Sales** from the top bar. New installations start in Engineering. In **Customize view**, choose which pages, bots, and project sections
-appear in your sidebar. Use the move buttons there to reorder sections such as
-**Bots**. You can also choose which pages appear in Basic.
+Choose **Engineering**, **FDE**, or **Sales** from the top bar. **Customize
+view** opens the editor in the center. In Basic on desktop, drag a page row or
+section heading to save the sidebar order for the current View. The **Basic**
+and **Advanced** tabs in the editor also offer move buttons for their
+respective sidebars. In **Basic**, add pages from **Available to add** or
+choose a **Basic home**. **Save view** applies changes from both tabs.
 
-To build a personal page, open **Customize with AI** and describe what you
-need. For example, ask “Build a launch checklist with a completion counter.”
-Select **Build page**, try it in the preview, then choose **Add to** your view
-or **Make Basic home**. Select **Save view** to keep that placement. Open the
-same page and use **Customize with AI** again to request an edit.
+**Customize with AI** opens a thread in the right panel. Send a message or ask
+a follow-up while you edit. The selected agent receives the current View
+layout, eligible bot names, and local page names. Use **Review View changes**
+on the reply and **Apply to editor** to update the draft, then **Save view**.
+On a phone or in a narrow window, close the panel to return to settings.
 
-Turning off Custom views restores standard navigation and keeps your saved views.
+To build a personal page, turn on **Install plugins from a local folder** under
+**Settings → Experimental**. Ask the agent to build the page, review the reply, and choose
+**Build page**, and try the preview. Choose **Add to** your View or **Make
+Basic home**, then **Save view** to keep that placement. Open the page and
+use **Customize with AI** again to request an edit.
 
 ---
 

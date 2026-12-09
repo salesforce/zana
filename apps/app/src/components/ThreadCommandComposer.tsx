@@ -99,6 +99,8 @@ export type ThreadSendMode = 'start' | 'auto' | 'steer' | 'queue-if-active' | 's
 export interface ThreadCommandComposerProps extends ComposerProjectSelectionProps {
   project?: Project;
   sendMessage?: typeof product.threads.send;
+  /** Adds the surrounding page's context to a submitted message. */
+  prepareInput?: (input: PromptInput[]) => PromptInput[];
   /** Explicit target for a new draft, including a machine-specific Default Project. */
   initialHostId?: string;
   threadId?: string;
@@ -156,6 +158,7 @@ function panelAtSubmission(panel: ThreadCommandComposerProps['pluginPanel'], con
 
 function ThreadComposerContent({
   sendMessage = product.threads.send,
+  prepareInput,
   project: pinnedProject,
   initialHostId,
   composerProjectId,
@@ -660,7 +663,8 @@ function ThreadComposerContent({
       const text = applied.text;
       try {
         const paths = images.length ? await persistComposerImages(selected?.id ?? projectId!, images) : [];
-        const input = [{type:'text' as const, text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
+        const parts = [{type:'text' as const, text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
+        const input = prepareInput ? prepareInput(parts) : parts;
         if (threadId) {
           await sendMessage(threadId, input, resolveThreadSendMode({pickerMode:composerSendMode, modifierEnter:false}), {
             ...(pageContext ? { pageContext } : {}),
@@ -773,15 +777,16 @@ function ThreadComposerContent({
           setUploadProgress(ratio);
         });
       setUploadProgress(null);
-      const input = [
+      const parts = [
         ...(text.trim() ? [{ type: 'text' as const, text, mentions: applied.mentions, ...(applied.references ? { references: applied.references } : {}) }] : []),
         ...imagePaths.map((path) => ({ type: 'localImage' as const, path })),
         ...field.restoredAttachments
       ];
-      if (input.length === 0) {
+      if (parts.length === 0) {
         setError('Enter a message first');
         return;
       }
+      const input = prepareInput ? prepareInput(parts) : parts;
       if (threadId) {
         // Queued messages belong in the queue card until the server starts them.
         if (sendMessage === product.threads.send && sendMode !== 'queue-if-active') dispatchOptimisticUserMessage(threadId, text, imagePaths);
@@ -840,6 +845,7 @@ function ThreadComposerContent({
     }
   }, [
     sendMessage,
+    prepareInput,
     capturePageContext,
     permissionSelectionError,
     composerModeError,

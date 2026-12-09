@@ -9,6 +9,14 @@ import { collectPluginAppRegistrations } from './internal/plugin-app-collector.j
 import { shimLegacyExtensionManifest } from './legacy-shim.js';
 
 describe('definePluginApp', () => {
+  it('carries a validated Basic home View ID through panel registration', () => {
+    const definition = (view: string) => definePluginApp(app => app.slots.navPanel({
+      id: 'cockpit', title: 'Cockpit', icon: 'LayoutDashboard', placement: 'unlisted',
+      experimental_basicHomeFor: view, component: () => null
+    }));
+    expect(collectPluginApp('example', 1, definition('engineering')).navPanels[0]?.experimental_basicHomeFor).toBe('engineering');
+    expect(() => collectPluginApp('example', 1, definition('/outside'))).toThrow('must be a View ID');
+  });
   it('collects and validates a Notifications section in both app hosts', () => {
     const Section = () => null;
     const definition = (component: typeof Section) => definePluginApp(app => app.slots.navPanel({

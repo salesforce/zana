@@ -1055,10 +1055,11 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     experimental_sidebarSection?: import('react').ComponentType<PluginSidebarSectionProps>;
     experimental_activityPanel?: import('react').ComponentType<PluginActivityPanelProps>;
     experimental_workMode?: PluginWorkModeRegistration;
+    /** Offers this page as the Basic home for an existing View ID with no saved home. */
+    experimental_basicHomeFor?: string;
     experimental_profileBots?: PluginProfileBotDirectory;
   }
-  export interface BasicSidebarSectionProps {
-    viewPins?: PluginSidebarSectionProps['viewPins'];
+  export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'> {
     searchQuery: string;
     compact?: boolean;
     activeThreadId: string | null;

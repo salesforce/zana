@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { pluginWorkModes } from '../work-mode.js';
 import { copyViewLayout } from '../compose-view-layout.js';
+import { resolveBasicHome } from '../basic-view-page.js';
 import { layoutDestinations, profileDestinations, profileHome } from '../profile-destinations.js';
 import { saveApplicationTabs, useApplicationTabs } from '../application-tabs.js';
 import {
@@ -20,6 +21,22 @@ const modes = pluginWorkModes([panel]);
 const desk = () => ({ id: 'records/cases', provider: 'records/cases', name: 'Case desk', home: 'queue', showContext: true,
   destinations: [{ id: 'urgent', visible: false }, { id: 'queue', visible: true }, { id: 'app:inbox', visible: true }] });
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
+
+it('offers the cockpit only to its View and honors saved Basic home and shortcut choices', () => {
+  const cockpit = { ...panel, id: 'cockpit', path: 'cockpit', experimental_workMode: undefined, experimental_basicHomeFor: 'engineering' };
+  const id = 'panel:records/cockpit';
+  const rowsFor = (profile: typeof ENGINEERING, installed = [cockpit]) => profileDestinations(profile, undefined, installed, []);
+  const rows = rowsFor(ENGINEERING);
+  expect(resolveBasicHome(rows)?.id).toBe(id);
+  expect(profileHome(ENGINEERING, rows)).toBe('/agents');
+  expect(resolveBasicHome(rowsFor(desk()))).toBeUndefined();
+  expect(resolveBasicHome(rowsFor(ENGINEERING, []))).toBeUndefined();
+  const saved = { ...ENGINEERING, destinations: [...ENGINEERING.destinations.filter(row => row.id !== 'app:inbox'),
+    { id: 'app:inbox', visible: true, basic: true }] };
+  expect(resolveBasicHome(rowsFor(saved), 'app:inbox')?.id).toBe('app:inbox');
+  expect(resolveBasicHome(rowsFor({ ...saved, destinations: [...saved.destinations, { id, visible: true, basic: false }] }))).toBeUndefined();
+  expect(resolveBasicHome(rowsFor({ ...saved, destinations: [...saved.destinations, { id, visible: false }] }))).toBeUndefined();
+});
 
 describe('profile persistence and routing', () => {
   it('falls back from retired Support and retains personal copies based on its provider', () => {

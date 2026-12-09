@@ -16,34 +16,34 @@ interface Bounds {
 interface CollectionLayout {
   wrapper: HTMLElement;
   nav: HTMLElement;
-  projects: HTMLElement;
-  tree: HTMLElement;
+  fill: HTMLElement;
+  fillBody: HTMLElement;
   collection: HTMLElement;
   body: HTMLElement;
-  projectsFirst: boolean;
+  fillFirst: boolean;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 function collectionBounds(
-  space: number, collectionChrome: number, contentHeight: number, projectsChrome: number
+  space: number, collectionChrome: number, contentHeight: number, fillChrome: number
 ): Bounds {
   const available = Math.max(0, space - DIVIDER_HEIGHT);
   const min = collectionChrome + Math.min(32, contentHeight);
-  const max = Math.max(min, Math.min(collectionChrome + contentHeight, available - projectsChrome - 52));
+  const max = Math.max(min, Math.min(collectionChrome + contentHeight, available - fillChrome - 52));
   return { available, min, max };
 }
 
 function readLayout(divider: HTMLElement): CollectionLayout | undefined {
   const wrapper = divider.parentElement;
   const nav = wrapper?.parentElement;
-  const projects = wrapper?.querySelector<HTMLElement>(':scope > .sidebar-projects');
-  const tree = projects?.querySelector<HTMLElement>(':scope > .sidebar-projects-body');
-  if (!wrapper || !nav || !projects || !tree) return;
+  const fill = wrapper?.querySelector<HTMLElement>(':scope > :is(.sidebar-projects, [data-sidebar-collection-fill])');
+  const fillBody = fill?.querySelector<HTMLElement>(':scope > :is(.sidebar-projects-body, [data-sidebar-collection-body])');
+  if (!wrapper || !nav || !fill || !fillBody) return;
   for (const sibling of [wrapper.previousElementSibling, wrapper.nextElementSibling]) {
     if (!(sibling instanceof HTMLElement) || !sibling.classList.contains('sidebar-section-sortable')) continue;
     const body = sibling.querySelector<HTMLElement>(BODY_SELECTOR);
-    if (body) return { wrapper, nav, projects, tree, collection: sibling, body, projectsFirst: sibling === wrapper.nextElementSibling };
+    if (body) return { wrapper, nav, fill, fillBody, collection: sibling, body, fillFirst: sibling === wrapper.nextElementSibling };
   }
 }
 
@@ -86,15 +86,15 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
     // when the rail, neighboring rows, or list contents change.
     function apply(value: number) {
       if (!layout || !bounds) return;
-      const { collection, projectsFirst } = layout;
+      const { collection, fillFirst } = layout;
       const { available, min, max } = bounds;
       height = clamp(value, min, max);
       collection.style.setProperty('--sidebar-collection-height', `${height}px`);
       const percent = (size: number) => Math.round(size / available * 100);
       if (available > 0 && max > min) {
-        divider!.setAttribute('aria-valuemin', String(percent(projectsFirst ? available - max : min)));
-        divider!.setAttribute('aria-valuemax', String(percent(projectsFirst ? available - min : max)));
-        divider!.setAttribute('aria-valuenow', String(percent(projectsFirst ? available - height : height)));
+        divider!.setAttribute('aria-valuemin', String(percent(fillFirst ? available - max : min)));
+        divider!.setAttribute('aria-valuemax', String(percent(fillFirst ? available - min : max)));
+        divider!.setAttribute('aria-valuenow', String(percent(fillFirst ? available - height : height)));
       }
     }
 
@@ -108,7 +108,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       if (divider!.hasPointerCapture(current.id)) divider!.releasePointerCapture(current.id);
       if (!bounds) return;
       if (commit && current.y !== current.startY) {
-        apply(current.startHeight + (current.y - current.startY) * (layout?.projectsFirst ? -1 : 1));
+        apply(current.startHeight + (current.y - current.startY) * (layout?.fillFirst ? -1 : 1));
         share = height / bounds.available;
         writeLocalStorageItem(key, String(share));
       } else {
@@ -124,7 +124,8 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
     function measure() {
       measureFrame = 0;
       const next = readLayout(divider!);
-      if (!next || next.collection !== layout?.collection || next.body !== layout?.body) {
+      if (!next || next.collection !== layout?.collection || next.body !== layout?.body ||
+          next.fillBody !== layout?.fillBody || next.fillFirst !== layout?.fillFirst) {
         finish(false);
         clearLayout();
       }
@@ -138,19 +139,19 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
         if (!divider!.hidden) divider!.hidden = true;
         return;
       }
-      const { collection, body, wrapper, tree, projects, projectsFirst } = next;
-      const bothOpen = !body.hidden && !tree.hidden;
+      const { collection, body, wrapper, fillBody, fill, fillFirst } = next;
+      const bothOpen = !body.hidden && !fillBody.hidden;
       if (!bothOpen) finish(false);
       nav!.dataset.sidebarCollectionSplit = '';
       collection.dataset.sidebarCollectionPane = body.hidden ? 'closed' : bothOpen ? 'limited' : 'fill';
-      wrapper.dataset.sidebarCollectionPane = tree.hidden ? 'closed' : 'fill';
-      divider!.dataset.side = projectsFirst ? 'after' : 'before';
+      wrapper.dataset.sidebarCollectionPane = fillBody.hidden ? 'closed' : 'fill';
+      divider!.dataset.side = fillFirst ? 'after' : 'before';
       // A paged collection can report its full list height while it renders only the current page.
       const intrinsicHeight = Number(body.dataset.sidebarCollectionIntrinsicHeight);
       const contentHeight = Number.isFinite(intrinsicHeight) && intrinsicHeight > 0 ? intrinsicHeight : body.scrollHeight;
       const chrome = Math.max(collection.getBoundingClientRect().height, collection.scrollHeight) - body.getBoundingClientRect().height;
       bounds = bothOpen ? collectionBounds(
-        availableHeight(next), chrome, contentHeight, projects.offsetHeight - tree.offsetHeight
+        availableHeight(next), chrome, contentHeight, fill.offsetHeight - fillBody.offsetHeight
       ) : undefined;
       const hidden = !bounds || bounds.max <= bounds.min;
       if (divider!.hidden !== hidden) divider!.hidden = hidden;
@@ -159,10 +160,10 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
         collection.style.removeProperty('--sidebar-collection-height');
         return;
       }
-      const projectsName = projects.querySelector('.sidebar-projects-heading')?.textContent?.trim() || 'Projects';
+      const fillName = fill.dataset.sidebarCollectionFill || fill.querySelector('.sidebar-projects-heading')?.textContent?.trim() || 'Projects';
       const sectionName = body.parentElement?.getAttribute('aria-label') || 'collection';
-      divider!.setAttribute('aria-label', `Resize ${projectsFirst ? projectsName : sectionName} and ${projectsFirst ? sectionName : projectsName}`);
-      divider!.setAttribute('aria-controls', projectsFirst ? tree.id : body.id);
+      divider!.setAttribute('aria-label', `Resize ${fillFirst ? fillName : sectionName} and ${fillFirst ? sectionName : fillName}`);
+      divider!.setAttribute('aria-controls', fillFirst ? fillBody.id : body.id);
       if (!drag) apply(share * bounds.available);
     }
 
@@ -179,7 +180,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       drag.y = event.clientY;
       if (!dragFrame) dragFrame = requestAnimationFrame(() => {
         dragFrame = 0;
-        if (drag) apply(drag.startHeight + (drag.y - drag.startY) * (layout?.projectsFirst ? -1 : 1));
+        if (drag) apply(drag.startHeight + (drag.y - drag.startY) * (layout?.fillFirst ? -1 : 1));
       });
     }
     function end(event: PointerEvent) {
@@ -203,12 +204,12 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
         return;
       }
       if (!bounds || !layout || divider!.hidden || drag) return;
-      const direction = layout.projectsFirst ? -1 : 1;
+      const direction = layout.fillFirst ? -1 : 1;
       const next = {
         ArrowUp: height - KEY_STEP * direction,
         ArrowDown: height + KEY_STEP * direction,
-        Home: layout.projectsFirst ? bounds.max : bounds.min,
-        End: layout.projectsFirst ? bounds.min : bounds.max
+        Home: layout.fillFirst ? bounds.max : bounds.min,
+        End: layout.fillFirst ? bounds.min : bounds.max
       }[event.key];
       if (next === undefined) return;
       event.preventDefault();

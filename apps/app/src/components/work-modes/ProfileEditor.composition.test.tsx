@@ -64,10 +64,46 @@ it('searches the available catalogue by source, selects colliding labels, and re
   fireEvent.click(result);
   expect(checkbox('Show Recent (Support) in sidebar').checked).toBe(true);
   fireEvent.click(button('Move Recent (Support) up'));
-  expect(within(screen.getByRole('group', { name: 'On sidebar' })).getAllByRole('checkbox')[0]!.getAttribute('aria-label')).toBe('Show Recent (Support) in sidebar');
+  expect(within(screen.getByRole('table', { name: 'On sidebar' })).getAllByRole('checkbox')[0]!.getAttribute('aria-label')).toBe('Show Recent (Support) in sidebar');
   fireEvent.click(button('Save view'));
   expect(onSave.mock.calls[0]![0].destinations.filter((row: ProfileDestination) => row.visible).map((row: ProfileDestination) => row.id))
     .toEqual([rows[2]!.id, rows[0]!.id]);
+});
+
+it('keeps Advanced and Basic changes in one draft and hides the empty add section', () => {
+  const { onSave } = setup();
+  const table = screen.getByRole('table', { name: 'On sidebar' });
+  const catalog = screen.getByRole('region', { name: 'Available to add' });
+  for (const name of ['Show Pipeline in sidebar', 'Show Recent (Support) in sidebar']) {
+    fireEvent.click(within(catalog).getByRole('checkbox', { name }));
+  }
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search available items' }), { target: { value: 'Recent' } });
+  fireEvent.click(within(catalog).getByRole('checkbox', { name: 'Show Recent (Sales) in sidebar' }));
+  expect(screen.queryByRole('region', { name: 'Available to add' })).toBeNull();
+  expect(document.activeElement).toBe(within(table).getByRole('checkbox', { name: 'Show Recent (Sales) in sidebar' }));
+  const advanced = screen.getByRole('tab', { name: 'Advanced', selected: true });
+  fireEvent.keyDown(advanced, { key: 'ArrowLeft' });
+  const basic = screen.getByRole('tab', { name: 'Basic', selected: true });
+  expect(document.activeElement).toBe(basic);
+  const shortcuts = screen.getByRole('tabpanel', { name: 'Basic' });
+  fireEvent.click(within(shortcuts).getByRole('checkbox', { name: 'Show Pipeline in Basic' }));
+  const basicTable = within(shortcuts).getByRole('table', { name: 'On sidebar' });
+  expect(document.activeElement).toBe(within(basicTable).getByRole('checkbox', { name: 'Show Pipeline in Basic' }));
+  fireEvent.click(within(basicTable).getByRole('button', { name: 'Move Conversations up' }));
+  expect(within(basicTable).getAllByRole('rowheader').map(row => row.textContent)).toEqual(['Conversations', 'Pipeline']);
+  fireEvent.click(button('Basic home'));
+  fireEvent.click(screen.getByRole('option', { name: 'Pipeline' }));
+  fireEvent.keyDown(basic, { key: 'End' });
+  expect(document.activeElement).toBe(advanced);
+  expect(checkbox('Show Pipeline in sidebar').checked).toBe(true);
+  fireEvent.keyDown(advanced, { key: 'Home' });
+  expect(document.activeElement).toBe(basic);
+  expect(checkbox('Show Pipeline in Basic').checked).toBe(true);
+  fireEvent.click(button('Save view'));
+  const [saved] = onSave.mock.calls[0]!;
+  expect(saved.basicHome).toBe(rows[1]!.id);
+  expect(saved.basicSidebarOrder).toEqual(['basic-section:conversations', rows[1]!.id]);
+  expect(saved.destinations.map((row: ProfileDestination) => row.id)).toEqual(rows.map(row => row.id));
 });
 
 it('copies a layout and its per-source settings into the draft, keeps the current identity, and saves once', async () => {

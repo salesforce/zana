@@ -10,6 +10,8 @@ export const profileBotPinsSchema = z.array(z.object({ contributorId: id, botId:
   .max(MAX_PROFILE_BOT_PINS).refine(rows => new Set(rows.map(row => JSON.stringify([row.contributorId, row.botId]))).size === rows.length);
 export type ProfileBotRef = z.infer<typeof profileBotPinsSchema>[number];
 const destinationId = localId(512);
+export const basicSidebarOrderSchema = z.array(destinationId).max(256)
+  .refine(ids => new Set(ids).size === ids.length);
 const connectionId = z.string().trim().min(1).max(200);
 const providerKey = z.string().max(193).regex(/^[a-z0-9][a-z0-9-]*\/[\w-]+$/);
 export const viewProviderSettingsSchema = z.record(providerKey, z.object({
@@ -19,6 +21,7 @@ export type ViewProviderSettings = z.infer<typeof viewProviderSettingsSchema>;
 
 const profileSchema = z.object({
   name, provider: id, home: destinationId, basicHome: destinationId.optional(), showContext: z.boolean(),
+  basicSidebarOrder: basicSidebarOrderSchema.optional(),
   destinations: z.array(z.object({ id: destinationId, visible: z.boolean(), label: name.optional(), basic: z.boolean().optional() })).min(1).max(128),
   pinnedBots: profileBotPinsSchema.optional(),
   connectionId: z.string().min(1).max(200).optional(),
@@ -48,6 +51,7 @@ export function parseViewProfilePreferences(input: unknown): ViewProfilePreferen
     else {
       if (!Array.isArray(entry?.destinations) || entry.destinations.length > 128 ||
         (entry.providerSettings && Object.keys(entry.providerSettings).length > 128) ||
+        (entry.basicSidebarOrder !== undefined && (!Array.isArray(entry.basicSidebarOrder) || entry.basicSidebarOrder.length > 256)) ||
         (entry.pinnedBots !== undefined && (!Array.isArray(entry.pinnedBots) || entry.pinnedBots.length > MAX_PROFILE_BOT_PINS))) return;
       const parsed = profileSchema.safeParse(entry);
       if (!parsed.success) return;

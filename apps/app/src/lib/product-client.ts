@@ -39,11 +39,6 @@ import { readHttpLibrary, subscribeHttpLibrary, mutateHttpLibrary, readHttpLibra
 import { readConversationJson } from './conversation-read.js';
 import { createEnvironmentStatusClient } from './environment-status-client.js';
 
-/** The editor and Settings tester use the same registered, text-only inference. */
-export function requestViewCustomization(request: string, view: string) {
-  return product.llmPrompts.customizeView({ request, view });
-}
-
 export interface PreferredJoinCode {
   enrollmentId?: string;
   joinCode: string;

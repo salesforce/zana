@@ -55,6 +55,12 @@ describe('copy a layout across providers', () => {
     expect(includesViewProvider({ ...copy, destinations: [{ id: 'section:records/sales', visible: false }] }, 'records/sales')).toBe(false);
     expect(settingsForViewProvider(copy, 'third/mode')).toEqual({});
   });
+  it('copies the Basic sidebar order across providers without losing built-in sections', () => {
+    const source = { ...starter('sales'), basicSidebarOrder: ['queue', 'basic-section:conversations', 'mode:records/support/queue'] };
+    expect(copyViewLayout(source, starter('support'), rowsFor, directory).basicSidebarOrder)
+      .toEqual(['mode:records/sales/queue', 'basic-section:conversations', 'queue']);
+  });
+
   it('adopts implicit context from a source section when the target previously hid it', () => {
     const sales = starter('sales');
     const source = { ...sales, destinations: [...sales.destinations, { id: 'section:records/support', visible: true }] };

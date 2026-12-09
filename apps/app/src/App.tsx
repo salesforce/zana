@@ -25,7 +25,7 @@ import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
 import { isBasicViewPage } from './lib/basic-view-page.js';
 import { Sidebar } from './components/Sidebar.js';
-import { profileBotSection, ProfileSetup, WorkModeSidebar, WorkModeSwitch, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
+import { profileBotSection, ProfileSetup, WorkModeSidebar, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
 import { ProfileBinding } from './components/work-modes/profile-binding.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
 import { isBasicUiRouteSupported, useBasicUi } from './lib/basic-ui.js';
@@ -321,7 +321,8 @@ function AppShell() {
   const scopedProjectId = getScopedProjectId();
   const workModes = useWorkModes(!scopedProjectId, pluginAppsReconciled, basicUi);
   const basicPageAvailable = isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
-  const basicUnsupported = basicUi && !basicPageAvailable;
+  const editingView = workModes.enabled && !!workModes.editor;
+  const basicUnsupported = basicUi && !basicPageAvailable && !editingView;
   const { isCompact, setDrawerOpen } = mobileNavigation;
   useEffect(() => {
     if (isCompact && workModes.editor) setDrawerOpen(false);
@@ -846,10 +847,10 @@ function AppShell() {
             project={titlebarProject}
             profileHome={profilesEnabled ? workModes.home : undefined}
             profileId={profilesEnabled ? workModes.profile.id : undefined}
-            leading={profilesEnabled && !basicUi ? <WorkModeSwitch {...workModes} /> : undefined}
+            leading={profilesEnabled && !basicUi ? <WorkModeMenu {...workModes} /> : undefined}
           />
         ) : (<>
-          {profilesEnabled && !basicUi && !isCompact && <WorkModeSwitch {...workModes} />}
+          {profilesEnabled && !basicUi && !isCompact && <WorkModeMenu {...workModes} />}
           <ShellTitlebarTitle
             project={titlebarProject}
             label={titlebarLabel}
@@ -921,18 +922,18 @@ function AppShell() {
       </MobileAgentNavigation>
       </>}
       </MobileNavDrawer>
-      {profilesEnabled && (basicUi || isCompact) && <WorkModeEditor {...workModes} />}
       <MobileShellReporter unread={unreadInbox} />
-      {/* One persistent landmark. display:contents on .shell-main so route
-          panels still participate in the app-shell grid. Workspace stays
-          mounted (CSS-hidden) so the terminal portal always has its park
-          anchor. TerminalSurface must stay mounted across nav — this landmark
-          already does that; it must not sit beside the shell as a host node. */}
-      <main className="shell-main" inert={basicUnsupported || (mobileNavigation.isCompact && mobileNavigation.drawerOpen)}>
-        <HashNavigationScroll />
-        <ProfileBinding.Provider value={profilesEnabled ? workModes.binding : undefined}>
-          <AppRoutes suggestionsEnabled={suggestionsEnabled} profileSetup={workModes.showSetup ? <ProfileSetup shell={workModes} /> : undefined} />
-        </ProfileBinding.Provider>
+      {/* Keep route panels mounted while the editor replaces their visible grid content. */}
+      <main className="shell-main" inert={mobileNavigation.isCompact && mobileNavigation.drawerOpen}>
+        <div className="shell-route-area" hidden={editingView} inert={basicUnsupported || editingView}>
+          <HashNavigationScroll />
+          <ProfileBinding.Provider value={profilesEnabled ? workModes.binding : undefined}>
+            <AppRoutes suggestionsEnabled={suggestionsEnabled} profileSetup={workModes.showSetup ? <ProfileSetup shell={workModes} /> : undefined} />
+          </ProfileBinding.Provider>
+        </div>
+        {editingView && <div className="profile-editor-main">
+          <WorkModeEditor {...workModes} />
+        </div>}
       </main>
       {basicUnsupported && <BasicUnsupportedDestination />}
       {/* The global Agents sidebar can open the shared launcher while no project

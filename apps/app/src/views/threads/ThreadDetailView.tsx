@@ -15,7 +15,7 @@ import type { ActiveThinking, ThreadTimelineGoal, ThreadTimelineModelFallback, T
 import { mergeTimelinePages, type ThreadContextWindowUsage, type TimelineRow } from '@zana-ai/zcc-server-contract';
 import { type TimelineViewWorkflowWorkRow } from '@zana-ai/zcc-thread-view';
 import { product } from '../../lib/product-client.js';
-import { ThreadCommandComposer } from '../../components/ThreadCommandComposer.js';
+import { ThreadCommandComposer, type ThreadCommandComposerProps } from '../../components/ThreadCommandComposer.js';
 import { useMobileThreadControlsTarget, useMobileThreadTitleTarget } from '../../components/useMobileThreadTitleTarget.js';
 import { resolveBotReply } from '../../lib/bot-reply-notifications.js';
 import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
@@ -156,6 +156,7 @@ function ThreadDetailBody({
   autoFocusComposer = true,
   leadingContent,
   messageActions,
+  prepareInput,
   includePluginMessageActions = true
 }: {
   threadId: string;
@@ -175,6 +176,7 @@ function ThreadDetailBody({
   autoFocusComposer?: boolean;
   leadingContent?: ReactNode;
   messageActions?: readonly ThreadChatMessageAction[];
+  prepareInput?: ThreadCommandComposerProps['prepareInput'];
   includePluginMessageActions?: boolean;
 }) {
   const navigate = useNavigate();
@@ -1295,6 +1297,7 @@ function ThreadDetailBody({
               />}
               {archivedAt ? <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} /> : <ThreadCommandComposer
                 threadId={threadId}
+                prepareInput={prepareInput}
                 onRunTerminal={startPanelTerminal}
                 project={project ?? undefined}
                 autoFocus={autoFocusComposer && !embedded && pane?.isFocused !== false && pendingInteractions.length === 0}

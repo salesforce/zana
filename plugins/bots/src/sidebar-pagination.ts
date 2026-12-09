@@ -28,7 +28,8 @@ export function useBotRailSizing(
   defaultCapacity: number,
   bodyRef: RefObject<HTMLDivElement | null>,
   listRef: RefObject<HTMLDivElement | null>,
-  footerRef: RefObject<HTMLElement | null>
+  footerRef: RefObject<HTMLElement | null>,
+  rowSelector = '.project-thread-row-wrap'
 ) {
   const [sizing, setSizing] = useState({ capacity: defaultCapacity, intrinsicHeight: 0 });
 
@@ -38,7 +39,7 @@ export function useBotRailSizing(
     if (!body || !list || total === 0) return;
 
     function measure() {
-      const row = list!.querySelector<HTMLElement>('.project-thread-row-wrap');
+      const row = list!.querySelector<HTMLElement>(rowSelector);
       const rowHeight = row?.getBoundingClientRect().height ?? 0;
       if (!rowHeight) return;
       const pane = body!.closest<HTMLElement>('[data-sidebar-collection-pane]')?.dataset.sidebarCollectionPane;
@@ -62,7 +63,7 @@ export function useBotRailSizing(
     observer.observe(body);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [total, defaultCapacity, bodyRef, listRef, footerRef]);
+  }, [total, defaultCapacity, bodyRef, listRef, footerRef, rowSelector]);
 
   return sizing;
 }

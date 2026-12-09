@@ -578,10 +578,10 @@ it('offers customization from the compact view picker and closes navigation whil
     render(<MemoryRouter><App /></MemoryRouter>);
     fireEvent.click(screen.getByLabelText('View: Engineering'));
     fireEvent.click(screen.getByRole('button', { name: 'Customize view', exact: true }));
-    const editor = await screen.findByRole('dialog', { name: 'Customize view' });
+    const editor = await screen.findByRole('region', { name: 'Customize view' });
     expect(fixtures.drawer).toHaveBeenCalledWith(false);
     fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('dialog', { name: 'Customize view' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Customize view' })).toBeNull();
   } finally { cleanup(); fixtures.compact = false; store.useData.setState(previous); }
 });
 
@@ -597,7 +597,7 @@ it('keeps views accessible with no tabs and moves the picker into the Basic side
     const sidebar = screen.getByTestId('basic-ui-sidebar');
     fireEvent.click(within(sidebar).getByLabelText('View: Engineering'));
     fireEvent.click(within(sidebar).getByRole('button', { name: 'Customize view', exact: true }));
-    expect(screen.getByRole('dialog', { name: 'Customize view' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Customize view' })).toBeTruthy();
   } finally {
     cleanup();
     setBasicUiMode('advanced');

@@ -14,9 +14,9 @@ it.each([true, false])('uses the owning browser product when desktop-backed is %
   });
   vi.stubGlobal('window', {});
   vi.stubGlobal('fetch', fetch);
-  const { requestViewCustomization } = await import('./product-client.js');
-  await expect(requestViewCustomization('Rename', '{}')).resolves.toEqual(result);
+  const { product } = await import('./product-client.js');
   const vars = { request: 'Rename', view: '{}' };
+  await expect(product.llmPrompts.customizeView(vars)).resolves.toEqual(result);
   expect(fetch).toHaveBeenLastCalledWith(shared ? '/api/v1/shared-product' : '/api/v1/views/customize',
     expect.objectContaining({ method: 'POST', body: JSON.stringify(shared ? { method: 'llmPrompts.customizeView', args: [vars] } : vars) }));
 });
@@ -25,7 +25,7 @@ it('uses native prompt credentials on desktop', async () => {
   surface.desktop = true;
   const customizeView = vi.fn(async () => ({ ok: true }));
   vi.stubGlobal('window', { cc: { llmPrompts: { customizeView } } });
-  const { requestViewCustomization } = await import('./product-client.js');
-  await expect(requestViewCustomization('Rename', '{}')).resolves.toEqual({ ok: true });
+  const { product } = await import('./product-client.js');
+  await expect(product.llmPrompts.customizeView({ request: 'Rename', view: '{}' })).resolves.toEqual({ ok: true });
   expect(customizeView).toHaveBeenCalledWith({ request: 'Rename', view: '{}' });
 });

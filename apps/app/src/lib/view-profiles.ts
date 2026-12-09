@@ -1,4 +1,4 @@
-import { isViewPage, profileBotPinsSchema, viewProviderSettingsSchema, type ProfileBotRef, type ViewProfilePreferences, type ViewProviderSettings } from '@zana-ai/zcc-domain';
+import { basicSidebarOrderSchema, isViewPage, profileBotPinsSchema, viewProviderSettingsSchema, type ProfileBotRef, type ViewProfilePreferences, type ViewProviderSettings } from '@zana-ai/zcc-domain';
 import { applicationTabId, readApplicationTabs } from './application-tabs.js';
 import { STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
 import { PROFILE_PROJECTS_ID } from '../components/sidebarNavOrder.js';
@@ -16,6 +16,7 @@ export interface ViewProfileTemplate {
 type Source = { catalog: string; templateId: string; version: string };
 export interface ViewProfile extends ViewProfileTemplate {
   id: string;
+  basicSidebarOrder?: string[];
   connectionId?: string;
   providerSettings?: ViewProviderSettings;
   source?: Source;
@@ -45,7 +46,7 @@ export const ENGINEERING: ViewProfile = {
   destinations: engineeringIds.map(id => ({ id, visible: true })), showContext: true
 };
 
-function normalize(template: ViewProfileTemplate): ViewProfileTemplate {
+function normalize(template: ViewProfileTemplate & Pick<ViewProfile, 'basicSidebarOrder'>) {
   if (!isId(template.provider) || !isText(template.name, 80) || !isId(template.home, 512) || !isViewPage(template.home)
     || !Array.isArray(template.destinations) || template.destinations.length > 128
     || typeof template.showContext !== 'boolean') throw new Error('Invalid view.');
@@ -59,8 +60,9 @@ function normalize(template: ViewProfileTemplate): ViewProfileTemplate {
   });
   if (!seen.has(template.home)) throw new Error('Choose a home from the view destinations.');
   const basicHome = destinations.find(item => item.id === template.basicHome && item.id !== 'app:new' && isViewPage(item.id) && item.visible && item.basic)?.id;
+  const basicSidebarOrder = basicSidebarOrderSchema.optional().parse(template.basicSidebarOrder);
   const pins = template.pinnedBots === undefined ? undefined : profileBotPinsSchema.parse(template.pinnedBots);
-  return { ...(basicHome && { basicHome }), ...(pins !== undefined ? { pinnedBots: pins } : {}), name: template.name.trim(), provider: template.provider, home: template.home, destinations, showContext: template.showContext };
+  return { ...(basicHome && { basicHome }), ...(basicSidebarOrder && { basicSidebarOrder }), ...(pins !== undefined ? { pinnedBots: pins } : {}), name: template.name.trim(), provider: template.provider, home: template.home, destinations, showContext: template.showContext };
 }
 
 function persistedProfiles(): ViewProfile[] {
