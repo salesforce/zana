@@ -96,9 +96,11 @@ it('can explicitly discard a conflicting draft after reviewing the latest versio
   mocks.write.mockRejectedValueOnce(new Error('offline'));
   const view = render(<DocPreview doc={note} autoEdit />);
   fireEvent.change(await view.findByLabelText('Edit note'), { target: { value: '# Draft' } });
-  fireEvent.click(view.getByRole('button', { name: 'Save' })); await view.findByTestId('library-save-recovery');
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Save' })); });
+  await view.findByTestId('library-save-recovery');
   mocks.read.mockResolvedValueOnce({ ok: true, content: '# Latest version', sha256: 'c'.repeat(64) });
-  fireEvent.click(view.getByRole('button', { name: 'Review latest version' })); await view.findByText('# Latest version');
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Review latest version' })); });
+  expect((await view.findByLabelText('Latest saved version')).textContent).toBe('# Latest version');
   fireEvent.click(view.getByRole('button', { name: 'Discard draft and use latest' }));
   // A real parent consumes autoEdit after the first load.
   view.rerender(<DocPreview doc={note} />);
