@@ -480,7 +480,8 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await expect(websiteLabel).toHaveCSS('color', lightLabelColor);
   await expect(websiteLabel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await search.fill('no project matches');
-  await expect(sidebar(page).getByRole('status')).toHaveText('No matching conversations.');
+  const emptyResult = sidebar(page).getByRole('status').filter({ hasText: 'No matching conversations.' });
+  await expect(emptyResult).toBeVisible();
   await search.fill('  WEBSITE  ');
   await expect(rows).toHaveCount(30);
   await sidebar(page).getByRole('button', { name: 'Show more conversations' }).click();
