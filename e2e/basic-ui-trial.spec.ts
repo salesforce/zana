@@ -1105,13 +1105,13 @@ test('Basic composer keeps a simple project context and restores Advanced contro
   });
   await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page).locator('.zana-brand-icon')).toHaveCount(0);
-  const viewPicker = sidebar(page).getByLabel('View: Engineering', { exact: true });
+  const viewPicker = page.locator('.titlebar').getByLabel('View: Engineering', { exact: true });
   await expect(viewPicker).toBeVisible();
   const viewPickerBox = (await viewPicker.boundingBox())!;
   const newChatBox = (await sidebar(page).getByRole('link', { name: 'New chat' }).boundingBox())!;
   const sidebarBox = (await sidebar(page).boundingBox())!;
-  expect(viewPickerBox.y - sidebarBox.y).toBeLessThanOrEqual(16);
-  const newChatGap = newChatBox.y - (viewPickerBox.y + viewPickerBox.height);
+  expect(viewPickerBox.y + viewPickerBox.height).toBeLessThanOrEqual(sidebarBox.y);
+  const newChatGap = newChatBox.y - sidebarBox.y;
   expect(newChatGap).toBeGreaterThanOrEqual(0);
   expect(newChatGap).toBeLessThanOrEqual(16);
   const model = page.getByTestId('model-reasoning-picker-trigger');

@@ -570,12 +570,14 @@ it('switches the tab strip and sidebar to the selected view and opens setup for 
   } finally { cleanup(); store.useData.setState(previous); }
 });
 
-it('offers customization from the compact view picker and closes navigation while editing', async () => {
+it.each(['advanced', 'basic'] as const)('offers customization from the compact %s view picker and closes navigation while editing', async mode => {
   const previous = store.useData.getState();
   fixtures.compact = true;
+  setBasicUiMode(mode);
   store.useData.setState({ threadTabsEnabled: false });
   try {
-    render(<MemoryRouter><App /></MemoryRouter>);
+    const { container } = render(<MemoryRouter><App /></MemoryRouter>);
+    expect(within(container.querySelector<HTMLElement>('.titlebar')!).queryByLabelText('View: Engineering')).toBeNull();
     fireEvent.click(screen.getByLabelText('View: Engineering'));
     fireEvent.click(screen.getByRole('button', { name: 'Customize view', exact: true }));
     const editor = await screen.findByRole('region', { name: 'Customize view' });
@@ -585,18 +587,21 @@ it('offers customization from the compact view picker and closes navigation whil
   } finally { cleanup(); fixtures.compact = false; store.useData.setState(previous); }
 });
 
-it('keeps views accessible with no tabs and moves the picker into the Basic sidebar', () => {
+it.each([false, true])('keeps the desktop View picker in the title bar in both modes with thread tabs enabled=%s', threadTabsEnabled => {
   const previous = store.useData.getState();
-  store.useData.setState({ threadTabsEnabled: false });
+  store.useData.setState({ threadTabsEnabled });
   try {
-    render(<MemoryRouter><App /></MemoryRouter>);
-    expect(screen.queryByTestId('thread-tabs-shell')).toBeNull();
-    expect(screen.getByLabelText('View: Engineering')).toBeTruthy();
+    const { container } = render(<MemoryRouter><App /></MemoryRouter>);
+    const titlebar = within(container.querySelector<HTMLElement>('.titlebar')!);
+    expect(titlebar.getByLabelText('View: Engineering')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Basic view' }));
     const sidebar = screen.getByTestId('basic-ui-sidebar');
-    fireEvent.click(within(sidebar).getByLabelText('View: Engineering'));
-    fireEvent.click(within(sidebar).getByRole('button', { name: 'Customize view', exact: true }));
+    expect(within(sidebar).queryByLabelText('View: Engineering')).toBeNull();
+    fireEvent.click(titlebar.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(sidebar.hidden).toBe(true);
+    fireEvent.click(titlebar.getByLabelText('View: Engineering'));
+    fireEvent.click(titlebar.getByRole('button', { name: 'Customize view', exact: true }));
     expect(screen.getByRole('region', { name: 'Customize view' })).toBeTruthy();
   } finally {
     cleanup();

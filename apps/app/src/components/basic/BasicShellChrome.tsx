@@ -1,5 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { WorkModeMenu, BasicSidebarSectionRow, BasicViewSidebarItems, type BasicSidebarSection, viewBotPins } from '../work-modes/WorkModes.js';
+import { BasicSidebarSectionRow, BasicViewSidebarItems, type BasicSidebarSection, viewBotPins } from '../work-modes/WorkModes.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, Settings, X } from 'lucide-react';
@@ -276,7 +276,6 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       onClick={() => void product.windows.leaveProject('home')}>
       <ArrowLeft size={17} aria-hidden="true" />Back
     </button>}
-    {views && !compact && <WorkModeMenu {...views} />}
     {assistant && assistantProvider && <BasicAssistantShortcut
       key={JSON.stringify([assistant.contributorId, assistant.id])}
       bot={assistant} open={assistantProvider.open} viewId={views?.profile.id} onNavigate={onNavigate} />}

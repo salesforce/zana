@@ -83,7 +83,7 @@ test('Basic opens the cockpit as home and saves an independent sidebar order', a
     await expect(sidebar.getByRole('button', { name: /^Reorder / })).toHaveCount(0);
     await expect(items).toHaveText([/Sprint cockpit/, /Bots/, /Conversations/]);
     const advancedOrder = await page.evaluate(() => window.localStorage.getItem('zcc.sidebarNavOrder'));
-    await sidebar.getByLabel('View: Engineering').click();
+    await page.locator('.titlebar').getByLabel('View: Engineering').click();
     await page.getByRole('button', { name: 'Customize view' }).click();
     const basicTab = page.getByRole('tabpanel', { name: 'Basic' });
     await basicTab.getByRole('button', { name: 'Move Conversations up' }).click();
@@ -330,11 +330,16 @@ test('Basic uses shared views, opens records, edits a layout and returns to its 
     await page.setViewportSize({ width: 1440, height: 850 });
     await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
     const sidebar = page.getByTestId('basic-ui-sidebar');
-    const picker = sidebar.locator('.work-mode-switch > summary');
+    const picker = page.locator('.titlebar .work-mode-switch > summary');
     await expect(picker).toHaveAccessibleName('View: Engineering');
+    await expect(sidebar.locator('.work-mode-switch')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+    await expect(sidebar).toBeHidden();
     await picker.click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
     await expect(page).toHaveURL(/\/$/);
+    await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
+    await expect(sidebar).toBeVisible();
     await expect(sidebar.getByText('View shortcuts')).toHaveCount(0);
     await picker.click();
     await page.getByRole('button', { name: 'Customize view', exact: true }).click();
