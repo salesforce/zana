@@ -5323,6 +5323,10 @@ body.resizing-col webview {
   display: contents;
 }
 
+.shell-main[hidden] {
+  display: none;
+}
+
 /* Modals rendered in place inside a routed panel (core or plugin) live in that
  * panel's stacking context: `.split-workspace` (z-index 0), `.inbox-view` and
  * `.aurora-host` (isolation: isolate). The sidebar (`z-index: 1`) and the
