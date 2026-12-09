@@ -342,7 +342,7 @@ input {
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .agents-board--global,
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .thread-detail-view,
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .new-thread-view,
-.app-shell.sidebar-is-collapsed.scoped-no-list .shell-route-area > .split-workspace,
+.app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .split-workspace,
 .app-shell.sidebar-is-collapsed.scoped-no-list .shell-main > .module-panel-slot {
   grid-column: 1 / -1;
 }
