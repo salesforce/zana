@@ -17,6 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
 import semver from 'semver';
+import { nodeMismatchMessage } from './assert-node-major.mjs';
 import { normalizeLockfileRegistry, publicRegistryEnv } from './lockfile-registry.mjs';
 import { lockfileSyncSteps } from './lockfile-sync-steps.mjs';
 import { spawnCommand } from './pre-push-verification.mjs';
@@ -124,8 +125,16 @@ export function syncWebsiteLockfiles({ root = defaultRoot, run = spawnCommand } 
   return 0;
 }
 
-export function main(argv = process.argv.slice(2), { root = defaultRoot, run = spawnCommand, log = console.log, error = console.error } = {}) {
+export function main(argv = process.argv.slice(2), { root = defaultRoot, run = spawnCommand, log = console.log, error = console.error, nodeMismatch = nodeMismatchMessage } = {}) {
   if (!argv.includes('--check')) {
+    // The image installs with the pinned Node's npm. A newer npm rewrites website/package-lock.json
+    // wholesale (it drops `dev`/`optional`/`peer` entries and platform packages), so regenerate
+    // only under the pinned Node major.
+    const mismatch = nodeMismatch();
+    if (mismatch) {
+      error(`${mismatch}\nRegenerating website/package-lock.json with another Node's npm rewrites it wholesale.`);
+      return 1;
+    }
     const status = syncWebsiteLockfiles({ root, run });
     if (status !== 0) return status;
   }

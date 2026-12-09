@@ -85,5 +85,7 @@ describe('lockfile registry', () => {
     expect(env.npm_config_registry).toBe('https://registry.npmjs.org/');
     expect(env.npm_config_userconfig).toBeTruthy();
     expect(env.npm_config_globalconfig).toBeTruthy();
+    // npm errors with "double-loading config" when both point at the same file.
+    expect(env.npm_config_globalconfig).not.toBe(env.npm_config_userconfig);
   });
 });

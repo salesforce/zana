@@ -118,6 +118,25 @@ describe('overrideValues', () => {
   });
 });
 
+describe('main Node guard', () => {
+  it('refuses to regenerate under a different Node major, so a newer npm cannot rewrite the lockfile', () => {
+    const run = vi.fn(() => ({ status: 0 }));
+    const error = vi.fn();
+    expect(main([], { root: '/repo', run, error, log: vi.fn(), nodeMismatch: () => 'Node 24.0.0 is running but this repo pins Node 22.x' })).toBe(1);
+    expect(run).not.toHaveBeenCalled();
+    expect(error.mock.calls[0][0]).toContain('pins Node 22.x');
+    expect(error.mock.calls[0][0]).toContain('rewrites it wholesale');
+  });
+
+  it('does not require the pinned Node for a read-only --check', () => {
+    const run = vi.fn(() => ({ status: 0 }));
+    const nodeMismatch = vi.fn(() => 'mismatch');
+    expect(main(['--check'], { root: fixture(), run, error: vi.fn(), log: vi.fn(), nodeMismatch })).toBe(0);
+    expect(nodeMismatch).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
 describe('syncWebsiteLockfiles', () => {
   it('regenerates the pnpm lockfile, then the npm lockfile, against the public registry', () => {
     const calls: Array<{ command: string; args: string[]; cwd: string; registry: string }> = [];

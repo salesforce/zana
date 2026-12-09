@@ -8,7 +8,8 @@
  * Dependabot sync job runs it before any `node_modules` exist.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { devNull } from 'node:os';
+import { devNull, tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export const PUBLIC_REGISTRY = 'https://registry.npmjs.org/';
 
@@ -115,5 +116,8 @@ export function normalizeLockfileRegistry(path) {
  * global npmrc, so a developer's private mirror cannot leak into new entries.
  */
 export function publicRegistryEnv(env = process.env) {
-  return { ...env, npm_config_registry: PUBLIC_REGISTRY, npm_config_userconfig: devNull, npm_config_globalconfig: devNull };
+  // npm refuses to load the same file as both the user and the global config, so the two paths differ.
+  // A path that does not exist is read as an empty config.
+  const noGlobalConfig = join(tmpdir(), 'zana-no-global-npmrc');
+  return { ...env, npm_config_registry: PUBLIC_REGISTRY, npm_config_userconfig: devNull, npm_config_globalconfig: noGlobalConfig };
 }
