@@ -31,6 +31,7 @@ import { SidebarResizer } from './SidebarResizer.js';
 import { NewWindowButton } from './sidebar/NewWindowButton.js';
 import { SidebarFooterSlot } from './sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from './sidebar/SidebarAccountButton.js';
+import { SidebarQuickActions } from './sidebar/SidebarQuickActions.js';
 import { SidebarCollectionDivider } from './sidebar/SidebarCollectionDivider.js';
 import {
   SortableNavItem,
@@ -175,9 +176,11 @@ export function SidebarRail({
     listSidebarFooterActions
   );
   const itemsById = new Map(items.map((item) => [item.id, item]));
+  const newChatId = profileNavigation ? 'app:new' : 'home';
+  const navIds = items.flatMap(item => item.id === newChatId ? [] : [item.id]);
   const drag = useSortableSidebarNav(
     storageKey,
-    items.map((item) => item.id),
+    navIds,
     pinnedIds,
     trailingIds,
     profileNavigation && { order: profileNavigation.order, onChange: order => {
@@ -355,6 +358,7 @@ export function SidebarRail({
         collapseBehavior={collapseBehavior}
         onCollapseBehaviorChange={(b) => useUi.getState().setSidebarCollapseBehavior(b)} />}
       {storageKey !== PROJECT_NAV_ORDER_KEY && <SidebarFooterSlot />}
+      <SidebarQuickActions newChat={renderItem(newChatId, false)} />
       <div className="sidebar-utility-bar" aria-label="Sidebar utilities">
         <SidebarAccountButton />
         <Link

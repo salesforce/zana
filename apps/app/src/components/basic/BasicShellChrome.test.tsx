@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadListItem } from '../../thread-store.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUiModeSwitch, BasicUnsupportedDestination, MobileInterfaceView } from './BasicShellChrome.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
-import { ENGINEERING } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW } from '../../lib/view-profiles.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
 import zanaGlyph from '../../assets/zana-glyph.svg';
 import { MobileNavDismiss } from '../mobile-nav-context.js';
@@ -24,7 +24,9 @@ const actions = vi.hoisted(() => ({
 }));
 vi.mock('../../store.js', () => ({
   useData: (selector: (state: unknown) => unknown) => selector({ projects: [{ id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' }] }),
-  useUi: Object.assign((selector: (state: unknown) => unknown) => selector({}), { getState: () => ({ pushToast: actions.toast }) }),
+  useUi: Object.assign((selector: (state: unknown) => unknown) => selector({ enterProjectFocus: vi.fn() }), {
+    getState: () => ({ pushToast: actions.toast })
+  }),
   errorMessage: (error: Error) => error.message,
   SIDEBAR_MIN: 256, SIDEBAR_MAX: 480
 }));
@@ -73,7 +75,7 @@ it('shows the current interface view in mobile navigation and dismisses it after
 });
 
 describe('Basic conversation navigation', () => {
-  it('opens the primary assistant above New chat and reuses its conversation', async () => {
+  it('opens the primary assistant and reuses its conversation', async () => {
     const open = vi.fn().mockResolvedValue('one');
     slots.panels = [{
       id: 'directory', pluginId: 'example', title: 'Bots', icon: 'Bot', generation: 1, component: () => null,
@@ -85,7 +87,7 @@ describe('Basic conversation navigation', () => {
     const onNavigate = sidebar();
     const assistant = await screen.findByRole('button', { name: 'Zana', exact: true });
     const newChat = screen.getByRole('link', { name: 'New chat' });
-    expect(assistant.nextElementSibling).toBe(newChat);
+    expect(assistant.closest('.sidebar-quick-actions')).toBeNull();
     expect(screen.queryByRole('link', { name: /Chat one/ })).toBeNull();
     fireEvent.click(assistant);
     await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/one'));
@@ -341,10 +343,13 @@ describe('Basic shell controls', () => {
     expect(basic.getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('starts the Basic sidebar with New chat and keeps the brand only in the Advanced handoff', () => {
+  it('keeps New chat and Projects in the Basic sidebar footer and the brand in the Advanced handoff', () => {
     render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /><BasicUnsupportedDestination /></MemoryRouter>);
     const sidebar = screen.getByRole('complementary', { name: 'Conversations' });
-    expect(sidebar.firstElementChild).toBe(screen.getByRole('link', { name: 'New chat' }));
+    const footer = screen.getByRole('group', { name: 'Sidebar shortcuts' });
+    expect(sidebar.contains(footer)).toBe(true);
+    expect(footer.contains(screen.getByRole('link', { name: 'New chat' }))).toBe(true);
+    expect(footer.contains(screen.getByRole('button', { name: 'Projects' }))).toBe(true);
     expect(sidebar.querySelector('.zana-brand-icon')).toBeNull();
     const mark = document.querySelector('.basic-ui-unsupported > .zana-brand-icon') as HTMLElement;
     expect(mark.style.mask).toContain(zanaGlyph);
@@ -677,7 +682,7 @@ it('shows the view’s bot collection in Basic and preserves the view when a bot
     component: () => null, experimental_profileBots: {list: async () => [], open: async () => 'home'},
     experimental_basicSidebarSection: ({viewPins, openThread}) => <button onClick={() => openThread('home')}>Open {viewPins?.ids.join(',')}</button>};
   slots.panels = [botPanel, {...botPanel, id: 'misc', experimental_profileBots: undefined, experimental_basicSidebarSection: () => <p>Other collection</p>}];
-  const profile = {...ENGINEERING, pinnedBots: [{contributorId: 'crew', botId: 'scout'}]};
+  const profile = {...DEFAULT_VIEW, pinnedBots: [{contributorId: 'crew', botId: 'scout'}]};
   const view = (visible: boolean) => {
     const shell = {profile, profiles: [profile], modes: [], useProfileRail: true,
       basicSections: visible ? [{ id: 'basic-section:crew/directory', panel: botPanel, Component: botPanel.experimental_basicSidebarSection }] : [],
@@ -693,5 +698,5 @@ it('shows the view’s bot collection in Basic and preserves the view when a bot
   mounted.rerender(view(true));
   expect(screen.queryByText('Other collection')).toBeNull();
   fireEvent.click(screen.getByRole('button', {name: 'Open scout'}));
-  expect(screen.getByTestId('active-view').textContent).toBe('engineering /threads/home');
+  expect(screen.getByTestId('active-view').textContent).toBe('default /threads/home');
 });

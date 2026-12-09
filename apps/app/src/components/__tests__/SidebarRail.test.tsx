@@ -20,7 +20,7 @@ vi.mock('../../store', () => ({
     getState: () => h.state
   }),
   // Command Center entry is opt-in; off here so the rail renders as before.
-  useData: (selector: (state: { companionEnabled: boolean }) => unknown) => selector({ companionEnabled: false }),
+  useData: (selector: (state: { companionEnabled: boolean; projects: [] }) => unknown) => selector({ companionEnabled: false, projects: [] }),
   applySidebarWidth: vi.fn(),
   SIDEBAR_MIN: 256,
   SIDEBAR_MAX: 480

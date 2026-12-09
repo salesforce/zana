@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect } from 'react';
+import { DEFAULT_VIEW_ID } from '@zana-ai/zcc-domain';
 import { saveApplicationTabs, useApplicationTabs } from '../lib/application-tabs.js';
 
-/** Keep the same project confinement for every profile. Engineering keeps its existing keys. */
+/** Default uses the existing main-window tab bucket. Other Views have their own. */
 export function usePersistedTabBucket(scope: string | null, profileId?: string, enabled = true) {
-  const bucket = !scope && profileId && profileId !== 'engineering' ? profileId : undefined;
+  const bucket = !scope && profileId && profileId !== DEFAULT_VIEW_ID ? profileId : undefined;
   useLayoutEffect(() => {
     if (!enabled) return;
     const store = useApplicationTabs.getState();

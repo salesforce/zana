@@ -8,7 +8,7 @@ import { basicPageDestination, isBasicShortcut } from '../../lib/basic-view-page
 import { basicConversationsSection, orderBasicSidebarItems } from '../../lib/basic-sidebar-layout.js';
 import { resolveIcon } from '../../lib/resolveIcon.js';
 import { getPluginDetailRoutePath, getPluginPanelRoutePath } from '../../lib/route-paths.js';
-import { ENGINEERING, PROFILE_MARKETPLACE, profileCatalogue, saveViewProfile } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW, PROFILE_MARKETPLACE, profileCatalogue, saveViewProfile } from '../../lib/view-profiles.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
 import { destinationLabels } from '../../lib/profile-destination-labels.js';
 import { layoutDestinations } from '../../lib/profile-destinations.js';
@@ -61,7 +61,7 @@ export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) 
           return <button key={item.id} type="button" aria-label={item.name} aria-current={item.id === profile.id ? 'page' : undefined}
             onClick={() => { if (item.id !== profile.id) select(item); close(); shell.onNavigate?.(); }}>
             <Icon size={15} aria-hidden="true" /><span>{item.name}</span>
-            {item.id === shell.defaultId && <small>Default</small>}
+            {item.id === shell.defaultId && item.id !== DEFAULT_VIEW.id && <small>Opens on startup</small>}
             {item.id === profile.id && <Check size={14} aria-hidden="true" />}
           </button>;
         })}</div>
@@ -277,6 +277,6 @@ export function ProfileSetup({ shell }: { shell: ProfileShell }) {
       <button className="btn primary" onClick={() => shell.setEditor('customize')}>Customize view</button>
     </> : <><p>This view needs the {pluginId} plugin. Install or enable it to open this view.</p>
     <Link className="btn primary" to={getPluginDetailRoutePath(pluginId!)}>Open plugin</Link></>}
-    <button className="btn" onClick={() => shell.select(shell.profiles.find(row => row.id === ENGINEERING.id)!)}>Back to Engineering</button>
+    <button className="btn" onClick={() => shell.select(shell.profiles.find(row => row.id === DEFAULT_VIEW.id)!)}>Back to Default</button>
   </section>;
 }

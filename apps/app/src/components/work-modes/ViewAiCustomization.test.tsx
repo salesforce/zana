@@ -5,7 +5,7 @@ import type { PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import type { PluginWorkMode } from '../../lib/work-mode.js';
 import type { ProfileBotDirectory } from '../../lib/profile-bots.js';
-import { ENGINEERING } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW } from '../../lib/view-profiles.js';
 import { ProfileEditor } from './ProfileEditor.js';
 
 const thread = vi.hoisted(() => ({
@@ -23,7 +23,7 @@ vi.mock('../thread/secondary-panel/PanelAgentTab.js', () => ({
   },
 }));
 const directory: ProfileBotDirectory = { bots: [], providers: [], errors: [], loading: false, refresh() {} };
-const initial = { ...ENGINEERING, id: 'sample/sales', name: 'Sales', provider: 'records', home: 'today', connectionId: 'org-private', showContext: true };
+const initial = { ...DEFAULT_VIEW, id: 'sample/sales', name: 'Sales', provider: 'records', home: 'today', connectionId: 'org-private', showContext: true };
 const rows = ['Today', 'Pipeline', 'Accounts'].map(label => ({
   id: label.toLowerCase(), label, available: true, visible: true, href: '/' + label + '/org-private', icon: 'Home',
 }));

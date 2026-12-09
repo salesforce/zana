@@ -1,6 +1,8 @@
 .modal-backdrop:has(.mobile-project-picker) {
   align-items: flex-start;
   padding: max(16px, env(safe-area-inset-top)) 8px 16px;
+  /* The picker also opens from the mobile navigation drawer (z-index 111). */
+  z-index: 112;
 }
 .modal-backdrop:has(.mobile-project-picker) > .modal.mobile-project-picker {
   width: min(480px, 100%);

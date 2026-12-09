@@ -1,6 +1,15 @@
 import { expect,it } from 'vitest';
-import {mergeViewProfilePreferences,parseViewProfilePreferences} from './view-profile-preferences.js';
+import {DEFAULT_VIEW_ID,mergeViewProfilePreferences,parseViewProfilePreferences,startupViewId} from './view-profile-preferences.js';
 const entry={name:'Records',provider:'sample/records',home:'today',destinations:[{id:'today',visible:true}],showContext:true};
+it('starts upgrades in Default, retains saved layouts and honors a new startup choice', () => {
+  const legacy = { entries: { 'sample/records': entry }, defaultId: 'sample/records' };
+  expect(startupViewId(legacy)).toBe(DEFAULT_VIEW_ID);
+  expect(mergeViewProfilePreferences(legacy, { entries: {} })).toEqual({
+    version: 2, entries: legacy.entries, defaultId: DEFAULT_VIEW_ID
+  });
+  const chosen = mergeViewProfilePreferences(legacy, { entries: {}, defaultId: 'sample/records', version: 2 });
+  expect(startupViewId(parseViewProfilePreferences(chosen))).toBe('sample/records');
+});
 it('round-trips Basic selections, including an explicit unchecked page and older entries', () => {
   for (const basic of [true, false, undefined]) {
     const value = { ...entry, destinations: [{ ...entry.destinations[0], ...(basic === undefined ? {} : { basic }) }] };

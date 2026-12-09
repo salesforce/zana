@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { mergeViewProfilePreferences, type ViewProfilePreferences } from '@zana-ai/zcc-domain';
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
 import { desktopProfileHost, syncDesktopProfiles } from '../desktop-profile-sync.js';
-import { ENGINEERING, deleteViewProfile, installViewProfile, localProfilePreferences, readDefaultProfile, saveViewProfile } from '../view-profiles.js';
+import { DEFAULT_VIEW, deleteViewProfile, installViewProfile, localProfilePreferences, readDefaultProfile, saveViewProfile } from '../view-profiles.js';
 
 function hostWith(preferences?: ViewProfilePreferences) {
   let state = {viewProfilePreferences:preferences} as AppConfig;
@@ -19,13 +19,13 @@ function hostWith(preferences?: ViewProfilePreferences) {
 }
 beforeEach(()=>{localStorage.clear();sessionStorage.clear();});
 it('hydrates a different origin and serializes independent creations, changes and deletions through desktop config',async()=>{
-  const host=hostWith({entries:{engineering:{...ENGINEERING,name:'Original'}},defaultId:'engineering'});
+  const host=hostWith({entries:{engineering:{...DEFAULT_VIEW,name:'Original'}},defaultId:'engineering'});
   const ready=vi.fn(), failed=vi.fn();
   let stop=syncDesktopProfiles(host,ready,failed);
   await vi.waitFor(()=>expect(ready).toHaveBeenCalled());
   expect(localProfilePreferences().entries.engineering?.name).toBe('Original');
-  const id=installViewProfile({...ENGINEERING,name:'Team'});
-  saveViewProfile({...ENGINEERING,id,name:'Team',connectionId:'local-org'},true);
+  const id=installViewProfile({...DEFAULT_VIEW,name:'Team'});
+  saveViewProfile({...DEFAULT_VIEW,id,name:'Team',connectionId:'local-org'},true);
   await vi.waitFor(()=>expect(host.set).toHaveBeenCalledTimes(2));
   stop();localStorage.clear();sessionStorage.clear();ready.mockClear();
   stop=syncDesktopProfiles(host,ready,failed);
@@ -35,20 +35,20 @@ it('hydrates a different origin and serializes independent creations, changes an
   deleteViewProfile(id);
   await vi.waitFor(()=>expect(host.set).toHaveBeenCalledTimes(3));
   expect((await host.get()).viewProfilePreferences?.entries[id]).toBeUndefined();
-  expect((await host.get()).viewProfilePreferences?.defaultId).toBe('engineering');
+  expect((await host.get()).viewProfilePreferences?.defaultId).toBe('default');
   expect(failed).not.toHaveBeenCalled();
   stop();
 });
 it('migrates existing renderer layouts once and rolls back a rejected write',async()=>{
-  saveViewProfile({...ENGINEERING,name:'Saved locally'});
+  saveViewProfile({...DEFAULT_VIEW,name:'Saved locally'});
   const host=hostWith();
   const ready=vi.fn(), failed=vi.fn();
   const stop=syncDesktopProfiles(host,ready,failed);
   await vi.waitFor(()=>expect(ready).toHaveBeenCalled());
   expect(host.set).toHaveBeenCalledTimes(1);
   host.set.mockRejectedValueOnce(new Error('disk full'));
-  saveViewProfile({...ENGINEERING,name:'New name'});
-  await vi.waitFor(()=>expect(localProfilePreferences().entries.engineering?.name).toBe('Saved locally'));
+  saveViewProfile({...DEFAULT_VIEW,name:'New name'});
+  await vi.waitFor(()=>expect(localProfilePreferences().entries.default?.name).toBe('Saved locally'));
   expect(failed).toHaveBeenCalled();
   host.onChanged.mock.calls[0]![0]({viewProfilePreferences:{entries:{},defaultId:'engineering'}} as AppConfig);
   expect(localProfilePreferences().entries).toEqual({});
@@ -65,7 +65,7 @@ it('applies a newer config event while initial hydration is pending', async () =
   const listener = host.onChanged.mock.calls[0]![0];
   listener({} as AppConfig);
   listener({ viewProfilePreferences: {
-    entries: { engineering: { ...ENGINEERING, name: 'Updated in another window' } },
+    entries: { engineering: { ...DEFAULT_VIEW, name: 'Updated in another window' } },
   } } as AppConfig);
   release({ viewProfilePreferences: { entries: {} } } as AppConfig);
   await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce());
@@ -81,9 +81,9 @@ it('retains the local mirror during an outage and releases the initial read on u
   await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce());
   host.set.mockRejectedValueOnce(new Error('Broker unavailable'));
   host.get.mockRejectedValueOnce(new Error('Broker unavailable'));
-  saveViewProfile({ ...ENGINEERING, name: 'Offline layout' });
+  saveViewProfile({ ...DEFAULT_VIEW, name: 'Offline layout' });
   await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
-  expect(localProfilePreferences().entries.engineering?.name).toBe('Offline layout');
+  expect(localProfilePreferences().entries.default?.name).toBe('Offline layout');
   stop();
   const readyAfterClose = vi.fn();
   const initialRead = syncDesktopProfiles(host, readyAfterClose, failed);
@@ -103,7 +103,7 @@ it('uses the desktop configuration bridge only after it exposes a reader', () =>
 });
 
 it('reports a failed initial desktop read and keeps the local layout available', async () => {
-  saveViewProfile({ ...ENGINEERING, name: 'Local engineering' });
+  saveViewProfile({ ...DEFAULT_VIEW, name: 'Local engineering' });
   const host = hostWith();
   host.get.mockRejectedValueOnce(new Error('Desktop unavailable'));
   const failed = vi.fn(), ready = vi.fn();
@@ -111,7 +111,7 @@ it('reports a failed initial desktop read and keeps the local layout available',
   try {
     await vi.waitFor(() => expect(ready).toHaveBeenCalledOnce());
     expect(failed).toHaveBeenCalledOnce();
-    expect(localProfilePreferences().entries.engineering?.name).toBe('Local engineering');
+    expect(localProfilePreferences().entries.default?.name).toBe('Local engineering');
     expect(host.set).not.toHaveBeenCalled();
   } finally { stop(); }
 });

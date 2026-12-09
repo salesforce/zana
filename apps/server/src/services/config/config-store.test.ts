@@ -452,5 +452,5 @@ it('stores view layouts under their data directory, applies per-profile deltas a
   expect(Object.keys(disk?.entries ?? {})).toEqual(['local-first','local-second']);
   expect(()=>open().setConfig({viewProfilePreferences:{entries:{evil:{...layout,home:'other'}}}})).toThrow(/Invalid view/);
   open().setConfig({viewProfilePreferences:{entries:{'local-first':null}}});
-  expect(open().getConfig().viewProfilePreferences).toEqual({entries:{'local-second':layout},defaultId:'engineering'});
+  expect(open().getConfig().viewProfilePreferences).toEqual({version:2,entries:{'local-second':layout},defaultId:'default'});
 });

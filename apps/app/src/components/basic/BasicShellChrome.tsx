@@ -9,6 +9,7 @@ import { SidebarFooterSlot } from '../sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from '../sidebar/SidebarAccountButton.js';
 import { NewWindowButton } from '../sidebar/NewWindowButton.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
+import { SidebarQuickActions } from '../sidebar/SidebarQuickActions.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { MobileActionSheet } from '../MobilePageHeader.js';
 import { useData } from '../../store.js';
@@ -135,7 +136,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   const botDirectory = useProfileBotDirectory(!scopedProjectId);
   const assistant = botDirectory.bots.find(bot => bot.primaryInBasic === true);
   const assistantProvider = botDirectory.providers.find(panel => panel.pluginId === assistant?.contributorId)?.experimental_profileBots;
-  const showDesktopWindowControls = !compact && hasDesktopBridge();
+  const showDesktopWindowControls = !compact && !dismissMobileNav && hasDesktopBridge();
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const panels = useSyncExternalStore(subscribePluginSlots, listNavPanels, listNavPanels);
@@ -279,7 +280,6 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     {assistant && assistantProvider && <BasicAssistantShortcut
       key={JSON.stringify([assistant.contributorId, assistant.id])}
       bot={assistant} open={assistantProvider.open} viewId={views?.profile.id} onNavigate={onNavigate} />}
-    <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)} onClick={onNavigate}><Plus size={17} aria-hidden="true" />New chat</Link>
     <div className="basic-ui-chat-controls">
       <div className="basic-ui-chat-search list-filter">
         <Search size={14} className="list-filter-icon" aria-hidden="true" />
@@ -297,6 +297,12 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
           resizeKey={!searching && !dismissMobileNav ? 'basic/default/' + (scopedProjectId ?? 'global') : undefined} />)}
     </div>
     <SidebarFooterSlot />
+    <SidebarQuickActions basic newChat={
+      <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)}
+        state={views ? { viewProfileId: views.profile.id } : undefined} onClick={onNavigate}>
+        <Plus size={17} aria-hidden="true" />New chat
+      </Link>
+    } />
     {(!scopedProjectId || showDesktopWindowControls) && <div className="basic-ui-account-actions">
       {!scopedProjectId && <>
         <SidebarAccountButton />

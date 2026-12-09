@@ -5,7 +5,8 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BasicViewSidebarItems, WorkModeMenu, WorkModeEditor, WorkModeSidebar, ProfileSetup, useWorkModes, type BasicSidebarSection } from './WorkModes.js';
-import { currentWindowProfile, profileCatalogue, openProfileLocation, profileLocation, readDefaultProfile, saveViewProfile, ENGINEERING } from '../../lib/view-profiles.js';
+import { currentWindowProfile, profileCatalogue, openProfileLocation, profileLocation, readDefaultProfile, rememberProfileLocation, saveViewProfile, DEFAULT_VIEW } from '../../lib/view-profiles.js';
+import { pluginWorkModes } from '../../lib/work-mode.js';
 import type { ViewAiContext } from '@zana-ai/zcc-domain/view-customization';
 
 const mocks = vi.hoisted(() => ({
@@ -72,9 +73,23 @@ async function path(href:string) { await waitFor(()=> expect(screen.getByTestId(
 beforeEach(()=>{ localStorage.clear();sessionStorage.clear();mocks.collapsed=false;mocks.panels=[sales];mocks.connections.mockReset().mockResolvedValue([{id:'test-org',label:'Test org'}]); });
 afterEach(cleanup);
 
+it('keeps the page open in Default when a legacy window upgrades from a Salesforce View', async () => {
+  sessionStorage.setItem('zcc.current-view-profile.v1', 'salesforce/sales');
+  const href = '/plugins/salesforce/sales/pipeline';
+  rememberProfileLocation('salesforce/sales', href);
+  mount(href);
+  await path(href);
+  expect(await screen.findByLabelText('View: Default')).toBeTruthy();
+  expect(currentWindowProfile()).toBe('default');
+  profileMenu('Default');
+  click('Sales');
+  expect(await screen.findByLabelText('View: Sales')).toBeTruthy();
+  await path(href);
+});
+
 it('discards a view draft when navigating away and keeps it closed on Back', async () => {
   mount();
-  profileMenu('Engineering');
+  profileMenu('Default');
   click('Customize view');
   const editor = screen.getByRole('region', { name: 'Customize view' });
   fireEvent.change(within(editor).getByRole('textbox', { name: 'Name' }), { target: { value: 'Unsaved view' } });
@@ -84,9 +99,9 @@ it('discards a view draft when navigating away and keeps it closed on Back', asy
   click('History back');
   await path('/agents');
   expect(screen.queryByRole('region', { name: 'Customize view' })).toBeNull();
-  profileMenu('Engineering');
+  profileMenu('Default');
   click('Customize view');
-  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('Engineering');
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('Default');
 });
 
 it('keeps Basic chat-first and applies only the checked page shortcuts', async () => {
@@ -105,7 +120,7 @@ it('keeps Basic chat-first and applies only the checked page shortcuts', async (
   render(<MemoryRouter initialEntries={['/']}><BasicHome /></MemoryRouter>);
   expect(screen.queryByText('View shortcuts')).toBeNull();
   expect(screen.getByTestId('basic-path').textContent).toBe('/');
-  profileMenu('Engineering'); click('Customize view');
+  profileMenu('Default'); click('Customize view');
   const editor = screen.getByRole('region', { name: 'Customize view' });
   expect(within(editor).getByRole('tab', { name: 'Basic', selected: true })).toBeTruthy();
   const sidebar = within(editor).getByRole('tabpanel', { name: 'Basic' });
@@ -143,12 +158,12 @@ it('saves the Basic order from the sidebar without changing the existing Advance
   }
   render(<MemoryRouter><BasicRail /></MemoryRouter>);
   click('Move Basic shortcuts');
-  const engineering = profileCatalogue().find(view => view.id === ENGINEERING.id)!;
+  const engineering = profileCatalogue().find(view => view.id === DEFAULT_VIEW.id)!;
   expect(engineering.basicSidebarOrder).toEqual(order);
-  expect(engineering.home).toEqual(ENGINEERING.home);
+  expect(engineering.home).toEqual(DEFAULT_VIEW.home);
   const savedAdvanced = engineering.destinations;
   click('Move Basic shortcuts');
-  expect(profileCatalogue().find(view => view.id === ENGINEERING.id)?.destinations).toEqual(savedAdvanced);
+  expect(profileCatalogue().find(view => view.id === DEFAULT_VIEW.id)?.destinations).toEqual(savedAdvanced);
 });
 
 it('shows installed role suggestions, opens a general chat and edits only the current profile',async()=>{
@@ -160,7 +175,7 @@ it('shows installed role suggestions, opens a general chat and edits only the cu
       {id:'c',name:'Other bot',projectId:'project'}
     ]}};
   mocks.panels=[sales,directory];
-  mount(); profileMenu('Engineering');click('Sales'); await path('/plugins/salesforce/sales/today');
+  mount(); profileMenu('Default');click('Sales'); await path('/plugins/salesforce/sales/today');
   await screen.findByRole('button',{name:'Prep',exact:true});
   expect(screen.getByRole('link',{name:'All bots'}).getAttribute('href')).toBe('/plugins/sample/directory');
   click('Pinned only');
@@ -172,24 +187,24 @@ it('shows installed role suggestions, opens a general chat and edits only the cu
   expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toEqual([{contributorId:'sample',botId:'b'},{contributorId:'sample',botId:'a'}]);
   click('Plans');await waitFor(()=>expect(open).toHaveBeenCalledWith('sample','b'));
   await waitFor(()=>expect(screen.getByTestId('path').textContent).toContain('bot-main'));
-  profileMenu('Sales');click('Support');
-  expect(screen.getByRole('button',{name:'Prep',exact:true})).toBeTruthy();
-  profileMenu('Support');click('Sales');click('Edit pinned bots');click('Unpin Plans');click('Unpin Prep');click('Save view');
-  expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toEqual([]);
+  profileMenu('Sales');click('Default');
+  expect(screen.queryByRole('button',{name:'Prep',exact:true})).toBeNull();
+  profileMenu('Default');click('Sales');click('Edit pinned bots');click('Unpin Plans');click('Unpin Prep');click('Save view');
+  expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toEqual([]);
   click('Edit pinned bots'); click('Restore suggestions');click('Save view');
-  expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toBeUndefined();await screen.findByRole('button',{name:'Prep',exact:true});
+  expect(profileCatalogue([]).find(p=>p.id===key)?.pinnedBots).toBeUndefined();await screen.findByRole('button',{name:'Prep',exact:true});
 });
 
 it('restores record and Engineering locations, activates a same-turn external request, and preserves the org binding',async()=>{
   mount();
-  profileMenu('Engineering');click('Sales');await path('/plugins/salesforce/sales/today');
+  profileMenu('Default');click('Sales');await path('/plugins/salesforce/sales/today');
   click('Set org');
   expect(profileCatalogue().find(p=>p.name==='Sales')?.connectionId).toBe('test-org');
   click('Open record');await path('/plugins/salesforce/sales/record');
-  profileMenu('Sales');click('Engineering');await path('/agents');
+  profileMenu('Sales');click('Default');await path('/agents');
   act(()=>{expect(openProfileLocation('salesforce/sales')).toBe(true);});
   await path('/plugins/salesforce/sales/record');
-  act(()=>{expect(openProfileLocation('bogus')).toBe(false);expect(openProfileLocation('engineering','/inbox?item=x')).toBe(true);});
+  act(()=>{expect(openProfileLocation('bogus')).toBe(false);expect(openProfileLocation('default','/inbox?item=x')).toBe(true);});
   await path('/inbox?item=x');
   expect(profileLocation('salesforce/sales')).toBe('/plugins/salesforce/sales/record');
 });
@@ -227,8 +242,8 @@ it('duplicates, edits, hides, reorders, binds and deletes a personal profile ind
   click('Hide accounts');click('Rail editor');
   click('Delete view');click('Keep view');click('Delete view');click('Confirm delete');
   await path('/agents');
-  expect(readDefaultProfile()).toBe('engineering');
-  expect(profileCatalogue().some(p=>p.name==='Deal review')).toBe(false);
+  expect(readDefaultProfile()).toBe('default');
+  expect(profileCatalogue([]).some(p=>p.name==='Deal review')).toBe(false);
 });
 
 it('can clear a connection which the provider no longer lists', async () => {
@@ -247,9 +262,22 @@ it('can clear a connection which the provider no longer lists', async () => {
   expect(profileCatalogue().find(row => row.id === profile.id)?.connectionId).toBeUndefined();
 });
 
+it('saves a sidebar removal to the current View while a duplicate draft is open', () => {
+  mount('/plugins/salesforce/sales/today');
+  profileMenu('Sales');
+  click('Duplicate view');
+  click('Hide accounts');
+  const profiles = profileCatalogue(pluginWorkModes([sales]));
+  expect(profiles.some(profile => profile.id.startsWith('local-'))).toBe(false);
+  expect(profiles.find(profile => profile.name === 'Sales')?.destinations.find(row => row.id === 'accounts')?.visible).toBe(false);
+  expect(screen.getByRole('region', { name: 'Duplicate view' })).toBeTruthy();
+});
+
 it('keeps profiles usable pending setup, recovers when the provider loads and handles live removal',async()=>{
+  const saved = profileCatalogue(pluginWorkModes([sales])).find(profile => profile.name === 'Sales')!;
+  saveViewProfile(saved);
   mocks.panels=[];
-  mount();profileMenu('Engineering');click('Sales');
+  mount();profileMenu('Default');click('Sales');
   await path('/extensions/plugins?profileSetup=1');
   expect(screen.getByRole('heading',{name:'Set up Sales'})).toBeTruthy();
   expect(screen.getByRole('link',{name:'Open plugin'}).getAttribute('href')).toBe('/extensions/plugins/salesforce');
@@ -258,8 +286,8 @@ it('keeps profiles usable pending setup, recovers when the provider loads and ha
   await path('/plugins/salesforce/sales/today');
   act(()=>{mocks.panels=[];mocks.notify.forEach(fn=>fn());});
   await path('/extensions/plugins?profileSetup=1');
-  click('Back to Engineering');await path('/agents');
-  profileMenu('Engineering');click('Browse views');await path('/extensions/plugins/browse?collection=views');
+  click('Back to Default');await path('/agents');
+  profileMenu('Default');click('Browse views');await path('/extensions/plugins/browse?collection=views');
 });
 
 it('uses configured default in a new window, supports listing retries and detects concurrent editing',async()=>{
@@ -281,19 +309,19 @@ it('uses configured default in a new window, supports listing retries and detect
 
 it('commits an explicit per-window choice while plugin registration is still pending',async()=>{
   mount('/agents',true,false);
-  expect(currentWindowProfile()).toBe('engineering');
-  profileMenu('Engineering');click('Sales');
+  expect(currentWindowProfile()).toBe('default');
+  profileMenu('Default');click('Sales');
   expect(currentWindowProfile()).toBe('salesforce/sales');
   expect(screen.getByTestId('profile').textContent).toBe('Sales');
-  profileMenu('Sales');click('Support');
-  expect(currentWindowProfile()).toBe('salesforce/support');
+  profileMenu('Sales');click('Default');
+  expect(currentWindowProfile()).toBe('default');
 });
 
 it('uses an existing deep link before plugin registration, limits external profile opens to enabled windows and keeps native Engineering copies',async()=>{
   const view=mount('/agents',false);
   act(()=>{expect(openProfileLocation('salesforce/sales')).toBe(false);});
   view.unmount();
-  saveViewProfile({...ENGINEERING,name:'Build'});
+  saveViewProfile({...DEFAULT_VIEW,id:'local-build',name:'Build'},true);
   mount('/agents');
   expect(screen.getByText('Native project tree')).toBeTruthy();
   profileMenu('Build');fireEvent.keyDown(screen.getByLabelText('View: Build'),{key:'Escape'});
@@ -302,9 +330,10 @@ it('uses an existing deep link before plugin registration, limits external profi
   expect(screen.getByLabelText('View: Build').parentElement?.hasAttribute('open')).toBe(false);
 });
 
-it('offers Sales and Support starter views while FDE is paused', () => {
+it('offers installed Salesforce starters while FDE is paused', () => {
+  mocks.panels = [sales, { ...sales, id: 'support', title: 'Support' }];
   mount();
-  profileMenu('Engineering');
+  profileMenu('Default');
   expect(screen.getByRole('button', { name: 'Sales', exact: true })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Support', exact: true })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'FDE', exact: true })).toBeNull();
@@ -324,13 +353,13 @@ it('opens borrowed sidebar records in the current view with isolated paths and c
     },
   });
   mocks.panels = [provider('accounts'), provider('cases')];
-  saveViewProfile({ ...ENGINEERING, name: 'My desk', home: 'mode:sample/accounts/overview', destinations: [
+  saveViewProfile({ ...DEFAULT_VIEW, id: 'local-my-desk', name: 'My desk', home: 'mode:sample/accounts/overview', destinations: [
     { id: 'mode:sample/accounts/overview', visible: true }, { id: 'mode:sample/cases/overview', visible: true },
     { id: 'section:sample/cases', visible: true }, { id: 'section:sample/accounts', visible: true },
     { id: 'collection:projects', visible: false },
   ], providerSettings: {
     'sample/accounts': { connectionId: 'north' }, 'sample/cases': { connectionId: 'south' },
-  } });
+  } }, true);
   mount('/agents');
   expect(screen.getByRole('link', { name: 'Overview (accounts)' })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Overview (cases)' })).toBeTruthy();
@@ -359,8 +388,9 @@ it('recovers an unloaded primary provider with a custom path and skips a section
   const alias = { ...sales, path: 'sales-desk', experimental_workMode: { ...sales.experimental_workMode!,
     supportsRecordContext: false, sidebarLabel: 'Sales records', sidebar: undefined } };
   mocks.panels = [alias];
+  saveViewProfile(profileCatalogue(pluginWorkModes([alias])).find(profile => profile.name === 'Sales')!);
   mount();
-  profileMenu('Engineering'); click('Sales');
+  profileMenu('Default'); click('Sales');
   await path('/plugins/salesforce/sales-desk/today');
   const rail = screen.getByRole('navigation', { name: 'Sales navigation' });
   expect(rail.querySelector('[data-sidebar-section-id="section:salesforce/sales"]')).toBeNull();
@@ -371,13 +401,13 @@ it('recovers an unloaded primary provider with a custom path and skips a section
 });
 
 it('recovers a missing borrowed page and keeps Back in the edited view after its contributor is removed', async () => {
-  const borrowed = { ...ENGINEERING, id: 'local-agent', name: 'Customer engineering',
+  const borrowed = { ...DEFAULT_VIEW, id: 'local-agent', name: 'Customer engineering',
     home: 'app:inbox', pinnedBots: [], destinations: [{ id: 'app:inbox', visible: true },
       { id: 'mode:salesforce/sales/today', visible: true }, { id: 'section:salesforce/sales', visible: true }] };
   saveViewProfile(borrowed);
   mocks.panels = [{ ...sales, path: 'unique-sales-path' }];
   mount();
-  profileMenu('Engineering'); click('Customer engineering');
+  profileMenu('Default'); click('Customer engineering');
   await path('/inbox'); click('Open record');
   await path('/plugins/salesforce/unique-sales-path/record');
   act(() => { mocks.panels = []; mocks.notify.forEach(fn => fn()); });
@@ -396,8 +426,8 @@ it('recovers a missing borrowed page and keeps Back in the edited view after its
 });
 
 it('opens an explicitly saved Basic home on entry and leaves later New Chat navigation alone', async () => {
-  saveViewProfile({...ENGINEERING, basicHome:'app:scheduler',
-    destinations:ENGINEERING.destinations.map(row=>({...row, basic:row.id==='app:inbox'||row.id==='app:scheduler'}))});
+  saveViewProfile({...DEFAULT_VIEW, basicHome:'app:scheduler',
+    destinations:DEFAULT_VIEW.destinations.map(row=>({...row, basic:row.id==='app:inbox'||row.id==='app:scheduler'}))});
   function Probe() {
     useWorkModes(true, true, true);
     const {pathname} = useLocation();
@@ -407,16 +437,16 @@ it('opens an explicitly saved Basic home on entry and leaves later New Chat navi
   render(<MemoryRouter initialEntries={['/?ui=basic']}><Probe/></MemoryRouter>);
   await path('/scheduler');
   click('New conversation');await path('/');
-  act(() => { openProfileLocation('engineering', '/inbox'); });
+  act(() => { openProfileLocation('default', '/inbox'); });
   await path('/inbox');
-  act(() => { openProfileLocation('engineering', '/plugins/unavailable/main'); });
+  act(() => { openProfileLocation('default', '/plugins/unavailable/main'); });
   await path('/scheduler');
 });
 
 it('keeps collapsed global navigation collapsed when switching views, and restores the active view when expanded', async () => {
   mocks.collapsed = true;
   const ui = mount();
-  profileMenu('Engineering'); click('Sales');
+  profileMenu('Default'); click('Sales');
   await path('/plugins/salesforce/sales/today');
   expect(screen.queryByRole('navigation', {name:'Sales navigation'})).toBeNull();
   mocks.collapsed = false;
@@ -437,7 +467,7 @@ it('renders the provider collection in the selected view and edits that view’s
   const pending = new Promise<[]>(resolve => { release = resolve; });
   mocks.panels = [sales, {pluginId: 'crew', id: 'directory', title: 'Directory', icon: 'Bot', generation: 1, component: () => null,
     experimental_profileBots: {list: () => pending, open: async () => 'home'}, experimental_sidebarSection: collection}];
-  mount(); profileMenu('Engineering'); click('Sales');
+  mount(); profileMenu('Default'); click('Sales');
   const salesProfile = () => profileCatalogue().find(row => row.name === 'Sales')!;
   await screen.findByRole('region', {name: 'Directory collection'});
   expect(screen.getByRole('link', {name: 'All bots'}).getAttribute('href')).toBe('/plugins/crew/directory');
