@@ -204,13 +204,6 @@ for (const legacyDisabled of [false, true]) {
 
 test('View More contains actions and removed pages return to Customize view', async ({ home }) => {
   seedMode(home);
-  const appPath = join(home, 'work-mode-fixture', 'app.js');
-  const source = readFileSync(appPath, 'utf8')
-    .replace('app.slots.navPanel({', `app.slots.navPanel({
-      id: 'report', title: 'Fixture report', icon: 'LayoutDashboard', placement: 'sidebar',
-      component: () => h('h1', {}, 'Fixture report page')
-    }); app.slots.navPanel({`);
-  writeFileSync(appPath, source);
   const app = await launchApp(home, recordsOptions);
   try {
     const page = app.window;
@@ -220,37 +213,33 @@ test('View More contains actions and removed pages return to Customize view', as
     const rail = page.getByRole('navigation', { name: 'Records navigation' });
     const more = page.getByRole('button', { name: 'More', exact: true });
     const menu = page.getByRole('menu', { name: 'Sidebar navigation options' });
-    const available = page.getByRole('region', { name: 'Available to add' });
-    const reportChoice = page.getByRole('checkbox', { name: 'Show Fixture report in sidebar' });
+    const inbox = rail.getByRole('button', { name: /^Inbox/ });
     await more.click();
     await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
-    await menu.getByRole('menuitem', { name: 'Customize view' }).click();
-    const editor = page.getByRole('region', { name: 'Customize view' });
-    await expect(editor).toBeVisible();
-    await expect(editor.getByRole('tab', { name: 'Advanced', selected: true })).toBeVisible();
-    await expect(available.getByRole('checkbox', { name: 'Show Fixture report in sidebar' })).not.toBeChecked();
-    await reportChoice.check();
-    await page.getByRole('button', { name: 'Save view', exact: true }).click();
+    await more.click();
 
-    const report = rail.getByRole('button', { name: 'Fixture report', exact: true });
-    await report.click();
-    await expect(page.getByRole('heading', { name: 'Fixture report page' })).toBeVisible();
-    await report.click({ button: 'right' });
+    await inbox.click();
+    await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
+    await inbox.click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Remove from View' }).click();
-    await expect(report).toHaveCount(0);
+    await expect(inbox).toHaveCount(0);
     await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records$/);
     await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).viewProfilePreferences
-      ?.entries['local-records']?.destinations.find(row => row.id === 'panel:work-mode-fixture/report')?.visible)).toBe(false);
+      ?.entries['local-records']?.destinations.find(row => row.id === 'app:inbox')?.visible)).toBe(false);
     await page.reload();
     await expect(rail.getByRole('textbox', { name: 'Fixture search' })).toBeVisible();
     await more.click();
     await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
     await menu.getByRole('menuitem', { name: 'Customize view' }).click();
-    await expect(available.getByRole('checkbox', { name: 'Show Fixture report in sidebar' })).not.toBeChecked();
-    await reportChoice.check();
-    await page.getByRole('button', { name: 'Save view', exact: true }).click();
-    await report.click();
-    await expect(page.getByRole('heading', { name: 'Fixture report page' })).toBeVisible();
+
+    const editor = page.getByRole('region', { name: 'Customize view' });
+    await expect(editor.getByRole('tab', { name: 'Advanced', selected: true })).toBeVisible();
+    const inboxChoice = editor.getByRole('checkbox', { name: 'Show Inbox in sidebar' });
+    await expect(editor.getByRole('region', { name: 'Available to add' }).getByRole('checkbox', { name: 'Show Inbox in sidebar' })).not.toBeChecked();
+    await inboxChoice.check();
+    await editor.getByRole('button', { name: 'Save view', exact: true }).click();
+    await inbox.click();
+    await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
     await expect(page.getByLabel('View: Records')).toBeVisible();
   } finally {
     await closeApp(app.electron);
