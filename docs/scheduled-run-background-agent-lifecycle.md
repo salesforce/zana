@@ -11,3 +11,5 @@ On an SSH-backed project, a supported agent sends its Stop hook through Zana’s
 5. Missing child completion records `error: background subagent timed out` before expected close. Exit-time reconciliation preserves that error.
 
 Non-hook providers retain existing 30-minute watchdog behavior. Parent Stop callbacks remain fire-and-forget.
+
+For a local background Claude run with auto-close enabled, Scheduler also checks for a saved run report and 15 seconds of uninterrupted idle time. This lets it close the terminal when the Stop callback is missing. The fallback waits while tools or subagents are active and leaves API-error recovery, unresolved user input, and sessions opened for interaction alone.

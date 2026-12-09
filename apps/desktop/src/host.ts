@@ -9270,6 +9270,7 @@ function wireBridgeListeners() {
     squadExecutionService.observeCoordinatorState(sessionId, state);
     wrapUpClose.observe(sessionId, state);
     const session = ptys.getSession(sessionId);
+    if (session?.scheduled) scheduler.onAgentStateChanged(sessionId);
     if (session && !session.scheduled && !session.headless) {
       agentSounds.observe(`cli:${sessionId}`, displayAgentState(sessionId, state));
     } else agentSounds.remove(`cli:${sessionId}`);
@@ -10176,6 +10177,8 @@ async function bootstrapNormal() {
     inbox: inboxStore,
     logger: logMainError,
     getPendingSubagentCount: (sessionId) => agentStatus.subagents(sessionId),
+    isLocallyIdle: (session) => !isTrueSshRemoteSession(session) && !apiErrorResume.restedOnApiError(session.id) &&
+      agentStatus.isCurrentlyIdle(session.id),
     resolvePersona: (id) => personas.list().find((p) => p.id === id),
     ...scheduledSquadTrigger(startTriggeredSquad, executionStore, (args) => {
       const preview = reviewedSchedulePreviews.get(args.schedule.id);

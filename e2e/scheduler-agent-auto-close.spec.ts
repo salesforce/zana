@@ -5,8 +5,13 @@ import { test, expect, launchApp, closeApp } from './fixtures/app.js';
 
 const MODEL_CLI = fileURLToPath(new URL('./fixtures/claude-model-cli.cjs', import.meta.url));
 
-for (const remote of [false, true]) {
-  test(`scheduled Claude closes after the Stop hook (${remote ? 'SSH' : 'local'})`, async ({ home }) => {
+for (const { remote, missingStop } of [
+  { remote: false, missingStop: false },
+  { remote: true, missingStop: false },
+  { remote: false, missingStop: true }
+]) {
+  const completion = missingStop ? 'the agent reports completion and goes idle without Stop' : 'the Stop hook fires';
+  test(`scheduled Claude closes when ${completion} (${remote ? 'SSH' : 'local'})`, async ({ home }) => {
     test.skip(process.platform === 'win32', 'The Claude Stop hook uses a POSIX shell');
     test.setTimeout(120_000);
     const bin = join(home, 'bin');
@@ -50,6 +55,10 @@ fetch(url, {
   const waitForFinish = setInterval(() => {
     if (!existsSync(${JSON.stringify(finish)})) return;
     clearInterval(waitForFinish);
+    if (${missingStop}) {
+      process.stdout.write(String.fromCharCode(27) + ']0;✳ Claude Code' + String.fromCharCode(7));
+      return;
+    }
     const hook = settings.hooks.Stop[0].hooks[0].command;
     const child = spawn('/bin/sh', ['-c', hook], { stdio: ['pipe', 'inherit', 'inherit'] });
     child.stdin.end(JSON.stringify({ stop_hook_active: false }));
@@ -114,7 +123,7 @@ else {
 
       writeFileSync(finish, '');
 
-      await expect.poll(latestRun, { timeout: 20_000 }).toMatchObject({
+      await expect.poll(latestRun, { timeout: 30_000 }).toMatchObject({
         result: 'success', report: 'Work complete', finishedAt: expect.any(String), durationMs: expect.any(Number)
       });
       const sessions = await app.window.evaluate(projectId => window.cc.terminals.list(projectId), projectId);

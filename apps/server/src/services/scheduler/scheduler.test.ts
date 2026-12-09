@@ -31,7 +31,7 @@ import {
   MAX_INTERVAL_MS
 } from '@zana-ai/zcc-domain/parse-every';
 import { EventEmitter } from 'node:events';
-import { SchedulerManager } from './scheduler.js';
+import { REPORTED_IDLE_CLOSE_GRACE_MS, SchedulerManager } from './scheduler.js';
 import type { PtyManager } from '@zana-ai/zcc-host-daemon/pty';
 import type { Project } from '@zana-ai/zcc-domain/product';
 
@@ -98,12 +98,20 @@ class FakePtyManager extends EventEmitter {
     cwd: string;
     status: 'running' | 'exited';
     createdAt: number;
+    scheduled?: boolean;
+    headless?: boolean;
+    lastKeyInputAt?: number;
+    draftPending?: boolean;
   }> = [];
   list(projectId: string) {
     return this.sessions.filter((s) => s.projectId === projectId);
   }
   getRememberedSession(id: string) {
     return this.sessions.find((s) => s.id === id) ?? null;
+  }
+  getSession(id: string) {
+    const session = this.getRememberedSession(id);
+    return session?.status === 'running' ? session : null;
   }
   /** Reap sessions flagged dead via {@link killProcess} — emits `exit` and flips
    *  status, mirroring the real manager's pid-probe sweep. The scheduler calls
@@ -134,7 +142,9 @@ class FakePtyManager extends EventEmitter {
       profile: opts.profile as string,
       cwd: opts.cwd as string,
       status: 'running' as 'running' | 'exited',
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      scheduled: opts.scheduled === true,
+      headless: opts.headless === true
     };
     this.sessions.push(session);
     return session;
@@ -164,9 +174,11 @@ async function makeManager(
   ptys: FakePtyManager;
   task: Awaited<ReturnType<SchedulerManager['create']>>;
   pendingSubagents: { count: number };
+  agent: { idle: boolean };
 }> {
   const ptys = new FakePtyManager();
   const pendingSubagents = { count: 0 };
+  const agent = { idle: false };
   const project: Project = {
     id: 'proj-1',
     name: 'P',
@@ -186,6 +198,7 @@ async function makeManager(
     launchTerminal: (opts) => ptys.create(opts as unknown as Record<string, unknown>) as never,
     store: fakeStore as unknown as Parameters<SchedulerManager['setDeps']>[0]['store'],
     getPendingSubagentCount: () => pendingSubagents.count,
+    isLocallyIdle: () => agent.idle,
     ...(inbox ? { inbox: inbox as unknown as Parameters<SchedulerManager['setDeps']>[0]['inbox'] } : {})
   });
   const task = await manager.create({
@@ -196,7 +209,7 @@ async function makeManager(
     enabled: false,
     ...extraTaskFields
   });
-  return { manager, ptys, task, pendingSubagents };
+  return { manager, ptys, task, pendingSubagents, agent };
 }
 
 describe('SchedulerManager.fire — headless spawn', () => {
@@ -710,6 +723,96 @@ describe('SchedulerManager.recordRun — eviction of a long-lived run', () => {
     expect(new Set(ids).size).toBe(ids.length);
     // The aged-out run must not clobber the "last run" summary.
     expect(after.lastRunSessionId).toBe(sid2);
+  });
+});
+
+describe('SchedulerManager report-backed idle close', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('closes a reported idle run without Stop and frees the next slot', async () => {
+    const { manager, ptys, task, agent } = await makeManager();
+    await autoFire(manager, task.id);
+    const sessionId = ptys.sessions[0].id;
+    await manager.attachReport(sessionId, 'Work completed');
+
+    agent.idle = true;
+    manager.onAgentStateChanged(sessionId);
+    await vi.advanceTimersByTimeAsync(REPORTED_IDLE_CLOSE_GRACE_MS - 1);
+    expect(ptys.closeExpectedCalls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ptys.closeExpectedCalls).toEqual([sessionId]);
+
+    ptys.simulateExit(sessionId, 0);
+    await autoFire(manager, task.id);
+    expect(ptys.createCalls).toHaveLength(2);
+    expect(manager.get(task.id).status.runs.find(run => run.sessionId === sessionId)).toMatchObject({
+      report: 'Work completed', result: 'success', finishedAt: expect.any(String)
+    });
+    manager.stopAll();
+  });
+
+  it('waits for a report and restarts the grace window after activity', async () => {
+    const { manager, ptys, task, agent } = await makeManager();
+    await autoFire(manager, task.id);
+    const sessionId = ptys.sessions[0].id;
+    agent.idle = true;
+    manager.onAgentStateChanged(sessionId);
+    await vi.advanceTimersByTimeAsync(REPORTED_IDLE_CLOSE_GRACE_MS);
+    expect(ptys.closeExpectedCalls).toEqual([]);
+
+    await manager.attachReport(sessionId, 'Work completed');
+    await vi.advanceTimersByTimeAsync(REPORTED_IDLE_CLOSE_GRACE_MS - 1);
+    agent.idle = false;
+    manager.onAgentStateChanged(sessionId);
+    agent.idle = true;
+    manager.onAgentStateChanged(sessionId);
+    await vi.advanceTimersByTimeAsync(REPORTED_IDLE_CLOSE_GRACE_MS - 1);
+    expect(ptys.closeExpectedCalls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ptys.closeExpectedCalls).toEqual([sessionId]);
+    manager.stopAll();
+  });
+
+  it.each(['auto-close off', 'visible session', 'draft', 'recent input', 'subagent'] as const)(
+    'keeps a reported idle run open with %s', async condition => {
+      const { manager, ptys, task, agent, pendingSubagents } = await makeManager({ autoCloseOnFinish: condition !== 'auto-close off' });
+      await autoFire(manager, task.id);
+      const session = ptys.sessions[0];
+      await manager.attachReport(session.id, 'Work completed');
+      if (condition === 'visible session') session.headless = false;
+      if (condition === 'draft') session.draftPending = true;
+      if (condition === 'recent input') session.lastKeyInputAt = Date.now() + 1;
+      if (condition === 'subagent') pendingSubagents.count = 1;
+
+      agent.idle = true;
+      manager.onAgentStateChanged(session.id);
+      await vi.advanceTimersByTimeAsync(REPORTED_IDLE_CLOSE_GRACE_MS);
+      expect(ptys.closeExpectedCalls).toEqual([]);
+      if (condition === 'subagent') {
+        pendingSubagents.count = 0;
+        manager.onSubagentCountChanged(session.id);
+        await vi.advanceTimersByTimeAsync(REPORTED_IDLE_CLOSE_GRACE_MS);
+        expect(ptys.closeExpectedCalls).toEqual([session.id]);
+      }
+      manager.stopAll();
+    }
+  );
+
+  it.each(['Stop', 'scheduler teardown', 'new activity'] as const)('rechecks a pending fallback after %s', async event => {
+    const { manager, ptys, task, agent } = await makeManager();
+    await autoFire(manager, task.id);
+    const sessionId = ptys.sessions[0].id;
+    agent.idle = true;
+    await manager.attachReport(sessionId, 'Work completed');
+
+    if (event === 'Stop') await manager.onAgentFinished(sessionId);
+    if (event === 'scheduler teardown') manager.stopAll();
+    if (event === 'new activity') agent.idle = false;
+
+    await vi.advanceTimersByTimeAsync(REPORTED_IDLE_CLOSE_GRACE_MS);
+    expect(ptys.closeExpectedCalls).toEqual(event === 'Stop' ? [sessionId] : []);
+    manager.stopAll();
   });
 });
 

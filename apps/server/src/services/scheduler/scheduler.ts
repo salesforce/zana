@@ -18,7 +18,8 @@ import type {
   ScheduleRunReasonCode,
   ScheduleRunRef,
   ScheduleRunTrigger,
-  ScheduleUpdateInput
+  ScheduleUpdateInput,
+  TerminalSession
 } from '@zana-ai/zcc-domain/product';
 import { MAX_INTERVAL_MS, MIN_INTERVAL_MS, parseEvery as parseEveryShared } from '@zana-ai/zcc-domain/parse-every';
 import { nextCronRunAt } from '@zana-ai/zcc-domain/parse-cron';
@@ -89,6 +90,9 @@ function requireBooleanFlag(name: string, value: unknown): boolean {
  * codex) is the way to get precise turn-end reaping.
  */
 const SCHEDULED_NONHOOK_MAX_RUNTIME_MS = 30 * 60 * 1000; // 30 min
+
+/** Give the final response and its Stop hook time to settle after a run report. */
+export const REPORTED_IDLE_CLOSE_GRACE_MS = 15_000;
 
 /** Bound a hook-capable parent that never receives its matching SubagentStop. */
 const SCHEDULED_SUBAGENT_WAIT_TIMEOUT_MS = 10 * 60 * 1000; // 10 min
@@ -303,6 +307,8 @@ type Deps = {
   resolvePersona?: (id: string) => Persona | undefined;
   /** Main-owned Task lifecycle state. Never accept this count from a hook request. */
   getPendingSubagentCount?: (sessionId: string) => number;
+  /** Host liveness check for local sessions that have settled at the prompt. */
+  isLocallyIdle?: (session: TerminalSession) => boolean;
   /** Main-authorized durable squad launch. Scheduler never expands teams or trusts renderer input. */
   launchSquad?: (input: { schedule: ScheduledTask; project: Project; runId: string; objective: string }) => Promise<{ executionId: string }>;
   getSquadExecution?: (projectId: string, executionId: string) => Promise<{ state: string; finalSummary?: string } | undefined>;
@@ -328,6 +334,8 @@ export class SchedulerManager extends EventEmitter {
    * (Rule 3). See {@link SCHEDULED_NONHOOK_MAX_RUNTIME_MS}.
    */
   private nonHookWatchdogs = new Map<string, NodeJS.Timeout>();
+  /** Reported runs waiting for a stable idle window before closing without a Stop hook. */
+  private reportedIdleCloses = new Map<string, NodeJS.Timeout>();
   /** Hook-capable auto-close sessions waiting for background Task completion. */
   private deferredCloses = new Map<string, DeferredClose>();
   /** Custom run-duration watchdogs, keyed by the fired session id. */
@@ -453,6 +461,33 @@ export class SchedulerManager extends EventEmitter {
     return this.serial(() => this.attachReportNow(sessionId, summary, status));
   }
   onAgentFinished(sessionId: string): Promise<void> { return this.serial(() => this.onAgentFinishedNow(sessionId)); }
+
+  /** Arm or reset the fallback on the agent's resolved state edges. */
+  onAgentStateChanged(sessionId: string): void {
+    if (!this.reportedIdleRun(sessionId)) {
+      this.clearReportedIdleClose(sessionId);
+      return;
+    }
+    if (this.reportedIdleCloses.has(sessionId)) return;
+
+    const timer = setTimeout(() => {
+      void this.serial(async () => {
+        if (this.reportedIdleCloses.get(sessionId) !== timer) return;
+        this.clearReportedIdleClose(sessionId);
+        const match = this.reportedIdleRun(sessionId);
+        if (!match) return;
+
+        // Persist completion first, then recheck that the user or a background
+        // agent hasn't resumed the session during the write.
+        await this.onAgentFinishedNow(sessionId, () => this.canCloseReportedIdleRun(sessionId, match.live, match.run));
+      }).catch(error => {
+        if (this.reportedIdleCloses.get(sessionId) === timer) this.clearReportedIdleClose(sessionId);
+        this.log(`close reported idle run ${sessionId}`, error);
+      });
+    }, REPORTED_IDLE_CLOSE_GRACE_MS);
+    timer.unref?.();
+    this.reportedIdleCloses.set(sessionId, timer);
+  }
 
   setDeps(deps: Deps) {
     this.deps = deps;
@@ -837,6 +872,8 @@ export class SchedulerManager extends EventEmitter {
     // change), not an app shutdown; the ptys have their own teardown (killAll).
     for (const watchdog of this.nonHookWatchdogs.values()) clearTimeout(watchdog);
     this.nonHookWatchdogs.clear();
+    for (const timer of this.reportedIdleCloses.values()) clearTimeout(timer);
+    this.reportedIdleCloses.clear();
     for (const deferred of this.deferredCloses.values()) clearTimeout(deferred.timeout);
     this.deferredCloses.clear();
     for (const watchdog of this.maxDurationWatchdogs.values()) clearTimeout(watchdog);
@@ -1774,6 +1811,7 @@ export class SchedulerManager extends EventEmitter {
       }
       const timedOut = this.timedOutSessions.has(session.id);
       if (timedOut) this.timedOutSessions.delete(session.id);
+      this.clearReportedIdleClose(session.id);
       this.clearDeferredClose(session.id);
       const exitMs = Date.now();
 
@@ -2653,11 +2691,7 @@ export class SchedulerManager extends EventEmitter {
     for (const live of this.live.values()) {
       const next = structuredClone(live.task);
       const runs = next.status.runs;
-      const idxFromMap = live.runIndexBySession.get(sessionId);
-      const idx =
-        idxFromMap !== undefined && runs[idxFromMap]?.sessionId === sessionId
-          ? idxFromMap
-          : runs.findIndex((r) => r.sessionId === sessionId);
+      const idx = this.runIndexForSession(live, sessionId);
       if (idx < 0) continue;
       const wasIncomplete = runs[idx].result === 'incomplete';
       runs[idx] = {
@@ -2678,6 +2712,8 @@ export class SchedulerManager extends EventEmitter {
       await this.persist(next);
       this.publishRuntime(live, next);
       this.emit('changed');
+      this.clearReportedIdleClose(sessionId);
+      this.onAgentStateChanged(sessionId);
       if (wasIncomplete) await this.onFinishedSuccess(live.task.id, runs[idx].id);
       if (heldNotice && (live.task.inboxLevel ?? 'quiet') !== 'silent') {
         const project = this.deps?.store.listProjects().find(candidate => candidate.id === live.task.projectId);
@@ -2705,15 +2741,11 @@ export class SchedulerManager extends EventEmitter {
     * run matches, leave that session open at its prompt; the lifecycle caller has
     * already recorded the completed turn.
    */
-  private async onAgentFinishedNow(sessionId: string) {
+  private async onAgentFinishedNow(sessionId: string, canStillClose?: () => boolean) {
     for (const live of this.live.values()) {
       const next = structuredClone(live.task);
       const runs = next.status.runs;
-      const idxFromMap = live.runIndexBySession.get(sessionId);
-      const idx =
-        idxFromMap !== undefined && runs[idxFromMap]?.sessionId === sessionId
-          ? idxFromMap
-          : runs.findIndex((r) => r.sessionId === sessionId);
+      const idx = this.runIndexForSession(live, sessionId);
       if (idx < 0) continue;
       const run = runs[idx];
       // Don't clobber a duration the exit handler already recorded; otherwise
@@ -2730,7 +2762,8 @@ export class SchedulerManager extends EventEmitter {
       await this.persist(next);
       this.publishRuntime(live, next);
       this.emit('changed');
-      if (live.task.autoCloseOnFinish) {
+      this.clearReportedIdleClose(sessionId);
+      if (live.task.autoCloseOnFinish && (!canStillClose || canStillClose())) {
         const pendingSubagents = this.deps?.getPendingSubagentCount?.(sessionId) ?? 0;
         if (pendingSubagents > 0) {
           this.deferClose(sessionId, live.task.id, run.id);
@@ -2746,16 +2779,48 @@ export class SchedulerManager extends EventEmitter {
     // next UserPromptSubmit begins another lifecycle turn in the same PTY.
   }
 
+  private runIndexForSession(live: Live, sessionId: string): number {
+    const index = live.runIndexBySession.get(sessionId);
+    const runs = live.task.status.runs;
+    return index !== undefined && runs[index]?.sessionId === sessionId
+      ? index
+      : runs.findIndex(run => run.sessionId === sessionId);
+  }
+
+  private reportedIdleRun(sessionId: string): { live: Live; run: ScheduleRun } | undefined {
+    if (!this.deps?.isLocallyIdle || !this.deps.ptys.getSession(sessionId)?.scheduled) return;
+    for (const live of this.live.values()) {
+      const run = live.task.status.runs[this.runIndexForSession(live, sessionId)];
+      if (run && this.canCloseReportedIdleRun(sessionId, live, run)) return { live, run };
+    }
+  }
+
+  private canCloseReportedIdleRun(sessionId: string, live: Live, run: ScheduleRun): boolean {
+    if (!live.task.autoCloseOnFinish || run.finishedAt || !run.report || !run.reportedAt) return false;
+    const deps = this.deps;
+    const session = deps?.ptys.getSession(sessionId);
+    return !!session?.scheduled && !!session.headless && session.status === 'running' &&
+      session.projectId === live.task.projectId && providerCapabilities(session.profile).injectsClaudeMcpConfig &&
+      !session.draftPending && (session.lastKeyInputAt ?? 0) <= Date.parse(run.reportedAt) &&
+      (deps?.getPendingSubagentCount?.(sessionId) ?? 0) === 0 && deps?.isLocallyIdle?.(session) === true;
+  }
+
+  private clearReportedIdleClose(sessionId: string): void {
+    const timer = this.reportedIdleCloses.get(sessionId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.reportedIdleCloses.delete(sessionId);
+  }
+
   /**
    * Re-evaluate a deferred scheduled session after a trusted Task hook transition.
    * A zero count is intentionally not enough to close: parent must first process
    * child output and send its later Stop hook.
    */
   onSubagentCountChanged(sessionId: string) {
-    // This only records readiness. Parent Stop remains close authorization so it
-    // can process Task output and publish a final result before its PTY closes.
-    if (!this.deferredCloses.has(sessionId)) return;
-    this.deps?.getPendingSubagentCount?.(sessionId);
+    // A run already marked finished by a parent Stop retains its existing
+    // deferred-close path. Otherwise recheck the report-backed fallback.
+    this.onAgentStateChanged(sessionId);
   }
 
   private deferClose(sessionId: string, taskId: string, runId?: string) {
@@ -2791,6 +2856,7 @@ export class SchedulerManager extends EventEmitter {
       const timer = timers.get(sessionId); if (timer) clearTimeout(timer); timers.delete(sessionId);
     }
     this.timedOutSessions.delete(sessionId);
+    this.clearReportedIdleClose(sessionId);
     this.clearDeferredClose(sessionId);
   }
 
