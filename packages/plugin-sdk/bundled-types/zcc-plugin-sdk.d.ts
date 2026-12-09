@@ -1207,6 +1207,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     openPanelAgent(options: ZccPanelAgentOptions): boolean;
     /** Open one of this plugin's `threadPanelAction` tabs in this page's side panel. False when there is no side panel or the action does not match. */
     openPanelTool?(options: ZccPanelToolOptions): boolean;
+    /** Open an HTTP(S) URL in the owning page's desktop browser panel. False when no browser can handle it. */
+    openPanelBrowser?(url: string): boolean;
     /** Select the resource whose independent host side panel this page displays. Null restores the page default. */
     setPanelScope?(scope: ZccPanelScope | null): void;
     /** Pin an item of this page as a top-bar tab. Call only from a click or key handler (needs user activation). `itemKey` is also the route `subPath` and the `setPanelScope` id. False without a gesture, for invalid input, an unknown project, over the caps (20 total, 10 per plugin) or in a plugin view window. */

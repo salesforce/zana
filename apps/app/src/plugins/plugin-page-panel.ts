@@ -39,15 +39,21 @@ type HostPanelPage = PluginThreadPanelPage & { projectId?: string };
 const PluginPagePanelContext = createContext<HostPanelPage | null>(null);
 const PluginPagePanelOpenContext = createContext<boolean | undefined>(undefined);
 const PluginPagePublicationScopeContext = createContext<object | undefined>(undefined);
+const PluginPageBrowserOwnerContext = createContext<string | undefined>(undefined);
 
 /**
  * Marks a plugin page as sitting beside a host side panel (`useZccContext().sidePanel`);
  * `open` is whether that panel is showing (`useZccContext().sidePanelOpen`).
  */
-export function PluginPagePanelProvider({ page, open, publicationScope, children }: { page: HostPanelPage; open?: boolean; publicationScope?: object; children: ReactNode }) {
+export function PluginPagePanelProvider({ page, open, publicationScope, browserOwnerId, children }: { page: HostPanelPage; open?: boolean; publicationScope?: object; browserOwnerId?: string; children: ReactNode }) {
   return createElement(PluginPagePanelContext.Provider, { value: page },
     createElement(PluginPagePanelOpenContext.Provider, { value: open },
-      createElement(PluginPagePublicationScopeContext.Provider, { value: publicationScope }, children)));
+      createElement(PluginPagePublicationScopeContext.Provider, { value: publicationScope },
+        createElement(PluginPageBrowserOwnerContext.Provider, { value: browserOwnerId }, children))));
+}
+
+export function usePluginPageBrowserOwner(): string | undefined {
+  return useContext(PluginPageBrowserOwnerContext);
 }
 
 /** The page whose side panel encloses the caller, or null outside one. */

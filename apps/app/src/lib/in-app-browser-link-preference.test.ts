@@ -5,10 +5,30 @@ import {
   inAppBrowserEventMatchesOwner,
   isHttpOrHttpsUrl,
   isSidePanelModifierClick,
-  OPEN_IN_APP_BROWSER_EVENT
+  OPEN_IN_APP_BROWSER_EVENT,
+  requestInAppBrowser
 } from './in-app-browser-link-preference.js';
 
 const DOCS_URL = 'https://example.com/docs';
+
+it('requires a desktop browser and a panel that accepts the scoped URL', () => {
+  expect(requestInAppBrowser(DOCS_URL, 'plugin-panel:notes:main')).toBe(false);
+  Object.assign(window, { cc: { browser: {} } });
+  const open = vi.fn((event: Event) => { event.preventDefault(); });
+  try {
+    expect(requestInAppBrowser(DOCS_URL, 'plugin-panel:notes:main')).toBe(false);
+    window.addEventListener(OPEN_IN_APP_BROWSER_EVENT, open);
+    expect(requestInAppBrowser('file:///tmp/demo.html', 'plugin-panel:notes:main')).toBe(false);
+    expect(requestInAppBrowser('https://', 'plugin-panel:notes:main')).toBe(false);
+    expect(requestInAppBrowser(DOCS_URL, 'plugin-panel:notes:main')).toBe(true);
+    expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      detail: { url: DOCS_URL, ownerId: 'plugin-panel:notes:main' }
+    }));
+  } finally {
+    window.removeEventListener(OPEN_IN_APP_BROWSER_EVENT, open);
+    Reflect.deleteProperty(window, 'cc');
+  }
+});
 
 describe('isHttpOrHttpsUrl', () => {
   it('accepts http and https URLs', () => {

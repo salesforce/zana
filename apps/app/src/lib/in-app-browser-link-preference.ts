@@ -55,3 +55,18 @@ export function dispatchOpenInAppBrowser(url: string, ownerId?: string): void {
     detail: { url, ownerId }
   }));
 }
+
+/** A mounted panel acknowledges a scoped request by canceling the event. */
+export function requestInAppBrowser(url: string, ownerId: string): boolean {
+  if (typeof url !== 'string' || !isHttpOrHttpsUrl(url) || !getDesktopBrowserApi()) return false;
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return false;
+  }
+  return !window.dispatchEvent(new CustomEvent(OPEN_IN_APP_BROWSER_EVENT, {
+    cancelable: true,
+    detail: { url: target.href, ownerId }
+  }));
+}
