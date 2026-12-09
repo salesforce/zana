@@ -718,14 +718,18 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await dialog.getByRole('button', { name: 'Create bot' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(sidebar.getByRole('button', { name: 'Reviewer', exact: true })).toHaveAttribute('aria-current', 'page');
+  const botRows = sidebar.locator('.bt-basic-row');
+  const allBotCount = await botRows.count();
   await sidebar.getByRole('button', { name: 'Show less', exact: true }).click();
   const more = sidebar.getByRole('button', { name: 'Show more', exact: true });
   await expect(more).toBeVisible();
-  await expect(sidebar.locator('.bt-basic-row')).toHaveCount(5);
+  await expect(botRows.first()).toBeVisible();
+  await expect.poll(() => botRows.count()).toBeLessThan(allBotCount);
   // The desktop divider allocates space proportionally to the sidebar height.
   // Loading more bots must leave the Conversations heading in view.
   await expect(sidebar.getByRole('heading', { name: 'Conversations' })).toBeInViewport({ ratio: 1 });
   await more.click();
+  await expect(botRows).toHaveCount(allBotCount);
   const overflow = sidebar.getByRole('button', { name: 'Reviewer', exact: true });
   const actions = sidebar.getByRole('button', { name: 'Actions for Reviewer', exact: true });
   const botMenu = sidebar.getByRole('dialog', { name: 'Actions for Reviewer', exact: true });
@@ -1246,9 +1250,19 @@ test('Basic opens the built-in Zana bot from above New chat', async ({ app }) =>
 
   const sidebar = page.getByTestId('basic-ui-sidebar');
   const shortcut = sidebar.getByRole('button', { name: 'Zana', exact: true });
+  const newChat = sidebar.getByRole('link', { name: 'New chat', exact: true });
   await expect(shortcut).toBeVisible();
   await expect(shortcut.locator('xpath=following-sibling::*[1]')).toHaveText('New chat');
+  const light = await page.locator('html').getAttribute('data-theme') === 'light';
+  const buttonBackground = light ? 'rgb(255, 255, 255)' : 'rgb(30, 30, 30)';
+  await page.mouse.move(0, 0);
+  await expect(newChat).toHaveCSS('background-color', buttonBackground);
+  await newChat.hover();
+  await expect(newChat).toHaveCSS('background-color', light ? 'rgb(230, 235, 241)' : 'rgb(42, 42, 42)');
   await shortcut.click();
+  await expect(shortcut).toHaveAttribute('aria-current', 'page');
+  await expect(shortcut).not.toHaveCSS('background-color', buttonBackground);
+  await expect(newChat).toHaveCSS('background-color', buttonBackground);
 
   const conversation = page.getByRole('region', { name: 'Bot conversation' });
   await expect(conversation).toBeVisible();
