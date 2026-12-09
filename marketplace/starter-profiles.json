@@ -99,6 +99,59 @@
           "name": "Salesforce"
         }
       ]
+    },
+    {
+      "id": "fde",
+      "version": "1.0.0",
+      "name": "FDE",
+      "description": "Build and test Agentforce agents, explore project data, and manage deployments as a forward deployed engineer.",
+      "provider": "salesforce/fde",
+      "home": "overview",
+      "destinations": [
+        {
+          "id": "overview",
+          "label": "Project home",
+          "visible": true,
+          "basic": true
+        },
+        {
+          "id": "agentforce",
+          "label": "Agentforce Studio",
+          "visible": true
+        },
+        {
+          "id": "data",
+          "label": "Data",
+          "visible": true
+        },
+        {
+          "id": "apex",
+          "label": "Apex & logs",
+          "visible": true
+        },
+        {
+          "id": "deployments",
+          "label": "Deployments",
+          "visible": true
+        },
+        {
+          "id": "app:inbox",
+          "label": "Inbox",
+          "visible": true
+        },
+        {
+          "id": "collection:projects",
+          "label": "Machines and Projects",
+          "visible": true
+        }
+      ],
+      "showContext": false,
+      "requires": [
+        {
+          "pluginId": "salesforce",
+          "name": "Salesforce"
+        }
+      ]
     }
   ]
 }

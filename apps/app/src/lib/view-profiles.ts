@@ -108,7 +108,8 @@ export function replaceLocalProfilePreferences(snapshot: ViewProfilePreferences)
 }
 
 export function profileCatalogue(): ViewProfile[] {
-  const starters = STARTER_VIEW_PROFILES.map(template => ({ ...normalize(template), id: template.provider }));
+  const starters = STARTER_VIEW_PROFILES.filter(template => !RETIRED_STARTER_VIEW_IDS.has(template.provider))
+    .map(template => ({ ...normalize(template), id: template.provider }));
   const profiles = new Map([ENGINEERING, ...starters].map(profile => [profile.id, profile]));
   for (const row of persistedProfiles()) {
     if (!RETIRED_STARTER_VIEW_IDS.has(row.id)) profiles.set(row.id, row);
