@@ -75,14 +75,15 @@ test('opens a plugin link in its own desktop browser panel', async ({ home }) =>
         } }, 'Open fixture docs');
       },
     `));
-    const app = await launchApp(home, options);
+    const app = await launchApp(home, recordsOptions);
     try {
       const page = app.window;
       await page.setViewportSize({ width: 1440, height: 850 });
-      await page.goto(new URL('/plugins/work-mode-fixture/records', page.url()).href);
+      await page.getByLabel('View: Default').click();
+      await page.getByRole('button', { name: 'Records', exact: true }).click();
       await page.getByRole('link', { name: 'Open fixture docs' }).click();
       await expect(page.getByTestId('thread-browser-address')).toHaveValue(url);
-      await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records$/);
+      await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records(?:\/overview)?$/);
       await expect(page.getByRole('link', { name: 'Open fixture docs' })).toBeVisible();
     } finally {
       await closeApp(app.electron);
@@ -297,7 +298,7 @@ test('View More contains actions and removed pages return to Customize view', as
     await inbox.click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Remove from View' }).click();
     await expect(inbox).toHaveCount(0);
-    await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records$/);
+    await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records(?:\/overview)?$/);
     await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).viewProfilePreferences
       ?.entries['local-records']?.destinations.find(row => row.id === 'app:inbox')?.visible)).toBe(false);
     await page.reload();
