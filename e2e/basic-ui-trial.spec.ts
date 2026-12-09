@@ -11,7 +11,11 @@ import { pickComposerSetting, expectComposerSetting } from './fixtures/composer-
 
 test.use({
   e2e: true,
-  launchEnv: { ZCC_FAKE_PROVIDER: '1' },
+  launchEnv: {
+    ZCC_FAKE_PROVIDER: '1',
+    // The hidden Linux window can stop producing frames after a drag under Xvfb.
+    ...(process.platform === 'linux' ? { ZCC_E2E_VISIBLE: '1' } : {})
+  },
   isolateBundledCatalog: true,
   initialConfig: {
     sponsorPromptDismissed: true, theme: 'light',
