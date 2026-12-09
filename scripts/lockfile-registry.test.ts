@@ -1,6 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs script without type declarations
 import * as registry from './lockfile-registry.mjs';
@@ -87,5 +88,26 @@ describe('lockfile registry', () => {
     expect(env.npm_config_globalconfig).toBeTruthy();
     // npm errors with "double-loading config" when both point at the same file.
     expect(env.npm_config_globalconfig).not.toBe(env.npm_config_userconfig);
+  });
+
+  it('keeps the missing global config in a private directory that is removed afterwards', () => {
+    let seen = '';
+    registry.withPublicRegistryEnv({}, env => {
+      seen = env.npm_config_globalconfig;
+      const parent = dirname(seen);
+      expect(parent).not.toBe(tmpdir());
+      expect(statSync(parent).mode & 0o077).toBe(0);
+      expect(existsSync(seen)).toBe(false);
+    });
+    expect(existsSync(dirname(seen))).toBe(false);
+    expect(() => registry.withPublicRegistryEnv({}, () => { throw new Error('boom'); })).toThrow('boom');
+  });
+
+  it('lets real npm load the config without the double-loading error', () => {
+    const result = registry.withPublicRegistryEnv(process.env, env =>
+      spawnSync('npm', ['config', 'get', 'registry'], { env, encoding: 'utf8' }));
+    expect(result.stderr).not.toContain('double-loading');
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe('https://registry.npmjs.org/');
   });
 });

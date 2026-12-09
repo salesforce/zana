@@ -20,7 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { normalizeLockfileRegistry, publicRegistryEnv } from './lockfile-registry.mjs';
+import { normalizeLockfileRegistry, withPublicRegistryEnv } from './lockfile-registry.mjs';
 import { lockfileSyncSteps } from './lockfile-sync-steps.mjs';
 
 /** Lockfiles that may change. Anything else that is not a package.json is refused. */
@@ -107,14 +107,17 @@ function inspectPullRequest(run, repo, base, head) {
 
 /** Run the hardened lockfile commands. Returns 0, or the exit status of the first one that failed. */
 function regenerateLockfiles(run, repo, env, error) {
-  const stepEnv = publicRegistryEnv(env);
-  for (const [command, args, cwd] of lockfileSyncSteps(repo, { hardened: true })) {
-    const result = run(command, args, { cwd, stdio: 'inherit', env: stepEnv });
-    if (result.status !== 0) {
-      error(`${command} ${args.join(' ')} failed with status ${result.status ?? 'unknown'}`);
-      return result.status || 1;
+  const status = withPublicRegistryEnv(env, stepEnv => {
+    for (const [command, args, cwd] of lockfileSyncSteps(repo, { hardened: true })) {
+      const result = run(command, args, { cwd, stdio: 'inherit', env: stepEnv });
+      if (result.status !== 0) {
+        error(`${command} ${args.join(' ')} failed with status ${result.status ?? 'unknown'}`);
+        return result.status || 1;
+      }
     }
-  }
+    return 0;
+  });
+  if (status !== 0) return status;
   normalizeLockfileRegistry(join(repo, 'website', 'package-lock.json'));
   return 0;
 }

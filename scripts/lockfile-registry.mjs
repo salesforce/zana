@@ -7,7 +7,7 @@
  * repo, so it must only name public hosts. Imports nothing outside Node: the
  * Dependabot sync job runs it before any `node_modules` exist.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -114,10 +114,25 @@ export function normalizeLockfileRegistry(path) {
 /**
  * Environment for lockfile-writing commands: public registry, and no user or
  * global npmrc, so a developer's private mirror cannot leak into new entries.
+ * `configDir` must be a directory this process owns (see `withPublicRegistryEnv`).
  */
-export function publicRegistryEnv(env = process.env) {
+export function publicRegistryEnv(env = process.env, configDir = tmpdir()) {
   // npm refuses to load the same file as both the user and the global config, so the two paths differ.
   // A path that does not exist is read as an empty config.
-  const noGlobalConfig = join(tmpdir(), 'zana-no-global-npmrc');
+  const noGlobalConfig = join(configDir, 'no-global-npmrc');
   return { ...env, npm_config_registry: PUBLIC_REGISTRY, npm_config_userconfig: devNull, npm_config_globalconfig: noGlobalConfig };
+}
+
+/**
+ * Run `fn` with a `publicRegistryEnv` whose missing global config lives in a private
+ * (0o700) temp directory, so no other process can plant settings at that path. The
+ * directory is removed afterwards.
+ */
+export function withPublicRegistryEnv(env, fn) {
+  const configDir = mkdtempSync(join(tmpdir(), 'zana-npm-'));
+  try {
+    return fn(publicRegistryEnv(env, configDir));
+  } finally {
+    rmSync(configDir, { recursive: true, force: true });
+  }
 }

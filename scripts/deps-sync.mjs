@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
 import semver from 'semver';
 import { nodeMismatchMessage } from './assert-node-major.mjs';
-import { normalizeLockfileRegistry, publicRegistryEnv } from './lockfile-registry.mjs';
+import { normalizeLockfileRegistry, withPublicRegistryEnv } from './lockfile-registry.mjs';
 import { lockfileSyncSteps } from './lockfile-sync-steps.mjs';
 import { spawnCommand } from './pre-push-verification.mjs';
 
@@ -115,11 +115,14 @@ export function checkWebsiteLockfiles(root = defaultRoot) {
 
 /** Regenerate both lockfiles in place. Returns the failing exit status, or 0. */
 export function syncWebsiteLockfiles({ root = defaultRoot, run = spawnCommand } = {}) {
-  const env = publicRegistryEnv();
-  for (const [command, args, cwd] of lockfileSyncSteps(root)) {
-    const result = run(command, args, { cwd, stdio: 'inherit', env });
-    if (result.status !== 0) return result.status ?? 1;
-  }
+  const status = withPublicRegistryEnv(process.env, env => {
+    for (const [command, args, cwd] of lockfileSyncSteps(root)) {
+      const result = run(command, args, { cwd, stdio: 'inherit', env });
+      if (result.status !== 0) return result.status ?? 1;
+    }
+    return 0;
+  });
+  if (status !== 0) return status;
   // npm keeps the `resolved` URLs already in the lockfile, so rewrite any that came from a private mirror.
   normalizeLockfileRegistry(join(root, 'website', 'package-lock.json'));
   return 0;
