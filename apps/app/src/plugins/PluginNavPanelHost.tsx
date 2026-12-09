@@ -21,7 +21,7 @@ export function PluginNavPanelHost() {
     return forPlugin[0] ?? null;
   }, [panels, route.nav, route.pluginPanelPath]);
 
-  const viewProfile = usePanelProfileBinding(route.nav, panel?.id);
+  const viewProfile = usePanelProfileBinding(route.nav, panel?.id, panel?.experimental_basicHomeFor);
   if (!panel) return null;
   const Component = panel.component;
   return (

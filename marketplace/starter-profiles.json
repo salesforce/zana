@@ -2,65 +2,13 @@
   "schemaVersion": 1,
   "profiles": [
     {
-      "id": "fde",
-      "version": "1.0.0",
-      "name": "FDE",
-      "description": "Build and test Agentforce agents, explore project data, and manage deployments as a forward deployed engineer.",
-      "provider": "salesforce/fde",
-      "home": "overview",
-      "destinations": [
-        {
-          "id": "overview",
-          "label": "Project home",
-          "visible": true,
-          "basic": true
-        },
-        {
-          "id": "agentforce",
-          "label": "Agentforce Studio",
-          "visible": true
-        },
-        {
-          "id": "data",
-          "label": "Data",
-          "visible": true
-        },
-        {
-          "id": "apex",
-          "label": "Apex & logs",
-          "visible": true
-        },
-        {
-          "id": "deployments",
-          "label": "Deployments",
-          "visible": true
-        },
-        {
-          "id": "app:inbox",
-          "label": "Inbox",
-          "visible": true
-        },
-        {
-          "id": "collection:projects",
-          "label": "Machines and Projects",
-          "visible": true
-        }
-      ],
-      "showContext": false,
-      "requires": [
-        {
-          "pluginId": "salesforce",
-          "name": "Salesforce"
-        }
-      ]
-    },
-    {
       "id": "sales",
       "version": "1.0.0",
       "name": "Sales",
       "description": "Accounts, opportunities, and deal preparation.",
       "provider": "salesforce/sales",
       "home": "today",
+      "basicHome": "today",
       "destinations": [
         {
           "id": "today",
@@ -71,11 +19,61 @@
         {
           "id": "pipeline",
           "label": "Pipeline",
-          "visible": true
+          "visible": true,
+          "basic": true
         },
         {
           "id": "accounts",
           "label": "Accounts",
+          "visible": true
+        },
+        {
+          "id": "app:inbox",
+          "label": "Inbox",
+          "visible": true
+        },
+        {
+          "id": "app:scheduler",
+          "label": "Scheduler",
+          "visible": false
+        },
+        {
+          "id": "app:plugins",
+          "label": "Plugins",
+          "visible": false
+        }
+      ],
+      "showContext": true,
+      "requires": [
+        {
+          "pluginId": "salesforce",
+          "name": "Salesforce"
+        }
+      ]
+    },
+    {
+      "id": "support",
+      "version": "1.0.0",
+      "name": "Support",
+      "description": "Case queues, escalations, and knowledge.",
+      "provider": "salesforce/support",
+      "home": "queue",
+      "basicHome": "queue",
+      "destinations": [
+        {
+          "id": "queue",
+          "label": "My queue",
+          "visible": true,
+          "basic": true
+        },
+        {
+          "id": "escalations",
+          "label": "Escalations",
+          "visible": true
+        },
+        {
+          "id": "knowledge",
+          "label": "Knowledge",
           "visible": true
         },
         {

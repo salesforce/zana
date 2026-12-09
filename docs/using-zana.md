@@ -53,6 +53,7 @@ its name. The down arrow opens **More controls**, including notifications and
 appearance.
 
 In either view, a neutral highlight marks the conversation open in the sidebar.
+In Basic, New Chat has a grid background with a subtle moving line. The grid stays static when reduced motion is enabled.
 
 On desktop, Basic and Advanced use the same compact height for sidebar page
 links. In Basic, project names appear below conversation titles. Hover between

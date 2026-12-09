@@ -10,8 +10,11 @@ export const ProfileBinding = createContext<{
   contributors?: ReadonlyMap<string, PluginViewProfileBinding>;
 } | undefined>(undefined);
 
-export function usePanelProfileBinding(pluginId: string, pageId?: string) {
+export function usePanelProfileBinding(pluginId: string, pageId?: string, basicHomeFor?: string) {
   const profile = useContext(ProfileBinding);
   const key = pluginId + '/' + pageId;
-  return profile?.provider === key ? profile.binding : profile?.contributors?.get(key);
+  if (!profile) return;
+  return profile.provider === key || profile.provider === basicHomeFor || profile.binding.id === basicHomeFor
+    ? profile.binding
+    : profile.contributors?.get(key);
 }

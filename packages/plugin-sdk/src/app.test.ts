@@ -690,10 +690,15 @@ describe('view provider contract', () => {
     expect(register({sidebar, destinationPath:route, destinationForPath, listConnections, destinations:[{id:'all',label:'All'}, {id:'urgent',label:'Urgent', icon:'Flag', visible:false}]}))
       .toEqual({sidebar, destinationPath:route, destinationForPath, listConnections, destinations:[{id:'all',label:'All'}, {id:'urgent',label:'Urgent', icon:'Flag', visible:false}]});
   });
+  it('preserves a declared Basic home', () => {
+    const destinations = [{ id: 'overview', label: 'Overview' }];
+    expect(register({ sidebar, destinations, basicHome: 'overview' })?.basicHome).toBe('overview');
+  });
   it.each([
     {destinations:[]}, {destinations:[null]}, {destinations:[{id:'../home',label:'Bad'}]},
     {destinations:[{id:'a',label:'A'},{id:'a',label:'Duplicate'}]}, {destinations:[{id:'a',label:'x'.repeat(81)}]},
     {listConnections:'bad'}, {destinationPath:'bad'}, {destinationForPath:'bad'}, { supportsRecordContext: 'yes' }, { sidebarLabel: 123 }, { sidebarLabel: 'x'.repeat(81) },
+    {basicHome:'missing'}, {destinations:[{id:'private',label:'Private',visible:false}], basicHome:'private'},
   ])('rejects invalid profile registration %j', options => {
     expect(()=>register({sidebar,...options})).toThrow();
   });

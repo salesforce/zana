@@ -9,7 +9,6 @@ import { HOME_WIDGETS_KEY, HOME_WIDGETS_VISIBLE_KEY, newWidget } from './widgets
 import zanaGlyph from '../../assets/zana-glyph.svg';
 
 const mocks = vi.hoisted(() => ({ sections: [] as unknown[], composer: vi.fn() }));
-vi.mock('@/components/AuroraGrid', () => ({ AuroraGrid: () => <div /> }));
 vi.mock('@/components/HomeAgentComposer', () => ({ HomeAgentComposer: (props: unknown) => {
   mocks.composer(props);
   return <input aria-label="Launcher draft" />;
@@ -34,8 +33,11 @@ it('presents Basic welcome without remounting its native draft or plugin surface
   render(<MemoryRouter><HelpProvider><HomeView /></HelpProvider></MemoryRouter>);
   const draft = screen.getByRole('textbox', { name: 'Launcher draft' });
   const plugin = screen.getByRole('button', { name: 'Homepage tool' });
+  const background = document.querySelector('.home-panel > .aurora-grid');
+  expect(background?.getAttribute('aria-hidden')).toBe('true');
   fireEvent.change(draft, { target: { value: 'Keep this thought' } });
   act(() => setBasicUiMode('basic'));
+  expect(document.querySelector('.home-panel > .aurora-grid')).toBe(background);
   expect(screen.getByRole('heading', { name: 'What shall we work on today?' })).toBeTruthy();
   const mark = document.querySelector('.conversation-welcome > .zana-brand-icon') as HTMLElement;
   expect(mark.style.mask).toContain(zanaGlyph);

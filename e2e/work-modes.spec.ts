@@ -178,9 +178,9 @@ for (const legacyDisabled of [false, true]) {
       const choices = page.locator('.work-mode-options');
       await switcher.click();
       await expect.poll(() => choices.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))))
-        .toEqual(['Engineering', 'FDE', 'Sales']);
+        .toEqual(['Engineering', 'Sales', 'Support']);
 
-      for (const name of ['FDE', 'Sales', 'Engineering']) {
+      for (const name of ['Support', 'Sales', 'Engineering']) {
         await choices.getByRole('button', { name, exact: true }).click();
         await expect(switcher).toHaveAccessibleName('View: ' + name);
         await switcher.click();

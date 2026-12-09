@@ -4,6 +4,10 @@
 
 Both interfaces use the same always-on view switcher and saved selection. Basic starts on chat and only shows pages checked under **Available in Basic** in the editor. Work mode plugins can identify related routes with `destinationForPath` so a selected page can open its records without exposing sibling pages. Project-scoped windows retain their project navigation.
 
+## Calendar agendas
+
+Reuse `CalendarAgenda` from `@zana-ai/zcc-ui/calendar-agenda` for calendar surfaces. See [Calendar agendas](../../docs/extensions-authoring.md#calendar-agendas). Check the timeline, week controls, and event details at the width of the pane that hosts them.
+
 ## Shared CSS classes for disk extensions
 
 **Invariant:** `gus-*` / `zana-*` CSS classes in `apps/app/src/styles/global.css` cascade into disk extensions.

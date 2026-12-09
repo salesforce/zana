@@ -1,0 +1,15 @@
+# Choose a Basic home
+
+Each View can open its own home in Basic. With the GUS plugin installed, the Engineering View opens **Engineering home** with your current sprint assignments, progress, and related work.
+
+The Sales View opens **Today** with your pipeline, opportunities that need attention, and one agenda for Google Calendar and Salesforce meetings. Click a meeting to see its details and any available join or calendar links. Salesforce meetings have a **Salesforce** label and link to the original record. Pick a day or select **Now** to jump to the current time. **Upcoming closes** appears below **Opportunities** and shows open deals due to close in the next seven days. Use **Salesforce org** to choose the connection and **Sales record scope** to choose which records to show.
+
+Engineering, Sales, Support, and Operations share the same cockpit controls. Support opens **My queue** with your cases and escalations. Operations opens **Overview** with schedules, upcoming runs, and the Inbox review queue. Each home is available when its plugin is installed.
+
+Every cockpit shows your primary Google Calendar in **Today’s agenda**. Select a day in the week strip, use the arrows to browse weeks, or choose **Today** to return. All-day events sit above the hourly timeline. Timed meetings show their duration, with simultaneous meetings side by side. A line marks the current time on today’s timeline. Select a meeting to read its full title and time. If the card asks for access, choose **Authorize Google Calendar** and complete the read-only Google consent. Your chosen calendar connection is shared across Views.
+
+The dotted grid fills each cockpit, including behind the canvas controls. Use **Select** (arrow) to interact with cards and scroll their contents. Switch to **Hand** to reveal move and resize grips. Hover near the center of a card’s top or bottom edge to reveal its height grip, or drag a bottom corner to change both width and height. Use the move grip to reposition the card. Hold **Cmd** on macOS or **Ctrl** while dragging anywhere on the canvas to pan in either mode. **Fit** brings all cards into view, aligns them with the top-left of the canvas, and holds the canvas in place when you scroll. Drag the canvas or change the zoom to leave Fit. Click a grip or press Enter on a focused grip to arrange cards with move, size, and layer controls. **Undo** reverses layout changes and **Reset layout** restores the defaults. Each View remembers its positions, sizes, and zoom on this device, with a separate layout for narrow windows. The agenda switches to a meeting list when its card has less room.
+
+To change the landing page, open the View switcher and choose **Customize view**. In **Basic**, choose a page under **Basic home**, then save. To add a page, enable it in **Advanced**, then select it under **Available to add** in **Basic**.
+
+On desktop, drag page rows or section headings in the Basic sidebar. You can also use the arrows in the **Sidebar** table. Start a conversation with **New chat**.

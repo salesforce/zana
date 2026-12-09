@@ -242,3 +242,22 @@ npm version or git commit and asks for confirmation.
 
 Plugin panels mount in `.module-panel-slot`. Do not set `grid-column` on the
 root; fill 100% and put `max-width` only on an inner reading-width wrapper.
+
+### Calendar agendas
+
+Use `CalendarAgenda` from `@zana-ai/zcc-ui/calendar-agenda` for calendar agendas
+in Views and plugins. View cockpits share this component.
+For a second meeting source, pass a `supplement` reader and source label to
+show both sets of meetings with one set of date controls.
+
+- Open on the current local day. Provide a selectable seven-day strip,
+  previous and next week controls, and a **Today** button.
+- Place all-day events above a scrollable hourly timeline. Draw timed events at
+  their start time with a block that shows their duration. Place overlapping
+  meetings in side-by-side lanes and mark the current time on today’s timeline.
+- Let users select an event to read its full title and time. Keep date
+  navigation and event details keyboard-accessible, and check the layout at
+  narrow pane widths.
+- Use local day boundaries for calendar reads so daylight-saving changes retain
+  the correct hours. Keep loading, empty, connection, and retry states visible
+  within the agenda card.

@@ -17,7 +17,6 @@ import '../../components/basic/basic-conversation.css';
  * New Chat compose surface at `/`. ListPane returns null for `nav === 'home'`,
  * so this panel spans the remaining shell track. Submit already opens
  * `/threads/:id`. Plugin CTAs and homepage sections sit under the prompt.
- * Advanced shows the ambient background behind the composer.
  */
 export function HomeView() {
   const basic = useBasicUi();
@@ -36,7 +35,7 @@ export function HomeView() {
 
   return (
     <div className="settings-panel home-panel aurora-host">
-      {!basic && <AuroraGrid />}
+      <AuroraGrid />
       <div className="settings-inner">
         {basic && <ConversationWelcome heading="h1" />}
         <HomeLauncherTips>

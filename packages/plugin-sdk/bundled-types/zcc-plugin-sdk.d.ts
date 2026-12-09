@@ -1038,6 +1038,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     destinations?: readonly { id: string; label: string; icon?: string; visible?: boolean }[];
     destinationPath?(id: string, connectionId?: string): string;
     destinationForPath?(subPath: string): string | readonly string[] | undefined;
+    /** Destination to open in Basic by default. A saved View can override it. */
+    basicHome?: string;
     listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
   }
   export interface PluginNavPanelRegistration {
