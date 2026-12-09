@@ -73,7 +73,7 @@ describe('SidebarRail rail variant', () => {
     const tree: SidebarRailItem = { kind: 'section', id: PROFILE_PROJECTS_ID, node: <div>View projects tree</div> };
     const sidebar = (hidden: string[]) => render(<SidebarRail className="sidebar" navAriaLabel="View navigation"
       storageKey="view-profile/test" pinnedIds={[]} railVariant={railVariant} items={[tree]}
-      profileNavigation={{ order: [tree.id], hidden, customize: vi.fn(), save: vi.fn() }} />);
+      profileNavigation={{ homeId: 'home', order: [tree.id], hidden, customize: vi.fn(), save: vi.fn() }} />);
     const marker = railVariant === 'rail' ? 'rail-projects-stub' : 'View projects tree';
     expect(sidebar([])).toContain(marker);
     expect(sidebar([tree.id])).not.toContain(marker);

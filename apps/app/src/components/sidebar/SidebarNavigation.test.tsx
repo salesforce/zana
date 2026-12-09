@@ -50,6 +50,27 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('sidebar visibility and customization', () => {
+  it('keeps View More for actions and protects the View home from removal', () => {
+    const customizeView = vi.fn();
+    const save = vi.fn();
+    const order = items.map(item => item.id);
+    render(<MemoryRouter><SidebarRail className="sidebar" navAriaLabel="Desk" storageKey="view-profile/desk"
+      pinnedIds={[]} items={items}
+      profileNavigation={{ homeId: 'home', order, hidden: ['feed'], customize: customizeView, save }} /></MemoryRouter>);
+
+    more();
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Customize view', 'Report a bug']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Customize view' }));
+    expect(customizeView).toHaveBeenCalledOnce();
+
+    fireEvent.contextMenu(screen.getByTestId('nav-home'));
+    expect(screen.queryByRole('menuitem', { name: 'Remove from View' })).toBeNull();
+    fireEvent.contextMenu(screen.getByTestId('nav-inbox'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from View' }));
+    expect(save).toHaveBeenCalledWith(order, ['feed', 'inbox']);
+    expect(h.configSet).not.toHaveBeenCalled();
+  });
+
   it('repositions when late plugin destinations grow the popup or the viewport shrinks', () => {
     let height = 200;
     let resized!: () => void;
@@ -356,7 +377,7 @@ it('expands the compact rail directly into a visible borrowed section and preser
     const location = useLocation();
     return <><SidebarRail className="sidebar" navAriaLabel="Desk" railVariant={mode === 'rail' ? 'rail' : 'expanded'}
       storageKey="view-profile/desk" pinnedIds={[]} items={items}
-      profileNavigation={{ order: items.map(row => row.id), hidden: ['collection:bots'], customize: vi.fn(), save: vi.fn() }} />
+      profileNavigation={{ homeId: 'mode:sample/records/list', order: items.map(row => row.id), hidden: ['collection:bots'], customize: vi.fn(), save: vi.fn() }} />
       <output aria-label="Selected view">{location.state?.viewProfileId}</output></>;
   }
   useUi.setState({ sidebarMode: 'rail' });
