@@ -92,7 +92,7 @@ vi.mock('@zana-ai/zcc-host-daemon/mcp-config', async (importOriginal) => ({
   alwaysOnPluginMcpAllowlist: () => []
 }));
 
-vi.mock('electron', () => ({
+vi.mock('electron', async () => ({
   // index.ts constructs the harness credential store at module scope, which
   // reads `safeStorage`; isEncryptionAvailable:false routes it to its plaintext
   // fallback so no encrypt/decrypt stub is needed.
@@ -100,7 +100,7 @@ vi.mock('electron', () => ({
   app: {
     on: () => {},
     whenReady: () => new Promise(() => {}),
-    getPath: () => '/tmp',
+    getPath: (await import('./user-data-fixture.js')).createTestGetPath(),
     setName: () => {},
     requestSingleInstanceLock: () => true,
     quit: () => {}

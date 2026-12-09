@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({ PtyManager: class { setMcpBaseUrl() {} setProjectRoots() {} setRulesResolver() {} }, isClaudeProfile: () => false }));
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [], getConfig: () => ({}), getProjectSettings: () => ({}) }, scratchWorkspaceRoot: () => '/tmp', worktreeRoot: () => '/tmp', worktreeTargetDir: () => '/tmp' }));
-vi.mock('electron', () => {
+vi.mock('electron', async () => {
   class BrowserWindow {
     static getAllWindows() { return []; }
     static getFocusedWindow() { return null; }
@@ -35,7 +35,7 @@ vi.mock('electron', () => {
       isPackaged: false,
       on: (name: string, fn: (...a: any[]) => any) => { h.handlers.set(name, [...(h.handlers.get(name) ?? []), fn]); },
       whenReady: () => { h.whenReady(); return { then: () => {} }; },
-      getPath: () => '/tmp',
+      getPath: (await import('./user-data-fixture.js')).createTestGetPath(),
       setName: () => {},
       requestSingleInstanceLock: () => { h.lockCalls++; return h.lock; },
       setAsDefaultProtocolClient: (...args: unknown[]) => { h.protocolCalls.push(args); return h.protocolResult; },

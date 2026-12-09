@@ -111,12 +111,12 @@ vi.mock('@zana-ai/zcc-llm', async (importOriginal) => {
   };
 });
 
-vi.mock('electron', () => ({
+vi.mock('electron', async () => ({
   safeStorage: { isEncryptionAvailable: () => false },
   app: {
     on: () => {},
     whenReady: () => new Promise(() => {}),
-    getPath: () => '/tmp',
+    getPath: (await import('./user-data-fixture.js')).createTestGetPath(),
     setName: () => {},
     requestSingleInstanceLock: () => true,
     quit: () => {}
