@@ -243,11 +243,21 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     if (!source) throw new Error('This view is no longer available.');
     return copyViewLayout(source, activeProfile, rowsFor, botDirectory);
   }
+  function removedCurrentPage(nextRows: ReturnType<typeof rowsFor>) {
+    const href = location.pathname + location.search;
+    const currentIds = destinations.filter(row => row.visible && row.href === href).map(row => row.id);
+    return currentIds.length > 0 && !nextRows.some(row => row.visible && currentIds.includes(row.id));
+  }
   const useProfileRail = enabled && (activeProfile.provider !== ENGINEERING.id || activeProfile.id !== ENGINEERING.id || hasSavedProfile(activeProfile.id));
   return {
     enabled, basic, modes, mode, profiles, profile: activeProfile, destinations, botDirectory, binding, bindingFor, copyLayout, layoutSources, select, editor, setEditor,
     basicSections: basicSidebarPluginSections(panels).filter(({ panel }) =>
       !useProfileRail || !!panel.experimental_profileBots && destinations.some(row => row.section === 'bots' && row.visible)),
+    saveSidebar(next: ViewProfile) {
+      saveViewProfile(next);
+      const after = rowsFor(next);
+      if (removedCurrentPage(after)) select(next, profileHome(next, after));
+    },
     saveBasicSidebarOrder(order: string[]) {
       const latest = profileCatalogue().find(profile => profile.id === activeProfile.id);
       if (!latest) return;
@@ -276,7 +286,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
       } else if (basic && isBasicViewPage(location.pathname, location.search, before)
         && !isBasicViewPage(location.pathname, location.search, after)) {
         select(next, getRootRoutePath());
-      } else if (!basic && (next.home !== activeProfile.home || (owner && !includesViewProvider(next, owner.key)))) {
+      } else if (!basic && (removedCurrentPage(after.destinations) || next.home !== activeProfile.home || (owner && !includesViewProvider(next, owner.key)))) {
         select(next, homeOf(next));
       } else if (owner && settingsForViewProvider(next, owner.key).connectionId !== settingsForViewProvider(activeProfile, owner.key).connectionId) {
         // A record URL may embed the previous connection. Re-open the matching page in the new one.

@@ -506,3 +506,14 @@ it('renders the provider collection in the selected view and edits that view’s
   click('Manage pins');
   expect(screen.getByRole('region', { name: 'Customize view' })).toBeTruthy();
 });
+
+it('saves a sidebar removal to the current View while a duplicate draft is open', () => {
+  mount('/plugins/salesforce/sales/today');
+  profileMenu('Sales');
+  click('Duplicate view');
+  click('Hide accounts');
+  const profiles = profileCatalogue();
+  expect(profiles.some(profile => profile.id.startsWith('local-'))).toBe(false);
+  expect(profiles.find(profile => profile.name === 'Sales')?.destinations.find(row => row.id === 'accounts')?.visible).toBe(false);
+  expect(screen.getByRole('region', { name: 'Duplicate view' })).toBeTruthy();
+});

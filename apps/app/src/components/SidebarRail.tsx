@@ -86,6 +86,7 @@ export interface SidebarRailSection {
 }
 
 export interface ProfileRailPreferences {
+  homeId: string;
   order: readonly string[];
   hidden: string[];
   save(order: readonly string[], hidden: readonly string[]): void;
@@ -196,7 +197,7 @@ export function SidebarRail({
   } = drag;
   const orderedIds = [...pinnedNavIds, ...sortableNavIds, ...trailingNavIds];
   const rows = orderedIds.map((id) => itemsById.get(id)!).filter((item): item is SidebarRailRow => item.kind === 'row');
-  const hiddenRows = rows.filter((row) => hidden.has(row.id));
+  const hiddenRows = profileNavigation ? [] : rows.filter((row) => hidden.has(row.id));
   const hasExpandedCollection = !rail && rows.some((row) => row.expandedSection && !hidden.has(row.id));
   const visibleIds = (ids: readonly string[]) => ids.filter((id) =>
     !hidden.has(id) || (!profileNavigation && itemsById.get(id)?.kind === 'section'));
@@ -337,7 +338,8 @@ export function SidebarRail({
         </div>
       </DndContext>}
       {saveError && <span role="alert" className="sidebar-navigation-error">Couldn’t save sidebar visibility. Try again.</span>}
-      {popup && <SidebarNavigationPopup popup={popup} rows={rows} hidden={hidden} pinnedIds={pinnedIds} drag={drag}
+      {popup && <SidebarNavigationPopup popup={popup} rows={rows} hidden={hidden} hiddenRows={hiddenRows} pinnedIds={pinnedIds} drag={drag}
+        viewHomeId={profileNavigation?.homeId}
         returnFocus={moreButton} onClose={closePopup}
         onCustomize={() => {
           if (profileNavigation) { closePopup(); profileNavigation.customize(); }

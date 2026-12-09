@@ -202,6 +202,50 @@ for (const legacyDisabled of [false, true]) {
   });
 }
 
+test('View More contains actions and removed pages return to Customize view', async ({ home }) => {
+  seedMode(home);
+  const app = await launchApp(home, recordsOptions);
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
+    await page.getByLabel('View: Engineering').click();
+    await page.getByRole('button', { name: 'Records', exact: true }).click();
+    const rail = page.getByRole('navigation', { name: 'Records navigation' });
+    const more = page.getByRole('button', { name: 'More', exact: true });
+    const menu = page.getByRole('menu', { name: 'Sidebar navigation options' });
+    const inbox = rail.getByRole('button', { name: /^Inbox/ });
+    await more.click();
+    await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
+    await more.click();
+
+    await inbox.click();
+    await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
+    await inbox.click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Remove from View' }).click();
+    await expect(inbox).toHaveCount(0);
+    await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records$/);
+    await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).viewProfilePreferences
+      ?.entries['local-records']?.destinations.find(row => row.id === 'app:inbox')?.visible)).toBe(false);
+    await page.reload();
+    await expect(rail.getByRole('textbox', { name: 'Fixture search' })).toBeVisible();
+    await more.click();
+    await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
+    await menu.getByRole('menuitem', { name: 'Customize view' }).click();
+
+    const editor = page.getByRole('region', { name: 'Customize view' });
+    await expect(editor.getByRole('tab', { name: 'Advanced', selected: true })).toBeVisible();
+    const inboxChoice = editor.getByRole('checkbox', { name: 'Show Inbox in sidebar' });
+    await expect(editor.getByRole('region', { name: 'Available to add' }).getByRole('checkbox', { name: 'Show Inbox in sidebar' })).not.toBeChecked();
+    await inboxChoice.check();
+    await editor.getByRole('button', { name: 'Save view', exact: true }).click();
+    await inbox.click();
+    await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
+    await expect(page.getByLabel('View: Records')).toBeVisible();
+  } finally {
+    await closeApp(app.electron);
+  }
+});
+
 test('switches the native sidebar and returns to the previous record', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);

@@ -143,13 +143,12 @@ function useWorkModeSidebarItems(shell: ProfileShell, railVariant: 'expanded' | 
   const native = useSidebarItems(railVariant, true, { id: profile.id, ids: nativeIds });
   const nativeItems = new Map(native.items.map(row => [row.id, row]));
   const visibleLabels = destinationLabels(destinations.filter(row => row.visible));
-  const moreLabels = destinationLabels(destinations.filter(row => !row.visible));
   const rows = basic ? destinations.filter(isBasicShortcut) : destinations;
   const items: SidebarRailItem[] = rows.flatMap((row): SidebarRailItem[] => {
     // The expanded collection already provides its directory links.
     if (!basic && pinnedBotsVisible && shell.botDirectory.providers.some(panel =>
       row.id === 'panel:' + panel.pluginId + '/' + panel.id)) return [];
-    const label = (row.visible ? visibleLabels : moreLabels).get(row.id) ?? row.label;
+    const label = visibleLabels.get(row.id) ?? row.label;
     const Icon = resolveIcon(row.icon);
     const icon = <Icon size={16} aria-hidden="true" />;
     if (row.section) {
@@ -194,13 +193,13 @@ export function WorkModeSidebar({ shell, railVariant }: { shell: ProfileShell; r
       byId.delete(id);
       return row ? [{ ...row, visible: !hiddenIds.has(id) }] : [];
     });
-    saveViewProfile({ ...profile, destinations: layoutDestinations([...ordered, ...byId.values()], profile.home) });
+    shell.saveSidebar({ ...profile, destinations: layoutDestinations([...ordered, ...byId.values()], profile.home) });
   };
   if (collapsed) return null;
   return <SidebarRail className="sidebar sidebar--global work-mode-sidebar" navAriaLabel={profile.name + ' navigation'}
     storageKey={'view-profile/' + profile.id} pinnedIds={[]}
     railVariant={railVariant} items={items} profileNavigation={{
-      order: destinations.map(row => row.id), hidden: destinations.filter(row => !row.visible).map(row => row.id),
+      homeId: profile.home, order: destinations.map(row => row.id), hidden: destinations.filter(row => !row.visible).map(row => row.id),
       customize: () => shell.setEditor('customize'), save: saveNavigation
     }} />;
 }

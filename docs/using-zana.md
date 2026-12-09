@@ -69,6 +69,11 @@ and **Advanced** tabs in the editor also offer move buttons for their
 respective sidebars. In **Basic**, add pages from **Available to add** or
 choose a **Basic home**. **Save view** applies changes from both tabs.
 
+In an Advanced View, open **More → Customize view** and use **Available to add**
+to find optional pages, including pages from other plugins. To take a shortcut
+off the sidebar, right-click it and choose **Remove from View**. You can add it
+again in the View editor. Use the **Plugins** hub to manage installed plugins.
+
 **Customize with AI** opens a thread in the right panel. Send a message or ask
 a follow-up while you edit. The selected agent receives the current View
 layout, eligible bot names, and local page names. Use **Review View changes**
