@@ -436,7 +436,12 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await selectTitlebarControl(page, basic(page));
   const rows = sidebar(page).locator('.basic-ui-chat-row');
   const search = sidebar(page).getByRole('searchbox', { name: 'Search chats' });
-  await expect(sidebar(page).getByRole('link', { name: 'New chat', exact: true })).toHaveCSS('height', '30px');
+  const newChat = sidebar(page).getByRole('link', { name: 'New chat', exact: true });
+  await expect(newChat).toHaveCSS('height', '30px');
+  await page.mouse.move(0, 0);
+  await expect(newChat).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await newChat.hover();
+  await expect(newChat).toHaveCSS('background-color', 'rgb(230, 235, 241)');
   await expect(sidebar(page).locator('.basic-ui-chat-search')).toHaveCSS('height', '30px');
   await expect(sidebar(page).getByRole('button', { name: 'Website', exact: true })).toHaveCount(0);
   await expect(rows).toHaveCount(30);
