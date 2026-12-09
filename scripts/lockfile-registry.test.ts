@@ -1,0 +1,70 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+// @ts-expect-error plain .mjs script without type declarations
+import * as registry from './lockfile-registry.mjs';
+
+const PRIVATE = 'https://registry.example.invalid/mirror/npm-all/';
+const lock = () => ({
+  packages: {
+    '': { name: 'site' },
+    'node_modules/left-pad': { resolved: 'https://registry.npmjs.org/left-pad/-/left-pad-1.0.0.tgz', integrity: 'sha512-a' },
+    'node_modules/@scope/pkg': { resolved: `${PRIVATE}@scope/pkg/-/pkg-2.0.0.tgz`, integrity: 'sha512-b' },
+    'node_modules/a/node_modules/dep': { resolved: `${PRIVATE}dep/-/dep-3.0.0.tgz`, integrity: 'sha512-c' },
+    'node_modules/gitdep': { resolved: 'git+https://github.com/o/r.git#abc' },
+    'node_modules/linked': { resolved: '../linked', link: true },
+    'node_modules/odd': { resolved: `${PRIVATE}odd/download` }
+  }
+});
+
+describe('lockfile registry', () => {
+  const dirs: string[] = [];
+  afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
+
+  it('accepts public hosts, git and non-URL resolved values', () => {
+    for (const ok of ['https://registry.npmjs.org/x/-/x-1.tgz', 'git+https://github.com/o/r.git#a', 'https://codeload.github.com/o/r/tar.gz/a', '../x', undefined]) {
+      expect(registry.isAllowedResolved(ok)).toBe(true);
+    }
+    expect(registry.isAllowedResolved(`${PRIVATE}x/-/x-1.tgz`)).toBe(false);
+    expect(registry.isAllowedResolved('https://not a url')).toBe(false);
+  });
+
+  it('reports offending package keys without the host', () => {
+    const bad = registry.findNonPublicResolved(lock());
+    expect(bad).toEqual(['node_modules/@scope/pkg', 'node_modules/a/node_modules/dep', 'node_modules/odd']);
+    expect(JSON.stringify(bad)).not.toContain('example.invalid');
+    expect(registry.findNonPublicResolved({})).toEqual([]);
+  });
+
+  it('rewrites to the public registry, keeps integrity, and leaves underivable URLs for the guard', () => {
+    const l = lock();
+    expect(registry.normalizeLockResolved(l)).toBe(2);
+    expect(l.packages['node_modules/@scope/pkg'].resolved).toBe('https://registry.npmjs.org/@scope/pkg/-/pkg-2.0.0.tgz');
+    expect(l.packages['node_modules/a/node_modules/dep'].resolved).toBe('https://registry.npmjs.org/dep/-/dep-3.0.0.tgz');
+    expect(l.packages['node_modules/@scope/pkg'].integrity).toBe('sha512-b');
+    expect(registry.findNonPublicResolved(l)).toEqual(['node_modules/odd']);
+    expect(registry.publicTarballUrl('', 'x.tgz')).toBeNull();
+  });
+
+  it('normalizes a file in place, preserving format, and ignores a missing file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lockreg-'));
+    dirs.push(dir);
+    const path = join(dir, 'package-lock.json');
+    writeFileSync(path, `${JSON.stringify(lock(), null, 2)}\n`);
+    expect(registry.normalizeLockfileRegistry(path)).toBe(2);
+    const raw = readFileSync(path, 'utf8');
+    expect(raw.endsWith('}\n')).toBe(true);
+    expect(raw).toContain('  "packages"');
+    expect(registry.normalizeLockfileRegistry(path)).toBe(0);
+    expect(registry.normalizeLockfileRegistry(join(dir, 'missing.json'))).toBe(0);
+  });
+
+  it('builds a registry env that ignores user and global npmrc', () => {
+    const env = registry.publicRegistryEnv({ KEEP: '1', npm_config_registry: PRIVATE });
+    expect(env.KEEP).toBe('1');
+    expect(env.npm_config_registry).toBe('https://registry.npmjs.org/');
+    expect(env.npm_config_userconfig).toBeTruthy();
+    expect(env.npm_config_globalconfig).toBeTruthy();
+  });
+});

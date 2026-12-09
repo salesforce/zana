@@ -10,20 +10,13 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 
-# Salesforce developer machines rewrite lockfile resolved URLs to a corp
-# Nexus; the image must fetch from the public registry.
+# The image must fetch from the public registry.
 ENV npm_config_registry=https://registry.npmjs.org/
 # Install deps. `npm ci` is preferred when the lockfile lists every optional
 # platform package; this lockfile is generated on darwin and omits some
 # nested esbuild binaries, so `npm install` honors the lock while filling
 # those in on the linux build.
 COPY package.json package-lock.json* ./
-# Lockfiles from Salesforce machines pin `resolved` to Nexus; rewrite those
-# tarball URLs so npm actually hits registry.npmjs.org (the registry env
-# alone does not override lockfile `resolved` fields).
-RUN if [ -f package-lock.json ]; then \
-      sed -i 's#https://nexus-proxy.repo.local.sfdc.net/nexus/content/groups/npm-all/#https://registry.npmjs.org/#g' package-lock.json; \
-    fi
 RUN npm install --no-audit --no-fund
 
 # NEXT_PUBLIC_* are inlined at build time, so pass them as build args when the

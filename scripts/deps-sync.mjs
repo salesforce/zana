@@ -17,7 +17,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
 import semver from 'semver';
-import { lockfileSyncSteps, PUBLIC_REGISTRY } from './lockfile-sync-steps.mjs';
+import { normalizeLockfileRegistry, publicRegistryEnv } from './lockfile-registry.mjs';
+import { lockfileSyncSteps } from './lockfile-sync-steps.mjs';
 import { spawnCommand } from './pre-push-verification.mjs';
 
 const { intersects, validRange } = semver;
@@ -113,11 +114,13 @@ export function checkWebsiteLockfiles(root = defaultRoot) {
 
 /** Regenerate both lockfiles in place. Returns the failing exit status, or 0. */
 export function syncWebsiteLockfiles({ root = defaultRoot, run = spawnCommand } = {}) {
-  const env = { ...process.env, npm_config_registry: PUBLIC_REGISTRY };
+  const env = publicRegistryEnv();
   for (const [command, args, cwd] of lockfileSyncSteps(root)) {
     const result = run(command, args, { cwd, stdio: 'inherit', env });
     if (result.status !== 0) return result.status ?? 1;
   }
+  // npm keeps the `resolved` URLs already in the lockfile, so rewrite any that came from a private mirror.
+  normalizeLockfileRegistry(join(root, 'website', 'package-lock.json'));
   return 0;
 }
 

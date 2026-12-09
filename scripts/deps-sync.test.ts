@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -130,6 +130,23 @@ describe('syncWebsiteLockfiles', () => {
     expect(calls[0].args).toEqual(['install', '--lockfile-only', '--ignore-scripts']);
     expect(calls[1].args).toContain('--package-lock-only');
     expect(calls.every(c => c.registry === 'https://registry.npmjs.org/')).toBe(true);
+  });
+
+  it('rewrites private-mirror resolved URLs left in the npm lockfile after the steps run', () => {
+    const root = mkdtempSync(join(tmpdir(), 'depssync-'));
+    try {
+      mkdirSync(join(root, 'website'));
+      const lockPath = join(root, 'website', 'package-lock.json');
+      const lock = { packages: { 'node_modules/x': { resolved: 'https://registry.example.invalid/m/x/-/x-1.0.0.tgz', integrity: 'sha512-z' } } };
+      writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+      expect(syncWebsiteLockfiles({ root, run: () => ({ status: 0 }) })).toBe(0);
+      expect(JSON.parse(readFileSync(lockPath, 'utf8')).packages['node_modules/x']).toEqual({
+        resolved: 'https://registry.npmjs.org/x/-/x-1.0.0.tgz',
+        integrity: 'sha512-z'
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('stops at the first failing step and returns its status', () => {
