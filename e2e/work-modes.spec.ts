@@ -209,12 +209,9 @@ test('View More contains actions and removed pages return to Customize view', as
     .replace('app.slots.navPanel({', `app.slots.navPanel({
       id: 'report', title: 'Fixture report', icon: 'LayoutDashboard', placement: 'sidebar',
       component: () => h('h1', {}, 'Fixture report page')
-    }); app.slots.navPanel({`)
-    .replace('experimental_workMode: { sidebar: Sidebar }', `experimental_workMode: {
-      sidebar: Sidebar, destinations: [{ id: 'overview', label: 'Overview' }, { id: 'review', label: 'Review', visible: false }]
-    }`);
+    }); app.slots.navPanel({`);
   writeFileSync(appPath, source);
-  const app = await launchApp(home, options);
+  const app = await launchApp(home, recordsOptions);
   try {
     const page = app.window;
     await page.setViewportSize({ width: 1440, height: 850 });
@@ -228,7 +225,10 @@ test('View More contains actions and removed pages return to Customize view', as
     await more.click();
     await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
     await menu.getByRole('menuitem', { name: 'Customize view' }).click();
-    await expect(available.getByRole('checkbox', { name: 'Show Review in sidebar' })).not.toBeChecked();
+    const editor = page.getByRole('region', { name: 'Customize view' });
+    await expect(editor).toBeVisible();
+    await expect(editor.getByRole('tab', { name: 'Advanced', selected: true })).toBeVisible();
+    await expect(available.getByRole('checkbox', { name: 'Show Fixture report in sidebar' })).not.toBeChecked();
     await reportChoice.check();
     await page.getByRole('button', { name: 'Save view', exact: true }).click();
 
@@ -238,9 +238,9 @@ test('View More contains actions and removed pages return to Customize view', as
     await report.click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Remove from View' }).click();
     await expect(report).toHaveCount(0);
-    await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records\/overview$/);
+    await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records$/);
     await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).viewProfilePreferences
-      ?.entries['work-mode-fixture/records']?.destinations.find(row => row.id === 'panel:work-mode-fixture/report')?.visible)).toBe(false);
+      ?.entries['local-records']?.destinations.find(row => row.id === 'panel:work-mode-fixture/report')?.visible)).toBe(false);
     await page.reload();
     await expect(rail.getByRole('textbox', { name: 'Fixture search' })).toBeVisible();
     await more.click();
