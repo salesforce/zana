@@ -71,8 +71,6 @@
   min-height: 0;
 }
 .app-shell:is(.sidebar-is-collapsed, [data-mobile='true']) .profile-editor-main { grid-column: 1 / -1; }
-.shell-route-area { display: contents; }
-.shell-route-area[hidden] { display: none; }
 .profile-editor {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;

@@ -923,18 +923,17 @@ function AppShell() {
       </>}
       </MobileNavDrawer>
       <MobileShellReporter unread={unreadInbox} />
-      {/* Keep route panels mounted while the editor replaces their visible grid content. */}
-      <main className="shell-main" inert={mobileNavigation.isCompact && mobileNavigation.drawerOpen}>
-        <div className="shell-route-area" hidden={editingView} inert={basicUnsupported || editingView}>
-          <HashNavigationScroll />
-          <ProfileBinding.Provider value={profilesEnabled ? workModes.binding : undefined}>
-            <AppRoutes suggestionsEnabled={suggestionsEnabled} profileSetup={workModes.showSetup ? <ProfileSetup shell={workModes} /> : undefined} />
-          </ProfileBinding.Provider>
-        </div>
-        {editingView && <div className="profile-editor-main">
-          <WorkModeEditor {...workModes} />
-        </div>}
+      {/* Panels remain direct children so the collapsed grid and sheet styles still apply.
+          Keep them mounted while editing to preserve their content and native browser tabs. */}
+      <main className="shell-main" hidden={editingView} inert={basicUnsupported || editingView || (mobileNavigation.isCompact && mobileNavigation.drawerOpen)}>
+        <HashNavigationScroll />
+        <ProfileBinding.Provider value={profilesEnabled ? workModes.binding : undefined}>
+          <AppRoutes suggestionsEnabled={suggestionsEnabled} profileSetup={workModes.showSetup ? <ProfileSetup shell={workModes} /> : undefined} />
+        </ProfileBinding.Provider>
       </main>
+      {editingView && <div className="profile-editor-main" role="main" inert={mobileNavigation.isCompact && mobileNavigation.drawerOpen}>
+        <WorkModeEditor {...workModes} />
+      </div>}
       {basicUnsupported && <BasicUnsupportedDestination />}
       {/* The global Agents sidebar can open the shared launcher while no project
           workspace is mounted. Keep one host here for every non-project route;
