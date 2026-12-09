@@ -88,7 +88,13 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   const create = (name: string) => page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
     data: { method: 'create', args: { name, personality: 'A local preview bot.' } }
   });
-  for (let index = 1; index <= 12; index++) expect((await create(`Sidebar Bot ${index}`)).ok()).toBe(true);
+  const fixtureBotCount = 12;
+  for (let index = 1; index <= fixtureBotCount; index++) expect((await create(`Sidebar Bot ${index}`)).ok()).toBe(true);
+  const bots = await botsRpc(page, 'list') as Array<{ name: string }>;
+  expect(bots.map(bot => bot.name)).toEqual(expect.arrayContaining(['Zana', 'Zana Helper']));
+  const botCount = fixtureBotCount + 2;
+  expect(bots).toHaveLength(botCount);
+  const remainingWhenMinimized = `Show more ${botCount - 1} left`;
   await expect(section).toHaveCount(1);
   await expect(page.locator('.sidebar--global').getByRole('region', { name: 'Pinned bots', exact: true })).toHaveCount(0);
   const rows = section.locator('.project-terminal-row');
@@ -113,7 +119,7 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await expect(divider).toBeVisible();
   await divider.press('Home');
   await expect(rows).toHaveCount(1);
-  await expect(showMore).toHaveAccessibleName('Show more 12 left');
+  await expect(showMore).toHaveAccessibleName(remainingWhenMinimized);
   await expect(botBody).toHaveAttribute('data-sidebar-collection-intrinsic-height', /^\d/);
   await expect(sidebar.getByTestId('sidebar-navigation')).toHaveCSS('scrollbar-width', 'none');
   await expect(botBody).toHaveCSS('scrollbar-width', 'none');
@@ -148,13 +154,13 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await expect.poll(() => rows.count()).toBeGreaterThan(1);
   const rowsBeforeMore = await rows.count();
   await showMore.click();
-  const revealed = Math.min(13, rowsBeforeMore * 2);
+  const revealed = Math.min(botCount, rowsBeforeMore * 2);
   await expect(rows).toHaveCount(revealed);
   await expect(rows.nth(rowsBeforeMore)).toBeFocused();
   await divider.press('Home');
   await expect(rows).toHaveCount(revealed);
   const inlineFewer = section.getByRole('button', { name: 'Show fewer' });
-  const pagination = revealed < 13 ? showMore : inlineFewer;
+  const pagination = revealed < botCount ? showMore : inlineFewer;
   await expect(pagination).toBeInViewport({ ratio: 1 });
   await botBody.evaluate(list => { list.scrollTop = 0; });
   const paginationTop = (await pagination.boundingBox())!.y;
@@ -162,7 +168,7 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await page.mouse.wheel(0, 100);
   await expect.poll(() => botBody.evaluate(list => list.scrollTop)).toBeGreaterThan(0);
   expect((await pagination.boundingBox())!.y).toBeCloseTo(paginationTop, 0);
-  if (revealed < 13) {
+  if (revealed < botCount) {
     await expect(inlineFewer).toHaveCount(0);
     await organizeBots(page).press('Enter');
     await section.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Show fewer' }).press('Enter');
@@ -170,7 +176,7 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
     await inlineFewer.press('Enter');
   }
   await expect(rows).toHaveCount(1);
-  await expect(showMore).toHaveAccessibleName('Show more 12 left');
+  await expect(showMore).toHaveAccessibleName(remainingWhenMinimized);
   await divider.press('End');
   await expect.poll(() => rows.count()).toBeGreaterThan(1);
   await divider.press('Home');
@@ -182,7 +188,7 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   const resized = await divider.getAttribute('aria-valuenow');
   await page.reload();
   await expect(divider).toHaveAttribute('aria-valuenow', resized!);
-  await expect(showMore).toHaveAccessibleName('Show more 12 left');
+  await expect(showMore).toHaveAccessibleName(remainingWhenMinimized);
   await divider.press('ArrowUp');
   await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeLessThan(Number(resized));
   await divider.dblclick();
