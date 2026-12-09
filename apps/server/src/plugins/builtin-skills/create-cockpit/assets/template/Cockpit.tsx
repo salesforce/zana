@@ -1,4 +1,3 @@
-import { CalendarDays } from 'lucide-react';
 import { useState } from 'react';
 import { CalendarAgenda, calendarAgendaPresentation, type CalendarAgendaClient } from '@zana-ai/zcc-ui/calendar-agenda';
 import { CockpitCanvas, type CanvasLayout } from '@zana-ai/zcc-ui/cockpit-canvas';
@@ -123,7 +122,7 @@ export function DemoCockpit({ viewId = 'demo' }: { viewId?: string }) {
           </section> },
         { id: 'agenda', title: 'Agenda', minWidth: 235, minHeight: 310, render: size =>
           <CalendarAgenda client={calendar} serviceName="Demo calendar" defaultSourceId="team"
-            icon={<CalendarDays size={18} aria-hidden="true" />} presentation={calendarAgendaPresentation(size)} /> },
+            presentation={calendarAgendaPresentation(size)} /> },
         { id: 'milestones', title: 'Milestones', minWidth: 225, minHeight: 125, render: () =>
           <section className="demo-card" aria-label="Milestones">
             <header><h2>Milestones</h2><p>Next 7 days</p></header>
