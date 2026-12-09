@@ -43,27 +43,52 @@ export function findNonPublicResolved(lock) {
   return bad;
 }
 
-/** npm package name for a lockfile `packages` key such as `node_modules/a/node_modules/@s/b`. */
-function packageNameFromKey(key) {
-  const marker = 'node_modules/';
-  const at = key.lastIndexOf(marker);
-  return at === -1 ? '' : key.slice(at + marker.length);
+/**
+ * Registry package name encoded in a tarball URL: the one or two (scoped)
+ * path segments before `/-/`. Read from the URL, not the lockfile key, because
+ * an npm alias key (`node_modules/string-width-cjs`) differs from the package.
+ */
+function packageNameFromTarball(resolved) {
+  let pathname;
+  try {
+    pathname = new URL(resolved).pathname;
+  } catch {
+    return '';
+  }
+  const at = pathname.lastIndexOf('/-/');
+  if (at === -1 || !pathname.endsWith('.tgz')) return '';
+  const segments = pathname.slice(0, at).split('/').filter(Boolean);
+  const last = segments.pop();
+  if (!last) return '';
+  return segments.at(-1)?.startsWith('@') ? `${segments.pop()}/${last}` : last;
 }
 
 /** Public tarball URL for a package whose `resolved` ends in `<name>/-/<file>.tgz`, or null when it cannot be derived. */
-export function publicTarballUrl(key, resolved) {
-  const name = packageNameFromKey(key);
+export function publicTarballUrl(entry) {
+  const resolved = entry?.resolved;
+  const name = packageNameFromTarball(resolved);
   const file = typeof resolved === 'string' ? resolved.split('/').pop() : '';
-  if (!name || !file || !file.endsWith('.tgz')) return null;
+  if (!name || !file) return null;
   return `${PUBLIC_REGISTRY}${name}/-/${file}`;
+}
+
+/**
+ * Package keys in a parsed pnpm-lock.yaml whose `resolution.tarball` is off the
+ * public allowlist. Takes decoded YAML, so quoted scalars are checked as the
+ * URLs they are. Reports keys only, never the host.
+ */
+export function findNonPublicPnpmTarballs(lock) {
+  return Object.entries(lock?.packages ?? {})
+    .filter(([, entry]) => typeof entry?.resolution?.tarball === 'string' && !isAllowedResolved(entry.resolution.tarball))
+    .map(([key]) => key);
 }
 
 /** Rewrite non-public `resolved` URLs to the public registry. Returns the number rewritten; `integrity` is never touched. */
 export function normalizeLockResolved(lock) {
   let rewritten = 0;
-  for (const [key, entry] of Object.entries(lock?.packages ?? {})) {
+  for (const entry of Object.values(lock?.packages ?? {})) {
     if (!entry || isAllowedResolved(entry.resolved)) continue;
-    const url = publicTarballUrl(key, entry.resolved);
+    const url = publicTarballUrl(entry);
     if (url) {
       entry.resolved = url;
       rewritten += 1;

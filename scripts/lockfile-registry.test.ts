@@ -44,7 +44,26 @@ describe('lockfile registry', () => {
     expect(l.packages['node_modules/a/node_modules/dep'].resolved).toBe('https://registry.npmjs.org/dep/-/dep-3.0.0.tgz');
     expect(l.packages['node_modules/@scope/pkg'].integrity).toBe('sha512-b');
     expect(registry.findNonPublicResolved(l)).toEqual(['node_modules/odd']);
-    expect(registry.publicTarballUrl('', 'x.tgz')).toBeNull();
+    expect(registry.publicTarballUrl({ resolved: 'x.tgz' })).toBeNull();
+    expect(registry.publicTarballUrl({ resolved: `${PRIVATE}x/download` })).toBeNull();
+  });
+
+  it('derives the package from the tarball URL, so an npm alias key is not used', () => {
+    const l = { packages: { 'node_modules/string-width-cjs': { resolved: `${PRIVATE}string-width/-/string-width-4.2.3.tgz`, integrity: 'sha512-d' } } };
+    registry.normalizeLockResolved(l);
+    expect(l.packages['node_modules/string-width-cjs'].resolved).toBe('https://registry.npmjs.org/string-width/-/string-width-4.2.3.tgz');
+  });
+
+  it('checks decoded pnpm tarballs, including values that were quoted in the YAML', () => {
+    const lock = {
+      packages: {
+        'ok@1.0.0': { resolution: { integrity: 'sha512-e' } },
+        'pub@1.0.0': { resolution: { tarball: 'https://registry.npmjs.org/pub/-/pub-1.0.0.tgz' } },
+        'priv@1.0.0': { resolution: { tarball: `${PRIVATE}priv/-/priv-1.0.0.tgz` } }
+      }
+    };
+    expect(registry.findNonPublicPnpmTarballs(lock)).toEqual(['priv@1.0.0']);
+    expect(registry.findNonPublicPnpmTarballs({})).toEqual([]);
   });
 
   it('normalizes a file in place, preserving format, and ignores a missing file', () => {

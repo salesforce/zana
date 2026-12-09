@@ -11,11 +11,12 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs script without type declarations
 import { checkWebsiteLockfiles } from './deps-sync.mjs';
 // @ts-expect-error plain .mjs script without type declarations
-import { findNonPublicResolved, isAllowedResolved } from './lockfile-registry.mjs';
+import { findNonPublicPnpmTarballs, findNonPublicResolved } from './lockfile-registry.mjs';
 
 describe('website lockfiles', () => {
   it('agree with website/package.json (run `pnpm deps:sync` to fix)', () => {
@@ -38,8 +39,7 @@ describe('lockfile registries', () => {
 
   it('pnpm-lock.yaml names no tarball outside the public registry', () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-    const text = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
-    const hosts = [...text.matchAll(/tarball:\s*(\S+)/gu)].map(m => m[1]);
-    expect(hosts.filter(url => !isAllowedResolved(url))).toEqual([]);
+    const lock = yaml.load(readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8'));
+    expect(findNonPublicPnpmTarballs(lock)).toEqual([]);
   });
 });
