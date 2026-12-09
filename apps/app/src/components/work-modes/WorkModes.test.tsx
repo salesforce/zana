@@ -172,9 +172,9 @@ it('shows installed role suggestions, opens a general chat and edits only the cu
   expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toEqual([{contributorId:'sample',botId:'b'},{contributorId:'sample',botId:'a'}]);
   click('Plans');await waitFor(()=>expect(open).toHaveBeenCalledWith('sample','b'));
   await waitFor(()=>expect(screen.getByTestId('path').textContent).toContain('bot-main'));
-  profileMenu('Sales');click('FDE');
+  profileMenu('Sales');click('Support');
   expect(screen.getByRole('button',{name:'Prep',exact:true})).toBeTruthy();
-  profileMenu('FDE');click('Sales');click('Edit pinned bots');click('Unpin Plans');click('Unpin Prep');click('Save view');
+  profileMenu('Support');click('Sales');click('Edit pinned bots');click('Unpin Plans');click('Unpin Prep');click('Save view');
   expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toEqual([]);
   click('Edit pinned bots'); click('Restore suggestions');click('Save view');
   expect(profileCatalogue().find(p=>p.id===key)?.pinnedBots).toBeUndefined();await screen.findByRole('button',{name:'Prep',exact:true});
@@ -285,8 +285,8 @@ it('commits an explicit per-window choice while plugin registration is still pen
   profileMenu('Engineering');click('Sales');
   expect(currentWindowProfile()).toBe('salesforce/sales');
   expect(screen.getByTestId('profile').textContent).toBe('Sales');
-  profileMenu('Sales');click('FDE');
-  expect(currentWindowProfile()).toBe('salesforce/fde');
+  profileMenu('Sales');click('Support');
+  expect(currentWindowProfile()).toBe('salesforce/support');
 });
 
 it('uses an existing deep link before plugin registration, limits external profile opens to enabled windows and keeps native Engineering copies',async()=>{
@@ -302,57 +302,12 @@ it('uses an existing deep link before plugin registration, limits external profi
   expect(screen.getByLabelText('View: Build').parentElement?.hasAttribute('open')).toBe(false);
 });
 
-it('opens the FDE workbench when Salesforce is enabled and customizes a personal copy', async () => {
-  mocks.panels = [];
+it('offers Sales and Support starter views while FDE is paused', () => {
   mount();
-  expect(readDefaultProfile()).toBe(ENGINEERING.id);
   profileMenu('Engineering');
-  click('FDE');
-  await path('/extensions/plugins?profileSetup=1');
-  expect(screen.getByRole('heading', { name: 'Set up FDE' })).toBeTruthy();
-  expect(screen.getByRole('link', { name: 'Open plugin' }).getAttribute('href')).toBe('/extensions/plugins/salesforce');
-
-  profileMenu('FDE');
-  click('Customize view');
-  expect(screen.queryByRole('checkbox', { name: 'Show record context' })).toBeNull();
-  click('Cancel');
-
-  const destinations = [
-    { id: 'overview', label: 'Project home' }, { id: 'agentforce', label: 'Agentforce Studio' },
-    { id: 'data', label: 'Data' }, { id: 'apex', label: 'Apex & logs' }, { id: 'deployments', label: 'Deployments' },
-  ];
-  const panel: PluginNavPanelRegistration = {
-    ...sales, id: 'fde', title: 'FDE',
-    experimental_workMode: { sidebar: () => null, destinations, supportsRecordContext: false },
-  };
-  act(() => {
-    mocks.panels = [sales, panel];
-    for (const listener of mocks.notify) listener();
-  });
-  await path('/plugins/salesforce/fde/overview');
-  const rail = screen.getByRole('navigation', { name: 'FDE navigation' });
-  expect(within(rail).getByRole('region', { name: 'Machines' })).toBeTruthy();
-  expect(within(rail).getAllByRole('link').map(link => link.textContent)).toEqual([
-    'Project home', 'Agentforce Studio', 'Data', 'Apex & logs', 'Deployments', 'Inbox',
-  ]);
-
-  profileMenu('FDE');
-  click('Duplicate view');
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Show Machines and Projects in sidebar' }));
-  expect(screen.queryByRole('checkbox', { name: 'Show record context' })).toBeNull();
-  click('Customize with AI');
-  click('Review Studio proposal');
-  await screen.findByRole('list', { name: 'Proposed changes' });
-  click('Apply to editor');
-  click('Create view');
-  await path('/plugins/salesforce/fde/agentforce');
-  expect(screen.getByTestId('profile').textContent).toBe('Agent delivery');
-  expect(screen.queryByRole('region', { name: 'Machines' })).toBeNull();
-  expect(readDefaultProfile()).toBe(ENGINEERING.id);
-  profileMenu('Agent delivery');
-  click('FDE');
-  await path('/plugins/salesforce/fde/overview');
-  expect(screen.getByRole('region', { name: 'Machines' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Sales', exact: true })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Support', exact: true })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'FDE', exact: true })).toBeNull();
 });
 
 it('opens borrowed sidebar records in the current view with isolated paths and connections', async () => {
