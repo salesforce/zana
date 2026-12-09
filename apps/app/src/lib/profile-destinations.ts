@@ -53,8 +53,10 @@ function modePages(profile: ViewProfile, owner: PluginWorkMode): ProfileDestinat
   return declared.map(page => {
     const id = modeDestinationId(profile.provider, owner.key, page.id);
     const href = registration.destinations ? pluginDestination(owner, page.id, connection) : owner.href;
+    const defaultBasicHome = own && page.id === registration.basicHome;
     return { id, label: page.label, icon: page.icon ?? owner.panel.icon, href: href ?? unavailableDestination(id),
-      available: !!href, visible: own && page.visible !== false, group: owner.panel.title, owner, localPageId: page.id };
+      available: !!href, visible: own && page.visible !== false, group: owner.panel.title, owner, localPageId: page.id,
+      ...(defaultBasicHome && { basic: true, defaultBasicHome }) };
   });
 }
 
@@ -98,7 +100,8 @@ export function profileDestinations(
     if (panel.experimental_workMode && panel.placement === 'unlisted') continue;
     const path = panel.path ?? panel.id;
     const native = navPanelListsInSidebar(panel.placement);
-    const defaultBasicHome = panel.experimental_basicHomeFor === profile.id;
+    const defaultBasicHome = panel.experimental_basicHomeFor === profile.id
+      || panel.experimental_basicHomeFor === profile.provider;
     const href = panel.placement === 'extensions' ? getExtensionsHubPageRoutePath({ pluginId: panel.pluginId, pageId: path })
       : getPluginPanelRoutePath({ pluginId: panel.pluginId, path });
     supplied.push({ id: 'panel:' + panel.pluginId + '/' + panel.id, label: panel.experimental_profileBots ? panel.title + ' directory' : panel.title, icon: panel.icon, href,

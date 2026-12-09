@@ -302,3 +302,85 @@ npm version or git commit and asks for confirmation.
 
 Plugin panels mount in `.module-panel-slot`. Do not set `grid-column` on the
 root; fill 100% and put `max-width` only on an inner reading-width wrapper.
+
+### Cockpits
+
+Set `experimental_workMode.basicHome` to the destination ID for a cockpit
+that should open by default in Basic. Users can choose a different Basic home
+for their View.
+
+Use the bundled `create-cockpit` skill for a View with movable, resizable cards.
+Its runnable starter has a summary, work queue, milestones, and sample Calendar
+Agenda. Scaffold it into a new directory and use `npm install` and `npm run dev`
+to preview it. The same component is mounted by the Zana plugin entry.
+
+Use `CockpitCanvas` from `@zana-ai/zcc-ui/cockpit-canvas`. Give each card a stable
+ID, title, minimum size, and render function. Use `createCockpitLayout` for a
+summary and two responsive card columns, or supply your own wide and narrow
+rectangles. Use a namespaced `storageKey` for the View. Keep the
+geometry and ID for cards that are temporarily hidden. The canvas saves layouts,
+shows move and resize grips in Hand mode, and owns keyboard arrangement, panning, zoom,
+Fit, Undo, and Reset.
+
+In a cockpit with a calendar, render `CalendarAgenda` and set its presentation
+with `calendarAgendaPresentation(size)` using the dimensions passed to the
+card's render function. This keeps the agenda interactive and readable at each
+size. Refresh a standalone plugin's snapshot with
+`node scripts/sync-cockpit-ui.mjs <plugin>/vendor/zcc-ui`. Add `--check` to verify it.
+
+### Calendar agendas
+
+Use `CalendarAgenda` from `@zana-ai/zcc-ui/calendar-agenda` for calendars in
+Views and plugins. Engineering and Sales both use this component.
+
+```tsx
+import { CalendarAgenda, type CalendarAgendaClient } from '@zana-ai/zcc-ui/calendar-agenda';
+
+const client: CalendarAgendaClient = {
+  listSources: () => [{ id: 'team', label: 'Team calendar' }],
+  readAgenda: (_sourceId, { start, end }) => readTeamCalendar(start, end)
+};
+
+export function TeamCalendar() {
+  return <CalendarAgenda client={client} serviceName="Team calendar" defaultSourceId="team" />;
+}
+```
+
+Return a `CalendarAgendaResult` from the reader. The range uses Unix milliseconds
+with an exclusive end. Opening an event shows its date, time, and source in a
+dialog. Pass `href` for the original event, `meetingHref` for the join action,
+and `location` or plain-text `description` when the provider supplies them.
+Keep the client stable across renders. Set `preferenceKey` when Views should share
+a selected source. Pass an `icon` for provider branding. Use `presentation="list"`
+in a narrow or short widget to keep meeting titles and times readable while sharing
+the same date controls and event details.
+
+Use the optional `supplement` for a second meeting source on the same timeline.
+Pass a stable reader for the selected day, a source label, and an optional
+`eventHref` to open the original event. The agenda reads the sources independently
+so meetings from one remain available when the other connection needs attention.
+
+For installed Calendar connector plugins, use the same export’s
+`createPluginCalendarClient(callPluginRpc, builtInSource)` adapter. It discovers
+the provider's `desktop.calendarSource` declaration and uses its
+`desktop.calendarAgenda` and `desktop.connect` RPCs. Independently built plugins
+can refresh their local `@zana-ai/zcc-ui` snapshot by running
+`node scripts/sync-calendar-ui.mjs <plugin>/vendor/zcc-ui` from the Zana checkout.
+Add `--check` to verify that the snapshot matches the shared source.
+
+The component follows the agenda pattern below.
+
+- Open on the current local day. Provide a selectable seven-day strip,
+  previous and next week controls, and a **Today** button. Put the source picker
+  beside the agenda heading. Use **Now** to jump to the current time.
+- Place all-day events above a scrollable timeline with 48 pixels per hour.
+  Draw timed events at their start time. Short events show the title and time
+  on one line so the agenda can show more of the day. Keep enough height for
+  labels near midnight, put overlapping meetings in side-by-side lanes, and
+  mark the current time on today’s timeline.
+- Let users select an event to read its full title and time. Keep date
+  navigation and event details keyboard-accessible, and check the layout at
+  narrow pane widths.
+- Use local day boundaries for calendar reads so daylight-saving changes retain
+  the correct hours. Keep loading, empty, connection, and retry states visible
+  within the agenda card.

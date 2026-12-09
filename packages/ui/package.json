@@ -31,6 +31,16 @@
       "types": "./src/terminal-palettes.ts",
       "source": "./src/terminal-palettes.ts",
       "default": "./src/terminal-palettes.ts"
+    },
+    "./calendar-agenda": {
+      "types": "./src/calendar-agenda.tsx",
+      "source": "./src/calendar-agenda.tsx",
+      "default": "./src/calendar-agenda.tsx"
+    },
+    "./cockpit-canvas": {
+      "types": "./src/cockpit-canvas.tsx",
+      "source": "./src/cockpit-canvas.tsx",
+      "default": "./src/cockpit-canvas.tsx"
     }
   },
   "scripts": {

@@ -63,6 +63,8 @@ export interface PluginWorkModeRegistration {
   destinationPath?(id: string, connectionId?: string): string;
   /** Return the destination IDs that can open a related subpath, such as a record or filtered list. */
   destinationForPath?(subPath: string): string | readonly string[] | undefined;
+  /** Destination to open in Basic by default. A saved View can override it. */
+  basicHome?: string;
   listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
 }
 
@@ -1547,6 +1549,11 @@ function validateWorkMode(kind: string, mode: PluginWorkModeRegistration): Plugi
       if (label.length > 80) throw new Error(`${kind}: destination label too long`);
       return { id: destination.id, label, ...(typeof destination.visible === 'boolean' ? { visible: destination.visible } : {}), ...(typeof destination.icon === 'string' ? { icon: destination.icon } : {}) };
     });
+  }
+  if (mode.basicHome !== undefined) {
+    const home = value.destinations?.find(destination => destination.id === mode.basicHome);
+    if (!home || home.visible === false) throw new Error(`${kind}: basicHome must name a visible work mode destination`);
+    value.basicHome = home.id;
   }
   for (const key of ['destinationPath', 'destinationForPath', 'listConnections'] as const) {
     if (mode[key] !== undefined && typeof mode[key] !== 'function') throw new Error(`${kind}: invalid work mode ${key}`);

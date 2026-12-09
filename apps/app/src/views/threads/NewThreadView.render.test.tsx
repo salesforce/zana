@@ -39,9 +39,10 @@ describe('NewThreadView', () => {
     const input = screen.getByTestId('composer');
     const actions = screen.getByTestId('actions');
     const selectedProject = composer.props?.project;
-    expect(document.querySelector('.aurora-grid')).toBeTruthy();
+    const background = document.querySelector('.new-thread-view > .aurora-grid');
+    expect(background?.getAttribute('aria-hidden')).toBe('true');
     act(() => setBasicUiMode('basic'));
-    expect(document.querySelector('.aurora-grid')).toBeNull();
+    expect(document.querySelector('.new-thread-view > .aurora-grid')).toBe(background);
     expect(screen.getByTestId('composer')).toBe(input);
     expect(screen.getByTestId('actions')).toBe(actions);
     expect(actions.parentElement?.hidden).toBe(true);
@@ -49,7 +50,7 @@ describe('NewThreadView', () => {
     expect(composer.props?.project).toBe(selectedProject);
     expect(composer.props).toMatchObject({ allowLegacyAgent: true, draftScope: 'new-thread', composerProjectId: undefined, initialHostId: undefined });
     act(() => setBasicUiMode('advanced'));
-    expect(document.querySelector('.aurora-grid')).toBeTruthy();
+    expect(document.querySelector('.new-thread-view > .aurora-grid')).toBe(background);
     expect(actions.parentElement?.hidden).toBe(false);
     expect(screen.getByTestId('composer')).toBe(input);
     expect(composer.props?.project).toMatchObject({ id: 'p2' });

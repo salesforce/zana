@@ -1,0 +1,115 @@
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { test, expect } from './fixtures/app.js';
+
+const exec = promisify(execFile);
+test.use({ initialConfig: { sponsorPromptDismissed: true, pluginFolderInstallEnabled: true } });
+
+test('a fresh cockpit plugin reuses canvas and agenda interactions', async ({ app, home }) => {
+  test.setTimeout(100_000);
+  const root = resolve(process.env.ZCC_E2E_APP_ROOT ?? '.');
+  const id = 'delivery-cockpit';
+  const title = 'Delivery cockpit';
+  const project = join(home, id);
+  const resources = await app.electron.evaluate(() => process.resourcesPath);
+  const shippedSkill = join(resources, 'builtin-skills/create-cockpit/scripts/scaffold.mjs');
+  const sourceSkill = join(root, 'apps/server/src/plugins/builtin-skills/create-cockpit/scripts/scaffold.mjs');
+  await exec(process.execPath, [existsSync(shippedSkill) ? shippedSkill : sourceSkill, project, title]);
+
+  // Use the workspace's pinned dependencies inside the isolated fixture.
+  const modules = join(project, 'node_modules');
+  mkdirSync(join(modules, '@zana-ai'), { recursive: true });
+  for (const pkg of ['react', 'react-dom', 'lucide-react']) {
+    symlinkSync(realpathSync(join(root, 'packages/ui/node_modules', pkg)), join(modules, pkg), 'junction');
+  }
+  symlinkSync(join(project, 'vendor/zcc-ui'), join(modules, '@zana-ai/zcc-ui'), 'junction');
+  const shippedCli = join(resources, 'zcc-cli/bin/zcc');
+  const cli = existsSync(shippedCli) ? shippedCli : join(root, 'packages/cli/dist/bin/zcc');
+  const page = app.window;
+  const env = {
+    ...process.env, HOME: home, ZCC_DATA_DIR: join(home, '.zcc'), ZCC_SERVER_URL: new URL(page.url()).origin,
+    ZCC_SESSION_ID: undefined, ZCC_SESSION_TOKEN: undefined,
+    ZCC_SKIP_PLUGIN_NPM: '1', NODE_PATH: '', ESBUILD_BINARY_PATH: '',
+  };
+  await exec(process.execPath, [cli, 'plugin', 'build'], { cwd: project, env });
+  await exec(process.execPath, [cli, 'plugin', 'install', '.'], { cwd: project, env });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const openCockpit = () => page.locator('.nav-item', { hasText: title }).first().click();
+  await openCockpit();
+  const canvas = page.getByRole('region', { name: 'Delivery canvas' });
+  const agenda = canvas.getByRole('region', { name: 'Demo calendar' });
+  const event = agenda.getByRole('button', { name: /^Release handoff/ });
+
+  async function openEvent() {
+    await event.click();
+    const detail = page.getByRole('dialog', { name: 'Release handoff' });
+    await expect(detail.getByRole('link', { name: 'Join meeting' })).toHaveAttribute('href', 'https://example.com/meeting');
+    await expect(detail.getByText(/Confirm rollout owners/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+  }
+
+  const work = canvas.locator('[data-block="work"]');
+  const calendar = canvas.locator('[data-block="agenda"]');
+  const size = () => calendar.evaluate(node => parseFloat((node as HTMLElement).style.height));
+  const moveGrip = canvas.getByRole('button', { name: 'Move Work queue' });
+  const resizeGrip = canvas.getByRole('button', { name: 'Resize from bottom Agenda' });
+  const plane = canvas.locator('.zcc-canvas-plane');
+  const camera = () => plane.evaluate(node => (node as HTMLElement).style.transform);
+  const transform = () => work.evaluate(node => (node as HTMLElement).style.transform);
+
+  await expect(agenda.getByRole('region', { name: 'Day timeline' })).toBeVisible();
+  await openEvent();
+  await work.hover();
+  await expect(moveGrip).toHaveCount(0);
+  await expect(resizeGrip).toHaveCount(0);
+  const originalWork = await transform();
+  const originalHeight = await size();
+
+  async function drag(grip: typeof moveGrip, dx: number, dy: number) {
+    await grip.hover();
+    const bounds = (await grip.boundingBox())!;
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 5 });
+    await page.mouse.up();
+  }
+
+  await page.getByRole('button', { name: 'Hand tool' }).click();
+  await drag(moveGrip, 24, 20);
+  await expect.poll(transform).not.toBe(originalWork);
+  const movedWork = await transform();
+  await drag(resizeGrip, 0, -155);
+  await expect.poll(size).toBe(originalHeight - 155);
+  await expect(agenda.getByRole('region', { name: 'Day agenda list' })).toBeVisible();
+  await openEvent();
+
+  const beforePan = await camera();
+  const panKey = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await page.keyboard.down(panKey);
+  try {
+    await drag(resizeGrip, 40, 24);
+  } finally {
+    await page.keyboard.up(panKey);
+  }
+  await expect.poll(camera).not.toBe(beforePan);
+  expect(await size()).toBe(originalHeight - 155);
+  await page.getByRole('button', { name: 'Select tool' }).click();
+  await work.hover();
+  await expect(moveGrip).toHaveCount(0);
+
+  const fit = page.getByRole('button', { name: 'Fit all cards' });
+  await fit.click();
+  await expect(fit).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  if (!await canvas.isVisible()) await openCockpit();
+  await expect(fit).toHaveAttribute('aria-pressed', 'true');
+  expect(await transform()).toBe(movedWork);
+  expect(await size()).toBe(originalHeight - 155);
+  await expect(agenda.getByRole('region', { name: 'Day agenda list' })).toBeVisible();
+});
