@@ -1,6 +1,6 @@
 import { basicSidebarOrderSchema, isViewPage, profileBotPinsSchema, viewProviderSettingsSchema, type ProfileBotRef, type ViewProfilePreferences, type ViewProviderSettings } from '@zana-ai/zcc-domain';
 import { applicationTabId, readApplicationTabs } from './application-tabs.js';
-import { STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
+import { RETIRED_STARTER_VIEW_IDS, STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
 import { PROFILE_PROJECTS_ID } from '../components/sidebarNavOrder.js';
 
 export interface ViewProfileTemplate {
@@ -33,7 +33,6 @@ export function isViewCollection(params: URLSearchParams): boolean {
   const collection = params.get('collection');
   return collection === 'views' || collection === 'profiles';
 }
-const retiredSupportViewId = 'salesforce/support';
 const maxProfiles = 64;
 const maxSavedLayoutSize = 160_000;
 const isText = (value: unknown, max = 200): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
@@ -103,7 +102,7 @@ export function replaceLocalProfilePreferences(snapshot: ViewProfilePreferences)
     const value = JSON.stringify({ ...normalize(entry), connectionId: entry.connectionId, providerSettings: entry.providerSettings, source: entry.source });
     if (localStorage.getItem(prefix + id) !== value) { localStorage.setItem(prefix + id, value); changed = true; }
   }
-  const selection = snapshot.defaultId && snapshot.defaultId !== retiredSupportViewId ? snapshot.defaultId : ENGINEERING.id;
+  const selection = snapshot.defaultId && !RETIRED_STARTER_VIEW_IDS.has(snapshot.defaultId) ? snapshot.defaultId : ENGINEERING.id;
   if (readDefaultProfile() !== selection) { localStorage.setItem(defaultKey, selection); changed = true; }
   if (changed) window.dispatchEvent(new Event(changeEvent));
 }
@@ -112,7 +111,7 @@ export function profileCatalogue(): ViewProfile[] {
   const starters = STARTER_VIEW_PROFILES.map(template => ({ ...normalize(template), id: template.provider }));
   const profiles = new Map([ENGINEERING, ...starters].map(profile => [profile.id, profile]));
   for (const row of persistedProfiles()) {
-    if (row.id !== retiredSupportViewId) profiles.set(row.id, row);
+    if (!RETIRED_STARTER_VIEW_IDS.has(row.id)) profiles.set(row.id, row);
   }
   return [...profiles.values()];
 }
@@ -120,7 +119,7 @@ export function profileCatalogue(): ViewProfile[] {
 export function readDefaultProfile(): string {
   try {
     const id = localStorage.getItem(defaultKey);
-    return id && id !== retiredSupportViewId ? id : ENGINEERING.id;
+    return id && !RETIRED_STARTER_VIEW_IDS.has(id) ? id : ENGINEERING.id;
   } catch { return ENGINEERING.id; }
 }
 
@@ -250,7 +249,7 @@ export function rememberProfileAttention(tabId: string, projectId: string, profi
 export function currentWindowProfile(): string {
   try {
     const id = sessionStorage.getItem(currentKey);
-    return id && id !== retiredSupportViewId ? id : readDefaultProfile();
+    return id && !RETIRED_STARTER_VIEW_IDS.has(id) ? id : readDefaultProfile();
   } catch { return ENGINEERING.id; }
 }
 export function rememberWindowProfile(id: string) {
