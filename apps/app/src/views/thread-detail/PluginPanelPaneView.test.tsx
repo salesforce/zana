@@ -9,6 +9,7 @@ const slots = vi.hoisted(() => ({
     id: string;
     path?: string;
     generation: number;
+    experimental_basicHomeFor?: string;
     component: (props: PluginNavPanelProps) => unknown;
   }>,
   modules: [] as Array<{ id: string; title: string; loadError?: string }>
@@ -66,6 +67,22 @@ describe('PluginPanelPaneView', () => {
     }}><PluginPanelPaneView pluginId="records" panelPath="queue" subPath="today" /></ProfileBinding.Provider>);
     expect(html('records/queue')).toContain('test-org');
     expect(html('records/archive')).toContain('unbound');
+    slots.panels = [];
+  });
+
+  it('gives a plugin’s Basic home the active View connection only when it matches', () => {
+    slots.panels = [{
+      pluginId: 'records',
+      id: 'today',
+      generation: 1,
+      experimental_basicHomeFor: 'records/queue',
+      component: ({ viewProfile }) => <span>{viewProfile?.connectionId ?? 'unbound'}</span>
+    }];
+    const render = (provider: string) => renderToStaticMarkup(<ProfileBinding.Provider value={{
+      provider, binding: { id: 'personal', connectionId: 'support-org', showContext: false, setConnection() {} }
+    }}><PluginPanelPaneView pluginId="records" panelPath="today" subPath="" /></ProfileBinding.Provider>);
+    expect(render('records/queue')).toContain('support-org');
+    expect(render('records/archive')).toContain('unbound');
     slots.panels = [];
   });
 
