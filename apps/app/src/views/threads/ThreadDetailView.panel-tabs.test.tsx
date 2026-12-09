@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach,expect,it,vi } from 'vitest';
 import type { BotReplySource } from '../../components/thread/secondary-panel/BotReplyDraft.js';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
-const h=vi.hoisted(() => ({botHome:false,botSend:vi.fn(),openBotReply:null as ((id: string | undefined, title: string, source?: BotReplySource) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),close:vi.fn(),closeTab:vi.fn(async () => {}),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
+const h=vi.hoisted(() => ({botHome:false,primaryAssistant:false,botSend:vi.fn(),openBotReply:null as ((id: string | undefined, title: string, source?: BotReplySource) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),close:vi.fn(),closeTab:vi.fn(async () => {}),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:vi.fn(async () => ({branchName:null})),pullRequest:vi.fn(async () => ({pullRequest:null}))},terminals:{create:h.createTerminal},threads:{get:h.get,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
 vi.mock('../../lib/product-ws.js',() => ({subscribeProductReconnect:(fn:any) => {h.reconnect=fn;return h.off;}}));
@@ -28,7 +28,7 @@ vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({row
 vi.mock('../../components/thread/ThreadWorkspaceBanner.js',() => ({ThreadWorkspaceBanner:() => null}));
 vi.mock('../../components/thread/ThreadDetailOverflow.js',() => ({ThreadDetailOverflow:({onOpenTools}: { onOpenTools?: () => void }) => onOpenTools ? <button onClick={onOpenTools}>Open tools from agent actions</button> : null}));
 vi.mock('../../components/thread/ThreadDetailSearch.js',() => ({ThreadDetailSearch:() => null}));
-vi.mock('../../components/thread/timeline/ThreadBanners.js',() => ({ThreadDetailHeading:({title}:any) => <h1>{title}</h1>,ThreadDetailActions:({children}:any) => children,ThreadPromptModeCard:() => null,ThreadStatusBadge:() => null,ThreadTodoCard:() => null}));
+vi.mock('../../components/thread/timeline/ThreadBanners.js',() => ({ThreadDetailHeading:({title, metadata}:any) => <><h1>{title}</h1>{metadata}</>,ThreadDetailActions:({children}:any) => children,ThreadPromptModeCard:() => null,ThreadStatusBadge:() => null,ThreadTodoCard:() => null}));
 vi.mock('../../components/thread/timeline/ComposerStackCards.js',() => ({BackgroundCommandsCard:() => null,ModelFallbackCard:() => null,PromptContextBanner:() => null,QueuedMessagesCard:() => null}));
 vi.mock('../../components/thread/pending-interactions/ChildThreadPendingBanners.js',() => ({ChildThreadPendingBanners:() => null}));
 vi.mock('../../plugins/PluginThreadHeaderActions.js',() => ({PluginThreadHeaderActions:() => null}));
@@ -46,7 +46,7 @@ vi.mock('./useBotConversation.js', async original => ({
   ...await original<typeof import('./useBotConversation.js')>(),
   useBotConversation: (_threadId: string, _owner: string, open: NonNullable<typeof h.openBotReply>) => {
     h.openBotReply = open;
-    return { bot: h.botHome ? { home: true } : null, feed: { posts: [] }, sendReply: h.botSend };
+    return { bot: h.botHome ? { home: true } : null, isPrimaryAssistant: h.primaryAssistant, feed: { posts: [] }, sendReply: h.botSend };
   }
 }));
 vi.mock('../../components/thread/secondary-panel/PanelAgentTab.js', () => ({
@@ -59,7 +59,7 @@ import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots
 import { readThreadRecentItems } from '../../components/thread/secondary-panel/threadRecentItems.js';
 import { ThreadDetail } from './ThreadDetailView.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
-afterEach(() => {cleanup();setBasicUiMode('advanced');vi.clearAllMocks();h.botHome=false;h.openBotReply=null;h.dockEnabled=false;h.basicCompact=false;h.compact=false;h.bottomProps=null;h.browserProps=[];localStorage.clear();});
+afterEach(() => {cleanup();setBasicUiMode('advanced');vi.clearAllMocks();h.botHome=false;h.primaryAssistant=false;h.openBotReply=null;h.dockEnabled=false;h.basicCompact=false;h.compact=false;h.bottomProps=null;h.browserProps=[];localStorage.clear();});
 
 const tabs = [
   { id: 't-new', kind: 'new-tab', title: 'New Tab' },
@@ -103,6 +103,19 @@ it('shows each side-panel tab kind and tells a plugin tab its surface and tab id
   expect(screen.getByText('No environment is attached to this agent.')).toBeTruthy();
 });
 
+
+it('omits project metadata for the built-in Zana conversation', async () => {
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Bot chat', status: 'idle', createdAt: 1 } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  setBasicUiMode('basic');
+  const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
+  const view = render(content());
+  await screen.findByRole('heading', { name: 'Bot chat' });
+  expect(view.container.querySelector('.basic-thread-project')?.textContent).toBe('Conversation');
+  h.primaryAssistant = true;
+  view.rerender(content());
+  expect(view.container.querySelector('.basic-thread-project')).toBeNull();
+});
 
 it('quick-add appends tools to the chosen dock and reports terminal creation failures', async () => {
   h.dockEnabled = true;

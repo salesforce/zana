@@ -158,6 +158,15 @@ it('retries unavailable feed data, loads older posts, and refreshes for matching
   await waitFor(() => expect(open).toHaveBeenCalledWith('topic','Bot · Scheduled update', { sourceSeq: 42 }));
 });
 
+it('uses the Zana logo for assistant messages on Home', async () => {
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot'
+    ? { home: true, id: 'b', name: 'Zana', isPrimaryAssistant: true }
+    : { posts: [update], more: false });
+  render(<Chat />);
+  const message = await screen.findByRole('article', { name: update.text });
+  expect(message.querySelector('.bot-post-avatar[title="Zana"] .zana-brand-icon')).toBeTruthy();
+});
+
 it('identifies Zana on a reply thread while keeping the bot feed on Home', async () => {
   rpc.mockResolvedValue({ id: 'b', name: 'Zana', isPrimaryAssistant: true, topicTitle: 'Follow-up' });
   const { result } = renderHook(() => useBotConversation('reply', 'bots', open));

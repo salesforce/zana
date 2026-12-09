@@ -745,6 +745,17 @@ it('lists jobs and memory in the library tab', async () => {
   screen.getByText('Routines');
 });
 
+it('keeps the built-in assistant logo and identity in bot settings', async () => {
+  const assistant = { ...scout, id: 'primary', name: 'Zana', isPrimaryAssistant: true as const };
+  route({ list: () => [assistant] });
+  const { container } = render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
+  expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Name' })).readOnly).toBe(true);
+  expect(container.querySelector('.bt-av.zcc-product-avatar')).toBeTruthy();
+  expect(screen.queryByText('Color', { exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Delete bot/ })).toBeNull();
+});
+
 it('saves only changed settings, resyncs untouched fields and deletes the bot', async () => {
   let bots: any[] = [scout, { ...scout, id: 'other', name: 'Other', providerId: 'codex', model: 'm' }];
   route({
@@ -972,7 +983,8 @@ it('opens real paged bot memories from Overview and recovers after Memory is una
 });
 
 it('shows each scoped bot’s avatar and live status, opens its thread and filters by name', async () => {
-  let rows = [scout, fresh, { ...scout, id: 'other', name: 'Remote', projectId: 'p2' }];
+  let rows = [scout, fresh, { ...scout, id: 'other', name: 'Remote', projectId: 'p2' },
+    { ...scout, id: 'primary', name: 'Zana', isPrimaryAssistant: true as const, mainThreadId: 'built-in-home' }];
   route({ list: () => rows, openThread: () => ({ threadId: 't1' }) });
   const cleanupIds = vi.fn();
   const props = { searchQuery: '', activeThreadId: 't1', projectIds: ['p1'], openThread: vi.fn(), registerThreads: vi.fn(() => cleanupIds) };
@@ -988,6 +1000,7 @@ it('shows each scoped bot’s avatar and live status, opens its thread and filte
   await within(row).findByText('Working');
   expect(row.querySelector('.bt-av[data-state="working"]')).toBeTruthy();
   expect(screen.queryByText('Remote')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Zana', exact: true })).toBeNull();
   expect(props.registerThreads).toHaveBeenCalledWith(['t1']);
   clickAfterEffects(row);
   await waitFor(() => expect(props.openThread).toHaveBeenCalledWith('t1'));
@@ -1088,7 +1101,7 @@ it('reports failed pin updates without opening a chat or changing the pin', asyn
   const actions = await screen.findByRole('button', { name: 'Actions for Scout' });
   const menu = () => screen.getByRole('dialog', { name: 'Actions for Scout' });
   fireEvent.contextMenu(screen.getByRole('button', { name: 'Scout', exact: true }));
-  expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' }));
+  await waitFor(() => expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' })));
   fireEvent.keyDown(menu(), { key: 'Escape' });
   expect(document.activeElement).toBe(actions);
   expect(actions.getAttribute('aria-expanded')).toBe('false');

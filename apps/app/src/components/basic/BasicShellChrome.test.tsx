@@ -101,6 +101,29 @@ describe('Basic conversation navigation', () => {
     fireEvent.click(assistant);
     await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/one'));
   });
+  it('keeps the current chat when a pending Zana open finishes after navigation', async () => {
+    let finishOpen!: (threadId: string) => void;
+    const open = vi.fn().mockRejectedValueOnce('offline').mockReturnValueOnce(new Promise<string>(resolve => { finishOpen = resolve; }));
+    slots.panels = [{
+      id: 'directory', pluginId: 'example', title: 'Bots', icon: 'Bot', generation: 1, component: () => null,
+      experimental_profileBots: { open, list: async () => [
+        { id: 'primary', name: 'Zana', projectId: 'p1', primaryInBasic: true }
+      ] }
+    }];
+    const onNavigate = vi.fn();
+    render(<MemoryRouter><BasicConversationSidebar onNavigate={onNavigate} /><RouteProbe /><LinkToThread /></MemoryRouter>);
+    const assistant = await screen.findByRole('button', { name: 'Zana' });
+    fireEvent.click(assistant);
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not open the conversation.');
+    fireEvent.click(assistant);
+    expect(assistant.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(screen.getByRole('link', { name: 'Open thread directly' }));
+    await act(async () => { finishOpen('zana-home'); });
+    expect(screen.getByTestId('route').textContent).toBe('/threads/two');
+    expect(assistant.getAttribute('aria-busy')).toBe('false');
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
   it('keeps conversations collapsed after reopening the drawer and shows results during search', () => {
     data.threads = [thread('one'), thread('two', { title: 'Website outline' })];
     const drawer = (open: boolean) => <MemoryRouter><MobileNavDismiss.Provider value={() => {}}>
