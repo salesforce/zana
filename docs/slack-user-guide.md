@@ -48,7 +48,7 @@ An existing internal channel can keep its normal name and purpose and use **Defa
 
 This does not create or rename a channel. You can connect more than one existing channel to Default Project. Channel members can see its posted answers, while only your linked identity controls your jobs. Shared/external channels remain excluded. Unconnected internal channels offer a Project picker instead of silently selecting Default Project.
 
-**Live verified on 30 September 2026:** [#test-channel-by-gui](https://internal-sbx.slack.com/archives/C0C6M1UARDW/p1790800521518869?thread_ts=1790800521.518869&cid=C0C6M1UARDW) was connected to Default Project through this settings form. A mention returned `DEFAULT-PROJECT-OK-27`; a follow-up asking to add 15 to the remembered number returned `42`. Both used the same Zana session and replied in the original channel thread. The mapping remains configured for the linked owner.
+**Live verified on 30 September 2026:** a test channel was connected to Default Project through this settings form. A mention returned `DEFAULT-PROJECT-OK-27`; a follow-up asking to add 15 to the remembered number returned `42`. Both used the same Zana session and replied in the original channel thread. The mapping remains configured for the linked owner.
 
 **Harness/model choices were live-verified on 2 October 2026:** a task selected Cursor → grok-4.6 and returned “Harness selection works” in Slack, while the Project default remained Codex → gpt-6-astra.
 
@@ -275,7 +275,7 @@ Automated two-owner routing and access tests pass. A trial with two real people 
 
 ## Try it now in the sandbox
 
-The existing [#zana-slackbot-test channel](https://app.slack.com/client/E04SQG1CF60/C0C5MT2QJAJ) is connected to the `slack-bridge-demo` Project for the currently linked owner. Send:
+In a private channel connected to one of your Projects (see [Import the Projects you want in Slack](#2-import-the-projects-you-want-in-slack) above), the linked owner can try it. Send:
 
 ```text
 @Zana Give me a one-sentence greeting and share it here. Do not modify files or run commands.

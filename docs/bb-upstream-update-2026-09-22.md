@@ -6,7 +6,7 @@ not a merge of BB's main branch or a deployment to the installed application.
 
 ## Source and scope
 
-- Fetched `origin` in `/Users/grebmann/zcc-workspace/bb` and independently confirmed
+- Fetched `origin` in `<bb-checkout>` and independently confirmed
   the reported range: `068711b42047b2487d9214782035cba2b708d00f` →
   `18960354e462d514c0d6071ba1ed0f8f2acd625c`.
 - That range contains **70 commits**, touching 546 files. The 47,067 added and

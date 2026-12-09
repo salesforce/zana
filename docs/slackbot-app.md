@@ -32,31 +32,21 @@ Each call resolves the active Slack identity → Connect account → account-own
 
 `request_id` is an idempotency key, separate from the JSON-RPC ID. It must be unique for new work and unchanged on retries. Duplicate concurrent requests cannot admit twice; changed arguments return a conflict. Cloud records last 30 days (up to 2,000 per link); the local ledger independently retains the job. An interrupted cloud dispatch becomes **needs review**, never an automatic resend. Status can recover local acceptance after a lost response. A definitely offline request is **not started**. There is no offline wake-up queue or automatic machine fallback. Changing computer links does not migrate jobs.
 
-## Live activation — BT Internal Sandbox
+## Live activation
 
-The integration is live in **BT Internal Sandbox** (`T04SR5XV56X`, enterprise `E04SQG1CF60`) through app **Zana** (`A0C5F0XK3TP`). Heroku release v68 is running with the sandbox app ID, team ID, bot token and signing secret. Event subscriptions for `app_mention` and `app_home_opened`, interactivity, Home, `/zana`, and the signed MCP endpoint are enabled; Socket Mode remains disabled. The MCP snapshot shows `zana_connect`, `zana_list_projects`, `zana_launch_job`, and `zana_job_status`.
+The integration was verified live in a Slack sandbox workspace. Event subscriptions for `app_mention` and `app_home_opened`, interactivity, Home, `/zana`, and the signed MCP endpoint were enabled; Socket Mode stayed disabled. The MCP snapshot shows `zana_connect`, `zana_list_projects`, `zana_launch_job`, and `zana_job_status`.
 
-Slack user `U08GAPUDHNF` linked `grebmann.zana-ide.com` to `grebmann-ltmmfjc.internal.salesforce.com` through the account-owned Connect flow and approved access locally. Zana for Slack reports `Connected`. Private channel `#zana-slackbot-test` (`C0C5MT2QJAJ`) contains only the operator and Zana app and maps to Project `slack-bridge-demo` on that computer with Codex / `gpt-6-astra` and concise Slack answers.
+A Slack user linked their Zana domain to a computer through the account-owned Connect flow and approved access locally. Zana for Slack reported `Connected`. A private test channel containing only the operator and the Zana app mapped to a Project on that computer with Codex and concise Slack answers.
 
-The live acceptance test completed on 30 September 2026. Slackbot first called `zana_list_projects`, confirmed the exact mapping, then called `zana_launch_job` once with a task that prohibited commands and file changes. Local admission created one thread, the request settled, and Slack confirmed the root, status, and answer deliveries. The private thread contains the exact final answer: **“Slackbot Zana integration verified.”**
+The live acceptance test completed on 30 September 2026. Slackbot first called `zana_list_projects`, confirmed the exact mapping, then called `zana_launch_job` once with a task that prohibited commands and file changes. Local admission created one thread, the request settled, and Slack confirmed the root, status, and answer deliveries. The private thread contained the exact final answer: **“Slackbot Zana integration verified.”**
 
-A production compatibility issue found during activation is fixed in `website/slack/api.mjs`: this Slack workspace ignores or rejects JSON arguments for simple Web API read methods such as `users.conversations` and `conversations.info`, so those methods use form encoding while view and message writes retain structured JSON. Release v65 contains the fix and the focused service tests cover both membership reads.
+A production compatibility issue found during activation is fixed in `website/slack/api.mjs`: some Slack workspaces ignore or reject JSON arguments for simple Web API read methods such as `users.conversations` and `conversations.info`, so those methods use form encoding while view and message writes retain structured JSON. Focused service tests cover both membership reads.
 
 Multi-user behavior is implemented through separate Slack identity → account/domain → computer links. Before announcing broad availability, repeat the live test with a second person, their own Zana account/domain, and a separate private test channel.
 
 Selective Project import creates a private `zana-<project-name>` channel only for an explicitly chosen Project. Optional prefixes are supported; a stable suffix is added only when Slack reports a naming collision. The owner selects one default machine, provider, model and answer-sharing policy. Existing channels are retained. The hosted proxy rejects public channels, names without the Zana marker, foreign invitees, and mutations of channels created by another account link.
 
-The first live sync completed for all 38 Projects exposed by the connected desktop. Slack visibly lists the generated `zana-…` channels together; opening `#zana-grebmann-spike-design-f6b4eb` confirmed it is private and contains only the linked owner plus Zana. Slack custom sidebar sections are personal and have no app API, so the common prefix provides consistent grouping and each user may move the channels into their own Zana section.
-
-### Internal Slack support findings — 30 September 2026
-
-Start with [#slack-app-approvals](https://salesforce.enterprise.slack.com/archives/C071ANXT0UV). The [official process canvas](https://salesforce.enterprise.slack.com/docs/T026QPGMQ/F072J11V60Z) asks people to follow the channel process, avoid tagging reviewers, and avoid DMs until required information is complete. It recommends Slack Sandbox via the Okta **Slack Sandbox (New)** tile for testing. The channel details identify Jake Emens as its manager.
-
-[Evelin Castro Medina](https://salesforce.enterprise.slack.com/team/U0AA0TETYDB) handled a closely matching installation failure in [this August 11 thread](https://salesforce-internal.slack.com/archives/C071ANXT0UV/p1786455251121829?thread_ts=1785065112.965009). She explained that sandbox apps auto-approve and instructed the requester to select **Salesforce SandBox** when creating the app. The requester confirmed resolution. [September 7 guidance](https://salesforce-internal.slack.com/archives/C071ANXT0UV/p1788750435499299?thread_ts=1787960615.579779) repeats the sandbox auto-approval expectation. These sources do not prove why our account is blocked; verify the correct sandbox identity and account access before assuming a manual review is required.
-
-Suggested support question (draft only; not sent):
-
-> Zana app A0C5F0XK3TP was created under Internal-Sandbox T04SR5XV56X (BT Internal Sandbox), but Slack says my account cannot install apps and offers Request to Workspace Install. Your guidance says sandbox apps auto-approve. Could you confirm whether this is the correct sandbox workspace and whether my account needs different installation permissions? This is for testing Slackbot-triggered local agent jobs with synthetic data.
+The first live sync completed for every Project exposed by the connected desktop. Slack lists the generated `zana-…` channels together, and each is private and contains only the linked owner plus Zana. Slack custom sidebar sections are personal and have no app API, so the common prefix provides consistent grouping and each user may move the channels into their own Zana section.
 
 ## Verification
 

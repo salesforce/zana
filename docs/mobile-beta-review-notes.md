@@ -31,7 +31,7 @@ For full connected-feature review, provide a separately approved reviewer enviro
 
 ## Publisher setup
 
-- Approved Expo owner/project: `grebmann/zana-mobile`, EAS UUID `3b4e4124-5a4b-41a0-acf9-25ca4bab8fca`.
+- Approved Expo owner/project: `<expo-account>/zana-mobile`, EAS UUID `<expo-project-id>`.
 - Approved Apple Developer team: `S7RVD35N33`.
 - App Store Connect record: `Zana-ide`, numeric app ID `6817069720`, intended bundle identifier `ai.zana.mobile`.
 

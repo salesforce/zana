@@ -33,7 +33,7 @@ The editor fixture now activates its window, explicitly selects and clears the e
 
 ## Release boundary
 
-The public address `https://grebmann.zana-ide.com/` returned HTTP 200 with successful TLS verification during this follow-up. That is only a reachability/certificate check. No production deployment or Cloudflare change was made here.
+The public address `https://<your-domain>.zana-ide.com/` returned HTTP 200 with successful TLS verification during this follow-up. That is only a reachability/certificate check. No production deployment or Cloudflare change was made here.
 
 An authenticated trial on two physical machines is still required for account isolation, revocation, reconnect, primary restart and rollback. A second accessible machine has been requested. Local two-daemon tests cannot substitute for that trial. Complete release qualification of the wider, heavily modified checkout is also outside this focused gap-fix sign-off.
 
