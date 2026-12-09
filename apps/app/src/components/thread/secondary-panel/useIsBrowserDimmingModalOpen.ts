@@ -20,7 +20,7 @@ export function useIsBrowserDimmingModalOpen(browserRef: RefObject<HTMLElement |
     if (!browser) return;
     const document = browser.ownerDocument;
     const scan = () => {
-      setOpen(Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(
+      setOpen(!!browser.closest('[hidden]') || Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(
         // The inspector containing this browser is its host, not an occluder.
         // Other overlays (including nested/portalled dialogs) still hide it.
         (overlay) => !overlay.contains(browser) && isDisplayed(overlay)
