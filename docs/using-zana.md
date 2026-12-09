@@ -368,6 +368,8 @@ dependency audit, a morning digest. Scheduled runs report into the Inbox
 (folded as routine so they don't crowd the feed) and can notify you when they
 find something worth surfacing.
 
+Collapse the sidebar to give Scheduler more space in a narrow window.
+
 ---
 
 ## Settings worth knowing

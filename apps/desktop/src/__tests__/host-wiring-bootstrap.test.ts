@@ -39,6 +39,7 @@ const h = vi.hoisted(() => {
     menuTemplate: undefined as any,
     goalDeps: undefined as any,
     followupDeps: undefined as any,
+    schedulerDeps: undefined as Parameters<import('@zana-ai/zcc-server/services/scheduler/scheduler').SchedulerManager['setDeps']>[0] | undefined,
     lifecycleStore: undefined as any,
     lifecycleIntegration: undefined as any,
     lifecycleOverride: {} as Record<string, (...a: any[]) => any>,
@@ -292,7 +293,8 @@ vi.mock('../test-tap.js', () => ({
 
 const { GoalManager } = await import('@zana-ai/zcc-server/services/goals/goal-manager');
 const { FollowUpManager } = await import('@zana-ai/zcc-server/services/followups/followup-manager');
-for (const [klass, key] of [[GoalManager, 'goalDeps'], [FollowUpManager, 'followupDeps']] as const) {
+const { SchedulerManager } = await import('@zana-ai/zcc-server/services/scheduler/scheduler');
+for (const [klass, key] of [[GoalManager, 'goalDeps'], [FollowUpManager, 'followupDeps'], [SchedulerManager, 'schedulerDeps']] as const) {
   const original = (klass.prototype as any).setDeps;
   (klass.prototype as any).setDeps = function (deps: unknown) { (h as any)[key] = deps; return original.call(this, deps); };
 }
@@ -1671,6 +1673,37 @@ describe('host bootstrap wiring', () => {
       h.ptys.emit('exit', 'sound-visible', 0);
       expect(remove).toHaveBeenCalledWith('cli:sound-visible');
     } finally { observe.mockRestore(); remove.mockRestore(); }
+  });
+
+  it('forwards scheduled activity and checks local idle state before Scheduler auto-close', () => {
+    const session = sessionFixture({ id: 'scheduled-idle', projectId: project.id, profile: 'claude', scheduled: true });
+    h.ptys.sessions.set(session.id, session);
+    const observe = vi.spyOn(ctx().scheduler, 'onAgentStateChanged');
+    const idle = vi.spyOn(ctx().agentStatus, 'isCurrentlyIdle').mockReturnValue(true);
+    const apiError = vi.spyOn(ctx().apiErrorResume, 'restedOnApiError').mockReturnValue(false);
+    const projects = vi.spyOn(store, 'listProjects');
+    try {
+      ctx().agentStatus.emit('status', session.id, 'idle', 1);
+      expect(observe).toHaveBeenCalledWith(session.id);
+      const isLocallyIdle = h.schedulerDeps!.isLocallyIdle!;
+      const scheduledSession = h.ptys.getSession(session.id);
+      expect(isLocallyIdle(scheduledSession)).toBe(true);
+      expect(idle).toHaveBeenCalledWith(session.id);
+      idle.mockReturnValue(false);
+      expect(isLocallyIdle(scheduledSession)).toBe(false);
+
+      idle.mockReturnValue(true);
+      apiError.mockReturnValue(true);
+      expect(isLocallyIdle(scheduledSession)).toBe(false);
+
+      apiError.mockReturnValue(false);
+      projects.mockReturnValue([{ ...project, remote: { host: 'ssh-host' } }]);
+      expect(isLocallyIdle(scheduledSession)).toBe(false);
+      expect(isLocallyIdle({ ...scheduledSession, remoteToolProxy: true })).toBe(true);
+    } finally {
+      h.ptys.sessions.delete(session.id);
+      for (const spy of [observe, idle, apiError, projects]) spy.mockRestore();
+    }
   });
 
   it('holds peer messages and mail for an agent while it wraps up', async () => {
