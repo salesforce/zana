@@ -2,6 +2,8 @@
 
 Hook-capable scheduled runs with `autoCloseOnFinish` now use main-owned Task lifecycle state before closing a session.
 
+On an SSH-backed project, a supported agent sends its Stop hook through Zana’s SSH reverse tunnel, even when the scheduled session runs in the background. Zana closes the finished session so the next scheduled run can start. If the remote host rejects the forward, SSH exits and Scheduler records the failure. Enable remote MCP to let a scheduled Claude agent on SSH file a run report.
+
 1. Parent `Stop` with no pending Task children closes session immediately.
 2. Parent `Stop` with pending children marks run finished and defers close for up to 10 minutes.
 3. `SubagentStop` reducing count to zero does not close session. Parent can process child result, publish inbox/Slack output, and file `schedule_report`.

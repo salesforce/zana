@@ -688,6 +688,40 @@ describe('remote hooks over ssh -R reverse tunnel', () => {
     expect(remoteCmd).not.toContain('ZCC_OVERSEER_URL=');
   });
 
+  it.each([
+    { autoCloseOnFinish: true, remoteMcpEnabled: true },
+    { autoCloseOnFinish: true, remoteMcpEnabled: false },
+    { autoCloseOnFinish: false, remoteMcpEnabled: true }
+  ])('wires scheduled Claude callbacks with auto-close=$autoCloseOnFinish and remote MCP=$remoteMcpEnabled', ({ autoCloseOnFinish, remoteMcpEnabled }) => {
+    const session = ptys.create({
+      nativeToolPolicyRequired: false,
+      projectId: 'proj-remote',
+      profile: 'claude',
+      config: cfg({ tmuxScope: 'off', remoteMcpEnabled }),
+      remote: { host: 'devbox', user: 'svc', remotePath: '/work/p1' },
+      headless: true,
+      scheduled: true,
+      autoCloseOnFinish,
+      ...dims
+    });
+    const args = spawned[0].args;
+    const remoteCmd = args.at(-1) as string;
+    if (!autoCloseOnFinish) {
+      expect(args).not.toContain('-R');
+      expect(remoteCmd).not.toContain('ZCC_HOOK_URL=');
+      return;
+    }
+    const forward = args[args.indexOf('-R') + 1];
+    expect(forward).toMatch(/^\d+:127\.0\.0\.1:54321$/);
+    expect(args).toContain('ExitOnForwardFailure=yes');
+    const base = `http://127.0.0.1:${forward.split(':')[0]}`;
+    expect(remoteCmd).toContain(`ZCC_HOOK_URL='${base}/hook/stop/proj-remote/${session.id}'`);
+    expect(remoteCmd).toContain('"Stop":[{');
+    if (remoteMcpEnabled) expect(remoteCmd).toContain(`${base}/mcp/proj-remote/${session.id}/`);
+    else expect(remoteCmd).not.toContain('--mcp-config');
+    expect(remoteCmd).not.toContain('ZCC_FIRSTPROMPT_URL=');
+  });
+
   it('marks the session with an optimistic remoteTunnel posture when the -R forward is wired', () => {
     const session = ptys.create({
       nativeToolPolicyRequired: false,
