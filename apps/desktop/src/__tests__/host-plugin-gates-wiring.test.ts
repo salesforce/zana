@@ -21,9 +21,9 @@ vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({
   worktreeRoot: () => '/tmp/zcc-worktrees',
   worktreeTargetDir: () => '/tmp/zcc-worktrees/target'
 }));
-vi.mock('electron', () => ({
+vi.mock('electron', async () => ({
   safeStorage: { isEncryptionAvailable: () => false },
-  app: { on: () => {}, whenReady: () => new Promise(() => {}), getPath: () => '/tmp', setName: () => {}, requestSingleInstanceLock: () => true, quit: () => {} },
+  app: { on: () => {}, whenReady: () => new Promise(() => {}), getPath: (await import('./user-data-fixture.js')).createTestGetPath(), setName: () => {}, requestSingleInstanceLock: () => true, quit: () => {} },
   BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
   ipcMain: { handle: () => {}, on: () => {} }, dialog: { showMessageBox }, shell: {}, screen: {},
   Menu: { setApplicationMenu: () => {}, buildFromTemplate: () => ({}) },

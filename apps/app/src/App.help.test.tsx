@@ -559,11 +559,11 @@ it('switches the tab strip and sidebar to the selected view and opens setup for 
     const tabs = screen.getByTestId('thread-tabs-shell');
     const picker = within(tabs).getByLabelText('View: Engineering');
     fireEvent.click(picker);
-    fireEvent.click(within(tabs).getByRole('button', { name: 'FDE', exact: true }));
-    await screen.findByRole('heading', { name: 'Set up FDE' });
-    expect(tabs.getAttribute('data-profile')).toBe('salesforce/fde');
+    fireEvent.click(within(tabs).getByRole('button', { name: 'Support', exact: true }));
+    await screen.findByRole('heading', { name: 'Set up Support' });
+    expect(tabs.getAttribute('data-profile')).toBe('salesforce/support');
     expect(tabs.getAttribute('data-home')).toContain('profileSetup');
-    expect(screen.getByRole('navigation', { name: 'FDE navigation' })).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: 'Support navigation' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to Engineering' }));
     expect(within(tabs).getByLabelText('View: Engineering')).toBeTruthy();
     ui.unmount();

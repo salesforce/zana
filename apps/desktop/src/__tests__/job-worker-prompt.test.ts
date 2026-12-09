@@ -30,12 +30,12 @@ vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({
   worktreeTargetDir: (_p: unknown, slug: string) => `/tmp/zcc-worktrees/${slug}`
 }));
 
-vi.mock('electron', () => ({
+vi.mock('electron', async () => ({
   safeStorage: { isEncryptionAvailable: () => false },
   app: {
     on: () => {},
     whenReady: () => new Promise(() => {}),
-    getPath: () => '/tmp',
+    getPath: (await import('./user-data-fixture.js')).createTestGetPath(),
     setName: () => {},
     requestSingleInstanceLock: () => true,
     quit: () => {}
