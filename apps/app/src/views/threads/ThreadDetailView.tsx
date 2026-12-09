@@ -1139,14 +1139,20 @@ function ThreadDetailBody({
                 : undefined
             }
             status={!compact ? <ThreadStatusBadge status={status} waitingOnUser={awaitingUser} thinking={thinking} /> : null}
-            metadata={!mobileControlsTarget && Boolean(title) && <><span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span><span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}><ThreadDetailContext key={threadId} agent={{
-              providerId: threadProviderId,
-              model: threadModel,
-              projectName: project?.name ?? null,
-              machineName: executionLocation.machineName,
-              machineRemote: executionLocation.remote,
-              branchName: displayedBranch ?? null
-            }} /></span>{parentLink}</>}
+            metadata={!mobileControlsTarget && Boolean(title) && <>
+              {!botChat.isPrimaryAssistant && <span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span>}
+              <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}>
+                <ThreadDetailContext key={threadId} agent={{
+                  providerId: threadProviderId,
+                  model: threadModel,
+                  projectName: botChat.isPrimaryAssistant ? null : project?.name ?? null,
+                  machineName: executionLocation.machineName,
+                  machineRemote: executionLocation.remote,
+                  branchName: displayedBranch ?? null
+                }} />
+              </span>
+              {parentLink}
+            </>}
           />
           <ThreadDetailActions target={mobileControlsTarget}>
             {(!mobileControlsTarget || mobileSearchOpen) && <ThreadDetailSearch

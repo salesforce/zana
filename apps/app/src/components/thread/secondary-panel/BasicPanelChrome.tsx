@@ -3,14 +3,15 @@ import { ArrowLeft, FileText, Maximize2, Minimize2, PanelRightClose, X } from 'l
 import { type ThreadSecondaryPanelState } from './threadSecondaryPanelState.js';
 
 /** Presentation only: an omitted tab remains owned and mounted by the native panel. */
-export function basicPanelTabSupported(kind: string): boolean {
-  return kind === 'file-preview' || kind === 'storage-preview' || kind === 'browser' || kind === 'plugin';
+export function basicPanelTabSupported({ kind, botReplySourceSeq }: { kind: string; botReplySourceSeq?: number }): boolean {
+  return kind === 'file-preview' || kind === 'storage-preview' || kind === 'browser' || kind === 'plugin'
+    || (kind === 'agent' && botReplySourceSeq !== undefined && botReplySourceSeq > 0);
 }
 
 export function basicPanelActiveSupported(state: ThreadSecondaryPanelState): boolean {
   if (state.activeId === 'info' || state.activeId === 'plan') return true;
   const active = state.tabs.find(tab => tab.id === state.activeId);
-  return active != null && basicPanelTabSupported(active.kind);
+  return active != null && basicPanelTabSupported(active);
 }
 
 export function BasicPanelChrome({ state, showInfo, showPlan, onSelectInfo, onSelectPlan, onActivateTab,
@@ -48,7 +49,7 @@ export function BasicPanelChrome({ state, showInfo, showPlan, onSelectInfo, onSe
         <button type="button" className="thread-secondary-tab-label" aria-pressed={state.activeId === 'plan'}
           onClick={onSelectPlan} data-testid="thread-plan-pin">Plan</button>
       </span> : null}
-      {state.tabs.filter(tab => basicPanelTabSupported(tab.kind)).map(tab => <span key={tab.id}
+      {state.tabs.filter(basicPanelTabSupported).map(tab => <span key={tab.id}
         className={`thread-secondary-tab${state.activeId === tab.id ? ' is-active' : ''}`}>
         <button type="button" className="thread-secondary-tab-label" title={tab.title}
           aria-pressed={state.activeId === tab.id} onClick={() => onActivateTab(tab.id)}>{tab.title}</button>

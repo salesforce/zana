@@ -37766,6 +37766,27 @@ a.thread-message-source-label:hover {
   min-height: 28px;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .thread-message-action > svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .thread-timeline-row .thread-message-actions,
+  .thread-timeline-row.is-user .thread-message-actions {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .thread-message-actions .thread-message-action {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 .thread-message-action:is(:hover, :focus-visible) {
   background: var(--bg-hover);
   color: var(--text-primary, var(--ink));
@@ -43735,6 +43756,7 @@ body.resizing-col .thread-secondary-resizer:active::after {
 .bot-post-byline time { font-size: 12px; color: var(--text-muted); }
 .bot-post-avatar { width: var(--bot-author-size); height: var(--bot-author-size); border-radius: 8px; display: inline-grid; place-items: center; background: var(--bg-elevated); color: var(--text-primary); }
 .bot-post-avatar svg { width: 62%; height: 62%; }
+.zcc-product-avatar { display: inline-block; flex-shrink: 0; color: var(--accent-blue); background-color: currentColor; mask: url('../assets/zana-glyph.svg') center / contain no-repeat; }
 .bot-post-avatar.is-bot { background: var(--accent-blue); color: white; }
 .bot-post-byline > .bot-post-avatar { position: absolute; inset-inline-start: calc(4px - var(--bot-author-gutter)); top: 1px; }
 .bot-post-day { margin: 0 0 16px calc(0px - var(--bot-author-gutter)); display: flex; align-items: center; gap: 12px; color: var(--text-muted); font-size: 12px; }

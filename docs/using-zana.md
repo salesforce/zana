@@ -61,6 +61,13 @@ links. In Basic, project names appear below conversation titles. Hover between
 and press **Up** or **Down**, to give either list more room. Double-click the
 divider to reset the saved split.
 
+Choose **Zana** above **New chat** in the main Basic sidebar to open your built-in
+assistant’s latest conversation. The header shows Zana’s name and logo.
+Hover over a message or focus its action buttons to see the compact toolbar.
+The toolbar stays visible on touch screens. Choose **Continue in thread** on
+an answer to draft a reply in the side panel. After you send it, **View thread**
+reopens the reply. Choose **New chat** to start a separate conversation.
+
 ## Custom views
 
 Choose **Engineering**, **FDE**, or **Sales** from the top bar. **Customize

@@ -26,9 +26,12 @@ function ref(args: Record<string, unknown>, field = 'bot'): string {
   return value;
 }
 
-export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: BotService, provisionHelper: () => Promise<void>): void {
+export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: BotService, provisionBuiltIns: () => Promise<void>): void {
   zcc.rpc.method('openProfileBot', raw => service.openProfileMainThread(ref(record(raw))));
-  zcc.rpc.method('profileDirectory', async () => (await service.store.list()).map(profileBot));
+  zcc.rpc.method('profileDirectory', async () => {
+    await provisionBuiltIns();
+    return (await service.store.list()).map(profileBot);
+  });
   zcc.rpc.method('recordThread', raw => {
     const args = record(raw);
     const send = args.send === undefined ? undefined : record(args.send);
@@ -36,7 +39,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
   });
   registerBotFiles(zcc, service);
   zcc.rpc.method('list', async () => {
-    await provisionHelper();
+    await provisionBuiltIns();
     return service.listViews();
   });
   zcc.rpc.method('activity', raw => {
@@ -63,7 +66,8 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     if (role.kind === 'thread') return null;
     if (args.profile === true) return service.view(role.bot);
     const { id, name, color } = role.bot;
-    return { id, name, color: color ?? defaultBotColor(id), ...(role.kind === 'main' && { home: true }), ...(role.kind === 'topic' && { topicTitle: role.title }) };
+    return { id, name, color: color ?? defaultBotColor(id), ...(role.bot.isPrimaryAssistant && { isPrimaryAssistant: true }),
+      ...(role.kind === 'main' && { home: true }), ...(role.kind === 'topic' && { topicTitle: role.title }) };
   });
   zcc.rpc.method('get', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
@@ -176,7 +180,15 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   await store.warm();
 
   const provisionHelper = await registerHelper(zcc, service);
-  await provisionHelper();
+  const provisionBuiltIns = async () => {
+    await provisionHelper();
+    const created = await store.provisionPrimaryAssistant(async () => {
+      const projects = await zcc.sdk.projects.list();
+      return projects.find(row => row.quickAgent)?.id;
+    }).catch((error: unknown) => zcc.log.warn(`could not provision Zana: ${errorMessage(error)}`));
+    if (created) service.changed(created);
+  };
+  await provisionBuiltIns();
 
   // configure (not contributeInstructions) so the first turn of a freshly
   // spawned bot thread is recognised from its spawn metadata.
@@ -188,7 +200,7 @@ export default async function plugin(zcc: ZccPluginApi): Promise<void> {
   registerBotTools(zcc, service);
   registerVault(zcc, service);
   registerProfileMemory(zcc, service);
-  registerRpc(zcc, service, provisionHelper);
+  registerRpc(zcc, service, provisionBuiltIns);
   const webhooks = new WebhookRoutines(zcc, service);
   zcc.http.route('POST', WEBHOOK_ROUTE, request => webhooks.receive(request));
   zcc.rpc.method('listWebhooks', raw => webhooks.list(ref(record(raw))));

@@ -156,7 +156,7 @@ const BODY: Record<BotShape, ReactNode> = {
  * Grok-style avatar: a colored body (shape picked per bot), eyes that blink and look around,
  * closed while the bot sleeps. `live` animates it always; otherwise it animates on list-row hover.
  */
-type BotIdentity = Pick<BotView, 'id' | 'name' | 'color'> & { topicTitle?: string };
+type BotIdentity = Pick<BotView, 'id' | 'name' | 'color' | 'isPrimaryAssistant'> & { topicTitle?: string };
 
 export function BotAvatar({ bot, size = 40, live = false }: { bot: BotIdentity | BotView; size?: number; live?: boolean }) {
   const state = 'mainThreadStatus' in bot ? botState(bot) : undefined;
@@ -164,6 +164,7 @@ export function BotAvatar({ bot, size = 40, live = false }: { bot: BotIdentity |
   const shape = defaultBotShape(bot.id);
   const asleep = state === 'asleep';
   const eye = state === 'working' ? 16 : 14;
+  if (bot.isPrimaryAssistant) return <span className="bt-av zcc-product-avatar" style={{ width: size, height: size }} aria-hidden="true" />;
   return (
     <span className={`bt-av${live ? ' is-live' : ''}`} style={{ width: size, height: size }} data-state={state} data-shape={shape} aria-hidden="true">
       <svg width={size} height={size} viewBox="0 0 100 100">
@@ -551,7 +552,7 @@ export function BasicBots({ viewPins, searchQuery, compact = false, activeThread
   const listRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLElement>(null);
   const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
-  const eligible = useMemo(() => bots.filter(bot => projectIds.includes(bot.projectId)), [bots, projectIds]);
+  const eligible = useMemo(() => bots.filter(bot => !bot.isPrimaryAssistant && projectIds.includes(bot.projectId)), [bots, projectIds]);
   useEffect(() => {
     const ids = eligible.flatMap(bot => bot.mainThreadId ? [bot.mainThreadId] : []);
     if (ids.length) return registerThreads(ids);
@@ -1587,13 +1588,13 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
       <form id={formId} className="settings-field" onSubmit={(event) => void save(event)} aria-label="Bot settings">
         <fieldset disabled={action.busy}>
           <Section label="Identity">
-            <div className="bt-form-row">
+            {!bot.isPrimaryAssistant && <div className="bt-form-row">
               <span className="bt-grow">Color</span>
               <ColorPicker value={form.color} savedColor={saved.color} onChange={color => update({ color })} />
-            </div>
+            </div>}
             <div className="bt-form-row">
               <span className="bt-grow">Name</span>
-              <input aria-label="Name" value={form.name} onChange={set('name')} />
+              <input aria-label="Name" value={form.name} onChange={set('name')} readOnly={bot.isPrimaryAssistant} />
             </div>
             <div className="bt-form-row bt-personality-field">
               <span>Personality and role<span className="bt-sub">Applies from the next turn</span></span>
@@ -1668,7 +1669,7 @@ function Settings({ bot, onDeleted, visible }: { bot: BotView; onDeleted(): void
           </Section>
         </fieldset>
       </form>
-      <DeleteBot bot={bot} onDeleted={onDeleted} />
+      {!bot.isPrimaryAssistant && <DeleteBot bot={bot} onDeleted={onDeleted} />}
       {(changed.length > 0 || action.busy || action.feedback) && (
         <div className="bt-savebar">
           <div className="bt-savebar-message">{action.feedback ?? (action.busy ? 'Saving changes…' : 'Unsaved changes')}</div>

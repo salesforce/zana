@@ -1233,6 +1233,56 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
   }
 });
 
+test('Basic opens the built-in Zana bot from above New chat', async ({ app }) => {
+  const page = app.window;
+  await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
+
+  const sidebar = page.getByTestId('basic-ui-sidebar');
+  const shortcut = sidebar.getByRole('button', { name: 'Zana', exact: true });
+  await expect(shortcut).toBeVisible();
+  await expect(shortcut.locator('xpath=following-sibling::*[1]')).toHaveText('New chat');
+  await shortcut.click();
+
+  const conversation = page.getByRole('region', { name: 'Bot conversation' });
+  await expect(conversation).toBeVisible();
+  const detail = page.getByTestId('thread-detail');
+  await expect(detail.getByRole('button', { name: 'Open Zana profile' }).locator('.zcc-product-avatar')).toBeVisible();
+  await expect(detail.locator('.thread-detail-header').getByText('Default Project', { exact: true })).toHaveCount(0);
+  const composer = detail.getByTestId('thread-command-input');
+  await expect(composer).toBeVisible();
+  const threadUrl = page.url();
+
+  const prompt = 'Draft a status update.';
+  const reply = 'Make it shorter.';
+  await composer.fill(prompt);
+  await detail.getByTestId('thread-command-send').click();
+  const question = conversation.getByRole('article').filter({ hasText: prompt }).first();
+  await expect(question.locator('.bot-post-byline').getByText('You', { exact: true })).toBeVisible();
+  const answer = conversation.getByRole('article').filter({ hasText: 'Response to: ' + prompt });
+  await question.hover();
+  const copyIcon = question.getByRole('button', { name: 'Copy message', exact: true }).locator('svg');
+  await expect(copyIcon).toHaveCSS('width', '13px');
+  await answer.hover();
+  await answer.getByRole('button', { name: 'Continue in thread' }).click();
+  const draft = page.getByRole('region', { name: 'Thread draft' });
+  await expect(draft).toBeVisible();
+  await draft.getByRole('textbox', { name: 'Reply in thread' }).fill(reply);
+  await draft.getByRole('button', { name: 'Send to thread' }).click();
+  const replyChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  await expect(replyChat.getByText('Response to: ' + reply, { exact: true })).toBeVisible();
+  await expect(replyChat.locator('.thread-detail-header').getByText('Default Project', { exact: true })).toHaveCount(0);
+  await page.getByTestId('thread-secondary-hide').click();
+  await answer.getByRole('button', { name: 'View thread' }).click();
+  await expect(replyChat.getByText(reply, { exact: true })).toBeVisible();
+  await page.getByTestId('thread-secondary-hide').click();
+
+  await sidebar.getByRole('link', { name: 'New chat' }).click();
+  await shortcut.click();
+  await expect(page).toHaveURL(threadUrl);
+  await expect(shortcut).toHaveAttribute('aria-current', 'page');
+});
+
 test('disables guide updates from Bots plugin settings and opens offline guide links', async ({ app }) => {
   const page = app.window;
   await page.getByRole('link', { name: 'Settings', exact: true }).click();

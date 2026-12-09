@@ -43,6 +43,7 @@ export function botConversationThreads(bot: Bot): string[] {
 export function profileBot(bot: Bot) {
   const template = profileTemplate(bot.templateKey);
   return { conversationThreadIds: botConversationThreads(bot), id: profileBotId(bot), name: bot.name, projectId: bot.projectId, color: bot.color,
+    ...(bot.isPrimaryAssistant && { primaryInBasic: true, mainThreadId: bot.mainThreadId }),
     ...(template && { templateKey: bot.templateKey, suggestedProfiles: template.profile ? [template.profile] : [] }),
     recordKinds: bot.recordKinds ?? template?.recordKinds ?? [] };
 }

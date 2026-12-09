@@ -690,7 +690,7 @@ describe('bots plugin', () => {
 
     const view = (await harness.callRpc('get', { bot: 'scout' })) as { bot: { mainThreadStatus: string }; jobs: unknown[] };
     expect(view.bot.mainThreadStatus).toBe('active');
-    expect((await harness.callRpc('list')) as unknown[]).toHaveLength(2);
+    expect((await harness.callRpc('list')) as unknown[]).toHaveLength(3);
   });
 
   it('serializes concurrent first contact into one main thread', async () => {
@@ -986,7 +986,7 @@ describe('zcc bots CLI', () => {
     expect(created.stdout).toContain('Created Release Scout (release-scout)');
     expect((await run('create', '--name', 'Other', '--project', 'proj-a', '--json')).stdout).toContain('"projectId": "proj-a"');
     expect((await run('list')).stdout).toContain('no thread yet');
-    expect(JSON.parse((await run('list', '--json')).stdout)).toHaveLength(3);
+    expect(JSON.parse((await run('list', '--json')).stdout)).toHaveLength(4);
 
     expect((await run('send', 'release-scout', 'hello', 'there')).stdout).toContain('Sent to Release Scout (thread t1)');
     expect((await harness.runCli(['send', 'other', 'hi'], { threadId: 'caller' })).exitCode).toBe(0);
@@ -1346,6 +1346,32 @@ describe('direct routine delivery', () => {
   });
 });
 
+describe('Zana in Basic', () => {
+  it('provisions the built-in assistant once and opens its ordinary bot conversation', async () => {
+    const { harness, host, spawns, sends } = await load();
+    const list = async () => await harness.callRpc('profileDirectory', {}) as Array<{
+      id: string; name: string; primaryInBasic?: boolean; mainThreadId?: string;
+    }>;
+    const assistants = (await list()).filter(bot => bot.primaryInBasic);
+    expect(assistants).toEqual([expect.objectContaining({ name: 'Zana', projectId: 'default' })]);
+    const assistant = assistants[0]!;
+    expect((await list()).filter(bot => bot.primaryInBasic)).toEqual(assistants);
+    const open = () => harness.callRpc('openProfileBot', { bot: assistant.id });
+    expect(await Promise.all([open(), open()])).toEqual(['t1', 't1']);
+    expect(await list()).toContainEqual(expect.objectContaining({ id: assistant.id, mainThreadId: 't1' }));
+    expect(await harness.callRpc('threadBot', { threadId: 't1' })).toMatchObject({ name: 'Zana', home: true, isPrimaryAssistant: true });
+    expect(spawns).toEqual([expect.objectContaining({ title: 'Zana', deferFirstTurn: true })]);
+    expect(sends).toEqual([]);
+    await expect(harness.callRpc('remove', { bot: 'Zana' })).rejects.toThrow('built in');
+    await expect(harness.callRpc('update', { bot: 'Zana', patch: { name: 'Other' } })).rejects.toThrow('named Zana');
+    const restarted = new BotStore(host.zcc.storage.kv);
+    const resolveProject = vi.fn();
+    await restarted.provisionPrimaryAssistant(resolveProject);
+    expect(resolveProject).not.toHaveBeenCalled();
+    expect((await restarted.list()).filter(bot => bot.isPrimaryAssistant)).toHaveLength(1);
+  });
+});
+
 describe('Zana Helper', () => {
   beforeEach(() => { vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline'))); });
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -1392,9 +1418,9 @@ describe('Zana Helper', () => {
 
   it('provisions an ordinary bot once and opens its main thread without sending a turn', async () => {
     const { harness, spawns, sends, instructions, configure, call, host } = await load();
-    expect(await harness.callRpc('list')).toEqual([expect.objectContaining({
+    expect(await harness.callRpc('list')).toEqual(expect.arrayContaining([expect.objectContaining({
       id: HELPER_ID, name: 'Zana Helper', projectId: 'default', mainThreadStatus: null
-    })]);
+    })]));
     expect(spawns).toEqual([]);
     const open = () => harness.callRpc('openThread', { bot: HELPER_ID });
     expect(await Promise.all([open(), open()])).toEqual([{ threadId: 't1' }, { threadId: 't1' }]);
@@ -1423,12 +1449,12 @@ describe('Zana Helper', () => {
     expect(instructions('t1')).toContain('bot_search_zana_guides');
 
     await harness.callRpc('remove', { bot: HELPER_ID, archiveThreads: false });
-    expect(await harness.callRpc('list')).toEqual([]);
+    expect(await harness.callRpc('list')).toEqual([expect.objectContaining({ name: 'Zana', isPrimaryAssistant: true })]);
     const restarted = new BotStore(host.zcc.storage.kv);
     const seed = vi.fn();
     await restarted.provisionHelper(seed);
     expect(seed).not.toHaveBeenCalled();
-    expect(await restarted.list()).toEqual([]);
+    expect(await restarted.list()).toEqual([expect.objectContaining({ name: 'Zana', isPrimaryAssistant: true })]);
   });
 
   it('waits for the Default Project and checks for it only until Helper is provisioned', async () => {
@@ -1439,7 +1465,10 @@ describe('Zana Helper', () => {
     listProjects.mockResolvedValue([repo]);
     expect(await delayed.harness.callRpc('list')).toEqual([]);
     listProjects.mockResolvedValue([repo, { id: 'default', name: 'Default Project', quickAgent: true }]);
-    expect(await delayed.harness.callRpc('list')).toEqual([expect.objectContaining({ id: HELPER_ID, projectId: 'default' })]);
+    expect(await delayed.harness.callRpc('list')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: HELPER_ID, projectId: 'default' }),
+      expect.objectContaining({ name: 'Zana', projectId: 'default', isPrimaryAssistant: true })
+    ]));
     const calls = listProjects.mock.calls.length;
     await delayed.harness.callRpc('list');
     expect(listProjects).toHaveBeenCalledTimes(calls);
