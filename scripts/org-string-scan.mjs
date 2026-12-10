@@ -125,10 +125,10 @@ async function executeUnguarded({ kind, extra, cwd, env, hook, io, loader, runne
     io.err(`org-string-scan: scan failed (${FAILURES[outcome.failure] ?? FAILURES.internal}); failing closed`);
     return 1;
   }
-  return report({ result: outcome.result, kind, hook, io });
+  return report({ result: outcome.result, kind, hook, io, strict: !hook && env.ZANA_ORG_SCAN_STRICT === '1' });
 }
 
-function report({ result, kind, hook, io }) {
+function report({ result, kind, hook, io, strict = false }) {
   const withSha = kind === 'push' || kind === 'range';
   const write = hook ? io.err : io.out;
   for (const match of result.matches) write(formatMatch(match, withSha));
@@ -145,6 +145,11 @@ function report({ result, kind, hook, io }) {
   io.err(`org-string-scan: ${result.matches.length} matches in ${scope}`);
   if (result.matches.length) {
     if (hook) io.err(`org-string-scan: push blocked. Fix the listed locations, add an allow-path rule, or bypass ALL pre-push gates with --no-verify (see ${DOC})`);
+    return 1;
+  }
+  // Strict (CI): a scan that stopped early proved nothing, so it must not pass.
+  if (strict && (result.warnings ?? []).some((w) => w !== 'reads-uncommitted')) {
+    io.err('org-string-scan: strict mode: incomplete scan treated as failure');
     return 1;
   }
   return skippedFiles.length ? 3 : 0;

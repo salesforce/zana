@@ -1,0 +1,97 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+const { load } = createRequire(import.meta.url)('js-yaml');
+const read = (name: string) => readFileSync(fileURLToPath(new URL(`../.github/workflows/${name}`, import.meta.url)), 'utf8');
+
+type Step = { uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string>; if?: string };
+type Job = { if?: string; permissions?: Record<string, string>; steps: Step[] };
+type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
+
+const prText = read('org-string-scan.yml');
+const pr = load(prText) as Workflow;
+const fork = load(read('org-string-scan-fork.yml')) as Workflow;
+const runs = (job: Job) => job.steps.map((s) => s.run ?? '').join('\n');
+
+describe('org-string-scan PR workflow (#1118)', () => {
+  it('uses pull_request, never pull_request_target', () => {
+    expect(Object.keys(pr.on)).toEqual(['pull_request']);
+  });
+
+  it('is read-only at workflow level', () => {
+    expect(pr.permissions).toEqual({ contents: 'read' });
+  });
+
+  it('scans only same-repo PRs with the secret; forks only hand off', () => {
+    expect(pr.jobs.scan.if).toContain('== github.repository');
+    expect(pr.jobs['fork-handoff'].if).toContain('!= github.repository');
+    expect(JSON.stringify(pr.jobs['fork-handoff'])).not.toContain('secrets.');
+    expect(runs(pr.jobs['fork-handoff'])).not.toMatch(/checkout|node |pnpm /);
+    expect(pr.jobs['fork-handoff'].steps.some((s) => s.uses?.startsWith('actions/checkout'))).toBe(false);
+  });
+
+  it('exposes the secret only to the scan step, outside the checkout, and fails when it is missing', () => {
+    const withSecret = pr.jobs.scan.steps.filter((s) => JSON.stringify(s.env ?? {}).includes('secrets.ZANA_ORG_SCAN_PATTERNS_TEXT'));
+    expect(withSecret).toHaveLength(1);
+    expect(withSecret[0].run).toContain('${RUNNER_TEMP}');
+    expect(withSecret[0].run).toContain('umask 077');
+    expect(withSecret[0].run).toMatch(/-z "\$\{PATTERNS_TEXT\}"/);
+    expect(withSecret[0].run).toContain('--range');
+  });
+
+  it('scans from the merge base so a stale base sha cannot trip the strict commit cap', () => {
+    const step = pr.jobs.scan.steps.find((s) => s.run?.includes('--range'));
+    expect(step?.run).toMatch(/git merge-base "\$\{BASE_SHA\}" "\$\{HEAD_SHA\}"/);
+    expect(step?.run).not.toMatch(/--range "\$\{BASE_SHA\}\.\./);
+  });
+
+  it('scans in strict mode so an incomplete scan cannot pass', () => {
+    expect(runs(pr.jobs.scan)).toContain('ZANA_ORG_SCAN_STRICT=1');
+    expect(runs(fork.jobs['scan-fork'])).toContain('ZANA_ORG_SCAN_STRICT=1');
+  });
+
+  it('never interpolates event data into a shell script', () => {
+    for (const job of Object.values(pr.jobs)) expect(runs(job)).not.toContain('${{');
+  });
+});
+
+describe('org-string-scan fork workflow (#1118)', () => {
+  it('runs on workflow_run for the PR workflow, fork runs only', () => {
+    expect(fork.on).toEqual({ workflow_run: { workflows: ['Org string scan'], types: ['completed'] } });
+    const cond = fork.jobs['scan-fork'].if ?? '';
+    expect(cond).toContain("workflow_run.event == 'pull_request'");
+    expect(cond).toContain("conclusion == 'success'");
+    expect(cond).toContain('head_repository.full_name != github.repository');
+  });
+
+  it('checks out the default branch, never the fork head', () => {
+    const checkouts = fork.jobs['scan-fork'].steps.filter((s) => s.uses?.startsWith('actions/checkout'));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0].with?.ref).toBe('${{ github.event.repository.default_branch }}');
+    expect(JSON.stringify(checkouts[0].with)).not.toContain('workflow_run');
+  });
+
+  it('grants only the permissions it needs', () => {
+    expect(fork.jobs['scan-fork'].permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'read', statuses: 'write' });
+  });
+
+  it('discards scanner output and validates the handoff', () => {
+    const script = runs(fork.jobs['scan-fork']);
+    expect(script).toMatch(/org-string-scan\.mjs --range "\$\{RANGE\}" >\/dev\/null 2>&1/);
+    expect(script).toContain('^[0-9a-f]{40}$');
+    expect(script).toContain('git check-ref-format');
+    expect(script).toContain('refs/pull/${number}/head');
+  });
+
+  it('never interpolates event data into a shell script', () => {
+    expect(runs(fork.jobs['scan-fork'])).not.toContain('${{');
+  });
+
+  it('exposes the secret only to the scan step', () => {
+    const withSecret = fork.jobs['scan-fork'].steps.filter((s) => JSON.stringify(s.env ?? {}).includes('secrets.'));
+    expect(withSecret).toHaveLength(1);
+    expect(withSecret[0].run).toContain('umask 077');
+  });
+});
