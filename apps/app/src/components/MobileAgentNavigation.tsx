@@ -10,6 +10,7 @@ import { filterMobileAgents, mobileAgentItems, type MobileAgentItem } from './mo
 import { MobileAgentRow } from './MobileAgentRow';
 import { product } from '../lib/product-client';
 import { useSplitWorkspace } from '../lib/split-layout/store';
+import { SidebarQuickActions } from './sidebar/SidebarQuickActions';
 import '../styles/mobile-agent-navigation.css';
 
 /** Everyday phone navigation is agents first; Tools opens the live tool picker. */
@@ -83,9 +84,6 @@ function AgentNavigation({ projectId, children }: { projectId?: string; children
   return (
     <nav className="mobile-agent-navigation" aria-label="Agents navigation">
       <div className="mobile-agent-actions">
-        <Link className="mobile-agent-new" to={getNewThreadRoutePath(projectId)} onClick={() => dismiss?.()}>
-          <SquarePen size={20} aria-hidden="true" /> New Chat
-        </Link>
         <div className="mobile-agent-shortcuts">
           <Link className="mobile-agent-shortcut" to={agentsPath} data-testid="mobile-nav-agents"
             title="Agents overview: kanban, list and canvas"
@@ -126,9 +124,14 @@ function AgentNavigation({ projectId, children }: { projectId?: string; children
         </ul> : <div className="mobile-agent-history-empty" role="status">
           <MessageSquare size={28} aria-hidden="true" />
           <p>{search.trim() ? 'No agents match your search' : loading ? 'Loading agents…' : 'Your agents will appear here'}</p>
-          <span>{search.trim() ? 'Try an agent name or project.' : 'Start with New Chat above.'}</span>
+          <span>{search.trim() ? 'Try an agent name or project.' : 'Choose New Chat to get started.'}</span>
         </div>}
       </div>
+      <SidebarQuickActions newChat={
+        <Link className="mobile-agent-new" to={getNewThreadRoutePath(projectId)} onClick={() => dismiss?.()}>
+          <SquarePen size={20} aria-hidden="true" /> New Chat
+        </Link>
+      } />
     </nav>
   );
 }

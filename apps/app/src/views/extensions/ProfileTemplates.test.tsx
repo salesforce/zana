@@ -8,7 +8,7 @@ const registry = vi.hoisted(() => ({ panels: [] as PluginNavPanelRegistration[] 
 vi.mock('../../plugins/plugin-slots.js', () => ({ listNavPanels: () => registry.panels, subscribePluginSlots: () => () => {} }));
 import { ProfileBinding } from '../../components/work-modes/profile-binding.js';
 import { ProfileTemplates } from './ProfileTemplates.js';
-import { ENGINEERING, OPEN_PROFILE_EVENT, installViewProfile, profileCatalogue } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW, OPEN_PROFILE_EVENT, installViewProfile, profileCatalogue } from '../../lib/view-profiles.js';
 
 const base: ViewProfileListing = { id: 'team', version: '2.0.0', name: 'Team Review', description: 'Review pending conversations.',
   provider: 'tools/desk', home: 'queue', destinations: [{ id: 'queue', label: 'Queue', visible: true }, { id: 'extra', visible: false }],
@@ -204,7 +204,7 @@ it('ignores suggestions targeting another version and permits zero pins', () => 
 });
 
 it('exports the selected shell profile when the window storage still holds a previous selection', () => {
-  const activeId = installViewProfile({ ...ENGINEERING, name: 'My active profile' });
+  const activeId = installViewProfile({ ...DEFAULT_VIEW, name: 'My active profile' });
   render(<ProfileBinding.Provider value={{ provider: 'engineering', binding: { id: activeId, showContext: true, setConnection: () => {} } }}>
     {view()}
   </ProfileBinding.Provider>);
@@ -215,5 +215,5 @@ it('exports the selected shell profile when the window storage still holds a pre
 it('opens export with the window profile outside the view shell', () => {
   render(view());
   fireEvent.click(screen.getByRole('button', {name: 'Export a view'}));
-  expect(within(screen.getByRole('dialog')).getByRole('button', {name: 'View'}).textContent).toBe('Engineering');
+  expect(within(screen.getByRole('dialog')).getByRole('button', {name: 'View'}).textContent).toBe('Default');
 });

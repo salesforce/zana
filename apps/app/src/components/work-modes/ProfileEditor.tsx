@@ -1,7 +1,7 @@
 import { PopoverPicklist } from '../ui/PopoverPicklist.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import type { ProfileBotRef } from '@zana-ai/zcc-domain';
+import { DEFAULT_VIEW_ID, type ProfileBotRef } from '@zana-ai/zcc-domain';
 import { resolveProfileBotPins, type ProfileBotDirectory } from '../../lib/profile-bots.js';
 import type { PageBuilder } from './use-view-page-build.js';
 import { ViewAiCustomization, VIEW_AI_TAB_TITLE } from './ViewAiCustomization.js';
@@ -168,7 +168,8 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
       <div className="profile-editor-fields split-plugin-main">
         <div className="profile-editor-form">
           <div className="profile-fields profile-layout-fields">
-            <label>Name<input value={name} maxLength={80} onChange={event => setName(event.target.value)} /></label>
+            <label>Name<input value={name} maxLength={80} readOnly={!duplicate && initial.id === DEFAULT_VIEW_ID}
+              onChange={event => setName(event.target.value)} /></label>
             {copyLayout && layoutSources.length > 0 && <label>Copy layout from
               <PopoverPicklist ariaLabel="Copy layout from" value="" placeholder="Choose a view…" searchable={layoutSources.length > 8}
                 onChange={applyCopy} options={layoutSources.map(row => ({ value: row.id, label: row.name }))} />

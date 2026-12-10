@@ -10,7 +10,7 @@ vi.mock('../../store', () => ({
   useUi: Object.assign((selector: (state: typeof h.state) => unknown) => selector(h.state), {
     getState: () => h.state
   }),
-  useData: (selector: (state: { companionEnabled: boolean }) => unknown) => selector({ companionEnabled: false }),
+  useData: (selector: (state: unknown) => unknown) => selector({ companionEnabled: false, projects: [] }),
   applySidebarWidth: vi.fn(),
   SIDEBAR_MIN: 256,
   SIDEBAR_MAX: 480
@@ -58,6 +58,7 @@ describe('SidebarRail rail variant', () => {
     expect(markup).not.toContain('class="sidebar-resizer"');
     expect(markup).not.toContain('<span>Settings</span>');
     expect(markup).toContain('aria-label="More"');
+    expect(markup).toContain('aria-label="Projects"');
   });
 
   it('leaves the expanded rendering unchanged', () => {

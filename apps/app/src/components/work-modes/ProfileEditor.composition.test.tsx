@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ENGINEERING } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW } from '../../lib/view-profiles.js';
 import type { ProfileDestination } from '../../lib/profile-destinations.js';
 import type { PluginWorkMode } from '../../lib/work-mode.js';
 import { ProfileEditor, type ProfileLayoutDraft } from './ProfileEditor.js';
@@ -20,7 +20,7 @@ const delivery = provider('Delivery', false);
 const sales = provider('Sales', true);
 const support = provider('Support', true);
 const modes = [delivery, sales, support];
-const initial = { ...ENGINEERING, id: delivery.key, provider: delivery.key, name: 'My delivery', home: 'today' };
+const initial = { ...DEFAULT_VIEW, id: delivery.key, provider: delivery.key, name: 'My delivery', home: 'today' };
 const available = (id: string, label: string, owner: PluginWorkMode, visible = false): ProfileDestination => ({
   id, label, owner, group: owner.panel.title, available: true, visible, href: owner.href + '/' + id, icon: 'Home',
 });

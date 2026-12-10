@@ -32,10 +32,17 @@ const profileSchema = z.object({
   && isViewPage(row.home) && row.destinations.some(item => item.id === row.home && item.visible));
 
 export type SavedViewProfile = z.infer<typeof profileSchema>;
+export const DEFAULT_VIEW_ID = 'default';
 export interface ViewProfilePreferences {
   /** Delta semantics on config.set. A null removes only this local profile. */
   entries: Record<string, SavedViewProfile | null>;
   defaultId?: string;
+  /** Unversioned preferences predate the built-in Default View. */
+  version?: 2;
+}
+
+export function startupViewId(preferences?: ViewProfilePreferences): string {
+  return preferences?.version === 2 ? preferences.defaultId ?? DEFAULT_VIEW_ID : DEFAULT_VIEW_ID;
 }
 
 export function parseViewProfilePreferences(input: unknown): ViewProfilePreferences | undefined {
@@ -43,7 +50,8 @@ export function parseViewProfilePreferences(input: unknown): ViewProfilePreferen
   const value = input as Record<string,unknown>;
   if (!value.entries || typeof value.entries !== 'object' || Array.isArray(value.entries)) return;
   const entries = Object.entries(value.entries);
-  if (entries.length > 64 || value.defaultId !== undefined && !id.safeParse(value.defaultId).success) return;
+  if (entries.length > 64 || value.defaultId !== undefined && !id.safeParse(value.defaultId).success
+    || value.version !== undefined && value.version !== 2) return;
   const validated = new Map<string, SavedViewProfile | null>();
   for (const [key, entry] of entries) {
     if (!id.safeParse(key).success) return;
@@ -58,7 +66,8 @@ export function parseViewProfilePreferences(input: unknown): ViewProfilePreferen
       validated.set(key, parsed.data);
     }
   }
-  return { entries: Object.fromEntries(validated), ...(typeof value.defaultId === 'string' ? { defaultId: value.defaultId } : {}) };
+  return { entries: Object.fromEntries(validated), ...(typeof value.defaultId === 'string' ? { defaultId: value.defaultId } : {}),
+    ...(value.version === 2 ? { version: 2 } : {}) };
 }
 
 export function mergeViewProfilePreferences(current: ViewProfilePreferences | undefined, patch: ViewProfilePreferences): ViewProfilePreferences {
@@ -68,6 +77,7 @@ export function mergeViewProfilePreferences(current: ViewProfilePreferences | un
     else entries.delete(id);
   }
   if (entries.size > 64) throw new Error('You can save up to 64 views.');
-  const selected = patch.defaultId ?? current?.defaultId;
-  return { entries: Object.fromEntries(entries), defaultId: selected && !(selected.startsWith('local-') && !entries.has(selected)) ? selected : 'engineering' };
+  const selected = patch.defaultId ?? startupViewId(current);
+  return { version: 2, entries: Object.fromEntries(entries),
+    defaultId: selected.startsWith('local-') && !entries.has(selected) ? DEFAULT_VIEW_ID : selected };
 }

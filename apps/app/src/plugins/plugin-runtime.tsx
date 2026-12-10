@@ -43,7 +43,8 @@ import { registerPluginWindowCloseHandler } from './plugin-window-close.js';
 import { claimPluginViewTitle, sanitizePluginViewTitle, type PluginViewTitleSlot } from './plugin-view-title.js';
 import { listRecordConversations, subscribeRecordConversations } from '../lib/record-conversations.js';
 import { requestPluginPanelAgent } from './plugin-panel-agent.js';
-import { getPluginPageContext, getPluginPanelScope, requestPluginPageContext, requestPluginPanelScope, requestPluginPanelTool, usePluginPagePanel, usePluginPagePanelOpen, usePluginPagePublicationScope } from './plugin-page-panel.js';
+import { getPluginPageContext, getPluginPanelScope, requestPluginPageContext, requestPluginPanelScope, requestPluginPanelTool, usePluginPageBrowserOwner, usePluginPagePanel, usePluginPagePanelOpen, usePluginPagePublicationScope } from './plugin-page-panel.js';
+import { requestInAppBrowser } from '../lib/in-app-browser-link-preference.js';
 import { resolveThreadPanelOwnerId, useThreadPanelOwnerId } from './thread-panel-owner.js';
 import { subscribeProductEvent } from '../lib/product-ws.js';
 import { isPluginTabPinned, pinPluginTab, subscribePluginPins, unpinPluginTab, updatePluginPinnedItem } from './plugin-pinned-tabs.js';
@@ -198,6 +199,7 @@ function useZccNavigateImpl(): ZccNavigate {
   const enclosing = usePluginPagePanel();
   const sidePanel = enclosing?.pluginId === pluginId ? enclosing : undefined;
   const publicationScope = usePluginPagePublicationScope();
+  const browserOwnerId = usePluginPageBrowserOwner();
   return useMemo(() => {
     const view = getPluginViewTarget();
     // A plugin view window has no routes: send in-app navigation to the main window.
@@ -281,6 +283,9 @@ function useZccNavigateImpl(): ZccNavigate {
       openPanelTool(options) {
         return requestPluginPanelTool(pluginId, options, sidePanel);
       },
+      openPanelBrowser(url) {
+        return !!sidePanel && !!browserOwnerId && requestInAppBrowser(url, browserOwnerId);
+      },
       pinTab(item) {
         // Pins belong to the main window's strip, and the page is the one the host mounted for this plugin.
         if (view || !sidePanel) return false;
@@ -299,7 +304,7 @@ function useZccNavigateImpl(): ZccNavigate {
         updatePluginPinnedItem(pluginId, itemKey, update);
       }
     };
-  }, [navigate, panelOwnerId, pluginId, route.sessionId, route.threadId, sidePanel, enclosing, publicationScope]);
+  }, [navigate, panelOwnerId, pluginId, route.sessionId, route.threadId, sidePanel, enclosing, publicationScope, browserOwnerId]);
 }
 
 function useZccDeepLinksImpl(): ZccDeepLinks {

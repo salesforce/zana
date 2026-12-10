@@ -1195,6 +1195,8 @@ export interface ZccNavigate {
    * match. Absent on older hosts.
    */
   openPanelTool?(options: ZccPanelToolOptions): boolean;
+  /** Open an HTTP(S) URL in the owning page's desktop browser panel. False when no browser can handle it. */
+  openPanelBrowser?(url: string): boolean;
   /** Select the resource whose independent host side panel this page displays. Null restores the page default. */
   setPanelScope?(scope: ZccPanelScope | null): void;
   /**

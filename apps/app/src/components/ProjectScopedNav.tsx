@@ -64,8 +64,8 @@ import {
  * session tree, utility dock, and drag-and-drop reorder — only the destinations
  * change (this project's launch action and views).
  *
- * New Chat and Inbox are pinned (same as the global rail). Everything else, including
- * Agents, can be reordered and is persisted separately from the global sidebar.
+ * Inbox is pinned and New Chat stays in the shared footer. The remaining destinations,
+ * including Agents, can be reordered separately from the global sidebar.
  * Live agents and recent threads sit in a Project collection at the bottom of
  * the rail — the same spot as the global Projects tree, without filter / sort.
  *

@@ -163,16 +163,19 @@ describe('sidebar visibility and customization', () => {
   });
 
   it('restores checkbox visibility in the saved order, including pinned and disabled items', async () => {
-    useUi.setState({ sidebarNavOrder: ['home', 'inbox', 'history', 'feed', 'sample/panel', 'projects'] });
+    useUi.setState({
+      sidebarNavOrder: ['home', 'inbox', 'history', 'feed', 'sample/panel', 'projects'],
+      sidebarNavHidden: ['home']
+    });
     render(<Rail />);
     const dialog = customize();
-    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(5);
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(4);
     expect(within(dialog).queryByRole('button', { name: 'Reorder New Chat' })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Reorder Feed' })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Feed in sidebar' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Show New Chat in sidebar' }));
+    expect(screen.queryByRole('checkbox', { name: 'Show New Chat in sidebar' })).toBeNull();
     expect(screen.queryByTestId('nav-feed')).toBeNull();
-    expect(screen.queryByTestId('nav-home')).toBeNull();
+    expect(within(screen.getByRole('group', { name: 'Sidebar shortcuts' })).getByTestId('nav-home')).toBeTruthy();
     expect(screen.getByTestId('projects-section')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Feed in sidebar' }));
