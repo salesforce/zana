@@ -25,7 +25,7 @@ interface DefaultCockpitCard { id: string; height: number; narrowHeight?: number
 export function createCockpitLayout({
   summary, main, side,
 }: {
-  summary: DefaultCockpitCard;
+  summary?: DefaultCockpitCard;
   main: readonly DefaultCockpitCard[];
   side: readonly DefaultCockpitCard[];
 }): CanvasLayout {
@@ -33,8 +33,8 @@ export function createCockpitLayout({
   return (viewportWidth, size) => {
     const width = clamp(viewportWidth - 24, 260, 1260);
     const narrow = size === 'narrow';
-    const summaryHeight = narrow ? summary.narrowHeight ?? summary.height : summary.height;
-    const belowSummary = summaryHeight + gap;
+    const summaryHeight = summary ? (narrow ? summary.narrowHeight ?? summary.height : summary.height) : 0;
+    const belowSummary = summary ? summaryHeight + gap : 0;
     const mainWidth = Math.round(clamp((width - gap) * .58, 280, width - gap - 260));
     function column(cards: readonly DefaultCockpitCard[], x: number, columnWidth: number) {
       let y = belowSummary;
@@ -46,7 +46,7 @@ export function createCockpitLayout({
       });
     }
     return [
-      { id: summary.id, x: 0, y: 0, width, height: summaryHeight },
+      ...(summary ? [{ id: summary.id, x: 0, y: 0, width, height: summaryHeight }] : []),
       ...(narrow
         ? column([...side, ...main], 0, width)
         : [...column(main, 0, mainWidth), ...column(side, mainWidth + gap, width - mainWidth - gap)]),
@@ -86,6 +86,16 @@ export function readCanvasPreference(key: string, limits: ReadonlyMap<string, Ca
 export function writeCanvasPreference(key: string, preference: CanvasPreference) {
   try { localStorage.setItem(key, JSON.stringify(preference)); }
   catch { /* The layout continues to work when local storage is unavailable. */ }
+}
+
+export function readHiddenCanvasCards(storageKey: string, defaults: readonly string[] = []): Set<string> {
+  const saved = read(storageKey + ':hidden-cards');
+  return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : defaults);
+}
+
+export function writeHiddenCanvasCards(storageKey: string, ids: ReadonlySet<string>) {
+  try { localStorage.setItem(storageKey + ':hidden-cards', JSON.stringify([...ids])); }
+  catch { /* Card visibility continues to work for the current session. */ }
 }
 
 export function changeCanvasCard(card: CanvasCard, kind: CanvasGesture, dx: number, dy: number, limits: CanvasCardLimits): CanvasCard {

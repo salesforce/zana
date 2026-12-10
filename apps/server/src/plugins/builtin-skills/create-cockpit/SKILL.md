@@ -24,8 +24,24 @@ The demo runs with sample data. Edit `Cockpit.tsx` to replace the summary, work 
 
 The shared canvas owns move and resize grips in Hand mode, layering, Cmd/Ctrl-drag panning, zoom, Fit, Undo, Reset, and per-View wide/narrow persistence. Use one responsive root element per card and keep its normal clicks and scrolling available.
 
-When the cockpit includes an agenda, use `CalendarAgenda` from `@zana-ai/zcc-ui/calendar-agenda`. Pass the card size to `calendarAgendaPresentation(size)` to switch from the timeline to a list in a narrow or short card. Supply a stable Calendar client and map provider events to the shared type. Include original and join links, location, and plain-text notes when the source provides them. The shared component owns date controls, source selection, event details, and connection states.
+Use the shared **Cards** menu for user-controlled visibility. It saves choices per View across both widths, keeps hidden cards in the layout, and lets **Fit** frame the visible cards. Reserve a definition's `hidden` property for cards the plugin makes unavailable.
+
+Keep the initial canvas focused on daily work. Use `defaultHiddenCardIds` for optional cards, and give them default positions for when users enable them. Saved visibility choices take precedence. Use the canvas `header` for compact totals and primary shortcuts that should stay visible while users pan or zoom.
+
+Use the Sales cockpit as the reference for calendar cards. Render `CalendarAgenda` from `@zana-ai/zcc-ui/calendar-agenda` and pass the card size to `calendarAgendaPresentation(size)` to switch from the timeline to a list in a narrow or short card. Supply a stable Calendar client and map provider events to the shared type. Include original and join links, location, and plain-text notes when the source provides them. The shared component owns date controls, source selection, event details, and connection states.
+
+## Keep card controls in view
+
+Use the Engineering cockpit as the visual reference for compact cards and quiet scrolling. Fit summaries and other compact content to the card. Give each card root `zcc-cockpit-panel` so it stays fixed. In a list card, use a constrained flex column and put `zcc-cockpit-scroll` on the item list. The shared styles let the list use the remaining height, contain overscroll, and hide scrollbar chrome. Keep the header, filters, actions, and pagination outside that list. Give each scrollable list an accessible name and `tabIndex={0}` so the shared focus outline and keyboard scrolling are available. Verify wheel, trackpad, touch, and keyboard scrolling. The shared Calendar Agenda already scrolls its timeline or event list inside the card. For long read-only text, scroll the text field within the card and keep copy or open actions visible.
+
+## Show stencils while data loads
+
+Use `CockpitStencil` from `@zana-ai/zcc-ui/cockpit-canvas` while a card has no data to display. Match the placeholder to the content. Use rows for queues, tiles for schedules, and a metric for a pending count. Calendar Agenda chooses rows or a timeline stencil using the same presentation as its events.
+
+Keep titles, filters, and actions in place. Reserve the results area for the stencil and keep it clipped to the card. Leave loaded results visible during a refresh of the same scope. Use a fresh stencil when switching to an uncached account, project, date, or org. Show clear text for empty, unavailable, and disconnected states once the request settles.
+
+Give the stencil a short status label such as “Loading sprint tickets”. The shared component hides the decorative shapes from assistive technology and disables the pulse for reduced motion. In the browser starter, toggle **Show loading view** to compare the stencil and loaded states.
 
 ## Verify the cockpit
 
-Open the generated cockpit in a browser or Zana panel. Move and resize a card, pan, use Fit, and reload to confirm the saved layout. Resize the agenda until the list appears and open the same event in both presentations. Use sample data in previews and tests.
+Open the generated cockpit in a browser or Zana panel. Move and resize a card, then hide it using **Cards**. Check that **Fit** frames the visible cards, resize the pane, and reload to verify that visibility persists. Restore the card and confirm its saved position and size. Resize the agenda until the list appears and open the same event in both presentations. Fill a list past the card’s minimum height and verify the rows scroll while controls stay in place. Test wheel or trackpad, keyboard access, and a narrow card in both themes. Use sample data in previews and tests.

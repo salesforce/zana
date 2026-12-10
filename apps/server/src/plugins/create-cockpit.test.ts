@@ -45,6 +45,13 @@ it('discovers the skill and scaffolds a standalone plugin from shipped resources
     const example = readFileSync(join(target, 'Cockpit.tsx'), 'utf8');
     expect(example).toContain('@zana-ai/zcc-ui/cockpit-canvas');
     expect(example).toContain('presentation={calendarAgendaPresentation(size)}');
+    expect(example).toContain('aria-label="Work queue items" tabIndex={0}');
+    expect(example).toContain('className="zcc-cockpit-scroll" aria-label="Work queue items"');
+    expect(example).toContain('className="demo-card zcc-cockpit-panel"');
+    expect(example).toContain('<CockpitStencil label="Loading work queue"');
+    expect(readFileSync(join(target, 'vendor/zcc-ui/src/cockpit-stencil.tsx'), 'utf8')).toContain('prefers-reduced-motion');
+    const canvas = readFileSync(join(target, 'vendor/zcc-ui/src/cockpit-canvas.tsx'), 'utf8');
+    expect(canvas).toContain('Show all cards');
     expect(readFileSync(join(target, 'config.ts'), 'utf8')).toContain('Release cockpit');
     execute(sync, join(target, 'vendor/zcc-ui'), '--check');
     expect(() => execute(program, target, 'Overwrite')).toThrow(/Choose a new directory/);

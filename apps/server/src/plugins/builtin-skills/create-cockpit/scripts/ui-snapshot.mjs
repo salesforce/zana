@@ -6,6 +6,7 @@ const sharedFiles = [
   'cockpit-canvas.tsx',
   'cockpit-canvas-model.ts',
   'cockpit-canvas-styles.ts',
+  'cockpit-stencil.tsx',
   'use-cockpit-canvas.ts',
   'calendar-agenda.tsx',
   'calendar-source-client.ts',

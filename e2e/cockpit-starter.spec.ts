@@ -61,9 +61,28 @@ test('a fresh cockpit plugin reuses canvas and agenda interactions', async ({ ap
   const plane = canvas.locator('.zcc-canvas-plane');
   const camera = () => plane.evaluate(node => (node as HTMLElement).style.transform);
   const transform = () => work.evaluate(node => (node as HTMLElement).style.transform);
+  const controls = page.getByRole('button', { name: 'Canvas controls' });
+  const hand = page.getByRole('button', { name: 'Hand tool' });
 
+  await expect(controls).toHaveAttribute('aria-expanded', 'false');
+  await expect(hand).toBeHidden();
   await expect(agenda.getByRole('region', { name: 'Day timeline' })).toBeVisible();
   await openEvent();
+  const items = work.getByRole('list', { name: 'Work queue items' });
+  const workHeading = work.getByRole('heading', { name: 'Work queue' });
+  const filters = work.getByRole('navigation', { name: 'Work status' });
+  const startY = (await workHeading.boundingBox())!.y;
+  const filterY = (await filters.boundingBox())!.y;
+  await expect(work.getByRole('region', { name: 'Work queue' })).toHaveCSS('overflow', 'clip');
+  await expect(items).toHaveCSS('scrollbar-width', 'none');
+  await expect(agenda.getByRole('region', { name: 'Day timeline' })).toHaveCSS('scrollbar-width', 'none');
+  await items.focus();
+  await items.press('PageDown');
+  await expect.poll(() => items.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  expect((await workHeading.boundingBox())!.y).toBe(startY);
+  expect((await filters.boundingBox())!.y).toBe(filterY);
+  await items.press('PageUp');
+  await expect.poll(() => items.evaluate(node => node.scrollTop)).toBe(0);
   await work.hover();
   await expect(moveGrip).toHaveCount(0);
   await expect(resizeGrip).toHaveCount(0);
@@ -81,7 +100,11 @@ test('a fresh cockpit plugin reuses canvas and agenda interactions', async ({ ap
     await page.mouse.up();
   }
 
-  await page.getByRole('button', { name: 'Hand tool' }).click();
+  await controls.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Select tool' })).toBeFocused();
+  await hand.click();
   await drag(moveGrip, 24, 20);
   await expect.poll(transform).not.toBe(originalWork);
   const movedWork = await transform();
@@ -100,16 +123,31 @@ test('a fresh cockpit plugin reuses canvas and agenda interactions', async ({ ap
   }
   await expect.poll(camera).not.toBe(beforePan);
   expect(await size()).toBe(originalHeight - 155);
-  await page.getByRole('button', { name: 'Select tool' }).click();
+  await controls.click();
+  await expect(hand).toBeHidden();
   await work.hover();
   await expect(moveGrip).toHaveCount(0);
 
-  const fit = page.getByRole('button', { name: 'Fit all cards' });
+  const fit = page.getByRole('button', { name: 'Fit visible cards' });
+  await controls.click();
+  await expect(page.getByRole('button', { name: 'Select tool' })).toHaveAttribute('aria-pressed', 'true');
   await fit.click();
   await expect(fit).toHaveAttribute('aria-pressed', 'true');
+  const cards = page.getByRole('button', { name: 'Cards', exact: true });
+  const choices = page.getByRole('region', { name: 'Cards', exact: true });
+  await cards.click();
+  await choices.getByRole('checkbox', { name: 'Work queue' }).uncheck();
+  await expect(work).toHaveCount(0);
+  expect(await size()).toBe(originalHeight - 155);
+  await page.keyboard.press('Escape');
+  await expect(cards).toBeFocused();
   await page.reload();
   if (!await canvas.isVisible()) await openCockpit();
   await expect(fit).toHaveAttribute('aria-pressed', 'true');
+  await expect(work).toHaveCount(0);
+  await cards.click();
+  await expect(choices.getByRole('checkbox', { name: 'Work queue' })).not.toBeChecked();
+  await choices.getByRole('button', { name: 'Show all cards' }).click();
   expect(await transform()).toBe(movedWork);
   expect(await size()).toBe(originalHeight - 155);
   await expect(agenda.getByRole('region', { name: 'Day agenda list' })).toBeVisible();

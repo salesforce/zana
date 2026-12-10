@@ -12,7 +12,7 @@ if (!target || (mode && mode !== '--check')) {
 const source = fileURLToPath(new URL('../packages/ui/', import.meta.url));
 const destination = resolve(target);
 const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
-const entries = ['calendar-agenda.tsx', 'calendar-source-client.ts', 'calendar-timeline.ts', 'use-calendar-sources.ts'];
+const entries = ['calendar-agenda.tsx', 'calendar-source-client.ts', 'calendar-timeline.ts', 'cockpit-stencil.tsx', 'use-calendar-sources.ts'];
 const manifestPath = join(destination, 'package.json');
 const initialize = !existsSync(manifestPath);
 const snapshot = initialize ? {

@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Clock3, ExternalLink, MapPin, RefreshCw, Vid
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { dayStart, layoutTimedEvents, minute, timelineAnchor, timelineHours, weekDays, type CalendarEvent } from './calendar-timeline.js';
 import { PopoverPicklist } from './popover-picklist.js';
+import { CockpitStencil } from './cockpit-stencil.js';
 import type { CalendarAgendaClient, CalendarRange } from './calendar-source-client.js';
 import { useCalendarSources } from './use-calendar-sources.js';
 
@@ -118,7 +119,11 @@ const styles = `
 .zcc-cockpit-calendar .agenda-sources span::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--agenda-accent); }
 .zcc-cockpit-calendar .agenda-sources span[data-off]::before { background: var(--agenda-muted); }
 .zcc-cockpit-calendar :is(.agenda-event, .agenda-sources span)[data-supplement] { --agenda-accent: #9474cb; }
-.zcc-cockpit-calendar .agenda-scroll { height: 320px; overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--agenda-border); scrollbar-width: thin; }
+.zcc-cockpit-calendar .agenda-scroll {
+  height: 320px; overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--agenda-border);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--agenda-muted) 75%, var(--bg-panel, #fff)) transparent;
+}
 .zcc-cockpit-calendar .agenda-grid { position: relative; margin-inline: 52px 9px; border-inline-start: 1px solid var(--agenda-border); }
 .zcc-cockpit-calendar .agenda-hour,
 .zcc-cockpit-calendar .agenda-now { position: absolute; inset-inline: 0; border-top: 1px solid var(--agenda-border); }
@@ -149,6 +154,8 @@ const styles = `
 .zcc-cockpit-calendar .calendar-state { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 10px 13px; border-top: 1px solid var(--agenda-border); }
 .zcc-cockpit-calendar .calendar-state p { margin: 0; color: var(--agenda-muted); font-size: 12px; }
 .zcc-cockpit-calendar .calendar-state button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-color: var(--agenda-border); }
+.zcc-cockpit-calendar .calendar-stencil { padding: 10px 13px; border-top: 1px solid var(--agenda-border); }
+.zcc-cockpit-calendar .calendar-stencil[data-partial="true"] { flex: none; }
 .zcc-cockpit-calendar .agenda-details {
   box-sizing: border-box; width: min(420px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
   padding: 16px; border: 1px solid var(--agenda-border); border-radius: 14px; overflow-wrap: anywhere;
@@ -372,7 +379,10 @@ export function CalendarAgenda({ client, serviceName = 'Calendar', icon, default
     <span data-off={primaryHidden ? '' : undefined}>{serviceName}{primaryHidden && ' off'}</span>
     <span data-supplement="">{supplement.label}</span>
   </div>;
-  const showTimeline = events.length > 0 || Boolean(jump && (agenda.state === 'connected' || supplement));
+  const primaryLoading = !primaryHidden && (source || !sources) && agenda.state === 'loading';
+  const secondaryLoading = extraAgenda?.state === 'loading';
+  const loadingLabel = primaryLoading ? serviceName : secondaryLoading ? supplement?.label : undefined;
+  const showTimeline = events.length > 0 || Boolean(!loadingLabel && jump && (agenda.state === 'connected' || supplement));
   const options = sources?.map(item => ({ value: item.id, label: item.label, description: item.description })) ?? [];
   if ((supplement || primaryHidden) && options.length) options.push({ value: primaryOff, label: serviceName + ' off', description: undefined });
   const supplementalFailure = extraAgenda && extraAgenda.state !== 'loading' && extraAgenda.state !== 'connected';
@@ -414,7 +424,11 @@ export function CalendarAgenda({ client, serviceName = 'Calendar', icon, default
       : legend}
     {agenda.state === 'connected' && agenda.more && <div className="calendar-state"><p>{serviceName} returned a partial agenda.</p></div>}
     {extraAgenda?.state === 'connected' && extraAgenda.more && <div className="calendar-state"><p>{supplement?.label} returned a partial agenda.</p></div>}
-    {extraAgenda?.state === 'loading' && <div className="calendar-state"><p role="status">Loading {supplement?.label}…</p></div>}
+    {loadingLabel && <div className="calendar-stencil" data-partial={events.length > 0}>
+      <CockpitStencil label={`Loading ${loadingLabel}…`}
+        variant={presentation === 'list' || events.length > 0 ? 'rows' : 'timeline'}
+        rows={events.length > 0 ? 1 : 3} />
+    </div>}
     {supplementalFailure && <div className="calendar-state">
       <p role="status">{supplement?.label} meetings are unavailable.</p>
       <button type="button" aria-label={'Retry ' + supplement?.label} onClick={() => setRevision(value => value + 1)}><RefreshCw size={13} /> Retry</button>
@@ -422,7 +436,6 @@ export function CalendarAgenda({ client, serviceName = 'Calendar', icon, default
     {((agenda.state === 'connected' && !agenda.more && (!extraAgenda || extraAgenda.state === 'connected')) ||
       (primaryHidden && extraAgenda?.state === 'connected')) && !events.length && !(extraAgenda?.state === 'connected' && extraAgenda.more) &&
       <div className="calendar-state"><p>No events {day === today ? 'today' : 'on this day'}.</p></div>}
-    {!primaryHidden && (source || !sources) && agenda.state === 'loading' && <div className="calendar-state"><p role="status">Loading {serviceName}…</p></div>}
     {!primaryHidden && sources && !source && <div className="calendar-state"><p role="status">{savedSourceUnavailable
       ? 'Your selected Calendar source is unavailable. Choose an installed source to switch.'
       : sources.length ? 'Choose a Calendar source to display events.' : 'Install a Calendar connector to display events.'}</p></div>}

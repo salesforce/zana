@@ -327,6 +327,30 @@ geometry and ID for cards that are temporarily hidden. The canvas saves layouts,
 shows move and resize grips in Hand mode, and owns keyboard arrangement, panning, zoom,
 Fit, Undo, and Reset.
 
+**Cards** lets users hide or restore individual cards. Visibility is saved on
+this device for the View and applies to both pane widths. Hidden cards keep
+their size and position, and **Fit** frames the visible cards. **Show all
+cards** restores every available card. Use a card's `hidden` property when the
+plugin needs to exclude it from both the canvas and the **Cards** list.
+Use `defaultHiddenCardIds` for optional cards that should start hidden. Saved
+choices take precedence. Pass a `header` for actions that should stay above
+the movable canvas and omit the summary rectangle when the header supplies it.
+
+Use `CockpitStencil` from `@zana-ai/zcc-ui/cockpit-canvas` for first-load rows,
+tiles, and metrics. Keep the heading and controls visible, preserve same-scope
+results while refreshing, and give the stencil a short accessible status label.
+The shared Calendar Agenda uses a timeline or list stencil as appropriate.
+Stencils respect reduced motion. Empty, disconnected, and error states use
+text and their usual actions.
+
+Keep headings, filters, actions, and pagination visible when results overflow.
+Use `zcc-cockpit-panel` on the card root. Make list cards constrained flex
+columns and give their result lists `zcc-cockpit-scroll`, an accessible name,
+and `tabIndex={0}`. The shared styles let the list take the remaining height,
+hide its scrollbar, and show a keyboard focus outline. Verify wheel, touch,
+and keyboard scrolling with enough results to overflow a narrow or resized
+card. Calendar Agenda already uses an inner scroll region.
+
 In a cockpit with a calendar, render `CalendarAgenda` and set its presentation
 with `calendarAgendaPresentation(size)` using the dimensions passed to the
 card's render function. This keeps the agenda interactive and readable at each
