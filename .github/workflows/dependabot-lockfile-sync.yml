@@ -135,3 +135,4 @@ jobs:
         run: |
           gh workflow run ci.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA"
           gh workflow run dependency-review.yml --repo "$REPO" --ref "$BRANCH" -f base_ref="$BASE_SHA" -f head_ref="$NEW_SHA"
+          gh workflow run org-string-scan.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA" -f head_sha="$NEW_SHA"

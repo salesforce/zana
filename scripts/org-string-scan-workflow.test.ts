@@ -13,11 +13,39 @@ type Workflow = { on: Record<string, unknown>; permissions?: Record<string, stri
 const prText = read('org-string-scan.yml');
 const pr = load(prText) as Workflow;
 const fork = load(read('org-string-scan-fork.yml')) as Workflow;
+const sync = read('dependabot-lockfile-sync.yml');
 const runs = (job: Job) => job.steps.map((s) => s.run ?? '').join('\n');
 
 describe('org-string-scan PR workflow (#1118)', () => {
-  it('uses pull_request, never pull_request_target', () => {
-    expect(Object.keys(pr.on)).toEqual(['pull_request']);
+  it('uses pull_request and workflow_dispatch, never pull_request_target', () => {
+    expect(Object.keys(pr.on)).toEqual(['pull_request', 'workflow_dispatch']);
+  });
+
+  it('dispatch takes required base_sha and head_sha inputs and scans that head', () => {
+    const inputs = (pr.on.workflow_dispatch as { inputs: Record<string, { required: boolean }> }).inputs;
+    expect(Object.keys(inputs)).toEqual(['base_sha', 'head_sha']);
+    expect(inputs.base_sha.required).toBe(true);
+    expect(inputs.head_sha.required).toBe(true);
+    expect(pr.jobs.scan.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(pr.jobs['fork-handoff'].if).toContain("github.event_name == 'pull_request'");
+    const checkout = pr.jobs.scan.steps.find((s) => s.uses?.startsWith('actions/checkout'));
+    expect(checkout?.with?.ref).toContain('inputs.head_sha');
+    const env = pr.jobs.scan.steps.find((s) => s.run?.includes('--range'))?.env ?? {};
+    expect(env.BASE_SHA).toContain('inputs.base_sha');
+    expect(env.HEAD_SHA).toContain('inputs.head_sha');
+  });
+
+  it('fails a dispatched run whose head is not the branch head the check attaches to', () => {
+    const [guard] = pr.jobs.scan.steps;
+    expect(guard.if).toBe("github.event_name == 'workflow_dispatch'");
+    expect(guard.run).toMatch(/"\$\{GITHUB_SHA\}" != "\$\{DISPATCH_HEAD_SHA\}"/);
+    expect(guard.run).toContain('exit 1');
+    expect(guard.env?.DISPATCH_HEAD_SHA).toBe('${{ inputs.head_sha }}');
+    expect(pr.jobs.scan.steps.findIndex((s) => s.uses?.startsWith('actions/checkout'))).toBeGreaterThan(0);
+  });
+
+  it('is dispatched by the Dependabot lockfile sync on the new commit', () => {
+    expect(sync).toMatch(/gh workflow run org-string-scan\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$NEW_SHA"/);
   });
 
   it('is read-only at workflow level', () => {
