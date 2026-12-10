@@ -163,7 +163,7 @@ describe('ProjectScopedNav matches the global sidebar chrome', () => {
     expect(h.railItems.find((item) => item.kind === 'row' && item.id === 'agents')).toMatchObject({ active: true });
   });
 
-  it.each(['focus', 'window'] as const)('pins New Chat and Projects in the %s rail footer', (variant) => {
+  it.each(['focus', 'window'] as const)('pins New Chat above navigation in the %s rail', (variant) => {
     const markup = renderNav(<ProjectScopedNav project={project} variant={variant} />);
     const start = markup.indexOf('data-testid="project-nav-home"');
     expect(start).toBeGreaterThan(-1);
@@ -171,10 +171,8 @@ describe('ProjectScopedNav matches the global sidebar chrome', () => {
     expect(row).toContain('href="/projects/proj-1/threads/new"');
     expect(row).toContain('>New Chat<');
     expect(markup).not.toContain('data-sortable-nav-id="home"');
-    const footer = markup.indexOf('aria-label="Sidebar shortcuts"');
-    expect(footer).toBeGreaterThan(markup.indexOf('data-testid="project-nav-inbox"'));
-    expect(start).toBeGreaterThan(footer);
-    expect(markup.indexOf('aria-label="Projects"', start)).toBeGreaterThan(start);
+    expect(start).toBeLessThan(markup.indexOf('data-testid="project-nav-inbox"'));
+    expect(markup).not.toContain('sidebar-projects-shortcut');
   });
 
   it('keeps threads in the project tree when a thread-list plugin is active', () => {

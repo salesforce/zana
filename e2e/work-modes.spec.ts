@@ -237,10 +237,10 @@ for (const legacyDisabled of [false, true]) {
   });
 }
 
-test('keeps New chat and Projects in the sidebar footer across Views and interfaces', async ({ home }) => {
+test('puts New chat first across Views and uses the project picker in Basic', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);
-  const projectPath = join(home, 'Footer project');
+  const projectPath = join(home, 'Sidebar project');
   mkdirSync(projectPath);
   const app = await launchApp(home, recordsOptions);
   try {
@@ -252,24 +252,26 @@ test('keeps New chat and Projects in the sidebar footer across Views and interfa
       return result.value.id;
     }, projectPath);
     await page.reload();
-    const footer = page.getByRole('group', { name: 'Sidebar shortcuts' });
-    const newChat = footer.getByRole('link', { name: /^New chat$/i });
-    const projects = footer.getByRole('button', { name: 'Projects', exact: true });
-    await expect(newChat).toBeVisible();
-    await expect(projects).toBeVisible();
+    const advanced = page.locator('.sidebar--global');
+    const newChat = advanced.getByRole('link', { name: /^New chat$/i });
+    await expect(advanced.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
+    await expect(advanced.getByTestId('sidebar-projects-heading')).toHaveText(/^(Machines|Projects)$/);
+    await expect(advanced.getByRole('button', { name: 'Projects', exact: true })).toHaveCount(0);
     await page.getByLabel('View: Default').click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
     const rail = page.getByRole('navigation', { name: 'Records navigation' });
-    await expect(rail.getByRole('link', { name: /^New chat$/i })).toHaveCount(0);
+    await expect(rail).toBeVisible();
+    await expect(advanced.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
     await newChat.click();
     await expect(page).toHaveURL(/\/threads\/new$/);
     await expect(page.getByLabel('View: Records')).toBeVisible();
     await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
-    await expect(page.getByTestId('basic-ui-sidebar').getByRole('group', { name: 'Sidebar shortcuts' })).toBeVisible();
-    await projects.click();
+    const basic = page.getByTestId('basic-ui-sidebar');
+    await expect(basic.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
+    await basic.getByRole('button', { name: 'Projects', exact: true }).click();
     const listbox = page.getByRole('listbox', { name: 'Projects', exact: true });
-    await page.getByPlaceholder('Search projects', { exact: true }).fill('Footer project');
-    await listbox.getByRole('option', { name: /Footer project/ }).click();
+    await page.getByPlaceholder('Search projects', { exact: true }).fill('Sidebar project');
+    await listbox.getByRole('option', { name: /Sidebar project/ }).click();
     await expect(page).toHaveURL(new RegExp('/projects/' + projectId + '$'));
     await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', 'advanced');
   } finally {
@@ -527,9 +529,10 @@ test('adds a borrowed record sidebar to Default in the paired phone drawer', asy
         const expand = phone.getByRole('button', { name: 'Expand sidebar', exact: true });
         await expand.click();
         await expect(drawer.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
-        const footer = drawer.getByRole('group', { name: 'Sidebar shortcuts' });
-        await footer.getByRole('button', { name: 'Projects', exact: true }).click();
-        await phone.getByRole('button', { name: 'Close project picker' }).click();
+        await drawer.getByRole('button', { name: 'Tools', exact: true }).click();
+        await drawer.getByRole('button', { name: 'Projects', exact: true }).click();
+        await expect(drawer.getByTestId('sidebar-projects-heading')).toContainText('Machines');
+        await drawer.getByRole('button', { name: 'Plugins & tools' }).click();
         const picker = drawer.locator('summary[aria-label="View: Default"]');
         await picker.click();
         await expect(drawer.getByRole('button', { name: 'Records', exact: true })).toBeVisible();
