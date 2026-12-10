@@ -5323,6 +5323,10 @@ body.resizing-col webview {
   display: contents;
 }
 
+.shell-main[hidden] {
+  display: none;
+}
+
 /* Modals rendered in place inside a routed panel (core or plugin) live in that
  * panel's stacking context: `.split-workspace` (z-index 0), `.inbox-view` and
  * `.aurora-host` (isolation: isolate). The sidebar (`z-index: 1`) and the
@@ -14349,16 +14353,6 @@ body.resizing-col .explorer-resizer:active::after {
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
-}
-
-.agents-view-toggle-btn.agents-view-toggle-squads {
-  display: inline-flex;
-  width: auto;
-  gap: 5px;
-  padding-inline: 7px;
-  white-space: nowrap;
-  font-size: 11px;
-  font-weight: 600;
 }
 
 /* Compact running-count pip on the Calendar toggle — same gold pulse as the
@@ -37767,9 +37761,57 @@ a.thread-message-source-label:hover {
   border-radius: 6px;
 }
 
-.thread-message-action:hover {
+.thread-message-actions .thread-message-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .thread-message-action > svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .thread-timeline-row .thread-message-actions,
+  .thread-timeline-row.is-user .thread-message-actions {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .thread-message-actions .thread-message-action {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+.thread-message-action:is(:hover, :focus-visible) {
   background: var(--bg-hover);
   color: var(--text-primary, var(--ink));
+}
+
+.thread-message-actions .thread-message-action[data-tooltip]:is(:hover, :focus-visible)::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 6px);
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
 }
 
 .thread-unread-divider {
@@ -43699,3 +43741,136 @@ body.resizing-col .thread-secondary-resizer:active::after {
   padding-top: 0;
   border-top: none;
 }
+
+.bot-thread-replies { display:flex; align-items:center; gap:8px; margin:4px 14px 8px; }
+.bot-thread-replies button { display:inline-flex; align-items:center; gap:5px; padding:3px 0; background:none; border:0; color:var(--text-muted); cursor:pointer; font:inherit; font-size:12px; }
+.bot-thread-replies button:hover, .bot-thread-replies button:focus-visible { color:var(--accent-blue); text-decoration:underline; }
+
+.thread-timeline-row.is-bot-post {
+  width: 100%;
+  --bot-author-size: 32px;
+  --bot-author-gutter: 43px;
+  position: relative;
+  padding: 9px 8px 7px var(--bot-author-gutter);
+  box-sizing: border-box;
+}
+.thread-timeline-row.is-bot-post .thread-timeline-bubble { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.bot-post-byline { display: flex; align-items: baseline; gap: 9px; position: relative; margin-bottom: 3px; line-height: 1.35; }
+.bot-post-byline strong { font-weight: 650; font-size: 14px; }
+.bot-post-byline time { font-size: 12px; color: var(--text-muted); }
+.bot-post-avatar { width: var(--bot-author-size); height: var(--bot-author-size); border-radius: 8px; display: inline-grid; place-items: center; background: var(--bg-elevated); color: var(--text-primary); }
+.bot-post-avatar svg { width: 62%; height: 62%; }
+.zcc-product-avatar { display: inline-block; flex-shrink: 0; color: var(--accent-blue); background-color: currentColor; mask: url('../assets/zana-glyph.svg') center / contain no-repeat; }
+.bot-post-avatar.is-bot { background: var(--accent-blue); color: white; }
+.bot-post-byline > .bot-post-avatar { position: absolute; inset-inline-start: calc(4px - var(--bot-author-gutter)); top: 1px; }
+.bot-post-day { margin: 0 0 16px calc(0px - var(--bot-author-gutter)); display: flex; align-items: center; gap: 12px; color: var(--text-muted); font-size: 12px; }
+.bot-post-day::before, .bot-post-day::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+.is-bot-post .bot-thread-replies { margin: 4px 0 0; }
+.bot-reply-participants { --bot-author-size: 19px; display: inline-flex; align-items: center; gap: 2px; }
+.bot-reply-participants .bot-post-avatar { border-radius: 5px; }
+
+.bot-post-byline .bot-start-reply {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: var(--bg-elevated);
+}
+@media (hover: hover) and (pointer: fine) {
+  .is-bot-post:not(:hover):not(:focus-within) .bot-start-reply { opacity: 0; pointer-events: none; }
+}
+
+.bot-reply-tooltip {
+  display: none;
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 4px);
+  z-index: 5;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.bot-start-reply:is(:hover, :focus-visible) .bot-reply-tooltip { display: block; }
+
+.bot-reply-working { color: var(--text-muted); font-size: 12px; }
+.bot-thread-replies .bot-reply-unread { color: var(--accent-blue); font-size: 12px; font-weight: 600; }
+.bot-reply-unread::before { content: ''; display: inline-block; width: 6px; height: 6px; background: currentColor; border-radius: 50%; margin-inline-end: 5px; vertical-align: middle; }
+
+.bot-reply-draft {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+.bot-reply-source {
+  min-height: 0;
+  max-height: 65%;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--accent-blue);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+.bot-reply-source-bar { padding: 0 4px; }
+.bot-reply-source button, .bot-reply-source-bar button {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent-blue);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.bot-reply-source button:hover, .bot-reply-source-bar button:hover { text-decoration: underline; }
+.bot-reply-source blockquote, .bot-reply-question {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bot-reply-question { font-size: 12px; color: var(--text-muted); }
+.bot-reply-composer { margin-block-start: auto; }
+.bot-reply-field {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-elevated);
+}
+.bot-reply-field:focus-within { border-color: var(--accent-blue); }
+.bot-reply-field textarea {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  resize: vertical;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 5px;
+  font: inherit;
+}
+.bot-reply-field textarea:focus { outline: none; }
+.bot-reply-field button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 7px;
+  color: white;
+  background: var(--accent-blue);
+  cursor: pointer;
+}
+.bot-reply-field button:disabled { opacity: .5; cursor: default; }

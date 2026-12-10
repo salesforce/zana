@@ -251,12 +251,12 @@ it('passes the focused project to the tab bar only while its project rail is sho
   store.useUi.setState({ focusedProjectId: 'p-heading' });
   try {
     const view = render(<MemoryRouter><App /></MemoryRouter>);
-    expect(screen.getByTestId('thread-tabs-shell').textContent).toBe('Project heading');
+    expect(screen.getByTestId('thread-tabs-shell').textContent).toContain('Project heading');
     act(() => store.useData.setState({ projects: [{ ...store.useData.getState().projects[0]!, name: 'Renamed project heading' }] }));
-    expect(screen.getByTestId('thread-tabs-shell').textContent).toBe('Renamed project heading');
+    expect(screen.getByTestId('thread-tabs-shell').textContent).toContain('Renamed project heading');
     fixtures.nav = 'agents';
     view.rerender(<MemoryRouter><App /></MemoryRouter>);
-    expect(screen.getByTestId('thread-tabs-shell').textContent).toBe('');
+    expect(screen.getByTestId('thread-tabs-shell').textContent).not.toContain('Renamed project heading');
   } finally {
     fixtures.nav = 'home';
     store.useData.setState({ projects: originalData.projects, threadTabsEnabled: originalData.threadTabsEnabled });
@@ -553,51 +553,59 @@ it('renders the project-scoped rail in a project window and when a project is fo
 
 it('switches the tab strip and sidebar to the selected view and opens setup for a missing contributor', async () => {
   const previous = store.useData.getState();
-  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: true });
+  store.useData.setState({ threadTabsEnabled: true });
+  localStorage.setItem('zcc.view-profiles.v1/salesforce/support', JSON.stringify({
+    name: 'Support', provider: 'salesforce/support', home: 'queue', destinations: [{ id: 'queue', visible: true }], showContext: true,
+  }));
   try {
     const ui = render(<MemoryRouter initialEntries={['/agents']}><App /></MemoryRouter>);
     const tabs = screen.getByTestId('thread-tabs-shell');
-    const picker = within(tabs).getByLabelText('View: Engineering');
+    const picker = within(tabs).getByLabelText('View: Default');
     fireEvent.click(picker);
     fireEvent.click(within(tabs).getByRole('button', { name: 'Support', exact: true }));
     await screen.findByRole('heading', { name: 'Set up Support' });
     expect(tabs.getAttribute('data-profile')).toBe('salesforce/support');
     expect(tabs.getAttribute('data-home')).toContain('profileSetup');
     expect(screen.getByRole('navigation', { name: 'Support navigation' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Engineering' }));
-    expect(within(tabs).getByLabelText('View: Engineering')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Default' }));
+    expect(within(tabs).getByLabelText('View: Default')).toBeTruthy();
     ui.unmount();
   } finally { cleanup(); store.useData.setState(previous); }
 });
 
-it('offers customization from the compact view picker and closes navigation while editing', async () => {
+it.each(['advanced', 'basic'] as const)('offers customization from the compact %s view picker and closes navigation while editing', async mode => {
   const previous = store.useData.getState();
   fixtures.compact = true;
-  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: false });
+  setBasicUiMode(mode);
+  store.useData.setState({ threadTabsEnabled: false });
   try {
-    render(<MemoryRouter><App /></MemoryRouter>);
-    fireEvent.click(screen.getByLabelText('View: Engineering'));
+    const { container } = render(<MemoryRouter><App /></MemoryRouter>);
+    expect(within(container.querySelector<HTMLElement>('.titlebar')!).queryByLabelText('View: Default')).toBeNull();
+    fireEvent.click(screen.getByLabelText('View: Default'));
     fireEvent.click(screen.getByRole('button', { name: 'Customize view', exact: true }));
-    const editor = await screen.findByRole('dialog', { name: 'Customize view' });
+    const editor = await screen.findByRole('region', { name: 'Customize view' });
     expect(fixtures.drawer).toHaveBeenCalledWith(false);
     fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('dialog', { name: 'Customize view' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Customize view' })).toBeNull();
   } finally { cleanup(); fixtures.compact = false; store.useData.setState(previous); }
 });
 
-it('keeps views accessible with no tabs and moves the picker into the Basic sidebar', () => {
+it.each([false, true])('keeps the desktop View picker in the title bar in both modes with thread tabs enabled=%s', threadTabsEnabled => {
   const previous = store.useData.getState();
-  store.useData.setState({ customViewsEnabled: true, threadTabsEnabled: false });
+  store.useData.setState({ threadTabsEnabled });
   try {
-    render(<MemoryRouter><App /></MemoryRouter>);
-    expect(screen.queryByTestId('thread-tabs-shell')).toBeNull();
-    expect(screen.getByLabelText('View: Engineering')).toBeTruthy();
+    const { container } = render(<MemoryRouter><App /></MemoryRouter>);
+    const titlebar = within(container.querySelector<HTMLElement>('.titlebar')!);
+    expect(titlebar.getByLabelText('View: Default')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
     fireEvent.click(screen.getByRole('button', { name: 'Basic view' }));
     const sidebar = screen.getByTestId('basic-ui-sidebar');
-    fireEvent.click(within(sidebar).getByLabelText('View: Engineering'));
-    fireEvent.click(within(sidebar).getByRole('button', { name: 'Customize view', exact: true }));
-    expect(screen.getByRole('dialog', { name: 'Customize view' })).toBeTruthy();
+    expect(within(sidebar).queryByLabelText('View: Default')).toBeNull();
+    fireEvent.click(titlebar.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(sidebar.hidden).toBe(true);
+    fireEvent.click(titlebar.getByLabelText('View: Default'));
+    fireEvent.click(titlebar.getByRole('button', { name: 'Customize view', exact: true }));
+    expect(screen.getByRole('region', { name: 'Customize view' })).toBeTruthy();
   } finally {
     cleanup();
     setBasicUiMode('advanced');
@@ -607,7 +615,6 @@ it('keeps views accessible with no tabs and moves the picker into the Basic side
 
 it('holds an unresolved plugin deep link until bundle reconciliation and redirects when its contributor is absent', async () => {
   const previous = store.useData.getState();
-  store.useData.setState({ customViewsEnabled: true });
   const setNav = vi.spyOn(store.useUi.getState(), 'setNav').mockImplementation(() => {});
   fixtures.nav = 'no-longer-installed';
   fixtures.reconciled = false;

@@ -335,7 +335,7 @@ export class SlackHome {
       ) {
         await error(
           "task",
-          "This form is no longer available. Close it and choose New agent again.",
+          "This form is no longer available. Close it and choose New Chat again.",
         );
         return true;
       }
@@ -353,7 +353,7 @@ export class SlackHome {
       if (draft.expires < Date.now()) {
         await error(
           "task",
-          "This form expired. Close it and choose New agent again.",
+          "This form expired. Close it and choose New Chat again.",
         );
         return true;
       }
@@ -365,7 +365,7 @@ export class SlackHome {
       ) {
         await error(
           "task",
-          "Choose a connected Project. If this is an older form, close it and choose New agent again.",
+          "Choose a connected Project. If this is an older form, close it and choose New Chat again.",
         );
         return true;
       }
@@ -406,7 +406,7 @@ export class SlackHome {
             p.view.blocks.some((b: any) => b.block_id === block)
             ? block
             : "project",
-          "This destination changed. Close this form and choose New agent again.",
+          "This destination changed. Close this form and choose New Chat again.",
         );
         return true;
       }
@@ -541,7 +541,7 @@ export class SlackHome {
       } catch {
         if (epoch === this.epoch) {
           this.notice =
-            "The Project picker could not update. Close the form and choose New agent again.";
+            "The Project picker could not update. Close the form and choose New Chat again.";
           this.dirty = true;
         }
       }
@@ -897,7 +897,7 @@ export class SlackHome {
       return true;
     }
     await reply(
-      "Opening the launch form. Confirm the Project, conversation, harness and model, then choose Start agent. If it does not open, use /zana again or Zana → Home → New agent.",
+      "Opening the launch form. Confirm the Project, conversation, harness and model, then choose Start agent. If it does not open, use /zana again or Zana → Home → New Chat.",
     );
     if (this.slashAuthorized(p))
       await this.openLaunch(p.trigger_id, draft, project, p.channel_id, () =>
@@ -985,7 +985,7 @@ export class SlackHome {
     } catch {
       if (epoch === this.epoch) {
         this.notice =
-          "The launch form could not open. Choose New agent to try again.";
+          "The launch form could not open. Choose New Chat to try again.";
         this.dirty = true;
       }
     }

@@ -26,12 +26,15 @@ vi.mock('../../store.js', async () => {
 });
 vi.mock('../../lib/basic-ui.js', async () => {
   const { create } = await import('zustand');
+  const real = await vi.importActual<typeof import('../../lib/basic-ui.js')>('../../lib/basic-ui.js');
   const view = create<{ mode: 'basic' | 'advanced' }>(() => ({ mode: 'basic' }));
   return {
     BASIC_UI_SESSION_KEY: 'zcc.interface-view.v1',
     basicView: view,
     useBasicUi: () => view(s => s.mode) === 'basic',
     setBasicUiMode: (mode: 'basic' | 'advanced') => { api.setView(mode); view.setState({ mode }); },
+    markBootLanding: real.markBootLanding,
+    isBootLanding: real.isBootLanding,
     isBasicUiRouteSupported: (path: string) => !path.startsWith('/settings')
   };
 });
@@ -646,6 +649,21 @@ describe('first run starts in Basic', () => {
     setStore();
     expect(startPendingSetupInBasic('/settings/general')).toBe(false);
     expect(api.setView).not.toHaveBeenCalled();
+  });
+
+  it('starts in Basic from an unsupported Views boot landing only while it is marked', () => {
+    setStore();
+    expect(basicUi.isBasicUiRouteSupported('/settings/general')).toBe(false);
+    expect(startPendingSetupInBasic('/settings/general')).toBe(false);
+    basicUi.markBootLanding('/settings/general');
+    try {
+      expect(startPendingSetupInBasic('/settings/general')).toBe(true);
+      expect(api.setView).toHaveBeenCalledWith('basic');
+      api.setView.mockClear();
+      expect(startPendingSetupInBasic('/settings/other')).toBe(false);
+      expect(api.setView).not.toHaveBeenCalled();
+    } finally { basicUi.markBootLanding(undefined); }
+    expect(startPendingSetupInBasic('/settings/general')).toBe(false);
   });
 
   it('treats unavailable session storage as no prior choice', () => {

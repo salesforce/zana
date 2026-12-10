@@ -66,13 +66,13 @@ describe('server background Claude configuration', () => {
     expect((await post(input, 'https://foreign.invalid')).status).toBe(403);
     expect((await post('{')).status).toBe(400);
     expect((await post('x'.repeat(256 * 1024 + 1))).status).toBe(413);
-    expect(await (await post(input)).json()).toMatchObject({ ok: false, error: expect.stringContaining('Custom views') });
-    server.ctx.config.setConfig({ customViewsEnabled: true });
+    server.ctx.config.setConfig({ customViewsEnabled: false });
     expect(await (await post('{}')).json()).toMatchObject({ ok: false });
     expect(runs).toEqual([]);
     expect(await (await post(input)).json()).toMatchObject({ ok: true });
     expect(binaries).toEqual(['/test/view-claude']);
-    expect(runs[0]).toMatchObject({ disableTools: true, user: expect.stringContaining('Rename my view') });
+    expect(runs[0].allowTools).toBeUndefined();
+    expect(runs[0]).toMatchObject({ user: expect.stringContaining('Rename my view') });
   });
 
   it.each(['openai', 'gemini'] as const)('honors a %s prompt override without exposing tools or reading desktop secrets', async provider => {
@@ -84,7 +84,7 @@ describe('server background Claude configuration', () => {
       userTemplate: '{{request}} {{view}}', provider, model: 'haiku',
     }));
     server = await startProductServer({ dataDir, origins: { serverPort: 0 } });
-    server.ctx.config.setConfig({ customViewsEnabled: true });
+    server.ctx.config.setConfig({ customViewsEnabled: false });
     vi.stubEnv('OPENAI_API_KEY', 'fixture-key');
     vi.stubEnv('GEMINI_API_KEY', 'fixture-key');
     const fetchProvider = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(provider === 'openai'

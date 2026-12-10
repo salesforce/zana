@@ -146,6 +146,7 @@ export function createConfigStore(
     autoModeEnabled: true,
     tmuxScope: 'all',
     menubarPopoverEnabled: true,
+    customViewsEnabled: true,
     threadCommunicationEnabled: true,
     threadCommunicationGeneration: 0,
     localExtensionHotReloadEnabled: true,
@@ -170,6 +171,7 @@ export function createConfigStore(
   const withFallback = (stored: Partial<AppConfig>): AppConfig => ({
     ...fallback(),
     ...stored,
+    customViewsEnabled: true,
     shell: stored.shell ?? fallbackShell(),
     version: 1
   });

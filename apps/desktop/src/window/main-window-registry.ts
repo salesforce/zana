@@ -30,6 +30,38 @@ export function findUnscopedWindow<W extends { isDestroyed(): boolean }>(
   return null;
 }
 
+/** Copy the calling shell's route, with scope authorized separately from its URL. */
+export function newShellWindowStart(
+  source: RegisteredWindow<{ webContents: { getURL(): string } }> | undefined,
+  requestedProjectId: unknown,
+  origin: string | null,
+  hasProject: (id: string) => boolean
+): { projectId?: string; url?: string } | null {
+  if (requestedProjectId !== undefined && (typeof requestedProjectId !== 'string' || !hasProject(requestedProjectId))) {
+    return null;
+  }
+  const fallback = { projectId: requestedProjectId };
+  if (!source || source.view || source.threadView || !origin) return fallback;
+
+  try {
+    const url = new URL(source.win.webContents.getURL());
+    if (url.origin !== new URL(origin).origin || url.username || url.password || url.searchParams.has('surface')) return fallback;
+    const projectSegment = /^\/projects\/([^/]+)(?:\/|$)/.exec(url.pathname)?.[1];
+    const routeProjectId = projectSegment ? decodeURIComponent(projectSegment) : undefined;
+    const currentProjectId = source.projectId ?? routeProjectId;
+    if (requestedProjectId !== undefined && requestedProjectId !== currentProjectId) return fallback;
+    if (routeProjectId !== undefined && routeProjectId !== currentProjectId) return fallback;
+    if (requestedProjectId === undefined && currentProjectId !== undefined && !hasProject(currentProjectId)) return fallback;
+
+    // Only main sets the project lock in the new renderer.
+    if (currentProjectId === undefined) url.searchParams.delete('projectId');
+    else url.searchParams.set('projectId', currentProjectId);
+    return { projectId: currentProjectId, url: url.href };
+  } catch {
+    return fallback;
+  }
+}
+
 /** Leave only the calling project shell. Detached plugin and thread windows keep their scope. */
 export async function leaveProjectWindow(
   entry: RegisteredWindow<{
@@ -40,8 +72,9 @@ export async function leaveProjectWindow(
   origin: string | null
 ): Promise<boolean> {
   if (!entry?.projectId || entry.view || entry.threadView || !origin) return false;
-  if (destination !== 'projects' && destination !== 'settings') return false;
-  const target = new URL(destination === 'settings' ? '/settings' : '/agents', origin);
+  const path = destination === 'settings' ? '/settings' : destination === 'projects' ? '/agents' : destination === 'home' ? '/' : undefined;
+  if (!path) return false;
+  const target = new URL(path, origin);
   // Clear the saved project lock before the next renderer starts its subscriptions.
   target.searchParams.set('projectId', '');
   const previous = entry.projectId;

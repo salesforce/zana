@@ -123,7 +123,7 @@ test('Default Project discovers remote models and machine renames survive pairin
     await win.locator(`[data-machine-id="${primaryHost.id}"]`).getByRole('button', { name: 'Open Default Project', exact: true }).click();
     await expect(win).toHaveURL(`${origin}/projects/${scratch.value.id}`);
     await navigate('/agents');
-    await remoteGroup.getByRole('button', { name: 'New agent in Default Project', exact: true }).click();
+    await remoteGroup.getByRole('button', { name: 'New Chat in Default Project', exact: true }).click();
     await expect(win).toHaveURL(`${origin}/threads/new?locationProject=${scratch.value.id}&host=${grant.hostId}`);
     const composer = win.locator('.new-thread-view .thread-command-composer');
     const input = composer.getByTestId('thread-command-input');

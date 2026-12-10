@@ -1,5 +1,6 @@
 import { matchPath } from 'react-router-dom';
 import {
+  PROJECT_ASSETS_ROUTE_PATH,
   AGENTS_ROUTE_PATH,
   APP_ROOT_ROUTE_PATH,
   FOLLOWUPS_ROUTE_PATH,
@@ -110,6 +111,7 @@ function param(match: ReturnType<typeof matchPath>, name: string): string | unde
  */
 export function decodeRoutePath(pathname: string, hash = '', search = ''): DecodedRoute {
   const anchor = hashAnchor(hash);
+  if (matchPath(PROJECT_ASSETS_ROUTE_PATH, pathname)) return { ...DEFAULT_DECODED, nav: 'projects' };
   if (matchPath('/setup/:setupId', pathname)) return { ...DEFAULT_DECODED, nav: 'setup' };
 
   if (pathname === APP_ROOT_ROUTE_PATH) {

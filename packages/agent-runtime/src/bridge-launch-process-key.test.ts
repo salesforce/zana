@@ -65,6 +65,9 @@ describe("bridgeLaunchProcessKey", () => {
     expect(bridgeLaunchProcessKey(declared)).not.toBe(bridgeLaunchProcessKey(base));
     expect(bridgeLaunchProcessKey(declared)).toBe(bridgeLaunchProcessKey({ ...declared, envPassthrough: ["ZCC_FIRST", "ZCC_SECOND"] }));
     expect(bridgeLaunchProcessKey(base)).toBe(bridgeLaunchProcessKey({ ...base, envPassthrough: undefined }));
+    expect(bridgeLaunchProcessKey(base)).toBe(bridgeLaunchProcessKey({ ...base, envPassthroughDefaults: {} }));
+    expect(bridgeLaunchProcessKey({ ...declared, envPassthroughDefaults: { ZCC_FIRST: "/a" } }))
+      .not.toBe(bridgeLaunchProcessKey({ ...declared, envPassthroughDefaults: { ZCC_FIRST: "/b" } }));
   });
   it('separates new machine environment generations without changing unconfigured launches', () => {
     const first = { ...base, environmentRevision: 'first' };

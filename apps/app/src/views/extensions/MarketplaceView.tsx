@@ -1,4 +1,5 @@
 import { product } from '../../lib/product-client.js';
+import { PLUGIN_CREATE_UI_ENABLED } from '../../lib/plugin-create-ui.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
 import { DelayedStencilList } from '../../components/ui/Skeleton.js';
 /**
@@ -19,6 +20,7 @@ import { DelayedStencilList } from '../../components/ui/Skeleton.js';
  */
 
 import { isViewCollection } from '../../lib/view-profiles.js';
+import { useFolderInstallEnabled } from '@/lib/use-folder-install-enabled';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -52,7 +54,7 @@ import { filterMarketplaceEntries, type MarketplaceTag } from './marketplace-fil
 import { catalogCountLabel, catalogErrorText, catalogFreshnessDetail, catalogKindLabel } from './marketplace-catalogs.js';
 import { reportHubInstallFailure } from './hub-install.js';
 import { CatalogFreshnessPill } from './CatalogFreshnessPill.js';
-import { useData, useUi } from '@/store';
+import { useUi } from '@/store';
 import { PluginAuthorPage } from './PluginAuthorPage.js';
 import { PluginCatalogGrid } from './PluginCatalogCard.js';
 import { ProfileTemplates } from './ProfileTemplates.js';
@@ -77,14 +79,13 @@ export function MarketplaceView({
   toolbarExtra?: ReactNode;
 } = {}) {
   const navigate = useNavigate();
-  const customViewsEnabled = useData(s => s.customViewsEnabled);
   const [searchParams, setSearchParams] = useSearchParams();
   const creating = searchParams.get('view') === 'create';
   const authorKeyParam = searchParams.get('author');
   const [prompt, setPrompt] = useState(CREATE_PLUGIN_PROMPT);
-  const [composing, setComposing] = useState(creating);
+  const [composing, setComposing] = useState(PLUGIN_CREATE_UI_ENABLED && creating);
   const [heroRequest, setHeroRequest] = useState<{ nonce: number; seed?: string } | null>(() =>
-    creating ? { nonce: nextComposerRequestNonce(), seed: CREATE_PLUGIN_PROMPT } : null
+    PLUGIN_CREATE_UI_ENABLED && creating ? { nonce: nextComposerRequestNonce(), seed: CREATE_PLUGIN_PROMPT } : null
   );
   const [entries, setEntries] = useState<MarketplaceEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -372,7 +373,8 @@ export function MarketplaceView({
     </>
   );
 
-  const createSplit = (
+  const folderInstallEnabled = useFolderInstallEnabled();
+  const createSplit = !folderInstallEnabled ? null : (
     <div className="ext-install-menu-wrap ext-install-split" ref={installMenuRef}>
       <button type="button" className="settings-btn primary" onClick={() => setInstallMenuOpen((v) => !v)} aria-expanded={installMenuOpen} aria-haspopup="menu">
         <Plus size={14} />
@@ -391,7 +393,9 @@ export function MarketplaceView({
       </button>
       {installMenuOpen && (
         <div className="ext-install-menu" role="menu" aria-label="Install from">
+          {/* Create a plugin is hidden while plugin installs are restricted (issue 1053).
           <button type="button" role="menuitem" className="ext-install-menu-item" onClick={() => { setInstallMenuOpen(false); startCreate(); }}><Plus size={14} />Create a plugin</button>
+          */}
           <button
             type="button"
             role="menuitem"
@@ -409,6 +413,7 @@ export function MarketplaceView({
             <FolderOpen size={14} />
             Folder…
           </button>
+          {/* Archive, repository and npm installs are blocked by policy (issue 1053).
           <button
             type="button"
             role="menuitem"
@@ -450,6 +455,7 @@ export function MarketplaceView({
             <Package size={14} />
             npm package…
           </button>
+          */}
         </div>
       )}
     </div>
@@ -459,7 +465,9 @@ export function MarketplaceView({
     catalogsOpen ? <Modal title="Manage marketplaces" onClose={() => setCatalogsOpen(false)}>
             <div className="ext-market-catalogs" data-testid="marketplace-catalogs">
 
-              <p className="settings-help">Add a marketplace to discover more plugins. Refresh a source to check for new entries.</p>
+              <p className="settings-help">Plugins install only from these approved catalogs. Refresh a source to check for new entries.</p>
+              {/* Issue #1053: adding a custom catalog is disabled by install policy (server refuses it).
+                  Kept for when approved custom sources return.
               <div className="ext-market-catalogs-add">
                 <input
                   type="text"
@@ -484,6 +492,7 @@ export function MarketplaceView({
                   Add catalog
                 </button>
               </div>
+              */}
               {catalogError && <p className="modal-error">{catalogError}</p>}
               {catalogs && catalogs.length > 0 && (
                 <ul className="ext-market-catalog-list">
@@ -538,7 +547,7 @@ export function MarketplaceView({
   );
 
   const browseProfiles = () => setSearchParams({ collection: 'views' });
-  if (customViewsEnabled && isViewCollection(searchParams)) return <>
+  if (isViewCollection(searchParams)) return <>
     <ProfileTemplates catalogs={catalogs ?? []} entries={entries ?? []} onBack={backToBrowse}
       onManageSources={hasDesktopBridge() ? () => setCatalogsOpen(true) : undefined}
       onOpenPlugin={(id, installed) => navigate(getPluginDetailRoutePath(id, installed ? { view: 'installed' } : undefined))} />
@@ -575,7 +584,7 @@ export function MarketplaceView({
       <div className="ext-market-toolbar">
         <div className="settings-btn-row ext-market-toolbar-actions">
           {createSplit}
-          {customViewsEnabled && <button type="button" className="settings-btn" onClick={browseProfiles}>Views</button>}
+          <button type="button" className="settings-btn" onClick={browseProfiles}>Views</button>
           <button type="button" className="settings-btn" onClick={() => setCatalogsOpen(true)}>Catalog sources</button>
           {toolbarExtra}
         </div>

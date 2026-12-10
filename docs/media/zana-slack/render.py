@@ -328,7 +328,7 @@ def slack(state='channel', typed=0):
             else: d.ellipse((x, 182, x+13, 195), fill=mark)
             txt(im, (x+20, 178), label, 15, S_INK, True)
             x += 20+d.textlength(label, font=font(15, True))+10
-        button(im, (240, 210, 370, 242), '+ New agent', size=14, dark=True, accent=S_GREEN)
+        button(im, (240, 210, 370, 242), '+ New Chat', size=14, dark=True, accent=S_GREEN)
         button(im, (380, 210, 470, 242), 'Refresh', primary=False, dark=True, size=14)
 
         def card(y, title, meta, buttons, key=None):

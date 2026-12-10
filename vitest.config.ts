@@ -138,6 +138,8 @@ export default defineConfig({
     // so a git-spawning test can never operate on the OUTER repo under the
     // pre-push hook (see vitest.setup.ts for the full rationale).
     setupFiles: [resolve(__dirname, './vitest.setup.ts')],
+    // Fails the run if a test spawns the real `claude --print` (PATH stub, see vitest.claude-guard.ts).
+    globalSetup: [resolve(__dirname, './vitest.global-setup.ts')],
     environmentOptions: {
       jsdom: {
         localStorage: true,
@@ -156,6 +158,12 @@ export default defineConfig({
   },
   resolve: {
     alias: [
+      // The cockpit starter resolves its icons from the generated plugin at runtime.
+      // Source-level tests use the same pinned workspace dependency instead.
+      {
+        find: /^lucide-react$/,
+        replacement: resolve(__dirname, 'packages/ui/node_modules/lucide-react')
+      },
       // Root `pnpm test` does not load plugins/tasks/vitest.config.ts, where
       // this alias lives. Bubble-menu calls tippy() and the CJS entry is not a function.
       {

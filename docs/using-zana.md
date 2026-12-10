@@ -21,10 +21,28 @@ With one machine, the expanded desktop sidebar lists projects directly under
 to add a project on that machine. With multiple machines, the sidebar groups
 projects by machine.
 
+In Advanced, hover in the narrow gap between **Bots** and **Machines** (or
+**Projects**) to reveal the resize grip. Drag it to give either list more room.
+Both lists scroll with hidden scrollbars. The headers, project filter and
+**Show more** button stay visible when their lists scroll. Bots shows as many
+rows as fit. **Show more** adds another batch sized to the pane. Use **Show fewer**
+in **Organize bots** to return to the rows that fit. **Show fewer** appears below
+the list once you reach the end. Bots you reveal remain available by scrolling
+if you shrink the pane. Focus the divider and press **Up** or **Down** to resize
+with the keyboard. Double-click the divider to reset it. Zana remembers the
+split for each View on this device.
+
 In the sidebar, open **Organize projects** and turn on **Hide empty
 projects** to hide projects with no visible threads or CLI agents. Zana remembers
 your choice and keeps machine headings, Default Project, and your selected
 project visible.
+
+To archive a thread from a Project sidebar, open the three-dot menu beside
+its name and choose **Archive**.
+
+On desktop, **New Window** opens the current page in a separate window and
+keeps the original open. **Back** from a Project returns to a cross-project view
+in the same window.
 
 ## Basic and Advanced
 
@@ -35,21 +53,55 @@ its name. The down arrow opens **More controls**, including notifications and
 appearance.
 
 In either view, a neutral highlight marks the conversation open in the sidebar.
+In Basic, New Chat has a grid background with a subtle moving line. The grid stays static when reduced motion is enabled.
+
+On desktop, Basic and Advanced use the same compact height for sidebar page
+links. In Basic, project names appear below conversation titles. Hover between
+**Bots** and **Conversations** to reveal the resize grip. Drag it, or focus it
+and press **Up** or **Down**, to give either list more room. Double-click the
+divider to reset the saved split.
+
+Choose **Zana** below **New chat** in the Basic sidebar to open your built-in
+assistant’s latest conversation. The Zana shortcut is highlighted while that
+conversation is open. The header shows Zana’s name and logo.
+Hover over a message or focus its action buttons to see the compact toolbar.
+The toolbar stays visible on touch screens. Choose **Continue in thread** on
+an answer to draft a reply in the side panel. After you send it, **View thread**
+reopens the reply. Choose **New chat** at the top of the sidebar to start a
+separate conversation. In Advanced, open projects from the **Machines** tree.
+In the main Basic sidebar, the **Projects** picker opens the selected project's
+Agents board in Advanced.
 
 ## Custom views
 
-Turn on **Settings → Experimental → Custom views** to choose a view from the
-top bar. In **Customize view**, choose which pages, bots, and project sections
-appear in your sidebar. Use the move buttons there to reorder sections such as
-**Pinned bots**. You can also choose which pages appear in Basic.
+Use **View** in the top bar to switch layouts. After an upgrade, **Default**
+opens with your usual sidebar and tabs. Saved Views remain in the picker, and
+Salesforce starter Views appear when their provider is installed. **Customize
+view** opens the editor in the center. If a browser tab is open in the side
+panel, closing the editor returns you to the same browser page.
 
-To build a personal page, open **Customize with AI** and describe what you
-need. For example, ask “Build a launch checklist with a completion counter.”
-Select **Build page**, try it in the preview, then choose **Add to** your view
-or **Make Basic home**. Select **Save view** to keep that placement. Open the
-same page and use **Customize with AI** again to request an edit.
+In Basic on desktop, drag a page row or
+section heading to save the sidebar order for the current View. The **Basic**
+and **Advanced** tabs in the editor also offer move buttons for their
+respective sidebars. In **Basic**, add pages from **Available to add** or
+choose a **Basic home**. **Save view** applies changes from both tabs.
 
-Turning off Custom views restores standard navigation and keeps your saved views.
+In an Advanced View, open **More → Customize view** and use **Available to add**
+to find optional pages, including pages from other plugins. To take a shortcut
+off the sidebar, right-click it and choose **Remove from View**. You can add it
+again in the View editor. Use the **Plugins** hub to manage installed plugins.
+
+**Customize with AI** opens a thread in the right panel. Send a message or ask
+a follow-up while you edit. The selected agent receives the current View
+layout, eligible bot names, and local page names. Use **Review View changes**
+on the reply and **Apply to editor** to update the draft, then **Save view**.
+On a phone or in a narrow window, close the panel to return to settings.
+
+To build a personal page, turn on **Install plugins from a local folder** under
+**Settings → Experimental**. Ask the agent to build the page, review the reply, and choose
+**Build page**, and try the preview. Choose **Add to** your View or **Make
+Basic home**, then **Save view** to keep that placement. Open the page and
+use **Customize with AI** again to request an edit.
 
 ---
 
@@ -66,6 +118,11 @@ Turning off Custom views restores standard navigation and keeps your saved views
 
 The composer also picks the environment (Work locally, a new or existing
 worktree, or personal scratch). See [Environments](#environments).
+
+Open **Machine and project** to find **Recents** at the top of the picker.
+It shows up to four locations where you last started a thread, newest first.
+Search to find any available project, or on desktop select a machine to browse
+its projects.
 
 Thread messages automatically align each Markdown block with its text
 direction. Hebrew and English can appear in the same message, with list
@@ -84,12 +141,14 @@ through terminals.
 On macOS or Linux with Herdr and Python 3 installed, add **Herdr** from Plugins
 or run `zcc plugin install builtin:herdr-preview`. Click **Herdr view** (the
 split-pane icon) in Agents. Herdr opens across the work area. Its native
-sidebar lists Zana projects under **spaces** and their running CLI sessions
-under **agents**. Choose a space to see its tabs, or click an agent to type in
-its existing terminal. Use the tab bar to switch agents within a project.
-The monitor’s search narrows the native agent list. A project's Agents page
-opens just that project's space. Conversation threads appear in Board and List.
-The full **Herdr** project tab includes the pane browser and chat actions.
+sidebar lists only projects with a running CLI agent under **spaces**. When a
+project’s last agent exits, its space disappears. Choose a space to see its
+tabs, or click a session under **agents** to type in its existing terminal.
+Use the tab bar to switch agents within a project. The monitor’s search
+narrows the native agent list. A project’s Agents page shows its own running
+agents. Conversation threads appear in Board and List.
+In the **Herdr** project tab, select a pane in the live workbench to follow
+its output or use a selection in a chat draft.
 
 From the board you can:
 
@@ -283,20 +342,26 @@ example **tasks**, or a GUS/Tickets plugin) when you want a persistent work
 list that agents can claim. Browse official and community catalogs from
 **Plugins → Browse**. See the [Plugins overview](/docs/extensions/).
 
+On an enabled plugin's Settings page, use **Ask an agent** to open a chat in the
+right panel. On wide windows, the settings stay beside the chat. Setup actions
+can open the panel with a draft so you can review the prompt before sending it.
+
 ---
 
 ## Personal bots
 
 Open **Bots** in the sidebar and choose **New bot** to set up a personal assistant.
-**Home** is the bot’s ongoing conversation. Use **New chat** under **Conversations**
-to keep a task in a named topic on this machine. A topic uses its local provider’s
-permission settings. Its background tasks and routine results return to that topic.
+Select a bot in the sidebar to open **Home**, its ongoing conversation. Send a message, file, or image to start a discussion. Click the reply count to read or respond in the side panel. On a post with no replies, use **Reply in thread** to start one.
 
-In **Routines**, set a one-time reminder or use an explicit time zone for recurring
+A discussion uses its local provider’s permission settings. Its background jobs and routine results return to that discussion. Independent updates and reminders delivered to Home appear as separate posts.
+
+On the bot’s **Overview** tab, find **Routines**. Set a one-time reminder or use an explicit time zone for recurring
 work. Fixed reminders run without an AI turn. Start a turn in a topic before
 scheduling AI work there so the routine can preserve the accepted turn’s execution
 settings. A bot can start a saved routine from chat only while the current turn has
 enough permission for that routine.
+
+Open **Settings → Plugins → Bots → Vault** to manage saved items across bots. The **Vault** tab in a bot’s profile shows its shared items. In the item editor, switching off **All current and future bots** restores your individual selections for that edit.
 
 Open the bot’s **Library** to browse files from its conversations and background
 jobs or review saved memories. You can search, correct, or forget memories owned
@@ -315,6 +380,8 @@ The **Scheduler** runs recurring tasks — a nightly review, a periodic
 dependency audit, a morning digest. Scheduled runs report into the Inbox
 (folded as routine so they don't crowd the feed) and can notify you when they
 find something worth surfacing.
+
+Collapse the sidebar to give Scheduler more space in a narrow window.
 
 ---
 

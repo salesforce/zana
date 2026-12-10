@@ -22,6 +22,12 @@ the stored content and revision again before signing a single-use approval.
 Authenticated mobile delivery uses the existing phone confirmation path.
 Agents and renderer JSON cannot mint delivery approval.
 
+If the recipient thread was stopped, its queue stays paused and the button reads
+**Resume and deliver**. The same confirmation then also says it resumes the
+thread. Main (or the phone confirmation) reads the paused state from the server,
+and the server resumes the queue only on a request carrying the signed approval.
+A peer or agent can never resume a stopped thread.
+
 After approval, a native recipient receives the immutable message through its
 durable next-turn queue. A busy thread waits until its current turn ends.
 A busy CLI recipient keeps the message in review and reports that it must be

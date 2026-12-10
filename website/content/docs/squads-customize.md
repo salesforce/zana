@@ -157,7 +157,7 @@ catalogue) are optional.
 ### Squad launch mode
 
 - Choices: **Use default**, **Follow caller**, **CLI Agent** or **Modern**.
-- **CLI Agent** runs each agent as a command-line agent session. **Modern** uses the same session type as the **Modern** launch mode in New Chat and New agent.
+- **CLI Agent** runs each agent as a command-line agent session. **Modern** uses the same session type as the **Modern** launch mode in New Chat.
 - **Follow caller** matches the session that launches the Squad. **Use default** follows the **All Squads launch mode** in **Settings > Squads > Defaults**: **Follow caller** (the default), **Follow Default launch mode**, **CLI Agent** or **Modern**.
 - Default: **Use default**. A Squad with no saved choice means **Use default**.
 - Help text: "One launch mode applies to every worker and orchestrator."
@@ -165,7 +165,7 @@ catalogue) are optional.
 Zana picks the mode once per launch, in this order. The first match wins:
 
 1. The Squad's own **CLI Agent** or **Modern** choice.
-2. The **Squad launch mode** picker in the New agent Squad composer.
+2. The **Squad launch mode** picker in the New Chat Squad composer.
 3. The session that launches the Squad, when an agent starts it through MCP.
 4. **Follow caller** on the Squad, or **Use default** resolved through the All Squads launch mode.
 5. Your **Default launch mode**.

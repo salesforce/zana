@@ -347,6 +347,17 @@ describe('BrowserTabContent visibility', () => {
     expect(h.api.reload).not.toHaveBeenCalled();
   });
 
+  it('parks the native browser while its host is hidden and restores the same tab', async () => {
+    const h = setup();
+    const view = render(<main>{h.browser}</main>);
+    expect(h.api.setVisible).toHaveBeenLastCalledWith({ tabId: 'browser:test', visible: true });
+    await act(async () => { view.rerender(<main hidden>{h.browser}</main>); });
+    expect(h.api.setVisible).toHaveBeenLastCalledWith({ tabId: 'browser:test', visible: false, preserveSnapshot: true });
+    await act(async () => { view.rerender(<main>{h.browser}</main>); });
+    expect(h.api.setVisible).toHaveBeenLastCalledWith({ tabId: 'browser:test', visible: true });
+    expect(h.api.attach).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['display:none', 'visibility:hidden'])('ignores a backdrop inside a %s ancestor', async (style) => {
     const h = setup();
     const hiddenParent = document.createElement('div');

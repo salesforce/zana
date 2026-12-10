@@ -264,9 +264,9 @@ function AgentsList({
             type="button"
             className="cc-icon-btn cc-agent-action"
             disabled={preview}
-            title="New agent"
-            aria-label="New agent"
-            onClick={() => run('open a new agent', () => product.companion.open({ kind: 'home' }))}
+            title="New Chat"
+            aria-label="New Chat"
+            onClick={() => run('open a new chat', () => product.companion.open({ kind: 'home' }))}
           >
             <Plus size={15} />
           </button>

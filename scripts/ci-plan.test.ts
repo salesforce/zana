@@ -136,7 +136,7 @@ it('gates selective jobs on successful planning and keeps all required checks lo
   const archive = builder.steps.find((step: any) => step.name?.startsWith('Archive')).run;
   for (const path of ['out', 'plugins', 'resources', 'packages/cli/dist', 'packages/plugin-sdk/dist', 'apps/host-daemon/dist', 'node_modules/.cache/zcc-native-abi']) expect(archive).toContain(path);
   expect(archive).toContain("--exclude='plugins/*/node_modules'");
-  // The bundled npm runtime needs its nested node_modules (graceful-fs etc.).
+  // The bundled pnpm runtime needs its nested dist/node_modules.
   expect(archive).not.toContain("--exclude='*/node_modules'");
   const download = workflow.jobs.e2e.steps.find((step: any) => step.uses === 'actions/download-artifact@v7');
   expect(download.with.name).toBe('electron-e2e-build');

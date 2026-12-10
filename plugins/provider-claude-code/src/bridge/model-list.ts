@@ -1,47 +1,30 @@
 import { type AvailableModel } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
-import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { buildClaudeCodeModels } from "../model-list.js";
+import { withInitializedClaude } from "./initialization-probe.js";
 import { translateMissingClaudeCliCatalogError } from "./missing-cli-error.js";
-import { resolveClaudeCodeExecutable } from "./session-options.js";
 
-function buildModelProbeOptions(env: NodeJS.ProcessEnv): Options {
-  const pathToClaudeCodeExecutable = resolveClaudeCodeExecutable({ env });
-  return {
-    cwd: process.cwd(),
-    maxTurns: 0,
-    persistSession: false,
-    settingSources: ["user", "project", "local"],
-    ...(pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable } : {}),
-  };
-}
+const MODEL_PROBE_TIMEOUT_MS = 30_000;
 
+/** The model catalog from an initialize-only `claude` run; no turn, nothing persisted. */
 export async function listClaudeCodeBridgeModels(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{
   models: AvailableModel[];
   selectedOnlyModels: AvailableModel[];
 }> {
-  let session: ReturnType<typeof query>;
   try {
-    session = query({
-      prompt: ".",
-      options: buildModelProbeOptions(env),
-    });
+    return await withInitializedClaude(
+      async (_session, initialization) => {
+        const catalog = buildClaudeCodeModels(initialization.models);
+        if (catalog.models.length === 0) {
+          throw new Error("Claude Code returned an empty model catalog");
+        }
+        return catalog;
+      },
+      { env, timeoutMs: MODEL_PROBE_TIMEOUT_MS },
+    );
   } catch (error) {
     throw translateMissingClaudeCliCatalogError(error);
-  }
-
-  try {
-    const initialization = await session.initializationResult();
-    const catalog = buildClaudeCodeModels(initialization.models);
-    if (catalog.models.length === 0) {
-      throw new Error("Claude Code returned an empty model catalog");
-    }
-    return catalog;
-  } catch (error) {
-    throw translateMissingClaudeCliCatalogError(error);
-  } finally {
-    session.close();
   }
 }
 

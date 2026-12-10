@@ -31,17 +31,13 @@ describe('registerPersonasIpc plugin contribution bridge', () => {
     const vars = { request: 'Rename', view: JSON.stringify({ name: 'Sales', home: null, destinations: [], bots: [], canEditBots: false, showContext: null }) };
     const testChannel = vi.mocked(ipcMain.handle).mock.calls.findLast(([name]) => name === IPC.llmPrompts.test)!;
     settings.customViewsEnabled = false;
-    await expect(testChannel[1]({} as never, 'builtin:customize-view', vars)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('Custom views') });
-    await expect(invokeSharedProduct({ method: 'llmPrompts.customizeView', args: [vars] })).resolves.toMatchObject({ ok: false });
-    expect(run).not.toHaveBeenCalled();
-    settings.customViewsEnabled = true;
     await expect(testChannel[1]({} as never, 'builtin:customize-view', vars)).resolves.toMatchObject({ ok: true });
     await expect(invokeSharedProduct({ method: 'llmPrompts.customizeView', args: [vars] })).resolves.toMatchObject({ ok: true });
     await expect(invokeSharedProduct({ method: 'llmPrompts.customizeView', args: [{ view: '{}', request: ' ' }] }))
       .resolves.toMatchObject({ ok: false });
     expect(get).toHaveBeenCalledWith('builtin:customize-view');
     expect(run).toHaveBeenCalledTimes(2);
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o', disableTools: true }), vars);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-4o' }), vars);
     const ordinary = { id: 'meeting-notes', provider: 'openai', model: 'gpt-4o' };
     get.mockReturnValueOnce(ordinary);
     settings.customViewsEnabled = false;

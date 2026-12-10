@@ -1,3 +1,4 @@
+import { ThreadAssetAction } from './ThreadAssetAction.js';
 import { PopoverPicklist } from '../../ui/PopoverPicklist.js';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Code2, Copy, Eye, FileText } from 'lucide-react';
@@ -208,8 +209,10 @@ export function ThreadFilePreviewChrome({
   htmlMode = null,
   onHtmlModeChange,
   reveal,
-  basic = false
+  basic = false,
+  assetAction
 }: {
+  assetAction?: ReactNode;
   path: string;
   matches: readonly PluginFileOpenerRegistration[];
   selectedKey: string;
@@ -232,6 +235,7 @@ export function ThreadFilePreviewChrome({
       </span>
       {statusBadge ? <PlanStatusBadge badge={statusBadge} /> : null}
       <div className="thread-file-preview-chrome-actions">
+        {assetAction}
         {!basic && htmlMode && onHtmlModeChange ? (
           <div className="thread-file-preview-mode" role="group" aria-label="HTML view">
             {(['code', 'preview'] as const).map((mode) => (
@@ -394,6 +398,7 @@ export function ThreadFilePreviewTab({
     <>
       <ThreadFilePreviewChrome
         basic={basic}
+        assetAction={threadId && projectId && !livePlan ? <ThreadAssetAction key={contentScope} threadId={threadId} projectId={projectId} path={path} storage={storage}/> : null}
         path={path}
         matches={matches}
         selectedKey={opener ? fileOpenerKey(opener) : 'host'}

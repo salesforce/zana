@@ -1,0 +1,1 @@
+ALTER TABLE "auth_identities" ADD COLUMN "calendar_grant" text;

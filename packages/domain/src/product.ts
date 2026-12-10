@@ -2195,7 +2195,7 @@ export interface AppConfig {
   projectSidebarNavOrder?: string[];
   /** Hidden global sidebar destinations; hiding does not disable a plugin. */
   sidebarNavHidden?: string[];
-  /** Enable the experimental view switcher, editor and marketplace collection. Defaults to false. */
+  /** Legacy client compatibility. Custom views are always enabled. */
   customViewsEnabled?: boolean;
   /** Local desktop layouts and their default, stored independently of the renderer origin. */
   viewProfilePreferences?: ViewProfilePreferences;
@@ -2612,6 +2612,8 @@ export interface AppConfig {
   pluginSafeMode?: boolean;
   /** Allow local bundled-plugin overrides and source watching. Saved choices override the startup flag. */
   pluginDevelopmentEnabled?: boolean;
+  /** Experimental: allow installing a plugin from a local folder. Default off (issue #1053). */
+  pluginFolderInstallEnabled?: boolean;
   /** Suppress non-default service tiers for this instance. */
   providerServiceTiersDisabled?: boolean;
   /**

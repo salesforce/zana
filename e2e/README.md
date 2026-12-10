@@ -104,7 +104,7 @@ e2e/
   chat-ui-flow.spec.ts       # visible Chat create/fork, find, queue, scroll,
                              #   structural plan/context, and run inspector
   terminals.spec.ts          # shell onData → onExit via the recorder
-  agent-launch-ui.spec.ts    # REAL UI: click New agent → type → pick → Send →
+  agent-launch-ui.spec.ts    # REAL UI: click New Chat → type → pick → Send →
                              #   assert the agent modal opens + goes `working`
   ai-inbox-roundtrip.spec.ts # "AI testing" (ZCC_AI_E2E=1): a REAL claude agent
                              #   pushes a marker to the inbox; we poll for it

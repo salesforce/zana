@@ -22,10 +22,15 @@ export interface PluginNavPanelProps {
 
 
 export interface PluginProfileBot {
+  /** Home and reply threads already represented in this bot’s conversation. */
+  conversationThreadIds?: readonly string[];
   id: string;
   name: string;
   projectId: string;
   color?: string;
+  /** Offer this bot above New chat in the global Basic sidebar. */
+  primaryInBasic?: boolean;
+  mainThreadId?: string;
   /** Stable template identity within this contributor's namespace. */
   templateKey?: string;
   suggestedProfiles?: readonly string[];
@@ -61,6 +66,8 @@ export interface PluginWorkModeRegistration {
   destinationPath?(id: string, connectionId?: string): string;
   /** Return the destination IDs that can open a related subpath, such as a record or filtered list. */
   destinationForPath?(subPath: string): string | readonly string[] | undefined;
+  /** Destination to open in Basic by default. A saved View can override it. */
+  basicHome?: string;
   listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
 }
 
@@ -77,7 +84,7 @@ export function navPanelListsInExtensionsHub(placement?: PluginNavPanelPlacement
   return placement === 'extensions';
 }
 
-export interface BasicSidebarSectionProps {
+export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'> {
   searchQuery: string;
   /** The section is displayed in the compact navigation drawer. */
   compact?: boolean;
@@ -89,6 +96,8 @@ export interface BasicSidebarSectionProps {
 }
 
 export interface PluginSidebarSectionProps {
+  /** Active view pins use the ids returned by the contributor’s profile directory. */
+  viewPins?: { ids: readonly string[]; canAdd: boolean; set(id: string, pinned: boolean): void; edit(): void };
   activeThreadId: string | null;
   openThread(threadId: string): void;
   /** Opens the plugin’s full panel from its expanded sidebar section. */
@@ -133,6 +142,8 @@ export interface PluginNavPanelRegistration extends PluginSlotBase {
   experimental_activityPanel?: ComponentType<PluginActivityPanelProps>;
   /** Presents this page as a switchable mode in the unscoped desktop shell. */
   experimental_workMode?: PluginWorkModeRegistration;
+  /** Offers this page as the Basic home for an existing View ID with no saved home. */
+  experimental_basicHomeFor?: string;
   experimental_profileBots?: PluginProfileBotDirectory;
   headerContent?: ComponentType<PluginNavPanelProps>;
 }
@@ -1184,6 +1195,8 @@ export interface ZccNavigate {
    * match. Absent on older hosts.
    */
   openPanelTool?(options: ZccPanelToolOptions): boolean;
+  /** Open an HTTP(S) URL in the owning page's desktop browser panel. False when no browser can handle it. */
+  openPanelBrowser?(url: string): boolean;
   /** Select the resource whose independent host side panel this page displays. Null restores the page default. */
   setPanelScope?(scope: ZccPanelScope | null): void;
   /**
@@ -1542,6 +1555,11 @@ function validateWorkMode(kind: string, mode: PluginWorkModeRegistration): Plugi
       return { id: destination.id, label, ...(typeof destination.visible === 'boolean' ? { visible: destination.visible } : {}), ...(typeof destination.icon === 'string' ? { icon: destination.icon } : {}) };
     });
   }
+  if (mode.basicHome !== undefined) {
+    const home = value.destinations?.find(destination => destination.id === mode.basicHome);
+    if (!home || home.visible === false) throw new Error(`${kind}: basicHome must name a visible work mode destination`);
+    value.basicHome = home.id;
+  }
   for (const key of ['destinationPath', 'destinationForPath', 'listConnections'] as const) {
     if (mode[key] !== undefined && typeof mode[key] !== 'function') throw new Error(`${kind}: invalid work mode ${key}`);
   }
@@ -1740,6 +1758,10 @@ export function collectPluginApp(
           throw new Error(`${kind}: "placement" must be "sidebar", "extensions", or "unlisted"`);
         }
         const directory = validateProfileBotDirectory(kind, registration.experimental_profileBots);
+        const basicHomeFor = registration.experimental_basicHomeFor;
+        if (basicHomeFor !== undefined && (typeof basicHomeFor !== 'string' || !PLUGIN_SLOT_ID_PATTERN.test(basicHomeFor))) {
+          throw new Error(`${kind}: "experimental_basicHomeFor" must be a View ID`);
+        }
         const workMode = registration.experimental_workMode;
         if (workMode !== undefined && (!workMode || registration.placement === 'extensions')) {
           throw new Error(`${kind}: work modes require a standalone plugin page`);
@@ -1761,6 +1783,7 @@ export function collectPluginApp(
               : {}),
             ...(registration.headerContent ? { headerContent: registration.headerContent } : {}),
             ...(directory ? { experimental_profileBots: directory } : {}),
+            ...(basicHomeFor ? { experimental_basicHomeFor: basicHomeFor } : {}),
             ...(registeredMode ? { experimental_workMode: registeredMode } : {})
           })
         );

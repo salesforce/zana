@@ -15,8 +15,11 @@ import type { ActiveThinking, ThreadTimelineGoal, ThreadTimelineModelFallback, T
 import { mergeTimelinePages, type ThreadContextWindowUsage, type TimelineRow } from '@zana-ai/zcc-server-contract';
 import { type TimelineViewWorkflowWorkRow } from '@zana-ai/zcc-thread-view';
 import { product } from '../../lib/product-client.js';
-import { ThreadCommandComposer } from '../../components/ThreadCommandComposer.js';
+import { ThreadCommandComposer, type ThreadCommandComposerProps } from '../../components/ThreadCommandComposer.js';
 import { useMobileThreadControlsTarget, useMobileThreadTitleTarget } from '../../components/useMobileThreadTitleTarget.js';
+import { resolveBotReply } from '../../lib/bot-reply-notifications.js';
+import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
+import { PanelAgentTab } from '../../components/thread/secondary-panel/PanelAgentTab.js';
 import { ThreadTimeline } from '../../components/thread/ThreadTimeline.js';
 import { ThreadDiffPanel } from '../../components/thread/ThreadDiffPanel.js';
 import { ThreadWorkspaceBanner } from '../../components/thread/ThreadWorkspaceBanner.js';
@@ -81,6 +84,7 @@ import { PluginOwnedThreadTitle, PluginThreadHeaderActions } from '../../plugins
 import { ThreadPanelOwnerProvider } from '../../plugins/thread-panel-owner.js';
 import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { copyText } from '../../components/thread/secondary-panel/threadSecondaryPanelLogic.js';
+import { BotReplyDraft, type BotReplySource } from '../../components/thread/secondary-panel/BotReplyDraft.js';
 import { useThreadSecondaryPanel } from '../../components/thread/secondary-panel/useThreadSecondaryPanel.js';
 import { useInAppBrowserPanel } from '../../components/thread/secondary-panel/useInAppBrowserPanel.js';
 import { useDesktopBrowserReveal } from '../../lib/use-desktop-browser-reveal.js';
@@ -152,6 +156,7 @@ function ThreadDetailBody({
   autoFocusComposer = true,
   leadingContent,
   messageActions,
+  prepareInput,
   includePluginMessageActions = true
 }: {
   threadId: string;
@@ -171,6 +176,7 @@ function ThreadDetailBody({
   autoFocusComposer?: boolean;
   leadingContent?: ReactNode;
   messageActions?: readonly ThreadChatMessageAction[];
+  prepareInput?: ThreadCommandComposerProps['prepareInput'];
   includePluginMessageActions?: boolean;
 }) {
   const navigate = useNavigate();
@@ -315,7 +321,7 @@ function ThreadDetailBody({
     paneFocused: pane?.isFocused !== false,
     onOpenCollapsed: mobileControlsTarget ? () => setMobileSearchOpen(true) : undefined
   });
-  const [linkParams] = useSearchParams();
+  const [linkParams, setLinkParams] = useSearchParams();
   const linkSequence = Number(linkParams.get('message'));
   const linkLoads = useRef(0);
   const lastLinkCursor = useRef<string | null>(null);
@@ -350,10 +356,41 @@ function ThreadDetailBody({
     panel
   });
 
+  const openBotReplyPanel = (id: string | undefined, name: string, source?: BotReplySource) => {
+    if (!source) {
+      panel.addTab({ kind: 'agent', title: name, threadId: id });
+      return;
+    }
+    const tabId = 'bot-reply:' + source.sourceSeq;
+    if (id) {
+      panel.patchTab(tabId, { threadId: id, draftBotReply: undefined, draft: undefined });
+      panel.addTab({ kind: 'agent', id: tabId, title: name, threadId: id, botReplySourceSeq: source.sourceSeq });
+    } else if (source.text !== undefined) {
+      panel.addTab({ kind: 'agent', id: tabId, title: name, botReplySourceSeq: source.sourceSeq,
+        draftBotReply: { ...source, text: source.text } });
+    }
+  };
+  const botChat = useBotConversation(threadId, pluginOwner?.id, openBotReplyPanel);
+  const replyThread = linkParams.get('replyThread');
+  const openNotificationPanel = useRef(openBotReplyPanel);
+  openNotificationPanel.current = openBotReplyPanel;
+  useEffect(() => {
+    if (!replyThread || !botChat.bot?.home || embedded) return;
+    let cancelled = false;
+    void resolveBotReply(replyThread).then(reply => {
+      if (cancelled || reply?.homeId !== threadId || reply.threadId !== replyThread) return;
+      openNotificationPanel.current(replyThread, reply.name + ' · ' + reply.title.slice(0, 60),
+        reply.sourceSeq === undefined ? undefined : { sourceSeq: reply.sourceSeq });
+      const remaining = new URLSearchParams(location.search);
+      remaining.delete('replyThread');
+      navigate({pathname:location.pathname, search:remaining.toString(), hash:location.hash}, {replace:true});
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [replyThread, threadId, botChat.bot?.home, embedded, location.search, location.pathname, location.hash, navigate]);
   const displayRows = useMemo(() => {
-    const withOptimistic = mergeOptimisticTimelineRows(rows, optimisticRow);
+    const withOptimistic = mergeOptimisticTimelineRows(mergeBotPosts(rows, botChat.feed.posts, threadId), optimisticRow);
     return mergePendingStopRow(withOptimistic, { threadId, isStopping, stoppingAnchorAt });
-  }, [isStopping, optimisticRow, rows, stoppingAnchorAt, threadId]);
+  }, [isStopping, optimisticRow, rows, stoppingAnchorAt, threadId, botChat.feed]);
   const openingThread = timelineLoading && !loadError && displayRows.length === 0;
 
 
@@ -497,6 +534,7 @@ function ThreadDetailBody({
         acpMode?: string | null;
         serviceTier?: string | null;
         permissionMode?: string | null;
+        permissionPolicy?: ThreadListItem['permissionPolicy'];
         parentThreadId?: string | null;
         launchParent?: ThreadLaunchParent | null;
         visibility?: ThreadListItem['visibility'];
@@ -552,7 +590,8 @@ function ThreadDetailBody({
           lastReadSeq: typeof timeline?.lastReadSeq === 'number' ? timeline.lastReadSeq : existing?.lastReadSeq ?? null,
           maxSeq: typeof timeline?.maxSeq === 'number' ? timeline.maxSeq : existing?.maxSeq ?? 0,
           updatedAt: typeof thread.updatedAt === 'number' ? thread.updatedAt : undefined,
-          runtime: thread.runtime
+          runtime: thread.runtime,
+          ...(thread.permissionPolicy !== undefined ? { permissionPolicy: thread.permissionPolicy } : {})
         });
       }
     };
@@ -714,11 +753,51 @@ function ThreadDetailBody({
     !hostedSecondary && showSecondaryPanel && panel.state.isMaximized ? 'is-secondary-maximized' : ''
   ].filter(Boolean).join(' ');
 
+  const focusBotReplySource = (sequence: number, jump = false) => {
+    const hit = findTimelineMessageAtSequence(displayRows, sequence);
+    requestAnimationFrame(() => {
+      const source = hit && mainRef.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(hit.id)}"]`);
+      if (jump) {
+        if (source) source.scrollIntoView({ block: 'center' });
+        else setLinkParams(previous => {
+          const params = new URLSearchParams(previous);
+          params.set('message', String(sequence));
+          return params;
+        }, { replace: true });
+      }
+      source?.querySelector<HTMLElement>('.bot-thread-replies button, [aria-label="Continue in thread"]')?.focus({ preventScroll: true });
+    });
+  };
+  const hidePanel = (state: ThreadSecondaryPanelState) => {
+    const sequence = activeClosableTab(state)?.botReplySourceSeq;
+    panel.close();
+    if (sequence) focusBotReplySource(sequence);
+  };
+
   const renderPanelBody = (state: ThreadSecondaryPanelState) => {
   const pin = activePinnedView(state);
   const closable = activeClosableTab(state);
   let panelBody = null;
-  if (pin === 'info') {
+  if (closable?.kind === 'agent') {
+    const sequence = closable.botReplySourceSeq;
+    const draftSource = closable.draftBotReply;
+    const jump = () => {
+      if (!sequence) return;
+      if (compact || basicCompact || state.isMaximized) panel.close();
+      focusBotReplySource(sequence, true);
+    };
+    panelBody = draftSource && !closable.threadId
+      ? <BotReplyDraft key={closable.id} source={draftSource} text={closable.draft ?? ''}
+          onSend={text => botChat.sendReply(draftSource.sourceSeq, text)}
+          onChange={draft => panel.patchTab(closable.id, { draft })}
+          onCreated={id => panel.patchTab(closable.id, { threadId: id, draftBotReply: undefined, draft: undefined })}
+          onSource={jump} />
+      : <PanelAgentTab key={closable.id} threadId={closable.threadId} projectId={projectId ?? undefined}
+          leadingContent={sequence ? <div className="bot-reply-source-bar">
+            <button type="button" onClick={jump}>Jump to source message</button>
+          </div> : undefined}
+          onCreated={id => panel.patchTab(closable.id, { threadId: id })} />;
+  } else if (pin === 'info') {
     panelBody = (
       <ThreadInfoContent
         threadId={threadId}
@@ -864,11 +943,14 @@ function ThreadDetailBody({
             };
           }) : []}
           canAddBrowser={hasDesktopBridge()}
-          onCloseTab={panel.closeTab}
+          onCloseTab={tabId => {
+            const sequence = closable?.id === tabId ? closable.botReplySourceSeq : undefined;
+            void panel.closeTab(tabId).then(() => { if (sequence) focusBotReplySource(sequence); });
+          }}
           onCloseTabs={panel.closeTabs}
           onActivateTab={activateTool}
           onToggleMaximized={side === 'bottom' ? () => toolDock.update(current => ({ ...current, maximized: !current.maximized, collapsed: false })) : panel.toggleMaximized}
-          onHide={panel.close}
+          onHide={() => hidePanel(state)}
           onResize={panel.setWidth}
         >
           {renderPanelBody(state)}
@@ -1057,14 +1139,20 @@ function ThreadDetailBody({
                 : undefined
             }
             status={!compact ? <ThreadStatusBadge status={status} waitingOnUser={awaitingUser} thinking={thinking} /> : null}
-            metadata={!mobileControlsTarget && Boolean(title) && <><span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span><span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}><ThreadDetailContext key={threadId} agent={{
-              providerId: threadProviderId,
-              model: threadModel,
-              projectName: project?.name ?? null,
-              machineName: executionLocation.machineName,
-              machineRemote: executionLocation.remote,
-              branchName: displayedBranch ?? null
-            }} /></span>{parentLink}</>}
+            metadata={!mobileControlsTarget && Boolean(title) && <>
+              {!botChat.isPrimaryAssistant && <span className="basic-thread-project" hidden={!basic}>{project?.name ?? 'Conversation'}</span>}
+              <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}>
+                <ThreadDetailContext key={threadId} agent={{
+                  providerId: threadProviderId,
+                  model: threadModel,
+                  projectName: botChat.isPrimaryAssistant ? null : project?.name ?? null,
+                  machineName: executionLocation.machineName,
+                  machineRemote: executionLocation.remote,
+                  branchName: displayedBranch ?? null
+                }} />
+              </span>
+              {parentLink}
+            </>}
           />
           <ThreadDetailActions target={mobileControlsTarget}>
             {(!mobileControlsTarget || mobileSearchOpen) && <ThreadDetailSearch
@@ -1118,6 +1206,7 @@ function ThreadDetailBody({
               </div>
             ) : null}
             <ThreadTimeline
+              botConversation={botChat.bot ? botChat : undefined}
               threadId={threadId}
               rows={displayRows}
               status={status}
@@ -1214,6 +1303,7 @@ function ThreadDetailBody({
               />}
               {archivedAt ? <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} /> : <ThreadCommandComposer
                 threadId={threadId}
+                prepareInput={prepareInput}
                 onRunTerminal={startPanelTerminal}
                 project={project ?? undefined}
                 autoFocus={autoFocusComposer && !embedded && pane?.isFocused !== false && pendingInteractions.length === 0}

@@ -22,9 +22,12 @@ on:
 permissions:
   contents: read
 
+# Only a new commit (`synchronize`) supersedes an in-flight run. `opened` + `labeled`
+# fire together on one SHA (e.g. `gh pr create --label x`); cancelling there left a
+# cancelled "Docs check" on the PR. See #1037. Guard: scripts/docs-check-workflow.test.ts.
 concurrency:
   group: docs-check-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   docs-check:

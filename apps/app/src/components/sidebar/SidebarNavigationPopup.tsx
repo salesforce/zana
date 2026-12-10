@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode
 import { createPortal } from 'react-dom';
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { EyeOff, GripVertical, SlidersHorizontal } from 'lucide-react';
+import { Bug, EyeOff, GripVertical, SlidersHorizontal, X } from 'lucide-react';
 import type { SidebarCollapseBehavior } from '../../store.js';
 import type { SidebarRailRow } from '../SidebarRail.js';
 import { SortableNavItem, type useSortableSidebarNav } from '../sidebarSortable.js';
@@ -18,17 +18,21 @@ export interface SidebarNavigationPopupState {
 
 /** Portal keeps the menu clear of the rail's scrolling and clipping containers. */
 export function SidebarNavigationPopup({
-  popup, rows, hidden, pinnedIds, drag, returnFocus, onClose, onCustomize,
+  popup, rows, hidden, hiddenRows, pinnedIds, drag, viewHomeId, returnFocus, onClose, onCustomize, onReportBug,
   onVisibleChange, onReset, renderHiddenItem, collapseBehavior, onCollapseBehaviorChange
 }: {
   popup: SidebarNavigationPopupState;
   rows: readonly SidebarRailRow[];
   hidden: ReadonlySet<string>;
+  hiddenRows: readonly SidebarRailRow[];
   pinnedIds: readonly string[];
   drag: ReturnType<typeof useSortableSidebarNav>;
+  viewHomeId?: string;
   returnFocus: RefObject<HTMLButtonElement | null>;
   onClose(): void;
   onCustomize(): void;
+  /** Shown in the More menu; undefined hides the action. */
+  onReportBug?(): void;
   onVisibleChange(id: string, visible: boolean): void;
   onReset(): void;
   renderHiddenItem(id: string): ReactNode;
@@ -38,6 +42,8 @@ export function SidebarNavigationPopup({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const customize = popup.kind === 'customize';
+  const inView = viewHomeId !== undefined;
+  const RemoveIcon = inView ? X : EyeOff;
   const item = rows.find((row) => row.id === popup.itemId);
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -140,20 +146,26 @@ export function SidebarNavigationPopup({
         )}
         <button type="button" className="sidebar-navigation-menu-action" onClick={onReset}>Restore defaults</button>
       </> : <>
-        {popup.kind === 'context' && item && !hidden.has(item.id) && (
+        {popup.kind === 'context' && item && item.id !== viewHomeId && !hidden.has(item.id) && (
           <button type="button" role="menuitem" className="sidebar-navigation-menu-action" onClick={() => {
             onVisibleChange(item.id, false);
             onClose();
-          }}><EyeOff size={16} aria-hidden="true" />Hide from sidebar</button>
+          }}><RemoveIcon size={16} aria-hidden="true" />{inView ? 'Remove from View' : 'Hide from sidebar'}</button>
         )}
-        {popup.kind === 'more' && rows.filter((row) => hidden.has(row.id)).map((row) => (
+        {popup.kind === 'more' && hiddenRows.map((row) => (
           <div key={row.id} role="none" onClick={() => { if (!row.disabled) onClose(); }}>
             {renderHiddenItem(row.id)}
           </div>
         ))}
         <button type="button" role="menuitem" className="sidebar-navigation-menu-action" onClick={onCustomize}>
-          <SlidersHorizontal size={16} aria-hidden="true" />Customize navigation
+          <SlidersHorizontal size={16} aria-hidden="true" />{inView ? 'Customize view' : 'Customize navigation'}
         </button>
+        {popup.kind === 'more' && onReportBug && (
+          <button type="button" role="menuitem" className="sidebar-navigation-menu-action" onClick={() => {
+            onClose();
+            onReportBug();
+          }}><Bug size={16} aria-hidden="true" />Report a bug</button>
+        )}
       </>}
     </div>, returnFocus.current?.closest('[aria-modal="true"]') ?? document.body
   );

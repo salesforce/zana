@@ -7,7 +7,7 @@ import { ThreadFilePreviewTab, ThreadFilePreviewView, ThreadHtmlPreviewFrame } f
 import { FilePreviewScrollPositionContext } from './filePreviewScrollPositionContext.js';
 import { disposeRetainedHtmlPreviews } from './htmlPreviewRetention.js';
 
-const mocks = vi.hoisted(() => ({ readFile: vi.fn(), hostFileContent: vi.fn(), storageContent: vi.fn() }));
+const mocks = vi.hoisted(() => ({ readFile: vi.fn(), hostFileContent: vi.fn(), storageContent: vi.fn(), pdfOpenerRegistered: false }));
 vi.mock('../../../lib/product-client.js', () => ({
   product: {
     fs: { readFile: mocks.readFile },
@@ -20,10 +20,18 @@ vi.mock('../../../plugins/plugin-slots.js', async () => {
     id: 'markdown', pluginId: 'docs', generation: 1, title: 'Docs',
     extensions: ['md', 'mdx'], component: DocsOpener
   }];
-  return { listFileOpeners: () => openers, subscribePluginSlots: () => () => undefined };
+  const pdfOpener = {
+    id: 'pdf', pluginId: 'pdf-preview', generation: 1, title: 'PDF viewer',
+    extensions: ['pdf'], component: ({ path }: { path: string }) => <div aria-label="Registered PDF viewer">{path}</div>
+  };
+  const openersWithPdf = [...openers, pdfOpener];
+  return {
+    listFileOpeners: () => mocks.pdfOpenerRegistered ? openersWithPdf : openers,
+    subscribePluginSlots: () => () => undefined
+  };
 });
 
-afterEach(() => { cleanup(); disposeRetainedHtmlPreviews(document); vi.restoreAllMocks(); vi.resetAllMocks(); localStorage.clear(); });
+afterEach(() => { cleanup(); disposeRetainedHtmlPreviews(document); vi.restoreAllMocks(); vi.resetAllMocks(); localStorage.clear(); mocks.pdfOpenerRegistered = false; });
 
 describe('file opener host preview lifetime', () => {
   it('keeps Open with choices scoped to their file type and honors a changed explicit opener', async () => {
@@ -330,6 +338,26 @@ describe('HTML file preview', () => {
     const view = render(<ThreadFilePreviewTab path="dist/build.dmg" threadId="t1" />);
     expect(view.getByText('macOS disk image')).toBeTruthy();
     expect(view.getByRole('button', { name: 'Download file' })).toBeTruthy();
+    expect(mocks.readFile).not.toHaveBeenCalled();
+    expect(mocks.hostFileContent).not.toHaveBeenCalled();
+  });
+
+  it('shows a document card for a PDF instead of its base64 as text', () => {
+    // The host reads a .pdf as base64; with no binary classification the renderer printed
+    // that base64 as a text preview (#1018). It takes the binary card, without reading the file.
+    const view = render(<ThreadFilePreviewTab path="output/catalogue-compliance-report.pdf" threadId="t1" />);
+    expect(view.getByText('PDF document')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Download file' })).toBeTruthy();
+    expect(mocks.readFile).not.toHaveBeenCalled();
+    expect(mocks.hostFileContent).not.toHaveBeenCalled();
+  });
+
+  it('uses the registered PDF opener instead of the host document card', () => {
+    mocks.pdfOpenerRegistered = true;
+    const path = 'output/catalogue-compliance-report.pdf';
+    const view = render(<ThreadFilePreviewTab path={path} threadId="t1" />);
+    expect(view.getByLabelText('Registered PDF viewer').textContent).toBe(path);
+    expect(view.queryByText('PDF document')).toBeNull();
     expect(mocks.readFile).not.toHaveBeenCalled();
     expect(mocks.hostFileContent).not.toHaveBeenCalled();
   });

@@ -22,6 +22,27 @@
       "when": 1790961263095,
       "tag": "0002_brown_colossus",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796160021003,
+      "tag": "0003_silent_mindworm",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796640491019,
+      "tag": "0004_google_calendar",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796642841056,
+      "tag": "0005_google_connector",
+      "breakpoints": true
     }
   ]
 }

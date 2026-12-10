@@ -143,6 +143,27 @@ describe('pending interactions', () => {
     })).toEqual([]);
   });
 
+  it('interrupts thread rows honoring createdAtOrBefore and skipResolving', () => {
+    const { thread } = setupThread();
+    const mk = (n: string) => createPendingInteraction(db!, {
+      threadId: thread.id, turnId: 'turn-1', providerId: 'claude-code', providerThreadId: 'pt-1',
+      providerRequestId: n, payload: providerPayload
+    });
+    const early = mk('early');
+    const resolving = mk('resolving');
+    const late = mk('late');
+    setPendingInteractionResolving(db!, { id: resolving.id });
+    db!.sqlite.prepare('UPDATE pending_interactions SET created_at = ? WHERE id = ?').run(100, early.id);
+    db!.sqlite.prepare('UPDATE pending_interactions SET created_at = ? WHERE id = ?').run(100, resolving.id);
+    db!.sqlite.prepare('UPDATE pending_interactions SET created_at = ? WHERE id = ?').run(300, late.id);
+    const out = interruptPendingInteractionsForThreadIds(db!, {
+      threadIds: [thread.id], statusReason: 'x', createdAtOrBefore: 200, skipResolving: true
+    });
+    expect(out.map((r) => r.id)).toEqual([early.id]);
+    expect(getPendingInteraction(db!, resolving.id)?.status).toBe('resolving');
+    expect(getPendingInteraction(db!, late.id)?.status).toBe('pending');
+  });
+
   it('interrupts provider rows for one provider only', () => {
     const { thread } = setupThread();
     createPendingInteraction(db!, {

@@ -44,7 +44,7 @@ videos), `ffmpeg`, and Playwright Chromium.
 
 Plugin videos keep their sources in the plugin repo. The Agentforce videos ("How to build an
 Agentforce Agent in Zana" and "Agentforce Studio in Zana") live in
-[zcc-plugin-salesforce](https://github.com/grebmann1/zcc-plugin-salesforce) under `media/`,
+the external `salesforce` plugin repository (the plugin is moving into Zana) under `media/`,
 with their specs in its `e2e/`. Only the published copies are here, in `content/videos/`.
 
 Recordings and renders under `artifacts/` (release highlights, older demos) are

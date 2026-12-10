@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   openDatabase, upsertHost, createEnvironment, createConversationThread, getConversationThread, appendConversationThreadEvent,
-  listDeferredThreadMessages, pauseDeferredThreadMessagesForThread, resumeDeferredThreadMessagesForThread, createDeferredThreadMessage, type ZccDatabase
+  listDeferredThreadMessages, isThreadQueueAutoSendPaused, pauseDeferredThreadMessagesForThread, resumeDeferredThreadMessagesForThread, createDeferredThreadMessage, type ZccDatabase
 } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { invokeThreadPeerTool, threadPeerCaller } from './thread-peer-communication.js';
@@ -52,6 +52,19 @@ describe('peer review authorization', () => {
     await reviewPeerMessage(ctx, target, second, 1, 'deliver');
     expectAttention(false);
     expect(listPeerReviews(ctx, target)[0].status).toBe('approved');
+  });
+  it('resumes a paused recipient only when the verified caller asks, and refuses while stopping', async () => {
+    pauseDeferredThreadMessagesForThread(db, target);
+    const { id } = await call('agent_send', { to: target, message: 'Resume me' }) as { id: string };
+    await expect(reviewPeerMessage(ctx, target, id, 1, 'deliver', { resumeStopped: false })).rejects.toThrow('Recipient stopped');
+    expect(isThreadQueueAutoSendPaused(db, target)).toBe(true);
+    db.sqlite.prepare("UPDATE threads SET status = 'stopping' WHERE id = ?").run(target);
+    await expect(reviewPeerMessage(ctx, target, id, 1, 'deliver', { resumeStopped: true })).rejects.toThrow('still stopping');
+    expect(isThreadQueueAutoSendPaused(db, target)).toBe(true);
+    db.sqlite.prepare("UPDATE threads SET status = 'idle' WHERE id = ?").run(target);
+    await reviewPeerMessage(ctx, target, id, 1, 'deliver', { resumeStopped: true });
+    expect(isThreadQueueAutoSendPaused(db, target)).toBe(false);
+    expect(getPeerReview(ctx, id)?.status).toBe('approved');
   });
   it('blocks every cached native tool and authenticated CLI bridge when switched off', async () => {
     ctx.config.getConfig = () => ({ threadCommunicationEnabled: false }) as never;

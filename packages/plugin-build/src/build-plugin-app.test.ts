@@ -18,10 +18,20 @@ import {
   RUNTIME_SLOT_BY_SPECIFIER,
 } from "./build-plugin-app.js";
 import { RUNTIME_EXPORT_MANIFEST } from "./generated/runtime-export-manifest.generated.js";
-import { resolvePluginBuildToolchain } from "./toolchain.js";
+import {
+  resolvePluginBuildToolchain,
+  resolvePluginTailwindToolchain,
+} from "./toolchain.js";
 
 function testToolchain() {
   return resolvePluginBuildToolchain(join(tmpdir(), "bb-toolchain-unused"));
+}
+
+// Passed explicitly so a missed local resolution can never download into the real user data dir.
+function testTailwind() {
+  return resolvePluginTailwindToolchain(join(tmpdir(), "bb-tailwind-unused"), {
+    pnpmCliPath: "/must-not-download",
+  });
 }
 
 describe("plugin app runtime shim", () => {
@@ -239,6 +249,7 @@ describe("plugin app runtime shim", () => {
       dir,
       "0.9.0-test",
       await testToolchain(),
+      { minify: true, tailwind: await testTailwind() },
     );
     const css = await readFile(result.cssPath, "utf8");
 
@@ -294,7 +305,11 @@ describe("plugin app runtime shim", () => {
     );
     const toolchain = await testToolchain();
 
-    const minified = await buildPluginApp(dir, "0.9.0-test", toolchain);
+    const tailwind = await testTailwind();
+    const minified = await buildPluginApp(dir, "0.9.0-test", toolchain, {
+      minify: true,
+      tailwind,
+    });
     const minifiedJs = await readFile(minified.jsPath, "utf8");
     const minifiedCss = await readFile(minified.cssPath, "utf8");
     expect(minifiedJs).not.toContain("fixtureLocalResult");
@@ -306,6 +321,7 @@ describe("plugin app runtime shim", () => {
 
     const readable = await buildPluginApp(dir, "0.9.0-test", toolchain, {
       minify: false,
+      tailwind,
     });
     const readableJs = await readFile(readable.jsPath, "utf8");
     const readableCss = await readFile(readable.cssPath, "utf8");
@@ -395,6 +411,7 @@ describe("plugin app runtime shim", () => {
       join(aliasedRoot, "plugin"),
       "0.9.0-test",
       await testToolchain(),
+      { minify: true, tailwind: await testTailwind() },
     );
     const css = await readFile(result.cssPath, "utf8");
 
@@ -442,7 +459,10 @@ describe("plugin app runtime shim", () => {
       await writeFile(join(dir, "icon.svg"), icon);
 
       await expect(
-        buildPluginApp(dir, "0.9.0-test", await testToolchain()),
+        buildPluginApp(dir, "0.9.0-test", await testToolchain(), {
+          minify: true,
+          tailwind: await testTailwind(),
+        }),
       ).rejects.toThrow(expectedError);
     },
   );
@@ -458,7 +478,7 @@ describe("plugin app runtime shim", () => {
      const dir = await mkdtemp(join(tmpdir(), 'zcc-app-invalid-'));
      try {
        await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'test-plugin', version: '1.0.0', bb: { name: 'Test', description: 'Test failure paths', branding: { icon: 'Zap' }, server: './server.ts', ...(entry ? { app: entry } : {}) } }));
-       await expect(buildPluginApp(dir, '0.0.0-test', await testToolchain())).rejects.toThrow(message);
+       await expect(buildPluginApp(dir, '0.0.0-test', await testToolchain(), { minify: true, tailwind: await testTailwind() })).rejects.toThrow(message);
      } finally { await rm(dir, { recursive: true, force: true }); }
    });
  });

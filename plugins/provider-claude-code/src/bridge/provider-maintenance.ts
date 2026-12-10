@@ -1,4 +1,5 @@
-import { resolveSettings, type AccountInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { ClaudeQuery } from "./claude-cli-query.js";
+import type { ClaudeAccountInfo as AccountInfo } from "./claude-wire-types.js";
 import { withInitializedClaude } from "./initialization-probe.js";
 import {
   type ProviderHealthResult,
@@ -23,6 +24,9 @@ import {
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
 import { z } from "zod";
 
+/** Oldest `claude` CLI whose stream-json control protocol was recorded and tested (see __fixtures__/cli-wire).
+ * Applies to Modern tabs only; the shared host-daemon definition has no floor so CLI Agent (PTY) tabs are not gated. */
+export const CLAUDE_MINIMUM_SUPPORTED_VERSION = "2.1.337";
 const CLAUDE_NPM_PACKAGE = "@anthropic-ai/claude-code";
 const CLAUDE_INSTALL_SCRIPT_URL = "https://claude.ai/install.sh";
 
@@ -254,8 +258,8 @@ function accountStatus(account: AccountInfo): "ready" | "unauthenticated" | "unk
   return sources.some((source) => source === "none") ? "unauthenticated" : "unknown";
 }
 
-async function hasManagedAuthenticationSettings(): Promise<boolean> {
-  const { effective } = await resolveSettings({ cwd: process.cwd(), settingSources: ['user', 'project', 'local'] });
+async function hasManagedAuthenticationSettings(session: ClaudeQuery): Promise<boolean> {
+  const { effective } = await session.getSettings();
   const env = { ...effective.env, ...process.env };
   return Boolean(effective.apiKeyHelper?.trim() ||
     ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'].some((key) => env[key]?.trim()) ||
@@ -263,7 +267,7 @@ async function hasManagedAuthenticationSettings(): Promise<boolean> {
 }
 
 function healthResult(
-  status: "ready" | "not_installed" | "unauthenticated" | "expired" | "unknown",
+  status: "ready" | "not_installed" | "unauthenticated" | "expired" | "unsupported_version" | "unknown",
   args: {
     accountEmail?: string | null;
     planLabel?: string | null;
@@ -280,7 +284,7 @@ function healthResult(
       accountEmail: args.accountEmail ?? null,
       planLabel: args.planLabel ?? null,
       installedVersion: args.installedVersion ?? null,
-      minimumSupportedVersion: null,
+      minimumSupportedVersion: CLAUDE_MINIMUM_SUPPORTED_VERSION,
       canInstall: true,
       canUpdate: status !== "not_installed",
       loginCommand: args.loginCommand === undefined ? "claude auth login" : args.loginCommand,
@@ -294,12 +298,18 @@ export async function getClaudeProviderHealth(): Promise<ProviderHealthResult> {
     return healthResult("not_installed");
   }
   const version = await readCliVersion(command);
+  if (version && compareVersions(version, CLAUDE_MINIMUM_SUPPORTED_VERSION) < 0) {
+    return healthResult("unsupported_version", {
+      installedVersion: version,
+      statusMessage: `Claude Code ${version} is older than the supported minimum ${CLAUDE_MINIMUM_SUPPORTED_VERSION}. Update Claude Code to use Modern tabs.`,
+    });
+  }
   try {
-    return await withInitializedClaude(async (_session, { account }) => {
+    return await withInitializedClaude(async (session, { account }) => {
       const external = account.apiProvider && account.apiProvider !== "firstParty";
       const status = accountStatus(account);
       const managed = external || account.apiKeySource === 'apiKeyHelper' ||
-        (status === 'unauthenticated' && await hasManagedAuthenticationSettings());
+        (status === 'unauthenticated' && await hasManagedAuthenticationSettings(session));
       return healthResult(managed && status === 'unauthenticated' ? 'unknown' : status, {
         ...accountFields(account), installedVersion: version,
         ...(managed ? {
@@ -433,7 +443,7 @@ export async function getClaudeProviderUsage(): Promise<ProviderUsageResult> {
       // Subscription usage is not applicable to enterprise gateways or API keys.
       // In particular, never send a gateway credential to a public OAuth endpoint.
       if ((account.apiProvider && account.apiProvider !== "firstParty") ||
-          (account.apiKeySource && account.apiKeySource !== "none") || await hasManagedAuthenticationSettings()) {
+          (account.apiKeySource && account.apiKeySource !== "none") || await hasManagedAuthenticationSettings(session)) {
         return { supported: true, usage: {
           status: "error", message: "Subscription usage is unavailable for this provider-managed account.",
           ...accountFields(account),
@@ -442,7 +452,7 @@ export async function getClaudeProviderUsage(): Promise<ProviderUsageResult> {
       if (accountStatus(account) === "unauthenticated") {
         return { supported: true, usage: { status: "unauthenticated" } };
       }
-      const usage = await session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
+      const usage = await session.getUsage();
       return { supported: true, usage: usage.rate_limits_available && usage.rate_limits
         ? normalizeUsage(usage.rate_limits, account)
         : { status: "error", message: "Subscription usage is unavailable for these credentials.", ...accountFields(account) },

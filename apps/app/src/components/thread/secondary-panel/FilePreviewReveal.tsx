@@ -70,7 +70,8 @@ export function binaryPreviewKind(path: string): { label: string; extension: str
     deb: 'Debian package', rpm: 'RPM package', appimage: 'Linux application', iso: 'Disk image',
     zip: 'ZIP archive', tar: 'TAR archive', gz: 'Gzip archive', tgz: 'Tar archive', bz2: 'Bzip2 archive',
     xz: 'XZ archive', '7z': '7-Zip archive', rar: 'RAR archive',
-    bin: 'Binary file', dll: 'Windows library', dylib: 'macOS library', so: 'Shared library', wasm: 'WebAssembly binary'
+    bin: 'Binary file', dll: 'Windows library', dylib: 'macOS library', so: 'Shared library', wasm: 'WebAssembly binary',
+    pdf: 'PDF document'
   };
   if (!Object.hasOwn(labels, extension)) return null;
   return { label: labels[extension], extension: extension.toUpperCase(),

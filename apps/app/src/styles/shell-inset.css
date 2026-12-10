@@ -43,7 +43,8 @@
   border-right: 0;
 }
 
-.app-shell.shell-inset > .sidebar--global:not(.sidebar--rail) {
+.app-shell.shell-inset > .sidebar--global:not(.sidebar--rail),
+.app-shell.shell-inset > .project-scoped-nav:not(.sidebar--rail) {
   --sidebar-inset-inline: 4px;
   --sidebar-padding-inline: 4px;
   padding-inline: var(--sidebar-padding-inline);
@@ -116,5 +117,11 @@
 /* The thread side panel shares the sheet. Dark mode uses a quieter tone;
  * light mode keeps the same white surface as the conversation. */
 .app-shell.shell-inset .thread-secondary-panel {
+  background: var(--inset-side-bg);
+}
+
+/* A sticky prompt inside the side panel must blend into the panel's own tone,
+ * which differs from the conversation sheet in dark mode. */
+.app-shell.shell-inset .thread-secondary-panel .panel-agent-tab .thread-timeline-current-turn > .thread-timeline-item.is-user {
   background: var(--inset-side-bg);
 }

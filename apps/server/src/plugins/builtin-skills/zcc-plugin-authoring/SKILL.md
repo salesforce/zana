@@ -9,7 +9,9 @@ ZCC grows through plugins. Keep core limited to runtime, authentication, and con
 
 For meaningful UI work, use `zana-ui-proposals` early. Show working alternatives or Current / Proposed. Trivial fixes stay lightweight; direct implementation requests need no extra approval.
 
-Start from **Plugins → New plugin**, Browse **Create a plugin**, or composer **Plugin**. Use ordinary project thread, not dedicated Extensions project.
+For a View cockpit or dashboard with movable cards, use the `create-cockpit` skill and its runnable starter. It uses the shared canvas and Calendar Agenda.
+
+Start with `zcc plugin new` in an ordinary project thread, not a dedicated Extensions project. The in-app create buttons are hidden. A folder install works only when the user has enabled Settings → Experimental → Install plugins from a local folder; otherwise it is refused.
 
 ```bash
 zcc plugin new hello --app

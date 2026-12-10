@@ -1,16 +1,18 @@
 import { RELAY_BACKSTOP_MS } from "@zana-ai/zcc-domain/native-tool-policy-budget";
-import type { HookCallback, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { ClaudeQueryOptions as Options } from "../claude-cli-query.js";
+import type {
+  ClaudeHookCallback as HookCallback,
+  ClaudeStreamMessage as SDKMessage,
+} from "../claude-wire-types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { experimental_createBridgeJsonRpcTestHarness as createHarness } from "@zana-ai/zcc-plugin-sdk/provider-bridge/testing";
 import * as sessionOptionsModule from "../session-options.js";
 
 const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }));
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+vi.mock("../claude-cli-query.js", async (original) => ({
+  ...(await original<typeof import("../claude-cli-query.js")>()),
   query: queryMock,
-  forkSession: vi.fn(async () => ({ sessionId: "forked-provider" })),
-  renameSession: vi.fn(),
-  createSdkMcpServer: vi.fn(() => ({})),
-  tool: vi.fn((_name, _desc, _schema, handler) => handler),
+  renameClaudeSession: vi.fn(),
 }));
 
 import { CLAUDE_IDLE_QUERY_GRACE_MS, handleLine } from "../bridge.js";

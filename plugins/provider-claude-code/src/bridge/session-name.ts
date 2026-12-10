@@ -56,12 +56,61 @@ export function readResumeSessionName(args: {
   }
 }
 
+/** The transcript path for a session, or undefined when Claude has none. */
+export function findClaudeTranscript(args: {
+  sessionId: string;
+  cwd?: string;
+  env: NodeJS.ProcessEnv;
+  fs?: SessionNameFs;
+}): string | undefined {
+  return findTranscript(args.sessionId, args.cwd, args.env, args.fs ?? NODE_SESSION_NAME_FS);
+}
+
+const TRANSCRIPT_HEAD_BYTES = 256 * 1024;
+
+/** The working directory a session's transcript records, from its first records. */
+export function readClaudeTranscriptCwd(args: {
+  transcript: string;
+  readHead?: (file: string, bytes: number) => string;
+}): string | undefined {
+  let head: string;
+  try {
+    head = (args.readHead ?? readFileHead)(args.transcript, TRANSCRIPT_HEAD_BYTES);
+  } catch {
+    return undefined;
+  }
+  for (const line of head.split("\n")) {
+    if (!line.includes('"cwd"')) continue;
+    try {
+      const record = JSON.parse(line) as { cwd?: unknown };
+      if (typeof record.cwd === "string" && record.cwd.length > 0) return record.cwd;
+    } catch {
+      // A truncated last line or a non-JSON record.
+    }
+  }
+  return undefined;
+}
+
+function readFileHead(file: string, bytes: number): string {
+  const fd = openSync(file, "r");
+  try {
+    const buffer = Buffer.alloc(Math.min(bytes, statSync(file).size));
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, read).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function findTranscript(
   sessionId: string,
-  cwd: string,
+  cwd: string | undefined,
   env: NodeJS.ProcessEnv,
   fs: SessionNameFs,
 ): string | undefined {
+  // Session ids become a file name; refuse anything that could leave the
+  // projects directory.
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return undefined;
   const projects = path.join(
     env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"),
     "projects",
@@ -69,8 +118,10 @@ function findTranscript(
   const file = `${sessionId}.jsonl`;
   // Claude names a project folder after its cwd with every non-alphanumeric
   // replaced by `-`; long paths are shortened, so fall back to a scan.
-  const direct = path.join(projects, cwd.replace(/[^A-Za-z0-9]/g, "-"), file);
-  if (fs.isFile(direct)) return direct;
+  if (cwd !== undefined) {
+    const direct = path.join(projects, cwd.replace(/[^A-Za-z0-9]/g, "-"), file);
+    if (fs.isFile(direct)) return direct;
+  }
   return fs
     .readdir(projects)
     .map((dir) => path.join(projects, dir, file))

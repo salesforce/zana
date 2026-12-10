@@ -3,6 +3,7 @@ import {
   getEnvironment,
   hasPendingInteractionForThread,
   hasPendingPeerReviewForThread,
+  getThreadPermissionPolicy,
   maxConversationEventSequenceByThreadIds,
   nextConversationEventSequence,
   type ConversationThreadRow,
@@ -13,6 +14,7 @@ import type { ProductHttpContext } from '../../http/product-context.js';
 import { resolveConversationRuntimeState } from './conversation-runtime-display.js';
 import { loadThreadReads, peekThreadReadSeq } from './thread-reads.js';
 import { threadActivityForConversation } from './conversation-thread-activity.js';
+import type { ThreadPermissionPolicyView } from '@zana-ai/zcc-server-contract';
 
 export interface ConversationThreadView {
   id: string;
@@ -41,6 +43,30 @@ export interface ConversationThreadView {
   maxSeq: number;
   activity: ThreadActivityState;
   runtime: ThreadRuntimeState;
+  /** Requested vs applied permission policy; null until the first acknowledged change (zana#772). */
+  permissionPolicy: ThreadPermissionPolicyView | null;
+}
+
+const UNCONFIRMED_FAILURE_REASONS: ReadonlySet<string> = new Set([
+  'host-restarted',
+  'host-disconnected',
+  'server-restarted',
+  'timed-out',
+  'unknown-outcome'
+]);
+
+export function permissionPolicyViewOf(row: ReturnType<typeof getThreadPermissionPolicy>): ThreadPermissionPolicyView | null {
+  if (!row) return null;
+  return {
+    requested: row.requestedMode,
+    applied: row.appliedMode,
+    revision: row.revision,
+    status: row.status,
+    reason: row.reason,
+    unconfirmed: row.appliedMode === null
+      || (row.status === 'failed' && row.reason !== null && UNCONFIRMED_FAILURE_REASONS.has(row.reason)),
+    updatedAt: row.updatedAt
+  };
 }
 
 export function conversationThreadView(
@@ -66,7 +92,8 @@ export function conversationThreadView(
     lastReadSeq,
     maxSeq,
     activity,
-    runtime: resolveConversationRuntimeState(ctx, thread)
+    runtime: resolveConversationRuntimeState(ctx, thread),
+    permissionPolicy: permissionPolicyViewOf(getThreadPermissionPolicy(ctx.db, thread.id))
   };
 }
 

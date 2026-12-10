@@ -19,12 +19,16 @@ The most important idea on this page:
 Every Squad run appears on the **Agents board** as a card. Squad runs and
 single agents share the same board.
 
-The board has three views. Use the view buttons to switch:
+Use the toolbar icons to switch between **Board**, **List**, and **Squads**.
+Board groups cards by status. List shows them as rows. The people icon opens
+Squads, where **Overview** shows runs and their members and **Map** shows how
+the members are connected. When Map shows several runs, use **Run** to focus
+on one.
 
-- **Board**: cards grouped by status.
-- **List**: the same runs as a list.
-- **Flow**: a canvas of the Squad's agents. Use the row of chips at the top to
-  switch between **All squads** and a single run.
+The toolbar filter keeps your search as you switch views. Type a project or
+task name to narrow the results. In Squads, you can also search by run or
+member name in both Overview and Map. Open Agents within a project to search
+only that project's work.
 
 Open a card to see its **Squad details**. Right-click a card for its menu. While
 a run is active, the menu has **Stop Squad run**.

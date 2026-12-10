@@ -33,6 +33,7 @@ import {
   updateConversationPluginMetadata
 } from '../services/threads/conversation-plugin-metadata.js';
 import { listThreadProviders } from '../services/threads/thread-provider-catalog.js';
+import { selectModelCatalogPrewarmProviders } from '../services/threads/model-catalog-prewarm.js';
 import type { ProductHttpContext } from './product-context.js';
 import { conversationThreadOutput } from '../plugins/thread-events.js';
 import { readHostFile } from './files-via-host.js';
@@ -283,13 +284,12 @@ export function createAttachedProductPluginService(
       if (!row) return null;
       return toPluginThreadSummary(row);
     },
-    listThreadEvents: async ({ threadId, limit, types, order }) => {
+    listThreadEvents: async ({ threadId, limit, beforeSeq, types, order }) => {
       const cap = Math.min(500, Math.max(1, Math.floor(limit ?? 500)));
-      const rows = listConversationThreadEventsWindow(ctx.db, threadId, { limit: cap });
-      const filtered =
-        types && types.length > 0 ? rows.filter((row) => types.includes(row.type)) : rows;
-      const mapped = filtered.map((row) => ({
+      const rows = listConversationThreadEventsWindow(ctx.db, threadId, { limit: cap, beforeSeq, ...(types?.length && { type: types }) });
+      const mapped = rows.map((row) => ({
         seq: row.sequence,
+        createdAt: row.createdAt,
         type: row.type,
         payload: row.payload
       }));
@@ -552,8 +552,13 @@ export async function startAttachedProductPluginService(
 ): Promise<void> {
   await plugins.start();
   if (ctx.plugins !== plugins) return;
+  const prewarmProviders = selectModelCatalogPrewarmProviders({
+    providers: listThreadProviders(),
+    config: ctx.config.getConfig(),
+    projectDefaults: ctx.projects.list().map((project) => project.defaultThreadProviderId)
+  });
   for (const hostId of ctx.hostHub.connectedHostIds()) {
-    for (const provider of listThreadProviders().filter((row) => row.models?.scope === 'host')) {
+    for (const provider of prewarmProviders) {
       try {
         void ctx.modelCatalogs.read({
           hostId,

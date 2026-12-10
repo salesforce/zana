@@ -1,9 +1,10 @@
-import type { HostBridgeLaunch, HostRuntimeSnapshot, ProviderHealthResult, ProviderListModelsResult } from '@zana-ai/zcc-contracts/host-rpc';
+import type { HostBridgeLaunch, HostRuntimeSnapshot, ProviderHealthResult, ProviderListModelsResult, ThreadSettingsUpdateResult } from '@zana-ai/zcc-contracts/host-rpc';
 import type { PromptInput, ReasoningLevel } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ReapIdleProviderSessionsArgs, ReapIdleProviderSessionsResult } from '@zana-ai/zcc-agent-runtime';
 import type {
   ThreadArchiveInput,
   ThreadResumeInput,
+  ThreadSettingsUpdateInput,
   ThreadRewindPrepareInput,
   ThreadWorkInput
 } from './command-dispatch.js';
@@ -50,6 +51,8 @@ export interface ThreadRuntimeAdapter {
   archiveWork(input: ThreadArchiveInput): Promise<void>;
   unarchiveWork(input: ThreadArchiveInput): Promise<void>;
   clearGoal(input: { threadId: string }): Promise<{ cleared: boolean }>;
+  /** Change a live thread's permission policy without a prompt; idempotent on (threadId, revision). */
+  updateThreadSettings?(input: ThreadSettingsUpdateInput): Promise<ThreadSettingsUpdateResult>;
   reapIdleProviderSessions(args: ReapIdleProviderSessionsArgs): Promise<ReapIdleProviderSessionsResult>;
   refreshSkillCatalog(): Promise<void>;
   getRuntimeSnapshot?(): HostRuntimeSnapshot;

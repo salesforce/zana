@@ -65,7 +65,7 @@ test('Windows rejects named checks in the visible Squad preview and direct launc
     const projectRow = window.locator('.project-item').filter({ hasText: 'windows named check project' }).first();
     await expect(projectRow).toBeVisible();
     await projectRow.hover();
-    await window.getByRole('button', { name: 'New agent in windows named check project' }).click();
+    await window.getByRole('button', { name: 'New Chat in windows named check project' }).click();
     const modal = window.getByTestId('launch-modal');
     await modal.locator('.launch-segmented').getByRole('button', { name: 'Squad', exact: true }).click();
     await modal.getByLabel('Squad', { exact: true }).click();

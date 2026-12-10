@@ -1,35 +1,56 @@
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { test, expect } from './fixtures/app.js';
 
-test('reviews a provider suggestion in the view editor and persists the accepted copy', async ({ app }) => {
+test.use({
+  launchEnv: { ZCC_FAKE_PROVIDER: '1' },
+  initialConfig: { customViewsEnabled: true, sponsorPromptDismissed: true },
+});
+
+test('reviews a thread proposal beside the View editor and persists the accepted copy', async ({ app }) => {
   const page = app.window;
-  const binary = join(app.home, 'view-customization-provider');
-  // Exercise the built renderer, host, prompt service and real child process with a deterministic reply.
-  writeFileSync(binary, `#!${process.execPath}
-const args = process.argv.slice(2);
-const prompt = args.at(-1);
-const editingView = prompt.includes('Focus desk') && prompt.includes('Engineering copy') && prompt.includes('destinations');
-const toolFlag = args.indexOf('--tools');
-if (!editingView || toolFlag === -1 || args[toolFlag + 1] !== '' || !args.includes('--strict-mcp-config')) process.exit(2);
-process.stdout.write(JSON.stringify({name:'Focus desk'}));\n`, { mode: 0o700 });
-  await page.evaluate(binary => window.cc.config.set({ customViewsEnabled: true, claudeBinary: binary }), binary);
+  await page.setViewportSize({ width: 1360, height: 900 });
   const switcher = (name: string) => page.locator(`summary[aria-label="View: ${name}"]`);
   await expect(switcher('Engineering')).toBeVisible({ timeout: 30_000 });
   await switcher('Engineering').click();
   await page.getByRole('button', { name: 'Duplicate view' }).click();
-  const editor = page.getByRole('dialog', { name: 'Duplicate view' });
+  const editor = page.getByRole('region', { name: 'Duplicate view' });
   const field = editor.getByRole('textbox', { name: 'Name', exact: true });
+  const assistant = editor.getByTestId('thread-secondary-panel');
+  await expect(page.getByRole('main').getByRole('region', { name: 'Duplicate view' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Duplicate view' })).toHaveCount(0);
+  await expect(assistant).toBeHidden();
   await editor.getByRole('button', { name: 'Customize with AI' }).click();
-  await editor.getByRole('textbox', { name: 'What would you like to change?' }).fill('Rename this view to Focus desk.');
-  await editor.getByRole('button', { name: 'Suggest changes' }).click();
-  await expect(editor.getByRole('list', { name: 'Proposed changes' })).toContainText('Focus desk');
+  await expect(assistant).toBeVisible();
+  const fieldBounds = await field.boundingBox();
+  const assistantBounds = await assistant.boundingBox();
+  expect(fieldBounds!.x + fieldBounds!.width).toBeLessThan(assistantBounds!.x);
+  const resize = (await assistant.getByRole('separator', { name: 'Resize right panel' }).boundingBox())!;
+  await page.mouse.move(resize.x + 3, resize.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(resize.x - 70, resize.y + 100, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await assistant.boundingBox())!.width).toBeGreaterThan(assistantBounds!.width);
+  const instruction = assistant.getByTestId('thread-command-input');
+  await instruction.fill('Rename this view to Focus desk.');
+  await assistant.getByTestId('thread-secondary-hide').click();
+  await expect(assistant).toBeHidden();
+  await editor.getByRole('button', { name: 'Customize with AI' }).click();
+  await expect(instruction).toHaveText('Rename this view to Focus desk.');
+  await assistant.getByTestId('thread-command-send').click();
+  await expect(assistant.getByTestId('panel-agent-tab-chat')).toBeVisible();
+  await expect(assistant.getByText('Here is the update I suggest.', { exact: true })).toBeVisible();
+  await expect(assistant.getByText(/Current View inventory/)).toHaveCount(0);
+  const suggestion = assistant.getByRole('article').filter({ hasText: 'Here is the update I suggest.' });
+  const review = suggestion.getByTestId('thread-chat-message-action-review-view-changes');
+  await suggestion.hover();
+  await review.click();
+  await expect(assistant.getByRole('list', { name: 'Proposed changes' })).toContainText('Focus desk');
   await expect(field).toHaveValue('Engineering copy');
   await editor.getByRole('button', { name: 'Apply to editor' }).click();
   await expect(field).toHaveValue('Focus desk');
   await editor.getByRole('button', { name: 'Undo AI changes' }).click();
   await expect(field).toHaveValue('Engineering copy');
-  await editor.getByRole('button', { name: 'Suggest changes' }).click();
+  await suggestion.hover();
+  await review.click();
   await editor.getByRole('button', { name: 'Apply to editor' }).click();
   await editor.getByRole('button', { name: 'Create view' }).click();
   await expect(switcher('Focus desk')).toBeVisible();

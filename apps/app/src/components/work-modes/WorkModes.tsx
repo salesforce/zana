@@ -1,29 +1,33 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { Check, ChevronDown, Copy, LayoutGrid, SlidersHorizontal, Store, Wrench } from 'lucide-react';
+import { DndContext } from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useRouteState } from '../../hooks/useRouteState.js';
 import { basicPageDestination, isBasicShortcut } from '../../lib/basic-view-page.js';
+import { basicConversationsSection, orderBasicSidebarItems } from '../../lib/basic-sidebar-layout.js';
 import { resolveIcon } from '../../lib/resolveIcon.js';
 import { getPluginDetailRoutePath, getPluginPanelRoutePath } from '../../lib/route-paths.js';
-import { ENGINEERING, PROFILE_MARKETPLACE, saveViewProfile } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW, PROFILE_MARKETPLACE, profileCatalogue, saveViewProfile } from '../../lib/view-profiles.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
 import { destinationLabels } from '../../lib/profile-destination-labels.js';
 import { layoutDestinations } from '../../lib/profile-destinations.js';
-import { useSidebarItems } from '../Sidebar.js';
+import { PluginSidebarSection, useSidebarItems } from '../Sidebar.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { SidebarNavRow, SidebarRail, type SidebarRailItem } from '../SidebarRail.js';
+import { SortableNavItem, SortableSidebarSection, useSortableSidebarNav } from '../sidebarSortable.js';
+import { SidebarCollectionDivider } from '../sidebar/SidebarCollectionDivider.js';
 import { ProfileBotsSection } from './ProfileBots.js';
 import { createAuthoredViewPage, getAuthoredViewPage, launchViewPageBuild, listAuthoredViewPages } from '../../lib/view-page-authoring.js';
 import { product } from '../../lib/product-client.js';
 import type { PageBuilder } from './use-view-page-build.js';
+import { MAX_PROFILE_BOT_PINS } from '@zana-ai/zcc-domain';
+import { resolveProfileBotPins } from '../../lib/profile-bots.js';
+import type { PluginSidebarSectionProps } from '@zana-ai/zcc-plugin-sdk';
 import { ProfileEditor } from './ProfileEditor.js';
 import type { ProfileShell } from './use-view-profiles.js';
 import './work-modes.css';
 export { useWorkModes } from './use-view-profiles.js';
-
-export function WorkModeSwitch(shell: ProfileShell) {
-  return <><WorkModeMenu {...shell} /><WorkModeEditor {...shell} /></>;
-}
 
 export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) {
   const { profile, profiles, select, modes } = shell;
@@ -57,13 +61,13 @@ export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) 
           return <button key={item.id} type="button" aria-label={item.name} aria-current={item.id === profile.id ? 'page' : undefined}
             onClick={() => { if (item.id !== profile.id) select(item); close(); shell.onNavigate?.(); }}>
             <Icon size={15} aria-hidden="true" /><span>{item.name}</span>
-            {item.id === shell.defaultId && <small>Default</small>}
+            {item.id === shell.defaultId && item.id !== DEFAULT_VIEW.id && <small>Opens on startup</small>}
             {item.id === profile.id && <Check size={14} aria-hidden="true" />}
           </button>;
         })}</div>
         <div className="work-mode-menu-actions">
-          <button type="button" onClick={() => { close(); shell.setEditor('customize'); }}><SlidersHorizontal size={15} />Customize view</button>
-          <button type="button" onClick={() => { close(); shell.setEditor('duplicate'); }}><Copy size={15} />Duplicate view</button>
+          <button type="button" onClick={() => { close(); shell.setEditor('customize'); shell.onNavigate?.(); }}><SlidersHorizontal size={15} />Customize view</button>
+          <button type="button" onClick={() => { close(); shell.setEditor('duplicate'); shell.onNavigate?.(); }}><Copy size={15} />Duplicate view</button>
           <button type="button" onClick={() => { close(); void navigate(PROFILE_MARKETPLACE); shell.onNavigate?.(); }}><Store size={15} />Browse views</button>
         </div>
       </div>
@@ -82,7 +86,8 @@ export function WorkModeEditor(shell: ProfileShell) {
   const { profile } = shell;
   const route = useRouteState();
   const routePageId = route.pluginPanelPath === 'main' ? route.extensionsHubPluginId ?? route.nav : undefined;
-  return shell.editor ? <ProfileEditor key={profile.id} initial={profile} mode={shell.mode} destinations={shell.destinations} pageBuilder={pageBuilder} routePageId={routePageId} basic={shell.basic}
+  return shell.editor ? <ProfileEditor key={profile.id + '/' + shell.editor} initial={profile} mode={shell.mode} destinations={shell.destinations} pageBuilder={pageBuilder} routePageId={routePageId} basic={shell.basic}
+      basicSections={shell.editor === 'duplicate' ? [] : shell.basicSections}
       layoutSources={shell.layoutSources} copyLayout={shell.copyLayout} modes={shell.modes}
       directory={shell.botDirectory} focusPins={shell.editor === 'pins'} duplicate={shell.editor === 'duplicate'} defaultId={shell.defaultId} onCancel={() => shell.setEditor(undefined)}
       onDelete={shell.remove} onSave={shell.edit} /> : null;
@@ -90,10 +95,43 @@ export function WorkModeEditor(shell: ProfileShell) {
 
 export function profileBotSection(shell: ProfileShell) {
   if (!shell.enabled || !shell.botDirectory.providers.length && !shell.profile.pinnedBots?.length) return undefined;
-  return <ProfileBotsSection key={shell.profile.id} profile={shell.profile} directory={shell.botDirectory} edit={() => shell.setEditor('pins')} />;
+  return <ViewBots key={shell.profile.id} shell={shell} />;
 }
 
-export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: ProfileShell; railVariant: 'expanded' | 'rail'; basic?: boolean }) {
+export function viewBotPins(shell: ProfileShell, contributorId: string): NonNullable<PluginSidebarSectionProps['viewPins']> {
+  const { profile, botDirectory: directory } = shell;
+  const pins = resolveProfileBotPins(profile, directory);
+  const directoryReady = !directory.loading && directory.errors.length === 0;
+  return {
+    ids: pins.filter(ref => ref.contributorId === contributorId).map(ref => ref.botId),
+    canAdd: pins.length < MAX_PROFILE_BOT_PINS && directoryReady,
+    edit: () => shell.setEditor('pins'),
+    set(botId, pinned) {
+      const latest = profileCatalogue().find(row => row.id === profile.id);
+      if (!latest || !directoryReady && latest.pinnedBots === undefined) return;
+      const existing = resolveProfileBotPins(latest, directory);
+      const others = existing.filter(ref => ref.contributorId !== contributorId || ref.botId !== botId);
+      if (pinned) {
+        if (others.length !== existing.length || existing.length >= MAX_PROFILE_BOT_PINS) return;
+        saveViewProfile({ ...latest, pinnedBots: [...existing, { contributorId, botId }] });
+      } else if (others.length !== existing.length) {
+        saveViewProfile({ ...latest, pinnedBots: others });
+      }
+    }
+  };
+}
+
+function ViewBots({ shell, ...controls }: { shell: ProfileShell } & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate'>) {
+  const { profile, botDirectory: directory } = shell;
+  const edit = () => shell.setEditor('pins');
+  const panel = directory.providers.length === 1 ? directory.providers[0] : undefined;
+  if (!panel?.experimental_sidebarSection) return <ProfileBotsSection profile={profile} directory={directory} edit={edit} />;
+  const to = getPluginPanelRoutePath({ pluginId: panel.pluginId, path: panel.path ?? panel.id });
+  return <PluginSidebarSection {...controls} panel={panel} Section={panel.experimental_sidebarSection}
+    active={false} to={to} id="collection:bots" viewProfileId={profile.id} viewPins={viewBotPins(shell, panel.pluginId)} />;
+}
+
+function useWorkModeSidebarItems(shell: ProfileShell, railVariant: 'expanded' | 'rail', basic: boolean) {
   const navigate = useNavigate();
   const location = useLocation();
   const { pluginSubPath } = useRouteState();
@@ -102,13 +140,15 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
   const viewState = { viewProfileId: profile.id };
   const nativeIds = new Map(destinations.flatMap(row => row.nativeId ? [[row.nativeId, row.id] as const] : []));
   const pinnedBotsVisible = !basic && destinations.some(row => row.section === 'bots' && row.visible);
-  const native = useSidebarItems(railVariant, pinnedBotsVisible, { id: profile.id, ids: nativeIds });
+  const native = useSidebarItems(railVariant, true, { id: profile.id, ids: nativeIds });
   const nativeItems = new Map(native.items.map(row => [row.id, row]));
   const visibleLabels = destinationLabels(destinations.filter(row => row.visible));
-  const moreLabels = destinationLabels(destinations.filter(row => !row.visible));
   const rows = basic ? destinations.filter(isBasicShortcut) : destinations;
   const items: SidebarRailItem[] = rows.flatMap((row): SidebarRailItem[] => {
-    const label = (row.visible ? visibleLabels : moreLabels).get(row.id) ?? row.label;
+    // The expanded collection already provides its directory links.
+    if (!basic && pinnedBotsVisible && shell.botDirectory.providers.some(panel =>
+      row.id === 'panel:' + panel.pluginId + '/' + panel.id)) return [];
+    const label = visibleLabels.get(row.id) ?? row.label;
     const Icon = resolveIcon(row.icon);
     const icon = <Icon size={16} aria-hidden="true" />;
     if (row.section) {
@@ -139,6 +179,12 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
     return [{ kind: 'row', id: row.id, label, icon, to: row.href ?? '#', viewProfileId: profile.id,
       testId: 'profile-nav-' + row.id, active: row.href === location.pathname + location.search }];
   });
+  return { items, collapsed: native.collapsed };
+}
+
+export function WorkModeSidebar({ shell, railVariant }: { shell: ProfileShell; railVariant: 'expanded' | 'rail' }) {
+  const { destinations, profile } = shell;
+  const { items, collapsed } = useWorkModeSidebarItems(shell, railVariant, false);
   const saveNavigation = (order: readonly string[], hidden: readonly string[]) => {
     const byId = new Map(destinations.map(row => [row.id, row]));
     const hiddenIds = new Set(hidden);
@@ -147,39 +193,79 @@ export function WorkModeSidebar({ shell, railVariant, basic = false }: { shell: 
       byId.delete(id);
       return row ? [{ ...row, visible: !hiddenIds.has(id) }] : [];
     });
-    saveViewProfile({ ...profile, destinations: layoutDestinations([...ordered, ...byId.values()], profile.home) });
+    shell.saveSidebar({ ...profile, destinations: layoutDestinations([...ordered, ...byId.values()], profile.home) });
   };
-  if (basic) {
-    const activePage = basicPageDestination(location.pathname, destinations)?.id;
-    return <nav className="basic-view-shortcuts" aria-label={profile.name + ' navigation'}>
-      {items.map(item => {
-        if (item.kind !== 'row') return null;
-        return <SidebarNavRow key={item.id} label={item.label} icon={item.icon} active={item.id === activePage}
-          collapsed={false} to={item.to} viewProfileId={profile.id} badge={item.badge} running={item.running} testId={item.testId}
-          disabled={item.disabled} disabledReason={item.disabledReason} onClick={event => {
-            if (item.disabled) { event.preventDefault(); return; }
-            item.onClick?.(event);
-            dismissMobileNav?.();
-          }} />;
-      })}
-    </nav>;
-  }
-  if (native.collapsed) return null;
+  if (collapsed) return null;
   return <SidebarRail className="sidebar sidebar--global work-mode-sidebar" navAriaLabel={profile.name + ' navigation'}
     storageKey={'view-profile/' + profile.id} pinnedIds={[]}
     railVariant={railVariant} items={items} profileNavigation={{
-      order: destinations.map(row => row.id), hidden: destinations.filter(row => !row.visible).map(row => row.id),
+      homeId: profile.home, order: destinations.map(row => row.id), hidden: destinations.filter(row => !row.visible).map(row => row.id),
       customize: () => shell.setEditor('customize'), save: saveNavigation
     }} />;
 }
 
-export function BasicViewShortcuts({ shell, hidden }: { shell: ProfileShell; hidden: boolean }) {
-  const [open, setOpen] = useState(true);
-  if (!shell.destinations.some(isBasicShortcut)) return null;
-  return <details className="basic-view-group" hidden={hidden} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>View shortcuts</summary>
-    {open && <WorkModeSidebar shell={shell} railVariant="expanded" basic />}
-  </details>;
+type SidebarSectionInteraction = Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate'>;
+export type BasicSidebarSection = {
+  id: string;
+  render(interaction?: SidebarSectionInteraction): ReactElement;
+};
+
+export function BasicViewSidebarItems({ shell, searching, sections }: {
+  shell: ProfileShell;
+  searching: boolean;
+  sections: readonly BasicSidebarSection[];
+}) {
+  const { profile, destinations } = shell;
+  const { pathname } = useLocation();
+  const dismissMobileNav = useMobileNavDismiss();
+  const { items } = useWorkModeSidebarItems(shell, 'expanded', true);
+  const activePage = basicPageDestination(pathname, destinations)?.id;
+  const pageIds = items.filter(item => item.kind === 'row').map(item => item.id);
+  const canReorder = !searching && !dismissMobileNav && pageIds.length + sections.length > 1;
+  const drag = useSortableSidebarNav('view-profile/' + profile.id, [...pageIds, ...sections.map(section => section.id)], [], [], {
+    order: profile.basicSidebarOrder ?? [], onChange: shell.saveBasicSidebarOrder,
+  });
+  const pages = searching ? [] : items.flatMap(item => item.kind === 'row' ? [{
+    id: item.id,
+    node: <SidebarNavRow label={item.label} icon={item.icon} active={item.id === activePage}
+      collapsed={false} to={item.to} viewProfileId={profile.id} badge={item.badge} running={item.running} testId={item.testId}
+      disabled={item.disabled} disabledReason={item.disabledReason} onClick={event => {
+        if (item.disabled || drag.consumeNavClick()) { event.preventDefault(); return; }
+        item.onClick?.(event);
+        dismissMobileNav?.();
+      }} />,
+  }] : []);
+  const ordered = orderBasicSidebarItems([...pages, ...sections], profile.basicSidebarOrder);
+  const onNavigate: SidebarSectionInteraction['onNavigate'] = event => {
+    if (drag.consumeNavClick()) event.preventDefault();
+  };
+  return <DndContext sensors={drag.sensors} collisionDetection={drag.collisionDetection}
+    onDragStart={drag.onDragStart} onDragCancel={drag.onDragCancel} onDragEnd={drag.onDragEnd}>
+    <SortableContext items={ordered.map(item => item.id)} strategy={verticalListSortingStrategy}>
+      {ordered.map(item => 'node' in item ? <div key={item.id} data-basic-sidebar-item={item.id}>
+        {canReorder ? <SortableNavItem id={item.id} role="link">{item.node}</SortableNavItem> : item.node}
+      </div> : <BasicSidebarSectionRow key={item.id} section={item} sortable={canReorder} onNavigate={onNavigate}
+        resizeKey={!searching && !dismissMobileNav ? 'basic/view-profile/' + profile.id : undefined} />)}
+    </SortableContext>
+  </DndContext>;
+}
+
+function BasicSortableSection({ section, dragHandle, onNavigate }: SidebarSectionInteraction & { section: BasicSidebarSection }) {
+  return section.render({ dragHandle, onNavigate });
+}
+
+export function BasicSidebarSectionRow({ section, sortable = false, onNavigate, resizeKey }: {
+  section: BasicSidebarSection;
+  sortable?: boolean;
+  onNavigate?: SidebarSectionInteraction['onNavigate'];
+  resizeKey?: string;
+}) {
+  const divider = resizeKey && section.id === basicConversationsSection.id
+    ? <SidebarCollectionDivider storageKey={resizeKey} />
+    : undefined;
+  return <SortableSidebarSection id={section.id} disabled={!sortable} footer={divider}>
+    <BasicSortableSection section={section} onNavigate={onNavigate} />
+  </SortableSidebarSection>;
 }
 
 export function ProfileSetup({ shell }: { shell: ProfileShell }) {
@@ -191,6 +277,6 @@ export function ProfileSetup({ shell }: { shell: ProfileShell }) {
       <button className="btn primary" onClick={() => shell.setEditor('customize')}>Customize view</button>
     </> : <><p>This view needs the {pluginId} plugin. Install or enable it to open this view.</p>
     <Link className="btn primary" to={getPluginDetailRoutePath(pluginId!)}>Open plugin</Link></>}
-    <button className="btn" onClick={() => shell.select(shell.profiles.find(row => row.id === ENGINEERING.id)!)}>Back to Engineering</button>
+    <button className="btn" onClick={() => shell.select(shell.profiles.find(row => row.id === DEFAULT_VIEW.id)!)}>Back to Default</button>
   </section>;
 }

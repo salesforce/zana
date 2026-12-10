@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 import { startMobileGateway } from '../apps/server/src/mobile/gateway.js';
@@ -53,62 +54,312 @@ function seedMode(home: string) {
   }] }));
 }
 
+test('opens a plugin link in its own desktop browser panel', async ({ home }) => {
+  const fixture = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end('<title>Plugin browser fixture</title>');
+  });
+  await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = fixture.address();
+    if (!address || typeof address === 'string') throw Error('Missing browser fixture port');
+    const url = `http://127.0.0.1:${address.port}/docs`;
+    seedMode(home);
+    const appPath = join(home, 'work-mode-fixture', 'app.js');
+    const source = readFileSync(appPath, 'utf8');
+    writeFileSync(appPath, source.replace("component: ({ subPath }) => h('h1', {}, subPath ? 'Record detail' : 'Record home'),", `
+      component: () => {
+        const navigate = globalThis.__ZCC_PLUGIN_RUNTIME__.useZccNavigate();
+        return h('a', { href: ${JSON.stringify(url)}, onClick: event => {
+          if (navigate.openPanelBrowser?.(event.currentTarget.href)) event.preventDefault();
+        } }, 'Open fixture docs');
+      },
+    `));
+    const app = await launchApp(home, recordsOptions);
+    try {
+      const page = app.window;
+      await page.setViewportSize({ width: 1440, height: 850 });
+      await page.getByLabel('View: Default').click();
+      await page.getByRole('button', { name: 'Records', exact: true }).click();
+      await page.getByRole('link', { name: 'Open fixture docs' }).click();
+      await expect(page.getByTestId('thread-browser-address')).toHaveValue(url);
+      await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records(?:\/overview)?$/);
+      await expect(page.getByRole('link', { name: 'Open fixture docs' })).toBeVisible();
+    } finally {
+      await closeApp(app.electron);
+    }
+  } finally {
+    await new Promise<void>(resolve => fixture.close(() => resolve()));
+  }
+});
+
+test('Basic opens the cockpit as home and saves an independent sidebar order', async ({ home }) => {
+  test.setTimeout(100_000);
+  seedMode(home);
+  const appPath = join(home, 'work-mode-fixture', 'app.js');
+  const source = readFileSync(appPath, 'utf8');
+  writeFileSync(appPath, source.replace('app.slots.navPanel({', `
+    app.slots.navPanel({
+      id: 'cockpit', title: 'Sprint cockpit', icon: 'LayoutDashboard',
+      placement: 'unlisted', experimental_basicHomeFor: 'default',
+      component: () => h('h1', {}, 'My sprint work')
+    });
+    app.slots.navPanel({
+  `));
+  const app = await launchApp(home, options);
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
+    await expect(page).toHaveURL(/\/$/);
+    await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+    await expect(page.getByRole('heading', { name: 'My sprint work' })).toBeVisible();
+    const sidebar = page.getByTestId('basic-ui-sidebar');
+    const items = sidebar.locator('[data-basic-sidebar-item], [data-sortable-sidebar-section-id]');
+    const cockpit = sidebar.getByRole('link', { name: 'Sprint cockpit', exact: true });
+    await expect(cockpit).toHaveCSS('min-height', '26px');
+    await expect(cockpit).toHaveCSS('padding-block-start', '3px');
+    expect((await cockpit.boundingBox())!.height).toBeLessThan(28);
+    await expect(sidebar.getByText('View shortcuts', { exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: /^Reorder / })).toHaveCount(0);
+    await expect(items).toHaveText([/Sprint cockpit/, /Bots/, /Conversations/]);
+    const advancedOrder = await page.evaluate(() => window.localStorage.getItem('zcc.sidebarNavOrder'));
+    await page.locator('.titlebar').getByLabel('View: Default').click();
+    await page.getByRole('button', { name: 'Customize view' }).click();
+    const basicTab = page.getByRole('tabpanel', { name: 'Basic' });
+    await basicTab.getByRole('button', { name: 'Move Conversations up' }).click();
+    await basicTab.getByRole('button', { name: 'Move Conversations up' }).click();
+    await page.getByRole('button', { name: 'Save view' }).click();
+    await expect(items).toHaveText([/Conversations/, /Sprint cockpit/, /Bots/]);
+    const search = sidebar.getByRole('searchbox', { name: 'Search chats' });
+    await search.fill('meeting');
+    await expect(sidebar.getByRole('link', { name: 'Sprint cockpit' })).toHaveCount(0);
+    await expect(sidebar.getByRole('navigation', { name: 'Recent conversations' })).toBeVisible();
+    await search.clear();
+    await sidebar.getByRole('link', { name: 'New chat', exact: true }).click();
+    const chatUrl = page.url();
+    const cockpitBox = (await cockpit.boundingBox())!;
+    const botsBox = (await sidebar.getByRole('region', { name: 'Bots', exact: true }).boundingBox())!;
+    const x = cockpitBox.x + cockpitBox.width / 2;
+    await page.mouse.move(x, cockpitBox.y + cockpitBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, botsBox.y + botsBox.height * .75, { steps: 15 });
+    await page.mouse.up();
+    await expect(items).toHaveText([/Conversations/, /Bots/, /Sprint cockpit/]);
+    await expect(page).toHaveURL(chatUrl);
+    const botsHeading = sidebar.getByRole('button', { name: 'Bots', exact: true });
+    await botsHeading.press('Space');
+    const dragStatus = sidebar.locator('[role="status"][aria-live="assertive"]');
+    await expect(dragStatus).toContainText('was moved over droppable area basic-section:bots/bots');
+    // dnd-kit installs the keyboard listener on the next task after pickup.
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 0)));
+    await page.keyboard.press('ArrowUp');
+    await expect(dragStatus).toContainText('was moved over droppable area basic-section:conversations');
+    await page.keyboard.press('Space');
+    await expect(items).toHaveText([/Bots/, /Conversations/, /Sprint cockpit/]);
+    const conversationsHeading = sidebar.getByRole('button', { name: 'Conversations', exact: true });
+    const from = (await conversationsHeading.boundingBox())!;
+    const to = (await botsHeading.boundingBox())!;
+    await page.mouse.move(from.x + 12, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 12, to.y + to.height / 2, { steps: 15 });
+    await page.mouse.up();
+    await expect(items).toHaveText([/Conversations/, /Bots/, /Sprint cockpit/]);
+    await expect(conversationsHeading).toHaveAttribute('aria-expanded', 'true');
+    await expect.poll(() => page.evaluate(async () =>
+      (await window.cc.config.get()).viewProfilePreferences?.entries.default?.basicSidebarOrder
+    )).toEqual(['basic-section:conversations', 'basic-section:bots/bots', 'panel:work-mode-fixture/cockpit']);
+    await page.reload();
+    await expect(items).toHaveText([/Conversations/, /Bots/, /Sprint cockpit/]);
+    expect(await page.evaluate(() => window.localStorage.getItem('zcc.sidebarNavOrder'))).toBe(advancedOrder);
+    await sidebar.getByRole('link', { name: 'New chat', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'My sprint work' })).toBeHidden();
+    await sidebar.getByRole('link', { name: 'Sprint cockpit', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'My sprint work' })).toBeVisible();
+  } finally {
+    await closeApp(app.electron);
+  }
+});
+
 const options = {
-  initialConfig: { customViewsEnabled: true, theme: 'light', sponsorPromptDismissed: true },
+  initialConfig: { theme: 'light', sponsorPromptDismissed: true },
   env: {
     ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off',
     ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off', ZCC_SKIP_PLUGIN_NPM: '1',
   }
 };
 
-test('Custom views is opt-in and restores a saved view after disabling it and reloading', async ({ home }) => {
+const recordsView = {
+  name: 'Records', provider: 'work-mode-fixture/records', home: 'overview', showContext: true,
+  destinations: [{ id: 'overview', visible: true }, { id: 'app:inbox', visible: true }]
+};
+const recordsOptions = {
+  ...options,
+  initialConfig: {
+    ...options.initialConfig,
+    viewProfilePreferences: { entries: { 'local-records': recordsView } }
+  }
+};
+
+for (const legacyDisabled of [false, true]) {
+  test(`starter views are always available ${legacyDisabled ? 'with a legacy disabled setting' : 'on a fresh install'}`, async ({ home }) => {
+    test.setTimeout(100_000);
+    const app = await launchApp(home, { ...options, initialConfig: {
+      ...options.initialConfig,
+      ...(legacyDisabled ? { customViewsEnabled: false } : {})
+    } });
+    try {
+      const page = app.window;
+      await page.setViewportSize({ width: 1440, height: 850 });
+      const switcher = page.locator('.work-mode-switch > summary');
+      await expect(switcher).toHaveAccessibleName('View: Default');
+      await page.goto(new URL('/settings/experimental', page.url()).href);
+      await expect(page.getByRole('heading', { name: 'Experimental features' })).toBeVisible();
+      await expect(page.getByRole('switch', { name: 'Custom views', exact: true })).toHaveCount(0);
+      const choices = page.locator('.work-mode-options');
+      await switcher.click();
+      await expect.poll(() => choices.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))))
+        .toEqual(['Default']);
+
+      await page.getByRole('button', { name: 'Duplicate view' }).click();
+      const editor = page.getByRole('region', { name: 'Duplicate view' });
+      await editor.getByLabel('Name', { exact: true }).fill('My desk');
+      await editor.getByRole('button', { name: 'Create view' }).click();
+      await expect(switcher).toHaveAccessibleName('View: My desk');
+      await expect.poll(() => page.evaluate(async () =>
+        Object.values((await window.cc.config.get()).viewProfilePreferences?.entries ?? {}).some(view => view?.name === 'My desk')
+      )).toBe(true);
+      await page.reload();
+      await expect(switcher).toHaveAccessibleName('View: My desk');
+      await switcher.click();
+      await page.getByRole('button', { name: 'Browse views', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Views', exact: true })).toBeVisible();
+    } finally { await closeApp(app.electron); }
+  });
+}
+
+test('puts New chat first across Views and uses the project picker in Basic', async ({ home }) => {
   test.setTimeout(100_000);
-  const app = await launchApp(home, { ...options, initialConfig: { sponsorPromptDismissed: true } });
+  seedMode(home);
+  const projectPath = join(home, 'Sidebar project');
+  mkdirSync(projectPath);
+  const app = await launchApp(home, recordsOptions);
   try {
     const page = app.window;
     await page.setViewportSize({ width: 1440, height: 850 });
-    const route = (path: string) => page.evaluate(target => {
-      history.pushState({}, '', target);
-      dispatchEvent(new PopStateEvent('popstate'));
-    }, path);
+    const projectId = await page.evaluate(async path => {
+      const result = await window.cc.projects.add(path);
+      if (!result.ok) throw new Error(result.message);
+      return result.value.id;
+    }, projectPath);
+    await page.reload();
+    const advanced = page.locator('.sidebar--global');
+    const newChat = advanced.getByRole('link', { name: /^New chat$/i });
+    await expect(advanced.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
+    await expect(advanced.getByTestId('sidebar-projects-heading')).toHaveText(/^(Machines|Projects)$/);
+    await expect(advanced.getByRole('button', { name: 'Projects', exact: true })).toHaveCount(0);
+    await page.getByLabel('View: Default').click();
+    await page.getByRole('button', { name: 'Records', exact: true }).click();
+    const rail = page.getByRole('navigation', { name: 'Records navigation' });
+    await expect(rail).toBeVisible();
+    await expect(advanced.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
+    await newChat.click();
+    await expect(page).toHaveURL(/\/threads\/new$/);
+    await expect(page.getByLabel('View: Records')).toBeVisible();
+    await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+    const basic = page.getByTestId('basic-ui-sidebar');
+    await expect(basic.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
+    await basic.getByRole('button', { name: 'Projects', exact: true }).click();
+    const listbox = page.getByRole('listbox', { name: 'Projects', exact: true });
+    await page.getByPlaceholder('Search projects', { exact: true }).fill('Sidebar project');
+    await listbox.getByRole('option', { name: /Sidebar project/ }).click();
+    await expect(page).toHaveURL(new RegExp('/projects/' + projectId + '$'));
+    await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', 'advanced');
+  } finally {
+    await closeApp(app.electron);
+  }
+});
+
+test('View More contains actions and removed pages return to Customize view', async ({ home }) => {
+  seedMode(home);
+  const app = await launchApp(home, recordsOptions);
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
+    await page.getByLabel('View: Default').click();
+    await page.getByRole('button', { name: 'Records', exact: true }).click();
+    const rail = page.getByRole('navigation', { name: 'Records navigation' });
+    const more = page.getByRole('button', { name: 'More', exact: true });
+    const menu = page.getByRole('menu', { name: 'Sidebar navigation options' });
+    const inbox = rail.getByRole('button', { name: /^Inbox/ });
+    await more.click();
+    await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
+    await more.click();
+
+    await inbox.click();
+    await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
+    await inbox.click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Remove from View' }).click();
+    await expect(inbox).toHaveCount(0);
+    await expect(page).toHaveURL(/\/plugins\/work-mode-fixture\/records(?:\/overview)?$/);
+    await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).viewProfilePreferences
+      ?.entries['local-records']?.destinations.find(row => row.id === 'app:inbox')?.visible)).toBe(false);
+    await page.reload();
+    await expect(rail.getByRole('textbox', { name: 'Fixture search' })).toBeVisible();
+    await more.click();
+    await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
+    await menu.getByRole('menuitem', { name: 'Customize view' }).click();
+
+    const editor = page.getByRole('region', { name: 'Customize view' });
+    await expect(editor.getByRole('tab', { name: 'Advanced', selected: true })).toBeVisible();
+    const inboxChoice = editor.getByRole('checkbox', { name: 'Show Inbox in sidebar' });
+    await expect(editor.getByRole('region', { name: 'Available to add' }).getByRole('checkbox', { name: 'Show Inbox in sidebar' })).not.toBeChecked();
+    await inboxChoice.check();
+    await editor.getByRole('button', { name: 'Save view', exact: true }).click();
+    await inbox.click();
+    await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
+    await expect(page.getByLabel('View: Records')).toBeVisible();
+  } finally {
+    await closeApp(app.electron);
+  }
+});
+
+test('upgrades to Default with the existing sidebar and keeps saved Salesforce layouts', async ({ home }) => {
+  test.setTimeout(100_000);
+  const app = await launchApp(home, { ...options, initialConfig: {
+    sponsorPromptDismissed: true,
+    customViewsEnabled: false,
+    sidebarNavHidden: ['scheduler'],
+    viewProfilePreferences: { defaultId: 'engineering', entries: {
+      engineering: { name: 'Engineering', provider: 'engineering', home: 'app:agents',
+        destinations: [{ id: 'app:agents', visible: true }], showContext: true },
+    } },
+  } });
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
     const switcher = page.locator('.work-mode-switch > summary');
-    const toggle = page.getByRole('switch', { name: 'Custom views', exact: true });
-    await route('/settings/experimental');
-    await expect(toggle).toBeVisible();
-    await expect(toggle).not.toBeChecked();
-    await expect(switcher).toHaveCount(0);
-    await toggle.click();
+    const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+    await expect(switcher).toHaveAccessibleName('View: Default');
+    await expect(navigation.getByTestId('nav-agents')).toBeVisible();
+    await expect(navigation.getByTestId('nav-scheduler')).toHaveCount(0);
+    await switcher.click();
+    await expect(page.getByRole('button', { name: 'Sales', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Support', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Engineering', exact: true }).click();
     await expect(switcher).toHaveAccessibleName('View: Engineering');
     await switcher.click();
-    await page.getByRole('button', { name: 'Duplicate view' }).click();
-    const editor = page.getByRole('dialog');
-    await editor.getByLabel('Name', { exact: true }).fill('My desk');
-    await editor.getByRole('button', { name: 'Create view' }).click();
-    await expect(switcher).toHaveAccessibleName('View: My desk');
-    await expect.poll(() => page.evaluate(async () =>
-      Object.values((await window.cc.config.get()).viewProfilePreferences?.entries ?? {}).some(view => view?.name === 'My desk')
-    )).toBe(true);
-    await route('/settings/experimental');
-    await expect(switcher).toHaveAccessibleName('View: My desk');
-    await toggle.click();
-    await expect(switcher).toHaveCount(0);
+    await page.getByRole('button', { name: 'Default', exact: true }).click();
+    await expect(switcher).toHaveAccessibleName('View: Default');
+    await expect(navigation.getByTestId('nav-scheduler')).toHaveCount(0);
     await page.reload();
-    await expect(toggle).toBeVisible();
-    await expect(toggle).not.toBeChecked();
-    await expect(switcher).toHaveCount(0);
-    await route('/extensions/plugins/browse?collection=views');
-    await expect(page.getByRole('heading', { name: 'Views', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Views', exact: true })).toHaveCount(0);
-    await route('/settings/experimental');
-    await toggle.click();
-    await expect(switcher).toHaveAccessibleName('View: My desk');
+    await expect(switcher).toHaveAccessibleName('View: Default');
   } finally { await closeApp(app.electron); }
 });
 
 test('switches the native sidebar and returns to the previous record', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);
-  let app = await launchApp(home, options);
+  let app = await launchApp(home, recordsOptions);
   const page = app.window;
   try {
     await page.setViewportSize({ width: 1440, height: 850 });
@@ -116,23 +367,17 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     const apps = await page.evaluate(async () => (await (await fetch('/api/v1/plugin-apps')).json()).apps);
     expect(apps).toContainEqual(expect.objectContaining({ id: 'work-mode-fixture', status: 'running', appUrl: expect.any(String) }));
     const selector = (name: string) => page.locator(`summary[aria-label="View: ${name}"]`);
-    await expect(selector('Engineering')).toBeVisible({ timeout: 40_000 });
+    await expect(selector('Default')).toBeVisible({ timeout: 40_000 });
     const projectsSection = page.getByRole('button', { name: /^(Expand|Collapse) (Projects|Machines) section$/ });
     await expect(projectsSection).toBeVisible();
-    const engineeringUrl = page.url();
-    await selector('Engineering').click();
-    await expect(page.getByRole('button', { name: 'Sales', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Support', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Set up Support' })).toBeVisible();
-    await selector('Support').click();
-    await page.getByRole('button', { name: 'Engineering', exact: true }).click();
-    await selector('Engineering').click();
+    const defaultUrl = page.url();
+    await selector('Default').click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Record home' })).toBeVisible();
     await expect(projectsSection).toHaveCount(0);
     const rail = page.getByRole('navigation', { name: 'Records navigation' });
     await expect(rail.getByRole('button', { name: 'Fixture prep', exact: true })).toBeVisible();
-    await rail.getByRole('region', { name: 'Pinned bots' }).hover();
+    await rail.getByRole('region', { name: 'Bots', exact: true }).hover();
     await expect(rail.getByRole('button', { name: /^Reorder / })).toHaveCount(0);
     await rail.getByRole('textbox', { name: 'Fixture search' }).fill('find me');
     await rail.getByRole('button', { name: 'Fixture record' }).click();
@@ -140,24 +385,24 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await expect(rail.getByRole('textbox', { name: 'Fixture search' })).toHaveValue('find me');
     await expect(page.locator('.titlebar-bell')).toBeVisible();
     await selector('Records').click();
-    await page.getByRole('button', { name: 'Engineering', exact: true }).click();
-    await expect(page).toHaveURL(engineeringUrl);
+    await page.getByRole('button', { name: 'Default', exact: true }).click();
+    await expect(page).toHaveURL(defaultUrl);
     await expect(rail).toHaveCount(0);
-    await selector('Engineering').click();
+    await selector('Default').click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Record detail' })).toBeVisible();
     await openNotifications(page);
     const review = page.getByRole('button', { name: /Engineering review ready/ });
-    await expect(review).toContainText('Engineering');
+    await expect(review).toContainText('Default');
     await review.click();
-    await expect(selector('Engineering')).toBeVisible();
+    await expect(selector('Default')).toBeVisible();
     await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
-    await selector('Engineering').click();
+    await selector('Default').click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Record detail' })).toBeVisible();
     await selector('Records').click();
     await page.getByRole('button', { name: 'Duplicate view' }).click();
-    const editor = page.getByRole('dialog');
+    const editor = page.getByRole('region', { name: 'Duplicate view' });
     await editor.getByLabel('Name', { exact: true }).fill('Review desk');
     await editor.getByLabel('Show Machines and Projects in sidebar').check();
     await editor.getByRole('button', { name: 'Pin Fixture triage' }).click();
@@ -174,8 +419,11 @@ test('switches the native sidebar and returns to the previous record', async ({ 
     await closeApp(app.electron);
     app = await launchApp(home, { ...options, env: { ...options.env, ZCC_SERVER_PORT: String(await freePort()) } });
     await expect(app.window.locator('summary[aria-label="View: Review desk"]')).toBeVisible({ timeout: 30_000 });
-    await expect(app.window.getByRole('button', { name: 'Fixture triage', exact: true })).toBeVisible();
-    await expect(app.window.getByRole('button', { name: 'Fixture prep', exact: true })).toHaveCount(0);
+    const bots = app.window.getByRole('region', { name: 'Bots', exact: true });
+    await expect(bots.getByRole('button', { name: 'Fixture prep', exact: true })).toBeVisible();
+    await bots.getByRole('button', { name: 'Pinned only', exact: true }).click();
+    await expect(bots.getByRole('button', { name: 'Fixture triage', exact: true })).toBeVisible();
+    await expect(bots.getByRole('button', { name: 'Fixture prep', exact: true })).toHaveCount(0);
     expect(new URL(app.window.url()).origin).not.toBe(origin);
     await expect(app.window).toHaveURL(/\/inbox(?:[?#]|$)/);
   } finally {
@@ -183,38 +431,39 @@ test('switches the native sidebar and returns to the previous record', async ({ 
   }
 });
 
-test('Basic opts into shared views, opens records, edits a layout and returns to its conversation sidebar', async ({ home }) => {
+test('Basic uses shared views, opens records, edits a layout and returns to its conversation sidebar', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);
-  const app = await launchApp(home, { ...options, initialConfig: { sponsorPromptDismissed: true } });
+  const app = await launchApp(home, recordsOptions);
   try {
     const page = app.window;
     await page.setViewportSize({ width: 1440, height: 850 });
     await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
     const sidebar = page.getByTestId('basic-ui-sidebar');
-    const picker = sidebar.locator('.work-mode-switch > summary');
-    const settings = sidebar.getByRole('link', { name: 'Experimental settings' });
-    const toggle = page.getByRole('switch', { name: 'Custom views', exact: true });
-    await expect(picker).toHaveCount(0);
-    await settings.click();
-    await toggle.click();
-    await expect(picker).toHaveAccessibleName('View: Engineering');
+    const picker = page.locator('.titlebar .work-mode-switch > summary');
+    await expect(picker).toHaveAccessibleName('View: Default');
+    await expect(sidebar.locator('.work-mode-switch')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+    await expect(sidebar).toBeHidden();
     await picker.click();
     await page.getByRole('button', { name: 'Records', exact: true }).click();
     await expect(page).toHaveURL(/\/$/);
+    await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
+    await expect(sidebar).toBeVisible();
     await expect(sidebar.getByText('View shortcuts')).toHaveCount(0);
     await picker.click();
     await page.getByRole('button', { name: 'Customize view', exact: true }).click();
-    const customize = page.getByRole('dialog', { name: 'Customize view' });
+    const customize = page.getByRole('region', { name: 'Customize view' });
+    await expect(customize.getByRole('tab', { name: 'Basic', selected: true })).toBeVisible();
     await customize.getByRole('checkbox', { name: 'Show Records in Basic', exact: true }).check();
     await customize.getByRole('button', { name: 'Save view' }).click();
-    const nav = sidebar.getByRole('navigation', { name: 'Records navigation' });
-    await expect(nav.getByRole('button', { name: 'Fixture prep' })).toHaveCount(0);
-    await nav.getByRole('link', { name: 'Records', exact: true }).click();
+    await expect(sidebar.getByRole('button', { name: 'Fixture prep' })).toHaveCount(0);
+    const recordsLink = sidebar.getByRole('link', { name: 'Records', exact: true });
+    await recordsLink.click();
     await expect(page.getByRole('heading', { name: 'Record home' })).toBeVisible();
     const search = sidebar.getByRole('searchbox', { name: 'Search chats' });
     await search.fill('meeting');
-    await expect(nav).toBeHidden();
+    await expect(recordsLink).toHaveCount(0);
     await search.fill('');
     const record = page.url() + '/record-1';
     await page.goto(record);
@@ -227,7 +476,7 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await expect(picker).toHaveAccessibleName('View: Records');
     await picker.click();
     await page.getByRole('button', { name: 'Duplicate view' }).click();
-    const editor = page.getByRole('dialog', { name: 'Duplicate view' });
+    const editor = page.getByRole('region', { name: 'Duplicate view' });
     await editor.getByLabel('Name', { exact: true }).fill('Customer desk');
     await editor.getByRole('button', { name: 'Create view' }).click();
     await expect(picker).toHaveAccessibleName('View: Customer desk');
@@ -241,12 +490,7 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
     await picker.click();
     await page.getByRole('button', { name: 'Browse views' }).click();
     await expect(page.getByRole('heading', { name: 'Views', exact: true })).toBeVisible();
-    await settings.click();
-    await toggle.click();
-    await expect(picker).toHaveCount(0);
     await page.reload();
-    await expect(toggle).not.toBeChecked();
-    await toggle.click();
     await expect(picker).toHaveAccessibleName('View: Customer desk');
     await sidebar.getByRole('link', { name: 'New chat', exact: true }).click();
     await expect(page.getByTestId('basic-ui-unsupported')).toHaveCount(0);
@@ -254,10 +498,10 @@ test('Basic opts into shared views, opens records, edits a layout and returns to
   } finally { await closeApp(app.electron); }
 });
 
-test('adds a borrowed record sidebar to Engineering in the paired phone drawer', async ({ home }) => {
+test('adds a borrowed record sidebar to Default in the paired phone drawer', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);
-  const app = await launchApp(home, options);
+  const app = await launchApp(home, recordsOptions);
   try {
     await expect.poll(() => app.window.evaluate(async () =>
       (await window.cc.pluginApps.list()).find(row => row.id === 'work-mode-fixture')?.status
@@ -269,22 +513,43 @@ test('adds a borrowed record sidebar to Engineering in the paired phone drawer',
       const browser = await chromium.launch();
       try {
         const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+        // The paired browser stores personal views per origin, independently of desktop config.
+        await context.addInitScript(({ origin, view }) => {
+          if (location.origin !== origin) return;
+          const key = 'zcc.view-profiles.v1/local-records';
+          if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(view));
+        }, { origin: publicUrl, view: recordsView });
         const pairing = await context.request.post(publicUrl + '/_mobile/pair', { data: { code: gateway.pair().code, label: 'View layouts' } });
         const { credential } = await pairing.json();
         expect((await context.request.post(publicUrl + '/_mobile/session', { headers: { authorization: 'Bearer ' + credential } })).ok()).toBe(true);
         const phone = await context.newPage();
-        await phone.goto(publicUrl);
+        await phone.goto(publicUrl + '/agents');
         await expect(phone).toHaveURL(/\/agents$/);
         const drawer = phone.getByRole('dialog', { name: 'Navigation', exact: true });
         const expand = phone.getByRole('button', { name: 'Expand sidebar', exact: true });
         await expand.click();
-        await expect(drawer.getByRole('link', { name: 'New agent', exact: true })).toBeVisible();
-        const picker = drawer.locator('summary[aria-label="View: Engineering"]');
+        await expect(drawer.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
+        await drawer.getByRole('button', { name: 'Tools', exact: true }).click();
+        await drawer.getByRole('button', { name: 'Projects', exact: true }).click();
+        await expect(drawer.getByTestId('sidebar-projects-heading')).toContainText('Machines');
+        await drawer.getByRole('button', { name: 'Plugins & tools' }).click();
+        const picker = drawer.locator('summary[aria-label="View: Default"]');
         await picker.click();
         await expect(drawer.getByRole('button', { name: 'Records', exact: true })).toBeVisible();
         await drawer.getByRole('button', { name: 'Customize view', exact: true }).click();
-        const editor = phone.getByRole('dialog', { name: 'Customize view', exact: true });
+        const editor = phone.getByRole('region', { name: 'Customize view', exact: true });
         await expect(drawer).toBeHidden();
+        await editor.getByRole('button', { name: 'Customize with AI' }).click();
+        const assistant = editor.getByTestId('thread-secondary-panel');
+        const message = assistant.getByTestId('thread-command-input');
+        await expect(message).toBeVisible();
+        await message.fill('Keep this draft');
+        await expect(editor.getByRole('textbox', { name: 'Name', exact: true })).toBeHidden();
+        await assistant.getByTestId('thread-secondary-hide').click();
+        await expect(editor.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible();
+        await editor.getByRole('button', { name: 'Customize with AI' }).click();
+        await expect(message).toHaveText('Keep this draft');
+        await assistant.getByTestId('thread-secondary-hide').click();
         await editor.getByLabel('Show Records sidebar in sidebar', { exact: true }).check();
         await editor.getByRole('button', { name: 'Save view' }).click();
         await expand.click();
@@ -310,7 +575,18 @@ test('adds a borrowed record sidebar to Engineering in the paired phone drawer',
         await drawer.getByRole('button', { name: 'Customize view', exact: true }).click();
         await expect(editor).toBeVisible();
         await expect(drawer).toBeHidden();
-        await editor.getByRole('checkbox', { name: 'Show Records in Basic', exact: true }).check();
+        const basicTab = editor.getByRole('tab', { name: 'Basic', exact: true });
+        await expect(basicTab).toHaveAttribute('aria-selected', 'true');
+        const basicPanel = editor.getByRole('tabpanel', { name: 'Basic', exact: true });
+        const basicShortcut = basicPanel.getByRole('checkbox', { name: 'Show Records in Basic', exact: true });
+        await basicShortcut.check();
+        await editor.getByRole('tab', { name: 'Advanced', exact: true }).click();
+        await expect(basicPanel).toBeHidden();
+        const advancedPanel = editor.getByRole('tabpanel', { name: 'Advanced', exact: true });
+        await expect(advancedPanel.getByRole('checkbox', { name: 'Show Records in sidebar', exact: true })).toBeChecked();
+        expect((await advancedPanel.getByRole('table', { name: 'On sidebar' }).boundingBox())!.width).toBeLessThan(390);
+        await basicTab.click();
+        await expect(basicShortcut).toBeChecked();
         await editor.getByRole('button', { name: 'Save view', exact: true }).click();
         await phone.getByRole('button', { name: 'Open conversations', exact: true }).click();
         await drawer.getByRole('link', { name: 'Records', exact: true }).click();

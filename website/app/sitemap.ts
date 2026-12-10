@@ -20,6 +20,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/features/',
     '/walkthrough/',
     '/media-press/',
+    '/privacy/',
     '/docs/'
   ];
   const docPaths = DOCS.map((d) => `/docs/${d.slug}/`);

@@ -1,11 +1,15 @@
-import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import { WorkModeMenu, BasicViewShortcuts } from '../work-modes/WorkModes.js';
+import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { BasicSidebarSectionRow, BasicViewSidebarItems, type BasicSidebarSection, viewBotPins } from '../work-modes/WorkModes.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, Settings, X } from 'lucide-react';
 import { ZanaIcon } from '../icons/ZanaIcon.js';
 import { SidebarResizer } from '../SidebarResizer.js';
 import { SidebarFooterSlot } from '../sidebar/SidebarFooterSlot.js';
+import { SidebarAccountButton } from '../sidebar/SidebarAccountButton.js';
+import { NewWindowButton } from '../sidebar/NewWindowButton.js';
+import { hasDesktopBridge } from '../../lib/app-surface.js';
+import { BasicProjectShortcut } from '../sidebar/BasicProjectShortcut.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { MobileActionSheet } from '../MobilePageHeader.js';
 import { useData } from '../../store.js';
@@ -15,6 +19,7 @@ import { useHosts, primaryHost } from '../../hooks/useHosts.js';
 import { getScopedProjectId } from '../../lib/windowScope.js';
 import { getNewThreadRoutePath, getRootRoutePath, getSettingsRoutePath, getThreadRoutePath, threadIdFromPath } from '../../lib/route-paths.js';
 import { isBasicUiRouteSupported, setBasicUiMode, useBasicUi, type BasicUiMode } from '../../lib/basic-ui.js';
+import { basicConversationsSection, basicSidebarPluginSections } from '../../lib/basic-sidebar-layout.js';
 import { threadRailStatus } from '../fleet-item.js';
 import { isUnreadThread } from '../../lib/unread-threads.js';
 import { basicConversationRows, groupBasicConversationRows, type BasicConversationRow } from './basic-conversation-rows.js';
@@ -26,6 +31,8 @@ import { useBasicConversationView } from './basic-conversation-view.js';
 import { useArchivedConversations } from './useArchivedConversations.js';
 import { listNavPanels, subscribePluginSlots } from '../../plugins/plugin-slots.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
+import { BasicAssistantShortcut } from './BasicAssistantShortcut.js';
+import { useProfileBotDirectory } from '../../lib/profile-bots.js';
 import './basic-ui.css';
 
 /** Conversations shown per page in the Basic sidebar. */
@@ -126,6 +133,10 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   pathname.current = location.pathname;
   const activeId = threadIdFromPath(location.pathname) ?? null;
   const scopedProjectId = getScopedProjectId();
+  const botDirectory = useProfileBotDirectory(!scopedProjectId);
+  const assistant = botDirectory.bots.find(bot => bot.primaryInBasic === true);
+  const assistantProvider = botDirectory.providers.find(panel => panel.pluginId === assistant?.contributorId)?.experimental_profileBots;
+  const showDesktopWindowControls = !compact && !dismissMobileNav && hasDesktopBridge();
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const panels = useSyncExternalStore(subscribePluginSlots, listNavPanels, listNavPanels);
@@ -143,7 +154,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     });
   }, []);
   const openThread = (id: string) => {
-    navigate(getThreadRoutePath(id, scopedProjectId));
+    navigate(getThreadRoutePath(id, scopedProjectId), views ? { state: { viewProfileId: views.profile.id } } : undefined);
     onNavigate();
   };
   const searchRef = useRef<HTMLInputElement>(null);
@@ -173,11 +184,12 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   }, newChatPath(scopedProjectId));
   const conversations = useMemo(() => {
     const represented = new Set([...sectionThreads].flat());
+    if (assistant?.mainThreadId) represented.add(assistant.mainThreadId);
     const live = new Set(threads.map(thread => thread.id));
     // The live roster wins over a stale archived history row for the same thread.
     const rows = view.status === 'active' ? threads : [...threads, ...archived.rows.filter(row => !live.has(row.id))];
     return basicConversationRows(rows.filter(thread => !represented.has(thread.id)), projects, primaryHostId, query, scopedProjectId, view);
-  }, [threads, archived.rows, projects, primaryHostId, query, scopedProjectId, sectionThreads, view]);
+  }, [threads, archived.rows, projects, primaryHostId, query, scopedProjectId, sectionThreads, assistant?.mainThreadId, view]);
   const viewSummary = basicConversationViewSummary(view);
   const listLoading = loading || archived.loading;
   const visible = conversations.slice(0, limit);
@@ -195,7 +207,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     else next.add(id);
     return next;
   });
-  const renderRow = ({ thread, projectName, projectColor }: BasicConversationRow) => {
+  const renderRow = ({ thread, projectName }: BasicConversationRow) => {
     const status = threadRailStatus(thread);
     const title = thread.title || 'New conversation';
     // A live status already signals new activity. The unread dot covers finished, unseen replies.
@@ -217,15 +229,61 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
             {unread && <span className="basic-ui-chat-status status-unread" data-testid={`basic-chat-unread-${thread.id}`}><span>Unread</span></span>}
             {liveStatus && <span className={`basic-ui-chat-status status-${status === 'Working' ? 'working' : 'attention'}`}>{liveStatus}</span>}
           </span>}
-          {showProjectLabel && <span className="basic-ui-chat-project" title={projectName}
-            style={{ '--basic-chat-project-color': projectColor } as CSSProperties}>{projectName}</span>}
+          {showProjectLabel && <span className="basic-ui-chat-project" title={projectName}>{projectName}</span>}
         </span>}
       </Link>
     </BasicConversationRowActions>;
   };
+  const pluginSections = (views?.basicSections ?? basicSidebarPluginSections(panels)).map(({ id, panel, Component }): BasicSidebarSection => ({
+    id,
+    render: interaction => <PluginSlotBoundary key={panel.generation} pluginId={panel.pluginId} generation={panel.generation}>
+      <Component viewPins={views && panel.experimental_profileBots ? viewBotPins(views, panel.pluginId) : undefined} searchQuery={query} compact={Boolean(dismissMobileNav)} activeThreadId={activeId} projectIds={eligibleProjectIds}
+        openThread={openThread} registerThreads={registerThreads} {...interaction} />
+    </PluginSlotBoundary>,
+  }));
+  const sections: BasicSidebarSection[] = [...pluginSections, {
+    id: basicConversationsSection.id,
+    render: ({ dragHandle, onNavigate } = {}) => <nav aria-label="Recent conversations" aria-busy={listLoading}
+        data-sidebar-collection-fill={basicConversationsSection.label}>
+        <div className="basic-ui-conversations-heading">
+          <h2><button {...dragHandle} type="button" className="basic-ui-conversations-toggle" aria-expanded={conversationsExpanded}
+            aria-controls={conversationsId} disabled={searching} onClick={event => {
+              onNavigate?.(event);
+              if (!event.defaultPrevented) toggleConversations();
+            }}>
+            <ChevronRight size={14} aria-hidden="true" />Conversations
+          </button></h2>
+          {viewSummary && <span className="basic-ui-conversations-filter" data-testid="basic-conversation-filter">{viewSummary}</span>}
+          {!dismissMobileNav && <BasicConversationMenu />}
+        </div>
+        <div id={conversationsId} className="basic-ui-conversation-list" data-sidebar-collection-body hidden={!conversationsExpanded}>
+          {conversationsExpanded && <>
+            {archived.error && <p className="basic-ui-sidebar-empty" role="alert">Archived conversations could not be loaded.</p>}
+            {grouped ? [...groupBasicConversationRows(visible)].map(([projectId, rows]) =>
+              <BasicConversationProjectGroup key={projectId} name={rows[0].projectName} searching={searching}
+                expanded={searching || !collapsedProjects.has(projectId)} onToggle={() => toggleProject(projectId)}>
+                {rows.map(renderRow)}
+              </BasicConversationProjectGroup>) : visible.map(renderRow)}
+            {!conversations.length && <p className="basic-ui-sidebar-empty" role="status">{listLoading ? 'Loading conversations…' : searching || viewSummary ? 'No matching conversations.' : 'Your conversations will appear here.'}</p>}
+          </>}
+        </div>
+        {conversationsExpanded && conversations.length > visible.length &&
+          <button type="button" className="basic-ui-more-chats" onClick={() => setLimit(value => value + PAGE)}>Show more conversations</button>}
+      </nav>,
+  }];
   return <aside id="basic-conversation-sidebar" className="sidebar basic-ui-sidebar" data-testid="basic-ui-sidebar" aria-label="Conversations" hidden={hidden}>
-    {views && !compact && <WorkModeMenu {...views} />}
-    <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)} onClick={onNavigate}><Plus size={17} aria-hidden="true" />New chat</Link>
+    {scopedProjectId && showDesktopWindowControls && <button type="button" className="settings-app-back"
+      data-testid="project-nav-back" aria-label="Back to all projects" title="Back to all projects"
+      onClick={() => void product.windows.leaveProject('home')}>
+      <ArrowLeft size={17} aria-hidden="true" />Back
+    </button>}
+    <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)}
+      state={views ? { viewProfileId: views.profile.id } : undefined} onClick={onNavigate}>
+      <Plus size={17} aria-hidden="true" />New chat
+    </Link>
+    {assistant && assistantProvider && <BasicAssistantShortcut
+      key={JSON.stringify([assistant.contributorId, assistant.id])}
+      bot={assistant} open={assistantProvider.open} viewId={views?.profile.id} onNavigate={onNavigate} />}
     <div className="basic-ui-chat-controls">
       <div className="basic-ui-chat-search list-filter">
         <Search size={14} className="list-filter-icon" aria-hidden="true" />
@@ -238,40 +296,26 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       {dismissMobileNav && <BasicConversationMenu compact />}
     </div>
     <div className="basic-ui-conversations">
-      {views && <BasicViewShortcuts key={views.profile.id} shell={views} hidden={searching} />}
-      {!views?.useProfileRail && panels.map(panel => {
-        const Section = panel.experimental_basicSidebarSection;
-        return Section && <PluginSlotBoundary key={`${panel.pluginId}:${panel.id}:${panel.generation}`}
-          pluginId={panel.pluginId} generation={panel.generation}>
-          <Section searchQuery={query} compact={Boolean(dismissMobileNav)} activeThreadId={activeId} projectIds={eligibleProjectIds}
-            openThread={openThread} registerThreads={registerThreads} />
-        </PluginSlotBoundary>;
-      })}
-      <nav aria-label="Recent conversations" aria-busy={listLoading}>
-        <div className="basic-ui-conversations-heading">
-          <h2><button type="button" className="basic-ui-conversations-toggle" aria-expanded={conversationsExpanded}
-            aria-controls={conversationsId} disabled={searching} onClick={toggleConversations}>
-            <ChevronRight size={14} aria-hidden="true" />Conversations
-          </button></h2>
-          {viewSummary && <span className="basic-ui-conversations-filter" data-testid="basic-conversation-filter">{viewSummary}</span>}
-          {!dismissMobileNav && <BasicConversationMenu />}
-        </div>
-        <div id={conversationsId} className="basic-ui-conversation-list" hidden={!conversationsExpanded}>
-          {conversationsExpanded && <>
-            {archived.error && <p className="basic-ui-sidebar-empty" role="alert">Archived conversations could not be loaded.</p>}
-            {grouped ? [...groupBasicConversationRows(visible)].map(([projectId, rows]) =>
-              <BasicConversationProjectGroup key={projectId} name={rows[0].projectName} searching={searching}
-                expanded={searching || !collapsedProjects.has(projectId)} onToggle={() => toggleProject(projectId)}>
-                {rows.map(renderRow)}
-              </BasicConversationProjectGroup>) : visible.map(renderRow)}
-            {!conversations.length && <p className="basic-ui-sidebar-empty" role="status">{listLoading ? 'Loading conversations…' : searching || viewSummary ? 'No matching conversations.' : 'Your conversations will appear here.'}</p>}
-            {conversations.length > visible.length && <button type="button" className="basic-ui-more-chats" onClick={() => setLimit(value => value + PAGE)}>Show more conversations</button>}
-          </>}
-        </div>
-      </nav>
+      {views ? <BasicViewSidebarItems shell={views} searching={searching} sections={sections} />
+        : sections.map(section => <BasicSidebarSectionRow key={section.id} section={section}
+          resizeKey={!searching && !dismissMobileNav ? 'basic/default/' + (scopedProjectId ?? 'global') : undefined} />)}
     </div>
     <SidebarFooterSlot />
-    {!scopedProjectId && <Link className="basic-ui-settings-link" to={getSettingsRoutePath('experimental', 'experimental-features')} onClick={onNavigate}>Experimental settings</Link>}
+    {!scopedProjectId && <BasicProjectShortcut />}
+    {(!scopedProjectId || showDesktopWindowControls) && <div className="basic-ui-account-actions">
+      {!scopedProjectId && <>
+        <SidebarAccountButton />
+        <Link className="sidebar-utility-button sidebar-utility-button--settings" to={getSettingsRoutePath()}
+          aria-label="Settings" title="Settings" onClick={event => {
+            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            setBasicUiMode('advanced');
+            onNavigate();
+          }}>
+          <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
+        </Link>
+      </>}
+      {showDesktopWindowControls && <NewWindowButton projectId={scopedProjectId ?? undefined} />}
+    </div>}
     {!views && <p className="basic-ui-sidebar-note">More tools are available in Advanced.</p>}
     {!dismissMobileNav && <SidebarResizer />}
   </aside>;

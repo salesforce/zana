@@ -41,8 +41,8 @@ export const entries: readonly SettingsSearchEntry[] = [
     id: 'remote-access.account-links',
     section: 'remote-access',
     label: 'Manage account',
-    help: 'Manage your account and browser address. Unlink this computer under Connection options to remove its saved account connection.',
-    keywords: ['manage account', 'connection options', 'disconnect this computer', 'unlink'],
+    help: 'Open Shared Projects to manage organizations, share folders, and review file versions. Manage your account and browser address. Unlink this computer under Connection options to remove its saved account connection.',
+    keywords: ['manage account', 'shared projects', 'organizations', 'shared files', 'team folders', 'connection options', 'disconnect this computer', 'unlink'],
     kind: 'action'
   },
   {

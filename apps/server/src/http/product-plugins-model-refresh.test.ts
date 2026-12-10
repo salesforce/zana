@@ -25,6 +25,7 @@ vi.mock('../plugins/plugin-service.js', () => ({
 }));
 vi.mock('../services/threads/thread-provider-catalog.js', () => ({
   listThreadProviders: () => providers,
+  canonicalThreadProviderId: (id: string) => id,
   getThreadProvider: (id: string) => providers.find((row) => row.id === id),
   bridgeLaunchForProvider: () => null
 }));
@@ -44,7 +45,8 @@ function ctx() {
     dataDir: '/tmp/zcc-model-refresh-missing',
     hostHub: { resolveHostId: (id?: string) => id ?? 'local', connectedHostIds: () => ['h1'] },
     modelCatalogs: { read },
-    config: { getConfig: () => ({}) },
+    config: { getConfig: () => ({ defaultThreadProviderId: 'infrequent' }) },
+    projects: { list: () => [] },
     pendingInteractions: {}
   };
 }
@@ -54,6 +56,7 @@ describe('model catalog refresh policy', () => {
     read.mockClear();
     providers.splice(0, providers.length,
       { id: 'infrequent', models: { scope: 'host', refresh: 'infrequent' } },
+      { id: 'unchosen', models: { scope: 'host' } },
       { id: 'plain' }
     );
   });
@@ -72,6 +75,7 @@ describe('model catalog refresh policy', () => {
     const plugins = createAttachedProductPluginService(c as never, { bundledRoot: '/bundled' });
     (c as { plugins?: unknown }).plugins = plugins;
     await startAttachedProductPluginService(c as never, plugins);
+    // 'unchosen' is host-scoped but nobody's default: never warmed, never launched.
     expect(read).toHaveBeenCalledTimes(1);
     expect(read.mock.calls[0]![0]).toMatchObject({ providerId: 'infrequent', scope: 'host', refresh: 'infrequent', prewarm: true });
   });

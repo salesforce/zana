@@ -250,6 +250,9 @@ export function startEnrolledHostConnection(options: {
       archiveWork: (input) => adapter!.archiveWork(input),
       unarchiveWork: (input) => adapter!.unarchiveWork(input),
       clearGoal: (input) => adapter!.clearGoal(input),
+      updateThreadSettings: async (input) => adapter!.updateThreadSettings
+        ? adapter!.updateThreadSettings(input)
+        : { status: 'unsupported' as const, reason: 'thread settings are not available on this host' },
       deliverInteractiveResolve: (input) => interactiveRequests.resolve(input),
       startTerminal: (input) => enrolledPty!.startTerminal(input),
       // Remote CLI Agents and multi-machine Teams are deferred. Leave the

@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
-  SDKMessage,
-  SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+  ClaudeStreamMessage as SDKMessage,
+  ClaudeUserInputMessage as SDKUserMessage,
+} from "./claude-wire-types.js";
 import {
   experimental_captureBridgeJsonRpcOutput as captureBridgeJsonRpcOutput,
   experimental_formatConformanceReport as formatConformanceReport,
@@ -13,16 +13,14 @@ import {
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge/testing";
 import type { CapturedBridgeJsonRpcOutput } from "@zana-ai/zcc-plugin-sdk/provider-bridge/testing";
 
-const { forkSessionMock, queryMock } = vi.hoisted(() => ({
-  forkSessionMock: vi.fn(),
+const { queryMock } = vi.hoisted(() => ({
   queryMock: vi.fn(),
 }));
 
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+vi.mock("./claude-cli-query.js", async (original) => ({
+  ...(await original<typeof import("./claude-cli-query.js")>()),
   query: queryMock,
-  forkSession: forkSessionMock,
-  createSdkMcpServer: vi.fn(() => ({})),
-  tool: vi.fn((_name, _desc, _schema, handler) => handler),
+  renameClaudeSession: vi.fn(),
 }));
 
 import { handleLine } from "./bridge.js";
@@ -35,14 +33,23 @@ function asSdkMessage(message: Record<string, unknown>): SDKMessage {
 
 interface ScriptedClaudeQueryCall {
   prompt: AsyncIterable<SDKUserMessage>;
-  options: { resume?: string; sessionId?: string };
+  options: { resume?: string; sessionId?: string; forkSession?: boolean };
+}
+
+/** Claude writes a transcript per session; a fork requires its source's. */
+function writeScriptedTranscript(sessionId: string): void {
+  const projects = join(process.env.CLAUDE_CONFIG_DIR!, "projects", "scripted");
+  mkdirSync(projects, { recursive: true });
+  writeFileSync(join(projects, `${sessionId}.jsonl`), "{}\n");
 }
 
 let scriptedTurnCounter = 0;
 
 function createScriptedClaudeQuery(call: ScriptedClaudeQueryCall) {
-  const sessionId =
-    call.options.resume ?? call.options.sessionId ?? "scripted-session";
+  const sessionId = call.options.forkSession
+    ? call.options.sessionId!
+    : (call.options.resume ?? call.options.sessionId ?? "scripted-session");
+  writeScriptedTranscript(sessionId);
   const outputQueue: SDKMessage[] = [];
   let closed = false;
   let notify: (() => void) | null = null;
@@ -163,13 +170,12 @@ beforeEach(() => {
   queryMock.mockImplementation((call: ScriptedClaudeQueryCall) =>
     createScriptedClaudeQuery(call),
   );
-  forkSessionMock.mockImplementation((sessionId: string) =>
-    Promise.resolve({ sessionId: `${sessionId}-fork` }),
-  );
+  vi.stubEnv("CLAUDE_CONFIG_DIR", join(workspaceDir, "claude-config"));
   output = captureBridgeJsonRpcOutput();
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   output.restore();
   rmSync(workspaceDir, { recursive: true, force: true });
 });

@@ -11,7 +11,8 @@ import type { Locator, Page } from '@playwright/test';
 import { makeFakeAgentBinary } from './sdk/harness.js';
 
 const PTY_ALIAS_IDS = ['haiku', 'sonnet', 'opus', 'fable'] as const;
-const catalogAgent = makeFakeAgentBinary({ script: [
+const MODEL_CLI = resolve('e2e/fixtures/claude-model-cli.cjs');
+const catalogAgent = makeFakeAgentBinary({ streamJsonFixture: MODEL_CLI, script: [
   'if [ "$1" = "--version" ]; then echo "2.1.284 (Claude Code)"; exit 0; fi',
   'exit 78'
 ].join('\n') });
@@ -85,7 +86,7 @@ test('CLI Agent offers Opus 5.5 1M and launches its exact model id', async ({ ho
   writeFileSync(join(home, '.zcc', 'projects.json'), JSON.stringify([
     { id: 'opus-project', name: 'Opus project', path: projectPath }
   ]));
-  const agent = makeFakeAgentBinary({ script: [
+  const agent = makeFakeAgentBinary({ streamJsonFixture: MODEL_CLI, script: [
     'if [ "$1" = "--version" ]; then echo "2.1.284 (Claude Code)"; exit 0; fi',
     'printf "%s\\n" "$@" > .claude-launch-argv',
     'while [ "$#" -gt 0 ]; do',
@@ -131,7 +132,9 @@ test('CLI Agent offers Opus 5.5 1M and launches its exact model id', async ({ ho
       try { return readFileSync(join(projectPath, '.claude-launch-argv'), 'utf8'); }
       catch { return ''; }
     }).toContain('--model\nclaude-opus-5-5[1m]\n');
-    await expect(window.getByTestId('agent-modal-state')).toHaveAttribute('data-state', 'working');
+    // Launched agents now open as an active thread tab, not AgentTerminalModal.
+    const agentTab = window.getByTestId('application-tabs').getByRole('tab', { name: /Check the selected model/, selected: true });
+    await expect(agentTab.locator('.titlebar-thread-status.status-working')).toHaveAccessibleName('Working', { timeout: 15_000 });
   } finally {
     try {
       await app.window.evaluate(async () => {
@@ -159,7 +162,13 @@ test('local project switches reuse models while remote discovery remains pending
     { id: remoteId, name: 'Remote first in store', path: '/remote', hostId: remoteHost },
     ...localProjects
   ]));
-  const app = await launchApp(home, { initialConfig: { lastProjectId: remoteId, defaultHarness: 'claude' } });
+  const app = await launchApp(home, {
+    // The CLI Agent launcher only resolves a harness family (and so a model
+    // picker provider) when the Claude CLI is installed; head PATH with the fixture.
+    allowLiveClaude: true,
+    env: catalogEnv,
+    initialConfig: { claudeBinary: catalogAgent.path, lastProjectId: remoteId, defaultHarness: 'claude' }
+  });
   const { window } = app;
   let releaseRemote!: () => void;
   const remoteGate = new Promise<void>((resolve) => { releaseRemote = resolve; });
@@ -192,6 +201,8 @@ test('local project switches reuse models while remote discovery remains pending
     await expect(project).not.toContainText('Remote first in store');
     const choose = async (name: string) => {
       await project.click();
+      // The picker lists one machine at a time; search spans every machine.
+      await window.getByRole('combobox', { name: 'Search machines or projects…' }).fill(name);
       await window.getByRole('listbox', { name: 'Machine and project' }).getByRole('option', { name, exact: false }).click();
       await expect(project).toContainText(name);
     };

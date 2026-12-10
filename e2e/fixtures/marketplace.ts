@@ -9,7 +9,7 @@
  *     context — for asserting engine behavior (e.g. a tampered release is
  *     rejected) without depending on transient UI states.
  */
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 export class MarketplacePage {
   constructor(private readonly window: Page) {}
@@ -43,6 +43,26 @@ export class MarketplacePage {
   /** The action button inside a card (Install / Update / Installed / Incompatible). */
   rowButton(title: string) {
     return this.row(title).locator('.ext-market-item-action button');
+  }
+
+  /**
+   * Issue #1053: the Manage marketplaces dialog has no add-catalog control, and the
+   * product API still refuses a custom catalog. Asserts both against the open dialog.
+   */
+  async expectCustomCatalogRefused(source: string): Promise<void> {
+    const dialog = this.window.getByRole('dialog', { name: 'Manage marketplaces', exact: true });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel('Marketplace catalog source')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Add catalog', exact: true })).toHaveCount(0);
+    // The renderer reaches marketplaces.add over product HTTP (the preload stub throws).
+    const outcome = await this.window.evaluate(async (src) => {
+      const response = await fetch('/api/v1/marketplaces', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: src })
+      });
+      return { status: response.status, text: await response.text() };
+    }, source);
+    expect(outcome.status).toBe(403);
+    expect(outcome.text).toContain('disabled by policy');
   }
 
   /** Confirm the full-trust dialog that follows an Install / Update click. */

@@ -1,10 +1,38 @@
 # Zana Connect accounts and laptop routing
 
+**Remote access through the Zana Connect relay is disabled in the hosted
+gateway.** The gateway refuses computer and preview traffic from every client,
+including previously paired phones and browsers. Relay-backed machine
+connections, shared previews, live workspace links, and Slack actions that run
+on a computer are unavailable. Local desktop use, SSH connections that bypass
+Connect, and account features that operate entirely on the website are available.
+
+The shutdown takes effect when the updated gateway replaces the running gateway.
+The previous process must stop so its existing tunnels close. A desktop may
+still show **Reconnecting** if its Remote access setting was on.
+
 Zana Connect implements BB's account-owned computer/device enrollment, browser-approved
 phone sign-in, account discovery, per-computer browser sessions, and outbound
 tunnels in the existing website Docker app. The reference is BB Connect at
 `fdd3de3b19b97e6cd1ef7300cbb54711431249d3`; attribution and its MIT license are
 in `website/connect/NOTICE.md` and `BB-LICENSE`.
+
+## Zana account in the sidebar
+
+On desktop, open **Zana account** beside the Settings gear in Basic or Advanced.
+Choose **Sign in to Zana**, select Google or GitHub in your browser, and select
+**Approve desktop sign-in** on the confirmation card. Return to the desktop app
+when the browser confirms approval. The icon changes to your initials. The menu
+shows linked sign-in methods and provides **Manage account** and **Sign out**.
+In the browser dashboard, **Zana instances** shows which computers are online.
+Shared Projects and Google sign-in are in **Account**. To add Google to a
+GitHub account, choose **Link Google**. If you signed in with GitHub more than
+five minutes ago, Connect asks you to confirm with GitHub first and then
+continues to Google on its own.
+
+You can use local projects and artifacts while signed out. Turn on Remote access
+separately in **Settings → Remote access** when you want to reach this computer
+from another device.
 
 ## Phone sign-in
 
@@ -26,10 +54,12 @@ cannot authorize a session. Local Wi-Fi, manual server URLs and native QR pairin
 
 ## User flow
 
-1. On the primary computer for an instance, click the **phone icon beside the bug icon** in the bottom
-   sidebar, or open **Settings → Remote access**. Click **Get a connect code**.
+1. On the primary computer for an instance, open **Settings → Remote access**.
+   Click **Get a connect code**.
    A different Connect service can be selected under Advanced connection settings.
-2. Sign in with GitHub on the account page and generate a one-time code. Paste
+2. On the Connect account page, choose **Continue with Google** (when available)
+   or **Sign in with GitHub**. Local use of Zana works without a Connect account.
+   Generate a one-time code and paste
    the code into Zana; it connects automatically. Codes expire after ten minutes,
    can be used once, and generating a new code invalidates the previous one.
    The computer credential stays in main and is written to
@@ -298,8 +328,8 @@ GitHub account configuration or physical cellular reachability.
 ## Remote access settings and BB comparison
 
 The desktop panel uses a master switch, numbered account-code pairing steps,
-connection status, and permanent-address open/copy actions. Its shortcut is next
-to Report a bug. The switch is unavailable until account pairing succeeds; this
+connection status, and permanent-address open/copy actions. It opens from
+Settings; the sidebar utility bar has no shortcut for it. The switch is unavailable until account pairing succeeds; this
 requires an account connection before enabling remote access. Disconnect
 stops the shared gateway and leaves the computer unconfigured.
 

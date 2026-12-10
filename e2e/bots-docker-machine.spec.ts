@@ -97,7 +97,7 @@ test('a bot uses the selected Docker checkout for chat, jobs and scheduled runs'
     const bot = 'docker-scout';
     await value('create', { name: 'Docker Scout', projectId, providerId: 'fake' });
     await page.getByRole('button', { name: 'Organize bots', exact: true }).click();
-    await page.getByRole('link', { name: 'Open Bots panel', exact: true }).click();
+    await page.getByRole('link', { name: 'All bots', exact: true }).click();
     const panel = page.locator('.bt-root');
     await panel.getByRole('button', { name: /Docker Scout/ }).click();
     await panel.getByRole('tab', { name: 'Settings' }).click();

@@ -15,6 +15,7 @@ import { resolveZccDataDir } from '@zana-ai/zcc-host-daemon/host-config';
 import type { AppConfig, ProductTeamOps, Project, TerminalSession } from '@zana-ai/zcc-domain/product';
 import {
   getConversationThread,
+  getLatestSessionForHost,
   getHost,
   openDatabase,
   recoverInterruptedDeferredThreadMessages,
@@ -43,6 +44,7 @@ import { PendingInteractionLifecycle } from '../services/interactions/pending-in
 import { PtyInteractionStore } from '../services/interactions/pty-interactions.js';
 import { prunePendingInteractionInboxCopies } from '../services/interactions/pending-interaction-attention.js';
 import { conversationThreadView } from '../services/threads/conversation-create.js';
+import { ThreadPermissionPolicyService } from '../services/threads/thread-permission-policy.js';
 import { emitPluginThreadStatus } from '../plugins/thread-events.js';
 import { createThreadTitleNamer, type ThreadTitleNamer } from '../services/threads/thread-title-namer.js';
 import { createJoinCodeStore, type JoinCodeStore } from '../services/hosts/join-codes.js';
@@ -65,11 +67,12 @@ import { createHostHubRemoteEnvironment, type RemoteEnvironmentService } from '.
 import { startConversationHistoryMaintenance } from '../services/threads/conversation-history-maintenance.js';
 import { PersistentTerminalSessions } from './persistent-terminal-sessions.js';
 import { ProviderModelCatalogStore } from '../services/threads/provider-model-catalog-store.js';
-import { createUiSendVerifier } from './ui-send-proof.js';
+import { createUiSendVerifier, createUiSettingsVerifier } from './ui-send-proof.js';
 import { capturePluginToolApprovalIdentity, createPluginApprovalVerifier, signPluginApproval, isPluginToolApprovalScopeLive, requestPluginToolApprovalViaControl, type PluginToolApprovalScope } from './plugin-approval-proof.js';
 import { createNativeToolPolicyVerifier } from './native-tool-policy-proof.js';
 import { createDetailedInteractionProofVerifier, type InteractionProofBinding } from './interaction-proof.js';
 import { bridgeLaunchForProvider, listThreadProviders } from '../services/threads/thread-provider-catalog.js';
+import { selectModelCatalogPrewarmProviders } from '../services/threads/model-catalog-prewarm.js';
 import { createDbTunnelHostStore, createTunnelHostReopener, type TunnelHostStore } from '../services/hosts/tunnel-hosts.js';
 import { reconcileRemoteProjectBindings, repairHost, tunnelLocalPort } from '../services/hosts/host-bootstrap.js';
 import { createCoalescedReconciler, type CoalescedReconciler } from '../services/hosts/coalesced-reconciler.js';
@@ -192,6 +195,10 @@ export interface ProductHttpContext {
   /** Main-only session grants; absent on a server without a CLI coordinator. */
   cliCallbacks?: import('../services/launch/cli-callback-authority.js').CliCallbackAuthority;
   verifyUiSend: (proof: unknown, threadId: string, itemId: string, caller?: import('./ui-send-proof.js').UiSendCaller) => boolean;
+  /** Consumes a desktop-signed permission-change proof bound to thread id and target mode (ui-send-proof.ts). Secretless servers refuse every one. */
+  verifyUiSettings: (proof: unknown, threadId: string, targetMode: string) => boolean;
+  /** Permission policy of running threads: requested vs applied, per-thread mutex, recovery (zana#772). */
+  threadPermissionPolicy: import('../services/threads/thread-permission-policy.js').ThreadPermissionPolicyService;
   /** Consumes a desktop-signed plugin approval (plugin-approval-proof.ts). Absent or secretless servers refuse every token. */
   verifyPluginApproval?: (token: unknown, pluginId: string, binding: unknown) => boolean;
   requestPluginToolApproval?: (input: PluginToolApprovalScope) => Promise<import('@zana-ai/zcc-plugin-sdk/server').PluginApprovalResult>;
@@ -272,6 +279,7 @@ export function createProductHttpContext(
   recoverInterruptedDeferredThreadMessages(db);
   const terminalSessions = new PersistentTerminalSessions(db);
   let pendingInteractions: PendingInteractionLifecycle;
+  let threadPermissionPolicy!: ThreadPermissionPolicyService;
   let ctx!: ProductHttpContext;
   const disconnectHealTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // Hosts whose daemon came back as a new process; their sessions need reopening.
@@ -289,6 +297,10 @@ export function createProductHttpContext(
     productInstanceId,
     pluginHostGenerations: () => ctx ? [...ctx.pluginHostArtifacts.entries()].map(([pluginId, artifact]) => ({ pluginId, generation: artifact.generation })) : [],
     onNewHostInstance: (hostId) => {
+      // The previous daemon can no longer answer; fail its in-flight permission changes, never replay.
+      const previous = getLatestSessionForHost(db, hostId)?.instanceId;
+      if (previous) threadPermissionPolicy?.sweep('host-restarted', { sessionId: previous });
+      threadPermissionPolicy?.abortHost(hostId, { forgetSupport: true });
       pendingInteractions?.interruptPendingInteractionsForHost(
         hostId,
         'host-daemon-restarted'
@@ -315,7 +327,12 @@ export function createProductHttpContext(
         void resumeOpenConversationSessionsAfterHostRestart(ctx, hostId).catch(() => undefined);
       }
       void flushDueConversationSendsForHost(ctx, hostId).catch(() => undefined);
-      for (const provider of listThreadProviders().filter((row) => row.models?.scope === 'host')) {
+      const prewarmProviders = selectModelCatalogPrewarmProviders({
+        providers: listThreadProviders(),
+        config: ctx.config.getConfig(),
+        projectDefaults: ctx.projects.list().map((project) => project.defaultThreadProviderId)
+      });
+      for (const provider of prewarmProviders) {
         try {
           void ctx.modelCatalogs.read({
             hostId,
@@ -348,6 +365,9 @@ export function createProductHttpContext(
     },
     onPluginHostEvent: event => { void ctx?.plugins?.emitHostEvent(event).catch(() => undefined); },
     onHostDisconnected: (hostId) => {
+      const closed = getLatestSessionForHost(db, hostId)?.instanceId;
+      if (closed) threadPermissionPolicy?.sweep('host-disconnected', { sessionId: closed });
+      threadPermissionPolicy?.abortHost(hostId);
       ctx?.remoteEnvironment.hostDisconnected(hostId);
       ctx?.cliCallbacks?.abortHost(hostId);
       const existing = disconnectHealTimers.get(hostId);
@@ -360,6 +380,19 @@ export function createProductHttpContext(
       }, HOST_ACTIVE_WORK_DISCONNECT_GRACE_MS));
     }
   });
+  threadPermissionPolicy = new ThreadPermissionPolicyService({
+    db,
+    hub,
+    callHostOnlineRpc: (input) => hostHub.callHostOnlineRpc(input),
+    hostInstanceId: (hostId) => hostHub.getSession(hostId)?.instanceId ?? null,
+    pendingInteractions: () => pendingInteractions,
+    emitThreadUpdated: (threadId) => {
+      const thread = ctx ? getConversationThread(db, threadId) : null;
+      if (thread) hub.emit('threads:updated', conversationThreadView(ctx, thread));
+    }
+  });
+  // Rows left `applying` by a previous process can never be answered.
+  threadPermissionPolicy.sweep('server-restarted');
   const remoteEnvironment = createHostHubRemoteEnvironment(hostHub, db);
   const modelCatalogs = new ProviderModelCatalogStore({
     db,
@@ -510,12 +543,14 @@ export function createProductHttpContext(
   });
 
   let verifyUiSend: ProductHttpContext['verifyUiSend'] = rejectUiSend;
+  let verifyUiSettings: ProductHttpContext['verifyUiSettings'] = rejectUiSend;
   let verifyPluginApproval: NonNullable<ProductHttpContext['verifyPluginApproval']> = rejectUiSend;
   let mintCoreApproval: ProductHttpContext['mintCoreApproval'];
   let verifyNativeToolPolicy: NonNullable<ProductHttpContext['verifyNativeToolPolicy']> = rejectUiSend;
   let verifyInteractionProof: NonNullable<ProductHttpContext['verifyInteractionProof']> = () => null;
   if (options.uiSendSecret && options.uiSendSecret.length >= 32) {
     verifyUiSend = createUiSendVerifier(options.uiSendSecret);
+    verifyUiSettings = createUiSettingsVerifier(options.uiSendSecret);
     verifyPluginApproval = createPluginApprovalVerifier(options.uiSendSecret);
     const approvalSecret = options.uiSendSecret;
     mintCoreApproval = binding => signPluginApproval(approvalSecret, CORE_APPROVAL_PRINCIPAL, binding as never);
@@ -682,8 +717,7 @@ export function createProductHttpContext(
         else if (entry.provider === 'gemini') llmService.setProvider(new GeminiProvider(() => process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || null));
         else llmService.setProvider(configuredClaudeProvider());
         return llmService.run(entry, vars);
-      },
-      () => config.getConfig().customViewsEnabled === true
+      }
     ),
     closeSummary,
     terminalSessions,
@@ -713,6 +747,8 @@ export function createProductHttpContext(
     },
     pluginStorageEpochs: new PluginStorageEpochs({ directory: join(realpathSync(dataDir), 'plugin-storage-epochs'), instanceId: productInstanceId, keyProvider }),
     verifyUiSend,
+    verifyUiSettings,
+    threadPermissionPolicy,
     verifyPluginApproval,
     requestPluginToolApproval: async (input) => {
       const scope = { db, projects, hostHub };
@@ -730,6 +766,7 @@ export function createProductHttpContext(
       if (disposed) return remoteProjectReconciler.dispose();
       disposed = true;
       ptyInteractions.dispose();
+      threadPermissionPolicy.dispose();
       ctx.helpVideos?.dispose();
       ctx.onboardingGitAuth?.dispose();
       stopPeerAuthority();

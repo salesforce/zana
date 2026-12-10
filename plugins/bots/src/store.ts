@@ -27,6 +27,11 @@ import {
 const BOTS_KEY = 'bots:v1';
 const JOBS_KEY = 'jobs:v1';
 const HELPER_PROVISIONED_KEY = 'bots:helper-provisioned';
+
+function atBotLimit(bots: readonly Bot[]): boolean {
+  // The separately provisioned assistant has its own slot.
+  return bots.length > MAX_BOTS || (bots.length === MAX_BOTS && !bots.some(bot => bot.isPrimaryAssistant));
+}
 /** Retention cap for finished-job records kept for the Jobs tab. */
 export const MAX_JOB_RECORDS_PER_BOT = 50;
 
@@ -122,7 +127,7 @@ export class BotStore {
   async create(input: BotInput): Promise<Bot> {
     return this.serialize(async () => {
       const bots = await this.loadBots();
-      if (bots.length >= MAX_BOTS) throw new BotValidationError(`at most ${MAX_BOTS} bots are allowed`);
+      if (atBotLimit(bots)) throw new BotValidationError(`at most ${MAX_BOTS} bots are allowed`);
       const draft = newBot(input, 'pending', this.now());
       const slug = slugify(draft.name);
       // Also refuse a slug that is another bot's id (kept from its original name), or refs would resolve to that bot.
@@ -139,7 +144,7 @@ export class BotStore {
 
   /** Seed once. If saving the marker fails, the existing bot is detected on retry. */
   async provisionHelper(defaultProjectId: () => Promise<string | undefined>): Promise<void> {
-    if (this.helperProvisioned || (this.cache?.length ?? 0) >= MAX_BOTS) return;
+    if (this.helperProvisioned || (this.cache && atBotLimit(this.cache))) return;
     await this.serialize(async () => {
       if (this.helperProvisioned || await this.kv.get(HELPER_PROVISIONED_KEY) === true) {
         this.helperProvisioned = true;
@@ -147,7 +152,7 @@ export class BotStore {
       }
       const bots = await this.loadBots();
       if (!bots.some(bot => bot.isHelper)) {
-        if (bots.length >= MAX_BOTS) return;
+        if (atBotLimit(bots)) return;
         const projectId = await defaultProjectId();
         if (!projectId) return; // The Default Project can become available later.
         let name = HELPER_NAME;
@@ -161,6 +166,25 @@ export class BotStore {
       }
       await this.kv.set(HELPER_PROVISIONED_KEY, true);
       this.helperProvisioned = true;
+    });
+  }
+
+  async provisionPrimaryAssistant(defaultProjectId: () => Promise<string | undefined>): Promise<string | undefined> {
+    if (this.cache?.some(bot => bot.isPrimaryAssistant)) return;
+    return this.serialize(async () => {
+      const bots = await this.loadBots();
+      if (bots.some(bot => bot.isPrimaryAssistant)) return;
+      const projectId = await defaultProjectId();
+      if (!projectId) return;
+      let id = 'zana-assistant';
+      for (let suffix = 2; findBot(bots, id); suffix++) id = `zana-assistant-${suffix}`;
+      const assistant = newBot({
+        name: 'Zana',
+        projectId,
+        personality: 'You are Zana, the user’s everyday assistant. Help them think through ideas, plan their work, draft messages and follow up on what you discussed.'
+      }, id, this.now());
+      await this.saveBots([...bots, { ...assistant, instanceId: randomUUID(), isPrimaryAssistant: true }]);
+      return id;
     });
   }
 
@@ -193,6 +217,15 @@ export class BotStore {
 
   setMainThread(ref: string, threadId: string): Promise<Bot> {
     return this.mutate(ref, bot => ({ ...bot, mainThreadId: threadId, updatedAt: this.now() }));
+  }
+
+  ensureInstance(bot: Bot): Promise<Bot> {
+    return this.mutate(bot.id, current => {
+      if (current.id !== bot.id || current.createdAt !== bot.createdAt || current.projectId !== bot.projectId) {
+        throw new BotValidationError('The bot changed. Open it again.');
+      }
+      return { ...current, instanceId: current.instanceId ?? randomUUID() };
+    });
   }
 
   reserveTopic(ref: string, topic: BotTopic): Promise<Bot> {
@@ -241,6 +274,7 @@ export class BotStore {
       const bots = await this.loadBots();
       const bot = findBot(bots, ref);
       if (!bot) throw new BotValidationError(`unknown bot "${ref}"`);
+      if (bot.isPrimaryAssistant) throw new BotValidationError('Zana is built in and cannot be deleted.');
       if (bot.isHelper && !this.helperProvisioned) {
         await this.kv.set(HELPER_PROVISIONED_KEY, true);
         this.helperProvisioned = true;

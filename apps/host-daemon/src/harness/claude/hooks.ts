@@ -342,7 +342,7 @@ export function renderClaudeLifecycle(input: {
   const remote = input.scope === 'remote';
   const overseerMode = input.config.overseerMode ?? 'off';
   const contentScreenMode = input.config.contentScreenMode ?? 'off';
-  const stop = !remote && !!input.callbacks.stop;
+  const stop = (!remote || input.scheduled) && !!input.callbacks.stop;
   const notify = !!input.callbacks.notify;
   const firstPrompt = !!input.callbacks.firstPrompt && !input.scheduled;
   const subagents = !!input.callbacks.subagent;
@@ -385,12 +385,12 @@ export function renderClaudeLifecycle(input: {
       : undefined;
   const env: Record<string, string> = {};
   if (input.autoModeActive) env.CLAUDE_CODE_ENABLE_AUTO_MODE = '1';
+  if (stop && input.callbacks.stop) env.ZCC_HOOK_URL = input.callbacks.stop;
   if (remote) {
     if (input.callbacks.notify) env.ZCC_NOTIFY_URL = input.callbacks.notify;
     if (subagents && input.callbacks.subagent) env.ZCC_SUBAGENT_URL = input.callbacks.subagent;
     if (firstPrompt && input.callbacks.firstPrompt) env.ZCC_FIRSTPROMPT_URL = input.callbacks.firstPrompt;
   } else {
-    if (input.callbacks.stop) env.ZCC_HOOK_URL = input.callbacks.stop;
     if (input.callbacks.notify) env.ZCC_NOTIFY_URL = input.callbacks.notify;
     if (firstPrompt && input.callbacks.firstPrompt) env.ZCC_FIRSTPROMPT_URL = input.callbacks.firstPrompt;
     if (subagents && input.callbacks.subagent) env.ZCC_SUBAGENT_URL = input.callbacks.subagent;

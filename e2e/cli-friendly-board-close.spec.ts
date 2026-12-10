@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-test.use({ e2e: true });
+test.use({ e2e: true, initialConfig: { agentsBoardView: 'board' } });
 test.setTimeout(120_000);
 
 for (const keep of [true, false]) {
@@ -35,7 +35,9 @@ for (const keep of [true, false]) {
         return pairs.find(([id]) => id === sid)?.[1] ?? null;
       }, sessionId), { timeout: 30_000 }).toBe('blocked');
 
-      await window.locator('[data-testid="nav-agents"]').click();
+      // Hydrate the IPC-created Project and terminal from main before using the board.
+      await window.reload();
+      await window.getByTestId('nav-agents').click();
       const card = window.locator('.agent-card').filter({ hasText: title });
       await expect(card).toBeVisible({ timeout: 15_000 });
       await card.first().click({ button: 'right' });

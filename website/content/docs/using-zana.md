@@ -14,6 +14,13 @@ projects** to hide projects with no visible threads or CLI agents. Zana remember
 your choice and keeps machine headings, Default Project, and your selected
 project visible.
 
+To archive a thread from a Project sidebar, open the three-dot menu beside
+its name and choose **Archive**.
+
+On desktop, **New Window** opens the current page in a separate window and
+keeps the original open. **Back** from a Project returns to a cross-project view
+in the same window.
+
 ---
 
 ## New Chat
@@ -42,12 +49,14 @@ through terminals.
 On macOS or Linux with Herdr and Python 3 installed, add **Herdr** from Plugins
 or run `zcc plugin install builtin:herdr-preview`. Click **Herdr view** (the
 split-pane icon) in Agents. Herdr opens across the work area. Its native
-sidebar lists Zana projects under **spaces** and their running CLI sessions
-under **agents**. Choose a space to see its tabs, or click an agent to type in
-its existing terminal. Use the tab bar to switch agents within a project.
-The monitor’s search narrows the native agent list. A project's Agents page
-opens just that project's space. Conversation threads appear in Board and List.
-The full **Herdr** project tab includes the pane browser and chat actions.
+sidebar lists only projects with a running CLI agent under **spaces**. When a
+project’s last agent exits, its space disappears. Choose a space to see its
+tabs, or click a session under **agents** to type in its existing terminal.
+Use the tab bar to switch agents within a project. The monitor’s search
+narrows the native agent list. A project’s Agents page shows its own running
+agents. Conversation threads appear in Board and List.
+In the **Herdr** project tab, select a pane in the live workbench to follow
+its output or use a selection in a chat draft.
 
 From the board you can:
 
@@ -229,6 +238,10 @@ state*, not sprints. Install workflow plugins from the **Plugins** hub (for
 example **tasks**, or a GUS/Tickets plugin) when you want a persistent work
 list that agents can claim. Browse official and community catalogs from
 **Plugins → Browse**. See the [Plugins overview](/docs/extensions/).
+
+On an enabled plugin's Settings page, use **Ask an agent** to open a chat in the
+right panel. On wide windows, the settings stay beside the chat. Setup actions
+can open the panel with a draft so you can review the prompt before sending it.
 
 ---
 

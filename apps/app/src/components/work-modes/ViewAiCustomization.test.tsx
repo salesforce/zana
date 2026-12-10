@@ -1,17 +1,29 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { LlmRunResult } from '@zana-ai/zcc-domain/llm';
-import { requestViewCustomization } from '../../lib/product-client.js';
+import type { PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
+import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import type { PluginWorkMode } from '../../lib/work-mode.js';
 import type { ProfileBotDirectory } from '../../lib/profile-bots.js';
-import { ENGINEERING } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW } from '../../lib/view-profiles.js';
 import { ProfileEditor } from './ProfileEditor.js';
 
-vi.mock('../../lib/product-client.js', () => ({ requestViewCustomization: vi.fn() }));
-const request = vi.mocked(requestViewCustomization);
+const thread = vi.hoisted(() => ({
+  action: undefined as ThreadChatMessageAction | undefined,
+  prepare: undefined as ((input: PromptInput[]) => PromptInput[]) | undefined,
+  created: undefined as ((threadId: string) => void) | undefined,
+  input: vi.fn<(input: PromptInput[]) => void>(),
+}));
+vi.mock('../thread/secondary-panel/PanelAgentTab.js', () => ({
+  PanelAgentTab: (props: import('react').ComponentProps<typeof import('../thread/secondary-panel/PanelAgentTab.js').PanelAgentTab>) => {
+    thread.action = props.messageActions?.[0];
+    thread.prepare = props.prepareInput;
+    thread.created = props.onCreated;
+    return <div data-testid="standard-agent-tab" />;
+  },
+}));
 const directory: ProfileBotDirectory = { bots: [], providers: [], errors: [], loading: false, refresh() {} };
-const initial = { ...ENGINEERING, id: 'sample/sales', name: 'Sales', provider: 'records', home: 'today', connectionId: 'org-private', showContext: true };
+const initial = { ...DEFAULT_VIEW, id: 'sample/sales', name: 'Sales', provider: 'records', home: 'today', connectionId: 'org-private', showContext: true };
 const rows = ['Today', 'Pipeline', 'Accounts'].map(label => ({
   id: label.toLowerCase(), label, available: true, visible: true, href: '/' + label + '/org-private', icon: 'Home',
 }));
@@ -25,32 +37,46 @@ function setup(overrides: Partial<React.ComponentProps<typeof ProfileEditor>> = 
 }
 const button = (name: string) => screen.getByRole('button', { name, exact: true });
 const name = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
-function ask(value: string) {
-  fireEvent.change(screen.getByRole('textbox', { name: 'What would you like to change?' }), { target: { value } });
-  fireEvent.click(button('Suggest changes'));
+function send(text: string) {
+  let input: PromptInput[] = [];
+  act(() => { input = thread.prepare!([{ type: 'text', text, mentions: [] }]); });
+  thread.input(input);
+  const context = input[0];
+  if (context?.type !== 'text') throw new Error('Missing View context');
+  return /Request ID: ([-\da-f]+)/.exec(context.text)![1];
 }
-const success = (text: string): LlmRunResult => ({ ok: true, text, provider: 'claude-cli', ms: 1 });
+function review(text: string) {
+  act(() => { void thread.action!.run({ id: 'reply', threadId: 'thread', role: 'assistant', text, sourceSeqEnd: 1 }); });
+}
+function reply(id: string, patch: string) {
+  review(['Here is a possible update.', '```view-change', id, patch, '```'].join('\n'));
+}
+function ask(text: string, patch: string) {
+  reply(send(text), patch);
+}
 const findApply = () => screen.findByRole('button', { name: 'Apply to editor' });
-beforeEach(() => { request.mockReset(); localStorage.clear(); });
+beforeEach(() => { thread.input.mockClear(); localStorage.clear(); sessionStorage.clear(); });
 afterEach(cleanup);
 
 it('previews the real editor draft, applies once, and saves alongside manual preferences', async () => {
-  request.mockResolvedValue(success('{"home":"d1","hide":["d2"],"name":"Renewals"}'));
   const { onSave } = setup();
-  expect(document.activeElement).toBe(screen.getByLabelText('What would you like to change?'));
-  expect(button('Suggest changes').hasAttribute('disabled')).toBe(true);
+  expect(screen.getByTestId('standard-agent-tab')).toBeTruthy();
+  expect(thread.input).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText('Default for new windows'));
+  fireEvent.click(screen.getByRole('tab', { name: 'Basic' }));
   fireEvent.click(screen.getByLabelText('Show Pipeline in Basic'));
-  ask('Focus on renewals and pipeline');
+  ask('Focus on renewals and pipeline', '{"home":"d1","hide":["d2"],"name":"Renewals"}');
   await findApply();
-  expect(request).toHaveBeenCalledTimes(1);
-  const [instruction, context] = request.mock.calls[0]!;
-  expect(instruction).toBe('Focus on renewals and pipeline');
-  expect(context).not.toContain('org-private');
+  expect(thread.input).toHaveBeenCalledTimes(1);
+  const [context, instruction] = thread.input.mock.calls[0]![0];
+  expect(instruction).toMatchObject({ text: 'Focus on renewals and pipeline' });
+  expect(context).toMatchObject({ visibility: 'agent-only', text: expect.stringContaining('Pipeline') });
+  expect(JSON.stringify(context)).not.toContain('org-private');
   expect(screen.getByRole('list', {name:'Proposed changes'}).textContent).toContain('Pipeline');
   expect(name().value).toBe('Sales');
   fireEvent.click(await findApply());
   expect(name().value).toBe('Renewals');
+  fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
   expect(screen.getByRole<HTMLInputElement>('checkbox', {name:'Show Accounts in sidebar'}).checked).toBe(false);
   expect(onSave).not.toHaveBeenCalled();
   fireEvent.click(button('Save view'));
@@ -61,19 +87,19 @@ it('previews the real editor draft, applies once, and saves alongside manual pre
 });
 
 it('dismisses, undoes to the previous manual draft, and cancels without saving', async () => {
-  request.mockResolvedValue(success('{"name":"Renewals"}'));
   const { onSave, onCancel } = setup();
   fireEvent.change(name(), { target: { value: 'My draft' } });
-  ask('Rename to Renewals');
+  ask('Rename to Renewals', '{"name":"Renewals"}');
   await findApply();
   fireEvent.click(button('Dismiss'));
   expect(name().value).toBe('My draft');
-  fireEvent.click(button('Suggest changes'));
+  ask('Rename to Renewals', '{"name":"Renewals"}');
   fireEvent.click(await findApply());
   fireEvent.click(button('Undo AI changes'));
   expect(name().value).toBe('My draft');
-  fireEvent.click(button('Suggest changes'));
+  ask('Rename to Renewals', '{"name":"Renewals"}');
   fireEvent.click(await findApply());
+  fireEvent.click(screen.getByRole('tab', { name: 'Basic' }));
   fireEvent.click(screen.getByLabelText('Show Pipeline in Basic'));
   expect(screen.queryByText('Undo AI changes')).toBeNull();
   fireEvent.click(button('Cancel'));
@@ -81,61 +107,92 @@ it('dismisses, undoes to the previous manual draft, and cancels without saving',
   expect(onSave).not.toHaveBeenCalled();
 });
 
-it('discards pending responses when the request changes and expires proposals after manual edits', async () => {
-  let resolve!: (result: LlmRunResult) => void;
-  request.mockReturnValueOnce(new Promise(done => { resolve = done; })).mockResolvedValue(success('{"name":"Second"}'));
+it('opens a separate AI panel and keeps its draft when the panel closes', async () => {
   setup();
-  ask('First try');
-  expect(button('Suggesting changes…').hasAttribute('disabled')).toBe(true);
-  fireEvent.change(screen.getByLabelText('What would you like to change?'), { target: { value: 'Second try' } });
-  await act(async () => resolve(success('{"name":"First"}')));
-  expect(screen.queryByText('Proposed changes')).toBeNull();
-  fireEvent.click(button('Suggest changes'));
+  const panel = screen.getByRole('complementary', { name: 'Agent panel' });
+  expect(panel.contains(name())).toBe(false);
+  ask('Rename to Renewals', '{"name":"Renewals"}');
   await findApply();
-  fireEvent.change(name(), { target: { value: 'Manual revision' } });
-  expect(screen.queryByText('Apply to editor')).toBeNull();
-  expect(screen.getByText(/The view changed/)).toBeTruthy();
-  expect(name().value).toBe('Manual revision');
+  fireEvent.keyDown(screen.getByTestId('thread-secondary-hide'), { key: 'Escape' });
+  expect(screen.queryByRole('complementary', { name: 'Agent panel' })).toBeNull();
+  expect(document.activeElement).toBe(button('Customize with AI'));
+  fireEvent.click(button('Customize with AI'));
+  fireEvent.click(await findApply());
+  expect(name().value).toBe('Renewals');
+  fireEvent.click(screen.getByTestId('thread-secondary-hide'));
+  expect(screen.queryByRole('complementary', { name: 'Agent panel' })).toBeNull();
 });
 
-it('explains empty, invalid and unavailable results and allows a new request', async () => {
-  request.mockResolvedValueOnce(success('{}')).mockResolvedValueOnce(success('{"home":"d42"}'))
-    .mockResolvedValueOnce({ ...success(''), ok:false, error: 'The view assistant is busy. Try again in a moment.' })
-    .mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValue(success('{"name":"Ready"}'));
+it('returns focus when the panel closes and Escape cancels the editor from its fields', () => {
+  const { onCancel } = setup();
+  const toggle = button('Customize with AI');
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(toggle);
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.keyDown(name(), { key: 'Escape' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(onCancel).not.toHaveBeenCalled();
+  fireEvent.keyDown(name(), { key: 'Escape' });
+  expect(onCancel).toHaveBeenCalledOnce();
+});
+
+it('expires a reply when the draft changes and preserves manual edits', async () => {
   setup();
-  ask('Help me');
-  for (const [index, expected] of [/No changes/, /unavailable sidebar item/, /assistant is busy/, /Connection lost/].entries()) {
-    if (index) fireEvent.click(button('Suggest changes'));
-    expect((await screen.findByRole('alert')).textContent).toMatch(expected);
-    expect(name().value).toBe('Sales');
-    expect(screen.queryByText('Apply to editor')).toBeNull();
-  }
-  fireEvent.click(button('Suggest changes'));
+  const pending = send('First try');
+  fireEvent.change(name(), { target: { value: 'Manual revision' } });
+  reply(pending!, '{"name":"First"}');
+  expect(screen.getByRole('alert').textContent).toMatch(/current View draft/);
+  expect(screen.queryByText('Apply to editor')).toBeNull();
+  ask('Second try', '{"name":"Second"}');
+  await findApply();
+  fireEvent.change(name(), { target: { value: 'Another revision' } });
+  expect(screen.queryByText('Apply to editor')).toBeNull();
+  expect(screen.getByText(/The View draft changed/)).toBeTruthy();
+  expect(name().value).toBe('Another revision');
+});
+
+it('requires a valid proposal from the current tab', async () => {
+  setup();
+  expect(() => send('   ')).toThrow('2,000 characters');
+  expect(() => send('x'.repeat(2001))).toThrow('2,000 characters');
+  review('I can help.');
+  expect(screen.getByRole('alert').textContent).toMatch(/Ask the agent/);
+  ask('Help me', '{}');
+  expect(screen.getByRole('alert').textContent).toMatch(/No changes/);
+  ask('Change Home', '{"home":"d42"}');
+  expect(screen.getByRole('alert').textContent).toMatch(/unavailable sidebar item/);
+  const otherTab = send('Rename my View');
+  act(() => { thread.created!('another-thread'); });
+  fireEvent.click(screen.getByTestId('thread-secondary-new-tab'));
+  reply(otherTab!, '{"name":"Wrong tab"}');
+  expect(screen.getByRole('alert').textContent).toMatch(/current View draft/);
+  expect(name().value).toBe('Sales');
+  ask('Rename my View', '{"name":"Ready"}');
   fireEvent.click(await findApply());
   expect(name().value).toBe('Ready');
 });
 
 it('invalidates a review when the bot directory changes', async () => {
-  request.mockResolvedValue(success('{"name":"Ready"}'));
   const { rerender, props } = setup();
-  ask('Rename my view');
+  ask('Rename my view', '{"name":"Ready"}');
   await findApply();
   rerender(<ProfileEditor {...props} directory={{ ...directory, loading:true }} />);
   expect(screen.queryByText('Apply to editor')).toBeNull();
-  expect(screen.getByText(/The view changed/)).toBeTruthy();
+  expect(screen.getByText(/The View draft changed/)).toBeTruthy();
 });
 
 it('applies a Support bot and record context to a new personal copy', async () => {
   const support = { ...initial, id: 'sample/support', provider: 'sample/support', name: 'Support' };
   const bot = { id: 'triage', name: 'Case Triage', contributorId: 'directory', projectId: 'private-project' };
-  request.mockResolvedValue(success('{"pin":["b0"],"showContext":false}'));
   const { onSave } = setup({ initial: support, mode: { key: support.provider, href: '/support',
     panel: { id: 'support', pluginId: 'sample', generation: 1, placement: 'unlisted', title: 'Support', icon: 'Headset',
       component: () => null, experimental_workMode: { sidebar: () => null } } }, duplicate: true, directory: { ...directory, bots: [bot] } });
-  ask('Pin Case Triage and hide record context in this copy');
+  ask('Pin Case Triage and hide record context in this copy', '{"pin":["b0"],"showContext":false}');
   await findApply();
   expect(screen.getByRole('list', { name: 'Proposed changes' }).textContent).toContain('Pin Case Triage');
-  expect(request.mock.calls[0]![1]).not.toContain('private-project');
+  expect(JSON.stringify(thread.input.mock.calls[0])).not.toContain('private-project');
   fireEvent.click(await findApply());
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Show record context' }).checked).toBe(false);
   expect(onSave).not.toHaveBeenCalled();
@@ -147,18 +204,30 @@ it('applies a Support bot and record context to a new personal copy', async () =
 });
 
 it('expires a pending suggestion when a plugin destination disappears without losing manual edits', async () => {
-  let resolve!: (result: LlmRunResult) => void;
-  request.mockReturnValueOnce(new Promise(done => { resolve = done; }));
   const { props, rerender } = setup();
   fireEvent.change(name(), { target: { value: 'Morning review' } });
   fireEvent.click(screen.getByLabelText('Show Accounts in sidebar'));
-  ask('Open on Pipeline');
+  const pending = send('Open on Pipeline');
   rerender(<ProfileEditor {...props} destinations={rows.filter(row => row.id !== 'pipeline')} />);
-  await act(async () => resolve(success('{"home":"d1"}')));
+  reply(pending!, '{"home":"d1"}');
   expect(screen.queryByText('Apply to editor')).toBeNull();
-  expect(screen.getByText(/The view changed/)).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toMatch(/current View draft/);
   expect(name().value).toBe('Morning review');
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Show Accounts in sidebar' }).checked).toBe(false);
+});
+
+it('preserves a newly discovered destination while applying a reply to the original rows', async () => {
+  const { props, rerender, onSave } = setup();
+  const pending = send('Open on Pipeline');
+  const plugin = { ...rows[0]!, id: 'calendar', label: 'Calendar', href: '/calendar' };
+  rerender(<ProfileEditor {...props} destinations={[...props.destinations, plugin]} />);
+  reply(pending!, '{"home":"d1","hide":["d2"]}');
+  fireEvent.click(await findApply());
+  fireEvent.click(button('Save view'));
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ home: 'pipeline', destinations: expect.arrayContaining([
+    expect.objectContaining({ id: 'accounts', visible: false }),
+    expect.objectContaining({ id: 'calendar', visible: true }),
+  ]) }), false);
 });
 
 it('undoes a mixed layout and restores context to the contributor the proposal changed', async () => {
@@ -170,10 +239,9 @@ it('undoes a mixed layout and restores context to the contributor the proposal c
   });
   const sales = provider('Sales');
   const support = provider('Support');
-  request.mockResolvedValue(success('{"show":["d1"],"showContext":false}'));
   setup({ initial: { ...initial, provider: 'engineering' }, modes: [sales, support],
     destinations: [{ ...rows[0]!, owner: sales }, { ...rows[1]!, owner: support, visible: false }] });
-  ask('Add Pipeline and hide Sales record context');
+  ask('Add Pipeline and hide Sales record context', '{"show":["d1"],"showContext":false}');
   fireEvent.click(await findApply());
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Show Pipeline in sidebar' }).checked).toBe(true);
   expect(screen.getByLabelText<HTMLInputElement>('Show Sales record context').checked).toBe(false);
@@ -191,16 +259,12 @@ it('reviews the original page request and launches one personal plugin without c
   sessionStorage.clear();
   const {onSave} = setup({pageBuilder:builder});
   const instruction = 'Build a page called My agenda';
-  request.mockResolvedValue(success(JSON.stringify({createPage:'My agenda'})));
-  ask(instruction);
+  ask(instruction, '{"createPage":"My agenda"}');
   fireEvent.click(await screen.findByRole('button',{name:'Build page'}));
   await screen.findByRole('link',{name:'Build thread'});
   expect(builder.launch).toHaveBeenCalledWith(page,instruction,'create','Sales',expect.any(String));
   expect(onSave).not.toHaveBeenCalled();
-  const draft = screen.getByRole('textbox',{name:'What would you like to change?'});
-  fireEvent.change(draft,{target:{value:'Group it by account'}});
-  request.mockResolvedValue(success(JSON.stringify({editPage:'p0'})));
-  fireEvent.click(button('Suggest changes'));
+  ask('Group it by account', '{"editPage":"p0"}');
   fireEvent.click(await screen.findByRole('button',{name:'Update page'}));
   await act(async()=>{});
   expect(builder.launch).toHaveBeenLastCalledWith(page,'Group it by account','edit','Sales',expect.any(String));
@@ -228,8 +292,7 @@ it('retries a failed build using the existing page and launch request', async ()
   const builder = { list: vi.fn().mockResolvedValue([]), get: vi.fn().mockResolvedValue(page), create: vi.fn().mockResolvedValue(page),
     launch: vi.fn().mockRejectedValueOnce(new Error('Builder unavailable')).mockResolvedValueOnce({ threadId: 'thread-2' }) };
   setup({ pageBuilder: builder });
-  request.mockResolvedValue(success(JSON.stringify({ createPage: page.name })));
-  ask('Build a launch checklist');
+  ask('Build a launch checklist', JSON.stringify({ createPage: page.name }));
   fireEvent.click(await screen.findByRole('button', { name: 'Build page' }));
   expect(await screen.findByText('Builder unavailable')).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Retry build' }));

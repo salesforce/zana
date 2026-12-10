@@ -20,8 +20,9 @@ test('adds a profile catalog, installs offline, and keeps a personal edit across
     id: 'review-desk', version: '1.0.0', bots: [{ contributorId: 'review-manager', templateKey: 'triage', label: 'Review Triage' }]
   }] }));
   publish('1.0.0');
-  const app = await launchApp(home, { initialConfig: { customViewsEnabled: true, theme: 'light', sponsorPromptDismissed: true },
-    env: { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off', ZCC_SKIP_PLUGIN_NPM: '1' } });
+  const app = await launchApp(home, { initialConfig: { theme: 'light', sponsorPromptDismissed: true },
+    env: { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', // Custom catalogs are refused by policy (#1053); trust the fixture catalog as the seeded community source.
+    ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'path:' + directory, ZCC_SKIP_PLUGIN_NPM: '1' } });
   try {
     const page = app.window;
     await page.setViewportSize({ width: 1360, height: 850 });
@@ -36,8 +37,8 @@ test('adds a profile catalog, installs offline, and keeps a personal edit across
     const search = page.locator('.profile-templates > .ext-market-search');
     await expect.poll(async () => (await search.boundingBox())?.height ?? Infinity).toBeLessThan(60);
     await page.getByRole('button', { name: 'Catalog sources' }).click();
-    await sources.getByRole('textbox', { name: 'Marketplace catalog source' }).fill('path:' + directory);
-    await sources.getByRole('button', { name: 'Add catalog' }).click();
+    await expect(sources.getByRole('textbox', { name: 'Marketplace catalog source' })).toHaveCount(0);
+    await expect(sources.getByRole('button', { name: 'Add catalog' })).toHaveCount(0);
     await expect(sources.getByText('Team Profiles', { exact: true })).toBeVisible();
     await sources.getByRole('button', { name: 'Close' }).click();
     const preview = page.getByRole('button', { name: 'Preview Review Desk', exact: true });
@@ -52,7 +53,7 @@ test('adds a profile catalog, installs offline, and keeps a personal edit across
 
     await switcher.click();
     await page.getByRole('button', { name: 'Customize view' }).click();
-    const editor = page.getByRole('dialog', { name: 'Customize view' });
+    const editor = page.getByRole('region', { name: 'Customize view' });
     await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('My Review Desk');
     await editor.getByRole('button', { name: 'Save view' }).click();
     await expect(switcher).toHaveAccessibleName('View: My Review Desk');

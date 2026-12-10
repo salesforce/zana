@@ -17,7 +17,7 @@ describe('AgentsBoard', () => {
     expect(workspace).toContain('<AgentsBoard scope={{ kind: \'project\', project }} />');
     expect(board).not.toContain('<AgentLauncher');
     expect(board).toContain('setLauncherOpen(true)');
-    expect(board).toContain('aria-label="New agent"');
+    expect(board).toContain('aria-label="New Chat"');
     expect(board).not.toContain('aria-label="Legacy PTY agent"');
     expect(board).not.toContain('aria-label="New thread/agent"');
     expect(app).toContain("{launcherOpen && (nav !== 'projects' || !focusedProjectId || splitWorkspaceShowing) && (");
@@ -38,7 +38,7 @@ describe('AgentsBoard', () => {
     expect(board).toContain('<ScheduledColumnToggle />');
 
     const emptyStart = board.indexOf('fleet.length === 0 && executions.length === 0 ? (');
-    const filterStart = board.indexOf('isGlobal && visibleFleet.length === 0');
+    const filterStart = board.indexOf('q && visibleFleet.length === 0 && boardExecutions.length === 0');
     expect(emptyStart).toBeGreaterThan(-1);
     expect(filterStart).toBeGreaterThan(emptyStart);
     const emptyBranch = board.slice(emptyStart, filterStart);
@@ -153,7 +153,7 @@ describe('AgentsBoard compact chrome contract', () => {
   it('keeps actions in a toolbar without a page title or live count', () => {
     expect(board).toContain('className="agents-board-toolbar"');
     expect(board).toContain('className="agents-board-btn-label"');
-    expect(board).toContain('aria-label="New agent"');
+    expect(board).toContain('aria-label="New Chat"');
     expect(board).toContain('data-testid="agents-board-new-thread"');
     expect(board).toContain('btn primary agents-board-new');
     expect(board).toContain('<ScheduledColumnToggle />');

@@ -35,9 +35,15 @@ export function profileBotId(bot: Bot): string {
   return bot.id + ':' + (bot.instanceId ?? bot.createdAt);
 }
 
+export function botConversationThreads(bot: Bot): string[] {
+  return [...(bot.mainThreadId ? [bot.mainThreadId] : []),
+    ...(bot.topics ?? []).flatMap(topic => topic.root && topic.threadId ? [topic.threadId] : [])];
+}
+
 export function profileBot(bot: Bot) {
   const template = profileTemplate(bot.templateKey);
-  return { id: profileBotId(bot), name: bot.name, projectId: bot.projectId, color: bot.color,
+  return { conversationThreadIds: botConversationThreads(bot), id: profileBotId(bot), name: bot.name, projectId: bot.projectId, color: bot.color,
+    ...(bot.isPrimaryAssistant && { primaryInBasic: true, mainThreadId: bot.mainThreadId }),
     ...(template && { templateKey: bot.templateKey, suggestedProfiles: template.profile ? [template.profile] : [] }),
     recordKinds: bot.recordKinds ?? template?.recordKinds ?? [] };
 }

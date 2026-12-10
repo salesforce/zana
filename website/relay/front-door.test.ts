@@ -158,6 +158,26 @@ describe('front door', () => {
     await expect(post.text()).resolves.toContain('docs /super-zana/');
   });
 
+  it('serves the Zana IDE OAuth homepage directly with no session or redirect', async () => {
+    door = await startFrontDoor({ host: '127.0.0.1', port: 0, spawnNext: false, nextOrigin: 'http://127.0.0.1:9', connect: null });
+    const url = new URL('zana-ide/', door.url);
+    const home = await fetch(url, { redirect: 'manual' });
+    expect(home.status).toBe(200);
+    expect(home.headers.get('location')).toBeNull();
+    expect(home.headers.get('set-cookie')).toBeNull();
+    const body = await home.text();
+    expect(body).toContain('<title>Zana IDE</title>');
+    expect(body).toContain('<h1>Zana IDE</h1>');
+    expect(body).toContain('href="https://zana-ide.com/zana-ide/"');
+    expect(body).toContain('href="/privacy/"');
+    expect(body).toContain('Google sign-in is optional');
+
+    const head = await fetch(url, { method: 'HEAD', redirect: 'manual' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe(String(Buffer.byteLength(body)));
+    await expect(head.text()).resolves.toBe('');
+  });
+
   it('refuses every non-Connect WebSocket upgrade, including the old laptop and host sockets', async () => {
     door = await startFrontDoor({ host: '127.0.0.1', port: 0, spawnNext: false, nextOrigin: 'http://127.0.0.1:9', connect: null, env: {} as NodeJS.ProcessEnv });
     for (const path of ['/_zcc/relay', '/internal/hosts/ws', '/t/zcrs_abcdefghijklmnop/internal/hosts/ws', '/']) {
@@ -200,6 +220,23 @@ describe('front door', () => {
     door = await startFrontDoor({ host: '127.0.0.1', port: 0, spawnNext: false, nextOrigin: 'http://127.0.0.1:9', env: {} as NodeJS.ProcessEnv });
     const response = await fetch(new URL('_zcc/relay', door.url));
     expect(response.status).toBe(410);
+  });
+
+  it('serves the website and Connect accounts with computer relay traffic disabled', async () => {
+    const nextOrigin = await listenNext();
+    door = await startFrontDoor({ host: '127.0.0.1', port: 0, spawnNext: false, nextOrigin, env: {
+      CONNECT_DOMAIN: 'connect.example.com', CONNECT_BROWSER_DOMAIN: 'example.com', PUBLIC_BASE_URL: 'https://example.com',
+      SESSION_SECRET: 'fixture', NODE_ENV: 'test', DATABASE_URL: ':memory:'
+    } });
+
+    await expect(rawStatus(door.port, 'GET /api/connect/account HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n'))
+      .resolves.toBe('HTTP/1.1 401 Unauthorized');
+    const website = await fetch(new URL('docs', door.url));
+    expect(await website.text()).toBe('<html>docs /docs</html>');
+    await expect(rawStatus(door.port, 'GET /api/v1/projects HTTP/1.1\r\nHost: my-computer.example.com\r\nConnection: close\r\n\r\n'))
+      .resolves.toBe('HTTP/1.1 503 Service Unavailable');
+    await expect(rawStatus(door.port, upgradeRequest('/_relay/connect', 's-fixture.connect.example.com')))
+      .resolves.toBe('HTTP/1.1 503 Rejected');
   });
 
   it('answers 503 while the spawned Next server starts, then proxies to it', async () => {

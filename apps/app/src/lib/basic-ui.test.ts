@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BASIC_UI_SESSION_KEY, basicUiModeFromSearch, createBasicUiStore, getBasicUiMode, isBasicUiRouteSupported, setBasicUiMode, useBasicUi } from './basic-ui.js';
+import { BASIC_UI_SESSION_KEY, basicUiModeFromSearch, createBasicUiStore, getBasicUiMode, isBasicUiRouteSupported, isBootLanding, markBootLanding, setBasicUiMode, useBasicUi } from './basic-ui.js';
 
 function memoryStorage(initial?: string) {
   const values = new Map<string, string>(initial ? [[BASIC_UI_SESSION_KEY, initial]] : []);
@@ -96,5 +96,22 @@ describe('Basic route presentation policy', () => {
   });
   it.each(['/agents', '/inbox', '/scheduler', '/schedules/new', '/settings', '/projects/p', '/projects/p/terminals', '/projects/p/inbox', '/sessions/legacy', '/projects/p/sessions/legacy', '/tools/plugins', '/plugins/custom', '/not-a-route'])('requires Advanced for %s', path => {
     expect(isBasicUiRouteSupported(path)).toBe(false);
+  });
+});
+
+it('keeps shared asset routes in Basic with or without a trailing slash', () => {
+  expect(isBasicUiRouteSupported('/project-assets/shared-1')).toBe(true);
+  expect(isBasicUiRouteSupported('/project-assets/shared-1/')).toBe(true);
+  expect(isBasicUiRouteSupported('/project-assets/shared-1/other')).toBe(false);
+});
+
+describe('boot landing', () => {
+  it('matches only the route the boot redirect chose', () => {
+    expect(isBootLanding('/agents')).toBe(false);
+    markBootLanding('/agents');
+    expect(isBootLanding('/agents')).toBe(true);
+    expect(isBootLanding('/settings')).toBe(false);
+    markBootLanding(undefined);
+    expect(isBootLanding('/agents')).toBe(false);
   });
 });

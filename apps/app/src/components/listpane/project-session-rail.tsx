@@ -189,8 +189,8 @@ export function ProjectSessionRail({
           <button
             type="button"
             className="project-spawn"
-            aria-label={`New agent in ${displayName}`}
-            title="New agent"
+            aria-label={`New Chat in ${displayName}`}
+            title="New Chat"
             onClick={(e) => {
               e.stopPropagation();
               setLauncherOpen(true, project.id);

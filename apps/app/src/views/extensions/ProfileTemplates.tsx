@@ -8,7 +8,6 @@ import { Modal } from '../../components/Modal.js';
 import { BUNDLED_PROFILE_BOT_SUGGESTIONS, BUNDLED_PROFILE_LISTINGS } from '../../lib/starter-view-profiles.js';
 import { currentWindowProfile, installedViewProfileSources, installViewProfile, openProfileLocation, profileCatalogue, subscribeViewProfiles, uniqueProfileName } from '../../lib/view-profiles.js';
 import { listNavPanels, subscribePluginSlots } from '../../plugins/plugin-slots.js';
-import { pluginWorkModes } from '../../lib/work-mode.js';
 import { hasModeSidebar } from '../../lib/profile-destinations.js';
 import type { PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 import { viewDestinationPluginId } from '@zana-ai/zcc-domain';
@@ -89,7 +88,7 @@ export function ProfileTemplates({ catalogs, entries, onBack, onManageSources, o
       })}</div>
       {!filtered.length && <p role="status">No matching views.</p>}
     </div>
-    {exporting && <ProfileTemplateExport profiles={profileCatalogue(pluginWorkModes(listNavPanels()))} selectedId={shellProfile?.binding.id ?? currentWindowProfile()}
+    {exporting && <ProfileTemplateExport profiles={profileCatalogue()} selectedId={shellProfile?.binding.id ?? currentWindowProfile()}
       pluginNames={new Map(entries.map(e => [e.id, e.title]))} destinationsFor={shellProfile?.destinationsFor} onClose={() => setExporting(false)} />}
     {review && <TemplateReview key={JSON.stringify([keyOf(review), review.template.version])} row={review} previous={versionsOf(review)} entries={entries}
       onClose={() => setReviewKey(undefined)} onOpenPlugin={onOpenPlugin} onManageSources={onManageSources}
@@ -130,7 +129,7 @@ function TemplateReview({ row, previous, entries, onClose, onOpenPlugin, onManag
   const [connection, setConnection] = useState('');
   const [connectionError, setConnectionError] = useState(false);
   const [error, setError] = useState('');
-  const [name, setName] = useState(() => uniqueProfileName(template.name, profileCatalogue(pluginWorkModes(panels))));
+  const [name, setName] = useState(() => uniqueProfileName(template.name, profileCatalogue()));
   const isUpdate = newerVersion(template.version, previous);
   useEffect(() => {
     let current = true;

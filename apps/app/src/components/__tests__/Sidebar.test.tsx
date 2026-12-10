@@ -135,12 +135,11 @@ describe('Sidebar structure and compact accessibility', () => {
     expect(markup).toContain('class="sidebar sidebar--global"');
     expect(markup).toContain('data-testid="sidebar-navigation"');
     expect(markup).toContain('aria-label="Main navigation"');
-    expect(markup).not.toContain('role="group"');
     expect(markup).toContain('data-testid="sidebar-projects"');
     expect(markup).not.toContain('data-sortable-sidebar-section-id="sidebar-section:agents"');
     expect(markup).toContain('data-sortable-sidebar-section-id="sidebar-section:projects"');
     expect(markup.indexOf('data-testid="nav-home"')).toBeLessThan(
-      markup.indexOf('data-testid="nav-inbox"')
+      markup.indexOf('data-sortable-sidebar-section-id="sidebar-section:projects"')
     );
     expect(markup.indexOf('data-testid="nav-inbox"')).toBeLessThan(
       markup.indexOf('data-sortable-nav-id="agents"')
@@ -173,7 +172,8 @@ describe('Sidebar structure and compact accessibility', () => {
     expect(markup).toContain('class="sidebar-resizer"');
     expect(markup).toContain('aria-orientation="vertical"');
     expect(markup).toContain('aria-label="Settings"');
-    expect(markup).toContain('aria-label="Report a bug"');
+    expect(markup).not.toContain('aria-label="Report a bug"');
+    expect(markup).toContain('aria-label="More"');
     expect(markup).not.toContain('>Settings<');
     expect(markup).not.toContain('aria-label="Open Agents dashboard"');
     expect(markup).not.toContain('data-testid="sidebar-agents-heading"');
@@ -512,9 +512,16 @@ it('replaces a provider bot collection with the active view’s pinned section',
     component: () => null, experimental_profileBots: {}, experimental_sidebarSection: collection }];
   try {
     const html = renderToStaticMarkup(<MemoryRouter><Sidebar profileBots={<section>Pinned for Sales</section>}
-      profileNavigation={{ order: [], hidden: [], save: vi.fn(), customize: vi.fn() }} /></MemoryRouter>);
+      profileNavigation={{ homeId: 'home', order: [], hidden: [], save: vi.fn(), customize: vi.fn() }} /></MemoryRouter>);
     expect(html).toContain('Pinned for Sales');
-    expect(html).toContain('Bot directory');
+    expect(html).not.toContain('Bot directory');
     expect(collection).not.toHaveBeenCalled();
   } finally { h.navPanels = []; }
+});
+
+it('places Bots before Projects when the view has saved pins without an installed directory', () => {
+  const html = renderToStaticMarkup(<MemoryRouter><Sidebar profileBots={<section>Unavailable bot directory</section>}/></MemoryRouter>);
+  expect(html).toContain('Unavailable bot directory');
+  const bots = html.indexOf('Unavailable bot directory');
+  expect(html.indexOf('data-sortable-sidebar-section-id="sidebar-section:projects"')).toBeGreaterThan(bots);
 });

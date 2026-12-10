@@ -71,3 +71,20 @@ describe('desktop UI send proofs', () => {
     expect(verify(first, threadId, itemId)).toBe(false);
   });
 });
+
+import { createUiSettingsVerifier, signUiSettings } from './ui-send-proof.js';
+describe('ui settings proofs', () => {
+  const key = 'settings-proof-secret-with-32-bytes-min';
+  it('binds to thread and target mode, is single use, and expires', () => {
+    const verify = createUiSettingsVerifier(key);
+    const proof = signUiSettings(key, 't1', 'auto');
+    expect(verify(proof, 't2', 'auto')).toBe(false);
+    expect(verify(proof, 't1', 'full')).toBe(false);
+    expect(verify(undefined, 't1', 'auto')).toBe(false);
+    expect(verify('garbage', 't1', 'auto')).toBe(false);
+    expect(verify(proof, 't1', 'auto')).toBe(true);
+    expect(verify(proof, 't1', 'auto')).toBe(false);
+    expect(verify(signUiSettings(key, 't1', 'auto', Date.now() - 31_000), 't1', 'auto')).toBe(false);
+    expect(verify(signUiSettings('other-secret-with-enough-length-xxx', 't1', 'auto'), 't1', 'auto')).toBe(false);
+  });
+});

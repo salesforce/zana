@@ -273,6 +273,23 @@ const MIGRATE_V5 = [
      ON pending_interactions(plugin_id, status, created_at)`
 ];
 
+/**
+ * Requested vs applied permission policy of an existing thread (#772). No row =
+ * applied state unknown, revision 0. Additive; no backfill.
+ */
+const THREAD_PERMISSION_POLICY_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS thread_permission_policy (
+    thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    requested_mode TEXT NOT NULL CHECK (requested_mode IN ('accept-edits', 'auto', 'full')),
+    applied_mode TEXT CHECK (applied_mode IS NULL OR applied_mode IN ('accept-edits', 'auto', 'full')),
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    status TEXT NOT NULL CHECK (status IN ('applying', 'applied', 'applied-next-turn', 'restart-required', 'failed', 'blocked-by-ceiling', 'offline')),
+    reason TEXT CHECK (reason IS NULL OR length(reason) <= 200),
+    session_id TEXT,
+    updated_at INTEGER NOT NULL
+  )`
+];
+
 function applyVersion(database: SqliteDatabase, version: number, statements: readonly string[]): void {
   database.transaction(() => {
     for (const statement of statements) {
@@ -560,6 +577,7 @@ export function migrate(database: SqliteDatabase): void {
   if (!applied.has(42)) applyVersion(database, 42,
     hasColumn(database, 'record_conversations', 'first_dispatch_started') ? []
       : ['ALTER TABLE record_conversations ADD COLUMN first_dispatch_started INTEGER NOT NULL DEFAULT 1']);
+  if (!applied.has(43)) applyVersion(database, 43, THREAD_PERMISSION_POLICY_SCHEMA);
 }
 
 export { CREATE_TABLES_V1 as SCHEMA_STATEMENTS_V1 };

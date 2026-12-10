@@ -96,7 +96,6 @@ vi.mock('../agentCardActions.js', () => ({
 vi.mock('../threadCardActions.js', () => ({
   useThreadCardActions: () => ({ menu: null, setMenu: vi.fn() }),
   ThreadCardMenu: () => null,
-  ThreadArchiveQuickAction: () => <button data-testid="thread-archive-quick" />,
   openThreadMenu: vi.fn()
 }));
 vi.mock('../PromptModal.js', () => ({ PromptModal: () => null }));
@@ -171,7 +170,7 @@ describe('ProjectSessionRail', () => {
   it('opens the launcher for this project from the row "+"', () => {
     h.ui.setLauncherOpen.mockClear();
     render(<MemoryRouter><ProjectSessionRail project={project} /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('button', { name: 'New agent in zana-command-center' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New Chat in zana-command-center' }));
     expect(h.ui.setLauncherOpen).toHaveBeenCalledWith(true, project.id);
   });
   it('drops the project row and becomes a flat Sessions list when the titlebar owns the project', () => {
@@ -184,7 +183,7 @@ describe('ProjectSessionRail', () => {
     expect(screen.getByTestId('project-session-rail').querySelector('.sidebar-projects-header .project-badge')?.textContent).toBe('2');
     expect(screen.queryByRole('button', { name: 'Open zana-command-center' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Project actions for zana-command-center' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'New agent in zana-command-center' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New Chat in zana-command-center' })).toBeNull();
     const list = screen.getByRole('list', { name: 'Sessions in zana-command-center' });
     expect(list.className).toBe('project-terminals project-terminals--flat');
     expect(list.textContent).toContain('Working review');
@@ -275,7 +274,7 @@ describe('ProjectSessionRail', () => {
     expect(markup).toContain('Running CLI');
     expect(markup).toContain('data-kind="agent"');
     expect(markup).toContain('data-testid="agent-delete-quick"');
-    expect(markup).toContain('data-testid="thread-archive-quick"');
+    expect(markup).not.toContain('data-testid="thread-archive-quick"');
     expect(markup).not.toContain('Exited CLI');
     expect(markup).not.toContain('Other project CLI');
     expect(markup).not.toContain('Other project thread');

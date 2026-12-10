@@ -240,6 +240,12 @@ export class AgentStatusTracker extends EventEmitter {
     return this.entries.get(sessionId)?.emitted ?? 'unknown';
   }
 
+  /** A stable idle edge with no newer, still-debouncing activity. */
+  isCurrentlyIdle(sessionId: string): boolean {
+    const entry = this.entries.get(sessionId);
+    return entry?.emitted === 'idle' && resolve(entry) === 'idle';
+  }
+
   /** Live sub-agent (Task tool) count for a session (0 if none / untracked). */
   subagents(sessionId: string): number {
     return this.entries.get(sessionId)?.subagents ?? 0;

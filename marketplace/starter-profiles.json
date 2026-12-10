@@ -8,6 +8,7 @@
       "description": "Accounts, opportunities, and deal preparation.",
       "provider": "salesforce/sales",
       "home": "today",
+      "basicHome": "today",
       "destinations": [
         {
           "id": "today",
@@ -18,7 +19,8 @@
         {
           "id": "pipeline",
           "label": "Pipeline",
-          "visible": true
+          "visible": true,
+          "basic": true
         },
         {
           "id": "accounts",
@@ -56,6 +58,7 @@
       "description": "Case queues, escalations, and knowledge.",
       "provider": "salesforce/support",
       "home": "queue",
+      "basicHome": "queue",
       "destinations": [
         {
           "id": "queue",
@@ -100,7 +103,7 @@
     {
       "id": "fde",
       "version": "1.0.0",
-      "name": "Salesforce FDE",
+      "name": "FDE",
       "description": "Build and test Agentforce agents, explore project data, and manage deployments as a forward deployed engineer.",
       "provider": "salesforce/fde",
       "home": "overview",

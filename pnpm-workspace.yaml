@@ -41,10 +41,11 @@ patchedDependencies:
   cmake-js@8.0.0: patches/cmake-js@8.0.0.patch
   decode-uri-component@0.2.2: patches/decode-uri-component@0.2.2.patch
   node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
+  temp@0.9.4: patches/temp@0.9.4.patch
 
 # Patched compatible releases for transitive editor and Expo tooling dependencies.
 overrides:
-  dompurify: 3.4.17
+  dompurify: 3.5.1
   '@earendil-works/pi-coding-agent>undici': 8.12.4
   'shell-quote@<1.11.0': 1.11.0
   'cross-spawn@<7.1.0': 7.1.2
@@ -61,8 +62,14 @@ overrides:
   'basic-ftp@5': 6.2.4
   'katex@0.16': 0.18.7
   'glob@13': 14.0.6
-  'minimatch@10': 11.0.9
-  'minimatch@9': 11.0.9
+  # electron-builder/winstaller pin @electron/asar 3.x, which pulls vulnerable glob@7 + minimatch@3.
+  # asar 4 keeps the same createPackage/extractFile API.
+  '@electron/asar@3': 4.3.4
+  # temp@0.9.4 is patched to use fs.rm, so drop its rimraf@2.6 (glob@7) dependency entirely.
+  'temp>rimraf': '-'
+  'minimatch@11': 11.0.10
+  'minimatch@10': 11.0.10
+  'minimatch@9': 11.0.10
   'esbuild@0.18': 0.25.12
   'ws@7': 7.5.14
   'terser@5': 5.51.3
@@ -73,6 +80,14 @@ overrides:
   # node-gyp and cmake-js call; patches/node-gyp@12.4.0.patch and patches/cmake-js@8.0.0.patch
   # move them to extract({ input }). Drop the patches when those packages depend on tar 8.
   'tar@7': 8.0.5
+  # Next's optional sharp pulls LGPL libvips into the production tree (#1044). The website sets
+  # images.unoptimized, so Next never loads it; only website devDependencies use sharp directly.
+  'next>sharp': '-'
+  # @expo/metro-config requires lightningcss (MPL-2.0) only to transform CSS files. The mobile app is
+  # native-only (ios/android) with no CSS imports, and `expo export` succeeds with lightningcss
+  # unloadable (#1046). plugin-build's Tailwind engine is a devDependency / on-demand download, so
+  # its lightningcss stays out of the production tree too.
+  '@expo/metro-config>lightningcss': '-'
 
 minimumReleaseAgeExclude:
   - tar@8.0.5

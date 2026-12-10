@@ -15,7 +15,6 @@ export type Preset = 'shell' | 'pi-shell';
 export type Action = 'splitRight' | 'splitBelow' | 'toggleZoom' | 'focus';
 
 export function paneName(pane: Pane) { return pane.label || 'Pane ' + pane.id.split(':p').at(-1); }
-export function tabName(tab?: Tab) { return tab?.label || (tab ? 'Tab ' + tab.id.split(':t').at(-1) : 'Terminal'); }
 export function problem(error: unknown) { return error instanceof Error ? error.message : 'Herdr could not complete the request.'; }
 export function request<T>({ pluginId, projectId, workspaceKind }: Source, method: string, fields?: Record<string, unknown>): Promise<T> {
   return callPluginRpc(pluginId, method, projectId || fields ? { ...fields, ...(projectId && { projectId }), ...(workspaceKind && { workspaceKind }) } : undefined) as Promise<T>;

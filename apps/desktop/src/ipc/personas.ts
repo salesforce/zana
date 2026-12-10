@@ -2,7 +2,6 @@
 import { productHandle, safeProductHandle } from './shared-product-registration.js';
 import { createViewCustomizer, CUSTOMIZE_VIEW_PROMPT_ID } from '@zana-ai/zcc-llm';
 import { IPC } from '@zana-ai/zcc-desktop-contract';
-import { store } from '@zana-ai/zcc-server/services/projects/store';
 import { ctx } from './ctx.js';
 import { buildSquadBundle, validateSquadBundle } from '@zana-ai/zcc-server/services/agents/squad-bundle';
 import { BrowserWindow, dialog } from 'electron';
@@ -311,8 +310,7 @@ export function registerPersonasIpc(): void {
   );
   const customizeView = createViewCustomizer(
     () => ctx.promptRegistry.get(CUSTOMIZE_VIEW_PROMPT_ID),
-    (entry, vars) => ctx.llmService.run(entry, vars),
-    () => store.getConfig().customViewsEnabled === true
+    (entry, vars) => ctx.llmService.run(entry, vars)
   );
   productHandle(IPC.llmPrompts.customizeView, customizeView);
   safeProductHandle<[string, Record<string, string>], LlmRunResult>(

@@ -2,69 +2,95 @@ name: Dependabot lockfile sync
 
 # Dependabot edits package.json (and website/package-lock.json) but never
 # pnpm-lock.yaml, so its PRs fail `pnpm install --frozen-lockfile` with
-# ERR_PNPM_OUTDATED_LOCKFILE. This job regenerates the lockfiles on the PR
-# branch (the CI half of `pnpm deps:sync`), then starts CI and the dependency
-# review by hand: a push made with GITHUB_TOKEN does not start pull_request
-# workflows, but workflow_dispatch is the documented exception.
+# ERR_PNPM_OUTDATED_LOCKFILE. This workflow regenerates the lockfiles on each
+# open Dependabot branch (the CI half of `pnpm deps:sync`), then starts CI and
+# the dependency review by hand: a push made with GITHUB_TOKEN does not start
+# pull_request workflows, but workflow_dispatch is the documented exception.
 #
-# SECURITY: pull_request_target runs with a write token, so nothing here may
-# execute PR-controlled code. Three layers:
-#   1. Only PRs opened by dependabot[bot] from a dependabot/ branch in this repo.
-#   2. scripts/dependabot-lockfile-sync.mjs, run from a checkout of the BASE
-#      branch (trusted/), refuses unless every changed file in the PR checkout
-#      (pr/) is a package.json (dependency fields only) or a known lockfile.
-#      The validator is never PR-controlled, and scripts, pnpm and npm config and
+# It runs on a schedule (and by hand), not on pull_request_target: GitHub
+# restricts pull_request_target on public repositories by default, which made
+# the previous trigger fail at startup. A scheduled run executes only the code
+# on main, so no event payload is attacker-shaped. Latency is up to one
+# schedule interval; run it from the Actions tab to sync sooner.
+#
+# SECURITY: the job holds a write token and handles content a third party
+# produced. Three layers:
+#   1. Only open PRs authored by dependabot, from a dependabot/ branch in this
+#      repo, targeting main.
+#   2. scripts/dependabot-lockfile-sync.mjs, run from a checkout of main
+#      (trusted/), refuses unless every changed file in the PR checkout (pr/)
+#      is a package.json (dependency fields only) or a known lockfile. The
+#      validator is never PR-controlled, and scripts, pnpm and npm config and
 #      workflows in pr/ equal the merge base, which this repo already trusts.
 #   3. Installs run with --ignore-scripts --ignore-pnpmfile.
 # The token is never written to .git/config (persist-credentials: false), and
-# the branch name only ever reaches the shell through an environment variable.
+# branch names only ever reach the shell through an environment variable.
 # The merge rulesets still require a code-owner review of the new commit.
 
 on:
-  pull_request_target:
-    branches:
-      - main
-    types: [opened, synchronize, reopened]
-    paths:
-      - '**/package.json'
-      - pnpm-lock.yaml
-      - website/package-lock.json
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
 
-# No default token permissions; the job asks for what it needs.
+# No default token permissions; each job asks for what it needs.
 permissions: {}
 
 concurrency:
-  group: dependabot-lockfile-sync-${{ github.event.pull_request.number }}
+  group: dependabot-lockfile-sync
   cancel-in-progress: false
 
 jobs:
+  discover:
+    name: Find Dependabot PRs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.list.outputs.prs }}
+    steps:
+      - name: List open Dependabot PRs from this repository
+        id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          prs="$(gh pr list --repo "$REPO" --base main --state open --author 'app/dependabot' --limit 50 \
+            --json headRefName,headRefOid,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("dependabot/"))) | {branch: .headRefName, head_sha: .headRefOid}]')"
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+          echo "$prs"
+
   sync:
-    name: Sync lockfiles
-    if: >-
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'dependabot/')
+    name: Sync lockfiles (${{ matrix.branch }})
+    needs: discover
+    if: needs.discover.outputs.prs != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.discover.outputs.prs) }}
     permissions:
       contents: write # push the lockfile commit to the Dependabot branch
       actions: write # dispatch ci.yml and dependency-review.yml
     env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BRANCH: ${{ github.event.pull_request.head.ref }}
+      BASE_SHA: ${{ github.sha }}
+      HEAD_SHA: ${{ matrix.head_sha }}
+      BRANCH: ${{ matrix.branch }}
       REPO: ${{ github.repository }}
     steps:
-      # `trusted/` is the base branch: the only code this job executes. `pr/` is
-      # the Dependabot branch, treated as data until the script has validated it.
+      # `trusted/` is main: the only code this job executes. `pr/` is the
+      # Dependabot branch, treated as data until the script has validated it.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ matrix.head_sha }}
           path: pr
           fetch-depth: 0
           persist-credentials: false

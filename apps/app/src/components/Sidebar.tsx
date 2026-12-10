@@ -82,17 +82,17 @@ const NON_SPLITTABLE_NAV_IDS = new Set<string>([
   'goals'
 ]);
 
-function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, ...sectionProps }: {
+export function PluginSidebarSection({ panel, Section, active, to, id, viewProfileId, ...sectionProps }: {
   panel: PluginNavPanelRegistration;
   Section: NonNullable<PluginNavPanelRegistration['experimental_sidebarSection']>;
   active: boolean;
   to: string;
   id: string;
   viewProfileId?: string;
-} & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate'>) {
+} & Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'>) {
   const { threadId } = useRouteState();
   const navigate = useNavigate();
-  const label = `Open ${panel.title} panel`;
+  const label = panel.experimental_profileBots ? 'All bots' : `Open ${panel.title} panel`;
   function openThread(id: string) {
     const to = getThreadRoutePath(id);
     if (viewProfileId) void navigate(to, { state: { viewProfileId } });
@@ -291,12 +291,19 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
   ];
   const byId = new Map(items.map(item => [item.id, item]));
   const order = defaultGlobalSidebarOrder(moduleNavItems.map(item => item.id), pluginPanels);
-  return { items: order.flatMap(id => byId.get(id) ?? []), collapsed };
+  return { items: order.flatMap(id => byId.get(id) ?? []), collapsed, pluginPanels };
 }
 
 export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBots }: { profileBots?: ReactElement; railVariant?: 'expanded' | 'rail'; profileNavigation?: ProfileRailPreferences } = {}) {
-  const { items, collapsed } = useSidebarItems(railVariant, !!profileBots);
-  if (profileBots) items.push({ kind: 'section', id: NATIVE_PINNED_BOTS_ID, label: 'Pinned bots', icon: <Bot size={16} />, node: profileBots });
+  const { items, collapsed, pluginPanels } = useSidebarItems(railVariant, !!profileBots);
+  if (profileBots) {
+    const directories = new Set(pluginPanels.filter(panel => panel.experimental_profileBots).map(panel => panel.pluginId + '/' + (panel.path ?? panel.id)));
+    const first = items.findIndex(item => directories.has(item.id));
+    const position = first >= 0 ? first : items.findIndex(item => item.id === PROJECTS_SECTION_SORT_ID);
+    const section: SidebarRailItem = { kind: 'section', id: NATIVE_PINNED_BOTS_ID, label: 'Bots', icon: <Bot size={16} />, node: profileBots };
+    for (let i = items.length - 1; i >= 0; i--) if (directories.has(items[i]!.id)) items.splice(i, 1);
+    items.splice(position, 0, section);
+  }
 
   // The shell owns the single persistent toggle. Returning no rail removes the
   // navigation column while its fixed trigger stays available above the shell.
@@ -309,7 +316,6 @@ export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBo
       navAriaLabel="Main navigation"
       storageKey={GLOBAL_NAV_ORDER_KEY}
       pinnedIds={profileNavigation ? [] : PINNED_SIDEBAR_NAV_IDS}
-      trailingIds={profileBots ? [NATIVE_PINNED_BOTS_ID] : []}
       profileNavigation={profileNavigation}
       items={items}
       railVariant={railVariant}

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
+import { seedInstalls } from './fixtures/policy-seed.js';
 import { preparePluginRuntime } from '../packages/plugin-build/src/prepare-plugin-runtime.js';
 
 test('core Development recovery restores a corrupt managed provider offline, preserves state across restart and reports damaged app resources', async ({ home }) => {
@@ -131,12 +132,18 @@ test('core recovery fetches Git and pinned npm packages through real Electron ch
   const env = { ZCC_BUNDLED_PLUGINS_DIR: bundledRoot, ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off',
     ZCC_SKIP_PLUGIN_NPM: '1', npm_config_registry: registryUrl, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${pathToFileURL(repo).href}.insteadOf`,
     GIT_CONFIG_VALUE_0: remote, GIT_ALLOW_PROTOCOL: 'file' };
+  // Issue #1053: the shipped app refuses Git/npm installs, so the installed state is seeded through the
+  // real PluginService with the policy seam opened; the recovery behavior under test is unchanged.
+  await seedInstalls(home, env, [{ source: `git:${remote}` }, { source: 'npm:zcc-plugin-remote-npm@1.0.0' }]);
   let app: Awaited<ReturnType<typeof launchApp>> | undefined;
   try {
     app = await launchApp(home, { env, initialConfig: { sponsorPromptDismissed: true } });
     const win = app.window;
-    expect(await win.evaluate(url => window.cc.extensions.install({ kind: 'git', url }), remote)).toMatchObject({ ok: true });
-    expect(await win.evaluate(() => window.cc.extensions.install({ kind: 'npm', spec: 'zcc-plugin-remote-npm@1.0.0' }))).toMatchObject({ ok: true });
+    expect(await win.evaluate(url => window.cc.extensions.install({ kind: 'git', url }), remote))
+      .toMatchObject({ ok: false, message: expect.stringContaining('disabled by policy') });
+    expect(await win.evaluate(() => window.cc.extensions.install({ kind: 'npm', spec: 'zcc-plugin-remote-npm@1.0.0' })))
+      .toMatchObject({ ok: false, message: expect.stringContaining('disabled by policy') });
+    await expect.poll(() => win.evaluate(() => window.cc.pluginApps.callRpc('remote-git', 'version').catch(() => 'pending'))).toBe('1.0.0');
     await win.evaluate(() => window.cc.pluginApps.callRpc('remote-git', 'save'));
     await win.evaluate(() => window.cc.pluginApps.setEnabled('remote-npm', false));
     const before = JSON.parse(readFileSync(join(home, '.zcc/plugins/installed.json'), 'utf8')).plugins;

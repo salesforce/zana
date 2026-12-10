@@ -116,6 +116,18 @@ describe('preview reveal', () => {
     expect(binaryPreviewKind('file.constructor')).toBeNull();
     expect(binaryPreviewKind('image.iso')?.label).toBe('Disk image');
   });
+
+  it('routes a PDF to the download card instead of a text preview', () => {
+    // The host already reads a .pdf as base64, but nothing classified it as binary, so the
+    // renderer showed the base64 as text (#1018). It now takes the same fallback as other binaries.
+    const state = { available: true, busy: false, error: null, label: 'Show in Finder', reveal: vi.fn() };
+    expect(binaryPreviewKind('report.pdf')).toEqual({ label: 'PDF document', extension: 'PDF', archive: false });
+    expect(binaryPreviewKind('docs/REPORT.PDF')).toEqual({ label: 'PDF document', extension: 'PDF', archive: false });
+    const view = render(<FilePreviewFallback path="output/report.pdf" reveal={state} />);
+    expect(view.getByText('PDF document')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Download file' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Show in Finder' })).toBeTruthy();
+  });
 });
 
 describe('preview download', () => {

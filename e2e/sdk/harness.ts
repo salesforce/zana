@@ -56,6 +56,11 @@ export interface FakeAgentOptions {
   idleTitle?: string;
   /** Working title text (claude sequences). */
   workingTitle?: string;
+  /**
+   * Absolute path of a stream-json Claude fixture. When set, the stub `exec`s it for
+   * `--input-format` invocations (Modern discovery/bridge) like a real single `claude`.
+   */
+  streamJsonFixture?: string;
 }
 
 export interface FakeAgentBinary {
@@ -327,7 +332,7 @@ function resolveScenarioFlags(scenario?: JobTeamScenario): JobTeamScenarioFlags 
  * the scenario branches live as runtime `if`s in the generated script, not as
  * template-time fragments.
  */
-function renderCoordinatorScript(flags: JobTeamScenarioFlags, deadlineMs?: number): string {
+function renderCoordinatorScript(flags: JobTeamScenarioFlags, deadlineMs?: number, streamJsonFixture?: string): string {
   return String.raw`#!/usr/bin/env node
 'use strict';
 const fs = require('fs');
@@ -335,6 +340,9 @@ const path = require('path');
 
 // The launcher probes --version before a real spawn; answer and exit.
 if (process.argv.includes('--version')) { console.log('2.1.220 (fake)'); process.exit(0); }
+
+// The configured binary also serves Modern discovery (stream-json); delegate to the catalog fixture.
+${streamJsonFixture ? "if (process.argv.includes('--input-format')) { require(" + JSON.stringify(streamJsonFixture) + "); return; }" : ''}
 
 // Opt-in (demo recordings): answer headless \`--print\` micro-calls, such as the Goal evaluator, with a verdict.
 if (process.env.ZCC_FAKE_EVALUATOR_VERDICT && process.argv.includes('--print')) {
@@ -1420,8 +1428,8 @@ export function makeUnexecutableBinary(): FakeAgentBinary {
   };
 }
 
-export function makeJobTeamCoordinatorBinary(options: { scenario?: JobTeamScenario; deadlineMs?: number } = {}): FakeAgentBinary {
-  const script = renderCoordinatorScript(resolveScenarioFlags(options.scenario), options.deadlineMs);
+export function makeJobTeamCoordinatorBinary(options: { scenario?: JobTeamScenario; deadlineMs?: number; streamJsonFixture?: string } = {}): FakeAgentBinary {
+  const script = renderCoordinatorScript(resolveScenarioFlags(options.scenario), options.deadlineMs, options.streamJsonFixture);
   const dir = mkdtempSync(join(tmpdir(), 'zcc-fake-coordinator-'));
   const path = join(dir, 'claude-coordinator.js');
   writeFileSync(path, script);
@@ -1445,7 +1453,13 @@ export function makeJobTeamCoordinatorBinary(options: { scenario?: JobTeamScenar
  */
 export function makeFakeAgentBinary(opts: FakeAgentOptions = {}): FakeAgentBinary {
   const profile = opts.profile ?? 'claude';
-  const body = opts.script ?? presetBody(opts);
+  const baseBody = opts.script ?? presetBody(opts);
+  const body = opts.streamJsonFixture
+    ? [
+        `case " $* " in *" --input-format "*) exec node ${JSON.stringify(opts.streamJsonFixture)} "$@";; esac`,
+        baseBody
+      ].join('\n')
+    : baseBody;
   const dir = mkdtempSync(join(tmpdir(), 'zcc-fake-agent-'));
   const path = join(dir, `${profile}-stub.sh`);
   writeFileSync(path, `#!/bin/sh\n${body}\n`);

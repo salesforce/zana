@@ -24,6 +24,12 @@ describe('normalizeConfig — provider tiers and plugin safe mode', () => {
   it.each([undefined, 'true', 1, null])('rejects malformed plugin development preference (%s)', value => {
     expect(normalizeConfig({ pluginDevelopmentEnabled: value as never })).not.toHaveProperty('pluginDevelopmentEnabled');
   });
+  it.each([true, false])('keeps the plugin folder-install opt-in (%s)', value => {
+    expect(normalizeConfig({ pluginFolderInstallEnabled: value })).toMatchObject({ pluginFolderInstallEnabled: value });
+  });
+  it.each([undefined, 'true', 1, null])('rejects malformed folder-install opt-in (%s)', value => {
+    expect(normalizeConfig({ pluginFolderInstallEnabled: value as never })).not.toHaveProperty('pluginFolderInstallEnabled');
+  });
   it.each([true, false])('preserves explicitly configured booleans (%s)', value => {
     expect(normalizeConfig({ providerServiceTiersDisabled: value, pluginSafeMode: value })).toMatchObject({
       providerServiceTiersDisabled: value, pluginSafeMode: value
@@ -622,12 +628,12 @@ describe('normalizeConfig — catch-up summary flags', () => {
     expect(normalizeConfig({ classicSessionViewEnabled: 1 }).classicSessionViewEnabled).toBeUndefined();
   });
 
-  it('keeps Custom views opt-in and preserves an explicit off setting', () => {
+  it('normalizes legacy Custom views switches for older clients', () => {
     expect(normalizeConfig({}).customViewsEnabled).toBeUndefined();
     // @ts-expect-error intentional bad input
     expect(normalizeConfig({ customViewsEnabled: 'true' }).customViewsEnabled).toBeUndefined();
     expect(normalizeConfig({ customViewsEnabled: true }).customViewsEnabled).toBe(true);
-    expect(normalizeConfig({ customViewsEnabled: false }).customViewsEnabled).toBe(false);
+    expect(normalizeConfig({ customViewsEnabled: false }).customViewsEnabled).toBe(true);
   });
 
   it('retains valid saved views and drops a malformed preferences payload', () => {

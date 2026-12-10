@@ -485,9 +485,13 @@ export interface CcApi {
    * rides the `mobileGatewayEnabled` AppConfig toggle; these calls read status
    * and mint/read/revoke pairing state.
    */
+  projectAssets: import('./project-assets.js').ProjectAssetsApi;
   sharedClient: {
     list(): Promise<Array<{ id: string; instanceId: string; name: string; url: string; online: boolean }>>;
+    account(): Promise<{ name: string; providers: ('google' | 'github')[] } | null>;
     signIn(): Promise<void>;
+    cancelSignIn(): Promise<void>;
+    openAccount(): Promise<void>;
     select(serverId: string): Promise<void>;
     local(): Promise<void>;
     signOut(): Promise<void>;
@@ -616,6 +620,17 @@ export interface CcApi {
     ): Promise<{ ok: boolean }>;
     move(threadId: string, input: { projectId: string; expectedProjectId: string; stop?: boolean }): Promise<{ thread: Awaited<ReturnType<CcApi['threads']['list']>>[number] }>;
     stop(threadId: string): Promise<{ ok: boolean }>;
+    /**
+     * Change the permission policy of an existing thread without sending a prompt (zana#772).
+     * Electron main signs the desktop proof; the renderer never holds the signing secret.
+     * `full` is confirmed on a native main-process dialog; `hasPendingApproval` only tunes its copy.
+     * Declining resolves `{ status: 0, body: null, cancelled: true }` with nothing signed or sent.
+     * Resolves with the server's HTTP status and JSON body (200, or a 409 conflict carrying the current view).
+     */
+    updateSettings(
+      threadId: string,
+      input: { permissionMode: 'accept-edits' | 'auto' | 'full'; expectedRevision?: number; hasPendingApproval?: boolean; confirmOnly?: boolean }
+    ): Promise<{ status: number; body: unknown; cancelled?: true; confirmed?: true }>;
     /** Stops the given background task items, or all of them when omitted. */
     stopBackground(threadId: string, itemIds?: string[]): Promise<{ ok: boolean; stopped?: string[]; requested?: string[]; fallbackError?: string }>;
     implementPlan(threadId: string, revision: number, acpMode?: string): Promise<{ ok: boolean }>;
@@ -1484,10 +1499,10 @@ export interface CcApi {
      * an existing window for the same project. Resolves `true` once handled.
      */
     openProject(projectId: string): Promise<boolean>;
-    /** Always create an independent shell window, optionally starting in a registered project. */
-    openNew(projectId?: string): Promise<boolean>;
+    /** Create a fresh shell at the caller's route, or start in the requested registered project. */
+    openNew(projectId?: string, uiMode?: 'basic' | 'advanced'): Promise<boolean>;
     /** Return this project window to its cross-project shell. */
-    leaveProject(destination: 'projects' | 'settings'): Promise<boolean>;
+    leaveProject(destination: 'projects' | 'settings' | 'home'): Promise<boolean>;
     /** Auxiliary windows leave app-wide startup work to the primary window. */
     readonly secondary: boolean;
     /**

@@ -22,7 +22,7 @@ function display(value) {
   return typeof value === 'string' ? stripVTControlCharacters(value).replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 160) : undefined;
 }
 
-function nativeAgentRows(data) {
+export function nativeAgentRows(data) {
   if (![data?.agents, data?.panes, data?.workspaces, data?.tabs].every(Array.isArray)) {
     throw new Error('Herdr returned an unsupported agent snapshot.');
   }

@@ -95,7 +95,7 @@ def desktop(state='home', typed=0):
     remote_icon(im, 200, 616, 23, ACCENT)
     if state == 'home':
         txt(im, (273, 94), 'Agents', 32, WHITE, True)
-        button(im, (844, 84, 1004, 128), '+ New agent', size=18, accent='#2f81f7')
+        button(im, (844, 84, 1004, 128), '+ New Chat', size=18, accent='#2f81f7')
         for x, heading, count in [(273, 'Needs you', '0'), (518, 'Working', '2'), (763, 'Done', '1')]:
             txt(im, (x, 170), heading, 20, MUTED, True)
             badge(im, (x+163, 159), count)

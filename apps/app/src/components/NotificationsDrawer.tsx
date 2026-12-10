@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { BotReplyNotifications, openBotReply } from '../lib/bot-reply-notifications.js';
+import { useContext, useMemo } from 'react';
 import { Bell, FileText, HelpCircle, Target, type LucideIcon } from 'lucide-react';
 import type { InboxEntry } from '@zana-ai/zcc-domain/product';
 import { useData, useInbox, useInboxRead, useUi, useInboxScopeProjectId } from '../store.js';
@@ -58,11 +59,11 @@ function sectionFor(entry: InboxEntry): FeedCategoryId | 'other' {
 }
 
 export function NotificationsDrawer() {
+  const replies = useContext(BotReplyNotifications);
   const setOpen = useUi((s) => s.setNotificationsDrawerOpen);
   const entries = useInbox((s) => s.entries);
   const readIds = useInboxRead((s) => s.readIds);
   const projects = useData((s) => s.projects);
-  const customViewsEnabled = useData(s => s.customViewsEnabled);
   const scopeProjectId = useInboxScopeProjectId();
 
   const sections = useMemo(() => {
@@ -91,7 +92,7 @@ export function NotificationsDrawer() {
   }, [entries, readIds, scopeProjectId]);
 
   const total = sections.worthy.length;
-  const lookup = customViewsEnabled && !scopeProjectId && total ? createAttentionProfileLookup() : undefined;
+  const lookup = !scopeProjectId && total ? createAttentionProfileLookup() : undefined;
 
   const goToInbox = () => {
     setOpen(false);
@@ -109,10 +110,10 @@ export function NotificationsDrawer() {
   const scopeName = scopeProjectId ? projects.find((p) => p.id === scopeProjectId)?.name ?? 'This project' : 'All projects';
 
   return (
-    <QuickAccessPanelContent summary={`${sections.total} unread · ${scopeName}`}
+    <QuickAccessPanelContent summary={`${sections.total + replies.length} unread · ${scopeName}`}
       footer={sections.total > total ? `View all in Inbox · showing ${total} of ${sections.total}` : 'View all in Inbox'}
       onViewAll={goToInbox} footerButtonClass="notifications-drawer-view-all">
-      {total === 0 ? (
+      {total === 0 && !replies.length ? (
         <div className="quick-access-empty">
           <span className="quick-access-empty-icon quick-access-empty-icon--fairy"><ZanaFairy mood="still" /></span>
           <h3>You&rsquo;re all caught up</h3>
@@ -120,6 +121,14 @@ export function NotificationsDrawer() {
         </div>
       ) : (
         <div className="quick-access-list">
+          {replies.length > 0 && <section className="quick-access-section" aria-label="Bot replies">
+            <h3 className="quick-access-section-heading">Bot replies</h3>
+            {replies.map(reply => <button key={reply.threadId} type="button" className="quick-access-row notifications-drawer-row"
+              onClick={() => { if (openBotReply(reply)) setOpen(false); }}>
+              <span className="quick-access-row-text"><span className="quick-access-row-title">{reply.name} replied</span>
+                <span className="quick-access-row-subtitle">{reply.title}</span></span>
+            </button>)}
+          </section>}
           {sections.list.map((section) => {
             const Icon = sectionIcon(section.id);
             return (

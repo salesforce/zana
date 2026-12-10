@@ -400,8 +400,10 @@ it.each([
   await openEditor();
   change();
   act(() => notify({ id: 'thread-1' }));
-  await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
-  expect(toast.pushToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('sent'), 'info');
+  await waitFor(() => {
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(toast.pushToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('sent'), 'info');
+  });
   expect(api.releaseNextTurnEditHold).not.toHaveBeenCalled();
   expect(api.updateNextTurn).not.toHaveBeenCalled();
 });

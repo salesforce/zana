@@ -41,6 +41,13 @@ describe('createProjectStore', () => {
       await expect(store.update('old', { defaultThreadProviderId: invalid as never })).rejects.toThrow('invalid thread default');
     }
   });
+  it('writes defaultThreadProviderId explicitly on new projects so the legacy heal pass does not rewrite the file', async () => {
+    const home = makeDir();
+    const options = { projectsFile: join(home, '.zcc', 'projects.json') };
+    const project = await createProjectStore(options).add(home);
+    expect(project.defaultThreadProviderId).toBeNull();
+    expect(JSON.parse(readFileSync(options.projectsFile, 'utf8')).projects[0]).toHaveProperty('defaultThreadProviderId', null);
+  });
   it('persists icons across reloads and concurrent updates, and rejects invalid icons', async () => {
     const home = makeDir();
     const options = { projectsFile: join(home, '.zcc', 'projects.json') };

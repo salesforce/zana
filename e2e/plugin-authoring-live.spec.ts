@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { test, expect, launchApp } from './fixtures/app.js';
 
 const exec = promisify(execFile);
-test.use({ initialConfig: { sponsorPromptDismissed: true }, launchEnv: { npm_config_registry: 'https://registry.npmjs.org/', ZCC_FAKE_PROVIDER: '1' } });
+test.use({ initialConfig: { sponsorPromptDismissed: true, pluginFolderInstallEnabled: true }, launchEnv: { npm_config_registry: 'https://registry.npmjs.org/', ZCC_FAKE_PROVIDER: '1' } });
 
 test('packaged CLI creates, exercises, reloads, and diagnoses a plugin in built Electron', async ({ app: initialApp, home }) => {
   test.setTimeout(240_000);

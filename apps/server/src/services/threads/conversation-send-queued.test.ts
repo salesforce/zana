@@ -5,11 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   archiveConversationThread, createConversationThread, createDeferredThreadMessage, createEnvironment,
   getDeferredThreadMessage, listDeferredThreadMessages, markDeferredThreadMessageDispatching,
-  markDeferredThreadMessageFailed, openDatabase, upsertHost, updateConversationThreadStatus, type ZccDatabase
+  markDeferredThreadMessageFailed, openDatabase, setConversationProviderThreadId, upsertHost, updateConversationThreadStatus, type ZccDatabase
 } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { ThreadCreateError } from '../../http/thread-create.js';
-import { sendDeferredConversationMessage, retryDueConversationSends, flushDeferredConversationMessages } from './conversation-deferred-messages.js';
+import {
+  DeferredPermissionPolicyWait, flushDeferredConversationMessages, flushHeldConversationSteers, retryDueConversationSends,
+  sendDeferredConversationMessage
+} from './conversation-deferred-messages.js';
 
 let db: ZccDatabase;
 let dir: string;
@@ -164,5 +167,49 @@ describe('automatic queue recovery', () => {
     await retryDueConversationSends(context, flush, 20000);
     expect(flush).not.toHaveBeenCalled();
     expect(getDeferredThreadMessage(db, row)?.status).toBe('failed');
+  });
+});
+
+
+describe('permission change applying at delivery (G8/D9)', () => {
+  const waiting = async () => { throw new DeferredPermissionPolicyWait(); };
+
+  it('flush keeps every claimed message queued with its payload untouched and reports the delay', async () => {
+    const first = queue({ groupBoundaryId: 'g' });
+    const second = queue({ groupBoundaryId: 'g' });
+    const result = await flushDeferredConversationMessages(context, threadId, waiting);
+    expect(result).toEqual({ flushed: 0, delayed: 'permission-applying' });
+    for (const row of [first, second]) {
+      expect(getDeferredThreadMessage(db, { threadId, id: row.id })).toMatchObject({ status: 'queued', payload: row.payload, failureReason: null });
+    }
+    // The next drain after the change settles delivers it.
+    const deliver = vi.fn(async () => undefined);
+    expect(await flushDeferredConversationMessages(context, threadId, deliver)).toEqual({ flushed: 2 });
+    expect(listDeferredThreadMessages(db, threadId)).toEqual([]);
+  });
+
+  it('forced flush keeps the message queued and answers 409 settings_applying', async () => {
+    const row = queue();
+    await expect(flushDeferredConversationMessages(context, threadId, waiting, { force: true }))
+      .rejects.toMatchObject({ status: 409, code: 'settings_applying' });
+    expect(getDeferredThreadMessage(db, { threadId, id: row.id })).toMatchObject({ status: 'queued', payload: row.payload });
+  });
+
+  it('Send now keeps the message queued (not failed) and answers 409 settings_applying', async () => {
+    const row = queue();
+    await expect(sendDeferredConversationMessage(context, threadId, row.id, waiting))
+      .rejects.toMatchObject({ status: 409, code: 'settings_applying' });
+    expect(getDeferredThreadMessage(db, { threadId, id: row.id })).toMatchObject({ status: 'queued', payload: row.payload, failureReason: null });
+  });
+
+  it('held steers stay queued as steers while applying', async () => {
+    updateConversationThreadStatus(db, threadId, 'active');
+    setConversationProviderThreadId(db, threadId, 'prov-1');
+    const row = queue({ payload: JSON.stringify({ ...payload, mode: 'steer' }) });
+    expect(await flushHeldConversationSteers(context, threadId, waiting)).toBe(0);
+    expect(getDeferredThreadMessage(db, { threadId, id: row.id })).toMatchObject({ status: 'queued', payload: row.payload });
+    const deliver = vi.fn(async () => undefined);
+    expect(await flushHeldConversationSteers(context, threadId, deliver)).toBe(1);
+    expect(deliver).toHaveBeenCalledOnce();
   });
 });

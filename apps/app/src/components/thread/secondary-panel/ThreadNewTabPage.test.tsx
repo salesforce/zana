@@ -109,7 +109,7 @@ describe('ThreadNewTabPage', () => {
     expect(screen.queryByRole('region', { name: 'Thread storage' })).toBeNull();
   });
 
-  it('lists New agent only for hosts that can open one', () => {
+  it('lists New Chat only for hosts that can open one', () => {
     const onOpenAgent = vi.fn();
     const view = render(<ThreadNewTabPage projectId={null} cwd={null} onOpenFile={vi.fn()}
       onOpenBrowser={vi.fn()} onOpenPlugin={vi.fn()} onOpenAgent={onOpenAgent} />);

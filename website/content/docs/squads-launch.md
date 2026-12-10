@@ -33,7 +33,7 @@ Attached image paths are added to the goal, so a goal can pass the limit after y
 
 This is the main path.
 
-1. Open **New agent** and choose **Squad** in the **Launch mode** switcher. The dialog is titled "New squad". The switcher shows **Squad** when Squad mode is on in Settings (the **Squad** checkbox under Launch surfaces) and at least one Squad exists.
+1. Open **New Chat** and choose **Squad** in the **Launch mode** switcher. The dialog is titled "New squad". The switcher shows **Squad** when Squad mode is on in Settings (the **Squad** checkbox under Launch surfaces) and at least one Squad exists.
 2. Describe the goal in the text box. It is required.
 3. Pick the Squad.
 4. Choose **Squad planning**.

@@ -10,9 +10,12 @@ import { createServer } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
+
+const MODEL_CLI = fileURLToPath(new URL('./fixtures/claude-model-cli.cjs', import.meta.url));
 
 // Runs the injected hook commands as the CLI would, and records every other
 // typed line (bracketed-paste markers stripped) in typed.log.
@@ -23,6 +26,7 @@ const { spawnSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.1.296 (Claude Code)'); process.exit(0); }
+if (args.includes('--input-format')) { require(${JSON.stringify(MODEL_CLI)}); return; }
 if (args.includes('--print')) { console.log('Probe'); process.exit(0); }
 const at = args.indexOf('--settings');
 const hooks = (at >= 0 ? JSON.parse(args[at + 1]) : { hooks: {} }).hooks || {};

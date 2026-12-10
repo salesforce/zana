@@ -1,10 +1,11 @@
 import { PREVIEW_TARGET, PREVIEW_PATH, parsePreviewLabel, machinePreviewKey, previewPathAllowed } from '../relay/mobile/preview-policy.mjs';
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { createRelay } from '../relay/mobile/server.mjs';
 import { createConnectApi, json, readCookie, readJson } from './http.mjs';
 import { ConnectError } from './registry.mjs';
-import { dispatchPluginRequest } from './plugin-dispatch.mjs';
+import { dispatchPluginRequest, dispatchWorkspaceRequest } from './plugin-dispatch.mjs';
 import { createBrowserAccess, BROWSER_COOKIE, STATE_COOKIE, browserCookie } from './browser-access.mjs';
 import { addressError } from './addresses.mjs';
 import { isMachinePath, MACHINE_CREDENTIAL_HEADER, MACHINE_HOST_HEADER, MACHINE_INSTANCE_HEADER } from '../relay/mobile/machine-routes.mjs';
@@ -12,7 +13,7 @@ import { isMachinePath, MACHINE_CREDENTIAL_HEADER, MACHINE_HOST_HEADER, MACHINE_
 const principalKey = Symbol('connectPrincipal');
 const rejectSocket = (socket, status) => socket.end(`HTTP/1.1 ${status} Rejected\r\nConnection: close\r\n\r\n`);
 
-export function createConnectGateway({ registry, db, sessionSecret, allowLocal = false, maxTunnels = 128, checkIntervalMs = 5000, reconnectGraceMs = 8000 }) {
+export function createConnectGateway({ registry, db, sessionSecret, artifacts, projectFiles, allowLocal = false, relayEnabled = false, maxTunnels = 128, checkIntervalMs = 5000, reconnectGraceMs = 8000 }) {
   const accountOrigin = new URL(registry.accountUrl);
   const browser = createBrowserAccess(db, registry);
   const navigation = req => req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
@@ -46,7 +47,18 @@ export function createConnectGateway({ registry, db, sessionSecret, allowLocal =
     for (const [ws, value] of visitors) if ((kind === 'device' && value.kind === 'device' && value.deviceId === id) || (kind === 'machine' && value.kind === 'machine' && value.id === id) || (kind === 'server' && value.serverId === id)) ws.close(1008, 'Access revoked');
     for (const [res, value] of responses) if ((kind === 'device' && value.kind === 'device' && value.deviceId === id) || (kind === 'machine' && value.kind === 'machine' && value.id === id) || (kind === 'server' && value.serverId === id)) res.destroy();
   };
-  const api = createConnectApi({ registry, db, sessionSecret, onRevoke });
+  async function ownedTunnel(accountId, serverId) {
+    if (!relayEnabled) throw new ConnectError('computer_offline', 503);
+    const [server] = await db.query('SELECT * FROM connect_servers WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL', [serverId, accountId]);
+    const entry = entries.get(serverId);
+    if (!server || !entry || entry.server.credential_hash !== server.credential_hash || !entry.relay.connected() || closed) throw new ConnectError('computer_offline', 503);
+    return { relay: entry.relay, origin: registry.serverUrl(server.label) };
+  }
+  async function workspaceRequest(accountId, serverId, payload) {
+    const { relay, origin } = await ownedTunnel(accountId, serverId);
+    return dispatchWorkspaceRequest(relay, origin, payload);
+  }
+  const api = createConnectApi({ registry, db, sessionSecret, artifacts, projectFiles, onRevoke, workspaceRequest });
   const hostLabel = req => {
     const host = String(req.headers.host ?? '');
     for (const domain of [registry.domain, registry.browserDomain]) {
@@ -67,10 +79,12 @@ export function createConnectGateway({ registry, db, sessionSecret, allowLocal =
     ...(!['GET', 'HEAD'].includes(req.method) ? { body: Readable.toWeb(req), duplex: 'half' } : {})
   });
   const reply = async (response, res) => {
+    if (res.destroyed) { await response.body?.cancel(); return; }
     const headers = Object.fromEntries(response.headers);
     if (response.headers.has('set-cookie')) headers['set-cookie'] = response.headers.getSetCookie();
     res.writeHead(response.status, headers);
-    res.end(Buffer.from(await response.arrayBuffer()));
+    if (response.body) await pipeline(Readable.fromWeb(response.body), res);
+    else res.end();
   };
   const redirect = (location, cookies = []) => new Response(null, { status: 303, headers: [ ['location', location], ['cache-control', 'no-store'], ['referrer-policy', 'no-referrer'], ...cookies.map(cookie => ['set-cookie', cookie]) ] });
   // Alias authorization happens first. Only this trusted routing layer may map
@@ -177,10 +191,8 @@ export function createConnectGateway({ registry, db, sessionSecret, allowLocal =
     async dispatchPlugin({ accountId, serverId, pluginId, payload, timeoutMs }) {
       // Called only by authenticated in-process integrations. Resolve ownership
       // from the authoritative store on every request, including after reconnect.
-      const rows = await db.query('SELECT * FROM connect_servers WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL', [serverId, accountId]);
-      const server = rows[0]; const entry = entries.get(serverId);
-      if (!server || !entry || entry.server.credential_hash !== server.credential_hash || !entry.relay.connected() || closed) throw new ConnectError('computer_offline', 503);
-      return dispatchPluginRequest(entry.relay, registry.serverUrl(server.label), pluginId, payload, timeoutMs);
+      const { relay, origin } = await ownedTunnel(accountId, serverId);
+      return dispatchPluginRequest(relay, origin, pluginId, payload, timeoutMs);
     },
     matches: req => apiPath(req) || String(req.headers.host ?? '').endsWith(`.${registry.domain}`) ||
       (req.headers.host !== accountOrigin.host && (addressError(hostLabel(req)) === null || !!parsePreviewLabel(hostLabel(req)))),
@@ -192,6 +204,7 @@ export function createConnectGateway({ registry, db, sessionSecret, allowLocal =
           const key = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',').at(-1).trim().slice(0, 100);
           return await reply(await api.dispatch(toRequest(req), key), res);
         }
+        if (!relayEnabled) throw new ConnectError('remote_access_disabled', 503);
         const server = await getServer(req);
         const preview = parsePreviewLabel(hostLabel(req)) ? previewFor(req, server) : null;
         const path = (req.url ?? '/').split('?')[0];
@@ -253,6 +266,7 @@ export function createConnectGateway({ registry, db, sessionSecret, allowLocal =
     },
     async handleUpgrade(req, socket, head) {
       try {
+        if (!relayEnabled) throw new ConnectError('remote_access_disabled', 503);
         if (!trusted(req) || closed) throw new ConnectError('untrusted_origin', 403);
         const server = await getServer(req);
         if (req.url === PREVIEW_PATH && !parsePreviewLabel(hostLabel(req))) {

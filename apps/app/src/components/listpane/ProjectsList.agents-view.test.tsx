@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   projects: [] as Project[],
   terminals: {} as Record<string, TerminalSession[]>,
   threads: [] as ThreadListItem[],
+  bots: [] as { conversationThreadIds?: string[] }[],
   hideIdleProjects: false,
   selectedProjectId: null as string | null,
   scopedProjectId: null as string | null,
@@ -23,6 +24,7 @@ const h = vi.hoisted(() => ({
   creators: [] as import('@zana-ai/zcc-plugin-sdk').PluginCreateProjectActionRegistration[]
 }));
 
+vi.mock('../../lib/profile-bots.js', () => ({ useProfileBotDirectory: () => ({ bots: h.bots }) }));
 vi.mock('../setup/useSetupNavigation.js', () => ({ useSetupNavigation: () => h.openSetup }));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => h.hosts }));
 
@@ -61,7 +63,6 @@ vi.mock('../agentCardActions.js', () => ({
 vi.mock('../threadCardActions.js', () => ({
   useThreadCardActions: () => ({ menu: null, setMenu: vi.fn() }),
   ThreadCardMenu: () => null,
-  ThreadArchiveQuickAction: () => null,
   openThreadMenu: vi.fn()
 }));
 vi.mock('../ListPaneResizer.js', () => ({ ListPaneResizer: () => null }));
@@ -150,6 +151,7 @@ beforeEach(() => {
   localStorage.clear();
   h.openSetup.mockClear();
   h.creators = [];
+  h.bots = [];
   h.hosts = [];
   h.hideIdleProjects = false;
   h.projectExpanded = {};
@@ -537,4 +539,12 @@ it('keeps collapsed Default Project and primary machine collapsed when hosts hyd
   h.threads = [{ ...thread('t-local', 'default', 'Local thread', 100), hostId: 'host-primary-uuid' }];
   rerender(<MemoryRouter><ProjectsList placement="sidebar" /><LocationProbe /></MemoryRouter>);
   expect(screen.queryByRole('button', { name: 'Local thread' })).toBeNull();
+});
+
+it('removes only conversations represented in the sidebar bot collection', () => {
+  h.bots = [{conversationThreadIds: ['t1']}, {}];
+  h.projectExpanded = {p1: true, p2: true};
+  renderList();
+  expect(screen.queryByText('Check my ticket')).toBeNull();
+  expect(screen.getByText('Next steps')).toBeTruthy();
 });

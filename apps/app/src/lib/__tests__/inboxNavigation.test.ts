@@ -42,6 +42,9 @@ vi.mock('../product-client.js', () => ({
   }
 }));
 
+const botNavigation = vi.hoisted(() => ({ resolveBotReply: vi.fn(), openBotReply: vi.fn() }));
+vi.mock('../bot-reply-notifications.js', () => botNavigation);
+
 function makeEntry(overrides: Partial<InboxEntry> = {}): InboxEntry {
   return {
     id: 'entry-1',
@@ -111,8 +114,8 @@ describe('focusInboxEntry', () => {
     const entry = makeEntry();
     focusInboxEntry(entry);
 
-    expect(profiles.profileForAttention).not.toHaveBeenCalled();
-    expect(profiles.openProfileLocation).not.toHaveBeenCalled();
+    expect(profiles.profileForAttention).toHaveBeenCalledWith('', 'proj-1');
+    expect(profiles.openProfileLocation).toHaveBeenCalledWith('engineering', '/inbox');
     expect(useUi.getState().selectedProjectId).toBe('proj-1');
     expect(useUi.getState().nav).toBe('inbox');
     expect(useInboxSelection.getState().selectedEntryId).toBe('entry-1');
@@ -120,8 +123,6 @@ describe('focusInboxEntry', () => {
   });
 
   it('opens the owning view for a notification when Custom views is enabled', async () => {
-    const { useData } = await import('../../store.js');
-    useData.setState({ customViewsEnabled: true });
     const { focusInboxEntry } = await import('../inboxNavigation.js');
     focusInboxEntry(makeEntry());
     expect(profiles.openProfileLocation).toHaveBeenCalledWith('engineering', '/inbox');
@@ -212,5 +213,49 @@ describe('focusInboxEntry', () => {
 
     expect(useUi.getState().nav).toBe('inbox');
     expect(useInboxSelection.getState().selectedEntryId).toBe('entry-1');
+  });
+
+  describe('bot reply notification routing', () => {
+    const botEntry = makeEntry({ origin: { threadId: 'conversation' } });
+    beforeEach(async () => {
+      vi.clearAllMocks();
+      Object.defineProperty(window, 'location', { value: { href: 'https://zana.test/inbox' } });
+      const { useThreads } = await import('../../thread-store.js');
+      useThreads.setState({ threads: [{ id: 'conversation', projectId: botEntry.projectId, originPluginId: 'bots' } as import('../../thread-store.js').ThreadListItem] });
+    });
+
+    it('opens the matching bot reply and marks the notification as read', async () => {
+      const reply = { projectId: botEntry.projectId, threadId: 'conversation', homeId: 'home' };
+      botNavigation.resolveBotReply.mockResolvedValue(reply);
+      botNavigation.openBotReply.mockReturnValue(true);
+      const { focusInboxEntry } = await import('../inboxNavigation.js');
+      const { useInboxRead } = await import('../../store.js');
+      focusInboxEntry(botEntry);
+      await vi.waitFor(() => expect(useInboxRead.getState().readIds[botEntry.id]).toBe(true));
+      expect(botNavigation.openBotReply).toHaveBeenCalledWith(reply);
+    });
+
+    it.each(['offline', 'foreign project', 'router unavailable'])('lands on the original inbox entry when %s', async reason => {
+      if (reason === 'offline') botNavigation.resolveBotReply.mockRejectedValue(new Error('Offline'));
+      else botNavigation.resolveBotReply.mockResolvedValue({ projectId: reason === 'foreign project' ? 'other' : botEntry.projectId });
+      botNavigation.openBotReply.mockReturnValue(false);
+      const { focusInboxEntry } = await import('../inboxNavigation.js');
+      const { useInboxSelection } = await import('../../store.js');
+      focusInboxEntry(botEntry);
+      await vi.waitFor(() => expect(useInboxSelection.getState().selectedEntryId).toBe(botEntry.id));
+      expect(botNavigation.openBotReply).toHaveBeenCalledTimes(reason === 'router unavailable' ? 1 : 0);
+    });
+
+    it.each(['navigate', 'new notification'])('ignores a slow reply lookup after %s', async change => {
+      let finish!: (reply: object) => void;
+      botNavigation.resolveBotReply.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+      const { focusInboxEntry } = await import('../inboxNavigation.js');
+      focusInboxEntry(botEntry);
+      if (change === 'navigate') window.location.href += '/other';
+      else focusInboxEntry(makeEntry({ id: 'new-entry' }));
+      finish({ projectId: botEntry.projectId });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(botNavigation.openBotReply).not.toHaveBeenCalled();
+    });
   });
 });

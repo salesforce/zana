@@ -44,7 +44,7 @@ function App() {
    <div className="agents-board-toolbar">
     <div className="agents-view-toggle">{[LayoutGrid,List,Workflow].map((Icon,i)=><button key={i} className={'agents-view-toggle-btn '+(i===0?'active':'')}><Icon size={14}/>{i===2&&<span className="agents-view-toggle-label">Canvas</span>}</button>)}</div>
     <div className="agents-view-toggle"><button className="agents-view-toggle-btn"><Calendar size={14}/></button></div>
-    <button className="btn primary agents-board-new"><Plus size={14}/><span className="agents-board-btn-label">New agent</span></button>
+    <button className="btn primary agents-board-new"><Plus size={14}/><span className="agents-board-btn-label">New Chat</span></button>
     <div className="agents-board-filter"><Search size={12} className="agents-board-filter-icon"/><input placeholder="Filter by project or task…"/></div>
    </div>
    <div className="agents-board-content"><MobileAgentBoard lanes={lanes} renderLane={renderLane}/></div>

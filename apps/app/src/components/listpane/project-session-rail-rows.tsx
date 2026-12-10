@@ -4,7 +4,6 @@ import { ThreadProcessBadge } from '../ThreadProcessBadge.js';
 import type { TerminalSession } from '@zana-ai/zcc-domain/product';
 import { profileIcon } from '../../lib/profileIcon.js';
 import { AgentDeleteQuickAction } from '../agentCardActions.js';
-import { ThreadArchiveQuickAction } from '../threadCardActions.js';
 import { usePaneContentSplitDrag, useThreadRowSplitDrag } from '../sidebar/useThreadRowSplitDrag.js';
 import { usePaneContentSplitIndicator } from '../sidebar/paneContentSplitIndicator.js';
 import { SplitPaneMiniMap } from '../sidebar/SplitPaneMiniMap.js';
@@ -168,7 +167,6 @@ export function ProjectThreadRailRow({
           <SplitPaneMiniMap slots={indicator.miniMap} label={`${title} split position`} />
         ) : null}
       </button>
-      <ThreadArchiveQuickAction thread={thread} />
       <button type="button" className="project-terminal-more" aria-label={`Actions for ${title}`}
         onPointerDown={event => event.stopPropagation()} onClick={onContextMenu}>
         <MoreHorizontal size={13} aria-hidden="true" />

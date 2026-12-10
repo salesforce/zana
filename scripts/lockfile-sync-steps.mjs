@@ -5,10 +5,11 @@
  * the CI job runs it before any `node_modules` exist.
  */
 import { join } from 'node:path';
+import { PUBLIC_REGISTRY } from './lockfile-registry.mjs';
 
 // The image installs from the public registry (see website/Dockerfile), so new
-// lockfile entries should not resolve to a corporate mirror.
-export const PUBLIC_REGISTRY = 'https://registry.npmjs.org/';
+// lockfile entries must not resolve to a private mirror (see lockfile-registry.mjs).
+export { PUBLIC_REGISTRY };
 
 /**
  * `hardened` is for untrusted checkouts: `--ignore-pnpmfile` stops a

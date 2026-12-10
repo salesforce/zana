@@ -204,8 +204,10 @@ describe('host hub callbacks', () => {
     expect(h.reconcile).not.toHaveBeenCalled();
     expect(h.flushDue).not.toHaveBeenCalled();
   });
-  it('onHostConnected on an execution host reconciles, flushes, prewarms host-scoped model catalogs and swallows failures', async () => {
-    const ctx = make();
+  it('onHostConnected on an execution host reconciles, flushes, prewarms chosen host-scoped model catalogs and swallows failures', async () => {
+    // Only providers some project (or the app) uses as its default are warmed.
+    const projects = { list: () => ['host-ok', 'host-bad-bridge', 'host-bad-read', 'local-prov'].map((id) => ({ id: `p-${id}`, name: id, path: '/x', defaultThreadProviderId: id })) } as any;
+    const ctx = make({ projects });
     upsertHost(ctx.db, { id: 'exec-h', name: 'exec', hostKeyHash: 'k', enrollmentCapability: 'execution' });
     h.reconcile.mockRejectedValue(new Error('boom'));
     h.flushDue.mockRejectedValue(new Error('boom'));
@@ -214,7 +216,8 @@ describe('host hub callbacks', () => {
       { id: 'no-models' },
       { id: 'host-ok', models: { scope: 'host' } },
       { id: 'host-bad-bridge', models: { scope: 'host' } },
-      { id: 'host-bad-read', models: { scope: 'host' } }
+      { id: 'host-bad-read', models: { scope: 'host' } },
+      { id: 'host-unchosen', models: { scope: 'host' } }
     ];
     h.bridgeLaunch.mockImplementation((id: string) => {
       if (id === 'host-bad-bridge') throw new Error('plugin still building');

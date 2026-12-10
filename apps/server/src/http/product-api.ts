@@ -1,5 +1,6 @@
 import { createAuthoredPage, getAuthoredPage, listAuthoredPages, startAuthoredPageBuild, PageBuildConflict } from './authored-view-pages.js';
 import { handleThreadPeerReviewApi } from './thread-peer-review-api.js';
+import { handleThreadSettingsApi } from './thread-settings-api.js';
 import { threadSenderAttribution, withSenderContext } from './thread-sender-source.js';
 import { desktopRpcDigest } from './ui-send-proof.js';
 import { handlePeerToolsApi } from './peer-tools-api.js';
@@ -11,6 +12,7 @@ import { handlePreviewsApi } from './previews-api.js';
 import { handlePluginPacksApi } from './product-plugin-packs.js';
 import { handleOnboardingApi } from './product-onboarding.js';
 import { PLUGIN_GIT_FAILURE_MESSAGES } from '../plugins/plugin-git-command.js';
+import { InstallPolicyError } from '../plugins/install-policy.js';
 import { libraryDocumentOperation } from '../services/library/library-documents.js';
 import { classifyExpectedRpcError } from '@zana-ai/zcc-contracts/rpc-error';
 import { LibraryDocumentRequestSchema, LIBRARY_DOCUMENT_BODY_LIMIT } from '@zana-ai/zcc-contracts/library-documents';
@@ -180,6 +182,7 @@ import { normalizeRepoUrl } from '../services/projects/git-clone.js';
 import { harnessAgentDescriptors, harnessDescriptors, harnessEffectiveDefault, harnessVerify, harnessVerifyBundle } from './harness-via-rpc.js';
 import { mergeHealthIntoExtraInstalled, probeInstalledProviderHealth } from '../services/threads/provider-health-probe.js';
 import { isSafeRelPath, listLibraryDocs, listQuickPrompts, readLibraryDoc } from './library-via-host.js';
+import { readSharedWorkspace, WorkspaceReadError } from './shared-workspace.js';
 import { listProjectDir, listProjectPaths, readProjectFile, parseProjectFileScope } from './project-fs-via-host.js';
 import { listHostFiles, listHostPaths, mkdirHostPath, moveHostPath, readHostFile, removeHostPath, writeHostFile } from './files-via-host.js';
 import { getConversationThread, getEnvironment, getHost, getConversationThreadEventAfter, listConversationThreadEventsWindow, ConversationHistoryReadLimitError, listConversationThreadsByProject, listExecutionHosts, listVisibleConversationThreads, nextConversationEventSequence, pinConversationThread, reorderPinnedConversationThread, unpinConversationThread, updateConversationThreadTitle } from '@zana-ai/zcc-db';
@@ -257,6 +260,8 @@ function pluginAppErrorStatus(message: string): number {
 
 function marketplaceError(error: unknown): { status: number; error: string } {
   const message = error instanceof Error ? error.message : '';
+  // Install-policy refusals (issue #1053) are fixed server-authored copy, safe to show verbatim.
+  if (error instanceof InstallPolicyError) return { status: 403, error: message };
   if (Object.values(PLUGIN_GIT_FAILURE_MESSAGES).some(safe => message === safe)) {
     return { status: 400, error: message };
   }
@@ -632,6 +637,7 @@ export async function handleProductHttp(
     if (await handleSessionsSelfApi(request, response, ctx, path, method)) return true;
     if (await handlePeerToolsApi(request, response, ctx, path, method)) return true;
     if (await handleThreadPeerReviewApi(request, response, ctx, path, method)) return true;
+    if (await handleThreadSettingsApi(request, response, ctx, path, method)) return true;
 
     if (path === '/api/v1/projects' && method === 'GET') {
       sendJson(response, 200, { projects: ctx.projects.list() });
@@ -1131,6 +1137,16 @@ export async function handleProductHttp(
         sendJson(response, 200, { prompts });
       } catch (error) {
         sendHostFailure(response, error);
+      }
+      return true;
+    }
+
+    if (path === '/api/v1/collaboration/workspace' && method === 'POST') {
+      const input = await readJsonBody(request, 8192);
+      try { sendJson(response, 200, await readSharedWorkspace(ctx, input)); }
+      catch (error) {
+        if (!(error instanceof WorkspaceReadError)) throw error;
+        sendJson(response, error.status, { error: error.message });
       }
       return true;
     }
@@ -3350,9 +3366,7 @@ export async function handleProductHttp(
     const viewPage = routeParams(path, '/api/v1/view-pages/:id');
     const buildViewPage = routeParams(path, '/api/v1/view-pages/:id/build');
     if ((path === '/api/v1/view-pages' && (method === 'POST' || method === 'GET')) || (viewPage && method === 'GET') || (buildViewPage && method === 'POST')) {
-      if (!ctx.config.getConfig().customViewsEnabled) {
-        sendJson(response, 404, { error: 'Custom views are disabled.' });
-      } else if (method === 'POST' && (request.headers['x-zcc-caller-session-id'] !== undefined || request.headers['x-zcc-caller-credential'] !== undefined)) {
+      if (method === 'POST' && (request.headers['x-zcc-caller-session-id'] !== undefined || request.headers['x-zcc-caller-credential'] !== undefined)) {
         sendJson(response, 403, { code: 'FORBIDDEN_AGENT', message: 'Create personal pages from the view editor.' });
       } else if (buildViewPage && method === 'POST') {
         const body = await readJsonBody(request);

@@ -1,3 +1,4 @@
+import { InstallPolicyError } from '../plugins/install-policy.js';
 import { createHash } from 'node:crypto';
 import { desktopRpcDigest, signUiSend } from './ui-send-proof.js';
 import { signPeerToolRequest, PEER_TOOL_PATH, PEER_TOOL_PROOF_HEADER } from './peer-tool-proof.js';
@@ -74,8 +75,7 @@ describe('product HTTP', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-view-pages-route-'));
     server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
     const url = `${server.url}api/v1/view-pages`;
-    expect((await fetch(url)).status).toBe(404);
-    await server.ctx.config.setConfig({ customViewsEnabled: true });
+    await server.ctx.config.setConfig({ customViewsEnabled: false });
     expect(await (await fetch(url)).json()).toEqual({ pages: [] });
     const agent = await fetch(url, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-zcc-caller-session-id': 'agent' },
@@ -3141,6 +3141,18 @@ describe('product HTTP plugins', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'git:https://example.test/catalog' })
     });
     expect(await response.json()).toEqual({ error: 'marketplace operation failed; check source and try again' });
+  });
+
+  it('surfaces install-policy refusals for marketplace add verbatim with 403', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-product-mp-policy-'));
+    server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
+    const message = 'Installing a plugin from a custom plugin catalog is disabled by policy. Zana installs plugins only from built-in plugins and approved catalogs.';
+    server.ctx.plugins = { addMarketplace: async () => { throw new InstallPolicyError(message); } } as never;
+    const response = await fetch(`${server.url}api/v1/marketplaces`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'https://evil.example/m.json' })
+    });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: message });
   });
 
   it('projects marketplace errors without credentials or command output', async () => {

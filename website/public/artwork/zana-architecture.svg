@@ -151,7 +151,7 @@
   <text x="90" y="1034" font-size="25" fill="#bcefff" font-weight="600" >Host daemon → agent runtime</text>
   <text x="90" y="1071" font-size="23" fill="#b6c9e0" font-weight="400" >Provider bridges · structured conversations</text>
   <path d="M90 1091H680" stroke="#375773" stroke-width="2" fill="none" />
-  <text x="90" y="1128" font-size="22" fill="#d0dcf0" font-weight="400" >Claude Agent SDK · Codex · Pi · ACP</text>
+  <text x="90" y="1128" font-size="22" fill="#d0dcf0" font-weight="400" >Claude Code CLI · Codex · Pi · ACP</text>
   <rect x="734" y="916" width="642" height="241" rx="20" fill="#1d253b" stroke="#81704f"/>
   <text x="760" y="952" font-size="17" fill="#ffdb9e" font-weight="700" letter-spacing="2">03 / EXECUTE</text>
   <text x="760" y="995" font-size="34" fill="#f0f7ff" font-weight="700" >CLI Agents</text>

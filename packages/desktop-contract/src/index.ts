@@ -1,4 +1,5 @@
 export { IPC } from './ipc.js';
+export type { ProjectAssetsApi, AssetCatalog, AssetDirectory, AssetOrganization, AssetProject, AssetThreadFile } from './project-assets.js';
 export type { RuntimePerformanceSnapshot, RuntimeProcessSample } from './performance.js';
 export type { CcApi, HostBootstrapEvent, PluginApprovalSheetRequest, PluginApprovalSheetResult, PluginViewTarget, ProjectFileScope, ThreadViewTarget, ZccDesktopApi } from './cc-api.js';
 export {

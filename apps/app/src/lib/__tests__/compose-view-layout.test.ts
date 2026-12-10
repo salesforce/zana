@@ -5,7 +5,7 @@ import { parseViewProfilePreferences } from '@zana-ai/zcc-domain';
 import { copyViewLayout, includesViewProvider, settingsForViewProvider } from '../compose-view-layout.js';
 import type { ProfileBotDirectory } from '../profile-bots.js';
 import { layoutDestinations, profileDestinations } from '../profile-destinations.js';
-import { ENGINEERING, localProfilePreferences, profileCatalogue, saveViewProfile, type ViewProfile } from '../view-profiles.js';
+import { DEFAULT_VIEW, localProfilePreferences, profileCatalogue, saveViewProfile, type ViewProfile } from '../view-profiles.js';
 import { pluginWorkModes } from '../work-mode.js';
 
 const panels: PluginNavPanelRegistration[] = ['sales', 'support'].map(id => ({
@@ -16,14 +16,15 @@ const panels: PluginNavPanelRegistration[] = ['sales', 'support'].map(id => ({
 const modes = pluginWorkModes(panels);
 const directory: ProfileBotDirectory = { providers: [], bots: [], errors: [], loading: false, refresh() {} };
 const rowsFor = (profile: ViewProfile) => profileDestinations(profile, modes.find(mode => mode.key === profile.provider), panels, []);
-const starter = (id: string) => profileCatalogue(modes).find(view => view.id === 'records/' + id)!;
+const starter = (id: string): ViewProfile => ({ id: 'records/' + id, provider: 'records/' + id, name: id,
+  home: 'queue', destinations: [{ id: 'queue', visible: true }, { id: 'app:inbox', visible: true }], showContext: true });
 function saveCopy(source: ViewProfile, target: ViewProfile) {
   const draft = copyViewLayout(source, target, rowsFor, directory);
   const copy = { ...target, id: 'local-copy', home: draft.home, destinations: layoutDestinations(draft.rows, draft.home),
     pinnedBots: draft.pins, connectionId: draft.connectionId, providerSettings: draft.providerSettings, showContext: draft.context };
   saveViewProfile(copy);
   expect(parseViewProfilePreferences(localProfilePreferences())?.entries[copy.id]).toBeDefined();
-  return profileCatalogue(modes).find(view => view.id === copy.id)!;
+  return profileCatalogue().find(view => view.id === copy.id)!;
 }
 
 beforeEach(() => localStorage.clear());
@@ -54,29 +55,35 @@ describe('copy a layout across providers', () => {
     expect(includesViewProvider({ ...copy, destinations: [{ id: 'section:records/sales', visible: false }] }, 'records/sales')).toBe(false);
     expect(settingsForViewProvider(copy, 'third/mode')).toEqual({});
   });
+  it('copies the Basic sidebar order across providers without losing built-in sections', () => {
+    const source = { ...starter('sales'), basicSidebarOrder: ['queue', 'basic-section:conversations', 'mode:records/support/queue'] };
+    expect(copyViewLayout(source, starter('support'), rowsFor, directory).basicSidebarOrder)
+      .toEqual(['mode:records/sales/queue', 'basic-section:conversations', 'queue']);
+  });
+
   it('adopts implicit context from a source section when the target previously hid it', () => {
     const sales = starter('sales');
     const source = { ...sales, destinations: [...sales.destinations, { id: 'section:records/support', visible: true }] };
     expect(saveCopy(source, { ...starter('support'), showContext: false }).showContext).toBe(true);
   });
   it('persists copies to and from Engineering without manufacturing a plugin connection for the host', () => {
-    const nativeCopy = saveCopy(ENGINEERING, starter('sales'));
+    const nativeCopy = saveCopy(DEFAULT_VIEW, starter('sales'));
     expect(nativeCopy.providerSettings).toEqual({});
-    expect(nativeCopy.home).toBe(ENGINEERING.home);
+    expect(nativeCopy.home).toBe(DEFAULT_VIEW.home);
     const sales = { ...starter('sales'), connectionId: 'source', showContext: false };
-    const borrowed = saveCopy(sales, ENGINEERING);
+    const borrowed = saveCopy(sales, DEFAULT_VIEW);
     expect(borrowed.home).toBe('mode:records/sales/queue');
     expect(borrowed.providerSettings?.['records/sales']?.connectionId).toBe('source');
     expect(borrowed.destinations.find(row => row.id === 'collection:projects')?.visible).toBe(false);
   });
   it('resolves suggested pins once, and preserves explicit pins while the directory is unavailable', () => {
     const source = starter('sales');
-    expect(copyViewLayout(source, ENGINEERING, rowsFor, { ...directory, bots: [
+    expect(copyViewLayout(source, DEFAULT_VIEW, rowsFor, { ...directory, bots: [
       { id: 'prep', contributorId: 'helpers', name: 'Prep', projectId: 'p', suggestedProfiles: [source.provider] },
     ] }).pins).toEqual([{ contributorId: 'helpers', botId: 'prep' }]);
     for (const status of [{ loading: true }, { errors: ['helpers'] }]) {
-      expect(() => copyViewLayout(source, ENGINEERING, rowsFor, { ...directory, ...status })).toThrow(/bot list/);
-      expect(copyViewLayout({ ...source, pinnedBots: [] }, ENGINEERING, rowsFor, { ...directory, ...status }).pins).toEqual([]);
+      expect(() => copyViewLayout(source, DEFAULT_VIEW, rowsFor, { ...directory, ...status })).toThrow(/bot list/);
+      expect(copyViewLayout({ ...source, pinnedBots: [] }, DEFAULT_VIEW, rowsFor, { ...directory, ...status }).pins).toEqual([]);
     }
   });
 });

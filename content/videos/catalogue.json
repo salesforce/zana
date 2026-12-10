@@ -88,14 +88,14 @@
       "fileName": "zana-everywhere.mp4",
       "silent": false,
       "src": {
-        "path": "content/videos/media/zana-everywhere-68984ec80817728af760dfd09f91beb5998f93203db489816aba8788a52b206c.mp4",
-        "sha256": "68984ec80817728af760dfd09f91beb5998f93203db489816aba8788a52b206c",
-        "bytes": 4378215
+        "path": "content/videos/media/zana-everywhere-ea8d8ae4be098838b583d5ce41515c6b01f16c37df88818a4aa6b1528bc37358.mp4",
+        "sha256": "ea8d8ae4be098838b583d5ce41515c6b01f16c37df88818a4aa6b1528bc37358",
+        "bytes": 4373785
       },
       "poster": {
-        "path": "content/videos/media/zana-everywhere-dc8b68427d418c1fd9cdf085729336fa38447d027af5b5aebaf586e32496b6ce.jpg",
-        "sha256": "dc8b68427d418c1fd9cdf085729336fa38447d027af5b5aebaf586e32496b6ce",
-        "bytes": 90629
+        "path": "content/videos/media/zana-everywhere-d39236086eb95abad46413e12dac6c659254ab9c4bab4c14b4e1a6dbca142821.jpg",
+        "sha256": "d39236086eb95abad46413e12dac6c659254ab9c4bab4c14b4e1a6dbca142821",
+        "bytes": 90641
       },
       "captions": {
         "path": "content/videos/media/zana-everywhere-af7b9eab70fa5757189b42b461ddf04f033dd37772e16c8920f8f715e832a635.vtt",

@@ -21,7 +21,7 @@ Core concepts:
 Prefer --json when command output will drive follow-up work.
 Run zcc guide <chapter> for command details.
 
-Chapters: threads, projects, machines, terminals, plugins, automations, agent-configuration, environments, browser, connect.
+Chapters: threads, projects, machines, terminals, plugins, automations, agent-configuration, environments, browser, connect, assets.
 
 Live control (attach to a running app, no Playwright): zcc thread spawn and zcc agent launch share @zana-ai/zcc-control. Operator launches are untagged. Flags: thread --provider --model --acp-mode --reasoning-level --permission-mode; agent --execution-state --model-level --role (XOR model-level) --wait. zcc agent wait|reply|stop drive a CLI Agent. zcc browser instances|tabs|create|acquire|connection|release|reveal|capture|close|import-sources share the same client (pnpm live:browser). zcc live cleanup --stale janitors tagged [zcc-live:<runId>] test sessions. See docs/control-sdk.md.
 `
@@ -42,6 +42,22 @@ hours; expose renews them. Stop removes all leases on that machine/port.
 Enrolled execution machines need compatible desktop, daemon and Connect versions.
 Open desktop previews in the in-app browser; give the private URL for phone access.
 `
+  },
+  {
+    id: 'assets',
+    title: 'Shared Project Assets',
+    content: `A project manager opens Manage access → Project access → Agent access, names a key, and chooses Read files or Read, publish, and comment. Supply the key as ZCC_ASSET_TOKEN through the agent’s secret environment. Each key works for one shared Project and expires after 30 days. Run from a shell or agent with access to Connect. A local checkout and a running desktop are optional.
+
+  zcc assets project --json
+  zcc assets list [--directory <folder>] --json
+  zcc assets show <file-id> [--version N] --json
+  zcc assets history <file-id> --json
+  zcc assets download <file-id> [--version N] --out <new-local-file>
+  zcc assets publish ./brief.pdf --path sales/brief.pdf --json
+  zcc assets revise <file-id> ./brief.pdf --expected-version 1 --json
+  zcc assets comment <file-id> --version 2 --body "Reviewed for the account team"
+
+Use list to get file IDs. History lists each version’s author, timestamp, size and SHA-256. Download verifies the checksum and creates a new file. For an edit, pass the version you read. On a conflict, inspect the latest version before retrying. A job retrying a large upload can reuse the same --request-id UUID with the same bytes and expected version. The default Connect origin is https://zana-ide.com. For self-hosted Connect, set ZCC_ASSET_ORIGIN to the trusted deployment that issued the key.`
   },
   {
     id: 'threads',
@@ -202,7 +218,7 @@ For a user-visible web app, dev server, or endpoint preview, use the in-app side
 Start with \`zcc browser instances --host <host-id> --json\`. For every tab/control operation provide \`--host <host-id> --instance <instance-id> --generation <generation> --thread <thread-id>\`. The browser host can differ from the agent host. Never infer an active desktop window.
 
 - \`tabs\`: list native tabs and their control state.
-- \`create [--url <http(s)-url>] [--reveal]\`: create a tab with a separate automation profile. Defaults: hidden, about:blank.
+- \`create [--url <http(s)-url>] [--reveal]\`: create an automation tab that uses the desktop browser's shared sign-ins. The default opens a hidden about:blank tab.
 - \`acquire <tab-ids...> --controller <label> [--ttl-ms <ms>] [--allow-personal]\`: acquire exclusive tab control. Open the side panel and select the first tab when the owning thread is focused, or the next time the user opens that thread. Default expiry is five minutes, maximum thirty minutes. Personal tabs require the explicit handoff flag.
 - \`connection <lease-id> --output <new-file>\`: write private connection JSON with mode 0600 on the CLI host. The loopback WebSocket endpoint is usable only on the browser host. Pass it privately to an integration worker; never expose it through a shared port or chat output.
 - \`release <lease-id>\`: revoke automation while keeping tabs open.
@@ -211,10 +227,10 @@ Start with \`zcc browser instances --host <host-id> --json\`. For every tab/cont
 - \`close <tab-id>\`: explicitly close that native tab.
 - \`watch\`: print changed tab snapshots every two seconds until interrupted.
 
-Cookie import copies signed-in sessions from a browser installed on the desktop host into a ZCC browser profile. These two commands take \`--host\`, \`--instance\`, and \`--generation\` but no \`--thread\`:
+Cookie import copies signed-in sessions from a browser on the desktop host into ZCC's shared desktop browser profile. These two commands take \`--host\`, \`--instance\`, and \`--generation\`.
 
 - \`import-sources\`: list importable browsers (Chrome, Chromium, Edge, Brave, Vivaldi, Opera, Arc, Firefox, Safari).
-- \`import-cookies --from <source-id> --profile <directory> [--into personal|automation:<profile-id>]\`: copy that profile's cookies into the personal ZCC browser (default) or a named automation profile.
+- \`import-cookies --from <source-id> --profile <directory>\`: copy that profile's cookies for use by manual and agent-opened desktop tabs. Existing commands with \`--into personal\` still work.
 
 All commands support JSON output. In plugin code use \`zcc.sdk.experimental_desktopBrowsers\`. Stop/Take over revokes native control; stopping the owning thread also releases its server control leases.
 

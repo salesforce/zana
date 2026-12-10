@@ -28,6 +28,7 @@ it("advertises the codex capability set on initialize", async () => {
       threadRename: true,
       threadGoalClear: true,
       backgroundTaskStop: false,
+      threadSettings: true,
       fork: "checkpoint",
       approvalEnforcedBy: "runtime",
       steerMode: "inject",

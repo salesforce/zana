@@ -1,8 +1,8 @@
-import { isViewPage, profileBotPinsSchema, viewProviderSettingsSchema, type ProfileBotRef, type ViewProfilePreferences, type ViewProviderSettings } from '@zana-ai/zcc-domain';
+import { basicSidebarOrderSchema, DEFAULT_VIEW_ID, isViewPage, profileBotPinsSchema, startupViewId, viewProviderSettingsSchema, type ProfileBotRef, type ViewProfilePreferences, type ViewProviderSettings } from '@zana-ai/zcc-domain';
 import { applicationTabId, readApplicationTabs } from './application-tabs.js';
 import { listNavPanels } from '../plugins/plugin-slots.js';
 import { pluginWorkModes, type PluginWorkMode } from './work-mode.js';
-import { STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
+import { RETIRED_STARTER_VIEW_IDS, STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
 import { PROFILE_PROJECTS_ID } from '../components/sidebarNavOrder.js';
 
 export interface ViewProfileTemplate {
@@ -18,13 +18,14 @@ export interface ViewProfileTemplate {
 type Source = { catalog: string; templateId: string; version: string };
 export interface ViewProfile extends ViewProfileTemplate {
   id: string;
+  basicSidebarOrder?: string[];
   connectionId?: string;
   providerSettings?: ViewProviderSettings;
   source?: Source;
 }
 
 const prefix = 'zcc.view-profiles.v1/';
-const defaultKey = 'zcc.default-view-profile.v1';
+const defaultKey = 'zcc.default-view-profile.v2';
 const changeEvent = 'zcc:view-profiles-changed';
 export const PROFILE_WRITE_EVENT = 'zcc:view-profile-preference-write';
 export const OPEN_PROFILE_EVENT = 'zcc:open-view-profile';
@@ -38,15 +39,16 @@ const maxProfiles = 64;
 const maxSavedLayoutSize = 160_000;
 const isText = (value: unknown, max = 200): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
 const isId = (value: unknown, max = 200): value is string => isText(value, max) && /^[\w:/.-]+$/.test(value);
-const engineeringHome = 'app:agents';
-const engineeringIds = ['app:new', 'app:inbox', engineeringHome, 'app:history', 'app:scheduler', 'app:plugins', PROFILE_PROJECTS_ID];
+const defaultHome = 'app:agents';
+const defaultDestinations = ['app:new', 'app:inbox', defaultHome, 'app:history', 'app:scheduler', 'app:plugins', PROFILE_PROJECTS_ID];
 
-export const ENGINEERING: ViewProfile = {
-  id: 'engineering', provider: 'engineering', name: 'Engineering', home: engineeringHome,
-  destinations: engineeringIds.map(id => ({ id, visible: true })), showContext: true
+export const DEFAULT_VIEW: ViewProfile = {
+  // "engineering" remains the portable provider key for built-in pages and older layouts.
+  id: DEFAULT_VIEW_ID, provider: 'engineering', name: 'Default', home: defaultHome,
+  destinations: defaultDestinations.map(id => ({ id, visible: true })), showContext: true
 };
 
-function normalize(template: ViewProfileTemplate): ViewProfileTemplate {
+function normalize(template: ViewProfileTemplate & Pick<ViewProfile, 'basicSidebarOrder'>) {
   if (!isId(template.provider) || !isText(template.name, 80) || !isId(template.home, 512) || !isViewPage(template.home)
     || !Array.isArray(template.destinations) || template.destinations.length > 128
     || typeof template.showContext !== 'boolean') throw new Error('Invalid view.');
@@ -60,8 +62,9 @@ function normalize(template: ViewProfileTemplate): ViewProfileTemplate {
   });
   if (!seen.has(template.home)) throw new Error('Choose a home from the view destinations.');
   const basicHome = destinations.find(item => item.id === template.basicHome && item.id !== 'app:new' && isViewPage(item.id) && item.visible && item.basic)?.id;
+  const basicSidebarOrder = basicSidebarOrderSchema.optional().parse(template.basicSidebarOrder);
   const pins = template.pinnedBots === undefined ? undefined : profileBotPinsSchema.parse(template.pinnedBots);
-  return { ...(basicHome && { basicHome }), ...(pins !== undefined ? { pinnedBots: pins } : {}), name: template.name.trim(), provider: template.provider, home: template.home, destinations, showContext: template.showContext };
+  return { ...(basicHome && { basicHome }), ...(basicSidebarOrder && { basicSidebarOrder }), ...(pins !== undefined ? { pinnedBots: pins } : {}), name: template.name.trim(), provider: template.provider, home: template.home, destinations, showContext: template.showContext };
 }
 
 function persistedProfiles(): ViewProfile[] {
@@ -89,7 +92,7 @@ function persistedProfiles(): ViewProfile[] {
 }
 
 export function localProfilePreferences(): ViewProfilePreferences {
-  return { entries: Object.fromEntries(persistedProfiles().map(({id, ...layout}) => [id, layout])), defaultId: readDefaultProfile() };
+  return { version: 2, entries: Object.fromEntries(persistedProfiles().map(({id, ...layout}) => [id, layout])), defaultId: readDefaultProfile() };
 }
 
 export function replaceLocalProfilePreferences(snapshot: ViewProfilePreferences) {
@@ -102,27 +105,52 @@ export function replaceLocalProfilePreferences(snapshot: ViewProfilePreferences)
     const value = JSON.stringify({ ...normalize(entry), connectionId: entry.connectionId, providerSettings: entry.providerSettings, source: entry.source });
     if (localStorage.getItem(prefix + id) !== value) { localStorage.setItem(prefix + id, value); changed = true; }
   }
-  const selection = snapshot.defaultId ?? ENGINEERING.id;
+  const selection = startupViewId(snapshot);
   if (readDefaultProfile() !== selection) { localStorage.setItem(defaultKey, selection); changed = true; }
   if (changed) window.dispatchEvent(new Event(changeEvent));
 }
 
-export function profileCatalogue(modes: readonly PluginWorkMode[], saved = persistedProfiles()): ViewProfile[] {
-  const starters = STARTER_VIEW_PROFILES.map(template => ({ ...normalize(template), id: template.provider }));
-  const profiles = new Map([ENGINEERING, ...starters].map(profile => [profile.id, profile]));
-  for (const mode of modes) {
-    if (profiles.has(mode.key)) continue;
-    const declared = mode.panel.experimental_workMode?.destinations;
-    const rows = declared?.map(row => ({ id: row.id, visible: row.visible !== false })) ?? [{ id: 'overview', visible: true }];
-    profiles.set(mode.key, { id: mode.key, provider: mode.key, name: mode.panel.title, showContext: mode.panel.experimental_workMode?.supportsRecordContext !== false,
-      home: rows.find(row => row.visible)?.id ?? 'app:inbox', destinations: [...rows, { id: 'app:inbox', visible: true }] });
+export function profileCatalogue(modes: readonly PluginWorkMode[] = pluginWorkModes(listNavPanels()), saved = persistedProfiles(),
+  panels = listNavPanels()): ViewProfile[] {
+  const providers = new Set(modes.map(mode => mode.key));
+  const starters = STARTER_VIEW_PROFILES.filter(template => providers.has(template.provider) && !RETIRED_STARTER_VIEW_IDS.has(template.provider))
+    .map(template => ({ ...normalize(template), id: template.provider }));
+  const profiles = new Map([DEFAULT_VIEW, ...starters].map(profile => [profile.id, profile]));
+  // Older cockpit providers opt into Engineering through the Basic Home registration.
+  const engineeringId = DEFAULT_VIEW.provider;
+  const engineeringHome = panels.find(panel => panel.experimental_basicHomeFor === engineeringId);
+  if (engineeringHome) {
+    const home = `panel:${engineeringHome.pluginId}/${engineeringHome.id}`;
+    profiles.set(engineeringId, { ...DEFAULT_VIEW, id: engineeringId, name: 'Engineering', home, basicHome: home,
+      destinations: [{ id: home, visible: true, basic: true }, ...DEFAULT_VIEW.destinations] });
   }
-  for (const row of saved) profiles.set(row.id, row);
+  const savedProviders = new Set(saved.map(row => row.provider));
+  for (const mode of modes) {
+    if (profiles.has(mode.key) || savedProviders.has(mode.key) || RETIRED_STARTER_VIEW_IDS.has(mode.key)) continue;
+    const registration = mode.panel.experimental_workMode;
+    const destinations = registration?.destinations?.map(row => ({ id: row.id, visible: row.visible !== false }))
+      ?? [{ id: 'overview', visible: true }];
+    const home = destinations.find(row => row.visible)?.id ?? 'app:inbox';
+    if (!destinations.some(row => row.id === 'app:inbox')) destinations.push({ id: 'app:inbox', visible: true });
+    profiles.set(mode.key, { id: mode.key, provider: mode.key, name: mode.panel.title, home, destinations,
+      showContext: registration?.supportsRecordContext !== false });
+  }
+  for (const row of saved) {
+    if (!isSelectableProfile(row.id, [row])) continue;
+    profiles.set(row.id, row.id === DEFAULT_VIEW_ID ? { ...row, name: DEFAULT_VIEW.name, provider: DEFAULT_VIEW.provider } : row);
+  }
   return [...profiles.values()];
 }
 
+function isSelectableProfile(id: string, saved?: readonly ViewProfile[]): boolean {
+  return !RETIRED_STARTER_VIEW_IDS.has(id) || (saved ?? persistedProfiles()).some(row => row.id === id && row.home.includes(':'));
+}
+
 export function readDefaultProfile(): string {
-  try { return localStorage.getItem(defaultKey) || ENGINEERING.id; } catch { return ENGINEERING.id; }
+  try {
+    const id = localStorage.getItem(defaultKey);
+    return id && isSelectableProfile(id) ? id : DEFAULT_VIEW_ID;
+  } catch { return DEFAULT_VIEW_ID; }
 }
 
 export function hasSavedProfile(id: string): boolean {
@@ -150,7 +178,7 @@ export function saveViewProfile(profile: ViewProfile, makeDefault = false): void
   if (serialized.length > maxSavedLayoutSize) throw new Error('This view is too large to save.');
   localStorage.setItem(prefix + profile.id, serialized);
   if (makeDefault) localStorage.setItem(defaultKey, profile.id);
-  const patch: ViewProfilePreferences = { entries: { [profile.id]: entry }, ...(makeDefault ? {defaultId: profile.id} : {}) };
+  const patch: ViewProfilePreferences = { version: 2, entries: { [profile.id]: entry }, ...(makeDefault ? {defaultId: profile.id} : {}) };
   window.dispatchEvent(new CustomEvent(PROFILE_WRITE_EVENT, { detail: patch }));
   window.dispatchEvent(new Event(changeEvent));
 }
@@ -194,7 +222,7 @@ export function createAttentionProfileLookup(): (tabId: string, projectId: strin
       if (!byTab) {
         byTab = new Map();
         for (const profile of profiles) {
-          if (profile.id === ENGINEERING.id) continue;
+          if (profile.id === DEFAULT_VIEW_ID) continue;
           const tabs = readApplicationTabs(sessionStorage, null, profile.id);
           for (const tab of [...tabs.open, ...tabs.closed]) {
             if ('projectId' in tab) byTab.set(JSON.stringify([tab.projectId, applicationTabId(tab)]), profile.id);
@@ -203,7 +231,7 @@ export function createAttentionProfileLookup(): (tabId: string, projectId: strin
       }
       owner = byId.get(byTab.get(key) ?? '');
     }
-    return owner ?? byId.get(ENGINEERING.id);
+    return owner ?? byId.get(DEFAULT_VIEW_ID);
   };
 }
 
@@ -227,7 +255,8 @@ export function deleteViewProfile(id: string) {
   window.dispatchEvent(new Event(changeEvent));
 }
 
-const currentKey = 'zcc.current-view-profile.v1';
+const currentKey = 'zcc.current-view-profile.v2';
+const legacyCurrentKey = 'zcc.current-view-profile.v1';
 const attentionKey = 'zcc.view-profile-attention.v1';
 type AttentionOwner = { tabId: string; projectId: string; profileId: string };
 
@@ -249,7 +278,14 @@ export function rememberProfileAttention(tabId: string, projectId: string, profi
 }
 
 export function currentWindowProfile(): string {
-  try { return sessionStorage.getItem(currentKey) || readDefaultProfile(); } catch { return ENGINEERING.id; }
+  try {
+    const id = sessionStorage.getItem(currentKey);
+    return id && isSelectableProfile(id) ? id : readDefaultProfile();
+  } catch { return DEFAULT_VIEW_ID; }
+}
+export function hasLegacyWindowProfile(): boolean {
+  try { return !sessionStorage.getItem(currentKey) && Boolean(sessionStorage.getItem(legacyCurrentKey)); }
+  catch { return false; }
 }
 export function rememberWindowProfile(id: string) {
   try { sessionStorage.setItem(currentKey, id); } catch { /* private session */ }

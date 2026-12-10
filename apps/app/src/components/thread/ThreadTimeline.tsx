@@ -42,6 +42,11 @@ import { ConversationWelcome } from '../ConversationWelcome.js';
 import { PaneEmptyState } from '../PaneEmptyState.js';
 
 export interface ThreadTimelineProps {
+  botConversation?: {
+    header(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>, firstOfDay: boolean, streaming: boolean): React.ReactNode;
+    actions(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>): React.ReactNode;
+    controls: React.ReactNode;
+  };
   rows: TimelineRow[];
   status: string;
   thinking: ActiveThinking | null;
@@ -93,6 +98,7 @@ function flattenForUnread(rows: ThreadTimelineViewRow[]): Array<{ id: string; so
 }
 
 export function ThreadTimeline({
+  botConversation,
   rows,
   status,
   thinking,
@@ -135,6 +141,20 @@ export function ThreadTimeline({
   const [pinnedAway, setPinnedAway] = useState(false);
   const [initialOpen, setInitialOpen] = useState(true);
   const viewRows = useMemo(() => buildTimelineViewRows(rows), [rows]);
+  const isBotConversation = Boolean(botConversation);
+  const dayStarts = useMemo(() => {
+    const starts = new Set<string>();
+    if (!isBotConversation) return starts;
+    let previousDay: string | undefined;
+    for (const row of viewRows) {
+      if (row.kind !== 'conversation' || !row.createdAt) continue;
+      if (row.role === 'user' && (row.initiator !== 'user' || row.messageSource)) continue;
+      const day = new Date(row.createdAt).toDateString();
+      if (day !== previousDay) starts.add(row.id);
+      previousDay = day;
+    }
+    return starts;
+  }, [viewRows, isBotConversation]);
   const showLoading = loading && viewRows.length === 0 && !loadError;
   const awaitingUser = waitingOnUser || timelineRowsAwaitUser(rows);
   const showWelcome = viewRows.length === 0 && !loading && !loadError && !archived && !awaitingUser
@@ -247,11 +267,17 @@ export function ThreadTimeline({
   // A timeline that fits (or is already pinned) never scrolls, so opening it
   // or receiving a reply at the bottom must count as reading it.
   const latestRowId = viewRows.at(-1)?.id;
-  useEffect(() => {
+  const markVisibleBottom = useCallback(() => {
     const pane = paneRef.current;
-    if (!pane || !latestRowId || !isNearBottom(pane)) return;
+    if (!pane || document.hidden || pane.clientHeight === 0 || !isNearBottom(pane)) return;
     onReachedBottom?.();
-  }, [threadId, latestRowId, onReachedBottom]);
+  }, [onReachedBottom]);
+  useEffect(() => {
+    if (!latestRowId) return;
+    markVisibleBottom();
+    document.addEventListener('visibilitychange', markVisibleBottom);
+    return () => document.removeEventListener('visibilitychange', markVisibleBottom);
+  }, [threadId, latestRowId, markVisibleBottom]);
 
   const onScroll = useCallback(() => {
     const pane = paneRef.current;
@@ -272,8 +298,8 @@ export function ThreadTimeline({
       && Math.abs(pane.scrollTop - lastPinnedTopRef.current) < 1) return;
     setPinnedAway(!near);
     if (!near) setInitialOpen(false);
-    if (near) onReachedBottom?.();
-  }, [onReachedBottom, pin, stick]);
+    if (near) markVisibleBottom();
+  }, [markVisibleBottom, pin, stick]);
 
   const scrollToBottom = () => {
     const pane = paneRef.current;
@@ -282,7 +308,7 @@ export function ThreadTimeline({
     setLatestPageRequest(request => request + 1);
     setPinnedAway(false);
     setInitialOpen(true);
-    onReachedBottom?.();
+    markVisibleBottom();
   };
 
   const onMessageExpand = useCallback(() => {
@@ -301,11 +327,14 @@ export function ThreadTimeline({
       </div>
       <div
         className="thread-detail-timeline thread-scrollbar"
+        role={botConversation ? "region" : undefined}
+        aria-label={botConversation ? "Bot conversation" : undefined}
         data-testid="thread-timeline"
         aria-busy={showLoading}
         ref={paneRef}
         onScroll={onScroll}
       >
+        {botConversation?.controls}
         {hasOlder && !showLoading && <button type="button" disabled={loadingOlder}
           data-testid="thread-load-older" onClick={() => {
             const pane = paneRef.current;
@@ -331,6 +360,8 @@ export function ThreadTimeline({
           showWelcome && <ConversationWelcome heading="h2" />
         ) : (
           <TimelineRows
+            botPostHeader={botConversation && ((row, streaming) => botConversation.header(row, dayStarts.has(row.id), streaming))}
+            botPostActions={botConversation?.actions}
             rows={viewRows}
             historyPage={historyPage}
             latestPageRequest={latestPageRequest}

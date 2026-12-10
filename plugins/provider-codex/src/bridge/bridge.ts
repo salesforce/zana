@@ -47,6 +47,7 @@ import {
   experimental_defineProviderBridge,
   type ProviderRecoveryHint,
   createNativeToolDecisionTracker,
+  threadSettingsParamsSchema,
   createNativeToolSettledReporter,
   type BridgeNativeToolDecisionRequest,
   type BridgeNativeToolSettledNotification,
@@ -54,6 +55,11 @@ import {
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { threadSettingsResultSchema } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
+
+// Host entries cannot import private ZCC workspace packages (zcc-domain), so
+// derive the result type from the SDK-exported bridge schema.
+type SettingsUpdateResult = z.infer<typeof threadSettingsResultSchema>;
 import {
   CODEX_MACOS_PERMISSION_EXTENSION_KIND,
   summarizeCodexMacOsPermissions,
@@ -103,6 +109,8 @@ import {
   getCodexProviderInstallationStatus,
   getCodexProviderUsage,
 } from "./provider-maintenance.js";
+
+type ThreadSettingsParamsShape = z.infer<typeof threadSettingsParamsSchema>;
 
 type BbThreadResumeParams = ThreadResumeParams & { excludeTurns: boolean };
 
@@ -169,6 +177,10 @@ const codexBridgeCommandSchema = z.discriminatedUnion("method", [
   z.object({
     method: z.literal("skills/configure"),
     params: skillsConfigureParamsSchema,
+  }),
+  z.object({
+    method: z.literal("thread/settings"),
+    params: threadSettingsParamsSchema,
   }),
 ]);
 
@@ -275,9 +287,11 @@ let runtimeRequestIdCounter = 0;
 function sendRuntimeRequest(
   method: string,
   params: Record<string, unknown>,
+  onRequestId?: (requestId: number) => void,
 ): Promise<unknown> {
   runtimeRequestIdCounter += 1;
   const requestId = runtimeRequestIdCounter;
+  onRequestId?.(requestId);
   const responsePromise = new Promise<unknown>(
     (resolveResponse, rejectResponse) => {
       pendingRuntimeRequests.set(requestId, (response) => {
@@ -454,6 +468,13 @@ interface CodexBridgeSession {
   constructionSignature: string;
   environmentHash: string;
   turnPermissionSettings: ReturnType<typeof toCodexPermissionSettings>;
+  /** Approval-class server requests held for an answer, keyed by Codex request id. */
+  pendingApprovals: Map<string, PendingCodexApproval>;
+  /** True while a `thread/settings` change runs: answers are dropped, new approvals declined. */
+  permissionChangeInFlight: boolean;
+  /** The last `thread/settings` outcome; makes a repeat of the same revision idempotent. */
+  lastSettingsChange: { revision: number; result: SettingsUpdateResult } | null;
+  settingsChangeInFlight: { revision: number; promise: Promise<SettingsUpdateResult> } | null;
   openCodexTurnIds: Set<string>;
   turnSettledWaiters: Map<string, Array<() => void>>;
   awaitingReplayedUsage: boolean;
@@ -497,6 +518,11 @@ function releaseSession(session: CodexBridgeSession): Promise<void> {
   session.closing = true;
   // Fail closed any native-tool decision still in flight for this session.
   nativeToolDecisionTracker.cancel(session);
+  for (const entry of session.pendingApprovals.values()) {
+    entry.done = true;
+    entry.abort.abort();
+  }
+  session.pendingApprovals.clear();
   nativeToolSettledReporter.forget(session.bbThreadId);
   if (sessionsByBbThreadId.get(session.bbThreadId) === session) {
     sessionsByBbThreadId.delete(session.bbThreadId);
@@ -708,6 +734,10 @@ function handleChildNotification(
   if (!session) {
     return;
   }
+  if (method === "serverRequest/resolved") {
+    consumeServerRequestResolved(session, params);
+    return;
+  }
   if (method === "item/completed") reportCodexItemSettled(session, params);
   if (method === "thread/started") {
     const parsed = codexThreadStartedNotificationSchema.safeParse(params);
@@ -784,14 +814,24 @@ function routeCodexHumanInteraction(
   session: CodexBridgeSession,
   request: DecodedInteractiveRequest,
   responder: CodexAppServerRequestResponder,
+  entry: PendingCodexApproval,
 ): void {
-  void sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest, {
-    providerThreadId: session.codexThreadId ?? request.providerThreadId,
-    threadId: session.bbThreadId,
-    turnId: request.turnId,
-    payload: request.payload,
-    providerNativeIds: true,
-  })
+  // Declined or resolved while the native-tool decision was in flight: no host
+  // interaction may be raised for a request nobody can answer any more.
+  if (entry.done) return;
+  void sendRuntimeRequest(
+    BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
+    {
+      providerThreadId: session.codexThreadId ?? request.providerThreadId,
+      threadId: session.bbThreadId,
+      turnId: request.turnId,
+      payload: request.payload,
+      providerNativeIds: true,
+    },
+    (runtimeRequestId) => {
+      entry.runtimeRequestId = runtimeRequestId;
+    },
+  )
     .then(
       (value) => responder.result(buildCodexInteractiveResult(request.payload, { status: "fulfilled", value })),
       (reason: unknown) => responder.result(buildCodexInteractiveResult(request.payload, { status: "rejected", reason })),
@@ -811,6 +851,7 @@ function routeCodexNativeToolPolicy(
   session: CodexBridgeSession,
   request: DecodedInteractiveRequest,
   responder: CodexAppServerRequestResponder,
+  entry: PendingCodexApproval,
 ): void {
   if (request.payload.kind !== "approval") {
     responder.error(
@@ -830,8 +871,10 @@ function routeCodexNativeToolPolicy(
         input: request.payload as unknown as Record<string, unknown>,
       },
       session,
+      entry.abort.signal,
     )
     .then((decision) => {
+      if (entry.done) return;
       // The session may have been torn down while the decision was in flight;
       // fail closed rather than resolving a request on a dead session.
       if (
@@ -852,7 +895,7 @@ function routeCodexNativeToolPolicy(
         decision.action === "allow" &&
         session.turnPermissionSettings.sandbox !== "danger-full-access"
       ) {
-        routeCodexHumanInteraction(session, request, responder);
+        routeCodexHumanInteraction(session, request, responder, entry);
         return;
       }
       if (decision.action === "allow") {
@@ -866,6 +909,269 @@ function routeCodexNativeToolPolicy(
         error instanceof Error ? error.message : String(error),
       );
     });
+}
+
+/**
+ * An approval-class server request (command, file change, permission grant,
+ * user input, MCP elicitation) held for an answer. Tracked so a permission
+ * change or Codex's own `serverRequest/resolved` can settle it exactly once.
+ */
+interface PendingCodexApproval {
+  key: string;
+  payload: DecodedInteractiveRequest["payload"];
+  /** The untracked responder; only `declineApproval` / `discard` write through it. */
+  raw: CodexAppServerRequestResponder;
+  /** Aborts an in-flight native-tool decision for this request alone. */
+  abort: AbortController;
+  /** The runtime request id of the host interaction, once one was raised. */
+  runtimeRequestId: number | null;
+  /** Set once a permission change began: answers are dropped, never forwarded. */
+  fenced: boolean;
+  /** Settled (answered, declined or provider-resolved); every later settle is a no-op. */
+  done: boolean;
+}
+
+function trackApproval(
+  session: CodexBridgeSession,
+  request: DecodedInteractiveRequest,
+  raw: CodexAppServerRequestResponder,
+): { entry: PendingCodexApproval; responder: CodexAppServerRequestResponder } {
+  const entry: PendingCodexApproval = {
+    key: String(raw.id),
+    payload: request.payload,
+    raw,
+    abort: new AbortController(),
+    runtimeRequestId: null,
+    fenced: session.permissionChangeInFlight,
+    done: false,
+  };
+  session.pendingApprovals.set(entry.key, entry);
+  const finish = (): boolean => {
+    if (entry.done) return false;
+    entry.done = true;
+    if (session.pendingApprovals.get(entry.key) === entry) {
+      session.pendingApprovals.delete(entry.key);
+    }
+    return true;
+  };
+  const responder: CodexAppServerRequestResponder = {
+    id: raw.id,
+    result(value) {
+      // A fenced approval is being cancelled; an answer now could still run
+      // under the policy being replaced, so it is dropped (decline follows).
+      if (entry.fenced || !finish()) return;
+      raw.result(value);
+    },
+    error(code, message) {
+      if (!finish()) return;
+      raw.error(code, message);
+    },
+    discard() {
+      if (finish()) raw.discard();
+    },
+  };
+  return { entry, responder };
+}
+
+const PERMISSION_CHANGE_DECLINE_MESSAGE =
+  "cancelled: the thread's permissions changed";
+
+/** Settle a held approval as declined. Idempotent; the answer is always a refusal. */
+function declineApproval(
+  session: CodexBridgeSession,
+  entry: PendingCodexApproval,
+): void {
+  if (entry.done) return;
+  entry.done = true;
+  if (session.pendingApprovals.get(entry.key) === entry) {
+    session.pendingApprovals.delete(entry.key);
+  }
+  entry.abort.abort();
+  const { payload, raw } = entry;
+  try {
+    if (payload.kind === "user_question") {
+      raw.error(BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR, PERMISSION_CHANGE_DECLINE_MESSAGE);
+      return;
+    }
+    raw.result(
+      payload.kind === "approval"
+        ? buildCodexInteractiveResult(payload, {
+            status: "fulfilled",
+            value: { decision: "deny" },
+          })
+        : buildCodexInteractiveResult(payload, {
+            status: "rejected",
+            reason: new Error(PERMISSION_CHANGE_DECLINE_MESSAGE),
+          }),
+    );
+  } catch {
+    raw.error(BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR, PERMISSION_CHANGE_DECLINE_MESSAGE);
+  }
+}
+
+/**
+ * Codex resolved a server request itself (an interrupt clears it). Drop the
+ * tracker entry, the held responder (no reply: it would be stale) and any
+ * in-flight policy decision. A repeat, or an unknown id, is a no-op.
+ */
+function consumeServerRequestResolved(
+  session: CodexBridgeSession,
+  params: unknown,
+): void {
+  const parsed = z
+    .object({ requestId: z.union([z.string(), z.number()]) })
+    .safeParse(params);
+  if (!parsed.success) return;
+  const entry = session.pendingApprovals.get(String(parsed.data.requestId));
+  if (entry === undefined || entry.done) return;
+  entry.done = true;
+  session.pendingApprovals.delete(entry.key);
+  entry.abort.abort();
+  entry.raw.discard();
+}
+
+const SETTINGS_FAILURE_REASON_MAX = 200;
+
+function settingsFailure(
+  revision: number,
+  reason: string,
+): SettingsUpdateResult {
+  return {
+    status: "failed",
+    revision,
+    reason: reason.slice(0, SETTINGS_FAILURE_REASON_MAX),
+  };
+}
+
+/**
+ * Interrupt every open turn and wait for it to settle. Codex has no hot
+ * policy change, so interrupt-then-reconfigure is the only path. Returns a
+ * failure reason, or null when nothing can still run under the old policy.
+ */
+async function interruptOpenTurns(
+  session: CodexBridgeSession,
+  connection: CodexAppServerConnection,
+  codexThreadId: string,
+  turnIds: readonly string[],
+): Promise<string | null> {
+  for (const turnId of turnIds) {
+    try {
+      await connection.request({
+        method: "turn/interrupt",
+        params: { threadId: codexThreadId, turnId },
+        resultSchema: ignoredChildResultSchema,
+        timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+      });
+    } catch {
+      return "Codex did not accept the interrupt";
+    }
+  }
+  for (const turnId of turnIds) {
+    if (!(await waitForCodexTurnSettlement(session, turnId, INTERRUPT_SETTLEMENT_TIMEOUT_MS))) {
+      return "Codex did not stop the active turn";
+    }
+  }
+  return null;
+}
+
+async function runThreadSettingsChange(
+  session: CodexBridgeSession,
+  connection: CodexAppServerConnection,
+  codexThreadId: string,
+  params: ThreadSettingsParamsShape,
+): Promise<SettingsUpdateResult> {
+  const candidates = [...session.pendingApprovals.values()];
+  // Fence first: from here no answer reaches Codex and new approvals are declined.
+  session.permissionChangeInFlight = true;
+  for (const entry of candidates) entry.fenced = true;
+  const turnIds = [...session.openCodexTurnIds];
+  let failure: string | null;
+  try {
+    failure = await interruptOpenTurns(session, connection, codexThreadId, turnIds);
+  } finally {
+    // Idempotent: anything Codex did not clear itself is declined here.
+    for (const entry of [...session.pendingApprovals.values()]) {
+      declineApproval(session, entry);
+    }
+    session.permissionChangeInFlight = false;
+  }
+  if (failure !== null) return settingsFailure(params.revision, failure);
+
+  session.turnPermissionSettings = toCodexPermissionSettings({
+    additionalWorkspaceWriteRoots: params.options.additionalWorkspaceWriteRoots,
+    gitWritableRoots: [
+      ...new Set([
+        ...session.translator.getThreadGitWritableRoots(session.bbThreadId),
+        ...params.options.gitWritableRoots,
+      ]),
+    ],
+    options: params.options,
+  });
+  return {
+    status: "applied",
+    revision: params.revision,
+    effective: params.options,
+    interrupted: turnIds.length > 0,
+    // Exactly the host interactions that were pending when the change began.
+    cancelledRequestIds: candidates
+      .filter((entry) => entry.runtimeRequestId !== null)
+      .map((entry) => String(entry.runtimeRequestId)),
+  };
+}
+
+async function handleThreadSettings(
+  id: string | number,
+  params: ThreadSettingsParamsShape,
+): Promise<void> {
+  const session = sessionsByBbThreadId.get(params.threadId);
+  if (
+    !session ||
+    session.closing ||
+    session.connection === null ||
+    session.connection.exited ||
+    session.codexThreadId === null
+  ) {
+    sendResult(id, settingsFailure(params.revision, "No active Codex session"));
+    return;
+  }
+  const last = session.lastSettingsChange;
+  if (last !== null && last.revision === params.revision) {
+    sendResult(id, last.result);
+    return;
+  }
+  if (last !== null && last.revision > params.revision) {
+    sendResult(id, settingsFailure(params.revision, "Stale settings revision"));
+    return;
+  }
+  const inFlight = session.settingsChangeInFlight;
+  if (inFlight !== null) {
+    sendResult(
+      id,
+      inFlight.revision === params.revision
+        ? await inFlight.promise
+        : settingsFailure(params.revision, "Another settings change is in progress"),
+    );
+    return;
+  }
+  const promise = runThreadSettingsChange(
+    session,
+    session.connection,
+    session.codexThreadId,
+    params,
+  ).catch((error: unknown) =>
+    settingsFailure(
+      params.revision,
+      error instanceof Error ? error.message : String(error),
+    ),
+  );
+  session.settingsChangeInFlight = { revision: params.revision, promise };
+  const result = await promise;
+  session.settingsChangeInFlight = null;
+  // Only `applied` is replayed: a failed change may be transient, so a repeat of that revision retries.
+  if (result.status === "applied") {
+    session.lastSettingsChange = { revision: params.revision, result };
+  }
+  sendResult(id, result);
 }
 
 function handleChildRequest(
@@ -941,6 +1247,16 @@ function handleChildRequest(
     return;
   }
   const request = decoded;
+  const { entry, responder: trackedResponder } = trackApproval(
+    session,
+    request,
+    responder,
+  );
+  if (entry.fenced) {
+    // A permission change is in flight: nothing new may become answerable.
+    declineApproval(session, entry);
+    return;
+  }
 
   // Codex delivers MCP tool approvals as elicitations, outside the native
   // command/file approval path. Full access authorizes these calls too. Accept
@@ -951,7 +1267,7 @@ function handleChildRequest(
   ) {
     const elicitation = codexMcpElicitationSchema.parse(request.payload.data);
     if (elicitation.kind === "tool_approval") {
-      responder.result(
+      trackedResponder.result(
         buildCodexMcpElicitationResponse(elicitation, { action: "accept" }),
       );
       return;
@@ -965,11 +1281,11 @@ function handleChildRequest(
     request.payload.kind === "approval" &&
     NATIVE_TOOL_VETO_CODEX_SUBJECTS.has(request.payload.subject.kind)
   ) {
-    routeCodexNativeToolPolicy(session, request, responder);
+    routeCodexNativeToolPolicy(session, request, trackedResponder, entry);
     return;
   }
 
-  routeCodexHumanInteraction(session, request, responder);
+  routeCodexHumanInteraction(session, request, trackedResponder, entry);
 }
 
 function buildMacOsPermissionItemDelta(
@@ -1205,6 +1521,10 @@ async function constructThreadSession(
     ),
     environmentHash: envHash,
     turnPermissionSettings: toCodexPermissionSettings({ additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots, gitWritableRoots: [], options: decoded.sessionOptions }),
+    pendingApprovals: new Map(),
+    permissionChangeInFlight: false,
+    lastSettingsChange: null,
+    settingsChangeInFlight: null,
     openCodexTurnIds: new Set(),
     turnSettledWaiters: new Map(),
     awaitingReplayedUsage: args.request.kind !== "start",
@@ -1369,6 +1689,10 @@ function registerResumableSession(session: CodexBridgeSession): void {
     constructionSignature: session.constructionSignature,
     environmentHash: session.environmentHash,
     turnPermissionSettings: session.turnPermissionSettings,
+    pendingApprovals: new Map(),
+    permissionChangeInFlight: false,
+    lastSettingsChange: null,
+    settingsChangeInFlight: null,
     openCodexTurnIds: new Set(),
     turnSettledWaiters: new Map(),
     awaitingReplayedUsage: true,
@@ -1530,6 +1854,7 @@ function handleInitialize(id: string | number): void {
       threadRename: true,
       threadGoalClear: true,
       backgroundTaskStop: false,
+      threadSettings: true,
       fork: "checkpoint",
       approvalEnforcedBy: "runtime",
       grammarVersions: [THREAD_DELTA_GRAMMAR_V3, THREAD_DELTA_GRAMMAR_V3],
@@ -2201,6 +2526,9 @@ async function handleRequest(
       break;
     case "skills/configure":
       await handleSkillsConfigure(request.id, request.params);
+      break;
+    case "thread/settings":
+      await handleThreadSettings(request.id, request.params);
       break;
   }
 }

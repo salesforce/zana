@@ -204,6 +204,8 @@ describe('provider CLI health', () => {
     expect(missingStatus.installAction?.kind).toBe('install');
     expect(missingStatus.minimumSupportedVersion).toBe(CODEX_MINIMUM_SUPPORTED_VERSION);
 
+    expect(getProviderCliDefinition('claudeCode').minimumSupportedVersion).toBeNull();
+
     const piDefinition = getProviderCliDefinition('pi');
     expect(piDefinition.minimumSupportedVersion).toBe('0.84.0');
 
@@ -954,5 +956,23 @@ describe('provider CLI update classification', () => {
       kind: 'externalManaged',
       pathLabel: '/Users/me/.local/bin/opencode'
     })).toBe('ZCC cannot update this CLI. PATH is /Users/me/.local/bin/opencode.');
+  });
+});
+
+describe('Claude Code minimum supported version', () => {
+  it('does not gate CLI Agent (PTY) tabs on an old claude CLI', async () => {
+    const status = await inspectProviderCli({
+      definition: getProviderCliDefinition('claudeCode'),
+      runner: new FakeProviderCliCommandRunner((args) => {
+        const key = commandKey(args);
+        if (key.includes('which claude')) return { stdout: '/usr/local/bin/claude\n' };
+        if (key.includes('claude --version')) return { stdout: '2.1.220 (Claude Code)\n' };
+        return {};
+      }),
+      nodePlatform: 'darwin',
+      ...isolatedFs()
+    });
+    expect(status.versionUnsupported).toBe(false);
+    expect(status.minimumSupportedVersion).toBeNull();
   });
 });

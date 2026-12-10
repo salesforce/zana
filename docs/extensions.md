@@ -44,11 +44,24 @@ before building a dependency between plugins.
 
 ## Installation and trust
 
-Install from **Plugins → Browse**, a marketplace entry, or a `path:`, `git:`,
-`npm:`, or `builtin:` source. Marketplace entries point to packages; browsing
-or refreshing the catalog does not execute plugin code. Install records the
-resolved npm version or Git commit, while a local path stays connected to its
-working directory.
+Install from **Plugins → Browse** or a `builtin:` source. Marketplace entries
+point to packages; browsing or refreshing the catalog does not execute plugin
+code. Install records the resolved npm version or Git commit, while a local path
+stays connected to its working directory.
+
+**Install sources are restricted.** Because plugins run full-trust, the server
+accepts only:
+
+- built-in plugins;
+- any entry of the seeded official and community catalogs;
+- a short named list of plugins from the seeded internal catalog.
+
+Installing from a local folder (`path:`) is refused unless you turn on
+**Settings → Experimental → Install plugins from a local folder**.
+`git:`, `npm:`, archive and custom-catalog installs are refused in every mode.
+The same rules apply to the UI, `zcc plugin install` and agents, because the
+server enforces them. Already-installed plugins keep running and updates are not
+gated. The in-app "Create a plugin" entry points are hidden.
 
 Bundled plugin IDs are reserved by the app's registry. Install them with
 `zcc plugin install <name>` or `builtin:<name>`; a Git, npm, or catalog package
@@ -108,11 +121,8 @@ installed artifact.
 
 Catalog Git subdirectories and tag prefixes are recorded at installation, so an
 installed plugin can still update when its catalog is removed or edited. Direct
-Git sources support the same monorepo options, for example:
-
-```sh
-zcc plugin install 'git:https://example.com/team/plugins.git@semver:^1.0.0#subdir=plugins%2Fnotes&tagPrefix=notes-'
-```
+Git sources (`zcc plugin install 'git:…'`) are refused; use an approved catalog
+entry instead.
 
 Older catalog Git installs that lack recorded subdirectory metadata show a
 reinstall notice instead of guessing their update source.
@@ -283,5 +293,7 @@ zcc plugin reload <id>
 zcc marketplace add https://<PUBLIC_BASE_URL>/marketplace/v1/marketplace.json
 zcc plugin install tasks
 ```
+
+Installing from a folder is refused unless **Settings → Experimental → Install plugins from a local folder** is on.
 
 A one-release shim still reads legacy `extension.json` directories.

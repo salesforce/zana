@@ -4,7 +4,7 @@
 
 - `zcc plugin new <name> [--app] [--dir]` creates TypeScript scaffold. Default destination: `./zcc-plugin-<id>`. `--app` adds frontend; default server-only.
 - `zcc plugin types [dir]` synchronizes bundled SDK `.d.ts`; use `--check` in CI.
-- `zcc plugin install <source>` accepts `path:`, `git:`, `npm:`, or `builtin:<name>`.
+- `zcc plugin install <source>`: `path:` (incl. `.`) works only after the user enables Settings → Experimental → Install plugins from a local folder; `git:`, `npm:`, archive and custom-catalog sources are always refused; `builtin:<name>` and approved-catalog names install normally.
 - `zcc plugin reload <id>` performs one-shot HTTP reload and needs running app.
 - `zcc plugin dev [dir]` watches declared app after path install. Failed build retains last good generation.
 - `zcc plugin build [dir]` writes minified `dist/`; no running app.

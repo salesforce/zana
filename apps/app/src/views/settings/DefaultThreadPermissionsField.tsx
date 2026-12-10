@@ -15,7 +15,7 @@ export function DefaultThreadPermissionsField({ value, onChange }: {
       searchId="composer.default-permissions"
       label="Default permissions"
       layout="row"
-      help="Used by Modern and CLI composers and direct thread actions such as Reply in thread. Explicit launch and harness choices take priority. Existing threads keep their permissions."
+      help="Applies to new threads only: used by Modern and CLI composers and direct thread actions such as Reply in thread. Explicit launch and harness choices take priority. Existing threads keep their permissions; change those from the thread."
     >
       <PopoverPicklist
         ariaLabel="Default permissions"

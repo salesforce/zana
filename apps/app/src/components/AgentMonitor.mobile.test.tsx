@@ -35,12 +35,17 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it('offers Canvas without inheriting desktop Flow and preserves each screen choice', () => {
+it('offers an icon-only Squads view and preserves each screen choice independently', () => {
   const { unmount } = render(<AgentViewToggle />);
   expect(screen.getAllByRole('button')).toHaveLength(3);
-  expect(screen.getByRole('button', { name: 'Squads view' }).getAttribute('aria-pressed')).toBe('false');
-  expect(screen.getByRole('button', { name: 'Board view' }).getAttribute('aria-pressed')).toBe('true');
-  fireEvent.click(screen.getByRole('button', { name: 'Squads view' }));
+  const mobileSquads = screen.getByRole('button', { name: 'Squads view' });
+  const mobileBoard = screen.getByRole('button', { name: 'Board view' });
+  expect(mobileSquads.textContent).toBe('');
+  expect(mobileSquads.getAttribute('title')).toBe('Squads view');
+  expect(mobileSquads.getAttribute('aria-pressed')).toBe('false');
+  expect(mobileBoard.textContent).toBe('Board');
+  expect(mobileBoard.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(mobileSquads);
   expect(useUi.getState().mobileAgentsBoardView).toBe('flow');
   expect(screen.getByRole('button', { name: 'Squads view' }).getAttribute('aria-pressed')).toBe('true');
   unmount();
@@ -51,7 +56,8 @@ it('offers Canvas without inheriting desktop Flow and preserves each screen choi
   layout.compact = false;
   next.rerender(<AgentViewToggle />);
   const squads = screen.getByRole('button', { name: 'Squads view' });
-  expect(squads.textContent).toBe('Squads');
+  expect(squads.textContent).toBe('');
+  expect(squads.getAttribute('title')).toBe('Squads view');
   expect(squads.querySelector('svg')?.classList.contains('lucide-users')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'List view' }));
   expect(useUi.getState().agentsBoardView).toBe('list');

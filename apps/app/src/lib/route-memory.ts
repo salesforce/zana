@@ -13,7 +13,9 @@ import {
   isExtensionsRoutePath,
   isProjectInboxRoutePath,
   isProjectRoutePath,
-  isSettingsRoutePath
+  isSettingsRoutePath,
+  sessionIdFromPath,
+  threadIdFromPath
 } from './route-paths.js';
 
 export interface AppSettingsRouteMemory {
@@ -96,6 +98,14 @@ export function visibleRouteMemory(
   const current = getLocationRoutePath(location);
   const kind = shellRouteKind(location.pathname);
   const onProject = isProjectRoutePath(location.pathname);
+  let projectBackRoutePath = current;
+  if (onProject) {
+    projectBackRoutePath = resolveProjectBackPath(stored.lastNonProjectAppRoutePath);
+    const pathname = projectBackRoutePath.split(/[?#]/, 1)[0] ?? projectBackRoutePath;
+    if (sessionIdFromPath(pathname) || threadIdFromPath(pathname)) {
+      projectBackRoutePath = getAgentsRoutePath();
+    }
+  }
   return {
     appRoutePath:
       kind === 'settings' ? resolveProjectBackPath(stored.lastAppRoutePath) : current,
@@ -105,9 +115,7 @@ export function visibleRouteMemory(
       kind === 'extensions' || kind === 'settings'
         ? stored.lastCoreAppRoutePath
         : current,
-    projectBackRoutePath: onProject
-      ? resolveProjectBackPath(stored.lastNonProjectAppRoutePath)
-      : current
+    projectBackRoutePath
   };
 }
 

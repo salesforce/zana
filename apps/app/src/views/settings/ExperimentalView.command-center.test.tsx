@@ -16,17 +16,9 @@ const base: AppConfig = {
 
 afterEach(cleanup);
 
-it('enables and disables custom views through the settings override', () => {
-  const update = vi.fn();
-  const view = render(<ExperimentalView config={base} onConfigDraft={vi.fn()} onUpdate={update}/>);
-  const toggle = screen.getByRole('switch', { name: 'Custom views' });
-  expect(toggle.getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(toggle);
-  expect(update).toHaveBeenLastCalledWith({customViewsEnabled: true});
-  view.rerender(<ExperimentalView config={{...base, customViewsEnabled: true}} onConfigDraft={vi.fn()} onUpdate={update}/>);
-  expect(toggle.getAttribute('aria-checked')).toBe('true');
-  fireEvent.click(toggle);
-  expect(update).toHaveBeenLastCalledWith({customViewsEnabled: false});
+it('omits the retired custom views toggle for legacy settings', () => {
+  render(<ExperimentalView config={{ ...base, customViewsEnabled: false }} onConfigDraft={vi.fn()} onUpdate={vi.fn()} />);
+  expect(screen.queryByRole('switch', { name: 'Custom views' })).toBeNull();
 });
 
 describe('Experimental Command Center toggle', () => {

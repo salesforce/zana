@@ -25,31 +25,31 @@ export function MessageActionBar({
 }) {
   if (!text && !pluginActions && !onEdit && !onSendToMain && !showFork) return null;
   return (
-    <div className="thread-message-actions" data-testid="thread-message-action-bar">
+    <div className="thread-message-actions" role="group" aria-label="Message actions" data-testid="thread-message-action-bar">
       {onCopy && text ? (
         <button
           type="button"
           className="thread-message-action"
           aria-label="Copy message"
-          title="Copy"
+          data-tooltip="Copy message"
           data-testid="thread-copy-message"
           onClick={() => onCopy(text)}
         >
-          <Copy size={12} />
+          <Copy size={16} />
         </button>
       ) : null}
-      {onCopy && threadId && sourceSeqEnd != null && <button type="button" className="thread-message-action" aria-label="Copy message link"
-        onClick={() => onCopy(new URL(`/threads/${encodeURIComponent(threadId)}?message=${sourceSeqEnd}`, window.location.origin).href)}><Link size={12} /></button>}
+      {onCopy && threadId && sourceSeqEnd != null && <button type="button" className="thread-message-action" aria-label="Copy message link" data-tooltip="Copy message link"
+        onClick={() => onCopy(new URL(`/threads/${encodeURIComponent(threadId)}?message=${sourceSeqEnd}`, window.location.origin).href)}><Link size={16} /></button>}
       {onEdit ? (
         <button
           type="button"
           className="thread-message-action"
           aria-label="Edit message"
-          title="Edit"
+          data-tooltip="Edit message"
           data-testid="thread-edit-message"
           onClick={onEdit}
         >
-          <Pencil size={12} />
+          <Pencil size={16} />
         </button>
       ) : null}
       {onSendToMain && text ? (
@@ -57,11 +57,11 @@ export function MessageActionBar({
           type="button"
           className="thread-message-action"
           aria-label="Send to main thread"
-          title="Send to main"
+          data-tooltip="Send to main thread"
           data-testid="thread-send-to-main"
           onClick={onSendToMain}
         >
-          <CornerUpLeft size={12} />
+          <CornerUpLeft size={16} />
         </button>
       ) : null}
       {showFork && threadId ? (
@@ -69,7 +69,7 @@ export function MessageActionBar({
           type="button"
           className="thread-message-action"
           aria-label="Fork from this message"
-          title="Fork"
+          data-tooltip="Fork from this message"
           data-testid="thread-fork-message"
           onClick={() => {
             if (onFork) {
@@ -79,7 +79,7 @@ export function MessageActionBar({
             void product.threads.fork(threadId, sourceSeqEnd != null ? { sourceSeqEnd } : undefined);
           }}
         >
-          <GitFork size={12} />
+          <GitFork size={16} />
         </button>
       ) : null}
       {pluginActions}

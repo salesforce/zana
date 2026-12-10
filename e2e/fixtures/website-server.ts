@@ -63,10 +63,22 @@ function waitForHttpOk(url: string, timeoutMs: number): Promise<void> {
  * Build the website once (`npm run build` in `website/`) if `.next/standalone`
  * isn't already present. Safe to call repeatedly — a no-op once built.
  */
-export function ensureWebsiteBuilt(): void {
-  const serverEntry = join(WEBSITE_ROOT, '.next', 'standalone', 'server.js');
-  if (existsSync(serverEntry)) return;
+export function ensureWebsiteBuilt(): string {
+  const found = standaloneDir();
+  if (found) return found;
   execFileSync('npm', ['run', 'build'], { cwd: WEBSITE_ROOT, stdio: 'inherit' });
+  const built = standaloneDir();
+  if (!built) throw new Error(`website build produced no standalone server.js under ${join(WEBSITE_ROOT, '.next', 'standalone')}`);
+  return built;
+}
+
+/**
+ * Next traces from the pnpm workspace root, so inside the monorepo the server lands at
+ * `.next/standalone/website/server.js`; the standalone npm app (Docker) puts it at `.next/standalone/server.js`.
+ */
+function standaloneDir(): string | undefined {
+  const root = join(WEBSITE_ROOT, '.next', 'standalone');
+  return [join(root, 'website'), root].find(dir => existsSync(join(dir, 'server.js')));
 }
 
 /**
@@ -75,7 +87,7 @@ export function ensureWebsiteBuilt(): void {
  * front the whole thing with a self-signed HTTPS proxy on an ephemeral port.
  */
 export async function startWebsiteServer(workDir: string): Promise<WebsiteServer> {
-  ensureWebsiteBuilt();
+  const standalone = ensureWebsiteBuilt();
   mkdirSync(workDir, { recursive: true });
 
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -139,9 +151,9 @@ export async function startWebsiteServer(workDir: string): Promise<WebsiteServer
   // --- Boot the standalone Next server on the pre-picked HTTP port (loopback only) ---
   const child: ChildProcess = spawn(
     process.execPath,
-    [join(WEBSITE_ROOT, '.next', 'standalone', 'server.js')],
+    [join(standalone, 'server.js')],
     {
-      cwd: join(WEBSITE_ROOT, '.next', 'standalone'),
+      cwd: standalone,
       env: {
         ...process.env,
         DATABASE_URL: databaseUrl,

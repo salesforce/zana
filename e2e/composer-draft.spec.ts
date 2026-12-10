@@ -2,6 +2,7 @@ import { test, expect, dismissConsentOverlays } from './fixtures/app.js';
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { expectPicklistValue } from './fixtures/picklist.js';
 import { expectComposerSetting } from './fixtures/composer-settings.js';
 
 test.use({
@@ -45,15 +46,15 @@ for (const surface of ['home', 'dialog'] as const) {
   });
 }
 
-async function expectPermissionFor(window: Page, mode: string, label: string) {
+async function expectPermissionFor(window: Page, mode: string, permission: 'auto' | 'full') {
   if (mode === 'Modern') {
-    await expectComposerSetting(window, window, 'permission', label);
+    await expectComposerSetting(window, window, 'permission', permission === 'auto' ? 'Approve for me' : 'Full Access');
   } else {
-    await expect(window.getByRole('button', { name: 'Permission mode', exact: true })).toContainText(label);
+    await expectPicklistValue(window.getByRole('button', { name: 'Permission mode', exact: true }), permission);
   }
 }
 
-test('Composer settings default to Auto and follow the Default permissions setting in both agent composers', async ({ app }) => {
+test('Both agent composers use the default permission setting', async ({ app }) => {
   const { window, home } = app;
   const binary = join(home, 'composer-claude');
   writeFileSync(binary, '#!/bin/sh\nprintf "2.1.220 (Claude Code)\\n"\n');
@@ -65,13 +66,12 @@ test('Composer settings default to Auto and follow the Default permissions setti
   await dismissConsentOverlays(window);
   await window.getByTestId('nav-home').click();
   const modes = window.getByRole('group', { name: 'Launch mode' });
-  const expectPermission = (mode: string, label: string) => expectPermissionFor(window, mode, label);
   for (const mode of ['Modern', 'CLI Agent']) {
     await modes.getByRole('button', { name: mode, exact: true }).click();
     await window.getByTestId('model-reasoning-picker-trigger').click();
     await window.getByTestId('model-reasoning-provider-claude-code').click();
     await window.getByTestId('model-reasoning-picker-trigger').click();
-    await expectPermission(mode, 'Auto');
+    await expectPermissionFor(window, mode, 'auto');
   }
   // Settings → Composer → Default permissions applies to both agent composers.
   const chooseDefault = async (option: RegExp) => {
@@ -86,11 +86,11 @@ test('Composer settings default to Auto and follow the Default permissions setti
   await chooseDefault(/^Full Access/);
   for (const mode of ['CLI Agent', 'Modern']) {
     await modes.getByRole('button', { name: mode, exact: true }).click();
-    await expectPermission(mode, 'Full');
+    await expectPermissionFor(window, mode, 'full');
   }
   await chooseDefault(/^Keep existing defaults/);
   for (const mode of ['Modern', 'CLI Agent']) {
     await modes.getByRole('button', { name: mode, exact: true }).click();
-    await expectPermission(mode, 'Auto');
+    await expectPermissionFor(window, mode, 'auto');
   }
 });

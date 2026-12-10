@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -118,6 +118,25 @@ describe('overrideValues', () => {
   });
 });
 
+describe('main Node guard', () => {
+  it('refuses to regenerate under a different Node major, so a newer npm cannot rewrite the lockfile', () => {
+    const run = vi.fn(() => ({ status: 0 }));
+    const error = vi.fn();
+    expect(main([], { root: '/repo', run, error, log: vi.fn(), nodeMismatch: () => 'Node 24.0.0 is running but this repo pins Node 22.x' })).toBe(1);
+    expect(run).not.toHaveBeenCalled();
+    expect(error.mock.calls[0][0]).toContain('pins Node 22.x');
+    expect(error.mock.calls[0][0]).toContain('rewrites it wholesale');
+  });
+
+  it('does not require the pinned Node for a read-only --check', () => {
+    const run = vi.fn(() => ({ status: 0 }));
+    const nodeMismatch = vi.fn(() => 'mismatch');
+    expect(main(['--check'], { root: fixture(), run, error: vi.fn(), log: vi.fn(), nodeMismatch })).toBe(0);
+    expect(nodeMismatch).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
 describe('syncWebsiteLockfiles', () => {
   it('regenerates the pnpm lockfile, then the npm lockfile, against the public registry', () => {
     const calls: Array<{ command: string; args: string[]; cwd: string; registry: string }> = [];
@@ -130,6 +149,23 @@ describe('syncWebsiteLockfiles', () => {
     expect(calls[0].args).toEqual(['install', '--lockfile-only', '--ignore-scripts']);
     expect(calls[1].args).toContain('--package-lock-only');
     expect(calls.every(c => c.registry === 'https://registry.npmjs.org/')).toBe(true);
+  });
+
+  it('rewrites private-mirror resolved URLs left in the npm lockfile after the steps run', () => {
+    const root = mkdtempSync(join(tmpdir(), 'depssync-'));
+    try {
+      mkdirSync(join(root, 'website'));
+      const lockPath = join(root, 'website', 'package-lock.json');
+      const lock = { packages: { 'node_modules/x': { resolved: 'https://registry.example.invalid/m/x/-/x-1.0.0.tgz', integrity: 'sha512-z' } } };
+      writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+      expect(syncWebsiteLockfiles({ root, run: () => ({ status: 0 }) })).toBe(0);
+      expect(JSON.parse(readFileSync(lockPath, 'utf8')).packages['node_modules/x']).toEqual({
+        resolved: 'https://registry.npmjs.org/x/-/x-1.0.0.tgz',
+        integrity: 'sha512-z'
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('stops at the first failing step and returns its status', () => {

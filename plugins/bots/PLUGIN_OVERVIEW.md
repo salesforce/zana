@@ -1,11 +1,12 @@
-Give your bot a name and a role. Choose a starter role or write your own. Other bots, threads and the CLI can message its **Home**. Use **New chat** to start a local topic with its own conversation history.
+Give your bot a name and a role. Choose a starter role or write your own. Other bots, threads and the CLI can message its **Home**.
 
-Bots are always available. In the sidebar’s **Bots** section, choose **New bot** to create your first bot.
+Bots are always available. In the sidebar’s **Bots** section, choose **New bot** to create your first bot. Pinned bots appear first. Use a bot’s row menu to pin or unpin it. In a custom view, these pins belong to that view. **Organize bots** lets you show only pinned bots or open the full directory.
 
 ## What you get
 
-- **Conversations.** Open a bot’s profile to start or reopen a topic. A new topic uses the personality saved when you create it and the local provider’s permissions.
+- **Conversations.** Select a bot in the sidebar and send a message to start a discussion. Click a reply count to continue that discussion in the side panel. A new topic uses the personality saved when you create it and the local provider’s permissions.
 - **Routines.** Schedule a one-time reminder with a date and time, or choose a recurring schedule and time zone. Routines created in a topic report back there. Fixed reminders and price checks use zero model calls and can recur every ten minutes. AI routines can recur every fifteen minutes and report new results. Expand **Recent runs** to check delivery. A missed one-time reminder runs when Zana is next running.
+- **Webhooks.** Choose **Webhook** when adding a routine from a bot’s Overview. Send an event from a script or GitHub and the bot posts a text report from the fields you select. Use `zcc bots webhook` to configure and inspect them from the CLI.
 - **Background jobs.** A bot can delegate independent work to a hidden thread. It returns its result to the conversation that requested it. A request ID lets the bot recover an existing job after a lost acknowledgement. Home and topics can check their own jobs with `bot_job_status`. An already-open conversation can use `zcc bots job status <child-thread-id> --file <relative-path> --json` to read the same result.
 - **Memory and files.** Open **Library** to review and correct memories, remember a completed reply, or open a file from its producing conversation. File browsing and reviewed memory use the matching desktop and Memory plugin versions.
 - **Connected accounts.** Ask for a calendar check, a Gmail search or a Slack lookup. The bot discovers tools through the integrations enabled on your machine. Each integration determines the accounts and actions it can access.
@@ -23,7 +24,7 @@ zcc bots routine add scout --name "Bitcoin price" --kind price --asset BTC --cur
 
 ## Vault
 
-Open **Settings → Plugins → Bots → Vault** to manage the whole Vault, or open **Vault** in a bot’s profile to see items shared with that bot. Zana uses this device’s protected key storage. If you created a Vault with a passphrase, enter it once in the desktop app to migrate your existing items.
+Open **Settings → Plugins → Bots → Vault** to manage the whole Vault, or open **Vault** in a bot’s profile to see items shared with that bot. When editing an item, you can switch between individual bots and **All current and future bots**. Switching back restores your individual selections until you save or cancel. Zana uses this device’s protected key storage. If you created a Vault with a passphrase, enter it once in the desktop app to migrate your existing items.
 
 Save a login, card or contact and choose the bots that may use it. Select **All current and future bots** to share an item with every bot. Editing a saved login or card lets you replace its secret fields. A bot’s main thread can use `bot_vault_list` to read its shared contacts and identify masked logins and cards. Passwords, card numbers, expiry dates and security codes are write-only.
 
@@ -31,7 +32,7 @@ Save a login, card or contact and choose the bots that may use it. Select **All 
 
 In a bot's **Settings → Project and access**, choose **Machine** when the Project has a checkout on more than one enrolled machine. The selected machine runs Home and the work started there. If it goes offline, try again when it reconnects. Changing the machine of an idle bot opens a new chat and keeps the earlier chat in history.
 
-A bot can be reached from any Project. Its Home uses its configured Project and machine, or the Default Project. Home and jobs started in Home run with **full** access. A personal topic runs on the local machine in a local Project. Its jobs inherit that topic’s provider and permissions.
+A bot can be reached from any Project. Its Home uses its configured Project and machine, or the Default Project. Home and jobs started in Home run with **full** access. A topic opened with **New chat** runs on the local machine in a local Project. A reply thread uses the bot’s configured Project and machine. Its jobs inherit that topic’s provider and permissions.
 
 Start one turn in a new topic before scheduling AI work there. The saved routine keeps that turn’s execution permissions when the topic changes mode later. Fixed reminders can be created immediately. For recurring schedules with an explicit time zone, a time skipped by daylight saving is skipped for that day, and a repeated local time fires at its first occurrence.
 
@@ -39,7 +40,7 @@ Home and each topic can check their own background assignments with `bot_job_sta
 
 In a conversation that was open before the tool became available, its shell exposes the same check through `zcc bots job status <child-thread-id> --file reports/brief.pdf --json`. The originating conversation supplies the caller identity automatically.
 
-Click a bot in the Basic sidebar to open its main thread. The first click creates an empty chat. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.
+Click a bot in the sidebar to open its Home conversation. Send a message or a follow-up in the main composer and read the answer there. Independent updates appear in the same conversation. Hover over a bot answer or update, or tab to its speech-bubble button, and choose **Continue in thread** to open a draft in the side panel. On touch screens, the button is always available. Sending the first reply starts the thread. Choose **View thread** under the original message to return to it. Sending a message or running a routine can also create the thread. Opening or messaging a bot restores its archived thread, or creates a new one if its thread was deleted. A bot can run at most 3 background jobs at once, and keeps the last 50 job records.
 
 ## Zana Helper
 

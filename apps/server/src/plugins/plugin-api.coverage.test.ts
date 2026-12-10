@@ -70,6 +70,19 @@ describe('plugin host registration contracts', () => {
     await expect(makeApi().api.host.projectCall({ projectId: 'project', method: 'read' })).rejects.toThrow('invalid project host call');
   });
 
+  it('forwards a bounded thread event lookup and rejects invalid sequence cursors', async () => {
+    const listThreadEvents = vi.fn(async () => []);
+    const { api } = makeApi({ listThreadEvents });
+    await expect(api.sdk.threads.events.list({ threadId: ' t1 ', beforeSeq: 43, limit: 1,
+      types: ['item/completed'], order: 'desc' })).resolves.toEqual([]);
+    expect(listThreadEvents).toHaveBeenCalledWith({ pluginId: 'fixture', threadId: 't1', beforeSeq: 43, limit: 1,
+      types: ['item/completed'], order: 'desc' });
+    for (const beforeSeq of [0, 1.5, Number.NaN]) {
+      await expect(api.sdk.threads.events.list({ threadId: 't1', beforeSeq })).rejects.toThrow('beforeSeq');
+    }
+    expect(listThreadEvents).toHaveBeenCalledOnce();
+  });
+
   it('derives capability availability from host wiring rather than caller identity', async () => {
     const handle = makeApi();
     await expect(handle.api.sdk.capabilities.forThread({ threadId: ' ' })).rejects.toThrow('threadId is required');

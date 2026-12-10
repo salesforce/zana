@@ -330,6 +330,7 @@ export function createPluginApi(
       pluginId: string;
       threadId: string;
       limit?: number;
+      beforeSeq?: number;
       types?: readonly string[];
       order?: 'asc' | 'desc';
     }) => Promise<PluginSdkThreadEventRow[]>;
@@ -832,6 +833,12 @@ export function createPluginApi(
       }
     },
     http: {
+      localUrl: (path) => {
+        assertLive();
+        const port = options?.productContext?.origins?.serverPort;
+        if (!port || !httpRoutes.some(route => route.path === path)) return null;
+        return `http://127.0.0.1:${port}/api/v1/plugins/${encodeURIComponent(pluginId)}/http${path}`;
+      },
       route: (method, path, handler) => {
         assertLive();
         if (!path.startsWith('/')) throw new Error('http route path must start with /');
@@ -1396,10 +1403,15 @@ export function createPluginApi(
             }
             const threadId = typeof args?.threadId === 'string' ? args.threadId.trim() : '';
             if (!threadId) throw new Error('threadId is required');
+            const beforeSeq = args?.beforeSeq;
+            if (beforeSeq !== undefined && (!Number.isSafeInteger(beforeSeq) || beforeSeq <= 0)) {
+              throw new Error('beforeSeq must be a positive integer');
+            }
             return options.listThreadEvents({
               pluginId,
               threadId,
               limit: args?.limit,
+              ...(beforeSeq !== undefined && { beforeSeq }),
               types: args?.types,
               order: args?.order
             });

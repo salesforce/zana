@@ -38,9 +38,6 @@ export function threadOverflowMenuPosition(
   };
 }
 
-/** Fork stays wired; hide the menu item until the flow is ready. */
-export const SHOW_THREAD_FORK = true;
-
 /** Mark unread stays wired; hide the menu item until the flow is ready. */
 export const SHOW_THREAD_UNREAD = true;
 
@@ -110,16 +107,14 @@ export function ThreadDetailOverflowMenu({
         <Pencil size={13} /> Rename
       </button>
       {notificationsThreadId ? <ThreadNotificationLevelControl threadId={notificationsThreadId} /> : null}
-      {SHOW_THREAD_FORK ? (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={onFork}
-          title="Start a new agent from this conversation"
-        >
-          <GitFork size={13} /> Fork
-        </button>
-      ) : null}
+      <button
+        type="button"
+        role="menuitem"
+        onClick={onFork}
+        title="Start a new chat from this conversation"
+      >
+        <GitFork size={13} /> Fork
+      </button>
       {canStop ? (
         <button
           type="button"

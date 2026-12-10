@@ -328,6 +328,10 @@ export function createProjectStore({ projectsFile, remotePlaceholderRoot }: Proj
           createdAt: Date.now(),
           lastActiveAt: Date.now(),
           tag,
+          // Explicit so the legacy Electron-main `store.listProjects()` heal pass
+          // (which rewrites any row lacking this field) never writes projects.json
+          // concurrently with the next server mutation (CAS conflict).
+          defaultThreadProviderId: null,
           ...(ext ? { category: EXTENSION_PROJECT_CATEGORY } : {}),
           ...(options?.hostId ? { hostId: options.hostId } : {})
         };

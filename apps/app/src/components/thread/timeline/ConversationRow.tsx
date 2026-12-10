@@ -51,6 +51,8 @@ function userRequestLabel(row: Extract<ThreadTimelineViewRow, { kind: 'conversat
 }
 
 export const ConversationRow = memo(function ConversationRow({
+  replies,
+  postHeader,
   row,
   onCopy,
   threadId,
@@ -66,6 +68,8 @@ export const ConversationRow = memo(function ConversationRow({
   forceExpanded = false,
   onMessageExpand
 }: {
+  replies?: React.ReactNode;
+  postHeader?: React.ReactNode;
   row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>;
   onCopy?: (text: string) => void;
   threadId?: string;
@@ -172,7 +176,7 @@ export const ConversationRow = memo(function ConversationRow({
           type="button"
           className="thread-message-action"
           aria-label={action.title}
-          title={action.title}
+          data-tooltip={action.title}
           onClick={() => {
             const selectedText = readTrimmedSelection() ?? undefined;
             void action.run({
@@ -197,7 +201,7 @@ export const ConversationRow = memo(function ConversationRow({
             });
           }}
         >
-          {Icon ? <Icon size={12} /> : action.title}
+          {Icon ? <Icon size={16} /> : action.title}
         </button>
       </PluginSlotBoundary>
     );
@@ -214,7 +218,7 @@ export const ConversationRow = memo(function ConversationRow({
           className="thread-message-action"
           data-testid={`thread-chat-message-action-${action.id}`}
           aria-label={action.title}
-          title={action.title}
+          data-tooltip={action.title}
           onClick={() => {
             void action.run({
               id: row.id,
@@ -225,19 +229,20 @@ export const ConversationRow = memo(function ConversationRow({
             });
           }}
         >
-          {Icon ? <Icon size={12} /> : action.title}
+          {Icon ? <Icon size={16} /> : action.title}
         </button>
       );
     });
   return (
     <article
-      className={`thread-timeline-row is-${row.role}${source ? ' is-sourced' : ''}${editing ? ' is-editing' : ''}`}
+      className={`thread-timeline-row is-${row.role}${postHeader ? ' is-bot-post' : ''}${source ? ' is-sourced' : ''}${editing ? ' is-editing' : ''}`}
       style={source ? messageSourceStyle(source) : undefined}
       data-testid={testId}
       data-row-id={row.id}
       data-thread-search-markdown=""
       data-streaming={streaming ? 'true' : undefined}
     >
+      {postHeader}
       {requestLabel ? (
         <span className="thread-message-request-label" data-testid="thread-message-request-label">
           {requestLabel}
@@ -441,6 +446,7 @@ export const ConversationRow = memo(function ConversationRow({
       {row.role === 'user' && planExecution && planExecution.tasks.length > 0 ? (
         <PlanExecutionCard title={planExecution.title} tasks={planExecution.tasks} stateKey={planExecution.stateKey} />
       ) : null}
+      {replies}
     </article>
   );
 });

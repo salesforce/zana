@@ -1,5 +1,6 @@
 import { registerThreadContextControls, notifyThreadSubmitted } from '../plugins/thread-context-target.js';
 import { usePluginAssistantPageContext } from '../plugins/plugin-assistant-context.js';
+import { PLUGIN_CREATE_UI_ENABLED } from '../lib/plugin-create-ui.js';
 import { z } from 'zod';
 import { promptInputSchema, type PluginPageContext, type PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
@@ -35,6 +36,7 @@ import {
 import { defaultHostId, useHosts } from '../hooks/useHosts.js';
 import { usePublicAppUrl } from '../hooks/usePublicAppUrl.js';
 import { PopoverPicklist } from './ui/PopoverPicklist.js';
+import { ThreadPermissionPicker, ThreadPermissionPolicyNotice } from './thread/pickers/ThreadPermissionPolicy.js';
 import { ComposerModePicker } from './thread/pickers/ComposerModePicker.js';
 import { ModelReasoningPicker } from './thread/pickers/ModelReasoningPicker.js';
 import { ReasoningEffortPicker } from './thread/pickers/ReasoningEffortPicker.js';
@@ -96,6 +98,9 @@ export type ThreadSendMode = 'start' | 'auto' | 'steer' | 'queue-if-active' | 's
 
 export interface ThreadCommandComposerProps extends ComposerProjectSelectionProps {
   project?: Project;
+  sendMessage?: typeof product.threads.send;
+  /** Adds the surrounding page's context to a submitted message. */
+  prepareInput?: (input: PromptInput[]) => PromptInput[];
   /** Explicit target for a new draft, including a machine-specific Default Project. */
   initialHostId?: string;
   threadId?: string;
@@ -152,6 +157,8 @@ function panelAtSubmission(panel: ThreadCommandComposerProps['pluginPanel'], con
 }
 
 function ThreadComposerContent({
+  sendMessage = product.threads.send,
+  prepareInput,
   project: pinnedProject,
   initialHostId,
   composerProjectId,
@@ -246,7 +253,8 @@ function ThreadComposerContent({
     && options.serviceTierOptions && !options.serviceTierOptions.some(tier => tier.id === initialServiceTier)
     ? 'default'
     : initialServiceTier ?? undefined;
-  const { permissionMode, setPermissionMode, selectionError: permissionSelectionError } = useThreadPermissionMode({
+  const { permissionMode, sendPermissionMode, setPermissionMode, selectionError: permissionSelectionError, policy: permissionPolicy } = useThreadPermissionMode({
+    hasPendingApproval: sendBlocked,
     session,
     settingKey: 'modern.permissionMode',
     threadId,
@@ -655,9 +663,10 @@ function ThreadComposerContent({
       const text = applied.text;
       try {
         const paths = images.length ? await persistComposerImages(selected?.id ?? projectId!, images) : [];
-        const input = [{type:'text' as const, text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
+        const parts = [{type:'text' as const, text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
+        const input = prepareInput ? prepareInput(parts) : parts;
         if (threadId) {
-          await product.threads.send(threadId, input, resolveThreadSendMode({pickerMode:composerSendMode, modifierEnter:false}), {
+          await sendMessage(threadId, input, resolveThreadSendMode({pickerMode:composerSendMode, modifierEnter:false}), {
             ...(pageContext ? { pageContext } : {}),
             permissionMode, serviceTier, model:options.model, reasoningLevel:options.reasoningLevel,
             acpMode:selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
@@ -768,22 +777,23 @@ function ThreadComposerContent({
           setUploadProgress(ratio);
         });
       setUploadProgress(null);
-      const input = [
+      const parts = [
         ...(text.trim() ? [{ type: 'text' as const, text, mentions: applied.mentions, ...(applied.references ? { references: applied.references } : {}) }] : []),
         ...imagePaths.map((path) => ({ type: 'localImage' as const, path })),
         ...field.restoredAttachments
       ];
-      if (input.length === 0) {
+      if (parts.length === 0) {
         setError('Enter a message first');
         return;
       }
+      const input = prepareInput ? prepareInput(parts) : parts;
       if (threadId) {
         // Queued messages belong in the queue card until the server starts them.
-        if (sendMode !== 'queue-if-active') dispatchOptimisticUserMessage(threadId, text, imagePaths);
+        if (sendMessage === product.threads.send && sendMode !== 'queue-if-active') dispatchOptimisticUserMessage(threadId, text, imagePaths);
         try {
-          await product.threads.send(threadId, input, sendMode, {
+          await sendMessage(threadId, input, sendMode, {
             ...(pageContext ? { pageContext } : {}),
-            permissionMode,
+            permissionMode: sendPermissionMode,
             serviceTier,
             model: options.model,
             reasoningLevel: options.reasoningLevel,
@@ -834,6 +844,8 @@ function ThreadComposerContent({
       setUploadProgress(null);
     }
   }, [
+    sendMessage,
+    prepareInput,
     capturePageContext,
     permissionSelectionError,
     composerModeError,
@@ -860,6 +872,7 @@ function ThreadComposerContent({
     options.selectionError,
     options.registeredProviderIds,
     permissionMode,
+    sendPermissionMode,
     pinnedProject,
     pluginPanel,
     projectId,
@@ -917,6 +930,14 @@ function ThreadComposerContent({
   );
 
   const permissionPicker = permissionOptions.length > 1 || (permissionOptions.length > 0 && permissionSelectionError) ? (
+    permissionPolicy ? (
+      <ThreadPermissionPicker
+        options={permissionOptions.map((row) => (compact && row.value === 'full' ? { ...row, compactLabel: 'Full access' } : row))}
+        policy={permissionPolicy}
+        onChange={(value) => setPermissionMode(value as typeof permissionMode)}
+        compact={compact}
+      />
+    ) : (
     <PopoverPicklist
       value={permissionMode}
       options={permissionOptions.map((row) => ({
@@ -931,6 +952,7 @@ function ThreadComposerContent({
       searchable={false}
       minWidth={280}
     />
+    )
   ) : null;
   const showPermission = permissionOptions.length > 1 || (permissionOptions.length > 0 && Boolean(permissionSelectionError));
   const visibleReasoning = options.reasoningOptions.filter((row) => !isComposerHiddenReasoningLevel(row.value));
@@ -965,10 +987,12 @@ function ThreadComposerContent({
       id: 'permission',
       label: 'Permission mode',
       title: 'Permissions',
-      value: permissionMode,
+      value: permissionPolicy ? (permissionPolicy.description.displayMode ?? '') : permissionMode,
+      status: permissionPolicy?.description.chip ?? null,
+      locked: permissionPolicy?.description.applying ?? false,
       choices: showPermission ? permissionOptions.map((row) => ({
         value: row.value,
-        label: row.compactLabel,
+        label: row.label,
         description: row.description,
         ...(row.tone ? { tone: row.tone } : {})
       })) : [],
@@ -1031,7 +1055,7 @@ function ThreadComposerContent({
       insertContextReference={field.insertContextReference}
       focus={field.focus}
       providerId={resolvedProviderId}
-      allowCreatePlugin={!basic && !pluginPanel}
+      allowCreatePlugin={PLUGIN_CREATE_UI_ENABLED && !basic && !pluginPanel}
     >
     <div
       ref={composerRoot}
@@ -1073,6 +1097,7 @@ function ThreadComposerContent({
       ) : null}
       {options.selectionError && !error ? <p className="thread-command-error" role="status">{options.selectionError}</p> : null}
       {permissionSelectionError && !error ? <p className="thread-command-error" role="status">{permissionSelectionError}</p> : null}
+      {permissionPolicy && showPermission ? <ThreadPermissionPolicyNotice policy={permissionPolicy} /> : null}
       {composerModeError && !error ? <p className="thread-command-error" role="status">{composerModeError}</p> : null}
       {providerCli.error ? (
         <p className="thread-command-error" data-testid="provider-cli-install-error">{providerCli.error}</p>

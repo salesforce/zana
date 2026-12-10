@@ -20,7 +20,7 @@ Optionally, set an opening prompt, a project, worktrees, and launch approval.
 
 Save it, and your squad joins the catalogue.
 
-To launch, open New agent, choose Squad, and describe the goal.
+To launch, open New Chat, choose Squad, and describe the goal.
 
 The orchestrator breaks it into tasks, and workers pick them up in parallel.
 

@@ -57,6 +57,8 @@ function shouldRenderCompactActivityIntentRows(
 }
 
 interface TimelineRowsProps {
+  botPostHeader?(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>, streaming: boolean): ReactNode;
+  botPostActions?(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>): ReactNode;
   rows: ThreadTimelineViewRow[];
   now?: number;
   expansion: ReturnType<typeof collectTimelineAutoExpansionRowIds>;
@@ -142,6 +144,7 @@ export function TimelineRows(props: TimelineRowsProps) {
           ) : null}
           <TimelineRowView
             {...rowProps}
+            {...(props.botPostActions && row.id.startsWith('bot-post/') && {onFork: undefined, threadId: undefined, includePluginMessageActions: false})}
             row={row}
             title={title}
             activeLatestBundleId={activeLatestBundleId}
@@ -181,6 +184,8 @@ export function TimelineRows(props: TimelineRowsProps) {
 }
 
 function TimelineRowView({
+  botPostActions,
+  botPostHeader,
   row,
   title,
   now,
@@ -245,8 +250,11 @@ function TimelineRowView({
   };
 
   if (row.kind === 'conversation') {
+    const streaming = row.role === 'assistant' && row.id === streamingAssistantMessageId;
     return (
       <ConversationRow
+        postHeader={botPostHeader?.(row, streaming)}
+        replies={botPostActions?.(row)}
         row={row}
         onCopy={onCopy}
         onMessageExpand={onMessageExpand}
@@ -255,7 +263,7 @@ function TimelineRowView({
         projectId={projectId}
         parentThreadId={parentThreadId}
         threadIdle={threadIdle}
-        streaming={row.role === 'assistant' && row.id === streamingAssistantMessageId}
+        streaming={streaming}
         onFork={onFork}
         messageActions={messageActions}
         includePluginMessageActions={includePluginMessageActions}

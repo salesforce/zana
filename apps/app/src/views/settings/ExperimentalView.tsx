@@ -35,13 +35,6 @@ export function ExperimentalView({
       >
         <ExperimentalPluginToggles />
         <CheckboxField
-          searchId="experimental.custom-views"
-          label="Custom views"
-          checked={config.customViewsEnabled === true}
-          help="Switch between saved sidebar and tab layouts. Turning this off restores standard navigation and keeps your saved views."
-          onChange={(v) => onUpdate({ customViewsEnabled: v })}
-        />
-        <CheckboxField
           searchId="experimental.glass-mode"
           label="Glass Mode"
           help="Use translucent window chrome and floating panes in the macOS desktop app."
@@ -132,6 +125,13 @@ export function ExperimentalView({
         />
       </Section>
 
+      <Section searchId="experimental.plugin-install-section" anchorId="plugin-install" title="Plugin installs"
+        help="Zana installs only built-in plugins and plugins from approved catalogs unless you opt in here.">
+        <CheckboxField searchId="experimental.plugin-folder-install" label="Install plugins from a local folder"
+          help="Plugins run with full access to your account. By default Zana installs only built-in plugins and plugins from approved catalogs. Turn this on to also install a plugin from a folder on this computer. Git, npm, archive and custom catalog installs stay blocked."
+          checked={config.pluginFolderInstallEnabled ?? false} onChange={v => onUpdate({ pluginFolderInstallEnabled: v })} />
+      </Section>
+
       <Section searchId="experimental.thread-communication-section" anchorId="thread-communication" title="Thread communication"
         help="Threads can exchange messages with threads and CLI Agents in the same project. Every message waits for your review before delivery. Existing CLI-to-CLI messaging keeps its current behavior.">
         <CheckboxField searchId="experimental.thread-communication" label="Enable thread communication"
@@ -158,12 +158,12 @@ export function ExperimentalView({
         searchId="experimental.microvm-isolation"
         anchorId="harness-microvm"
         title="microVM isolation (experimental)"
-        help="Offer the microVM execution environment in the New Agent modal — an agent runs inside a hardware-isolated microVM (microsandbox / libkrun) instead of under the OS kernel sandbox. Off by default while the runtime bakes. Requires Apple Silicon / KVM / WHP; on unsupported hardware the launcher shows it disabled. When a launch requests it but the runtime is unavailable, it fails closed with a visible notice — never a silent downgrade."
+        help="Offer the microVM execution environment in the New Chat modal — an agent runs inside a hardware-isolated microVM (microsandbox / libkrun) instead of under the OS kernel sandbox. Off by default while the runtime bakes. Requires Apple Silicon / KVM / WHP; on unsupported hardware the launcher shows it disabled. When a launch requests it but the runtime is unavailable, it fails closed with a visible notice — never a silent downgrade."
       >
         <CheckboxField
           searchId="experimental.microvm"
           label="Offer the microVM environment"
-          help="When enabled, the New Agent modal's isolation picker gains a ‘microVM’ option alongside Off."
+          help="When enabled, the New Chat modal's isolation picker gains a ‘microVM’ option alongside Off."
           checked={config.microVmEnabled ?? false}
           onChange={(v) => onUpdate({ microVmEnabled: v })}
         />

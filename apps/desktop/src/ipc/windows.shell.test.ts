@@ -13,8 +13,8 @@ it('opens and leaves shell windows through the calling window registration', asy
   registerWindowsIpc();
   const sender = { id: 7 };
   const [, open, openFallback] = safeHandleFromWindow.mock.calls.find(([channel]) => channel === IPC.windows.openNew)!;
-  expect(open(sender, 'project')).toBe(true);
-  expect(openNewWindow).toHaveBeenCalledExactlyOnceWith('project');
+  expect(open(sender, 'project', 'basic')).toBe(true);
+  expect(openNewWindow).toHaveBeenCalledExactlyOnceWith(sender, 'project', 'basic');
   const [, leave, leaveFallback] = safeHandleFromWindow.mock.calls.find(([channel]) => channel === IPC.windows.leaveProject)!;
   await expect(leave(sender, 'settings')).resolves.toBe(true);
   expect(leaveProjectWindow).toHaveBeenCalledExactlyOnceWith(sender, 'settings');

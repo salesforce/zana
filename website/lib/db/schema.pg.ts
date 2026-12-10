@@ -15,7 +15,7 @@ import { sql } from 'drizzle-orm';
  * `releases` has a COMPOSITE PRIMARY KEY `(extension_id, version)` — one row
  * per published version of an extension id.
  */
-import { pgTable, text, integer, bigint, primaryKey, customType, index } from 'drizzle-orm/pg-core';
+import { pgTable, text, integer, bigint, primaryKey, customType, index, uniqueIndex } from 'drizzle-orm/pg-core';
 
 /** `bytea` column mapped to/from Node `Buffer`, matching sqlite's `blob({mode:'buffer'})`. */
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -26,10 +26,26 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
 
 export const users = pgTable('users', {
   id: text('id').primaryKey(), // internal uuid
-  githubId: integer('github_id').notNull().unique(), // GitHub numeric id (stable identity)
-  githubLogin: text('github_login').notNull(), // publisher handle (display + attribution)
+  githubId: integer('github_id').unique(), // GitHub numeric id (stable identity)
+  githubLogin: text('github_login'), // publisher handle (display + attribution)
   avatarUrl: text('avatar_url'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull() // epoch millis
+});
+
+export const authIdentities = pgTable('auth_identities', {
+  issuer: text('issuer').notNull(),
+  subject: text('subject').notNull(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' })
+}, table => [
+  primaryKey({ columns: [table.issuer, table.subject] }),
+  uniqueIndex('auth_identities_issuer_user').on(table.issuer, table.userId)
+]);
+
+export const googleCalendarConnections = pgTable('google_calendar_connections', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  subject: text('subject').notNull(),
+  account: text('account').notNull(),
+  calendarGrant: text('calendar_grant').notNull()
 });
 
 export const sessions = pgTable('sessions', {

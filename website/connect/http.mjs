@@ -1,16 +1,19 @@
+import { createCollaborationHttp } from './collaboration-http.mjs';
 import { readFileSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ConnectError, credentialValid } from './registry.mjs';
 import { createBrowserAccess, browserCookie } from './browser-access.mjs';
 import { OPEN_COOKIE, OPEN_TTL, createBrowserNavigation, verifyBrowserNavigation } from './browser-navigation.mjs';
 import { createDesktopLogin } from './desktop-login.mjs';
+import { GUEST_SESSION_MINUTES, MAX_SNAPSHOT_BYTES } from './artifact-sharing.mjs';
 
 export const readCookie = (header, name) => (header ?? '').split(';').map(value => value.trim()).find(value => value.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
 export const bearer = request => request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
 export const json = (value, status = 200, headers = {}) => Response.json(value, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', ...headers } });
 
-export async function readJson(request) {
+export async function readJson(request, limit = 4096) {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') throw new ConnectError('expected_json', 415);
+  if (Number(request.headers.get('content-length') ?? 0) > limit) throw new ConnectError('body_too_large', 413);
   const reader = request.body?.getReader();
   if (!reader) throw new ConnectError('missing_body');
   let size = 0; const chunks = [];
@@ -18,7 +21,7 @@ export async function readJson(request) {
     for (;;) {
       const result = await reader.read(); if (result.done) break;
       size += result.value.length;
-      if (size > 4096) { await reader.cancel(); throw new ConnectError('body_too_large', 413); }
+      if (size > limit) { void reader.cancel().catch(() => {}); throw new ConnectError('body_too_large', 413); }
       chunks.push(result.value);
     }
     const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -39,7 +42,7 @@ export async function browserAccount(db, cookieHeader, secret, now = Date.now())
   return (await db.query('SELECT u.id,u.github_login,s.id AS session_id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.expires_at>$2', [id, now]))[0] ?? null;
 }
 
-export function createConnectApi({ registry, db, sessionSecret, onRevoke = () => {}, now = Date.now }) {
+export function createConnectApi({ registry, db, sessionSecret, artifacts, projectFiles, workspaceRequest, onRevoke = () => {}, now = Date.now }) {
   const browser = createBrowserAccess(db, registry, { now });
   const desktop = createDesktopLogin(db, { now, sessionSecret });
   const buckets = new Map();
@@ -64,6 +67,53 @@ export function createConnectApi({ registry, db, sessionSecret, onRevoke = () =>
     if (!value) throw new ConnectError('unauthorized', 401);
     return value;
   };
+  const collaboration = createCollaborationHttp({ db, account, workspaceRequest, now, registry, rate, projectFiles });
+  async function artifactRequest(request, path, clientKey) {
+    const prefix = '/api/connect/artifacts';
+    const url = new URL(request.url);
+    const action = path.slice(prefix.length);
+    if (!artifacts) throw new ConnectError('artifact_sharing_unavailable', 503);
+    if (request.method === 'GET' && action === '/status') return json({ available: true });
+    if (request.method === 'POST' && request.headers.get('origin') !== registry.accountUrl) throw new ConnectError('untrusted_origin', 403);
+    const publicLink = /^\/share\/([a-f0-9-]{36})(?:\/(code|verify))?$/.exec(action);
+    if (publicLink) {
+      const [, id, operation] = publicLink;
+      const guestCookie = 'zcc_artifact_guest';
+      if (request.method === 'GET' && !operation) {
+        rate(`artifact-read:${clientKey}`);
+        const user = await browserAccount(db, request.headers.get('cookie'), sessionSecret, now());
+        return json(await artifacts.read(id, user?.id, readCookie(request.headers.get('cookie'), guestCookie)));
+      }
+      if (request.method === 'POST' && operation) {
+        rate(`artifact-guest:${clientKey}`);
+        rate(`artifact-guest-share:${id}`);
+        const input = await readJson(request);
+        if (operation === 'code') return json(await artifacts.startGuest(id, input.email), 202);
+        const value = await artifacts.verifyGuest(id, input.attempt, input.code);
+        const cookie = `${guestCookie}=${value}; Path=${prefix}/share/${id}/; HttpOnly; SameSite=Strict; Max-Age=${GUEST_SESSION_MINUTES * 60}${url.protocol === 'https:' ? '; Secure' : ''}`;
+        return json({ verified: true }, 200, { 'set-cookie': cookie });
+      }
+      throw new ConnectError('not_found', 404);
+    }
+    const user = await account(request);
+    rate(`artifact-account:${user.id}`);
+    const id = url.searchParams.get('id');
+    if (request.method === 'GET') {
+      if (action === '/organizations') return json({ accountId: user.id, organizations: await artifacts.organizations(user.id) });
+      if (action === '/members') return json({ members: await artifacts.members(user.id, id) });
+      if (action === '/publications') return json({ publications: await artifacts.publications(user.id) });
+      if (action === '/grants') return json({ grants: await artifacts.grants(user.id, id) });
+    }
+    if (request.method === 'POST') {
+      if (action === '/publish') return json(await artifacts.publish(user.id, await readJson(request, 6 * MAX_SNAPSHOT_BYTES + 8192)), 201);
+      const input = await readJson(request);
+      if (action === '/organizations') return json(await artifacts.createOrganization(user.id, input.name), 201);
+      if (action === '/members') return json(await artifacts.addMember(user.id, id, input));
+      if (action === '/members/revoke') return json(await artifacts.removeMember(user.id, id, input.userId));
+      if (action === '/revoke') return json(await artifacts.revoke(user.id, id, input.grantId));
+    }
+    throw new ConnectError('not_found', 404);
+  }
   async function dispatch(request, clientKey = 'native') {
     try {
       const url = new URL(request.url);
@@ -71,6 +121,8 @@ export function createConnectApi({ registry, db, sessionSecret, onRevoke = () =>
       if (url.origin !== registry.accountUrl) throw new ConnectError('untrusted_origin', 403);
       const suppliedOrigin = request.headers.get('origin');
       if (suppliedOrigin && suppliedOrigin !== registry.accountUrl) throw new ConnectError('untrusted_origin', 403);
+      if (path.startsWith('/api/connect/collaboration/')) return await collaboration(request, url, path);
+      if (path.startsWith('/api/connect/artifacts/')) return await artifactRequest(request, path, clientKey);
       if (path === '/api/connect/host-installer' && request.method === 'GET') {
         return new Response(readFileSync(new URL('./host-installer.mjs', import.meta.url)), { headers: {
           'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff'
@@ -135,7 +187,7 @@ export function createConnectApi({ registry, db, sessionSecret, onRevoke = () =>
       }
       if (path === '/api/connect/account' && request.method === 'GET') {
         const user = await account(request);
-        return json({ user: { id: user.id, name: user.github_login }, domain: registry.browserDomain, servers: await registry.listServers(user.id), devices: await registry.listDevices(user.id) });
+        return json({ user: { id: user.id, name: user.github_login ?? 'Zana account', ...(user.github_login ? { githubLinked: true } : {}) }, domain: registry.browserDomain, servers: await registry.listServers(user.id), devices: await registry.listDevices(user.id) });
       }
       if (path === '/api/connect/account/hosts' && request.method === 'GET') {
         const user = await account(request); rate(`account-hosts:${user.id}`);

@@ -33,7 +33,7 @@ async function goToAgents(window: Page) {
 }
 
 async function openLegacyAgentLauncher(window: Page) {
-  // The global Agents board's "New agent" button opens the launcher.
+  // The global Agents board's "New Chat" button opens the launcher.
   await window.locator('[data-testid="agents-board-new-thread"]').first().click();
   const modal = window.locator('[data-testid="launch-modal"]');
   await expect(modal).toBeVisible();

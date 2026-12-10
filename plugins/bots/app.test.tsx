@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { clickAfterEffects } from '../../scripts/testing/picklist.js';
 import { useEffect } from 'react';
 
 const state = vi.hoisted(() => ({
@@ -49,7 +50,7 @@ const fresh = { ...scout, id: 'fresh', name: 'Fresh', color: undefined, personal
 function route(handlers: Record<string, (args: any) => unknown>) {
   state.rpc.call.mockImplementation(async (method: string, args: unknown) => {
     const defaults: typeof handlers = {
-      jobs: () => [], topics: () => [], nextRuns: () => ({digest: 1795509000000}),
+      jobs: () => [], topics: () => [], listWebhooks: () => [], nextRuns: () => ({digest: 1795509000000}),
       files: () => ({ sources: [], threadId: null, files: [], truncated: false }),
       catalog: () => ({ projects: [], providers: [], models: [], modelError: null })
     };
@@ -110,11 +111,11 @@ it('shows working and recent rows, links to threads or the bot profile, and reco
   expect(screen.getByRole('region', { name: 'Recent activity' })).toBeTruthy();
   await waitFor(() => expect(onWorkingCountChange).toHaveBeenLastCalledWith(7));
   expect(activity).toHaveBeenCalledWith({ projectId: 'p1' });
-  fireEvent.click(screen.getByRole('button', { name: /Scout Review documents Working/ }));
+  clickAfterEffects(screen.getByRole('button', { name: /Scout Review documents Working/ }));
   expect(state.navigate.toThread).toHaveBeenCalledWith('job');
-  fireEvent.click(screen.getByRole('button', { name: /Morning digest Scout · Failed/ }));
+  clickAfterEffects(screen.getByRole('button', { name: /Morning digest Scout · Failed/ }));
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'scout' });
-  fireEvent.click(screen.getByRole('button', { name: /View all bots/ }));
+  clickAfterEffects(screen.getByRole('button', { name: /View all bots/ }));
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', undefined);
   expect(onNavigate).toHaveBeenCalledTimes(3);
   state.realtime.at(-1)?.();
@@ -134,30 +135,36 @@ it('shows five bots at a time in the Advanced sidebar and preserves the thread a
   const pinned = await section.findByRole('button', { name: 'Bot 12 Idle · Thread' });
   expect(pinned.getAttribute('aria-current')).toBe('true');
   const organize = section.getByRole('button', { name: 'Organize bots' });
-  fireEvent.click(organize);
+  clickAfterEffects(organize);
   const menu = section.getByRole('dialog', { name: 'Organize bots' });
   expect(within(menu).getByRole('link', { name: 'Open Bots panel' }).getAttribute('href')).toBe('/plugins/bots/bots');
   fireEvent.keyDown(menu, { key: 'Escape' });
   expect(section.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(organize);
   expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
-  fireEvent.click(section.getByRole('button', { name: 'Show more 7 left' }));
+  clickAfterEffects(section.getByRole('button', { name: 'Show more 7 left' }));
   expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(10);
   const firstNew = section.getByRole('button', { name: 'Bot 5 Idle · Thread' });
   expect(document.activeElement).toBe(firstNew);
-  fireEvent.click(firstNew);
+  clickAfterEffects(firstNew);
   await waitFor(() => expect(openThread).toHaveBeenCalledWith('thread-4'));
-  fireEvent.click(section.getByRole('button', { name: 'Show more 2 left' }));
+  expect(section.queryByRole('button', { name: 'Show fewer' })).toBeNull();
+  clickAfterEffects(organize);
+  clickAfterEffects(within(section.getByRole('dialog', { name: 'Organize bots' })).getByRole('button', { name: 'Show fewer' }));
+  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
+  expect(document.activeElement).toBe(organize);
+  clickAfterEffects(section.getByRole('button', { name: 'Show more 7 left' }));
+  clickAfterEffects(section.getByRole('button', { name: 'Show more 2 left' }));
   expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(12);
   expect(section.queryByRole('button', { name: /Show more/ })).toBeNull();
-  fireEvent.click(section.getByRole('button', { name: 'Show fewer' }));
+  clickAfterEffects(section.getByRole('button', { name: 'Show fewer' }));
   expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
   expect(document.activeElement).toBe(section.getByRole('button', { name: 'Show more 7 left' }));
   const heading = section.getByRole('button', { name: 'Bots', exact: true });
-  fireEvent.click(heading);
+  clickAfterEffects(heading);
   expect(heading.getAttribute('aria-expanded')).toBe('false');
   expect(section.queryByRole('button', { name: 'Show more 7 left' })).toBeNull();
-  fireEvent.click(heading);
+  clickAfterEffects(heading);
   expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
 });
 
@@ -173,29 +180,44 @@ it('organizes the bot roster, reloads it and creates a bot from the sidebar', as
   const section = within(screen.getByRole('region', { name: 'Bots' }));
   await section.findByRole('button', { name: 'Fresh Not started · Thread' });
   const option = (name: string) => {
-    fireEvent.click(section.getByRole('button', { name: 'Organize bots' }));
-    fireEvent.click(within(section.getByRole('dialog', { name: 'Organize bots' })).getByRole('button', { name }));
+    clickAfterEffects(section.getByRole('button', { name: 'Organize bots' }));
+    clickAfterEffects(within(section.getByRole('dialog', { name: 'Organize bots' })).getByRole('button', { name }));
   };
   option('Pinned only');
   expect(section.queryByRole('button', { name: 'Fresh Not started · Thread' })).toBeNull();
   expect(section.getByRole('button', { name: 'Scout Idle · Thread' })).toBeTruthy();
   option('All bots');
   option('Alphabetical');
-  expect(section.getAllByRole('button', { name: /· Thread/ })[0].textContent).toContain('Fresh');
+  expect(section.getAllByRole('button', { name: /· Thread/ })[0].textContent).toContain('Scout');
   rows = [{ ...fresh, id: 'added', name: 'Analyst' }, ...rows];
-  fireEvent.click(section.getByRole('button', { name: 'Reload bot list' }));
+  clickAfterEffects(section.getByRole('button', { name: 'Reload bot list' }));
   await section.findByRole('button', { name: 'Analyst Not started · Thread' });
   const add = section.getByRole('button', { name: 'New bot' });
   add.focus();
-  fireEvent.click(add);
-  fireEvent.click(within(section.getByRole('dialog', { name: 'New bot' })).getByRole('button', { name: 'Cancel' }));
+  clickAfterEffects(add);
+  clickAfterEffects(within(section.getByRole('dialog', { name: 'New bot' })).getByRole('button', { name: 'Cancel' }));
   expect(document.activeElement).toBe(add);
-  fireEvent.click(add);
+  clickAfterEffects(add);
   const form = within(section.getByRole('dialog', { name: 'New bot' }));
   fireEvent.change(form.getByRole('textbox', { name: 'Name' }), { target: { value: 'New analyst' } });
-  fireEvent.click(form.getByRole('button', { name: 'Create bot' }));
+  clickAfterEffects(form.getByRole('button', { name: 'Create bot' }));
   await section.findByRole('button', { name: 'New analyst Not started · Thread' });
   expect(openThread).not.toHaveBeenCalled();
+});
+
+it('uses the active view’s ordered pins and keeps the global roster independent', async () => {
+  route({ list: () => [{ ...scout, pinnedAt: 500 }, { ...fresh, instanceId: 'new-instance' }] });
+  const viewPins = { ids: ['fresh:new-instance'], canAdd: false, set: vi.fn(), edit: vi.fn() };
+  render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} viewPins={viewPins} />);
+  const first = await screen.findByRole('button', { name: 'Fresh Not started · Thread' });
+  expect(screen.getAllByRole('button', { name: /· Thread$/ })[0]).toBe(first);
+  clickAfterEffects(screen.getByRole('button', { name: 'Actions for Scout' }));
+  expect(screen.getByRole('button', { name: 'Pin bot' }).hasAttribute('disabled')).toBe(true);
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  clickAfterEffects(screen.getByRole('button', { name: 'Actions for Fresh' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Unpin bot' }));
+  expect(viewPins.set).toHaveBeenCalledWith('fresh:new-instance', false);
+  expect(state.rpc.call).not.toHaveBeenCalledWith('update', expect.anything());
 });
 
 it('opens the bot row menu, pins the bot and opens its chat or profile', async () => {
@@ -206,31 +228,38 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
   } });
   render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
   const row = await screen.findByRole('button', { name: 'Fresh Not started · Thread' });
-  const actions = screen.getByRole('button', { name: 'Actions for Fresh' });
+  // Re-query: the row can remount when the list refreshes after pin/unpin.
+  const actions = () => screen.getByRole('button', { name: 'Actions for Fresh' });
   const menu = () => screen.getByRole('dialog', { name: 'Actions for Fresh' });
-  const choose = (name: string) => fireEvent.click(within(menu()).getByRole('button', { name }));
+  const choose = (name: string) => clickAfterEffects(within(menu()).getByRole('button', { name }));
 
   fireEvent.contextMenu(row);
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
   expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' }));
   fireEvent.keyDown(menu(), { key: 'Escape' });
-  expect(document.activeElement).toBe(actions);
-  fireEvent.click(actions);
+  expect(document.activeElement).toBe(actions());
+  clickAfterEffects(actions());
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
   fireEvent.pointerDown(screen.getByRole('button', { name: 'Bots', exact: true }));
   expect(screen.queryByRole('dialog', { name: 'Actions for Fresh' })).toBeNull();
 
-  fireEvent.click(actions);
-  choose('Pin bot');
+  clickAfterEffects(actions());
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
+  await choose('Pin bot');
   await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[0]).toBe(row));
   expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'fresh', patch: { pinned: true } });
-  fireEvent.click(actions);
-  choose('Unpin bot');
+  clickAfterEffects(actions());
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
+  await choose('Unpin bot');
   await waitFor(() => expect(screen.getAllByRole('button', { name: /· Thread$/ })[1]).toBe(row));
 
-  fireEvent.click(actions);
+  clickAfterEffects(actions());
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
   choose('Open bot profile');
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith('bots', { subPath: 'fresh' });
   expect(openThread).not.toHaveBeenCalled();
-  fireEvent.click(actions);
+  clickAfterEffects(actions());
+  await screen.findByRole('dialog', { name: 'Actions for Fresh' });
   choose('Open chat');
   await waitFor(() => expect(openThread).toHaveBeenCalledWith('fresh-thread'));
 });
@@ -238,8 +267,8 @@ it('opens the bot row menu, pins the bot and opens its chat or profile', async (
 it('shows a pin failure by the bot row and selects the profile named by the panel route', async () => {
   route({ list: () => [scout, fresh], update: () => { throw new Error('Could not pin bot'); } });
   const rail = render(<AdvancedBots activeThreadId={null} openThread={vi.fn()} panelLink={null} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Fresh' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Pin bot' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Actions for Fresh' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Pin bot' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Could not pin bot');
   rail.unmount();
 
@@ -257,8 +286,8 @@ it('recovers from a sidebar list failure and reports a failed open', async () =>
   render(<AdvancedBots activeThreadId={null} openThread={openThread} panelLink={null} />);
   await screen.findByRole('alert');
   retry = true;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Fresh Not started · Thread' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Retry' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Fresh Not started · Thread' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Thread unavailable');
   expect(openThread).not.toHaveBeenCalled();
 });
@@ -289,8 +318,8 @@ it('shows the create form when there are no bots and creates one with a color', 
   expect(screen.queryByText('Cancel')).toBeNull();
   fireEvent.change(screen.getByPlaceholderText('Release Scout'), { target: { value: 'Ada' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Personality and role' }), { target: { value: 'Be **concise**.' } });
-  fireEvent.click(screen.getByRole('radio', { name: 'Purple' }));
-  fireEvent.click(screen.getByText('Create bot'));
+  clickAfterEffects(screen.getByRole('radio', { name: 'Purple' }));
+  clickAfterEffects(screen.getByText('Create bot'));
   await screen.findByText(/Ada has no thread yet/);
   expect(state.rpc.call).toHaveBeenCalledWith('create', { name: 'Ada', color: '#a855f7', personality: 'Be **concise**.' });
 });
@@ -303,21 +332,21 @@ it('creates a prefilled starter and saves record actions on an existing custom b
   }, update: () => ({})});
   render(<BotsPanel />);
   const templates = await screen.findByRole('button', { name: 'Start from template' });
-  fireEvent.click(templates);
-  fireEvent.click(screen.getByRole('option', { name: 'Meeting Prep' }));
-  fireEvent.click(templates);
-  fireEvent.click(screen.getByRole('option', { name: 'Custom bot' }));
+  clickAfterEffects(templates);
+  clickAfterEffects(await screen.findByRole('option', { name: 'Meeting Prep' }));
+  clickAfterEffects(templates);
+  clickAfterEffects(await screen.findByRole('option', { name: 'Custom bot' }));
   expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('');
   fireEvent.keyDown(templates, { key: 'ArrowDown' });
   const search = screen.getByRole('textbox', { name: 'Search templates' });
   fireEvent.change(search, { target: { value: 'triage' } });
   fireEvent.keyDown(search, { key: 'Enter' });
   expect((screen.getByPlaceholderText('Release Scout') as HTMLInputElement).value).toBe('Case Triage');
-  fireEvent.click(screen.getByRole('button',{name:'Create bot'}));
+  clickAfterEffects(screen.getByRole('button',{name:'Create bot'}));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({templateKey:'case-triage', name:'Case Triage'})));
-  fireEvent.click(await screen.findByRole('tab',{name:'Settings'}));
-  fireEvent.click(await screen.findByRole('checkbox',{name:'Opportunity'}));
-  fireEvent.click(screen.getByRole('button',{name:'Save', exact:true}));
+  clickAfterEffects(await screen.findByRole('tab',{name:'Settings'}));
+  clickAfterEffects(await screen.findByRole('checkbox',{name:'Opportunity'}));
+  clickAfterEffects(screen.getByRole('button',{name:'Save', exact:true}));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {bot:'triage', patch:{recordKinds:['salesforce/Opportunity']}}));
 });
 
@@ -325,7 +354,7 @@ it('reports create and list errors', async () => {
   route({ list: () => [], create: () => { throw new Error('name taken'); } });
   render(<BotsPanel />);
   fireEvent.change(await screen.findByPlaceholderText('Release Scout'), { target: { value: 'X' } });
-  fireEvent.click(screen.getByText('Create bot'));
+  clickAfterEffects(screen.getByText('Create bot'));
   expect((await screen.findByRole('alert')).textContent).toBe('name taken');
   cleanup();
   route({ list: () => { throw 'offline'; } });
@@ -348,25 +377,25 @@ it('lets a user personalize a starter role before creating the bot', async () =>
   route({ list: () => [], create: () => ({ id: 'assistant' }) });
   render(<BotsPanel />);
   const templates = await screen.findByRole('button', { name: 'Start from template' });
-  fireEvent.click(templates);
-  fireEvent.click(screen.getByRole('option', { name: 'Personal assistant' }));
+  clickAfterEffects(templates);
+  clickAfterEffects(await screen.findByRole('option', { name: 'Personal assistant' }));
   const name = screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
   expect(name.value).toBe('Personal assistant');
   fireEvent.change(name, { target: { value: 'My assistant' } });
-  fireEvent.click(templates);
-  fireEvent.click(screen.getByRole('option', { name: 'Meeting brief' }));
+  clickAfterEffects(templates);
+  clickAfterEffects(await screen.findByRole('option', { name: 'Meeting brief' }));
   expect(name.value).toBe('My assistant');
   const role = screen.getByRole('textbox', { name: 'Personality and role' }) as HTMLTextAreaElement;
   expect(role.value).toContain('meeting I select');
   fireEvent.change(role, { target: { value: 'Use my agenda and draft a brief.' } });
-  fireEvent.click(screen.getByText('Create bot'));
+  clickAfterEffects(screen.getByText('Create bot'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({ name: 'My assistant', personality: 'Use my agenda and draft a brief.' })));
 });
 
 it('opens the main thread in the host side panel and starts a fresh bot there', async () => {
   route({ list: () => [scout, fresh], send: () => ({ threadId: 't9' }) });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Chat' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Chat' }));
   expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 't1', title: 'Scout' });
   expect(state.navigate.toThread).not.toHaveBeenCalled();
   expect(screen.queryByRole('textbox', { name: 'Personality and role' })).toBeNull();
@@ -374,20 +403,20 @@ it('opens the main thread in the host side panel and starts a fresh bot there', 
   expect(screen.getByText('Full access in Home')).toBeTruthy();
   expect(screen.queryByLabelText(/^Message /)).toBeNull();
 
-  fireEvent.click(screen.getByRole('button', { name: /^Fresh/ }));
+  clickAfterEffects(screen.getByRole('button', { name: /^Fresh/ }));
   const box = await screen.findByLabelText('Message Fresh');
   expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(false);
   fireEvent.change(box, { target: { value: 'hi' } });
-  fireEvent.click(screen.getByText('Start conversation'));
+  clickAfterEffects(screen.getByText('Start conversation'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('send', { bot: 'fresh', message: 'hi' }));
   await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 't9', title: 'Fresh' }));
   state.rpc.call.mockRejectedValueOnce(new Error('spawn failed'));
   fireEvent.change(box, { target: { value: 'again' } });
-  fireEvent.click(screen.getByText('Start conversation'));
+  clickAfterEffects(screen.getByText('Start conversation'));
   expect((await screen.findByRole('alert')).textContent).toBe('spawn failed');
-  fireEvent.click(screen.getByText('＋ New bot'));
+  clickAfterEffects(screen.getByText('＋ New bot'));
   await screen.findByText('Create a bot');
-  fireEvent.click(screen.getByText('Cancel'));
+  clickAfterEffects(screen.getByText('Cancel'));
   await screen.findByLabelText('Message Fresh');
   state.realtime[0]!();
 });
@@ -396,11 +425,11 @@ it('falls back to the thread page without a side panel', async () => {
   route({ list: () => [scout], jobs: () => [{ threadId: 'j1', botId: 'scout', title: 'Sweep', startedAt: 1, status: 'idle', archived: false }] });
   state.navigate.openPanelAgent = vi.fn(() => false);
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Chat' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Chat' }));
   expect(state.navigate.toThread).toHaveBeenCalledWith('t1');
   state.navigate.openPanelAgent = undefined;
-  fireEvent.click(screen.getByRole('tab', { name: 'Library' }));
-  fireEvent.click(await screen.findByRole('button', { name: /Sweep/ }));
+  clickAfterEffects(screen.getByRole('tab', { name: 'Library' }));
+  clickAfterEffects(await screen.findByRole('button', { name: /Sweep/ }));
   expect(state.navigate.toThread).toHaveBeenLastCalledWith('j1');
 });
 
@@ -408,7 +437,7 @@ it('ignores a start result without a thread id', async () => {
   route({ list: () => [fresh], send: () => null });
   render(<BotsPanel />);
   fireEvent.change(await screen.findByLabelText('Message Fresh'), { target: { value: 'hi' } });
-  fireEvent.click(screen.getByText('Start conversation'));
+  clickAfterEffects(screen.getByText('Start conversation'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('send', { bot: 'fresh', message: 'hi' }));
   expect(state.navigate.openPanelAgent).not.toHaveBeenCalled();
 });
@@ -418,18 +447,18 @@ it('wakes the bot and recolors it from settings', async () => {
   render(<BotsPanel />);
   await screen.findByRole('button', { name: 'Chat' });
   expect(screen.getByRole('heading', { name: 'Recent activity' })).toBeTruthy();
-  fireEvent.click(screen.getByText('Wake'));
+  clickAfterEffects(screen.getByText('Wake'));
   expect((await screen.findByRole('status')).textContent).toBe('Scout is waking up');
   expect(state.rpc.call).toHaveBeenCalledWith('send', expect.objectContaining({ bot: 'scout' }));
-  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(screen.getByRole('tab', { name: 'Settings' }));
   expect(screen.queryByLabelText(/emoji/i)).toBeNull();
-  fireEvent.click(screen.getByRole('radio', { name: 'Red' }));
+  clickAfterEffects(screen.getByRole('radio', { name: 'Red' }));
   expect(state.rpc.call).not.toHaveBeenCalledWith('update', expect.anything());
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Cancel', exact: true }));
   expect(screen.getByRole('radio', { name: 'Green' }).getAttribute('aria-checked')).toBe('true');
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
-  fireEvent.click(screen.getByRole('radio', { name: 'Red' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  clickAfterEffects(screen.getByRole('radio', { name: 'Red' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { color: '#ef4444' } }));
 });
 
@@ -438,7 +467,7 @@ it('restores the latest saved settings on cancel and retains edits during a fail
   let fail: (error: Error) => void = () => {};
   route({ list: () => [bot], update: () => new Promise((_resolve, reject) => { fail = reject; }) });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
   const name = screen.getByLabelText('Name', { exact: true });
   expect(screen.getByRole('radio', { name: 'Saved color #328f7e' }).getAttribute('aria-checked')).toBe('true');
   expect(screen.queryByText('No changes')).toBeNull();
@@ -448,13 +477,13 @@ it('restores the latest saved settings on cancel and retains edits during a fail
   bot = { ...bot, name: 'Renamed in chat' };
   state.realtime[0]!();
   await screen.findByRole('heading', { name: 'Renamed in chat' });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Save' }));
   expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
   expect(name.closest('fieldset')?.disabled).toBe(true);
   fail(new Error('Could not save'));
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect((name as HTMLInputElement).value).toBe('Edited');
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Cancel' }));
   expect((name as HTMLInputElement).value).toBe('Renamed in chat');
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
@@ -478,36 +507,36 @@ it('edits routines with human-readable schedules, confirmations and switches', a
   const digest = await screen.findByRole('group', { name: 'Digest' });
   expect(digest.textContent).toContain('Weekdays around 9:00 AM');
   expect(screen.getByRole('group', { name: 'Off' }).textContent).toContain('Every 15 minutes · never run');
-  fireEvent.click(within(digest).getByText('Run now'));
+  clickAfterEffects(within(digest).getByText('Run now'));
   expect((await within(digest).findByRole('status')).textContent).toBe('Ran Digest');
   const off = screen.getByRole('switch', { name: 'Enable Off' });
   expect(off.getAttribute('aria-checked')).toBe('false');
-  fireEvent.click(off);
+  clickAfterEffects(off);
   expect(off.getAttribute('aria-checked')).toBe('true');
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('updateRoutine', { bot: 'scout', routineId: 'off', patch: { enabled: true } }));
   // A failed toggle snaps back.
   state.rpc.call.mockRejectedValueOnce(new Error('store down'));
-  fireEvent.click(off);
+  clickAfterEffects(off);
   expect((await within(screen.getByRole('group', { name: 'Off' })).findByRole('alert')).textContent).toBe('store down');
   await waitFor(() => expect(off.getAttribute('aria-checked')).toBe('true'));
 
-  fireEvent.click(within(digest).getByRole('button', {name: 'More actions for Digest'}));
-  fireEvent.click(within(digest).getByText('Keep'));
+  clickAfterEffects(within(digest).getByRole('button', {name: 'More actions for Digest'}));
+  clickAfterEffects(within(digest).getByText('Keep'));
   expect(state.rpc.call).not.toHaveBeenCalledWith('removeRoutine', expect.anything());
-  fireEvent.click(within(digest).getByRole('button', {name: 'More actions for Digest'}));
-  fireEvent.click(within(digest).getByText('Delete Digest'));
+  clickAfterEffects(within(digest).getByRole('button', {name: 'More actions for Digest'}));
+  clickAfterEffects(within(digest).getByText('Delete Digest'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('removeRoutine', { bot: 'scout', routineId: 'digest' }));
 
-  fireEvent.click(screen.getByRole('button', { name: 'Add routine' }));
-  fireEvent.click(screen.getByText('Cancel'));
-  fireEvent.click(screen.getByRole('button', { name: 'Add routine' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Add routine' }));
+  clickAfterEffects(screen.getByText('Cancel'));
+  clickAfterEffects(screen.getByRole('button', { name: 'Add routine' }));
   const form = screen.getByRole('form', { name: 'Add routine' });
   fireEvent.change(within(form).getByPlaceholderText('Morning digest'), { target: { value: 'New' } });
   fireEvent.change(within(form).getByPlaceholderText(/Summarize what changed/), { target: { value: 'go' } });
   expect(within(form).getByText(/Weekdays around 8:00 AM/)).toBeTruthy();
   function pick(field: string, choice: string) {
-    fireEvent.click(within(form).getByRole('button', { name: field }));
-    fireEvent.click(screen.getByRole('option', { name: choice }));
+    clickAfterEffects(within(form).getByRole('button', { name: field }));
+    clickAfterEffects(screen.getByRole('option', { name: choice }));
   }
   pick('When', 'Weekly');
   pick('Day', 'Friday');
@@ -521,13 +550,140 @@ it('edits routines with human-readable schedules, confirmations and switches', a
   pick('When', 'Every day');
   fireEvent.change(within(form).getByDisplayValue('08:00'), { target: { value: '07:15' } });
   state.rpc.call.mockRejectedValueOnce(new Error('routines can run at most every 15 minutes'));
-  fireEvent.click(within(form).getByText('Add routine', { selector: 'button' }));
+  clickAfterEffects(within(form).getByText('Add routine', { selector: 'button' }));
   expect((await within(form).findByRole('alert')).textContent).toContain('15 minutes');
   fireEvent.change(within(form).getByPlaceholderText('Morning digest'), { target: { value: 'Newer' } });
   expect(within(form).queryByRole('alert')).toBeNull();
-  fireEvent.click(within(form).getByText('Add routine', { selector: 'button' }));
+  clickAfterEffects(within(form).getByText('Add routine', { selector: 'button' }));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('addRoutine', { bot: 'scout', routine: { name: 'Newer', cron: '15 7 * * *', prompt: 'go' } }));
   await waitFor(() => expect(screen.queryByRole('form', { name: 'Add routine' })).toBeNull());
+});
+
+it('creates a webhook from the When picklist and shows only the issued secret during setup', async () => {
+  const url = 'http://127.0.0.1:8780/api/v1/plugins/bots/http/webhook?id=hook';
+  let webhooks: unknown[] = [];
+  route({
+    list: () => [scout],
+    listWebhooks: () => webhooks,
+    addWebhook: ({ routine }) => {
+      webhooks = [{ ...routine, fields: ['release.tag_name'], id: 'hook', url, enabled: true,
+        receipts: [{ id: 'receipt', eventId: 'setup-1', at: 500, status: 'test' }] }];
+      return { id: 'hook', url, secret: 'example-secret' };
+    },
+    changeWebhook: ({ action }) => {
+      webhooks = webhooks.map(row => ({ ...row as object, enabled: action !== 'pause' }));
+      return action === 'rotate' ? { id: 'hook', url, secret: 'new-secret' } : { id: 'hook' };
+    }
+  });
+  render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('button', { name: 'Add routine' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'When', exact: true }));
+  clickAfterEffects(await screen.findByRole('option', { name: 'Webhook' }));
+  const form = screen.getByRole('form', { name: 'Add webhook routine' });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'Name' }), { target: { value: 'Release summary' } });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'JSON fields to include' }), { target: { value: 'release.tag_name' } });
+  fireEvent.change(within(form).getByRole('textbox', { name: 'Instructions' }), { target: { value: 'Summarize the release.' } });
+  clickAfterEffects(within(form).getByRole('button', { name: 'Add webhook' }));
+  const setup = await screen.findByRole('group', { name: 'Webhook setup' });
+  expect((within(setup).getByRole('textbox', { name: 'Secret', exact: true }) as HTMLInputElement).value).toBe('example-secret');
+  clickAfterEffects(within(setup).getByRole('button', { name: 'Done' }));
+  const row = screen.getByRole('group', { name: 'Release summary' });
+  clickAfterEffects(within(row).getByRole('button', { name: 'Setup' }));
+  expect(within(row).queryByRole('textbox', { name: 'Secret', exact: true })).toBeNull();
+  expect((within(row).getByRole('textbox', { name: 'Test URL' }) as HTMLInputElement).value).toBe(url + '&test=1');
+  clickAfterEffects(within(row).getByRole('button', { name: 'Pause' }));
+  await within(row).findByText(/Paused/);
+  clickAfterEffects(within(row).getByRole('button', { name: 'Rotate secret' }));
+  clickAfterEffects(within(row).getByRole('button', { name: 'Replace secret' }));
+  expect((await within(row).findByRole('textbox', { name: 'Secret', exact: true }) as HTMLInputElement).value).toBe('new-secret');
+});
+
+it('sets up a GitHub webhook, recovers from errors, and copies its URL', async () => {
+  const url = 'http://127.0.0.1:8780/api/v1/plugins/bots/http/webhook?id=release';
+  const name = 'GitHub releases';
+  let listFailed = false;
+  let addFailed = false;
+  let resumeFailed = false;
+  let rows: Array<{ id: string; name: string; sender: string; enabled: boolean; url: string; receipts: unknown[] }> = [];
+  route({
+    list: () => [scout],
+    listWebhooks: () => {
+      if (!listFailed) {
+        listFailed = true;
+        throw new Error('Could not load webhooks');
+      }
+      return rows;
+    },
+    addWebhook: () => {
+      if (!addFailed) {
+        addFailed = true;
+        throw new Error('Could not save webhook');
+      }
+      rows = [{ id: 'release', name, sender: 'github', enabled: false, url, receipts: [] }];
+      return { id: 'release', url, secret: 'example-signing-secret' };
+    },
+    changeWebhook: ({ action }) => {
+      if (action === 'remove') {
+        rows = [];
+      } else if (!resumeFailed) {
+        resumeFailed = true;
+        throw new Error('Could not resume webhook');
+      } else {
+        rows = rows.map(row => ({ ...row, enabled: true }));
+      }
+      return { id: 'release' };
+    }
+  });
+  const copy = vi.spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Clipboard unavailable'));
+  try {
+    render(<BotsPanel />);
+    expect(await screen.findByRole('alert', { name: '' })).toHaveProperty('textContent', 'Could not load webhooks');
+    clickAfterEffects(screen.getByRole('button', { name: 'Add routine' }));
+    const pick = async (field: string, choice: string) => {
+      clickAfterEffects(screen.getByRole('button', { name: field, exact: true }));
+      clickAfterEffects(await screen.findByRole('option', { name: choice, exact: true }));
+    };
+    await pick('When', 'Webhook');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name', exact: true }), { target: { value: name } });
+    await pick('When', 'On a schedule');
+    expect((screen.getByRole('textbox', { name: 'Name', exact: true }) as HTMLInputElement).value).toBe(name);
+    await pick('When', 'Webhook');
+    await pick('Sender', 'GitHub');
+    const form = screen.getByRole('form', { name: 'Add webhook routine' });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Event name (optional)', exact: true }), { target: { value: 'release' } });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'JSON fields to include' }), { target: { value: 'release.tag_name' } });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Instructions' }), { target: { value: 'Report new releases.' } });
+    clickAfterEffects(within(form).getByRole('button', { name: 'Add webhook' }));
+    expect((await within(form).findByRole('alert')).textContent).toBe('Could not save webhook');
+    clickAfterEffects(within(form).getByRole('button', { name: 'Add webhook' }));
+
+    const setup = await screen.findByRole('group', { name: 'Webhook setup' });
+    expect(within(setup).getByText(/GitHub.com needs an HTTPS receiver/)).toBeTruthy();
+    expect(within(setup).queryByRole('textbox', { name: 'Test URL' })).toBeNull();
+    fireEvent.focus(within(setup).getByRole('textbox', { name: 'Webhook URL' }));
+    clickAfterEffects(within(setup).getByRole('button', { name: 'Copy Webhook URL' }));
+    await within(setup).findByText('Copied');
+    expect(copy).toHaveBeenCalledWith(url);
+    clickAfterEffects(within(setup).getByRole('button', { name: 'Copy Webhook URL' }));
+    await within(setup).findByText('Select the text to copy it.');
+    clickAfterEffects(within(setup).getByRole('button', { name: 'Done' }));
+
+    const row = await screen.findByRole('group', { name });
+    expect(within(row).getByText('No deliveries yet.')).toBeTruthy();
+    clickAfterEffects(within(row).getByRole('button', { name: 'Resume' }));
+    expect((await within(row).findByRole('alert')).textContent).toBe('Could not resume webhook');
+    clickAfterEffects(within(row).getByRole('button', { name: 'Resume' }));
+    await within(row).findByRole('button', { name: 'Pause' });
+    clickAfterEffects(within(row).getByRole('button', { name: 'Setup' }));
+    clickAfterEffects(within(row).getByRole('button', { name: 'Remove', exact: true }));
+    clickAfterEffects(within(row).getByRole('button', { name: 'Cancel', exact: true }));
+    clickAfterEffects(within(row).getByRole('button', { name: 'Remove', exact: true }));
+    clickAfterEffects(within(row).getByRole('button', { name: 'Remove webhook', exact: true }));
+    await waitFor(() => expect(screen.queryByRole('group', { name })).toBeNull());
+  } finally {
+    copy.mockRestore();
+  }
 });
 
 it('labels quiet, running, posted and failed routine runs', async () => {
@@ -552,8 +708,8 @@ it('ignores double clicks while an action is running and clears notices', async 
     render(<BotsPanel />);
     await vi.waitFor(() => screen.getByRole('group', { name: 'Digest' }));
     const run = within(screen.getByRole('group', { name: 'Digest' })).getByText('Run now');
-    fireEvent.click(run);
-    fireEvent.click(run);
+    clickAfterEffects(run);
+    clickAfterEffects(run);
     expect(state.rpc.call.mock.calls.filter(([method]) => method === 'runRoutine')).toHaveLength(1);
     expect((run as HTMLButtonElement).disabled).toBe(true);
     release({ threadId: 't1' });
@@ -573,11 +729,11 @@ it('lists jobs and memory in the library tab', async () => {
   ];
   route({ list: () => [scout], jobs: () => { if (jobsError) throw new Error('jobs down'); return jobs; } });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
   await screen.findByText('Sweep');
   expect(screen.getByText(/archived ·/)).toBeTruthy();
   expect(screen.getByText(/zcc memory search bot:scout/)).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: /Sweep/ }));
+  clickAfterEffects(screen.getByRole('button', { name: /Sweep/ }));
   expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'j1', title: 'Sweep' });
   jobs = [];
   for (const handler of [...state.activeSubscriptions]) handler();
@@ -585,8 +741,19 @@ it('lists jobs and memory in the library tab', async () => {
   jobsError = true;
   for (const handler of [...state.activeSubscriptions]) handler();
   expect((await screen.findByRole('alert')).textContent).toBe('jobs down');
-  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+  clickAfterEffects(screen.getByRole('tab', { name: 'Overview' }));
   screen.getByText('Routines');
+});
+
+it('keeps the built-in assistant logo and identity in bot settings', async () => {
+  const assistant = { ...scout, id: 'primary', name: 'Zana', isPrimaryAssistant: true as const };
+  route({ list: () => [assistant] });
+  const { container } = render(<BotsPanel />);
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
+  expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Name' })).readOnly).toBe(true);
+  expect(container.querySelector('.bt-av.zcc-product-avatar')).toBeTruthy();
+  expect(screen.queryByText('Color', { exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Delete bot/ })).toBeNull();
 });
 
 it('saves only changed settings, resyncs untouched fields and deletes the bot', async () => {
@@ -597,7 +764,7 @@ it('saves only changed settings, resyncs untouched fields and deletes the bot', 
     remove: (args) => { bots = bots.filter((row: any) => row.id !== args.bot); return { id: args.bot }; }
   });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
   const save = () => screen.getByText('Save') as HTMLButtonElement;
   await screen.findByDisplayValue('Terse');
   expect(screen.queryByRole('button', { name: 'Save', exact: true })).toBeNull();
@@ -607,23 +774,23 @@ it('saves only changed settings, resyncs untouched fields and deletes the bot', 
   state.realtime[0]!();
   await screen.findByDisplayValue('Scout II');
   expect(screen.getByDisplayValue('Chatty')).toBeTruthy();
-  fireEvent.click(save());
+  clickAfterEffects(save());
   expect((await screen.findByRole('status')).textContent).toBe('Saved. Applies from the next turn.');
   expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { personality: 'Chatty' } });
   fireEvent.change(screen.getByDisplayValue('Chatty'), { target: { value: 'Calm' } });
   state.rpc.call.mockRejectedValueOnce(new Error('nope'));
-  fireEvent.click(save());
+  clickAfterEffects(save());
   expect((await screen.findByRole('alert')).textContent).toBe('nope');
   fireEvent.change(screen.getByDisplayValue('Calm'), { target: { value: 'Remote edit' } });
   expect(screen.queryByRole('button', { name: 'Save', exact: true })).toBeNull();
 
-  fireEvent.click(screen.getByText('Delete bot…'));
-  fireEvent.click(within(screen.getByRole('group', { name: 'Confirm delete' })).getByText('Cancel'));
-  fireEvent.click(screen.getByText('Delete bot…'));
+  clickAfterEffects(screen.getByText('Delete bot…'));
+  clickAfterEffects(within(screen.getByRole('group', { name: 'Confirm delete' })).getByText('Cancel'));
+  clickAfterEffects(screen.getByText('Delete bot…'));
   state.rpc.call.mockRejectedValueOnce(new Error('locked'));
-  fireEvent.click(screen.getByText('Delete, keep threads'));
+  clickAfterEffects(screen.getByText('Delete, keep threads'));
   expect((await within(screen.getByRole('group', { name: 'Confirm delete' })).findByRole('alert')).textContent).toBe('locked');
-  fireEvent.click(screen.getByText('Delete and archive its threads'));
+  clickAfterEffects(screen.getByText('Delete and archive its threads'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('remove', { bot: 'scout', archiveThreads: true }));
   await screen.findByRole('heading', { name: 'Other' });
   expect(screen.queryByRole('button', { name: /^Scout/ })).toBeNull();
@@ -638,26 +805,26 @@ it('picks provider, model and project from the host catalog', async () => {
   }));
   route({ list: () => [{ ...scout, providerId: 'gone' }], catalog, update: () => scout });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
   const provider = await screen.findByRole('button', {name: 'Provider'});
   await screen.findByText('gone (unavailable)');
   expect(screen.getByRole('button', {name: 'Project'}).textContent).toBe('Default Project');
-  fireEvent.click(provider);
-  fireEvent.click(screen.getByRole('option', { name: 'Claude Code' }));
+  clickAfterEffects(provider);
+  clickAfterEffects(await screen.findByRole('option', { name: 'Claude Code' }));
   await waitFor(() => expect(catalog).toHaveBeenCalledWith({ providerId: 'claude-code', projectId: 'p1', hostId: '' }));
-  fireEvent.click(screen.getByRole('button', {name:'Model'}));
-  fireEvent.click(await screen.findByRole('option', {name:'sonnet'}));
-  fireEvent.click(screen.getByRole('button', {name: 'Project'}));
+  clickAfterEffects(screen.getByRole('button', {name:'Model'}));
+  clickAfterEffects(await screen.findByRole('option', {name:'sonnet'}));
+  clickAfterEffects(screen.getByRole('button', {name: 'Project'}));
   const search = screen.getByRole('textbox', {name: 'Search projects'});
   fireEvent.change(search, {target: {value: 'unknown'}});
   expect(screen.getByText('No matching projects')).toBeTruthy();
   fireEvent.keyDown(search, {key: 'Escape'});
   expect(screen.getByRole('button', {name: 'Project'}).textContent).toBe('Default Project');
-  fireEvent.click(screen.getByRole('button', {name: 'Project'}));
+  clickAfterEffects(screen.getByRole('button', {name: 'Project'}));
   fireEvent.change(screen.getByRole('textbox', {name: 'Search projects'}), {target: {value: 'ZCC'}});
   expect(screen.queryByRole('option', {name: 'Default Project'})).toBeNull();
   fireEvent.keyDown(screen.getByRole('textbox', {name: 'Search projects'}), {key: 'Enter'});
-  fireEvent.click(screen.getByText('Save'));
+  clickAfterEffects(screen.getByText('Save'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {
     bot: 'scout', patch: { providerId: 'claude-code', model: 'sonnet', projectId: 'p2' }
   }));
@@ -684,32 +851,32 @@ it('shows the pinned machine when offline and clears the pin when changing proje
   });
   render(<BotsPanel />);
   expect((await screen.findByText(/Shared Project · Docker Linux · Offline/)).textContent).toContain('Offline');
-  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(screen.getByRole('tab', { name: 'Settings' }));
   const machine = await screen.findByRole('button', { name: 'Machine' });
   expect(machine.textContent).toBe('Docker Linux · Offline');
-  fireEvent.click(machine);
+  clickAfterEffects(machine);
   expect(screen.getByRole('option', { name: 'Project default · This Mac' })).toBeTruthy();
   fireEvent.keyDown(machine, { key: 'Escape' });
-  fireEvent.click(screen.getByRole('button', { name: 'Project' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Other Project' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Project' }));
+  clickAfterEffects(await screen.findByRole('option', { name: 'Other Project' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Save', exact: true }));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { projectId: 'p2', hostId: '' } }));
 });
 
 it('accepts a custom model ID when the catalog is unavailable', async () => {
   route({ list: () => [{ ...scout, providerId: 'codex', model: 'gpt-x' }], catalog: () => { throw new Error('host offline'); }, update: () => scout });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Settings' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t load providers: host offline'.replace('’', "'"));
-  fireEvent.click(screen.getByRole('button', {name:'Model'}));
-  fireEvent.click(screen.getByRole('option', {name:'Custom model…'}));
+  clickAfterEffects(screen.getByRole('button', {name:'Model'}));
+  clickAfterEffects(await screen.findByRole('option', {name:'Custom model…'}));
   const model = screen.getByLabelText('Model ID') as HTMLInputElement;
   expect(model.value).toBe('gpt-x');
   fireEvent.change(model, {target: {value:'custom/model'}});
-  fireEvent.click(screen.getByText('Save'));
+  clickAfterEffects(screen.getByText('Save'));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('update', {bot:'scout', patch:{model:'custom/model'}}));
-  fireEvent.click(screen.getByRole('button', {name: 'Model'}));
-  fireEvent.click(screen.getByRole('option', {name: 'Default'}));
+  clickAfterEffects(screen.getByRole('button', {name: 'Model'}));
+  clickAfterEffects(await screen.findByRole('option', {name: 'Default'}));
   expect(screen.queryByLabelText('Model ID')).toBeNull();
 });
 
@@ -719,7 +886,7 @@ it('handles missing and unreachable main threads', async () => {
   await screen.findByText(/main thread was deleted/);
   expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(false);
   expect(screen.queryByText('Wake')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /^Lost/ }));
+  clickAfterEffects(screen.getByRole('button', { name: /^Lost/ }));
   await screen.findByText(/Can't reach Lost/);
   expect((screen.getByRole('button', { name: 'Chat' }) as HTMLButtonElement).disabled).toBe(true);
 });
@@ -728,9 +895,9 @@ it('keeps tab panels mounted and supports arrow keys', async () => {
   route({ list: () => [scout], jobs: () => [] });
   render(<BotsPanel />);
   const details = await screen.findByRole('tab', { name: 'Overview' });
-  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(screen.getByRole('tab', { name: 'Settings' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Personality and role' }), { target: { value: 'Draft' } });
-  fireEvent.click(details);
+  clickAfterEffects(details);
   fireEvent.keyDown(details, { key: 'ArrowRight' });
   const library = screen.getByRole('tab', { name: 'Library' });
   expect(library.getAttribute('aria-selected')).toBe('true');
@@ -749,7 +916,7 @@ it('refreshes the library only for its own bot', async () => {
   route({ list: () => [scout], jobs });
   render(<BotsPanel />);
   await waitFor(() => expect(jobs).toHaveBeenCalledTimes(1));
-  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
   await waitFor(() => expect(jobs).toHaveBeenCalledTimes(1));
   for (const handler of [...state.activeSubscriptions]) handler({ botId: 'other' });
   expect(jobs).toHaveBeenCalledTimes(1);
@@ -803,20 +970,21 @@ it('opens real paged bot memories from Overview and recovers after Memory is una
   route({list: () => [scout]});
   render(<BotsPanel />);
   expect(await screen.findByText('Next run')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', {name: 'Open library →'}));
+  clickAfterEffects(screen.getByRole('button', {name: 'Open library →'}));
   expect((await screen.findByRole('alert')).textContent).toContain('Memory plugin');
-  fireEvent.click(screen.getByText('Retry'));
-  fireEvent.click(await screen.findByText('Branch preferences'));
+  clickAfterEffects(screen.getByText('Retry'));
+  clickAfterEffects(await screen.findByText('Branch preferences'));
   expect(screen.getByText('Include hashes.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', {name:'Next'}));
+  clickAfterEffects(screen.getByRole('button', {name:'Next'}));
   await screen.findByText('No memories on this page.');
   expect(memoryRpc).toHaveBeenCalledWith('memory','desktop.botMemory',{botId:'scout',action:'list',query:'',offset:20});
-  fireEvent.click(screen.getByRole('button', {name:'Previous'}));
+  clickAfterEffects(screen.getByRole('button', {name:'Previous'}));
   await waitFor(() => expect(memoryRpc).toHaveBeenLastCalledWith('memory','desktop.botMemory',{botId:'scout',action:'list',query:'',offset:0}));
 });
 
 it('shows each scoped bot’s avatar and live status, opens its thread and filters by name', async () => {
-  let rows = [scout, fresh, { ...scout, id: 'other', name: 'Remote', projectId: 'p2' }];
+  let rows = [scout, fresh, { ...scout, id: 'other', name: 'Remote', projectId: 'p2' },
+    { ...scout, id: 'primary', name: 'Zana', isPrimaryAssistant: true as const, mainThreadId: 'built-in-home' }];
   route({ list: () => rows, openThread: () => ({ threadId: 't1' }) });
   const cleanupIds = vi.fn();
   const props = { searchQuery: '', activeThreadId: 't1', projectIds: ['p1'], openThread: vi.fn(), registerThreads: vi.fn(() => cleanupIds) };
@@ -832,8 +1000,9 @@ it('shows each scoped bot’s avatar and live status, opens its thread and filte
   await within(row).findByText('Working');
   expect(row.querySelector('.bt-av[data-state="working"]')).toBeTruthy();
   expect(screen.queryByText('Remote')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Zana', exact: true })).toBeNull();
   expect(props.registerThreads).toHaveBeenCalledWith(['t1']);
-  fireEvent.click(row);
+  clickAfterEffects(row);
   await waitFor(() => expect(props.openThread).toHaveBeenCalledWith('t1'));
   view.rerender(<BasicBots {...props} searchQuery="  fre " />);
   expect(screen.queryByRole('button', { name: 'Scout', exact: true })).toBeNull();
@@ -850,13 +1019,13 @@ it('opens an empty chat on click and lets the user retry a failed open', async (
   render(<BasicBots {...props} />);
   await screen.findByRole('alert');
   route({ list: () => [fresh], openThread: () => { throw Error('Could not open chat'); } });
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Retry' }));
   const row = await screen.findByRole('button', { name: 'Fresh', exact: true });
-  fireEvent.click(row);
+  clickAfterEffects(row);
   await screen.findByText('Could not open chat');
   expect(props.openThread).not.toHaveBeenCalled();
   route({ openThread: () => ({ threadId: 'new-id' }) });
-  fireEvent.click(row);
+  clickAfterEffects(row);
   await waitFor(() => expect(props.openThread).toHaveBeenCalledWith('new-id'));
   expect(screen.queryByLabelText('Message Fresh')).toBeNull();
   expect(state.rpc.call.mock.calls.some(([method]) => method === 'send')).toBe(false);
@@ -868,8 +1037,8 @@ it('follows the most recent bot click when an earlier open finishes late', async
     ? new Promise(resolve => { finish = resolve; }) : { threadId: 't1' } });
   const openThread = vi.fn();
   render(<BasicBots searchQuery="" activeThreadId={null} projectIds={['p1']} openThread={openThread} registerThreads={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Fresh', exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Scout', exact: true }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Fresh', exact: true }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Scout', exact: true }));
   await waitFor(() => expect(openThread).toHaveBeenCalledWith('t1'));
   finish({ threadId: 'old-click' });
   await Promise.resolve();
@@ -886,14 +1055,14 @@ it('shows five bots, puts the newest pins first, and searches beyond the collaps
   const more = await screen.findByRole('button', { name: 'Show more' });
   expect(names()).toEqual(['Bot 6', 'Bot 5', 'Bot 0', 'Bot 1', 'Bot 2']);
   expect(screen.getByRole('button', { name: 'Bot 6', exact: true }).querySelector('.bt-basic-pinned')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Actions for Bot 6' }));
-  expect(within(screen.getByRole('dialog', { name: 'Actions for Bot 6' })).getByRole('button', { name: 'Unpin bot' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Bots', exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Bots', exact: true }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Actions for Bot 6' }));
+  expect(within(await screen.findByRole('dialog', { name: 'Actions for Bot 6' })).getByRole('button', { name: 'Unpin bot' })).toBeTruthy();
+  clickAfterEffects(screen.getByRole('button', { name: 'Bots', exact: true }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Bots', exact: true }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(more);
+  clickAfterEffects(more);
   expect(names()).toHaveLength(7);
-  fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Show less' }));
   expect(names()).toHaveLength(5);
   view.rerender(<BasicBots {...props} searchQuery="Bot 4" />);
   expect(names()).toEqual(['Bot 4']);
@@ -919,9 +1088,9 @@ it('starts compact Bots collapsed, keeps New bot accessible, and reveals search 
   expect(bot()).toBeTruthy();
   view.rerender(<BasicBots {...props} />);
   expect(bot()).toBeNull();
-  fireEvent.click(toggle);
+  clickAfterEffects(toggle);
   expect(bot()).toBeTruthy();
-  fireEvent.click(toggle);
+  clickAfterEffects(toggle);
   expect(bot()).toBeNull();
 });
 
@@ -932,20 +1101,20 @@ it('reports failed pin updates without opening a chat or changing the pin', asyn
   const actions = await screen.findByRole('button', { name: 'Actions for Scout' });
   const menu = () => screen.getByRole('dialog', { name: 'Actions for Scout' });
   fireEvent.contextMenu(screen.getByRole('button', { name: 'Scout', exact: true }));
-  expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' }));
+  await waitFor(() => expect(document.activeElement).toBe(within(menu()).getByRole('button', { name: 'Open chat' })));
   fireEvent.keyDown(menu(), { key: 'Escape' });
   expect(document.activeElement).toBe(actions);
   expect(actions.getAttribute('aria-expanded')).toBe('false');
 
-  fireEvent.click(actions);
-  fireEvent.click(within(menu()).getByRole('button', { name: 'Pin bot' }));
+  clickAfterEffects(actions);
+  clickAfterEffects(within(menu()).getByRole('button', { name: 'Pin bot' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Cannot save pin');
   expect(state.rpc.call).toHaveBeenCalledWith('update', { bot: 'scout', patch: { pinned: true } });
   expect(actions.getAttribute('aria-expanded')).toBe('false');
   expect(props.openThread).not.toHaveBeenCalled();
-  fireEvent.click(actions);
+  clickAfterEffects(actions);
   expect(within(menu()).getByRole('button', { name: 'Pin bot' })).toBeTruthy();
-  fireEvent.click(within(menu()).getByRole('button', { name: 'Open chat' }));
+  clickAfterEffects(within(menu()).getByRole('button', { name: 'Open chat' }));
   await waitFor(() => expect(props.openThread).toHaveBeenCalledWith('t1'));
 });
 
@@ -959,15 +1128,15 @@ it('pins and unpins a bot from its Basic row menu', async () => {
   const actions = await screen.findByRole('button', { name: 'Actions for Scout' });
   const row = screen.getByRole('button', { name: 'Scout', exact: true });
   const rows = () => screen.getByRole('region', { name: 'Bots' }).querySelectorAll('.bt-basic-row');
-  const choose = (name: string) => {
-    fireEvent.click(actions);
-    const menu = screen.getByRole('dialog', { name: 'Actions for Scout' });
-    fireEvent.click(within(menu).getByRole('button', { name }));
+  const choose = async (name: string) => {
+    clickAfterEffects(actions);
+    const menu = await screen.findByRole('dialog', { name: 'Actions for Scout' });
+    clickAfterEffects(within(menu).getByRole('button', { name }));
   };
-  choose('Pin bot');
+  await choose('Pin bot');
   await waitFor(() => expect(rows()[0]).toBe(row));
   expect(row.querySelector('.bt-basic-pinned')).toBeTruthy();
-  choose('Unpin bot');
+  await choose('Unpin bot');
   await waitFor(() => expect(rows()[1]).toBe(row));
   expect(row.querySelector('.bt-basic-pinned')).toBeNull();
   expect(row.getAttribute('aria-current')).toBe('page');
@@ -985,16 +1154,16 @@ it('creates the first bot from the Basic header within the current project', asy
   const props = { searchQuery: '', activeThreadId: null, projectIds: ['p1'], openThread: vi.fn(), registerThreads: vi.fn() };
   render(<BasicBots {...props} />);
   const add = await screen.findByRole('button', { name: /New bot/ });
-  fireEvent.click(add);
+  clickAfterEffects(add);
   const first = screen.getByRole('dialog', { name: 'New bot' });
   fireEvent(first, new Event('cancel', { cancelable: true }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(add);
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  clickAfterEffects(add);
+  clickAfterEffects(screen.getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(add);
+  clickAfterEffects(add);
   fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Guide' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Create bot' }));
   await waitFor(() => expect(props.openThread).toHaveBeenCalledWith('guide-thread'));
   expect(state.rpc.call).toHaveBeenCalledWith('create', expect.objectContaining({ name: 'Guide', projectId: 'p1' }));
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -1029,7 +1198,7 @@ it('uses the current bot identity in the thread heading and falls back when the 
   const openPanel = vi.fn();
   render(<BotThreadTitle threadId="t1" title="Old chat title" openPanel={openPanel} />);
   expect(screen.queryByText('Old chat title')).toBeNull();
-  fireEvent.click(await screen.findByRole('button', { name: 'Open Scout profile' }));
+  clickAfterEffects(await screen.findByRole('button', { name: 'Open Scout profile' }));
   expect(openPanel).toHaveBeenCalledOnce();
   bot = null;
   state.realtime.at(-1)!({ botId: 'unrelated' });
@@ -1055,11 +1224,11 @@ it('recovers a failed profile lookup and never shows another thread’s profile'
   const view = render(<BotThreadProfile {...props} />);
   const retry = await screen.findByRole('button', { name: 'Retry' });
   unavailable = false;
-  fireEvent.click(retry);
+  clickAfterEffects(retry);
   await screen.findByRole('heading', { name: 'Scout' });
   expect(screen.getByText('Terse', { selector: '.bt-personality' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Chat', exact: true })).toBeNull();
-  fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+  clickAfterEffects(screen.getByRole('tab', { name: 'Settings' }));
   expect(screen.getByLabelText('Name', { exact: true })).toBeTruthy();
   view.rerender(<BotThreadProfile {...props} threadId="other" />);
   expect(screen.queryByRole('heading', { name: 'Scout' })).toBeNull();
@@ -1074,12 +1243,12 @@ it('keeps the exact one-time instant when changing a name during a repeated loca
     route({ list: () => [bot], updateRoutine: () => bot });
     render(<BotsPanel />);
     const group = await screen.findByRole('group', { name: 'Digest' });
-    fireEvent.click(within(group).getByRole('button', { name: 'More actions for Digest' }));
-    fireEvent.click(within(group).getByText('Edit routine'));
+    clickAfterEffects(within(group).getByRole('button', { name: 'More actions for Digest' }));
+    clickAfterEffects(within(group).getByText('Edit routine'));
     const form = within(screen.getByRole('form', { name: 'Edit routine' }));
     expect((form.getByLabelText(/Date and time/) as HTMLInputElement).value).toBe('2027-10-31T02:30');
     fireEvent.change(form.getByLabelText('Name'), { target: {value: 'Agenda'} });
-    fireEvent.click(form.getByRole('button', {name: 'Save routine'}));
+    clickAfterEffects(form.getByRole('button', {name: 'Save routine'}));
     await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('updateRoutine', { bot: 'scout', routineId: 'digest',
       patch: expect.objectContaining({ name: 'Agenda', runAt: '2027-10-31T01:30:00.000Z' }) }));
   } finally { vi.unstubAllEnvs(); }
@@ -1089,17 +1258,17 @@ it('converts an existing AI prompt to a ten-minute price check in place', async 
   route({ list: () => [scout], updateRoutine: () => scout });
   render(<BotsPanel />);
   const group = await screen.findByRole('group', { name: 'Digest' });
-  fireEvent.click(within(group).getByRole('button', { name: 'More actions for Digest' }));
-  fireEvent.click(within(group).getByText('Edit routine'));
+  clickAfterEffects(within(group).getByRole('button', { name: 'More actions for Digest' }));
+  clickAfterEffects(within(group).getByText('Edit routine'));
   const form = within(screen.getByRole('form', { name: 'Edit routine' }));
-  fireEvent.click(form.getByRole('button', { name: 'Action' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Price check' }));
-  fireEvent.click(form.getByRole('button', { name: 'When' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Every 10 minutes' }));
+  clickAfterEffects(form.getByRole('button', { name: 'Action' }));
+  clickAfterEffects(await screen.findByRole('option', { name: 'Price check' }));
+  clickAfterEffects(form.getByRole('button', { name: 'When' }));
+  clickAfterEffects(await screen.findByRole('option', { name: 'Every 10 minutes' }));
   expect(form.getByText(/Posts directly to main chat/)).toBeTruthy();
   fireEvent.change(form.getByLabelText('Asset'), { target: { value: 'ETH' } });
   fireEvent.change(form.getByLabelText('Quote currencies'), { target: { value: 'USD, EUR' } });
-  fireEvent.click(form.getByRole('button', { name: 'Save routine' }));
+  clickAfterEffects(form.getByRole('button', { name: 'Save routine' }));
   await waitFor(() => expect(state.rpc.call).toHaveBeenCalledWith('updateRoutine', { bot: 'scout', routineId: 'digest', patch: {
     name: 'Digest', kind: 'price', cron: '*/10 * * * *', asset: 'ETH', currencies: ['USD', 'EUR']
   } }));
@@ -1113,10 +1282,10 @@ it('opens Helper and custom bot conversations through the same Chat action', asy
 
   await screen.findByRole('tablist', { name: 'Zana Helper sections' });
   expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Overview', 'Library', 'Vault', 'Settings']);
-  fireEvent.click(screen.getByRole('button', { name: 'Chat', exact: true }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Chat', exact: true }));
   await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'helper-thread', title: 'Zana Helper' }));
-  fireEvent.click(screen.getByRole('button', { name: /Fresh Not started/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Chat', exact: true }));
+  clickAfterEffects(screen.getByRole('button', { name: /Fresh Not started/ }));
+  clickAfterEffects(screen.getByRole('button', { name: 'Chat', exact: true }));
   await waitFor(() => expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'custom-thread', title: 'Fresh' }));
   expect(open.mock.calls).toEqual([[{ bot: HELPER_ID }], [{ bot: 'fresh' }]]);
 });
@@ -1127,7 +1296,7 @@ it('keeps the offline guides in the standard Library', async () => {
     helperGuides: () => helpCatalog.entries
   });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search guides' }), { target: { value: 'choose a bot provider' } });
   expect(await screen.findByText('Bots · Choose a bot provider')).toBeTruthy();
 });
@@ -1145,7 +1314,7 @@ it('recovers after a guide load fails and keeps loaded guides when a refresh fai
     helperGuides: guides
   });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
   expect(await screen.findByText('Couldn’t load guides.')).toBeTruthy();
 
   await act(async () => state.guideRefresh?.());
@@ -1175,10 +1344,10 @@ it('shows a correction and its main-branch link in an open Library', async () =>
     helperGuides: guides
   });
   render(<BotsPanel />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Library' }));
+  clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
   await waitFor(() => expect(guides).toHaveBeenCalledOnce());
   await act(async () => state.guideRefresh?.());
-  fireEvent.click(await screen.findByText('Slack · Corrected guide', { exact: true }));
+  clickAfterEffects(await screen.findByText('Slack · Corrected guide', { exact: true }));
   expect(screen.getByRole('link', { name: 'Read Corrected guide' }).getAttribute('href')).toBe(correctedUrl);
   expect(screen.getByText('Zana guides are available offline.')).toBeTruthy();
 

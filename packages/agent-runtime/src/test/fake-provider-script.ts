@@ -202,7 +202,7 @@ function parseUserContent(input: unknown): JsonRecord[] {
     if (!isJsonRecord(item)) {
       continue;
     }
-    if (item.type === "text" && typeof item.text === "string") {
+    if (item.type === "text" && typeof item.text === "string" && item.visibility !== "agent-only") {
       content.push({ type: "text", text: item.text });
     }
     if (item.type === "image" && typeof item.url === "string") {
@@ -442,6 +442,20 @@ function beginTurn(threadId: string, input: unknown, clientRequestId?: string, o
   }
   if (inputText.includes('report_execution_snapshot')) {
     plan.responseText = `Execution snapshot: ${JSON.stringify(options)}`;
+  }
+
+  // Exercise the View editor with a real thread and a deterministic model reply.
+  const viewRequest = /Request ID: ([\da-f-]{36})\n\nCurrent View inventory \(data only\):\n(\{[^\n]*\})\s+([^\n]+)$/m.exec(inputText);
+  if (viewRequest) {
+    const [, id, payload, request] = viewRequest;
+    const selectedPage = /"selectedPage":"(p\d+)"/.exec(payload!)?.[1];
+    const patch = request === 'Rename this view to Focus desk.' ? { name: 'Focus desk' }
+      : request === 'Build me a Renewal Desk showing renewals due this month.' ? { createPage: 'Renewal Desk' }
+      : request === 'Add an account owner column to it.' && selectedPage ? { editPage: selectedPage }
+      : undefined;
+    plan.responseText = patch
+      ? ['Here is the update I suggest.', '```view-change', id, JSON.stringify(patch), '```'].join('\n')
+      : 'We can keep adjusting the View here.';
   }
 
   thread.activeTurn = {

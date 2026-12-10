@@ -24,7 +24,7 @@ export function PluginPanelPaneView({
     return forPlugin.find((row) => (row.path ?? row.id) === panelPath) ?? forPlugin[0] ?? null;
   }, [panelPath, panels, pluginId]);
 
-  const viewProfile = usePanelProfileBinding(pluginId, panel?.id);
+  const viewProfile = usePanelProfileBinding(pluginId, panel?.id, panel?.experimental_basicHomeFor);
   let body;
   if (panel) {
     const Component = panel.component;

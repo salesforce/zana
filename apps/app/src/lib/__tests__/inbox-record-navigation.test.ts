@@ -5,18 +5,17 @@ import type { InboxEntry } from '@zana-ai/zcc-domain/product';
 import type { PluginPageContext } from '@zana-ai/zcc-domain/thread-runtime';
 
 const mocks = vi.hoisted(() => ({
-  customViewsEnabled: true, origin: vi.fn(), remember: vi.fn(), select: vi.fn(), read: vi.fn(), selectProject: vi.fn(), nav: vi.fn(),
+  scope: null as string | null, origin: vi.fn(), remember: vi.fn(), select: vi.fn(), read: vi.fn(), selectProject: vi.fn(), nav: vi.fn(),
   open: vi.fn(), owner: vi.fn(), catalog: vi.fn(), panels: vi.fn()
 }));
 vi.mock('../record-conversations.js', () => ({ originRecord: mocks.origin, rememberRecordNavigation: mocks.remember }));
 vi.mock('../view-profiles.js', () => ({ openProfileLocation: mocks.open, profileForAttention: mocks.owner, profileCatalogue: mocks.catalog }));
 vi.mock('../../plugins/plugin-slots.js', () => ({ listNavPanels: mocks.panels }));
 vi.mock('../work-mode.js', () => ({ pluginWorkModes: () => [] }));
-vi.mock('../windowScope.js', () => ({ getScopedProjectId: () => null }));
+vi.mock('../windowScope.js', () => ({ getScopedProjectId: () => mocks.scope }));
 vi.mock('../../plugins/plugin-nav-href.js', () => ({ hrefForPluginNavPanel: (id: string, panel: string, view: string) => [id, panel, view].join('/') }));
 vi.mock('../../modules/index.js', () => ({ getMergedModule: () => undefined }));
 vi.mock('../../store.js', () => ({
-  useData: { getState: () => ({ customViewsEnabled: mocks.customViewsEnabled }) },
   useUi: { getState: () => ({ selectProject: mocks.selectProject, setNav: mocks.nav }) },
   useInboxRead: { getState: () => ({ markRead: mocks.read }) }, useInboxSelection: { getState: () => ({ select: mocks.select }) }
 }));
@@ -25,14 +24,14 @@ const page: PluginPageContext = { projectId: 'project-a', pluginId: 'crm', panel
 const entry = { projectId: 'project-a', id: 'alert', origin: { threadId: 't-1' } } as InboxEntry;
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.customViewsEnabled = true;
+  mocks.scope = null;
   mocks.origin.mockResolvedValue(page); mocks.open.mockReturnValue(true);
   mocks.panels.mockReturnValue([{ id: 'case-panel', path: 'service', pluginId: 'crm' }]);
   mocks.owner.mockReturnValue({ id: 'my-support' }); mocks.catalog.mockReturnValue([{ id: 'my-support', provider: 'crm/case-panel' }]);
 });
 
-it('opens the Inbox without looking up a record when views are off', () => {
-  mocks.customViewsEnabled = false;
+it('opens the Inbox without looking up a record in a project-scoped window', () => {
+  mocks.scope = 'project-a';
   focusInboxEntry(entry);
   expect(mocks.origin).not.toHaveBeenCalled();
   expect(mocks.owner).not.toHaveBeenCalled();

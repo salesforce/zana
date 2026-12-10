@@ -876,7 +876,7 @@ export interface PluginSdkProjectMachine {
 }
 
 declare module '@zana-ai/zcc-plugin-sdk/app' {
-  export interface BasicSidebarSectionProps {
+  export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate'> {
     searchQuery: string;
     compact?: boolean;
     activeThreadId: string | null;

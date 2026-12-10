@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
-  CanUseTool,
-  PermissionResult,
-  SDKMessage,
-  SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+  ClaudeCanUseTool as CanUseTool,
+  ClaudePermissionResult as PermissionResult,
+  ClaudeStreamMessage as SDKMessage,
+  ClaudeUserInputMessage as SDKUserMessage,
+} from "../claude-wire-types.js";
 import type {
   PendingInteractionResolution,
   PromptInput,
@@ -15,16 +15,14 @@ import type {
 } from "@zana-ai/zcc-domain/thread-runtime";
 import { BRIDGE_INBOUND_REQUEST_METHODS } from "@zana-ai/zcc-provider-bridge-protocol";
 
-const { forkSessionMock, queryMock } = vi.hoisted(() => ({
-  forkSessionMock: vi.fn(),
+const { queryMock } = vi.hoisted(() => ({
   queryMock: vi.fn(),
 }));
 
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+vi.mock("../claude-cli-query.js", async (original) => ({
+  ...(await original<typeof import("../claude-cli-query.js")>()),
   query: queryMock,
-  forkSession: forkSessionMock,
-  createSdkMcpServer: vi.fn(() => ({})),
-  tool: vi.fn((_name, _desc, _schema, handler) => handler),
+  renameClaudeSession: vi.fn(),
 }));
 
 import { handleLine } from "../bridge.js";

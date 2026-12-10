@@ -156,7 +156,7 @@ it.each(['exact', 'range'] as const)('redownloads npm %s sources with integrity 
     const version = args[1]!.includes('1.2.0') ? '1.2.0' : '1.0.0';
     const packageRoot = plugin(join(dir, 'node_modules/remote-fixture'), 'remote-fixture');
     writeFileSync(join(packageRoot, 'package.json'), JSON.stringify(pkg('remote-fixture', version)));
-    writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/remote-fixture': { integrity } } }));
+    writeFileSync(join(dir, 'pnpm-lock.yaml'), `packages:\n\n  remote-fixture@${version}:\n    resolution: {integrity: ${integrity}}\n`);
     return { code: 0, stdout: '', stderr: '' };
   }, updateResolver: { npmVersions: async () => ['1.2.0', '2.0.0'].map(version => ({ version, engines: {}, dist: { integrity } })) } });
   await service.install(`npm:remote-fixture@${kind === 'exact' ? '1.0.0' : '^1.0.0'}`);
@@ -164,8 +164,7 @@ it.each(['exact', 'range'] as const)('redownloads npm %s sources with integrity 
   expect(service.get('remote-fixture')?.version).toBe(kind === 'exact' ? '1.0.0' : '1.2.0');
   expect(installs).toHaveLength(2);
   expect(installs.every(args => args.includes('--ignore-scripts'))).toBe(true);
-  expect(installs[1]).toContain('--cache');
-  expect(installs[1]).toContain('--prefer-online');
+  expect(installs[1]!.some(arg => arg.startsWith('--config.cache-dir='))).toBe(true);
 });
 
 it('does not resurrect a plugin removed while its bundled files are copied', async () => {

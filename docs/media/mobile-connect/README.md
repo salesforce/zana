@@ -3,7 +3,7 @@
 84-second, 1920 × 1080, 24 fps MP4 with English neural voiceover (Microsoft Ava Multilingual),
 on-screen instructions, and a complete subtitle transcript.
 Illustrated screens use the current product's button labels and sample project data.
-The on-screen address **grebmann.zana-ide.com** and connect code are examples.
+The on-screen address **yourname.zana-ide.com** and connect code are examples.
 The narration asks viewers to choose their own subdomain.
 The video starts with Zana installed on the computer. Phone installation is shown after the computer connects to the chosen subdomain.
 

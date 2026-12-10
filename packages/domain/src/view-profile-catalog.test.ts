@@ -43,12 +43,11 @@ describe('portable profile manifests', () => {
   it('validates the shipped templates and standalone website copy', () => {
     const read = (name: string) => JSON.parse(readFileSync(new URL('../../../' + name, import.meta.url), 'utf8'));
     const bundled = viewProfileCatalogSchema.parse(read('marketplace/view-profiles.json'));
-    expect(bundled.profiles.map(p => p.id)).toEqual(['forecast-review', 'escalation-desk', 'release-desk']);
+    expect(bundled.profiles.map(p => p.id)).toEqual(['forecast-review', 'release-desk']);
     const starters = viewProfileCatalogSchema.parse(read('marketplace/starter-profiles.json')).profiles;
-    expect(starters.map(p => p.id)).toEqual(['sales', 'support', 'fde']);
-    expect(starters.find(p => p.id === 'fde')).toMatchObject({
-      provider: 'salesforce/fde', home: 'overview', requires: [{ pluginId: 'salesforce', name: 'Salesforce' }],
-    });
+    const retired = new Set(read('marketplace/retired-starter-views.json'));
+    expect(starters.filter(p => !retired.has(p.provider)).map(p => p.id)).toEqual(['sales', 'support']);
+    expect(starters.filter(p => retired.has(p.provider)).map(p => p.id)).toEqual(['fde']);
     expect(read('website/public/marketplace/v1/view-profiles.json')).toEqual(bundled);
   });
 });

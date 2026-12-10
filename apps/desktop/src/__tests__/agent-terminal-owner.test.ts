@@ -12,9 +12,9 @@ vi.mock('@zana-ai/zcc-host-daemon/pty', () => ({ PtyManager: class {
   getSession(id: string) { return h.sessions.get(id) ?? null; }
 }, isClaudeProfile: () => false }));
 vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({ store: { listProjects: () => [], getConfig: () => ({}), getProjectSettings: () => ({}) }, scratchWorkspaceRoot: () => '/unused', worktreeRoot: () => '/unused' }));
-vi.mock('electron', () => ({
+vi.mock('electron', async () => ({
   safeStorage: { isEncryptionAvailable: () => false },
-  app: { on() {}, whenReady: () => new Promise(() => {}), getPath: () => '/tmp', setName() {}, requestSingleInstanceLock: () => true, quit() {} },
+  app: { on() {}, whenReady: () => new Promise(() => {}), getPath: (await import('./user-data-fixture.js')).createTestGetPath(), setName() {}, requestSingleInstanceLock: () => true, quit() {} },
   BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null }, ipcMain: { handle() {}, on() {} }, dialog: {}, shell: {}, screen: {},
   Menu: { setApplicationMenu() {}, buildFromTemplate: () => ({}) }, nativeImage: { createFromPath: () => ({}) }, powerMonitor: { on() {} }
 }));

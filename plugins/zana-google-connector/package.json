@@ -1,0 +1,14 @@
+{
+  "name": "@zcc-ext/zana-google-connector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "zcc": ">=2.7.0", "zccPluginSdk": ">=0.1.0" },
+  "zcc": {
+    "name": "Zana Google Connector",
+    "description": "Authorize Google Calendar for your agenda and agents.",
+    "branding": { "icon": "CalendarDays" },
+    "server": "./server.mjs",
+    "app": "./app.js"
+  }
+}

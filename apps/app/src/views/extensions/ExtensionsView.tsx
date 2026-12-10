@@ -16,7 +16,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { isViewCollection, PROFILE_MARKETPLACE } from '@/lib/view-profiles';
 import { WebProfileTemplates } from './WebProfileTemplates.js';
 import { useRouteState } from '@/hooks/useRouteState';
-import { useData, useUi } from '@/store';
+import { useUi } from '@/store';
 import { PluginPanelPaneView } from '@/views/thread-detail/PluginPanelPaneView';
 import { ExtensionsHub } from '@/views/extensions/ExtensionsHub';
 import { SkillsBody } from '@/views/extensions/SkillsView';
@@ -29,8 +29,7 @@ export function ExtensionsView() {
   const setExtensionsTab = useUi((s) => s.setExtensionsTab);
   const route = useRouteState();
   const location = useLocation();
-  const customViewsEnabled = useData(s => s.customViewsEnabled);
-  const profileCatalog = customViewsEnabled && tab === 'marketplace' && isViewCollection(new URLSearchParams(location.search));
+  const profileCatalog = tab === 'marketplace' && isViewCollection(new URLSearchParams(location.search));
   const showingCatalogue = tab === 'skills' || tab === 'mcp';
   const hubPage =
     tab === 'page' && route.extensionsHubPluginId && route.pluginPanelPath
@@ -51,7 +50,7 @@ export function ExtensionsView() {
             hint={tab === 'marketplace'
               ? 'Browse and install plugins in the Zana desktop app on your connected computer.'
               : `Manage ${tab === 'skills' ? 'skills' : 'MCP servers'} in the Zana desktop app on your connected computer.`}
-          >{customViewsEnabled && tab === 'marketplace' && <Link className="settings-btn" to={PROFILE_MARKETPLACE}>Views</Link>}</PaneEmptyState>
+          >{tab === 'marketplace' && <Link className="settings-btn" to={PROFILE_MARKETPLACE}>Views</Link>}</PaneEmptyState>
         ) : tab === 'skills' ? (
           <SkillsBody showHeader={false} />
         ) : tab === 'mcp' ? (

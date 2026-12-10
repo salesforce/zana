@@ -583,8 +583,8 @@ export function AgentsListPane() {
           data-testid="agents-new"
           className="icon-btn agents-new"
           onClick={openLauncher}
-          aria-label="New agent"
-          title="New agent"
+          aria-label="New Chat"
+          title="New Chat"
         >
           <Plus size={14} />
         </button>
@@ -607,7 +607,7 @@ export function AgentsListPane() {
               onClick={openLauncher}
             >
               <Plus size={14} />
-              New agent
+              New Chat
             </button>
             <button
               type="button"

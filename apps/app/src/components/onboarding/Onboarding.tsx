@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
 import { isScopedWindow } from '../../lib/windowScope.js';
-import { BASIC_UI_SESSION_KEY, isBasicUiRouteSupported, setBasicUiMode } from '../../lib/basic-ui.js';
+import { BASIC_UI_SESSION_KEY, isBasicUiRouteSupported, isBootLanding, setBasicUiMode } from '../../lib/basic-ui.js';
 import { useData, useUi } from '../../store.js';
 import { SidebarFooterPortal } from '../sidebar/SidebarFooterSlot.js';
 import { OnboardingCompanion } from './OnboardingCompanion.js';
@@ -23,7 +23,8 @@ function hasSessionViewChoice(): boolean {
 export function startPendingSetupInBasic(pathname = window.location.pathname): boolean {
   const { open, progress } = useOnboarding.getState();
   if (!open || progress?.completedAt || (progress && progress.steps.advanced !== 'todo')) return false;
-  if (hasSessionViewChoice() || !isBasicUiRouteSupported(pathname)) return false;
+  // The Views boot redirect moves a fresh window from '/' to its profile home before setup loads; that landing is not a deep link.
+  if (hasSessionViewChoice() || !(isBasicUiRouteSupported(pathname) || isBootLanding(pathname))) return false;
   setBasicUiMode('basic');
   return true;
 }

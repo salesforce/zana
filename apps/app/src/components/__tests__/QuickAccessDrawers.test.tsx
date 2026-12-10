@@ -8,12 +8,14 @@ import type { ThreadListItem } from '../../thread-store.js';
 
 const calls = vi.hoisted(() => ({ cards: [] as AgentCard[], inspectThread: vi.fn(), inspectAgentSession: vi.fn(), focusInboxEntry: vi.fn() }));
 vi.mock('../../hooks/useAgentCards.js', () => ({ useAllAgentCards: () => calls.cards }));
-vi.mock('../../lib/inspect-session.js', () => ({ inspectThread: calls.inspectThread, inspectAgentSession: calls.inspectAgentSession }));
+vi.mock('../../lib/inspect-session.js', () => ({ inspectRouteProjectId: () => null, inspectThread: calls.inspectThread, inspectAgentSession: calls.inspectAgentSession }));
 vi.mock('../../lib/view-profiles.js', () => ({ createAttentionProfileLookup: () => vi.fn() }));
 vi.mock('../../lib/inboxNavigation.js', () => ({ focusInboxEntry: calls.focusInboxEntry, notificationProfile: () => ({ id: 'engineering', name: 'Engineering' }) }));
 
 import { useUi, useData, useInbox, useInboxRead, useFavoriteAgents, favoriteKey } from '../../store.js';
 import { useThreads } from '../../thread-store.js';
+import { BotReplyNotifications } from '../../lib/bot-reply-notifications.js';
+import { registerAppNavigate } from '../../lib/app-navigate.js';
 import { sectionOfThread } from '../FavoriteAgentsDrawer.js';
 import { QuickAccessDrawers } from '../QuickAccessDrawers.js';
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk';
@@ -42,7 +44,7 @@ beforeEach(() => {
   calls.cards = [];
   localStorage.clear();
   useUi.setState({ favoritesDrawerOpen: false, notificationsDrawerOpen: false, focusedProjectId: null });
-  useData.setState({ customViewsEnabled: false, projects: [{ id: 'p1', name: 'Design', color: '#234567' }] as Project[] });
+  useData.setState({ projects: [{ id: 'p1', name: 'Design', color: '#234567' }] as Project[] });
   useInbox.setState({ entries: [] });
   useInboxRead.setState({ readIds: {} });
   useFavoriteAgents.setState({ favoriteIds: {} });
@@ -178,7 +180,6 @@ describe('notification content', () => {
 
   it('preserves priority groups, unread filtering and loud updates, with separate preview and project/date', () => {
     const question = entry('Choose a direction', { question: { prompt: 'Which direction?' } as InboxEntry['question'] });
-    useData.setState({ customViewsEnabled: true });
     const report = entry('Review ready', { comments: 'Read the summary.' });
     useInbox.setState({ entries: [report, question, entry('Goal complete', { dedupeKey: 'goal:123' }),
       entry('Read already'), entry('Quiet run', { scheduled: true }),
@@ -269,4 +270,21 @@ describe('favorites content', () => {
     expect(sectionOfThread('waiting')).toBe('working');
     expect(sectionOfThread('unknown')).toBe('idle');
   });
+});
+
+it('counts an unread bot reply and closes the drawer after opening its thread', () => {
+  const reply = { homeId: 'home', threadId: 'request', projectId: 'p1', name: 'Scout', title: 'Release update', lastAnswerSeq: 7 };
+  render(<MemoryRouter><BotReplyNotifications.Provider value={[reply]}><QuickAccessDrawers /></BotReplyNotifications.Provider></MemoryRouter>);
+  act(() => useUi.getState().setNotificationsDrawerOpen(true));
+  expect(screen.getByText('1 unread · All projects')).toBeTruthy();
+  const row = within(screen.getByRole('region', {name: 'Bot replies'})).getByRole('button', {name: /Scout replied.*Release update/});
+  fireEvent.click(row);
+  expect(useUi.getState().notificationsDrawerOpen).toBe(true);
+  const navigate = vi.fn();
+  registerAppNavigate(navigate);
+  try {
+    fireEvent.click(row);
+    expect(navigate).toHaveBeenCalledWith('/threads/home?replyThread=request', undefined);
+    expect(useUi.getState().notificationsDrawerOpen).toBe(false);
+  } finally { registerAppNavigate(null); }
 });

@@ -54,7 +54,7 @@ const h = vi.hoisted(() => {
       refreshAcpModeOptions: vi.fn(), refreshModels: vi.fn(),
       resetForNewThread: vi.fn(), useDefaultProvider: vi.fn(), providerSelectionSource: 'default'
     },
-    permissionError: undefined as string | undefined, rememberSendMode: vi.fn(), nativeDiscovery: false, setPermission: vi.fn(),
+    permissionPolicy: null as null | Record<string, unknown>, permissionError: undefined as string | undefined, rememberSendMode: vi.fn(), nativeDiscovery: false, setPermission: vi.fn(),
     clear: vi.fn(), insertText: vi.fn(), removeAttachment: vi.fn(),
     send: vi.fn(async () => undefined),
     create: vi.fn(async (): Promise<{ ok: boolean; value: { id: string }; message?: string }> => ({ ok: true, value: { id: 'created' } })),
@@ -95,7 +95,7 @@ vi.mock('./composer-host-status.js', () => ({
   bootstrapOutcome: vi.fn(), composerBootstrapErrorMessage: vi.fn()
 }));
 vi.mock('./thread/pickers/useThreadComposerOptions.js', () => ({ useThreadComposerOptions: (args: typeof h.optionsArgs) => { h.optionsArgs = args; return h.options; } }));
-vi.mock('./thread/pickers/useThreadPermissionMode.js', () => ({ useThreadPermissionMode: () => ({ permissionMode: 'full', setPermissionMode: h.setPermission, selectionError: h.permissionError }) }));
+vi.mock('./thread/pickers/useThreadPermissionMode.js', () => ({ useThreadPermissionMode: () => ({ permissionMode: 'full', sendPermissionMode: 'full', policy: h.permissionPolicy, setPermissionMode: h.setPermission, selectionError: h.permissionError }) }));
 vi.mock('./composer/use-composer-provider-cli.js', () => ({ useComposerProviderCli: () => ({ blocked: h.cliBlocked }) }));
 vi.mock('./composer/useMobileComposerExpansion.js', () => ({ useMobileComposerExpansion: () => undefined }));
 vi.mock('./composer/use-composer-prompt-field.js', () => ({
@@ -152,7 +152,7 @@ vi.mock('./composer/ComposerSettingsPill.js', () => ({ ComposerSettingsPill: ({ 
   return <>
     <button data-mode={mode.value} onClick={() => mode.onChange('plan')}>Plan mode</button>
     <button data-send-mode={send.value} data-hint={(send as { hint?: string }).hint} onClick={() => send.onChange('steer')}>Send mode</button>
-    {rest.map((g) => <button key={g.id} data-value={g.value} data-choices={g.choices.map((c) => `${c.value}:${c.label}`).join(',')}
+    {rest.map((g) => <button key={g.id} data-value={g.value} data-locked={String((g as { locked?: boolean }).locked ?? false)} data-status={(g as { status?: { label: string } | null }).status?.label ?? ''} data-choices={g.choices.map((c) => `${c.value}:${c.label}`).join(',')}
       onClick={() => g.onChange(g.choices.at(-1)?.value ?? '')}>{g.label}</button>)}
     {(mode as { action?: { label: string; onClick: () => void } }).action
       ? <button onClick={(mode as { action: { onClick: () => void } }).action.onClick}>{(mode as { action: { label: string } }).action.label}</button> : null}
@@ -181,7 +181,7 @@ beforeEach(() => {
   h.options.providerId = 'codex';
   h.options.providerSelectionSource = 'default';
   h.options.providers = [h.options.provider];
-  h.permissionError = undefined; h.options.selectionError = undefined; h.options.catalogSettled = true;
+  h.permissionPolicy = null; h.permissionError = undefined; h.options.selectionError = undefined; h.options.catalogSettled = true;
   h.options.rosterReady = true; h.options.serviceTierOptions = undefined; h.options.registeredProviderIds = ['codex'];
   h.navigateOnCreate = false; h.hostBlocked = false; h.cliBlocked = false;
   h.threads = [{ id: 't1', hostId: 'host1', projectId: 'p1' }];
@@ -316,6 +316,23 @@ describe('Modern composer catalogue scope', () => {
   });
 });
 
+describe('Modern composer request context', () => {
+  it.each(['typed', 'voice'] as const)('passes the prepared %s prompt to the thread', async mode => {
+    const context: PromptInput = { type: 'text', text: 'Current View', mentions: [], visibility: 'agent-only' };
+    const prepareInput = vi.fn((input: PromptInput[]) => [context, ...input]);
+    const references = [{ start: 0, end: 5, reference: { version: 1 as const, label: 'Draft', text: 'Details' } }];
+    h.references = references;
+    if (mode === 'voice') h.voice.state = 'recording';
+    render(composer({ prepareInput }));
+    if (mode === 'voice') await transcribeAndSend();
+    else fireEvent.click(screen.getByTestId('thread-command-send'));
+    const text = mode === 'voice' ? 'Draft\nSpoken words' : 'Draft';
+    const visible: PromptInput = { type: 'text', text, mentions: [], references };
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1', [context, visible], 'queue-if-active', expect.any(Object)));
+    expect(prepareInput).toHaveBeenCalledWith([visible]);
+  });
+});
+
 describe('Modern composer beside a plugin page', () => {
   it('captures current context on initial and follow-up sends, before asynchronous uploads', async () => {
     let current: PluginPageContext = { pluginId: 'notes', panel: 'main', page: { title: 'A', resourceId: 'a' } };
@@ -379,10 +396,10 @@ describe('Modern composer beside a plugin page', () => {
     expect(screen.getByTestId('plugin-chrome').dataset.createPlugin).toBe('false');
   });
 
-  it('keeps Create plugin on an ordinary new-thread composer', () => {
+  it('hides Create plugin on an ordinary new-thread composer (issue 1053)', () => {
     h.threads = [];
     render(composer({ threadId: undefined }));
-    expect(screen.getByTestId('plugin-chrome').dataset.createPlugin).toBe('true');
+    expect(screen.getByTestId('plugin-chrome').dataset.createPlugin).toBe('false');
   });
 });
 
@@ -752,6 +769,48 @@ describe('Modern composer draft session', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh roles' }));
     expect(h.options.refreshAcpModeOptions).toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Send mode' }).getAttribute('data-hint')).toBeTruthy();
+  });
+
+  const policyState = (over: Record<string, unknown> = {}) => ({
+    description: { displayMode: 'accept-edits', chip: null, detail: null, quiet: false, error: null, actions: [], applying: false, ...over },
+    confirm: null, runAction: vi.fn(), confirmOk: vi.fn(), confirmCancel: vi.fn()
+  });
+
+  it('reflects a running thread permission policy in the settings pill and live region', () => {
+    h.options.provider = { id: 'codex', displayName: 'Codex', permissionModes: ['accept-edits', 'full'], composerActions: ['plan'] };
+    h.permissionPolicy = policyState({ chip: { label: 'Applying', tone: 'neutral' }, applying: true });
+    render(composer());
+    const permission = screen.getByRole('button', { name: 'Permission mode' });
+    expect(permission.getAttribute('data-value')).toBe('accept-edits');
+    expect(permission.getAttribute('data-locked')).toBe('true');
+    expect(permission.getAttribute('data-status')).toBe('Applying');
+    expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
+  });
+
+  it('shows no mode on the pill when the policy has none yet', () => {
+    h.options.provider = { id: 'codex', displayName: 'Codex', permissionModes: ['accept-edits', 'full'], composerActions: ['plan'] };
+    h.permissionPolicy = policyState({ displayMode: null });
+    render(composer());
+    const permission = screen.getByRole('button', { name: 'Permission mode' });
+    expect(permission.getAttribute('data-value')).toBe('');
+    expect(permission.getAttribute('data-locked')).toBe('false');
+  });
+
+  it('renders the policy-aware picker in the compact layout', () => {
+    h.compact = true;
+    h.options.provider = { id: 'codex', displayName: 'Codex', permissionModes: ['accept-edits', 'full'], composerActions: ['plan'] };
+    h.permissionPolicy = policyState({ applying: true });
+    render(composer());
+    fireEvent.click(screen.getByRole('button', { name: 'Composer options' }));
+    expect(screen.getByTestId('permission-policy-picker').getAttribute('data-applying')).toBe('true');
+  });
+
+  it('keeps the plain permission picker in the compact layout when the thread has no policy', () => {
+    h.compact = true;
+    h.options.provider = { id: 'codex', displayName: 'Codex', permissionModes: ['accept-edits', 'full'], composerActions: ['plan'] };
+    render(composer());
+    fireEvent.click(screen.getByRole('button', { name: 'Composer options' }));
+    expect(screen.queryByTestId('permission-policy-picker')).toBeNull();
   });
 
   it('keeps an unknown reasoning label and hides a single permission choice', () => {

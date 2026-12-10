@@ -1,0 +1,33 @@
+.basic-project-shortcut {
+  display: grid;
+  flex: 0 0 auto;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--sidebar-border);
+}
+
+.basic-project-shortcut > .sidebar-projects-shortcut {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.basic-project-shortcut > .sidebar-projects-shortcut:is(:hover, [aria-expanded='true']) {
+  background: var(--sidebar-hover);
+}
+
+.sidebar-projects-shortcut > span {
+  flex: 1;
+}
+
+.sidebar-projects-shortcut > svg:last-child {
+  margin-inline-start: auto;
+}
+
+.mobile-nav-dialog .basic-project-shortcut > .sidebar-projects-shortcut {
+  min-height: 44px;
+}

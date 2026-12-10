@@ -14,9 +14,9 @@ vi.mock('@zana-ai/zcc-server/services/projects/store', () => ({
   worktreeRoot: () => '/tmp/zcc-worktrees',
   worktreeTargetDir: () => '/tmp/zcc-worktrees/target'
 }));
-vi.mock('electron', () => ({
+vi.mock('electron', async () => ({
   safeStorage: { isEncryptionAvailable: () => false },
-  app: { on: () => {}, whenReady: () => new Promise(() => {}), getPath: () => '/tmp', setName: () => {}, requestSingleInstanceLock: () => true, quit: () => {} },
+  app: { on: () => {}, whenReady: () => new Promise(() => {}), getPath: (await import('./user-data-fixture.js')).createTestGetPath(), setName: () => {}, requestSingleInstanceLock: () => true, quit: () => {} },
   BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
   ipcMain: { handle: () => {}, on: () => {} }, dialog: { showMessageBox }, shell: {}, screen: {},
   Menu: { setApplicationMenu: () => {}, buildFromTemplate: () => ({}) },
@@ -50,6 +50,20 @@ describe('native queued-send confirmation', () => {
     expect(signUiSend).toHaveBeenCalledWith(expect.any(String), 'thread-1', 'peer_1');
     expect(fetchMock.mock.calls.at(-1)![0].pathname).toBe('/api/v1/threads/thread-1/peer-messages/peer_1/send');
     expect(fetchMock.mock.calls.at(-1)![1]?.body).toBe(JSON.stringify({ confirmed: true, expectedUpdatedAt: 7 }));
+  });
+
+  it('asks to resume a stopped thread from the server paused flag and sends resume with the signed request', async () => {
+    const fetchMock = stubReads({ ok: true, paused: true, items: [{ id: 'peer_1', status: 'pending', text: 'Review parser.ts', updatedAt: 7, to: 'Reviewer' }] });
+    await expect(sendQueuedMessageNow(win, 'thread-1', 'peer_1')).resolves.toEqual({ ok: true });
+    expect(showMessageBox.mock.calls[0][1]).toMatchObject({ title: 'Resume thread and deliver peer message?', buttons: ['Cancel', 'Resume and deliver'], detail: expect.stringContaining('Confirming resumes it') });
+    expect(fetchMock.mock.calls.at(-1)![1]?.body).toBe(JSON.stringify({ confirmed: true, expectedUpdatedAt: 7, resume: true }));
+  });
+
+  it('asks again when the paused state changes while the dialog is open', async () => {
+    let calls = 0;
+    const item = { id: 'peer_1', status: 'pending', text: 'Review parser.ts', updatedAt: 7, to: 'Reviewer' };
+    vi.stubGlobal('fetch', vi.fn(async (url: URL) => Response.json(url.pathname.endsWith('/peer-messages') ? { ok: true, paused: ++calls > 1, items: [item] } : thread)));
+    await expect(sendQueuedMessageNow(win, 'thread-1', 'peer_1')).rejects.toThrow('confirm again');
   });
 
   it('stamps phone approval with main credentials and the mobile surface', () => {

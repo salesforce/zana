@@ -43,6 +43,11 @@ const ALLOW_LIST: readonly { file: string; count: number; reason: string }[] = [
     reason: "private key and socket scratch dir the tunnel wrote itself",
   },
   {
+    file: "apps/host-daemon/src/fake-runtime.ts",
+    count: 1,
+    reason: "fake-provider restart child capture dir (mkdtemp) holding only the stdout file this call wrote; removed in finally",
+  },
+  {
     file: "apps/host-daemon/src/codex-auth-native.ts",
     count: 1,
     reason: "scratch dir holding one auth file the call wrote itself",

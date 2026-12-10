@@ -46,16 +46,6 @@ export const entries: readonly SettingsSearchEntry[] = [
     kind: 'subsection'
   },
   {
-    id: 'experimental.custom-views',
-    section: 'experimental',
-    anchor: 'experimental-features',
-    label: 'Custom views',
-    help: 'Switch between saved sidebar and tab layouts. Turning this off restores standard navigation and keeps your saved views.',
-    keywords: ['sidebar', 'tabs', 'view switcher', 'profiles', 'sales', 'support', 'engineering', 'marketplace'],
-    kind: 'setting',
-    value: onOff(c => c.customViewsEnabled)
-  },
-  {
     id: 'experimental.glass-mode',
     section: 'experimental',
     anchor: 'experimental-features',
@@ -179,7 +169,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'experimental',
     anchor: 'harness-microvm',
     label: 'microVM isolation (experimental)',
-    help: 'Offer the microVM execution environment in the New Agent modal — an agent runs inside a hardware-isolated microVM (microsandbox / libkrun) instead of under the OS kernel sandbox. Off by default while the runtime bakes. Requires Apple Silicon / KVM / WHP; on unsupported hardware the launcher shows it disabled. When a launch requests it but the runtime is unavailable, it fails closed with a visible notice — never a silent downgrade.',
+    help: 'Offer the microVM execution environment in the New Chat modal — an agent runs inside a hardware-isolated microVM (microsandbox / libkrun) instead of under the OS kernel sandbox. Off by default while the runtime bakes. Requires Apple Silicon / KVM / WHP; on unsupported hardware the launcher shows it disabled. When a launch requests it but the runtime is unavailable, it fails closed with a visible notice — never a silent downgrade.',
     keywords: ['sandbox', 'libkrun', 'microsandbox', 'vm', 'isolation'],
     kind: 'subsection'
   },
@@ -188,7 +178,7 @@ export const entries: readonly SettingsSearchEntry[] = [
     section: 'experimental',
     anchor: 'harness-microvm',
     label: 'Offer the microVM environment',
-    help: "When enabled, the New Agent modal's isolation picker gains a ‘microVM’ option alongside Off.",
+    help: "When enabled, the New Chat modal's isolation picker gains a ‘microVM’ option alongside Off.",
     keywords: ['sandbox', 'libkrun', 'vm', 'isolation'],
     kind: 'setting',
     value: onOff((c) => c.microVmEnabled)
@@ -271,6 +261,16 @@ export const entries: readonly SettingsSearchEntry[] = [
     keywords: ['companion', 'rail', 'minimize to command center'],
     kind: 'setting',
     value: onOff((c) => c.companionEnabled, false)
+  },
+  {
+    id: 'experimental.plugin-install-section', section: 'experimental', anchor: 'plugin-install',
+    label: 'Plugin installs', kind: 'subsection', help: 'Zana installs only built-in plugins and plugins from approved catalogs unless you opt in here.',
+    keywords: ['plugin policy', 'install source']
+  },
+  {
+    id: 'experimental.plugin-folder-install', section: 'experimental', anchor: 'plugin-install',
+    label: 'Install plugins from a local folder', kind: 'setting', value: onOff(c => c.pluginFolderInstallEnabled, false), help: 'Plugins run with full access to your account. By default Zana installs only built-in plugins and plugins from approved catalogs. Turn this on to also install a plugin from a folder on this computer. Git, npm, archive and custom catalog installs stay blocked.',
+    keywords: ['local plugin', 'folder install', 'unlock plugins', 'plugin policy']
   }
 ];
 

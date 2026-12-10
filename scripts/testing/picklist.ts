@@ -105,3 +105,14 @@ export function choosePicklistValue(trigger: HTMLElement, value: string): void {
   }
   fireEvent.click(option);
 }
+
+/**
+ * Click an element that opens an exclusive popover (picklist, row action menu) after
+ * flushing pending passive effects, so the click lands on a component that has
+ * already subscribed to the popover store. Use for any test that opens such a menu
+ * on a component a poll or refresh may have mounted outside act().
+ */
+export function clickAfterEffects(element: HTMLElement): void {
+  flushPendingEffects(element.ownerDocument);
+  fireEvent.click(element);
+}

@@ -160,6 +160,8 @@ const PROVIDER_CLI_DEFINITIONS = {
     displayName: 'Claude Code',
     executableName: 'claude',
     npmPackageName: '@anthropic-ai/claude-code',
+    // No floor here: this definition also gates CLI Agent (PTY) tabs, which do not use the
+    // stream-json protocol. The Modern floor lives in the Claude provider plugin.
     minimumSupportedVersion: null,
     installCommand: { kind: 'downloadedShellScript', scriptUrl: CLAUDE_CODE_INSTALL_SCRIPT_URL },
     updateCommand: {

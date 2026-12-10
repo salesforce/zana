@@ -1,7 +1,7 @@
 /**
  * @vitest-environment happy-dom
  */
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { providerCliStatus } = vi.hoisted(() => ({ providerCliStatus: vi.fn() }));
@@ -9,7 +9,8 @@ vi.mock('../../lib/product-client.js', () => ({
   product: { hosts: { providerCliStatus, installProviderCli: vi.fn() } }
 }));
 
-import { useComposerProviderCli } from './use-composer-provider-cli.js';
+import { CLAUDE_MINIMUM_SUPPORTED_VERSION } from '../../../../../plugins/provider-claude-code/src/bridge/provider-maintenance.js';
+import { applyModernFloor, MODERN_PROVIDER_CLI_FLOORS, useComposerProviderCli } from './use-composer-provider-cli.js';
 
 const codexMissing = { codex: { displayName: 'Codex', installed: false, versionUnsupported: false } };
 
@@ -42,6 +43,34 @@ describe('useComposerProviderCli', () => {
     expect(result.current.error).toBeNull();
   });
 
+  it('uses the same host inventory when switching providers', async () => {
+    providerCliStatus.mockResolvedValue(codexMissing);
+    const { result, rerender } = renderHook(({ providerId }) =>
+      useComposerProviderCli({ enabled: true, hostId: 'h1', providerId }),
+    { initialProps: { providerId: 'codex' } });
+    await waitFor(() => expect(result.current.blocked).toBe(true));
+    rerender({ providerId: 'claude-code' });
+    expect(result.current.status).toBeNull();
+    rerender({ providerId: 'codex' });
+    expect(result.current.blocked).toBe(true);
+    expect(providerCliStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a delayed response after switching machines', async () => {
+    let finishOld!: (value: typeof codexMissing) => void;
+    providerCliStatus.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValueOnce({});
+    const { result, rerender } = renderHook(({ hostId }) =>
+      useComposerProviderCli({ enabled: true, hostId, providerId: 'codex' }),
+    { initialProps: { hostId: 'old' } });
+
+    rerender({ hostId: 'new' });
+    await waitFor(() => expect(providerCliStatus).toHaveBeenCalledWith('new'));
+    await act(async () => finishOld(codexMissing));
+    expect(result.current.status).toBeNull();
+    expect(result.current.blocked).toBe(false);
+  });
+
   it('still reports other status failures', async () => {
     providerCliStatus.mockRejectedValueOnce(Object.assign(new Error('rpc exploded'), { status: 502 }));
     const { result } = renderCli({ hostConnected: true });
@@ -58,5 +87,31 @@ describe('useComposerProviderCli', () => {
     const { result } = renderHook(() => useComposerProviderCli({ enabled: true, hostId: undefined, providerId: 'codex' }));
     await waitFor(() => expect(result.current.status).toBeNull());
     expect(providerCliStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe('Modern CLI floor', () => {
+  const claude = (currentVersion: string | null, installed = true) =>
+    ({ displayName: 'Claude Code', installed, currentVersion, versionUnsupported: false, minimumSupportedVersion: null }) as never;
+
+  it('matches the Claude provider plugin floor', () => {
+    expect(MODERN_PROVIDER_CLI_FLOORS.claudeCode).toBe(CLAUDE_MINIMUM_SUPPORTED_VERSION);
+  });
+  it('flags claude below the floor, not at or above it', () => {
+    expect(applyModernFloor(claude('2.1.336'), 'claudeCode')).toMatchObject({ versionUnsupported: true, minimumSupportedVersion: '2.1.337' });
+    expect(applyModernFloor(claude('2.1.337'), 'claudeCode')?.versionUnsupported).toBe(false);
+    expect(applyModernFloor(claude('2.2.0'), 'claudeCode')?.versionUnsupported).toBe(false);
+    expect(applyModernFloor(claude('2.1.99'), 'claudeCode')?.versionUnsupported).toBe(true);
+  });
+  it('leaves other providers, missing versions and uninstalled CLIs alone', () => {
+    expect(applyModernFloor(claude('2.1.0'), 'codex')?.versionUnsupported).toBe(false);
+    expect(applyModernFloor(claude(null), 'claudeCode')?.versionUnsupported).toBe(false);
+    expect(applyModernFloor(claude('2.1.0', false), 'claudeCode')?.versionUnsupported).toBe(false);
+    expect(applyModernFloor(null, 'claudeCode')).toBeNull();
+  });
+  it('blocks the composer for an old claude', async () => {
+    providerCliStatus.mockResolvedValue({ claudeCode: claude('2.1.220') });
+    const { result } = renderHook(() => useComposerProviderCli({ enabled: true, hostId: 'h1', providerId: 'claude-code' }));
+    await waitFor(() => expect(result.current.blocked).toBe(true));
   });
 });

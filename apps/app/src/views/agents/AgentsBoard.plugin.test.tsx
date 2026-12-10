@@ -16,23 +16,34 @@ vi.mock('@/lib/inspect-session', async (importOriginal) => ({
 }));
 vi.mock('@/components/ExecutionJobDetails', () => ({ ExecutionJobDetails: ({ projectId, executionId }: any) => <output data-testid="execution">{projectId}:{executionId}</output> }));
 vi.mock('@/views/agents/SquadFlowView', () => ({
-  SquadFlowView: ({ onDismissExecution }: { onDismissExecution: (id: string) => void }) =>
+  SquadFlowView: ({ searchQuery, onClearSearch, onDismissExecution }: {
+    searchQuery: string;
+    onClearSearch: () => void;
+    onDismissExecution: (id: string) => void;
+  }) => <>
+    <output data-testid="squad-search">{searchQuery}</output>
+    <button type="button" onClick={onClearSearch}>Clear Squad filters</button>
     <button type="button" onClick={() => onDismissExecution('j1')}>Close reviewed Squad</button>
+  </>
 }));
-vi.mock('@/components/AgentMonitor', () => ({ AgentMonitor: () => null }));
+vi.mock('@/components/AgentMonitor', () => ({
+  AgentMonitor: ({ cards }: { cards: { id: string; title: string }[] }) =>
+    <div data-testid="agent-monitor">{cards.map((card) => <span key={card.id}>{card.title}</span>)}</div>
+}));
 vi.mock('@/components/AgentBoard', async importOriginal => ({
   ...await importOriginal<typeof import('@/components/AgentBoard')>(),
-  AgentBoardLanes: ({ executions, mobileSearch, cards, hasMoreExecutions, onLoadMoreExecutions, onInspect }: {
-    executions: any[]; mobileSearch?: ReactNode; cards: any[];
+  AgentBoardLanes: ({ executions, mobileSearch, mobileCohorts, cards, hasMoreExecutions, onLoadMoreExecutions, onInspect }: {
+    executions: any[]; mobileSearch?: ReactNode; mobileCohorts?: ReactNode; cards: any[];
     hasMoreExecutions?: boolean; onLoadMoreExecutions?: () => void; onInspect: (card: any) => void;
   }) => <div data-testid="board-lanes">
     {mobileSearch}
+    {mobileCohorts}
     {cards.map((card) => <button key={card.id} onClick={() => onInspect(card)}>{card.title}</button>)}
     {executions.map((row) => <span key={row.executionId}>{row.jobTitle}</span>)}
     {hasMoreExecutions && <button type="button" onClick={onLoadMoreExecutions}>Load older runs</button>}
   </div>
 }));
-vi.mock('@/components/MobilePageHeader', () => ({ MobilePageHeader: () => null }));
+vi.mock('../../hooks/useCompactLayout.js', () => ({ useCompactLayout: () => fixtures.compact }));
 import { useData, useAgentStatus, useScheduler, useUi } from '@/store';
 import { PaneContextProvider } from '@/views/thread-detail/PaneContext';
 import { useThreads } from '@/thread-store';
@@ -153,6 +164,21 @@ it('shows a rebooted BLOCKED execution without live agents on the global board',
   fireEvent.click(screen.getByText('Clear filter'));
   expect(screen.getByText('Boot CLAIMED worker')).toBeTruthy();
 });
+it('opens New Chat from the mobile shell header', () => {
+  fixtures.compact = true;
+  useUi.setState({ launcherOpen: false });
+  try {
+    render(<MemoryRouter>
+      <div id="mobile-thread-controls" />
+      <AgentsBoard scope={{ kind: 'project', project: projects[0] }} />
+    </MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'New Chat', exact: true }));
+    expect(useUi.getState().launcherOpen).toBe(true);
+  } finally {
+    useUi.setState({ launcherOpen: false });
+  }
+});
+
 it('puts search in the compact project board and keeps it available when the query has no matches', () => {
   fixtures.compact = true;
   fixtures.view = 'board';
@@ -169,6 +195,52 @@ it('puts search in the compact project board and keeps it available when the que
   expect(screen.queryByText('Coder')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
   expect(screen.getByText('Coder')).toBeTruthy();
+});
+
+it('reuses one compact project filter across Board, List and an empty Squads view', () => {
+  fixtures.compact = true;
+  fixtures.view = 'board';
+  fixtures.executions = [];
+  delete (window as any).cc;
+  const { rerender } = render(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText('Filter agents'), { target: { value: 'unmatched' } });
+  expect(screen.queryByText('Coder')).toBeNull();
+
+  fixtures.view = 'list';
+  rerender(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+  expect(screen.getByTestId('agent-monitor').textContent).toBe('');
+  expect(screen.getByLabelText<HTMLInputElement>('Filter agents').value).toBe('unmatched');
+
+  fixtures.view = 'flow';
+  useData.setState({ terminals: {} });
+  rerender(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+  const search = screen.getByLabelText<HTMLInputElement>('Filter agents');
+  expect(screen.getByTestId('squad-search').textContent).toBe('unmatched');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Squad filters' }));
+  expect(search.value).toBe('');
+  expect(document.activeElement).toBe(search);
+  expect(screen.getByLabelText('Filter agents')).toBe(search);
+});
+
+it('keeps a matching member under its run and hides unrelated runs on Board', async () => {
+  fixtures.view = 'board';
+  fixtures.executions = [
+    { projectId: 'p1', executionId: 'j1', jobTitle: 'Review', state: 'RUNNING' },
+    { projectId: 'p1', executionId: 'j2', jobTitle: 'Unrelated run', state: 'COMPLETED' }
+  ];
+  useData.setState({ terminals: { p1: [{
+    id: 'a1', profile: 'codex', title: 'Coder', status: 'running', projectId: 'p1',
+    cohort: { executionId: 'j1', role: 'worker' }
+  }] as any[] } });
+  render(<MemoryRouter><AgentsBoard scope={{ kind: 'global' }} /></MemoryRouter>);
+  await screen.findByText('Unrelated run');
+  const search = screen.getByLabelText('Filter agents');
+  fireEvent.change(search, { target: { value: 'coder' } });
+  expect(screen.getByText('Review')).toBeTruthy();
+  expect(screen.queryByText('Unrelated run')).toBeNull();
+  fireEvent.change(search, { target: { value: 'unrelated' } });
+  expect(screen.getByText('Unrelated run')).toBeTruthy();
+  expect(screen.queryByText('Review')).toBeNull();
 });
 
 it('opens squad details from the open event and ignores incomplete event details', async () => {
@@ -237,8 +309,13 @@ it('keeps a run closed from Squads when an older page and refresh are still in f
     const board = <MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>;
     const { rerender } = render(board);
     await screen.findByText('Review');
+    const search = screen.getByLabelText<HTMLInputElement>('Filter agents');
+    fireEvent.change(search, { target: { value: 'earlier' } });
+    expect(screen.queryByText('Review')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Load older runs' }));
     await screen.findByText('Earlier run');
+    expect(search.value).toBe('earlier');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
     fireEvent.click(screen.getByRole('button', { name: 'Load older runs' }));
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(listProject).toHaveBeenCalledTimes(4);

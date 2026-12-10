@@ -15,6 +15,27 @@
       "when": 1790961262289,
       "tag": "0001_sparkling_hellion",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796160020002,
+      "tag": "0002_square_beyonder",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796640490387,
+      "tag": "0003_google_calendar",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796642840455,
+      "tag": "0004_google_connector",
+      "breakpoints": true
     }
   ]
 }

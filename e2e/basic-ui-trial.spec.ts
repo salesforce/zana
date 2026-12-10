@@ -11,7 +11,11 @@ import { pickComposerSetting, expectComposerSetting } from './fixtures/composer-
 
 test.use({
   e2e: true,
-  launchEnv: { ZCC_FAKE_PROVIDER: '1' },
+  launchEnv: {
+    ZCC_FAKE_PROVIDER: '1',
+    // The hidden Linux window can stop producing frames after a drag under Xvfb.
+    ...(process.platform === 'linux' ? { ZCC_E2E_VISIBLE: '1' } : {})
+  },
   isolateBundledCatalog: true,
   initialConfig: {
     sponsorPromptDismissed: true, theme: 'light',
@@ -93,7 +97,7 @@ async function pasteImage(page: Page) {
   await expect(page.getByLabel('Attached images')).toBeVisible();
 }
 
-test('the New Window sidebar button is available only in Advanced view', async ({ app }) => {
+test('the New Window sidebar button stays available in Basic and Advanced', async ({ app }) => {
   const page = app.window;
   await dismissConsentOverlays(page);
   const newWindow = page.getByRole('button', { name: 'New Window', exact: true });
@@ -101,16 +105,37 @@ test('the New Window sidebar button is available only in Advanced view', async (
   await expect(newWindow).toBeVisible();
   await selectTitlebarControl(page, basic(page));
   await expect(basic(page)).toHaveAttribute('aria-pressed', 'true');
-  await expect(newWindow).toHaveCount(0);
-
-  await selectTitlebarControl(page, advanced(page));
-  await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(newWindow).toBeVisible();
   const opened = app.electron.waitForEvent('window');
   await newWindow.click();
   const secondWindow = await opened;
-  await expect(secondWindow.locator('.app-shell')).toBeVisible();
+  await expect(secondWindow.getByTestId('basic-ui-sidebar')).toBeVisible();
+  const basicUrl = new URL(page.url());
+  basicUrl.searchParams.set('ui', 'basic');
+  await expect(secondWindow).toHaveURL(basicUrl.href);
+  await expect(newWindow).toBeVisible();
   await secondWindow.close();
+
+  const projectPath = join(app.home, 'Basic Window');
+  mkdirSync(projectPath);
+  const projectId = await page.evaluate(async path => {
+    const added = await window.cc.projects.add(path);
+    if (!added.ok) throw new Error(added.message);
+    return added.value.id;
+  }, projectPath);
+  const projectOpened = app.electron.waitForEvent('window');
+  expect(await page.evaluate(id => window.cc.windows.openNew(id, 'basic'), projectId)).toBe(true);
+  const projectWindow = await projectOpened;
+  await expect(projectWindow.getByRole('button', { name: 'New Window', exact: true })).toBeVisible();
+  await projectWindow.getByTestId('project-nav-back').click();
+  await expect(projectWindow).toHaveURL(page.url());
+  await expect(projectWindow.getByRole('button', { name: 'New Window', exact: true })).toBeVisible();
+  await expect(projectWindow.getByTestId('project-nav-back')).toHaveCount(0);
+  await projectWindow.close();
+
+  await selectTitlebarControl(page, advanced(page));
+  await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(newWindow).toBeVisible();
 });
 
 test('desktop view switch and dropdown share a frame clear of tabs and native captions', async ({ app }, testInfo) => {
@@ -420,24 +445,25 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await expect(sidebar(page).getByRole('button', { name: 'Website', exact: true })).toHaveCount(0);
   await expect(rows).toHaveCount(30);
   const releaseRow = sidebar(page).getByTestId(`basic-chat-row-${release.ids[0]}`);
-  const releasePill = releaseRow.locator('.basic-ui-chat-project');
-  const websitePill = sidebar(page).getByTestId(`basic-chat-row-${website.ids[0]}`).locator('.basic-ui-chat-project');
+  const releaseLabel = releaseRow.locator('.basic-ui-chat-project');
+  const websiteLabel = sidebar(page).getByTestId(`basic-chat-row-${website.ids[0]}`).locator('.basic-ui-chat-project');
   await search.fill('release');
   await expect(rows).toHaveCount(2);
-  await expect(releasePill).toHaveText('Zana release');
-  await expect(releasePill).toHaveCSS('--basic-chat-project-color', '#39c5cf');
-  await expect(releasePill).toHaveCSS('border-radius', '999px');
-  const releaseFill = await releasePill.evaluate(el => getComputedStyle(el).backgroundColor);
-  expect(releaseFill).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(releaseLabel).toHaveText('Zana release');
+  await expect(releaseLabel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(releaseLabel).toHaveCSS('font-weight', '400');
+  const lightLabelColor = await releaseLabel.evaluate(el => getComputedStyle(el).color);
+  await expect(releaseRow.locator('.basic-ui-chat-name')).not.toHaveCSS('color', lightLabelColor);
   await expect(releaseRow).toHaveCSS('height', '36px');
   const [rowBox, titleBox, projectBox] = await Promise.all([
     releaseRow.boundingBox(),
     releaseRow.locator('.basic-ui-chat-name').boundingBox(),
-    releaseRow.locator('.basic-ui-chat-project').boundingBox()
+    releaseLabel.boundingBox()
   ]);
   expect(titleBox!.y).toBeGreaterThanOrEqual(rowBox!.y);
   expect(titleBox!.y + titleBox!.height).toBeLessThanOrEqual(projectBox!.y);
   expect(projectBox!.y + projectBox!.height).toBeLessThanOrEqual(rowBox!.y + rowBox!.height);
+  expect(projectBox!.x).toBe(titleBox!.x);
   await search.fill('');
   const roster = sidebar(page).locator('.basic-ui-conversations');
   await resize(app, 1440, 500);
@@ -454,13 +480,12 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await page.getByTestId('thread-command-input').fill('Keep this draft while searching');
   await search.fill('INTRODUCTION');
   await expect(rows).toHaveCount(1);
-  await expect(websitePill).toHaveText('Website');
-  await expect(websitePill).toHaveCSS('--basic-chat-project-color', '#2f81f7');
-  const websiteFill = await websitePill.evaluate(el => getComputedStyle(el).backgroundColor);
-  expect(websiteFill).not.toBe(releaseFill);
-  expect(websiteFill).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(websiteLabel).toHaveText('Website');
+  await expect(websiteLabel).toHaveCSS('color', lightLabelColor);
+  await expect(websiteLabel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await search.fill('no project matches');
-  await expect(sidebar(page).getByRole('status')).toHaveText('No matching conversations.');
+  const emptyResult = sidebar(page).getByRole('status').filter({ hasText: 'No matching conversations.' });
+  await expect(emptyResult).toBeVisible();
   await search.fill('  WEBSITE  ');
   await expect(rows).toHaveCount(30);
   await sidebar(page).getByRole('button', { name: 'Show more conversations' }).click();
@@ -473,7 +498,8 @@ test('Basic lists conversations in one list, labelled by project, with search an
   await page.evaluate(() => window.cc.config.set({ theme: 'dark' }));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await resize(app, 640, 800);
-  await expect(websitePill).not.toHaveCSS('background-color', websiteFill);
+  await expect(websiteLabel).not.toHaveCSS('color', lightLabelColor);
+  await expect(websiteLabel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(page.getByTestId('thread-command-input')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await captureTrialScreenshot(app, testInfo.outputPath('basic-conversations-dark-narrow.png'));
@@ -1079,9 +1105,15 @@ test('Basic composer keeps a simple project context and restores Advanced contro
   });
   await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page).locator('.zana-brand-icon')).toHaveCount(0);
+  const viewPicker = page.locator('.titlebar').getByLabel('View: Engineering', { exact: true });
+  await expect(viewPicker).toBeVisible();
+  const viewPickerBox = (await viewPicker.boundingBox())!;
   const newChatBox = (await sidebar(page).getByRole('link', { name: 'New chat' }).boundingBox())!;
   const sidebarBox = (await sidebar(page).boundingBox())!;
-  expect(newChatBox.y - sidebarBox.y).toBeLessThanOrEqual(16);
+  expect(viewPickerBox.y + viewPickerBox.height).toBeLessThanOrEqual(sidebarBox.y);
+  const newChatGap = newChatBox.y - sidebarBox.y;
+  expect(newChatGap).toBeGreaterThanOrEqual(0);
+  expect(newChatGap).toBeLessThanOrEqual(16);
   const model = page.getByTestId('model-reasoning-picker-trigger');
   await model.click();
   await page.getByTestId('model-reasoning-model-fake-model').click();
@@ -1102,7 +1134,7 @@ test('Basic composer keeps a simple project context and restores Advanced contro
       await expect(model).toContainText('Fake');
       await expect(thinking).toContainText('Low');
     } else {
-      await expect(page.getByRole('button', { name: 'Create plugin', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create plugin', exact: true })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Machine and project', exact: true })).toBeVisible();
       await expectComposerSetting(page, page, 'reasoning', 'Low');
     }

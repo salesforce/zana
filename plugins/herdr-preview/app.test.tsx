@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { StrictMode, useEffect, useState, type ComponentType } from 'react';
+import { StrictMode, useEffect, type ComponentType } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import app, { Workbench } from './app.tsx';
 import { draftPane, parseLocation, resolveSession, startSession, type Overview } from './workbench-client';
@@ -9,22 +9,20 @@ import { useRead } from './workbench-read';
 const { list, create, focus, connect } = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), focus: vi.fn(), connect: vi.fn() }));
 vi.mock('./transport', () => ({ createTerminalTransport: () => ({ list, create, connect }) }));
 let selectedText = '';
+let useRealTerminal = false;
 vi.mock('./ProjectTerminal', async importOriginal => {
   const actual = await importOriginal<typeof import('./ProjectTerminal')>();
-  function StandaloneTerminal({ projectId, preferredSessionId, onBack, onBackLabel, onVisibleSessionChange, renderToolbarActions }: any) {
-    const [other, change] = useState(false);
-    const sessionId = other ? 'other' : preferredSessionId;
+  function StandaloneTerminal({ projectId, sessionId, onVisibleSessionChange, renderToolbarActions }: Parameters<typeof actual.ProjectTerminal>[0]) {
     useEffect(() => {
-      onVisibleSessionChange(sessionId);
-      return () => onVisibleSessionChange(undefined);
+      onVisibleSessionChange?.(sessionId);
+      return () => onVisibleSessionChange?.(undefined);
     }, [onVisibleSessionChange, sessionId]);
-    return <section aria-label="Live terminal" data-project={projectId} data-session={preferredSessionId}>
-      <button onClick={onBack}>{onBackLabel}</button><button onClick={() => change(!other)}>Change terminal</button>
-      {renderToolbarActions({ sessionId, selection: () => selectedText, focus })}
+    return <section aria-label="Live terminal" data-project={projectId} data-session={sessionId}>
+      {renderToolbarActions?.({ sessionId, selection: () => selectedText, focus })}
     </section>;
   }
   return { ProjectTerminal: (props: Parameters<typeof actual.ProjectTerminal>[0]) =>
-    props.compact ? <actual.ProjectTerminal {...props} /> : <StandaloneTerminal {...props} /> };
+    useRealTerminal ? <actual.ProjectTerminal {...props} /> : <StandaloneTerminal {...props} /> };
 });
 const slots: Record<string, any> = {};
 app.setup({ slots: Object.fromEntries(['navPanel','projectTab','threadPanelAction','commandPaletteAction'].map(slot => [slot, (r:any) => { slots[slot] = r; }])) } as any);
@@ -55,11 +53,11 @@ function service(_plugin: string, method: string, args:any) {
   if (method === 'pane') return { text:output + ' ' + args.id };
   if (method === 'desktop.startWorkbench') return plan;
   if (method === 'desktop.finishWorkbench') return target;
-  if (method === 'desktop.paneAction') { if(args.action==='toggleZoom') data.layouts[0].zoomed = !data.layouts[0].zoomed; return {}; }
+  if (method === 'desktop.paneAction') { if(args.action==='focus') data.layouts[0].focusedPaneId = args.id; if(args.action==='toggleZoom') data.layouts[0].zoomed = !data.layouts[0].zoomed; return {}; }
   throw new Error('Unexpected RPC ' + method);
 }
 beforeEach(() => {
-  vi.resetAllMocks(); localStorage.clear(); data = overview(); fields=target; selectedText=''; output='Output';
+  vi.resetAllMocks(); localStorage.clear(); data = overview(); fields=target; useRealTerminal=false; selectedText=''; output='Output';
   list.mockResolvedValue([{id:'bound',title:'Herdr demo'}]); create.mockResolvedValue({id:'new-shell'}); rpc.mockImplementation(async (...args) => service(...args as Parameters<typeof service>));
   connect.mockImplementation(() => ({ready:Promise.resolve(), resize:async () => {}, dispose:() => {}}));
   navigate.supportsContextReferences=true; navigate.openPanelAgent.mockReturnValue(true);
@@ -81,10 +79,10 @@ async function chooseThemeBeforeStarting() {
   expect(rpc.mock.calls.some(([, method]) => method === 'desktop.startWorkbench')).toBe(false);
 }
 async function live() { const view=render(<Panel pluginId="herdr-preview"/>); await screen.findByRole('button',{name:'Split right'}); return view; }
-async function browse() { const view=await live();fireEvent.click(button('Pane browser'));await screen.findByRole('searchbox'); return view; }
 function defer<T>(){ let resolve!:(value:T)=>void;let reject!:(error:Error)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject};}
 
 function compactWorkbench() {
+  useRealTerminal = true;
   return <StrictMode><Workbench compact pluginId="herdr-preview" projectId={project} toolbarStart={<button>Change project</button>} /></StrictMode>;
 }
 
@@ -163,43 +161,19 @@ it('opens the bound live workbench first and runs native splits, zoom and restor
     expect(rpc).toHaveBeenCalledWith('herdr-preview','desktop.paneAction',{action});
   }
   expect(focus).toHaveBeenCalledTimes(4);
-  fireEvent.click(button('Change terminal'));expect(screen.queryByRole('button',{name:'Split right'})).toBeNull();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  for (const name of ['Pane browser', 'Choose terminal', 'New terminal']) expect(screen.queryByRole('button', { name })).toBeNull();
 });
 
-it('clears Herdr page context for an ordinary shell and waits for current focus on each return', async () => {
-  await live();
-  const published = () => navigate.setPageContext.mock.calls.at(-1)?.[0];
-  await waitFor(() => expect(published()?.resourceId).toBe(project + '/w1:p1/term_aa'));
-  fireEvent.click(button('Change terminal'));
-  expect(published()).toBeNull();
-
-  const upcoming = defer<Overview>();
-  rpc.mockImplementation(async (plugin, method, args) => method === 'overview' ? upcoming.promise : service(plugin, method, args));
-  fireEvent.click(button('Change terminal'));
-  expect(published()).toBeNull();
-  data.layouts[0].focusedPaneId = p2.id;
-  await act(async () => upcoming.resolve(data));
-  await waitFor(() => expect(published()?.resourceId).toBe(url));
-});
-
-it('reports the shell selected through the actual terminal picker and releases it on unmount', async () => {
-  const { ProjectTerminal: RealTerminal } = await vi.importActual<typeof import('./ProjectTerminal')>('./ProjectTerminal');
-  const report = vi.fn();
-  list.mockResolvedValue([
-    {id:'bound',title:'Workbench',source:'desktop'},
-    {id:'ordinary',title:'Shell',source:'product'},
-  ]);
-  connect.mockImplementation(() => ({ready:Promise.resolve(), resize:async () => {}, dispose:() => {}}));
-  const view = render(<RealTerminal projectId={project} preferredSessionId="bound" onBack={() => {}} onVisibleSessionChange={report}/>);
-  await waitFor(() => expect(report).toHaveBeenLastCalledWith('bound'));
-  fireEvent.click(button('Choose terminal'));
-  fireEvent.click(screen.getByRole('option', {name:'Shell'}));
-  expect(report).toHaveBeenLastCalledWith('ordinary');
-  fireEvent.click(button('Choose terminal'));
-  fireEvent.click(screen.getByRole('option', {name:'Workbench'}));
-  expect(report).toHaveBeenLastCalledWith('bound');
-  view.unmount();
-  expect(report).toHaveBeenLastCalledWith(undefined);
+it('follows native focus after opening a pane link without forcing focus back on refresh', async () => {
+  render(<Panel pluginId="herdr-preview" subPath={url}/>);
+  await screen.findByRole('button', {name:'Split right'});
+  const page = () => navigate.setPageContext.mock.calls.at(-1)?.[0]?.resourceId;
+  await waitFor(() => expect(page()).toBe(url));
+  data.layouts[0].focusedPaneId = p1.id;
+  fireEvent.click(button('Split right'));
+  await waitFor(() => expect(page()).toBe(project + '/w1:p1/term_aa'));
+  expect(rpc.mock.calls.filter(([, method, args]) => method === 'desktop.paneAction' && args.action === 'focus')).toHaveLength(1);
 });
 
 it('drops a pending focus lookup when another project opens and releases context on unmount', async () => {
@@ -227,15 +201,21 @@ it('serializes toolbar clicks, retains the terminal on a failure and permits ret
   await act(async()=>pending.reject(new Error('Pane closed')));expect(screen.getByRole('alert').textContent).toContain('Pane closed');
   fireEvent.click(button('Retry'));await waitFor(()=>expect(screen.queryByRole('alert')).toBeNull());
 });
-it('displays native pane geometry, filters accessible names, and opens the exact pane',async()=>{
-  await browse();const map=screen.getByRole('group',{name:'Tab layout'});
-  const shell=within(map).getByRole('button',{name:'Preview Shell'});expect(shell.style.width).toBe('65%');expect(shell.style.insetInlineStart).toBe('35%');
-  fireEvent.click(shell); expect(await screen.findByText('Output w1:p2')).toBeTruthy();
-  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'unmatched'}});expect(screen.getByText('No panes match your filters.')).toBeTruthy();
-  fireEvent.click(button('Clear filters'));expect(screen.getByRole('searchbox')).toBe(document.activeElement);
-  fireEvent.click(button('Filter by status'));fireEvent.click(screen.getByRole('option',{name:'Blocked'}));
-  await screen.findByRole('heading',{name:'Shell'});fireEvent.click(button('Open pane'));await screen.findByLabelText('Live terminal');
-  expect(rpc).toHaveBeenCalledWith('herdr-preview','desktop.paneAction',{action:'focus',id:p2.id,terminalId:p2.terminalId});
+it('drops a delayed pane link after navigating to a different pane', async () => {
+  const pending = defer<Overview>();
+  rpc.mockImplementation(async (plugin, method, args) => {
+    if (method === 'overview' && args.workspaceKind === 'demo') return pending.promise;
+    return service(plugin, method, args);
+  });
+  const link = (kind: string) => [project, kind, p2.id, p2.terminalId].join('/');
+  const view = render(<Panel pluginId="herdr-preview" subPath={link('demo')}/>);
+  await waitFor(() => expect(rpc).toHaveBeenCalledWith('herdr-preview', 'overview', {projectId:project, workspaceKind:'demo'}));
+  view.rerender(<Panel pluginId="herdr-preview" subPath={link('named')}/>);
+  await screen.findByRole('button', { name:'Split right' });
+  await act(async () => pending.resolve(overview()));
+  expect(rpc.mock.calls.filter(([, method, args]) => method === 'desktop.paneAction' && args.action === 'focus')
+    .map(([, , args]) => args.workspaceKind)).toEqual(['named']);
+  expect(create).not.toHaveBeenCalled();
 });
 it('opens a side-panel draft from selected terminal text or recent output and never sends it',async()=>{
   await live();selectedText='only this line';fireEvent.click(button('Use in chat'));await waitFor(()=>expect(navigate.openPanelAgent).toHaveBeenCalled());
@@ -274,16 +254,13 @@ it('preserves the endpoint from a pane link through terminal controls, chat refe
   const view = render(<Panel pluginId={pluginId} subPath={link('demo')} />);
   for (const kind of ['demo', 'named']) {
     view.rerender(<Panel pluginId={pluginId} subPath={link(kind)} />);
-    await screen.findByText(kind + ' output');
+    await screen.findByRole('button', { name:'Split right' });
     const scope = { projectId: project, workspaceKind: kind };
     expect(rpc).toHaveBeenCalledWith(pluginId, 'terminalTarget', scope);
-    expect(rpc).toHaveBeenCalledWith(pluginId, 'pane', { ...scope, id: p1.id, terminalId: p1.terminalId });
     expect(navigate.setPageContext).toHaveBeenLastCalledWith(expect.objectContaining({ resourceId: link(kind) }));
     links.on.mock.calls.at(-1)![1](encodeURIComponent(link(kind)));
     expect(navigate.toPluginPanel).toHaveBeenLastCalledWith('herdr', { subPath: link(kind) });
 
-    fireEvent.click(button('Open pane'));
-    await screen.findByRole('button', { name: 'Split right' });
     expect(screen.getByLabelText('Live terminal').getAttribute('data-session')).toBe(kind + '-pty');
     expect(rpc).toHaveBeenCalledWith(pluginId, 'desktop.paneAction', { ...scope, action: 'focus', id: p1.id, terminalId: p1.terminalId });
     fireEvent.click(button('Split right'));
@@ -306,7 +283,7 @@ it('opens a read-only follower beside the terminal, then locally when the host h
   navigate.openPanelTool.mockReturnValueOnce(true);await live();fireEvent.click(button('Follow pane'));
   await waitFor(()=>expect(navigate.openPanelTool).toHaveBeenCalledWith({actionId:'follow-pane',title:'Follow pane',params:{projectId:project,paneId:p1.id,terminalId:p1.terminalId}}));
   fireEvent.click(button('Follow pane'));await screen.findByText('Read only');expect(await screen.findByText('Output w1:p1')).toBeTruthy();
-  fireEvent.click(button('Back'));await screen.findByRole('searchbox');
+  fireEvent.click(button('Back'));await screen.findByRole('button',{name:'Split right'});
 });
 it('updates the follower without ever focusing or writing to the source and pauses inactive tabs',async()=>{
   const props={pluginId:'herdr-preview',projectId:project,params:{paneId:p2.id,projectId:project,terminalId:'term_bb'},threadId:'thread'};
@@ -317,13 +294,19 @@ it('updates the follower without ever focusing or writing to the source and paus
   view.rerender(<Follow {...props} active={false}/>);expect(rpc.mock.calls.some(c=>c[1].startsWith('desktop.'))).toBe(false);
   view.rerender(<Follow {...props} projectId="other"/>);expect(screen.getByText('This pane belongs to another project.')).toBeTruthy();
 });
-it('opens an exact pane reference read-only and handles invalid or stale terminal identities',async()=>{
-  render(<Panel pluginId="herdr-preview" subPath={url}/>);await screen.findByRole('heading',{name:'Shell'});
-  expect(rpc).toHaveBeenCalledWith('herdr-preview','pane',{projectId:project,id:p2.id,terminalId:p2.terminalId});
-  expect(rpc.mock.calls.some(c=>c[1].startsWith('desktop.'))).toBe(false);
+it('opens the linked native pane and leaves a replacement untouched when the original has closed', async () => {
+  const view = render(<Panel pluginId="herdr-preview" subPath={url}/>);
+  await screen.findByRole('button', {name:'Split right'});
+  expect(rpc).toHaveBeenCalledWith('herdr-preview','desktop.paneAction',{projectId:project,action:'focus',id:p2.id,terminalId:p2.terminalId});
   const callback=links.on.mock.calls[0][1];callback(url);callback('bad');expect(navigate.toPluginPanel).toHaveBeenCalledOnce();
-  cleanup();render(<Panel pluginId="herdr-preview" subPath={project+'/w1:p2/term_dead'}/>);await screen.findByText('This pane is no longer available.');
-  expect(screen.queryByRole('button',{name:'Open pane'})).toBeNull();expect(parseLocation('%zz')).toBeUndefined();expect(parseLocation('')).toBeUndefined();
+  rpc.mockClear();
+  fields = { terminalProjectId:project };
+  view.rerender(<Panel pluginId="herdr-preview" subPath={project+'/w1:p2/term_dead'}/>);
+  expect((await screen.findByRole('alert')).textContent).toContain('This pane is no longer available.');
+  expect(screen.queryByLabelText('Live terminal')).toBeNull();
+  expect(rpc.mock.calls.some(([, method]) => method.startsWith('desktop.'))).toBe(false);
+  expect(create).not.toHaveBeenCalled();
+  expect(parseLocation('%zz')).toBeUndefined();expect(parseLocation('')).toBeUndefined();
 });
 it('offers a project starter only on explicit request and reuses the expected launch command',async()=>{
   fields={terminalProjectId:project,workbenchTitle:plan.title,workbenchCommand:plan.command};
@@ -394,13 +377,13 @@ it('keeps a missing or retired follower pane from falling through to a replaceme
   view.rerender(<Follow pluginId="herdr-preview" params={null} projectId={project} threadId="" />);
   expect(await screen.findByText('Output w1:p1')).toBeTruthy();
 });
-it('presents pane read failures, empty output and unavailable geometry without losing browser navigation',async()=>{
-  data.layouts[0].panes = [];
+it('can refresh a read-only follower after a pane read failure and show empty output', async () => {
   rpc.mockImplementation(async (p,m,a)=>m==='pane'?Promise.reject(new Error('Pane read failed')):service(p,m,a));
-  await browse();expect((await screen.findByRole('alert')).textContent).toContain('Pane read failed');expect(screen.queryByRole('group',{name:'Tab layout'})).toBeNull();
-  rpc.mockImplementation(async (p,m,a)=>m==='pane'?{text:'  '}:service(p,m,a));fireEvent.click(button('Refresh'));
+  render(<Follow pluginId="herdr-preview" projectId={project} threadId="" />);
+  expect((await screen.findByRole('alert')).textContent).toContain('Pane read failed');
+  rpc.mockImplementation(async (p,m,a)=>m==='pane'?{text:'  '}:service(p,m,a));
+  fireEvent.click(button('Refresh panes'));
   expect(await screen.findByText('This pane has no output yet.')).toBeTruthy();
-  fireEvent.click(button('Terminal')); await screen.findByLabelText('Live terminal');
 });
 it('adopts an explicitly attached live shell first and can recreate a stopped configured shell',async()=>{
   const source={pluginId:'herdr-preview'}, binding={...target,workbenchTitle:plan.title,workbenchCommand:plan.command};
@@ -408,10 +391,9 @@ it('adopts an explicitly attached live shell first and can recreate a stopped co
   list.mockResolvedValue([{id:'unrelated',title:plan.title,launchCommand:'other'}]);expect(await resolveSession(source,binding)).toBeUndefined();
   list.mockResolvedValue([{id:'adopted',title:plan.title,launchCommand:plan.command}]);expect(await resolveSession(source,binding)).toBe('adopted');
 });
-it('restores an addressed standalone pane to a newly attached project terminal on explicit open',async()=>{
+it('restores an addressed standalone pane by attaching its project terminal',async()=>{
   fields={terminalProjectId:project,workbenchCommand:plan.command,workbenchTitle:plan.title};
   list.mockResolvedValue([]);render(<Panel pluginId="herdr-preview" subPath={url}/>);
-  await screen.findByText('Output w1:p2');fireEvent.click(button('Open pane'));
   await screen.findByRole('region',{name:'Live terminal'});
   expect(create).toHaveBeenCalledOnce();expect(rpc).toHaveBeenCalledWith('herdr-preview','desktop.paneAction',{projectId:project,action:'focus',id:p2.id,terminalId:p2.terminalId});
 });

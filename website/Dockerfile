@@ -10,20 +10,13 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 
-# Salesforce developer machines rewrite lockfile resolved URLs to a corp
-# Nexus; the image must fetch from the public registry.
+# The image must fetch from the public registry.
 ENV npm_config_registry=https://registry.npmjs.org/
 # Install deps. `npm ci` is preferred when the lockfile lists every optional
 # platform package; this lockfile is generated on darwin and omits some
 # nested esbuild binaries, so `npm install` honors the lock while filling
 # those in on the linux build.
 COPY package.json package-lock.json* ./
-# Lockfiles from Salesforce machines pin `resolved` to Nexus; rewrite those
-# tarball URLs so npm actually hits registry.npmjs.org (the registry env
-# alone does not override lockfile `resolved` fields).
-RUN if [ -f package-lock.json ]; then \
-      sed -i 's#https://nexus-proxy.repo.local.sfdc.net/nexus/content/groups/npm-all/#https://registry.npmjs.org/#g' package-lock.json; \
-    fi
 RUN npm install --no-audit --no-fund
 
 # NEXT_PUBLIC_* are inlined at build time, so pass them as build args when the
@@ -31,7 +24,7 @@ RUN npm install --no-audit --no-fund
 # is also needed at build time for metadataBase / canonical URLs.
 ARG NEXT_PUBLIC_REGISTRY_URL=""
 ARG NEXT_PUBLIC_UPDATE_FEED_URL=""
-ARG NEXT_PUBLIC_APP_VERSION="2.7.0"
+ARG NEXT_PUBLIC_APP_VERSION="2.8.0"
 ARG NEXT_PUBLIC_GA_MEASUREMENT_ID=""
 ARG PUBLIC_BASE_URL="http://localhost:4321"
 ENV NEXT_PUBLIC_REGISTRY_URL=$NEXT_PUBLIC_REGISTRY_URL \
@@ -73,6 +66,8 @@ COPY --from=build /app/node_modules/ws ./node_modules/ws
 # Next bundles Drizzle into its route chunks; the standalone Connect process
 # imports its migrator directly and therefore needs the package as well.
 COPY --from=build /app/node_modules/drizzle-orm ./node_modules/drizzle-orm
+# The standalone Connect front door loads these externalized packages for large files.
+RUN node --input-type=module -e "await Promise.all([import('@aws-sdk/client-s3'), import('@aws-sdk/s3-request-presigner')])"
 
 # Next writes its runtime fetch/prerender cache as the non-root app user.
 RUN mkdir -p .next/cache && chown -R node:node .next/cache

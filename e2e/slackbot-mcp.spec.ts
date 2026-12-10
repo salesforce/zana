@@ -48,7 +48,7 @@ test('Slackbot selective imports and plugin capabilities work through the real C
   const port = (edge.address() as { port: number }).port;
   origin = `https://127.0.0.1:${port}`;
   const registry = createRegistry(db, { domain: `connect.zana.test:${port}`, accountUrl: origin });
-  gateway = createConnectGateway({ db, registry, sessionSecret: 'account-secret' });
+  gateway = createConnectGateway({ db, registry, sessionSecret: 'account-secret', relayEnabled: true });
   const identity = { team: 'T123456', app: 'A123456', bot: 'U999999' };
   let sequence = 0;
   const posts: any[] = [];

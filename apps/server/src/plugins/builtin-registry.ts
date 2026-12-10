@@ -14,6 +14,7 @@ export const PLUGIN_CATALOG_CATEGORIES = PLUGIN_STORE_CATEGORY_NAMES;
 
 /** Auto-reconciled on startup. */
 export const BUILTIN_PLUGINS: BundledPluginDefinition[] = [
+  { name: 'zana-google-connector', pluginId: 'zana-google-connector', autoInstall: true, defaultEnabled: true, category: 'Context & knowledge' },
   { name: 'bots', pluginId: 'bots', autoInstall: true, defaultEnabled: true, alwaysEnabled: true, category: 'Agent interaction' },
   { name: 'slack-bridge-2ff2', pluginId: 'slack-bridge-2ff2', autoInstall: true, defaultEnabled: true, category: 'Agent interaction' },
   { name: 'thread-list', pluginId: 'thread-list', autoInstall: true, defaultEnabled: true, category: 'Agent interaction' },

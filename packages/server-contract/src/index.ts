@@ -3,6 +3,7 @@ export * from "./help-videos.js";
 export * from "./api/notifications.js";
 export * from "./api/preview-path.js";
 export * from "./api/provider-readiness.js";
+export * from "./api/thread-settings.js";
 export * from "./api/thread-tabs.js";
 export * from "./common.js";
 export * from "./errors.js";

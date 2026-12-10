@@ -9,6 +9,11 @@
       "source": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./project-assets": {
+      "types": "./src/project-assets.ts",
+      "source": "./src/project-assets.ts",
+      "default": "./src/project-assets.ts"
+    },
     "./testing": {
       "types": "./src/testing/index.ts",
       "source": "./src/testing/index.ts",

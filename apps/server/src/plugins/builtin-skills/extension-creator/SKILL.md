@@ -7,7 +7,7 @@ description: Continue work in an already-open local Zana plugin working director
 
 You are already inside a local plugin working directory
 (`~/zcc-workspace/extensions/<id>`). This skill is **not** how to start a plugin
-— start from **Plugins → New plugin** (or `zcc plugin new`) in an ordinary
+— start with `zcc plugin new` in an ordinary
 project thread. Stay in this directory; the **app** path-installs the source.
 
 For meaningful UI changes, proactively use `zana-ui-proposals` to show an

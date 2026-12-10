@@ -30,7 +30,7 @@ afterEach(() => {
   h.openSquadLauncher.mockReset();
 });
 
-describe('SquadsView Launch opens the New Agent dialog', () => {
+describe('SquadsView Launch opens the New Chat dialog', () => {
   it('opens the launcher with the Squad and the only project', () => {
     h.projects = [{ id: 'p-one', name: 'One' }];
     render(<SquadsView />);

@@ -13,6 +13,7 @@ const exec = promisify(execFile);
 const harness = makeFakeAgentBinary({ profile: 'claude', sequence: 'work-then-idle' });
 test.afterAll(() => harness.cleanup());
 const initialConfig = { sponsorPromptDismissed: true, claudeBinary: harness.path, defaultHarness: 'claude', defaultThreadProviderId: 'fake' };
+const botHomeRoute = /\/threads\/[^/?#]+$/;
 test.use({ initialConfig, launchEnv: { ZCC_FAKE_PROVIDER: '1', ZCC_E2E_PEER_BOOT_KEY_HEX: randomBytes(32).toString('hex') } });
 
 async function route(page: Page, path: string) {
@@ -22,23 +23,27 @@ async function route(page: Page, path: string) {
   }, path);
 }
 
-function profileBotDirectory(page: Page) {
-  return page.getByRole('region', {name:'Pinned bots'}).getByRole('link', { name: 'All bots', exact:true });
+function botRail(page: Page) {
+  return page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
 }
 
 function organizeBots(page: Page) {
   return page.getByRole('button', { name: 'Organize bots', exact: true });
 }
 
+async function showPinnedBots(page: Page) {
+  await organizeBots(page).click();
+  await page.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Pinned only', exact: true }).click();
+}
+
 async function openBotsPanel(page: Page) {
   await organizeBots(page).click();
-  await page.getByRole('link', { name: 'Open Bots panel' }).click();
+  await page.getByRole('dialog', { name: 'Organize bots' }).getByRole('link', { name: 'All bots', exact: true }).click();
   return page.locator('.bt-root').filter({ has: page.getByRole('navigation', { name: 'Bots' }) });
 }
 
-test.beforeEach(async ({ app, initialConfig }) => {
-  const directory = initialConfig.customViewsEnabled ? profileBotDirectory(app.window) : organizeBots(app.window);
-  await expect(directory).toBeVisible({ timeout: 45_000 });
+test.beforeEach(async ({ app }) => {
+  await expect(organizeBots(app.window)).toBeVisible({ timeout: 45_000 });
 });
 
 test('Bots is available on a fresh install and cannot be disabled or uninstalled', async ({ app }) => {
@@ -69,17 +74,32 @@ test('Bots is available on a fresh install and cannot be disabled or uninstalled
   await expect(panel.getByRole('button', { name: /New bot/ })).toBeVisible();
 });
 
-test('Advanced sidebar discloses five bots at a time alongside Machines', async ({ app }) => {
+test('Advanced sidebar sizes bot pages to the available space alongside Machines', async ({ app }) => {
   const page = app.window;
-  const section = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  const nativeWindow = await app.electron.browserWindow(page);
+  await nativeWindow.evaluate(window => {
+    window.webContents.setZoomFactor(1);
+    window.setContentSize(1200, 800);
+  });
+  await nativeWindow.dispose();
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(800);
+  const sidebar = page.locator('.sidebar--global');
+  const section = botRail(page);
   const create = (name: string) => page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
     data: { method: 'create', args: { name, personality: 'A local preview bot.' } }
   });
-  for (let index = 1; index <= 12; index++) expect((await create(`Sidebar Bot ${index}`)).ok()).toBe(true);
+  const fixtureBotCount = 12;
+  for (let index = 1; index <= fixtureBotCount; index++) expect((await create(`Sidebar Bot ${index}`)).ok()).toBe(true);
+  const bots = await botsRpc(page, 'list') as Array<{ name: string }>;
+  expect(bots.map(bot => bot.name)).toEqual(expect.arrayContaining(['Zana', 'Zana Helper']));
+  const botCount = fixtureBotCount + 2;
+  expect(bots).toHaveLength(botCount);
+  const remainingWhenMinimized = `Show more ${botCount - 1} left`;
+  await expect(section).toHaveCount(1);
+  await expect(page.locator('.sidebar--global').getByRole('region', { name: 'Pinned bots', exact: true })).toHaveCount(0);
   const rows = section.locator('.project-terminal-row');
   const machines = page.getByTestId('sidebar-projects-heading');
   await expect(machines).toBeVisible();
-  await expect(rows).toHaveCount(5);
   const avatar = rows.first().locator('.bt-av');
   await expect(avatar).toBeVisible();
   expect(Math.round((await avatar.boundingBox())!.width)).toBe(24);
@@ -88,7 +108,96 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   const botsActions = section.locator('header .list-header-actions');
   const projectsHeader = machines.locator('xpath=..');
   const machineActions = projectsHeader.locator('.list-header-actions');
+  const showMore = section.getByRole('button', { name: /^Show more \d+ left$/ });
+  const divider = sidebar.getByRole('separator', { name: /^Resize Bots and (Machines|Projects)$/ });
+  const botBody = section.locator('[data-sidebar-collection-body]');
+  const projectsBody = sidebar.locator('.sidebar-projects-body');
   const away = page.getByRole('link', { name: 'New Chat', exact: true });
+  const gripOpacity = () => divider.evaluate(handle =>
+    ['::before', '::after'].map(pseudo => getComputedStyle(handle, pseudo).opacity)
+  );
+  await expect(divider).toBeVisible();
+  await divider.press('Home');
+  await expect(rows).toHaveCount(1);
+  await expect(showMore).toHaveAccessibleName(remainingWhenMinimized);
+  await expect(botBody).toHaveAttribute('data-sidebar-collection-intrinsic-height', /^\d/);
+  await expect(sidebar.getByTestId('sidebar-navigation')).toHaveCSS('scrollbar-width', 'none');
+  await expect(botBody).toHaveCSS('scrollbar-width', 'none');
+  await expect(botBody.locator('[data-sidebar-collection-content]')).toHaveCSS('scrollbar-width', 'none');
+  await expect(projectsBody).toHaveCSS('scrollbar-width', 'none');
+  const [footerBox, headerBox, settingsBox] = await Promise.all([
+    showMore.boundingBox(), projectsHeader.boundingBox(), sidebar.getByRole('link', { name: 'Settings', exact: true }).boundingBox()
+  ]);
+  expect(headerBox!.y - (footerBox!.y + footerBox!.height)).toBeLessThanOrEqual(10);
+  const treeContentBottom = await projectsBody.evaluate(tree =>
+    tree.getBoundingClientRect().bottom - parseFloat(getComputedStyle(tree).paddingBottom)
+  );
+  expect(settingsBox!.y - treeContentBottom).toBeGreaterThanOrEqual(0);
+  expect(settingsBox!.y - treeContentBottom).toBeLessThanOrEqual(8);
+  await away.focus();
+  await away.hover();
+  await expect.poll(gripOpacity).toEqual(['0', '0']);
+  await divider.hover();
+  await expect.poll(gripOpacity).toEqual(['1', '1']);
+  const [botBox, projectBox, dividerBox] = await Promise.all([
+    botBody.boundingBox(), projectsBody.boundingBox(), divider.boundingBox()
+  ]);
+  const x = dividerBox!.x + dividerBox!.width / 2;
+  const y = dividerBox!.y + dividerBox!.height / 2;
+  await page.mouse.down();
+  await expect(divider).toHaveAttribute('data-dragging', '');
+  await page.mouse.move(x, y + 80, { steps: 8 });
+  await expect.poll(gripOpacity).toEqual(['1', '1']);
+  await expect.poll(async () => (await botBody.boundingBox())!.height).toBeGreaterThan(botBox!.height + 24);
+  await expect.poll(async () => (await projectsBody.boundingBox())!.height).toBeLessThan(projectBox!.height - 24);
+  await page.mouse.up();
+  await expect.poll(() => rows.count()).toBeGreaterThan(1);
+  const rowsBeforeMore = await rows.count();
+  await showMore.click();
+  const revealed = Math.min(botCount, rowsBeforeMore * 2);
+  await expect(rows).toHaveCount(revealed);
+  await expect(rows.nth(rowsBeforeMore)).toBeFocused();
+  await divider.press('Home');
+  await expect(rows).toHaveCount(revealed);
+  const inlineFewer = section.getByRole('button', { name: 'Show fewer' });
+  const pagination = revealed < botCount ? showMore : inlineFewer;
+  await expect(pagination).toBeInViewport({ ratio: 1 });
+  await botBody.evaluate(list => { list.scrollTop = 0; });
+  const paginationTop = (await pagination.boundingBox())!.y;
+  await botBody.hover();
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => botBody.evaluate(list => list.scrollTop)).toBeGreaterThan(0);
+  expect((await pagination.boundingBox())!.y).toBeCloseTo(paginationTop, 0);
+  if (revealed < botCount) {
+    await expect(inlineFewer).toHaveCount(0);
+    await organizeBots(page).press('Enter');
+    await section.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Show fewer' }).press('Enter');
+  } else {
+    await inlineFewer.press('Enter');
+  }
+  await expect(rows).toHaveCount(1);
+  await expect(showMore).toHaveAccessibleName(remainingWhenMinimized);
+  await divider.press('End');
+  await expect.poll(() => rows.count()).toBeGreaterThan(1);
+  await divider.press('Home');
+  await expect(rows).toHaveCount(1);
+  const minimum = (await divider.getAttribute('aria-valuemin'))!;
+  await expect(divider).toHaveAttribute('aria-valuenow', minimum);
+  await divider.press('ArrowDown');
+  await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeGreaterThan(Number(minimum));
+  const resized = await divider.getAttribute('aria-valuenow');
+  await page.reload();
+  await expect(divider).toHaveAttribute('aria-valuenow', resized!);
+  await expect(showMore).toHaveAccessibleName(remainingWhenMinimized);
+  await divider.press('ArrowUp');
+  await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeLessThan(Number(resized));
+  await divider.dblclick();
+  await expect.poll(() => divider.evaluate(handle => {
+    const min = Number(handle.getAttribute('aria-valuemin'));
+    const max = Number(handle.getAttribute('aria-valuemax'));
+    const now = Number(handle.getAttribute('aria-valuenow'));
+    return now === Math.min(max, Math.max(min, 33));
+  })).toBe(true);
   await away.focus();
   await away.hover();
   await expect(botsActions).toHaveCSS('opacity', '0');
@@ -120,34 +229,34 @@ test('Advanced sidebar discloses five bots at a time alongside Machines', async 
   await away.focus();
   await away.hover();
   await expect(machineActions).toHaveCSS('opacity', '0');
-  await section.getByRole('button', { name: 'Show more 8 left' }).click();
-  await expect(rows).toHaveCount(10);
-  await expect(rows.nth(5)).toBeFocused();
-  await section.getByRole('button', { name: 'Show more 3 left' }).click();
-  await expect(rows).toHaveCount(13);
-  await section.getByRole('button', { name: 'Show fewer' }).click();
-  await expect(rows).toHaveCount(5);
   await section.getByRole('button', { name: 'Bots', exact: true }).click();
   await expect(rows.first()).toBeHidden();
   await expect(machines).toBeVisible();
+  await expect(divider).toBeHidden();
   await section.getByRole('button', { name: 'Bots', exact: true }).click();
+  await expect(divider).toBeVisible();
   await rows.first().click();
-  await expect(page).toHaveURL(/\/threads\//);
+  await expect(page).toHaveURL(botHomeRoute);
   await expect(rows.first()).toHaveAttribute('aria-current', 'true');
 
   const menu = page.getByRole('dialog', { name: 'Organize bots' });
-  await organizeBots(page).click();
-  await menu.getByRole('button', { name: 'Pinned only' }).click();
+  await organizeBots(page).press('Enter');
+  await menu.getByRole('button', { name: 'Pinned only', exact: true }).press('Enter');
   await expect(section.getByText('No pinned bots.')).toBeVisible();
-  await organizeBots(page).click();
-  await menu.getByRole('button', { name: 'All bots' }).click();
-  await organizeBots(page).click();
-  await menu.getByRole('button', { name: 'Alphabetical' }).click();
+  await expect.poll(async () => (await botBody.boundingBox())!.height).toBeLessThan(48);
+  await organizeBots(page).press('Enter');
+  await menu.getByRole('button', { name: 'All bots', exact: true }).press('Enter');
+  await expect(section.getByText('No pinned bots.')).toBeHidden();
+  await organizeBots(page).press('Enter');
+  await menu.getByRole('button', { name: 'Alphabetical', exact: true }).press('Enter');
+  await expect(rows.first().getByText('Sidebar Bot 1', { exact: true })).toBeVisible();
+  if (await rows.count() === 1) await showMore.click();
   await expect(rows.nth(1)).toContainText('Sidebar Bot 10');
+  const rowsBeforeReload = await rows.count();
   const refresh = section.getByRole('button', { name: 'Reload bot list' });
   await refresh.click();
   await expect(refresh).toBeEnabled();
-  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(rowsBeforeReload);
   await section.getByRole('button', { name: 'New bot' }).click();
   const createDialog = page.getByRole('dialog', { name: 'New bot' });
   await createDialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Fresh bot');
@@ -259,6 +368,56 @@ test('bot tabs share a centered content column at wide and narrow pane sizes', a
   }
 });
 
+test('Salesforce record checkboxes align, wrap, and retain the selected records', async ({ app }) => {
+  const page = app.window;
+  await botsRpc(page, 'create', { templateKey: 'meeting-prep', providerId: 'fake' });
+  await openBotsPanel(page);
+  const panel = page.locator('.bt-root').filter({ has: page.getByRole('navigation', { name: 'Bots' }) });
+  const settings = panel.getByRole('tabpanel', { name: 'Settings' });
+  const records = settings.getByRole('region', { name: 'Show this bot on Salesforce records' });
+  const openSettings = async () => {
+    await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Meeting Prep/ }).click();
+    await panel.getByRole('tab', { name: 'Settings' }).click();
+  };
+  await openSettings();
+  const labels = ['Account', 'Opportunity', 'Case'];
+  const checkbox = (name: string) => records.getByRole('checkbox', { name, exact: true });
+  await expect(records.getByRole('checkbox')).toHaveCount(labels.length);
+  await expect(checkbox('Account')).toBeChecked();
+  await expect(checkbox('Opportunity')).toBeChecked();
+  await expect(checkbox('Case')).not.toBeChecked();
+
+  const measureOptions = async () => {
+    const card = (await records.locator('.bt-card').boundingBox())!;
+    const boxes = [];
+    for (const name of labels) {
+      const input = (await checkbox(name).boundingBox())!;
+      const label = (await records.getByText(name, { exact: true }).boundingBox())!;
+      expect(label.x).toBeGreaterThan(input.x + input.width);
+      expect(Math.abs(label.y + label.height / 2 - input.y - input.height / 2)).toBeLessThan(2);
+      expect(label.x + label.width).toBeLessThan(card.x + card.width);
+      boxes.push(input);
+    }
+    const rowStarts = boxes.filter((box, index) => index === 0 || box.y > boxes[index - 1]!.y + 1);
+    for (const box of rowStarts) expect(box.x - card.x).toBeCloseTo(17, 0);
+    return rowStarts.length;
+  };
+  expect(await measureOptions()).toBe(1);
+  await panel.evaluate(element => { element.style.maxWidth = '250px'; });
+  expect(await measureOptions()).toBeGreaterThan(1);
+
+  await checkbox('Account').uncheck();
+  await records.getByText('Case', { exact: true }).click();
+  await expect(checkbox('Case')).toBeChecked();
+  await panel.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+  await page.reload();
+  await openSettings();
+  await expect(checkbox('Account')).not.toBeChecked();
+  await expect(checkbox('Opportunity')).toBeChecked();
+  await expect(checkbox('Case')).toBeChecked();
+});
+
 test('Advanced bot row actions appear on hover and keyboard focus', async ({ app }) => {
   const page = app.window;
   const rpc = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
@@ -281,7 +440,7 @@ test('Advanced bot row actions appear on hover and keyboard focus', async ({ app
   await expect(actions).toHaveCSS('opacity', '1');
   await page.keyboard.press('Enter');
   const menu = section.getByRole('dialog', { name: 'Actions for Menu Bot' });
-  await expect(menu.getByRole('button', { name: 'Open chat' })).toBeFocused();
+  await expect(menu.getByRole('button', { name: 'Open chat', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(actions).toBeFocused();
@@ -429,7 +588,65 @@ test('Bots shows routines, tagged memory, and host settings controls in the inst
   await route(app.window, '/settings/plugins/bots');
   const settingsVault = app.window.getByRole('region', { name: 'Vault' });
   await expect(settingsVault.getByRole('button', { name: /accounts.example.test/ })).toBeVisible();
+  const settingsPanel = app.window.locator('.ext-plugin-settings-panel').filter({ has: settingsVault });
+  await expect(settingsPanel.getByRole('heading', { name: 'Vault', exact: true })).toHaveCount(1);
+  for (const width of [340, 780]) {
+    await settingsPanel.evaluate((node, size) => { node.style.width = size + 'px'; }, width);
+    const expectedWidth = await settingsPanel.evaluate(node => {
+      const style = getComputedStyle(node);
+      const contentWidth = node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return Math.min(contentWidth, 44 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    });
+    expect((await settingsVault.boundingBox())!.width).toBeCloseTo(expectedWidth, 0);
+    expect(await settingsVault.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  }
   await expect(settingsVault.getByRole('region', { name: 'Connections' })).toHaveCount(0);
+});
+
+test('Basic shares the resize grip between Bots and Conversations', async ({ app }) => {
+  const page = app.window;
+  for (let index = 1; index <= 16; index++) {
+    const response = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
+      data: { method: 'create', args: { name: `Resize Bot ${index}` } }
+    });
+    expect(response.ok()).toBe(true);
+  }
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
+  const sidebar = page.getByTestId('basic-ui-sidebar');
+  const divider = sidebar.getByRole('separator', { name: 'Resize Bots and Conversations' });
+  const botBody = sidebar.getByRole('region', { name: 'Bots', exact: true }).locator('[data-sidebar-collection-body]');
+  const conversations = sidebar.getByRole('navigation', { name: 'Recent conversations' });
+  const chatBody = conversations.locator('[data-sidebar-collection-body]');
+  const rows = botBody.locator('.bt-basic-item');
+  await expect(divider).toBeVisible();
+  await expect(botBody).toHaveCSS('overflow-y', 'auto');
+  await expect(chatBody).toHaveCSS('overflow-y', 'auto');
+  await expect(botBody).toHaveAttribute('data-sidebar-collection-intrinsic-height', /^\d/);
+  const initial = await divider.getAttribute('aria-valuenow');
+  const visible = await rows.count();
+  const botsBefore = (await botBody.boundingBox())!.height;
+  const chatsBefore = (await chatBody.boundingBox())!.height;
+  const grip = (await divider.boundingBox())!;
+  const x = grip.x + grip.width / 2;
+  const y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 54, { steps: 12 });
+  await expect.poll(async () => (await botBody.boundingBox())!.height).toBeLessThan(botsBefore);
+  await expect.poll(async () => (await chatBody.boundingBox())!.height).toBeGreaterThan(chatsBefore);
+  await page.mouse.up();
+  await expect.poll(() => rows.count()).toBeLessThan(visible);
+  const resized = await divider.getAttribute('aria-valuenow');
+  await page.reload();
+  await expect(divider).toHaveAttribute('aria-valuenow', resized!);
+  await divider.dblclick();
+  await expect(divider).toHaveAttribute('aria-valuenow', initial!);
+  await divider.press('ArrowUp');
+  await expect.poll(async () => Number(await divider.getAttribute('aria-valuenow'))).toBeLessThan(Number(initial));
+  await conversations.getByRole('button', { name: 'Conversations', exact: true }).click();
+  await expect(divider).toBeHidden();
+  await conversations.getByRole('button', { name: 'Conversations', exact: true }).click();
+  await expect(divider).toBeVisible();
 });
 
 test('Basic sidebar opens bot conversations and leaves Advanced navigation intact', async ({ app, home }) => {
@@ -466,7 +683,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(row).toBeHidden();
   await botsToggle.click();
   await expect(row).toBeVisible();
-  await expect(page.locator('.home-panel > .aurora-grid')).toHaveCount(0);
+  await expect(page.locator('.home-panel > .aurora-grid')).toBeVisible();
   await expect(sidebar.getByRole('button', { name: 'Show more', exact: true })).toHaveCount(0);
   for (const name of ['Scout', 'Guide', 'Editor', 'Planner']) {
     const created = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
@@ -501,17 +718,18 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await dialog.getByRole('button', { name: 'Create bot' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(sidebar.getByRole('button', { name: 'Reviewer', exact: true })).toHaveAttribute('aria-current', 'page');
+  const botRows = sidebar.locator('.bt-basic-row');
+  const allBotCount = await botRows.count();
   await sidebar.getByRole('button', { name: 'Show less', exact: true }).click();
   const more = sidebar.getByRole('button', { name: 'Show more', exact: true });
   await expect(more).toBeVisible();
-  await expect(sidebar.locator('.bt-basic-row')).toHaveCount(5);
-  const bots = sidebar.getByRole('region', { name: 'Bots', exact: true });
-  const [botsBox, headingBox] = await Promise.all([
-    bots.boundingBox(),
-    sidebar.getByRole('heading', { name: 'Conversations' }).boundingBox()
-  ]);
-  expect(headingBox!.y - botsBox!.y).toBeLessThan(250);
+  await expect(botRows.first()).toBeVisible();
+  await expect.poll(() => botRows.count()).toBeLessThan(allBotCount);
+  // The desktop divider allocates space proportionally to the sidebar height.
+  // Loading more bots must leave the Conversations heading in view.
+  await expect(sidebar.getByRole('heading', { name: 'Conversations' })).toBeInViewport({ ratio: 1 });
   await more.click();
+  await expect(botRows).toHaveCount(allBotCount);
   const overflow = sidebar.getByRole('button', { name: 'Reviewer', exact: true });
   const actions = sidebar.getByRole('button', { name: 'Actions for Reviewer', exact: true });
   const botMenu = sidebar.getByRole('dialog', { name: 'Actions for Reviewer', exact: true });
@@ -520,7 +738,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await overflow.hover();
   await expect(actions).toHaveCSS('opacity', '1');
   await actions.click();
-  await expect(botMenu.getByRole('button', { name: 'Open chat' })).toBeFocused();
+  await expect(botMenu.getByRole('button', { name: 'Open chat', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(botMenu).toHaveCount(0);
   await expect(actions).toBeFocused();
@@ -552,6 +770,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const api = new URL('/api/v1' + new URL(chat).pathname, chat).href;
   const readThread = async () => (await (await page.request.get(api)).json()).thread;
   expect(await readThread()).toMatchObject({ title: 'Demo Coach', status: 'idle', providerThreadId: null, permissionMode: 'full' });
+  const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
   const welcome = page.getByRole('heading', { name: 'What shall we work on today?', level: 2 });
   await expect(welcome).toBeInViewport();
   const composer = page.getByTestId('thread-command-input');
@@ -564,14 +783,11 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(welcome).toBeVisible();
   await page.getByTestId('thread-command-send').click();
   await expect(welcome).toHaveCount(0);
-  await expect(page.getByTestId('thread-timeline')).toContainText('Hello from the thread composer.');
-  await expect.poll(async () => (await readThread()).providerThreadId).toBeTruthy();
-  await expect.poll(async () => (await readThread()).status).toBe('idle');
-  await expect.poll(placeholder).toContain('Ask for a follow-up');
-  const { events } = await (await page.request.get(api + '/events')).json();
-  expect(events.filter((event: { type: string }) => event.type === 'client/turn/requested')).toHaveLength(1);
+  await expect(feed.getByRole('article').getByText('Hello from the thread composer.', { exact: true })).toHaveCount(1);
+  await expect(composer).toHaveText('');
+  await expect(page.getByTestId('panel-agent-tab-chat').filter({ visible: true })).toHaveCount(0);
   await search.fill('');
-  await expect(sidebar.locator('.basic-ui-chat-row')).toHaveCount(0);
+  await expect(sidebar.getByRole('navigation', { name: 'Recent conversations' }).getByText('Demo Coach', { exact: true })).toHaveCount(0);
   await sidebar.getByRole('link', { name: 'New chat' }).click();
   // Hold both reads so the short-lived opening frame can be asserted reliably.
   let release!: () => void;
@@ -591,9 +807,11 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
     release();
   }
   await expect(page).toHaveURL(chat);
-  const transcript = page.getByTestId('thread-timeline');
-  await expect(transcript).toContainText('Hello from the thread composer.');
-  const message = transcript.locator('.thread-timeline-row.is-user').first();
+  const message = feed.getByTestId('thread-user-text').filter({
+    has: page.getByText('Hello from the thread composer.', { exact: true })
+  });
+  await expect(message).toBeVisible();
+  await expect(feed.getByTestId('thread-assistant-text').getByText('Response to: Hello from the thread composer.', { exact: true })).toBeVisible();
   const scrollGap = () => message.evaluate(el => {
     const pane = el.closest('.thread-detail-timeline')!;
     return pane.getBoundingClientRect().right - el.getBoundingClientRect().right;
@@ -635,9 +853,10 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Advanced view', exact: true }));
   await expect(page.locator('.bt-basic')).toHaveCount(0);
   const rail = page.locator('.sidebar--global');
-  const activeThread = rail.locator('[data-testid="project-thread-row"][aria-current="true"]');
-  await expect(activeThread.locator('.bt-av')).toHaveAttribute('data-shape', shape!);
-  expect(await activeThread.locator('.bt-body > g').first().evaluate(avatarColor)).toBe(color);
+  const activeBot = botRail(page).locator('.project-terminal-row[aria-current="true"]').filter({ hasText: 'Interview Coach' });
+  await expect(activeBot).toHaveCount(1);
+  await expect(activeBot.locator('.bt-av')).toHaveAttribute('data-shape', shape!);
+  expect(await activeBot.locator('.bt-body > g').first().evaluate(avatarColor)).toBe(color);
   const regular = await page.request.post(new URL('/api/v1/threads', chat).href, {
     data: { projectId, providerId: 'fake', title: 'Ordinary conversation', input: 'Hello' }
   });
@@ -645,6 +864,8 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const ordinaryIcon = rail.getByRole('button', { name: 'Ordinary conversation', exact: true }).locator('.tab-profile-icon');
   await expect(ordinaryIcon.locator('svg')).toBeVisible();
   await expect(ordinaryIcon.locator('.bt-av')).toHaveCount(0);
+  await expect(rail.getByTestId('project-thread-row').filter({ hasText: 'Interview Coach' })).toHaveCount(0);
+  await expect(rail.getByTestId('project-thread-row').filter({ hasText: 'Hello from the thread composer.' })).toHaveCount(0);
   await renamed.click();
   await expect(profile.getByRole('heading', { name: 'Interview Coach' })).toBeVisible();
   await expect(page).toHaveURL(chat);
@@ -666,39 +887,59 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(regularCard.locator('.bt-av')).toHaveCount(0);
 });
 
-test('a bot creates a local topic from its profile, reopens it and delivers a reminder there', async ({ app, home }) => {
+test('Bot Home opens a topic with its reminder while the profile leaves chat creation to Home', async ({ app, home }) => {
   const page = app.window;
-  const endpoint = (path: string) => new URL(path, page.url()).href;
-  const rpc = async (method: string, args: Record<string, unknown>) => {
-    const response = await page.request.post(endpoint('/api/v1/plugin-apps/bots/rpc'), { data: { method, args } });
-    expect(response.ok(), await response.text()).toBe(true);
-    return (await response.json()).value;
-  };
   const path = join(home, 'topic-project');
   mkdirSync(path);
-  const registered = await page.request.post(endpoint('/api/v1/projects'), { data: { path } });
+  const registered = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(registered.ok()).toBe(true);
   const projectId = (await registered.json()).project.id;
   const bot = 'Meeting assistant';
-  await rpc('create', { name: bot, projectId, providerId: 'fake' });
-  await openBotsPanel(page);
-  await page.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Meeting assistant/ }).click();
-  const section = page.getByRole('region', { name: 'Conversations', exact: true });
-  await section.getByRole('button', { name: 'New chat' }).click();
-  await section.getByLabel('Conversation title').fill('December meetings');
-  await section.getByRole('button', { name: 'Create chat' }).click();
-  await expect.poll(async () => (await rpc('topics', { bot })).length).toBe(1);
-  const [{ threadId }] = await rpc('topics', { bot });
-  const main = await rpc('openThread', { bot });
-  expect(threadId).not.toBe(main.threadId);
-  await rpc('addRoutine', { bot, topicThreadId: threadId, routine: {
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+  const panel = await openBotsPanel(page);
+  await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Meeting assistant/ }).click();
+  const overview = panel.getByRole('tabpanel', { name: 'Overview' });
+  await expect(overview.getByRole('region', { name: 'Routines', exact: true })).toBeVisible();
+  await expect(overview.getByRole('region', { name: 'Conversations', exact: true })).toHaveCount(0);
+  await expect(overview.getByRole('button', { name: 'New chat', exact: true })).toHaveCount(0);
+
+  const sidebar = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  await sidebar.getByRole('button', { name: /^Meeting assistant/ }).click();
+  await expect(page).toHaveURL(botHomeRoute);
+  const homeUrl = page.url();
+  const input = page.getByTestId('thread-command-input');
+  await expect(input).toBeVisible();
+  await input.fill('December meetings');
+  await page.getByTestId('thread-command-send').click();
+  const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
+  const post = feed.getByTestId('thread-assistant-text').filter({
+    has: page.getByText('Response to: December meetings', { exact: true })
+  });
+  await post.hover();
+  await post.getByRole('button', { name: 'Continue in thread', exact: true }).click();
+  const draft = page.getByRole('region', { name: 'Thread draft' });
+  await draft.getByRole('textbox', { name: 'Reply in thread' }).fill('Summarize the decisions.');
+  await draft.getByRole('button', { name: 'Send to thread', exact: true }).click();
+  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  await expect(nativeChat.getByText('Response to: Summarize the decisions.', { exact: true })).toBeVisible();
+  const [{ threadId }] = await botsRpc(page, 'topics', { bot });
+  expect(threadId).toBeTruthy();
+  expect(homeUrl).not.toContain(threadId);
+
+  await botsRpc(page, 'addRoutine', { bot, topicThreadId: threadId, routine: {
     name: 'Check notes', runAt: new Date(Date.now() + 86400000).toISOString(), kind: 'reminder', prompt: 'Bring the December notes.'
   } });
-  expect(await rpc('runRoutine', { bot, routineId: 'check-notes' })).toMatchObject({ threadId });
-  await route(page, '/threads/' + threadId);
-  await expect(page.getByTestId('thread-timeline').getByText('Bring the December notes.', { exact: true })).toBeVisible();
+  expect(await botsRpc(page, 'runRoutine', { bot, routineId: 'check-notes' })).toMatchObject({ threadId });
+  await expect(feed.getByText('Bring the December notes.', { exact: true })).toHaveCount(0);
+  const replies = post.getByRole('button', { name: 'View thread', exact: true });
+  await replies.click();
+  const reminder = nativeChat.getByText('Bring the December notes.', { exact: true });
+  await expect(reminder).toBeVisible();
   await page.reload();
-  expect((await rpc('openTopic', { bot, threadId })).threadId).toBe(threadId);
-  await expect(page.getByTestId('thread-timeline').getByText('Bring the December notes.', { exact: true })).toHaveCount(1);
+  await replies.click();
+  await expect(page).toHaveURL(homeUrl);
+  expect((await botsRpc(page, 'openTopic', { bot, threadId })).threadId).toBe(threadId);
+  await expect(reminder).toHaveCount(1);
 });
 
 test('Library saves a reviewed reply and opens a file from the selected bot conversation', async ({ app, home }) => {
@@ -772,7 +1013,7 @@ test('a ten-minute direct routine posts in the main chat without starting a prov
   await rpc('addRoutine', { bot, routine: { name: 'Stretch', kind: 'reminder', cron: '*/10 * * * *', prompt: 'Take a stretch break.', enabled: false } });
   const { threadId } = await rpc('runRoutine', { bot, routineId: 'stretch' });
   await route(page, '/threads/' + threadId);
-  const transcript = page.getByTestId('thread-timeline');
+  const transcript = page.getByRole('region', { name: 'Bot conversation', exact: true });
   await expect(transcript.getByText('Take a stretch break.', { exact: true })).toHaveCount(1);
   await rpc('runRoutine', { bot, routineId: 'stretch' });
   await expect(transcript.getByText('Take a stretch break.', { exact: true })).toHaveCount(2);
@@ -792,17 +1033,176 @@ async function botsRpc(page: Page, method: string, args?: Record<string, unknown
   return (await response.json()).value;
 }
 
+test('Bot Home answers inline and opens a thread only when the user sends a focused reply', async ({ app, home }, testInfo) => {
+  const page = app.window;
+  const path = join(home, 'conversation-feed');
+  mkdirSync(path);
+  const registration = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(registration.ok()).toBe(true);
+  const projectId = (await registration.json()).project.id;
+  const bot = 'Feed assistant';
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+  const { threadId: homeThreadId } = await botsRpc(page, 'openThread', { bot });
+  const sidebar = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  await sidebar.getByRole('button', { name: /^Feed assistant/ }).click();
+  await expect(page).toHaveURL(new RegExp('/threads/' + homeThreadId + '$'));
+  const homeUrl = page.url();
+  const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
+  const composer = page.getByTestId('thread-detail').getByTestId('thread-command-input');
+  const rootMessage = 'Prepare a briefing for the design review.';
+  const inlineFollowUp = 'What about the Windows build?';
+  const focusedFollowUp = 'Include the decisions from last week.';
+  const update = 'New agenda published for the review.';
+
+  await composer.fill(rootMessage);
+  await pasteScreenshot(composer);
+  await expect(page.getByRole('button', { name: 'Remove pasted.png' })).toBeVisible();
+  await page.getByTestId('thread-command-send').click();
+  const article = (text: string) => feed.getByRole('article').filter({ has: page.getByText(text, { exact: true }) });
+  const question = article(rootMessage);
+  await expect(question.getByRole('img', { name: /^pasted-.*\.png$/ })).toBeVisible();
+  await expect(question.locator('.bot-post-byline').getByText('You', { exact: true })).toBeVisible();
+  const copy = question.getByRole('button', { name: 'Copy message', exact: true });
+  await question.hover();
+  await copy.hover();
+  await expect.poll(() => copy.evaluate(button => getComputedStyle(button, '::after').content)).toBe('"Copy message"');
+  await expect(question.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+  await expect(feed.locator('.bot-post-day').first()).toBeVisible();
+  const firstAnswer = 'Response to: ' + rootMessage;
+  await expect(article(firstAnswer).getByText(bot, { exact: true })).toBeVisible();
+  await composer.fill(inlineFollowUp);
+  await page.getByTestId('thread-command-send').click();
+  await expect(article('Response to: ' + inlineFollowUp)).toBeVisible();
+  expect(await botsRpc(page, 'topics', { bot })).toHaveLength(0);
+  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  const draft = page.getByRole('region', { name: 'Thread draft' });
+  await expect(nativeChat).toHaveCount(0);
+
+  const answer = article(firstAnswer);
+  const shortcut = answer.getByRole('button', { name: 'Continue in thread' });
+  await page.locator('.thread-detail-heading').hover();
+  await expect(shortcut).toHaveCSS('opacity', '0');
+  await answer.hover();
+  await expect(shortcut).toHaveCSS('opacity', '1');
+  await shortcut.hover();
+  await expect(shortcut.getByText('Continue in thread', { exact: true })).toBeVisible();
+  await expect(answer.getByRole('button', { name: 'Continue in thread' })).toHaveCount(1);
+  await shortcut.click();
+  const draftInput = draft.getByRole('textbox', { name: 'Reply in thread', exact: true });
+  await expect(draftInput).toBeFocused();
+  await expect(draft.getByText(firstAnswer, { exact: true })).toBeVisible();
+  await expect(draft.getByText('You asked “' + rootMessage + '”', { exact: true })).toBeVisible();
+  expect(await botsRpc(page, 'topics', { bot })).toHaveLength(0);
+
+  await draftInput.fill(focusedFollowUp);
+  await page.getByTestId('thread-secondary-hide').click();
+  await expect(shortcut).toBeFocused();
+  await shortcut.press('Enter');
+  await expect(draftInput).toHaveValue(focusedFollowUp);
+  await draft.getByRole('button', { name: 'Send to thread', exact: true }).click();
+  await expect(nativeChat.getByText(focusedFollowUp, { exact: true })).toBeVisible();
+  await expect(nativeChat.getByText('Response to: ' + focusedFollowUp, { exact: true })).toBeVisible();
+  await expect(feed.getByText(focusedFollowUp, { exact: true })).toHaveCount(0);
+  const viewThread = answer.getByRole('button', { name: 'View thread', exact: true });
+  await expect(viewThread).toBeVisible();
+  expect(await botsRpc(page, 'topics', { bot })).toHaveLength(1);
+  await page.getByTestId('thread-secondary-hide').click();
+  await expect(viewThread).toBeFocused();
+  await viewThread.click();
+  await expect(nativeChat.getByText(focusedFollowUp, { exact: true })).toBeVisible();
+  await nativeChat.getByRole('button', { name: 'Jump to source message' }).click();
+  await expect(viewThread).toBeFocused();
+
+  await botsRpc(page, 'addRoutine', { bot, routine: {
+    name: 'Review agenda', kind: 'reminder', cron: '0 9 * * 1-5', prompt: update, enabled: false
+  } });
+  expect(await botsRpc(page, 'runRoutine', { bot, routineId: 'review-agenda' })).toMatchObject({ threadId: homeThreadId });
+  const notice = article(update);
+  await expect(notice.getByText(bot, { exact: true })).toBeVisible();
+  await notice.hover();
+  await notice.getByRole('button', { name: 'Continue in thread' }).click();
+  await expect(draft.getByText(update, { exact: true })).toBeVisible();
+  await expect(draft.getByText(focusedFollowUp, { exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(homeUrl);
+  await page.screenshot({ path: testInfo.outputPath('bot-conversation-and-replies.png') });
+});
+
+test('Bot Home tracks unread replies and opens the exact topic from Notifications', async ({ app, home }) => {
+  const page = app.window;
+  const path = join(home, 'bot-reply-notifications');
+  mkdirSync(path);
+  const registration = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(registration.ok()).toBe(true);
+  const projectId = (await registration.json()).project.id;
+  const bot = 'Briefing assistant';
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+  const sidebar = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
+  await sidebar.getByRole('button', { name: /^Briefing assistant/ }).click();
+  await expect(page).toHaveURL(botHomeRoute);
+  const homeUrl = page.url();
+  const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
+  const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  const follow = async (source: string, message: string) => {
+    const input = page.getByTestId('thread-command-input');
+    await input.fill(source);
+    await page.getByTestId('thread-command-send').click();
+    const post = feed.getByRole('article').filter({ has: page.getByText('Response to: ' + source, { exact: true }) });
+    await expect(post).toBeVisible();
+    await post.hover();
+    await post.getByRole('button', { name: 'Continue in thread', exact: true }).click();
+    const draft = page.getByRole('region', { name: 'Thread draft' });
+    await draft.getByRole('textbox', { name: 'Reply in thread' }).fill(message);
+    await draft.getByRole('button', { name: 'Send to thread' }).click();
+    await expect(nativeChat.getByText(message, { exact: true })).toBeVisible();
+    await page.getByTestId('thread-secondary-hide').click();
+    await expect(nativeChat).toHaveCount(0);
+    return post;
+  };
+  const unread = (post: Locator) => post.getByRole('button', { name: 'Open unread replies' });
+
+  const firstMessage = 'delay:9000 Prepare the research briefing.';
+  const first = await follow('Prepare the research briefing.', firstMessage);
+  await expect(first.getByText(/is replying/i)).toBeVisible();
+  await expect(unread(first)).toHaveCount(0);
+  await expect(unread(first)).toBeVisible({ timeout: 20_000 });
+  await expect(first.getByText(/is replying/i)).toHaveCount(0);
+  await unread(first).click();
+  await expect(nativeChat.getByText('Response to: ' + firstMessage, { exact: true })).toBeVisible();
+  await expect(unread(first)).toHaveCount(0);
+  await page.getByTestId('thread-secondary-hide').click();
+
+  const secondMessage = 'delay:9000 Check the May itinerary.';
+  const second = await follow('Check the May itinerary.', secondMessage);
+  await expect(second.getByText(/is replying/i)).toBeVisible();
+  await expect(unread(second)).toBeVisible({ timeout: 20_000 });
+  await expect(nativeChat).toHaveCount(0);
+  await page.getByTestId('nav-agents').click();
+  await expect(page).toHaveURL(/\/agents$/);
+  await openNotifications(page);
+  const notifications = page.locator('.quick-access-panel').getByRole('tabpanel');
+  await notifications.getByRole('button', { name: /Check the May itinerary/i }).click();
+  await expect(page).toHaveURL(homeUrl);
+  await expect(nativeChat.getByText('Response to: ' + secondMessage, { exact: true })).toBeVisible();
+  await expect(nativeChat.getByText('Response to: ' + firstMessage, { exact: true })).toHaveCount(0);
+  await expect(unread(second)).toHaveCount(0);
+  await expect(nativeChat.getByRole('button', { name: 'Jump to source message' })).toBeVisible();
+});
+
 async function verifyPastedScreenshot(nativeChat: Locator): Promise<void> {
+  await pasteScreenshot(nativeChat.getByTestId('thread-command-input'));
+  const remove = nativeChat.getByRole('button', { name: 'Remove pasted.png' });
+  await expect(remove).toBeVisible();
+  await remove.click();
+}
+
+async function pasteScreenshot(input: Locator): Promise<void> {
   const screenshot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB7sAAAAASUVORK5CYII=';
-  await nativeChat.getByTestId('thread-command-input').evaluate((field, data) => {
+  await input.evaluate((field, data) => {
     const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([bytes], 'pasted.png', { type: 'image/png' }));
     field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
   }, screenshot);
-  const remove = nativeChat.getByRole('button', { name: 'Remove pasted.png' });
-  await expect(remove).toBeVisible();
-  await remove.click();
 }
 
 test('Zana Helper and a custom bot open the same native chat and reuse their main threads', async ({ app }) => {
@@ -841,6 +1241,66 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
     await expect(conversationTab).toHaveAttribute('aria-pressed', 'true');
     expect((await botsRpc(page, 'get', { bot: name })).bot.mainThreadId).toBe(bot.mainThreadId);
   }
+});
+
+test('Basic opens the built-in Zana bot from above New chat', async ({ app }) => {
+  const page = app.window;
+  await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
+
+  const sidebar = page.getByTestId('basic-ui-sidebar');
+  const shortcut = sidebar.getByRole('button', { name: 'Zana', exact: true });
+  const newChat = sidebar.getByRole('link', { name: 'New chat', exact: true });
+  await expect(shortcut).toBeVisible();
+  await expect(shortcut.locator('xpath=following-sibling::*[1]')).toHaveText('New chat');
+  const light = await page.locator('html').getAttribute('data-theme') === 'light';
+  const buttonBackground = light ? 'rgb(255, 255, 255)' : 'rgb(30, 30, 30)';
+  await page.mouse.move(0, 0);
+  await expect(newChat).toHaveCSS('background-color', buttonBackground);
+  await newChat.hover();
+  await expect(newChat).toHaveCSS('background-color', light ? 'rgb(230, 235, 241)' : 'rgb(42, 42, 42)');
+  await shortcut.click();
+  await expect(shortcut).toHaveAttribute('aria-current', 'page');
+  await expect(shortcut).not.toHaveCSS('background-color', buttonBackground);
+  await expect(newChat).toHaveCSS('background-color', buttonBackground);
+
+  const conversation = page.getByRole('region', { name: 'Bot conversation' });
+  await expect(conversation).toBeVisible();
+  const detail = page.getByTestId('thread-detail');
+  await expect(detail.getByRole('button', { name: 'Open Zana profile' }).locator('.zcc-product-avatar')).toBeVisible();
+  await expect(detail.locator('.thread-detail-header').getByText('Default Project', { exact: true })).toHaveCount(0);
+  const composer = detail.getByTestId('thread-command-input');
+  await expect(composer).toBeVisible();
+  const threadUrl = page.url();
+
+  const prompt = 'Draft a status update.';
+  const reply = 'Make it shorter.';
+  await composer.fill(prompt);
+  await detail.getByTestId('thread-command-send').click();
+  const question = conversation.getByRole('article').filter({ hasText: prompt }).first();
+  await expect(question.locator('.bot-post-byline').getByText('You', { exact: true })).toBeVisible();
+  const answer = conversation.getByRole('article').filter({ hasText: 'Response to: ' + prompt });
+  await question.hover();
+  const copyIcon = question.getByRole('button', { name: 'Copy message', exact: true }).locator('svg');
+  await expect.poll(() => copyIcon.evaluate(icon => Number.parseFloat(getComputedStyle(icon).width))).toBeCloseTo(13, 1);
+  await answer.hover();
+  await answer.getByRole('button', { name: 'Continue in thread' }).click();
+  const draft = page.getByRole('region', { name: 'Thread draft' });
+  await expect(draft).toBeVisible();
+  await draft.getByRole('textbox', { name: 'Reply in thread' }).fill(reply);
+  await draft.getByRole('button', { name: 'Send to thread' }).click();
+  const replyChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  await expect(replyChat.getByText('Response to: ' + reply, { exact: true })).toBeVisible();
+  await expect(replyChat.locator('.thread-detail-header').getByText('Default Project', { exact: true })).toHaveCount(0);
+  await page.getByTestId('thread-secondary-hide').click();
+  await answer.getByRole('button', { name: 'View thread' }).click();
+  await expect(replyChat.getByText(reply, { exact: true })).toBeVisible();
+  await page.getByTestId('thread-secondary-hide').click();
+
+  await sidebar.getByRole('link', { name: 'New chat' }).click();
+  await shortcut.click();
+  await expect(page).toHaveURL(threadUrl);
+  await expect(shortcut).toHaveAttribute('aria-current', 'page');
 });
 
 test('disables guide updates from Bots plugin settings and opens offline guide links', async ({ app }) => {
@@ -939,58 +1399,95 @@ test('the Bot activity tab shows live work and opens the routine result', async 
   await result.click();
   await expect(panel).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
-  await expect(page.getByTestId('thread-timeline').getByText('Review the supply list.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Bot conversation', exact: true }).getByText('Review the supply list.', { exact: true })).toBeVisible();
 });
 
 test.describe('Custom views', () => {
-  test.use({ initialConfig: { ...initialConfig, customViewsEnabled: true } });
-
-  test('Engineering offers installed starter bots and links to the real directory', async ({ app }) => {
+  test('Engineering uses one Bots group for suggested pins, native chat and the bot directory', async ({ app }, testInfo) => {
     const page = app.window;
-    const section = page.getByRole('region', { name: 'Pinned bots' });
-    const rpc = async (method: string, args: unknown) => {
-      const reply = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href,{data:{method,args}});
-      expect(reply.ok(), await reply.text()).toBe(true);
-      return (await reply.json()).result;
-    };
-    await rpc('create',{name:'Release Scout impostor'});
-    await expect(section.getByRole('button', {name:'Choose pinned bots'})).toBeVisible();
-    await rpc('create',{templateKey:'release-scout', providerId:'fake'});
-    await expect(section.getByRole('button',{name:'Release Scout',exact:true})).toBeVisible();
-    await expect(section.getByText('Release Scout impostor')).toHaveCount(0);
+    const section = botRail(page);
+    await expect(section).toHaveCount(1);
+    await expect(page.locator('.sidebar--global').getByRole('region', { name: 'Pinned bots', exact: true })).toHaveCount(0);
+    await botsRpc(page, 'create', { name: 'Release Scout impostor' });
+    await botsRpc(page, 'create', { templateKey: 'release-scout', providerId: 'fake' });
+    await expect(section.getByRole('button', { name: /^Release Scout impostor/ })).toBeVisible();
+    await showPinnedBots(page);
+    const scout = section.getByRole('button', { name: /^Release Scout (?!impostor)/ });
+    await expect(scout).toBeVisible();
+    await expect(section.getByText('Release Scout impostor', { exact: true })).toHaveCount(0);
     await expect(page.getByTestId('sidebar-projects-heading')).toBeVisible();
-    await section.getByRole('button',{name:'Release Scout',exact:true}).click();
-    await expect(page).toHaveURL(/\/thread[s]?\//);
-    await profileBotDirectory(page).click();
-    const panel=page.locator('.bt-root');
-    await panel.getByRole('button',{name:/New bot/i}).click();
+    await scout.click();
+    await expect(page).toHaveURL(botHomeRoute);
+    await expect(page.getByTestId('thread-command-input')).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('pinned-bot-conversation.png') });
+    const panel = await openBotsPanel(page);
+    await panel.getByRole('button', { name: /New bot/i }).click();
     await panel.getByRole('button', { name: 'Start from template' }).click();
     await page.getByRole('option', { name: 'Case Triage' }).click();
     await expect(panel.getByRole('textbox',{name:'Name',exact:true})).toHaveValue('Case Triage');
     await panel.getByRole('button',{name:'Create bot',exact:true}).click();
-    await expect(panel.getByRole('heading',{name:'Case Triage'})).toBeVisible();
-    await expect(section.getByText('Case Triage',{exact:true})).toHaveCount(0);
+    await expect(panel.getByRole('heading', { name: 'Case Triage' })).toBeVisible();
+    await showPinnedBots(page);
+    await expect(section.getByText('Case Triage', { exact: true })).toHaveCount(0);
   });
 
-  test('the profile editor saves explicit ordered pins and maintains keyboard access', async ({ app }) => {
+  test('ordered pins stay separate across views and the editor remains keyboard accessible', async ({ app }) => {
     const page = app.window;
-    const endpoint = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
-    for (const name of ['First Bot','Second Bot']) {
-      const res=await page.request.post(endpoint,{data:{method:'create',args:{name}}});
-      expect(res.ok()).toBe(true);
-    }
-    const rail=page.getByRole('region',{name:'Pinned bots'});
-    const edit=rail.getByRole('button',{name:'Edit pinned bots'});
-    await edit.focus();await page.keyboard.press('Enter');
-    const dialog=page.getByRole('dialog',{name:'Customize view'});
-    await expect(dialog.getByRole('searchbox',{name:'Find bots to pin'})).toBeFocused();
-    await dialog.getByRole('button',{name:'Pin First Bot',exact:true}).click();
-    await dialog.getByRole('button',{name:'Pin Second Bot',exact:true}).click();
-    await dialog.getByRole('button',{name:'Move Second Bot up'}).click();
-    await dialog.getByRole('button',{name:'Save view'}).click();
-    await expect(rail.locator('.profile-bot-link')).toHaveText(['Second Bot','First Bot']);
-    await edit.click();await dialog.getByRole('button',{name:'Unpin Second Bot'}).click();
-    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
-    await expect(rail.locator('.profile-bot-link')).toHaveText(['Second Bot','First Bot']);
+    for (const name of ['First Bot', 'Second Bot']) await botsRpc(page, 'create', { name });
+    const rail = botRail(page);
+    const names = rail.locator('.project-terminal-name');
+    const edit = page.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Edit pinned bots' });
+    const view = (name: string) => page.locator(`summary[aria-label="View: ${name}"]`);
+    await organizeBots(page).focus();
+    await page.keyboard.press('Enter');
+    await edit.focus();
+    await page.keyboard.press('Enter');
+    const editor = page.getByRole('region', { name: 'Customize view' });
+    await expect(editor.getByRole('searchbox', { name: 'Find bots to pin' })).toBeFocused();
+    await editor.getByRole('button', { name: 'Pin First Bot', exact: true }).click();
+    await editor.getByRole('button', { name: 'Pin Second Bot', exact: true }).click();
+    await editor.getByRole('button', { name: 'Move Second Bot up' }).click();
+    await editor.getByRole('button', { name: 'Save view' }).click();
+    await showPinnedBots(page);
+    await expect(names).toHaveText(['Second Bot', 'First Bot']);
+    await organizeBots(page).click();
+    await edit.click();
+    await editor.getByRole('button', { name: 'Unpin Second Bot' }).click();
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(names).toHaveText(['Second Bot', 'First Bot']);
+
+    await view('Engineering').click();
+    await page.getByRole('button', { name: 'Duplicate view', exact: true }).click();
+    const duplicate = page.getByRole('region', { name: 'Duplicate view' });
+    await duplicate.getByLabel('Name', { exact: true }).fill('Bot review desk');
+    await duplicate.getByRole('button', { name: 'Create view', exact: true }).click();
+    await expect(view('Bot review desk')).toBeVisible();
+    await showPinnedBots(page);
+    await expect(names).toHaveText(['Second Bot', 'First Bot']);
+    await rail.getByRole('button', { name: 'Actions for Second Bot', exact: true }).click();
+    await rail.getByRole('dialog', { name: 'Actions for Second Bot' }).getByRole('button', { name: 'Unpin bot', exact: true }).click();
+    await expect(names).toHaveText(['First Bot']);
+
+    await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+    const basicBots = page.getByTestId('basic-ui-sidebar').getByRole('region', { name: 'Bots', exact: true });
+    const first = basicBots.getByRole('button', { name: 'First Bot', exact: true });
+    const second = basicBots.getByRole('button', { name: 'Second Bot', exact: true });
+    await expect(first.locator('.bt-basic-pinned')).toBeVisible();
+    await expect(second.locator('.bt-basic-pinned')).toHaveCount(0);
+    await second.click({ button: 'right' });
+    await basicBots.getByRole('dialog', { name: 'Actions for Second Bot' }).getByRole('button', { name: 'Pin bot', exact: true }).click();
+    await expect(second.locator('.bt-basic-pinned')).toBeVisible();
+    await first.click({ button: 'right' });
+    await basicBots.getByRole('dialog', { name: 'Actions for First Bot' }).getByRole('button', { name: 'Unpin bot', exact: true }).click();
+    await expect(first.locator('.bt-basic-pinned')).toHaveCount(0);
+    await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-advanced'));
+    await showPinnedBots(page);
+    await expect(names).toHaveText(['Second Bot']);
+
+    await view('Bot review desk').click();
+    await page.getByRole('button', { name: 'Engineering', exact: true }).click();
+    await expect(view('Engineering')).toBeVisible();
+    await showPinnedBots(page);
+    await expect(names).toHaveText(['Second Bot', 'First Bot']);
   });
 });

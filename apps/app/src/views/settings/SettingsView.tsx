@@ -144,7 +144,6 @@ export function SettingsView() {
     try {
       const next = await product.config.set(patch);
       setConfig(next);
-      if ('customViewsEnabled' in patch) useData.setState({ customViewsEnabled: next.customViewsEnabled === true });
       if ('glassModeEnabled' in patch) useData.setState({ glassModeEnabled: next.glassModeEnabled === true });
       if ('defaultThreadProviderId' in patch) useData.setState({ defaultThreadProviderId: next.defaultThreadProviderId ?? null });
       if ('defaultThreadPermissionMode' in patch) useData.setState({ defaultThreadPermissionMode: next.defaultThreadPermissionMode ?? null });
@@ -316,7 +315,7 @@ export function SettingsView() {
         ) : tab === 'agents' ? (
           <AgentsTab config={config} onConfigDraft={setConfig} onUpdate={update} />
         ) : tab === 'prompts' ? (
-          <PromptsTab customViewsEnabled={config.customViewsEnabled === true} />
+          <PromptsTab />
         ) : tab === 'harness' ? (
           <HarnessTab
             config={config}

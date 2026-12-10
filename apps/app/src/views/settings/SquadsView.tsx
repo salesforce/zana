@@ -509,7 +509,7 @@ function TeamRow({
             <div className="skills-row-head">
               <span className="skills-row-name">{team.name}</span>
               {team.isDefault && (
-                <span className="scheduler-pill scheduler-pill--default" title="Preselected in New Agent">
+                <span className="scheduler-pill scheduler-pill--default" title="Preselected in New Chat">
                   <Star size={10} fill="currentColor" aria-hidden="true" /> Default
                 </span>
               )}

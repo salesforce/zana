@@ -16,7 +16,7 @@ import type { AppCommandId } from '@zana-ai/zcc-domain/thread-runtime';
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Link } from 'react-router-dom';
-import { Bug, Ellipsis, Settings } from 'lucide-react';
+import { Ellipsis, Settings } from 'lucide-react';
 import { openBugReport } from '../lib/report-bug.js';
 import { useUi } from '../store.js';
 import { useRouteState } from '../hooks/useRouteState.js';
@@ -30,6 +30,8 @@ import { appNavigate } from '../lib/app-navigate.js';
 import { SidebarResizer } from './SidebarResizer.js';
 import { NewWindowButton } from './sidebar/NewWindowButton.js';
 import { SidebarFooterSlot } from './sidebar/SidebarFooterSlot.js';
+import { SidebarAccountButton } from './sidebar/SidebarAccountButton.js';
+import { SidebarCollectionDivider } from './sidebar/SidebarCollectionDivider.js';
 import {
   SortableNavItem,
   SortableSidebarSection,
@@ -84,6 +86,7 @@ export interface SidebarRailSection {
 }
 
 export interface ProfileRailPreferences {
+  homeId: string;
   order: readonly string[];
   hidden: string[];
   save(order: readonly string[], hidden: readonly string[]): void;
@@ -172,9 +175,11 @@ export function SidebarRail({
     listSidebarFooterActions
   );
   const itemsById = new Map(items.map((item) => [item.id, item]));
+  const newChatId = profileNavigation ? 'app:new' : 'home';
+  const navIds = items.flatMap(item => item.id === newChatId ? [] : [item.id]);
   const drag = useSortableSidebarNav(
     storageKey,
-    items.map((item) => item.id),
+    navIds,
     pinnedIds,
     trailingIds,
     profileNavigation && { order: profileNavigation.order, onChange: order => {
@@ -194,7 +199,7 @@ export function SidebarRail({
   } = drag;
   const orderedIds = [...pinnedNavIds, ...sortableNavIds, ...trailingNavIds];
   const rows = orderedIds.map((id) => itemsById.get(id)!).filter((item): item is SidebarRailRow => item.kind === 'row');
-  const hiddenRows = rows.filter((row) => hidden.has(row.id));
+  const hiddenRows = profileNavigation ? [] : rows.filter((row) => hidden.has(row.id));
   const hasExpandedCollection = !rail && rows.some((row) => row.expandedSection && !hidden.has(row.id));
   const visibleIds = (ids: readonly string[]) => ids.filter((id) =>
     !hidden.has(id) || (!profileNavigation && itemsById.get(id)?.kind === 'section'));
@@ -228,6 +233,9 @@ export function SidebarRail({
     const collection = item.kind === 'section' ? item.node
       : !rail && !dismissMobileNav && !inMenu ? item.expandedSection : undefined;
     if (collection) {
+      const divider = !dismissMobileNav && !rail && sortable && isProjectsSection(id)
+        ? <SidebarCollectionDivider storageKey={storageKey} />
+        : undefined;
       const section = cloneElement(
         collection as ReactElement<{
           dragHandle?: HTMLAttributes<HTMLElement>;
@@ -243,7 +251,7 @@ export function SidebarRail({
         );
       }
       return (
-        <SortableSidebarSection key={id} id={id}>
+        <SortableSidebarSection key={id} id={id} footer={divider}>
           {section}
         </SortableSidebarSection>
       );
@@ -296,6 +304,7 @@ export function SidebarRail({
   return (
     <aside className={`${className}${rail ? ' sidebar--rail' : ''}`}>
       {header}
+      {renderItem(newChatId, false)}
       {dismissMobileNav ? (
         <MobileSidebarNav
           items={visibleIds(orderedIds).map((id) => itemsById.get(id)!)}
@@ -332,12 +341,14 @@ export function SidebarRail({
         </div>
       </DndContext>}
       {saveError && <span role="alert" className="sidebar-navigation-error">Couldn’t save sidebar visibility. Try again.</span>}
-      {popup && <SidebarNavigationPopup popup={popup} rows={rows} hidden={hidden} pinnedIds={pinnedIds} drag={drag}
+      {popup && <SidebarNavigationPopup popup={popup} rows={rows} hidden={hidden} hiddenRows={hiddenRows} pinnedIds={pinnedIds} drag={drag}
+        viewHomeId={profileNavigation?.homeId}
         returnFocus={moreButton} onClose={closePopup}
         onCustomize={() => {
           if (profileNavigation) { closePopup(); profileNavigation.customize(); }
           else setPopup({ ...popup, kind: 'customize' });
         }}
+        onReportBug={() => { dismissMobileNav?.(); openBugReport(); }}
         onVisibleChange={(id, visible) => saveHidden(visible ? (hiddenIds ?? []).filter((key) => key !== id) : [...(hiddenIds ?? []), id])}
         onReset={() => {
           useUi.getState().setSidebarCollapseBehavior('two-state');
@@ -348,6 +359,7 @@ export function SidebarRail({
         onCollapseBehaviorChange={(b) => useUi.getState().setSidebarCollapseBehavior(b)} />}
       {storageKey !== PROJECT_NAV_ORDER_KEY && <SidebarFooterSlot />}
       <div className="sidebar-utility-bar" aria-label="Sidebar utilities">
+        <SidebarAccountButton />
         <Link
           to={settingsRoutePath ?? routeMemory.settingsRoutePath}
           className={`sidebar-utility-button sidebar-utility-button--settings ${nav === 'settings' ? 'active' : ''}`}
@@ -359,15 +371,6 @@ export function SidebarRail({
           <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
         </Link>
         <NewWindowButton projectId={newWindowProjectId} />
-        <button
-          type="button"
-          className="sidebar-utility-button sidebar-utility-button--report-bug"
-          aria-label="Report a bug"
-          title="Report a bug"
-          onClick={() => openBugReport()}
-        >
-          <Bug size={18} aria-hidden="true" />
-        </button>
         {footerActions.map((action) => {
           const Icon = resolveIcon(action.icon);
           const active = nav === action.pluginId;

@@ -88,6 +88,20 @@ test('Playwright controls the visible scoped browser and disconnects on Take ove
     await expect(page.locator('output')).toHaveText('CDP works');
     expect(await page.evaluate(() => document.title)).toBe('CDP fixture');
     expect((await page.screenshot()).subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+
+    const nativeBrowserVisible = () => app.electron.evaluate(({ BrowserWindow }, target) =>
+      BrowserWindow.getAllWindows().some(win => win.contentView.children.some(view =>
+        'webContents' in view && (view as Electron.WebContentsView).webContents.getURL() === target && view.getVisible())), url);
+    await expect.poll(nativeBrowserVisible).toBe(true);
+    await app.window.locator('summary[aria-label="View: Default"]').click();
+    await app.window.getByRole('button', { name: 'Customize view', exact: true }).click();
+    const editor = app.window.getByRole('region', { name: 'Customize view' });
+    await expect(editor).toBeVisible();
+    await expect.poll(nativeBrowserVisible).toBe(false);
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect.poll(nativeBrowserVisible).toBe(true);
+    await expect(page.locator('output')).toHaveText('CDP works');
+
     // New pages must initialize through default auto-attach, too.
     const second = await context.newPage();
     await second.goto(url + '?second');

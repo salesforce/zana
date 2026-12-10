@@ -6,6 +6,9 @@ import { PeerMessageSource } from './PeerMessageSource.js';
 interface ReviewItem { id: string; text: string; updatedAt: number; status: string; from: string; senderThreadId: string | null; to: string; recipientKind: string }
 interface ReviewList { items: ReviewItem[]; enabled: boolean; paused: boolean }
 
+// A paused queue only ever concerns a thread recipient; CLI agents are delivered directly.
+const deliverLabel = (item: ReviewItem, paused: boolean) => item.recipientKind === 'cli-agent' ? 'Deliver to CLI Agent' : paused ? 'Resume and deliver' : 'Deliver to thread';
+
 export function PeerMessageReviews({ threadId }: { threadId: string }) {
   const [view, setView] = useState<ReviewList & { threadId: string } | null>(null);
   const [working, setWorking] = useState<string | null>(null);
@@ -43,12 +46,12 @@ export function PeerMessageReviews({ threadId }: { threadId: string }) {
       <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 260, overflow: 'auto', font: 'inherit' }}>{item.text}</pre>
       <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>{item.status === 'approved' ? 'The recipient will receive this after its current turn.' : 'Not sent to the recipient. Delivery can start work using its existing tools and permissions.'}</p>
       {item.status === 'pending' && <div style={{ display: 'flex', gap: 8 }}>
-        <button className="settings-btn" disabled={!!working || !view.enabled || view.paused} onClick={() => void decide(item, true)}>Deliver to {item.recipientKind === 'cli-agent' ? 'CLI Agent' : 'thread'}</button>
+        <button className="settings-btn" disabled={!!working || !view.enabled} onClick={() => void decide(item, true)}>{deliverLabel(item, view.paused)}</button>
         <button className="settings-btn" disabled={!!working} onClick={() => void decide(item, false)}>Discard</button>
+        {view.paused && item.recipientKind === 'thread' && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>This thread was stopped. Delivering resumes it, and the message starts work with its tools and permissions.</span>}
       </div>}
     </article>)}
     {!view.enabled && <p>Thread communication is off in Experimental settings. Pending messages remain held.</p>}
-    {view.paused && <p>Recipient stopped. Resume it explicitly, then review the message again.</p>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

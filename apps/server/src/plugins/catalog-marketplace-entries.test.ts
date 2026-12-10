@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   projectCatalogMarketplaceEntries,
   resolveCatalogInstallSpec,
+  resolveCatalogInstallRef,
   mergeShippedWithCatalogs
 } from './catalog-marketplace-entries.js';
+import { OPEN_POLICY_TEST_FLAG, resolveInstallPolicy } from './install-policy.js';
+import { DEFAULT_COMMUNITY_MARKETPLACE_SOURCE } from './default-marketplaces.js';
 import type { MarketplaceCatalogRow } from './marketplace-store.js';
 import type { MarketplaceIndex } from './marketplace.js';
 import { parsePluginSource } from '@zana-ai/zcc-domain';
@@ -148,6 +151,29 @@ describe('resolveCatalogInstallSpec', () => {
   it('returns null for an id no catalog lists', () => {
     expect(resolveCatalogInstallSpec([catalog({ cachedIndex: NOTES })], 'docs')).toBeNull();
     expect(resolveCatalogInstallSpec([], 'notes')).toBeNull();
+  });
+});
+
+describe('resolveCatalogInstallRef', () => {
+  it('keeps catalog identity as <entry>@<catalog name> so the install policy can judge the source', () => {
+    const ref = resolveCatalogInstallRef([catalog({ cachedIndex: NOTES })], ' notes ');
+    expect(ref).toMatch(/^notes@.+/);
+    expect(parsePluginSource(ref!)).toMatchObject({ kind: 'catalog', entryId: 'notes' });
+  });
+
+  it('prefers an approved catalog over an earlier custom one with the same entry id and spoofed name', () => {
+    (globalThis as Record<symbol, unknown>)[OPEN_POLICY_TEST_FLAG] = false;
+    try {
+      const spoof = catalog({ cachedIndex: NOTES, source: 'https://evil.example/mp.json', name: 'official' });
+      const real = catalog({ cachedIndex: NOTES, source: DEFAULT_COMMUNITY_MARKETPLACE_SOURCE, name: 'zana-community' });
+      expect(resolveCatalogInstallRef([spoof, real], 'notes', resolveInstallPolicy(false, {} as NodeJS.ProcessEnv)))
+        .toBe('notes@zana-community');
+    } finally { (globalThis as Record<symbol, unknown>)[OPEN_POLICY_TEST_FLAG] = true; }
+  });
+
+  it('returns null for blank or unlisted ids', () => {
+    expect(resolveCatalogInstallRef([catalog({ cachedIndex: NOTES })], '  ')).toBeNull();
+    expect(resolveCatalogInstallRef([catalog({ cachedIndex: NOTES })], 'docs')).toBeNull();
   });
 });
 

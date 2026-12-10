@@ -36,6 +36,7 @@ import {
 import {
   awaitsSteerTarget,
   DeferredAdmissionWait,
+  DeferredPermissionPolicyWait,
   deferConversationSend,
   dropDeferredConversationMessages,
   flushDeferredConversationMessages,
@@ -140,7 +141,7 @@ export async function sendConversationTurn(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
+  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   return withConversationSend(ctx.db, threadId, lease => {
     if (options.senderThreadId) assertPeerDispatch(ctx, threadId, options.senderThreadId, options.peerReviewId, input);
@@ -167,7 +168,7 @@ async function sendConversationTurnWithLease(
     claudeCodePermissionMode?: 'plan';
     providerOptions?: Record<string, unknown>;
   },
-  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean } = {}
+  options: { recordPageContext?: unknown; peerReviewId?: string; senderThreadId?: string; messageSource?: MessageSource; drain?: boolean; resumeQueue?: boolean; compact?: boolean; planRevision?: number; skipAdmission?: boolean; origin?: DispatchOrigin; retainQueuedRow?: boolean; queuedDelivery?: boolean } = {}
 ): Promise<ConversationThreadRow> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) {
@@ -222,7 +223,26 @@ async function sendConversationTurnWithLease(
   }
   input = await normalizePortableAttachments(ctx, input, live.projectId, live.hostId);
   lease.assertCurrent();
-  const permissionMode = threadPermissionMode(ctx, live, execution?.permissionMode);
+  let deliveryMode = execution?.permissionMode;
+  if (options.queuedDelivery) {
+    // G8: a queued message runs under the thread's CURRENT applied mode, whatever mode it was
+    // queued under (a missing row keeps the payload mode). While a change is applying it stays
+    // queued, never dropped; the D8 409 does not apply to queued delivery.
+    const resolved = await ctx.threadPermissionPolicy?.resolveQueuedMode(live.id, deliveryMode);
+    lease.assertCurrent();
+    if (resolved?.kind === 'hold') throw new DeferredPermissionPolicyWait();
+    if (resolved) deliveryMode = resolved.mode;
+  } else if (ctx.threadPermissionPolicy) {
+    // D9: a send or steer waits while a permission change is applying, then sees the settled
+    // policy; 409 `settings_applying` after the RPC timeout. Waits outside every lock.
+    await ctx.threadPermissionPolicy.waitUntilSettled(live.id);
+    lease.assertCurrent();
+    // D8 (live sends only): an explicit mode that contradicts the acknowledged policy is refused.
+    if (!options.drain && !options.retainQueuedRow && !options.resumeQueue) {
+      ctx.threadPermissionPolicy.assertSendModeMatches(live.id, execution?.permissionMode);
+    }
+  }
+  const permissionMode = threadPermissionMode(ctx, live, deliveryMode);
   const lastExecution = readLastThreadExecution(ctx, live.id);
   const explicitServiceTier = execution?.serviceTier !== undefined;
   execution = {
@@ -755,6 +775,8 @@ async function archiveConversationInternal(
   // it; close their rows so the archived thread stops reporting them running.
   settleDanglingBackgroundTasksForStoppedThread({ db: ctx.db, hub: ctx.hub }, { threadId });
   const archived = archiveConversationThread(ctx.db, threadId) ?? thread;
+  // Release the per-thread mutex entry, TTL timer and waiters of the permission policy.
+  ctx.threadPermissionPolicy?.release(threadId);
   ctx.hub.emit('threads:updated', conversationThreadView(ctx, archived));
   emitPluginThreadEvent(ctx, {
     name: 'thread.archived',
@@ -895,7 +917,7 @@ export async function forkConversation(
 export async function flushHeldConversationSteerSends(ctx: ProductHttpContext, threadId: string): Promise<void> {
   quarantineLegacyPeerMessages(ctx, threadId);
   const flushed = await flushHeldConversationSteers(ctx, threadId, async (payload) => {
-    await sendConversationTurn(ctx, threadId, payload.input, 'steer', payload.execution, { drain: true, retainQueuedRow: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
+    await sendConversationTurn(ctx, threadId, payload.input, 'steer', payload.execution, { drain: true, retainQueuedRow: true, queuedDelivery: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
   });
   const thread = flushed > 0 ? getConversationThread(ctx.db, threadId) : null;
   if (thread) ctx.hub.emit('threads:updated', conversationThreadView(ctx, thread));
@@ -910,7 +932,7 @@ export async function flushHeldConversationSends(
   try {
     await flushHeldConversationSteerSends(ctx, threadId);
     await flushDeferredConversationMessages(ctx, threadId, async (payload) => {
-      await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, retainQueuedRow: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
+      await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, retainQueuedRow: true, queuedDelivery: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
     }, options);
   } finally {
     const thread = getConversationThread(ctx.db, threadId);
@@ -946,7 +968,7 @@ export async function sendHeldConversationMessage(
   try {
     await sendDeferredConversationMessage(ctx, threadId, itemId, async (payload) => {
       if (!payload.admission) {
-        await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, skipAdmission: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
+        await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, skipAdmission: true, queuedDelivery: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
         return;
       }
       if (!payload.admission.overrideable) {
@@ -975,7 +997,7 @@ export async function sendHeldConversationMessage(
           'This queued message is stale; a newer wait superseded it'
         );
       }
-      await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, skipAdmission: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
+      await sendConversationTurn(ctx, threadId, payload.input, payload.mode, payload.execution, { drain: true, skipAdmission: true, queuedDelivery: true, peerReviewId: payload.peerReviewId, senderThreadId: payload.senderThreadId, messageSource: payload.messageSource });
     }, expectedUpdatedAt);
   } finally {
     const thread = getConversationThread(ctx.db, threadId);

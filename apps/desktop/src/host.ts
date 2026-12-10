@@ -53,6 +53,8 @@ import { registerInteractionResponseIpc } from './ipc/interaction-response.js';
 import { registerTerminalAttachmentIpc } from './ipc/terminal-attachments.js';
 import { cliHostProblem, teamHostProblem } from './ipc/cli-host-guard.js';
 import { SHARED_PRODUCT_EVENTS } from '@zana-ai/zcc-contracts/shared-product';
+import { registerConnectIpc } from './ipc/connect.js';
+import { registerGoogleCalendarBroker } from './window/google-calendar-broker.js';
 import { SharedClient, allowsSharedNavigation } from './window/shared-client.js';
 import { createHistoryProviders, invalidateHarnessModelCatalog } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { RendererReadiness } from './window/renderer-readiness.js';
@@ -129,6 +131,7 @@ import { runtimeHostAvailable, setRuntimeHostSupervisor } from '@zana-ai/zcc-hos
 import { IPC, resolveDeepLinkChannel, type PluginViewTarget, type ThreadViewTarget } from '@zana-ai/zcc-desktop-contract';
 import { createDeepLinkHost, registerDeepLinkIpc, registerDeepLinkScheme, wantsSingleInstanceLock } from './deep-link-host.js';
 import { signUiSend } from '@zana-ai/zcc-server/http/ui-send-proof';
+import { registerThreadSettingsIpc, showFullAccessDialog } from './ipc/thread-settings.js';
 import { MenubarThreadOpenResultSchema, MenubarThreadsListResultSchema, SQUAD_START_REFUSED_PREFIX, type SquadMemberStatus } from '@zana-ai/zcc-contracts/runtime';
 import { createDesktopBrowserViewManager } from './desktop-browser-view.js';
 import { registerDesktopBrowserIpc } from './desktop-browser-main-ipc.js';
@@ -150,6 +153,7 @@ import { MANAGED_WORKTREE_DIR_NAME, PERSONAL_WORKSPACE_DIR_NAME, type MenubarThr
 import { providerCapabilities, harnessFamilyOf, isClaudeProfile, isCodexProfile, isOpenCodeProfile, seedPromptArgs } from '@zana-ai/zcc-domain/launch-provider';
 import { canonicalThreadProviderId, getThreadProvider, personaEffortForProvider } from '@zana-ai/zcc-server/services/threads/thread-provider-catalog';
 import { EXTENSION_PROJECT_CATEGORY, store, scratchWorkspaceRoot, worktreeRoot, worktreeTargetDir } from '@zana-ai/zcc-server/services/projects/store';
+import { assertGitInstallAllowed, createLocalPolicyRefusal } from './extensions/git-install-gate.js';
 import { electronZccDataDir } from '@zana-ai/zcc-server/electron-data-dir';
 import { resolveModernMcpAllowlist } from '@zana-ai/zcc-server/services/threads/persona-mcp-allowlist';
 import { narrowAutomatedSkillIds, providerSkillAllowlist, resolvePersonaSkillSelection } from '@zana-ai/zcc-server/services/threads/persona-skill-selection';
@@ -332,7 +336,7 @@ import {
   writeThreadViewBounds
 } from './window/thread-view-windows.js';
 import { createThreadViewHost } from './window/thread-view-host.js';
-import { findUnscopedWindow, isUnscopedRegistration, leaveProjectWindow } from './window/main-window-registry.js';
+import { findUnscopedWindow, isUnscopedRegistration, leaveProjectWindow, newShellWindowStart } from './window/main-window-registry.js';
 import { createWindowsTitleBarOverlays } from './window/titlebar-overlay.js';
 import { resolveThemeSetting, windowThemeOptions } from './window/window-theme.js';
 import { bindWorkspaceVibrancy, supportsMacosWorkspaceVibrancy } from './window/macos-workspace-vibrancy.js';
@@ -3107,6 +3111,8 @@ extProcessHost = new ExtensionProcessHost({
       }
     },
     installExtensionFromGit: async ({ url }) => {
+      /* v8 ignore next -- SDK git-install capability; gate logic unit-tested in git-install-gate.test.ts */
+      assertGitInstallAllowed(store.getConfig().pluginFolderInstallEnabled === true);
       const gitRes = await installFromGit(
         url,
         { onProgress: (line) => safeSend(IPC.extensions.installProgress, line) },
@@ -3238,6 +3244,10 @@ const packAndInstallLocal = async (
 const createLocalExtension = async (
   req: { name: string; description?: string; kind?: unknown }
 ): Promise<Result<CreateLocalExtensionResult>> => {
+  /* v8 ignore start -- gate covered by built-Electron E2E e2e/create-local-install-policy.spec.ts; logic unit-tested in git-install-gate.test.ts */
+  const refusal = createLocalPolicyRefusal(store.getConfig().pluginFolderInstallEnabled === true);
+  if (refusal) return refusal;
+  /* v8 ignore stop */
   const name = (req?.name ?? '').trim();
   if (!name) return { ok: false, code: 'BAD_NAME', message: 'A name is required' };
   // Mint an id unique against BOTH installed ids and reserved built-ins so it
@@ -4241,9 +4251,19 @@ function openProjectWindow(projectId: string) {
   createWindow(projectId);
 }
 
-function openNewWindow(projectId?: unknown): boolean {
-  if (projectId !== undefined && (typeof projectId !== 'string' || !store.listProjects().some(p => p.id === projectId))) return false;
-  createWindow(projectId, false, { secondary: true });
+function openNewWindow(opener: BrowserWindow | undefined, projectId?: unknown, uiMode?: unknown): boolean {
+  const source = opener && windows.get(opener.id);
+  const start = newShellWindowStart(source, projectId, rendererUrl(), id => store.listProjects().some(project => project.id === id));
+  if (!start) return false;
+  const url = start.url ?? rendererUrl({ projectId: start.projectId });
+  let startUrl = url ?? undefined;
+  if (url && (uiMode === 'basic' || uiMode === 'advanced')) {
+    const target = new URL(url);
+    if (uiMode === 'basic') target.searchParams.set('ui', 'basic');
+    else target.searchParams.delete('ui');
+    startUrl = target.href;
+  }
+  createWindow(start.projectId, false, { secondary: true, opener, startUrl });
   return true;
 }
 
@@ -8641,14 +8661,18 @@ export async function runReviewedScheduledTeamNow(scheduleId: string, previewTok
  */
 /* v8 ignore next -- window construction runs only at the built-Electron boundary */
 function createWindow(projectId?: string, repairOnly = false, options: {
-  view?: PluginViewTarget; threadView?: ThreadViewTarget; secondary?: boolean
+  view?: PluginViewTarget;
+  threadView?: ThreadViewTarget;
+  secondary?: boolean;
+  opener?: BrowserWindow;
+  startUrl?: string;
 } = {}) {
   const { view, threadView } = options;
   const secondary = options.secondary ?? Boolean(projectId || threadView);
   // Capture the window the user invoked from BEFORE creating the new one, so a
   // scoped window cascades off its actual opener (not whatever `mainWindow()`
   // would pick, and never off itself once it's in the map).
-  const opener = BrowserWindow.getFocusedWindow();
+  const opener = options.opener ?? BrowserWindow.getFocusedWindow();
   // Only the primary window restores/persists saved bounds. Additional
   // windows open at the default size, cascaded so stacked ones don't perfectly
   // overlap — per-project bounds persistence is a deliberate later step.
@@ -8914,7 +8938,7 @@ function createWindow(projectId?: string, repairOnly = false, options: {
       : projectId
         ? { projectId }
         : {};
-  const url = rendererUrl(params);
+  const url = options.startUrl ?? rendererUrl(params);
   if (url) {
     win.loadURL(url);
   } else {
@@ -9246,6 +9270,7 @@ function wireBridgeListeners() {
     squadExecutionService.observeCoordinatorState(sessionId, state);
     wrapUpClose.observe(sessionId, state);
     const session = ptys.getSession(sessionId);
+    if (session?.scheduled) scheduler.onAgentStateChanged(sessionId);
     if (session && !session.scheduled && !session.headless) {
       agentSounds.observe(`cli:${sessionId}`, displayAgentState(sessionId, state));
     } else agentSounds.remove(`cli:${sessionId}`);
@@ -9438,7 +9463,7 @@ export async function sendQueuedMessageNow(win: BrowserWindow, threadId: unknown
   }
   const threadPath = `api/v1/threads/${encodeURIComponent(threadId)}`;
   const queuePath = `${threadPath}/${peerReview ? 'peer-messages' : 'next-turn'}`;
-  async function selectedItem(): Promise<{ id: string; text: string; updatedAt: number; to?: string }> {
+  async function selectedItem(): Promise<{ id: string; text: string; updatedAt: number; to?: string; paused: boolean }> {
     const result = await readBounded(queuePath);
     if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true
       || !('items' in result) || !Array.isArray(result.items)) throw new Error('Queued send is unavailable');
@@ -9451,7 +9476,9 @@ export async function sendQueuedMessageNow(win: BrowserWindow, threadId: unknown
       || (peerReview && (!('to' in item) || typeof item.to !== 'string'))) {
       throw new Error('Queued message no longer exists');
     }
+    // Only the server's own paused flag can request a resume; the renderer never supplies it.
     return { id: item.id as string, text: item.text as string, updatedAt: item.updatedAt as number,
+      paused: peerReview && 'paused' in result && result.paused === true,
       ...(peerReview && 'to' in item ? { to: String(item.to) } : {}) };
   }
   const thread = await readBounded(threadPath);
@@ -9467,21 +9494,21 @@ export async function sendQueuedMessageNow(win: BrowserWindow, threadId: unknown
     return clean.length > max ? `${clean.slice(0, max)}...` : clean;
   };
   const confirmation = await dialog.showMessageBox(win, {
-    type: 'question', title: peerReview ? 'Deliver peer message?' : 'Send queued message now?',
+    type: 'question', title: peerReview ? (item.paused ? 'Resume thread and deliver peer message?' : 'Deliver peer message?') : 'Send queued message now?',
     message: peerReview ? `Deliver peer message to ${preview(item.to!, 80)}?` : `Send queued message to ${preview(thread.thread.title, 80) || 'Untitled thread'}?`,
-    detail: peerReview ? `Message: ${preview(item.text, 4000)}\n\nThis starts work using the recipient’s existing tools and permissions. Review the full message in the thread before confirming.` : `Message: ${preview(item.text, 240) || '(no text)'}\n\nThis can override a plugin dispatch wait.`,
-    buttons: ['Cancel', peerReview ? 'Deliver' : 'Send now'], defaultId: 0, cancelId: 0, noLink: true
+    detail: peerReview ? `Message: ${preview(item.text, 4000)}\n\n${item.paused ? 'This thread was stopped. Confirming resumes it. ' : ''}This starts work using the recipient’s existing tools and permissions. Review the full message in the thread before confirming.` : `Message: ${preview(item.text, 240) || '(no text)'}\n\nThis can override a plugin dispatch wait.`,
+    buttons: ['Cancel', peerReview ? (item.paused ? 'Resume and deliver' : 'Deliver') : 'Send now'], defaultId: 0, cancelId: 0, noLink: true
   });
   if (confirmation.response !== 1 || win.isDestroyed()) throw new Error('Send now was cancelled');
   const current = await selectedItem();
-  if (current.id !== item.id || current.updatedAt !== item.updatedAt || current.text !== item.text || current.to !== item.to) {
+  if (current.id !== item.id || current.updatedAt !== item.updatedAt || current.text !== item.text || current.to !== item.to || current.paused !== item.paused) {
     throw new Error('Queued message changed; confirm again');
   }
   const proof = signUiSend(ensureProductServerCredential(), threadId, item.id);
   const response = await fetch(new URL(`${queuePath}/${encodeURIComponent(item.id)}/send`, base), {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-zcc-ui-send-proof': proof },
-    body: JSON.stringify({ confirmed: true, expectedUpdatedAt: item.updatedAt }), signal: AbortSignal.timeout(15_000)
+    body: JSON.stringify({ confirmed: true, expectedUpdatedAt: item.updatedAt, ...(item.paused ? { resume: true } : {}) }), signal: AbortSignal.timeout(15_000)
   });
   const result = await response.json() as { ok?: boolean; error?: string; message?: string };
   if (!response.ok || result.ok !== true) throw new Error(result.message ?? result.error ?? 'Send now failed');
@@ -9521,6 +9548,15 @@ function registerIpc() {
   /* v8 ignore next -- registered at built-Electron boot; titleBarOverlays.setModalOpen is unit-tested and the IPC round trip is covered by e2e/windows-titlebar-overlay-theme.spec.ts */
   safeHandleFromWindow<[unknown, unknown?], void>(IPC.app.setModalOpen, (win, open: unknown, alpha?: unknown) => titleBarOverlays.setModalOpen(win.id, open === true, alpha), () => undefined);
   safeHandleFromWindow(IPC.uiSend, sendQueuedMessageNow, err => { throw err; });
+  /* v8 ignore next -- registered at built-Electron boot; registerThreadSettingsIpc is unit-tested */
+  registerThreadSettingsIpc(safeHandleFromWindow as never, {
+    serverUrl: productServerUrl,
+    secret: ensureProductServerCredential,
+    // dialog.showMessageBox is read at call time so e2e can stub it (e2e/sdk/native-dialog.ts).
+    confirmFullAccess: (win, request) => win && !win.isDestroyed()
+      ? showFullAccessDialog((parent, options) => dialog.showMessageBox(parent, options), win, request)
+      : Promise.resolve(false)
+  });
   // Plugin buttons with no thread (release actions) get a sheet main draws and signs.
   /* v8 ignore next -- registered at built-Electron boot; createPluginApprovalHandler is unit-tested */
   safeHandleFromWindow(IPC.pluginApprovals.request, pluginApprovalHandler, () => ({ approved: false as const, reason: 'unavailable' as const }));
@@ -9530,11 +9566,9 @@ function registerIpc() {
   registerDeepLinkIpc(safeHandleFromWindow, deepLinks);
   /* v8 ignore next -- registered at built-Electron boot; registerThreadViewIpc is unit-tested */
   registerThreadViewIpc(safeHandle, threadViews);
-  safeHandleFromWindow(IPC.sharedClient.list, () => sharedClient.instances(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.signIn, () => sharedClient.signIn(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.select, (_win, id: unknown) => sharedClient.select(id), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.local, () => sharedClient.local(), err => { throw err; });
-  safeHandleFromWindow(IPC.sharedClient.signOut, () => sharedClient.signOut(), err => { throw err; });
+  registerConnectIpc(safeHandleFromWindow, sharedClient, {
+    store, windows, terminals: ptys, serverUrl: productServerUrl, fetch, send: safeSend
+  });
   registerDesktopBrowserIpc(desktopBrowserViewManager, {
     broker: desktopBrowserBroker,
     browserImport: browserImportService
@@ -9730,7 +9764,7 @@ function buildAppMenu() {
       submenu: [
         {
           label: 'New Window',
-          click: () => openNewWindow()
+          click: (_item, window) => openNewWindow(window && windows.get(window.id)?.win)
         },
         {
           label: 'New Tab',
@@ -9996,6 +10030,7 @@ async function bootstrap() {
 async function bootstrapNormal() {
   if (normalBootstrapStarted) return;
   normalBootstrapStarted = true;
+  await registerGoogleCalendarBroker(app, electronZccDataDir(), sharedClient);
   // Repair PATH before startup reconciliation shells out to tmux. Finder/Dock
   // launches otherwise miss Homebrew paths and silently fail to find sessions.
   ensureProcessPath();
@@ -10144,6 +10179,8 @@ async function bootstrapNormal() {
     inbox: inboxStore,
     logger: logMainError,
     getPendingSubagentCount: (sessionId) => agentStatus.subagents(sessionId),
+    isLocallyIdle: (session) => !isTrueSshRemoteSession(session) && !apiErrorResume.restedOnApiError(session.id) &&
+      agentStatus.isCurrentlyIdle(session.id),
     resolvePersona: (id) => personas.list().find((p) => p.id === id),
     ...scheduledSquadTrigger(startTriggeredSquad, executionStore, (args) => {
       const preview = reviewedSchedulePreviews.get(args.schedule.id);
@@ -11480,6 +11517,8 @@ async function bootstrapNormal() {
     socketPath: join(controlDir, 'control.sock'),
     tokenPath: join(controlDir, 'control.token'),
     log: (m) => console.log(m),
+    /* v8 ignore next -- wiring read by the control-plane service at call time; consumer unit-tested in control-plane.test.ts */
+    getAppConfig: () => store.getConfig(),
     listProjects: () =>
       store.listProjects().map((p) => ({ id: p.id, name: p.name, tag: p.tag, path: p.path })),
     listTerminals: (projectId?: string) =>

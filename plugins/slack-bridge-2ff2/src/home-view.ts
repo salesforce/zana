@@ -146,7 +146,7 @@ export function homeView(input: {
       type: "actions",
       elements: [
         ...(canLaunch && config.routes.some((r) => r.model)
-          ? [{ ...button("＋ New agent", "home_new"), style: "primary" }]
+          ? [{ ...button("＋ New Chat", "home_new"), style: "primary" }]
           : []),
         button("Refresh", "home_refresh"),
       ],
@@ -192,7 +192,7 @@ export function homeView(input: {
           )}${connected.some((r) => r.model) ? "" : "\nChoose a model in Zana to start agents."}`,
       ),
       ...(canLaunch && connected.some((r) => r.model)
-        ? { accessory: button("New agent", "home_project_new", id) }
+        ? { accessory: button("New Chat", "home_project_new", id) }
         : {}),
     });
   }
@@ -383,7 +383,7 @@ export function homeView(input: {
     blocks.push(
       { type: "divider" },
       section(
-        "Your next task starts here.\nChoose New agent, select a Project and channel, then describe what you want done. Follow-ups stay in that Slack conversation.",
+        "Your next task starts here.\nChoose New Chat, select a Project and channel, then describe what you want done. Follow-ups stay in that Slack conversation.",
       ),
     );
   blocks.push(
@@ -574,7 +574,7 @@ export function connectView(setupUrl?: string) {
     close: pt("Done"),
     blocks: [
       section(
-        "Connect a Project in Zana → Plugins → Zana for Slack on your computer. It will then appear on this dashboard and in the New agent picker.",
+        "Connect a Project in Zana → Plugins → Zana for Slack on your computer. It will then appear on this dashboard and in the New Chat picker.",
       ),
       section(
         "1. Invite Zana to the Slack channel you want to use.\n2. In Zana → Plugins → Zana for Slack → Configuration, choose Connect another Project.\n3. Select the Project, channel, machine, model, and what Slack should receive. Save the connection.",

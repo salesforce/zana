@@ -44,14 +44,14 @@ export function AgentViewToggle() {
         <button
           key={v}
           type="button"
-          className={`agents-view-toggle-btn ${view === v ? 'active' : ''}${v === 'flow' ? ' agents-view-toggle-squads' : ''}`}
+          className={`agents-view-toggle-btn ${view === v ? 'active' : ''}`}
           onClick={() => setView(v)}
           aria-pressed={view === v}
           title={`${label} view`}
           aria-label={`${label} view`}
         >
           <Icon size={14} />
-          {(compact || v === 'flow') && <span className="agents-view-toggle-label">{label}</span>}
+          {compact && v !== 'flow' && <span className="agents-view-toggle-label">{label}</span>}
         </button>
       ))}
     </div>

@@ -130,7 +130,7 @@ describe('builtin host artifacts', () => {
     });
   }, 90_000);
 
-  it('builds the provider-claude-code host entry as a relocatable Agent SDK bridge', async () => {
+  it('builds the provider-claude-code host entry as a relocatable Claude CLI bridge', async () => {
     const root = await mkdtemp(join(repositoryRoot, '.builtin-host-test-'));
     tempDirs.push(root);
     const source = join(repositoryRoot, 'plugins', 'provider-claude-code');

@@ -14,6 +14,8 @@ import { startGitHttpServer } from './fixtures/git-http.js';
 import { MarketplacePage } from './fixtures/marketplace.js';
 
 test.describe('marketplace — bundled catalog without a remote registry', () => {
+  // Hermetic: the seeded official catalog would otherwise be fetched wherever the network is up.
+  test.use({ launchEnv: { ZCC_OFFICIAL_MARKETPLACE_URL: 'off' } });
   // No `useRegistry` → no ~/.zcc/extension-registry.json → remote channel stays off.
   // First-party plugins under `plugins/` still populate Browse (shipped-with-the-app).
   test('lists bundled first-party plugins with zero network', async ({ app }) => {
@@ -36,7 +38,7 @@ test.describe('marketplace — bundled catalog without a remote registry', () =>
 test.describe('marketplace — signed registry configured', () => {
   test.use({ useRegistry: true, isolateBundledCatalog: true });
 
-  test('browses the catalog and installs the dummy extension via the UI', async ({
+  test('browses the catalog and refuses a fresh registry-channel install by policy', async ({
     app,
     registry,
   }) => {
@@ -48,22 +50,18 @@ test.describe('marketplace — signed registry configured', () => {
     // card itself proves configured registry discovery.
     await expect(market.rows()).not.toHaveCount(0);
     await app.window.getByRole('textbox', { name: 'Search plugins' }).fill('E2E Dummy');
-    const titleRow = market.row('E2E Dummy');
-    await expect(titleRow).toBeVisible();
+    await expect(market.row('E2E Dummy')).toBeVisible();
 
-    // Button reads "Install" (not installed yet, compatible).
-    const button = market.rowButton('E2E Dummy');
-    await expect(button).toHaveText(/Install/);
-
-    // Click install → confirm full trust → downloads, verifies sha256 + Ed25519, stages to disk.
-    await button.click();
-    await market.confirmInstall();
-
-    await market.waitForInstalledDetail('E2E Dummy');
-
-    // Verify on disk via the installed-list IPC (returns a bare ExtensionEntry[]).
+    // Issue #1053: registry-channel releases are not entries of a seeded catalog, so a
+    // fresh install is refused in main before any download. Updates stay ungated.
+    const res = await market.ipc<{ ok: boolean; code?: string; message?: string }>('install', {
+      kind: 'marketplace',
+      id,
+    });
+    expect(res.ok).toBe(false);
+    expect(res.code).toBe('INSTALL_POLICY');
     const list = await market.ipc<Array<{ id: string }>>('list');
-    expect(list.some((e) => e.id === id)).toBe(true);
+    expect(list.some((e) => e.id === id)).toBe(false);
   });
 
   test('marketplaceList projects install state after a fresh boot', async ({ app, registry }) => {
@@ -86,15 +84,15 @@ test.describe('marketplace — integrity gates (signed registry)', () => {
   test('a tampered release is rejected by the install path', async ({ app }) => {
     const market = new MarketplacePage(app.window);
 
-    // Drive install for an id the registry doesn't actually offer → the engine
-    // can't resolve a release (NOT_FOUND). Proves install won't fabricate a
-    // release, and the typed failure surfaces rather than a silent success.
+    // Drive install for an id the registry doesn't actually offer. Policy (issue #1053)
+    // refuses any fresh registry-channel install before release resolution, so the typed
+    // failure surfaces rather than a silent success or a fabricated release.
     const bad = await market.ipc<{ ok: boolean; code?: string }>('install', {
       kind: 'marketplace',
       id: 'no-such-extension',
     });
     expect(bad.ok).toBe(false);
-    expect(bad.code).toBe('NOT_FOUND');
+    expect(bad.code).toBe('INSTALL_POLICY');
   });
 });
 
@@ -281,66 +279,28 @@ test.describe('marketplace — catalog sources from the on-disk store', () => {
     }
   });
 
-  test('adds a bare HTTPS Git catalog through Catalog Sources and persists its canonical identity', async ({ home }) => {
-    const fixtureDir = mkdtempSync(join(tmpdir(), 'zcc-marketplace-git-http-'));
-    const git = await startGitHttpServer(fixtureDir, [{
-      repoName: 'catalog',
-      files: {
-        'marketplace.json': JSON.stringify({
-          schemaVersion: 1,
-          name: 'https-git',
-          displayName: 'HTTPS Git catalog',
-          plugins: []
-        })
-      }
-    }]);
-    const source = git.bareUrlFor('catalog');
+  test('refuses a bare HTTPS Git catalog by policy and adds no catalog row', async ({ home }) => {
+    // Policy refuses every non-seeded catalog before any fetch, so the URL needs no server.
+    // Bare-HTTPS-git source parsing stays covered by marketplace-source.test.ts.
+    const source = 'https://catalog.example.test/org/catalog';
     const handle = await launchApp(home, {
-      caCertPath: git.caCertPath,
-      env: {
-        GIT_SSL_CAINFO: git.caCertPath,
-        ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
-        ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off'
-      }
+      env: { ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off' }
     });
     try {
       const market = new MarketplacePage(handle.window);
       await market.open();
       await market.openCatalogSources();
-      await handle.window.getByLabel('Marketplace catalog source').fill(source);
-      await handle.window.getByRole('button', { name: 'Add catalog' }).click();
-      await expect(market.catalogNames()).toHaveText(['HTTPS Git catalog'], { timeout: 45_000 });
+      await market.expectCustomCatalogRefused(source);
+      await expect(market.catalogNames()).toHaveCount(0);
 
       const catalogs = await handle.window.evaluate(() =>
         (window as unknown as {
-          cc: { marketplaces: { list: () => Promise<Array<{ source: string; sourceKind: string }>> } };
+          cc: { marketplaces: { list: () => Promise<Array<{ source: string }>> } };
         }).cc.marketplaces.list()
       );
-      expect(catalogs).toEqual([expect.objectContaining({ source: `git:${source}`, sourceKind: 'git' })]);
-      await handle.electron.close();
-
-      const relaunched = await launchApp(home, {
-        caCertPath: git.caCertPath,
-        env: {
-          GIT_SSL_CAINFO: git.caCertPath,
-          ZCC_OFFICIAL_MARKETPLACE_URL: 'off',
-          ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off'
-        }
-      });
-      try {
-        const persisted = await relaunched.window.evaluate(() =>
-          (window as unknown as {
-            cc: { marketplaces: { list: () => Promise<Array<{ source: string }>> } };
-          }).cc.marketplaces.list()
-        );
-        expect(persisted).toEqual([expect.objectContaining({ source: `git:${source}` })]);
-      } finally {
-        await relaunched.electron.close();
-      }
+      expect(catalogs.filter((row) => row.source.includes('catalog.example.test'))).toEqual([]);
     } finally {
       await handle.electron.close().catch(() => undefined);
-      await git.close();
-      rmSync(fixtureDir, { recursive: true, force: true });
     }
-  }, 90_000);
+  });
 });

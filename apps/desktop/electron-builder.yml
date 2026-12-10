@@ -54,6 +54,23 @@ extraResources:
   # Only zcc-cli is also copied to ~/.claude/skills at boot (skill-installer.ts).
   - from: apps/server/src/plugins/builtin-skills
     to: builtin-skills
+  - from: packages/ui
+    to: builtin-skills/create-cockpit/assets/zcc-ui
+    filter:
+      - package.json
+      - src/cockpit-canvas.tsx
+      - src/cockpit-canvas-model.ts
+      - src/cockpit-canvas-styles.ts
+      - src/cockpit-stencil.tsx
+      - src/use-cockpit-canvas.ts
+      - src/calendar-agenda.tsx
+      - src/calendar-source-client.ts
+      - src/calendar-timeline.ts
+      - src/use-calendar-sources.ts
+      - src/popover-picklist.tsx
+      - src/use-exclusive-popover.ts
+  - from: LICENSE.txt
+    to: builtin-skills/create-cockpit/assets/zcc-ui/LICENSE.txt
   # Maintainer-only skill (first-party harness authoring). Not injected into
   # user threads and not copied to ~/.claude/skills.
   - from: resources/harness-authoring-skill.md

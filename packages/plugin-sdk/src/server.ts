@@ -171,6 +171,8 @@ export interface PluginHttpResponse {
 }
 
 export interface PluginHttp {
+  /** Loopback URL for a route registered by this plugin, when the product server is listening. */
+  localUrl?(path: string): string | null;
   route(
     method: PluginHttpMethod,
     path: string,
@@ -379,6 +381,7 @@ export interface PluginSdkThreadSummary {
 }
 
 export interface PluginSdkThreadEventRow {
+  createdAt?: number;
   seq: number;
   type: string;
   payload: unknown;
@@ -386,6 +389,8 @@ export interface PluginSdkThreadEventRow {
 
 export interface PluginSdkThreadEventListArgs {
   threadId: string;
+  /** Read events strictly before this sequence. */
+  beforeSeq?: number;
   limit?: number;
   types?: readonly string[];
   order?: 'asc' | 'desc';

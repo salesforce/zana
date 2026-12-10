@@ -226,7 +226,7 @@ test('demo: define and launch a Squad', async ({ app }) => {
     await tap(page, page.getByRole('button', { name: 'Expand Web Squad to see agents' }));
     await beat(2000);
 
-    await caption('Launch: New agent → Squad, then describe the goal');
+    await caption('Launch: New Chat → Squad, then describe the goal');
     await tap(page, page.getByRole('link', { name: 'Back to app' }));
     await tap(page, page.getByTestId('nav-agents'));
     await tap(page, page.getByTestId('agents-board-new-thread').first());
@@ -251,11 +251,12 @@ test('demo: define and launch a Squad', async ({ app }) => {
     await caption('Flow view shows who is working and how work hands off');
     await tap(page, page.getByRole('button', { name: 'Squads view' }));
     const squads = page.getByRole('region', { name: 'Squads', exact: true });
-    await pick(page, squads.getByRole('button', { name: 'Project', exact: true }), 'Project', 'atlas-site');
+    await page.getByLabel('Filter agents', { exact: true }).fill('atlas-site');
     await tap(page, squads.getByRole('button', { name: 'Map', exact: true }));
     await expect(page.locator('svg.squad-flow-edges path.squad-flow-edge').first()).toBeVisible({ timeout: 30_000 });
     await beat(2600);
     await tap(page, page.getByRole('button', { name: 'Board view' }));
+    await tap(page, page.getByRole('button', { name: 'Clear filter', exact: true }));
 
     await caption('When the squad needs a decision, it asks you in the Inbox');
     await expect.poll(() => page.evaluate(async () => {

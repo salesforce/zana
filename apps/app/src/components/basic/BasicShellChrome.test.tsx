@@ -7,6 +7,8 @@ import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadListItem } from '../../thread-store.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUiModeSwitch, BasicUnsupportedDestination, MobileInterfaceView } from './BasicShellChrome.js';
+import type { ProfileShell } from '../work-modes/use-view-profiles.js';
+import { DEFAULT_VIEW } from '../../lib/view-profiles.js';
 import { getBasicUiMode, setBasicUiMode } from '../../lib/basic-ui.js';
 import zanaGlyph from '../../assets/zana-glyph.svg';
 import { MobileNavDismiss } from '../mobile-nav-context.js';
@@ -18,11 +20,13 @@ vi.mock('../../plugins/plugin-slots.js', () => ({ listNavPanels: () => slots.pan
 const data = vi.hoisted(() => ({ threads: [] as ThreadListItem[], loading: false, scoped: null as string | null, ensure: vi.fn(), remove: vi.fn(), upsert: vi.fn() }));
 const actions = vi.hoisted(() => ({
   archive: vi.fn(), unarchive: vi.fn(), pin: vi.fn(), unpin: vi.fn(), read: vi.fn(), unread: vi.fn(), rename: vi.fn(),
-  copy: vi.fn(), move: vi.fn(), toast: vi.fn()
+  copy: vi.fn(), move: vi.fn(), toast: vi.fn(), openNew: vi.fn(), leaveProject: vi.fn()
 }));
 vi.mock('../../store.js', () => ({
   useData: (selector: (state: unknown) => unknown) => selector({ projects: [{ id: 'p1', name: 'Personal' }, { id: 'p2', name: 'Website', color: '#2f81f7' }] }),
-  useUi: { getState: () => ({ pushToast: actions.toast }) },
+  useUi: Object.assign((selector: (state: unknown) => unknown) => selector({ enterProjectFocus: vi.fn() }), {
+    getState: () => ({ pushToast: actions.toast })
+  }),
   errorMessage: (error: Error) => error.message,
   SIDEBAR_MIN: 256, SIDEBAR_MAX: 480
 }));
@@ -31,11 +35,12 @@ vi.mock('../../thread-store.js', () => ({
   useThreads: Object.assign((selector: (state: unknown) => unknown) => selector(data), { getState: () => data }),
   onThreadArchived: (listener: () => void) => { archive.listeners.add(listener); return () => archive.listeners.delete(listener); }
 }));
-vi.mock('../../lib/product-client.js', () => ({ product: { threads: { ...actions, history: archive.history } } }));
+vi.mock('../../lib/product-client.js', () => ({ product: { threads: { ...actions, history: archive.history }, windows: { openNew: actions.openNew, leaveProject: actions.leaveProject } } }));
 vi.mock('../../lib/copy-text.js', () => ({ copyTextOrFail: actions.copy }));
 vi.mock('../../lib/session-move.js', () => ({ useSessionMove: { getState: () => ({ open: actions.move }) } }));
 vi.mock('../../hooks/useEnsureThreads.js', () => ({ useEnsureThreads: () => data.ensure() }));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [{ id: 'local', isPrimary: true }], primaryHost: (hosts: { id: string }[]) => hosts[0] }));
+vi.mock('../Sidebar.js', () => ({ useSidebarItems: () => ({ items: [], collapsed: false }) }));
 vi.mock('../../lib/windowScope.js', () => ({ getScopedProjectId: () => data.scoped }));
 
 function thread(id: string, patch: Partial<ThreadListItem> = {}): ThreadListItem {
@@ -70,6 +75,56 @@ it('shows the current interface view in mobile navigation and dismisses it after
 });
 
 describe('Basic conversation navigation', () => {
+  it('opens the primary assistant and reuses its conversation', async () => {
+    const open = vi.fn().mockResolvedValue('one');
+    slots.panels = [{
+      id: 'directory', pluginId: 'example', title: 'Bots', icon: 'Bot', generation: 1, component: () => null,
+      experimental_profileBots: { open, list: async () => [
+        { id: 'primary', name: 'Zana', projectId: 'p1', primaryInBasic: true, mainThreadId: 'one' }
+      ] }
+    }];
+    data.threads = [thread('one')];
+    const onNavigate = sidebar();
+    const assistant = await screen.findByRole('button', { name: 'Zana', exact: true });
+    const newChat = screen.getByRole('link', { name: 'New chat' });
+    expect(screen.queryByRole('link', { name: /Chat one/ })).toBeNull();
+    fireEvent.click(assistant);
+    await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/one'));
+    expect(assistant.getAttribute('aria-current')).toBe('page');
+    expect(open).toHaveBeenCalledWith('example', 'primary');
+    expect(onNavigate).toHaveBeenCalledOnce();
+    fireEvent.click(assistant);
+    expect(open).toHaveBeenCalledOnce();
+    fireEvent.click(newChat);
+    open.mockRejectedValueOnce(new Error('Assistant is offline'));
+    fireEvent.click(assistant);
+    expect((await screen.findByRole('alert')).textContent).toBe('Assistant is offline');
+    fireEvent.click(assistant);
+    await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/one'));
+  });
+  it('keeps the current chat when a pending Zana open finishes after navigation', async () => {
+    let finishOpen!: (threadId: string) => void;
+    const open = vi.fn().mockRejectedValueOnce('offline').mockReturnValueOnce(new Promise<string>(resolve => { finishOpen = resolve; }));
+    slots.panels = [{
+      id: 'directory', pluginId: 'example', title: 'Bots', icon: 'Bot', generation: 1, component: () => null,
+      experimental_profileBots: { open, list: async () => [
+        { id: 'primary', name: 'Zana', projectId: 'p1', primaryInBasic: true }
+      ] }
+    }];
+    const onNavigate = vi.fn();
+    render(<MemoryRouter><BasicConversationSidebar onNavigate={onNavigate} /><RouteProbe /><LinkToThread /></MemoryRouter>);
+    const assistant = await screen.findByRole('button', { name: 'Zana' });
+    fireEvent.click(assistant);
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not open the conversation.');
+    fireEvent.click(assistant);
+    expect(assistant.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(screen.getByRole('link', { name: 'Open thread directly' }));
+    await act(async () => { finishOpen('zana-home'); });
+    expect(screen.getByTestId('route').textContent).toBe('/threads/two');
+    expect(assistant.getAttribute('aria-busy')).toBe('false');
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
   it('keeps conversations collapsed after reopening the drawer and shows results during search', () => {
     data.threads = [thread('one'), thread('two', { title: 'Website outline' })];
     const drawer = (open: boolean) => <MemoryRouter><MobileNavDismiss.Provider value={() => {}}>
@@ -98,12 +153,23 @@ describe('Basic conversation navigation', () => {
     expect(screen.getByRole('link', { name: /Chat one/ })).toBeTruthy();
   });
 
-  it('omits New Window from the Basic desktop sidebar', () => {
+  it.each([null, 'p1'])('keeps desktop window controls in Basic (%s)', scopedProjectId => {
     vi.stubGlobal('cc', {});
+    actions.openNew.mockClear();
+    actions.leaveProject.mockClear();
     try {
+      data.scoped = scopedProjectId;
       setBasicUiMode('basic');
       sidebar();
-      expect(screen.queryByRole('button', { name: 'New Window' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'New Window' }));
+      expect(actions.openNew).toHaveBeenCalledExactlyOnceWith(scopedProjectId ?? undefined, 'basic');
+      const back = screen.queryByRole('button', { name: 'Back to all projects' });
+      if (scopedProjectId) {
+        fireEvent.click(back!);
+        expect(actions.leaveProject).toHaveBeenCalledExactlyOnceWith('home');
+      } else {
+        expect(back).toBeNull();
+      }
     } finally {
       vi.unstubAllGlobals();
     }
@@ -238,9 +304,9 @@ describe('Basic conversation navigation', () => {
     expect(rows.map(link => link.getAttribute('aria-label'))).toEqual(['Chat one, Personal', 'Design a homepage, Website, Working', 'Chat three, Website']);
     const personal = within(rows[0]!).getByText('Personal');
     const website = within(rows[1]!).getByText('Website');
-    expect(personal.style.getPropertyValue('--basic-chat-project-color')).toBe('');
+    expect(personal.className).toBe('basic-ui-chat-project');
     expect(website.className).toBe('basic-ui-chat-project');
-    expect(website.style.getPropertyValue('--basic-chat-project-color')).toBe('#2f81f7');
+    expect(website.getAttribute('style')).toBeNull();
     expect(within(rows[1]!).getByText('Working')).toBeTruthy();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '  WEBSITE  ' } });
     expect(screen.getAllByRole('link').filter(link => link.dataset.testid?.startsWith('basic-chat-row-'))).toHaveLength(2);
@@ -276,14 +342,25 @@ describe('Basic shell controls', () => {
     expect(basic.getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('starts the Basic sidebar with New chat and keeps the brand only in the Advanced handoff', () => {
+  it('puts New chat first, keeps project access in Basic and shows the brand in the Advanced handoff', () => {
     render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /><BasicUnsupportedDestination /></MemoryRouter>);
     const sidebar = screen.getByRole('complementary', { name: 'Conversations' });
-    expect(sidebar.firstElementChild).toBe(screen.getByRole('link', { name: 'New chat' }));
+    expect(sidebar.firstElementChild).toBe(within(sidebar).getByRole('link', { name: 'New chat' }));
+    expect(within(sidebar).getByRole('button', { name: 'Projects' })).toBeTruthy();
     expect(sidebar.querySelector('.zana-brand-icon')).toBeNull();
     const mark = document.querySelector('.basic-ui-unsupported > .zana-brand-icon') as HTMLElement;
     expect(mark.style.mask).toContain(zanaGlyph);
     expect(mark.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('puts project New chat first in a dedicated Basic project window', () => {
+    data.scoped = 'p2';
+    render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
+    const sidebar = screen.getByRole('complementary', { name: 'Conversations' });
+    const newChat = within(sidebar).getByRole('link', { name: 'New chat' });
+    expect(sidebar.firstElementChild).toBe(newChat);
+    expect(newChat.getAttribute('href')).toBe('/projects/p2/threads/new');
+    expect(within(sidebar).queryByRole('button', { name: 'Projects' })).toBeNull();
   });
 
   it.each<[string, string | null, string]>([
@@ -590,4 +667,43 @@ describe('Basic conversation row actions', () => {
     choose('Restore');
     await waitFor(() => expect(data.upsert).toHaveBeenCalledWith(thread('one')));
   });
+});
+
+it('opens Settings in Advanced without changing modes for modified clicks', () => {
+  setBasicUiMode('basic');
+  const onNavigate = sidebar();
+  const settings = screen.getByRole('link', { name: 'Settings' });
+  for (const options of [{ button: 1 }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }]) {
+    fireEvent.click(settings, options);
+    expect(getBasicUiMode()).toBe('basic');
+    expect(onNavigate).not.toHaveBeenCalled();
+  }
+  fireEvent.click(settings);
+  expect(getBasicUiMode()).toBe('advanced');
+  expect(onNavigate).toHaveBeenCalledOnce();
+  expect(screen.getByTestId('route').textContent).toBe('/settings');
+});
+
+it('shows the view’s bot collection in Basic and preserves the view when a bot opens', () => {
+  const botPanel: PluginNavPanelRegistration = {id: 'directory', pluginId: 'crew', title: 'Directory', icon: 'Bot', generation: 1,
+    component: () => null, experimental_profileBots: {list: async () => [], open: async () => 'home'},
+    experimental_basicSidebarSection: ({viewPins, openThread}) => <button onClick={() => openThread('home')}>Open {viewPins?.ids.join(',')}</button>};
+  slots.panels = [botPanel, {...botPanel, id: 'misc', experimental_profileBots: undefined, experimental_basicSidebarSection: () => <p>Other collection</p>}];
+  const profile = {...DEFAULT_VIEW, pinnedBots: [{contributorId: 'crew', botId: 'scout'}]};
+  const view = (visible: boolean) => {
+    const shell = {profile, profiles: [profile], modes: [], useProfileRail: true,
+      basicSections: visible ? [{ id: 'basic-section:crew/directory', panel: botPanel, Component: botPanel.experimental_basicSidebarSection }] : [],
+      destinations: [{id: 'collection:bots', label: 'Bots', section: 'bots', visible, available: true}], botDirectory: {providers: [botPanel], bots: [], loading: false, errors: [], refresh: vi.fn()}} as unknown as ProfileShell;
+    return <MemoryRouter><BasicConversationSidebar views={shell} onNavigate={vi.fn()} /><CurrentView/></MemoryRouter>;
+  };
+  function CurrentView() {
+    const location = useLocation();
+    return <output data-testid="active-view">{location.state?.viewProfileId} {location.pathname}</output>;
+  }
+  const mounted = render(view(false));
+  expect(screen.queryByRole('button', {name: 'Open scout'})).toBeNull();
+  mounted.rerender(view(true));
+  expect(screen.queryByText('Other collection')).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: 'Open scout'}));
+  expect(screen.getByTestId('active-view').textContent).toBe('default /threads/home');
 });

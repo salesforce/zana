@@ -961,7 +961,8 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   if (typeof input.hideSchedulelessProjects === 'boolean') {
     normalized.hideSchedulelessProjects = input.hideSchedulelessProjects;
   }
-  if (typeof input.customViewsEnabled === 'boolean') normalized.customViewsEnabled = input.customViewsEnabled;
+  // Older clients still read this retired experiment flag.
+  if (typeof input.customViewsEnabled === 'boolean') normalized.customViewsEnabled = true;
   if (input.viewProfilePreferences !== undefined) {
     const preferences = parseViewProfilePreferences(input.viewProfilePreferences);
     if (preferences) normalized.viewProfilePreferences = preferences;
@@ -1190,6 +1191,7 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   if (typeof input.providerServiceTiersDisabled === 'boolean') normalized.providerServiceTiersDisabled = input.providerServiceTiersDisabled;
   if (typeof input.pluginSafeMode === 'boolean') normalized.pluginSafeMode = input.pluginSafeMode;
   if (typeof input.pluginDevelopmentEnabled === 'boolean') normalized.pluginDevelopmentEnabled = input.pluginDevelopmentEnabled;
+  if (typeof input.pluginFolderInstallEnabled === 'boolean') normalized.pluginFolderInstallEnabled = input.pluginFolderInstallEnabled;
   if (typeof input.feedNoiseClassifierEnabled === 'boolean') {
     normalized.feedNoiseClassifierEnabled = input.feedNoiseClassifierEnabled;
   }

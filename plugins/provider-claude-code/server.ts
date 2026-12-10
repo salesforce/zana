@@ -11,7 +11,7 @@ function booleanSetting(
 /**
  * First-party Claude Code provider plugin. The declaration is the only source
  * of this provider: with the core catalog seed deleted, disabling this plugin
- * removes it. The host artifact is the Agent SDK bridge (`zcc.host`).
+ * removes it. The host artifact is the Claude CLI bridge (`zcc.host`).
  */
 export default function plugin(zcc: ZccPluginApi) {
   zcc.settings.define({

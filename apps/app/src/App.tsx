@@ -25,7 +25,7 @@ import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
 import { isBasicViewPage } from './lib/basic-view-page.js';
 import { Sidebar } from './components/Sidebar.js';
-import { profileBotSection, ProfileSetup, WorkModeSidebar, WorkModeSwitch, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
+import { profileBotSection, ProfileSetup, WorkModeSidebar, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
 import { ProfileBinding } from './components/work-modes/profile-binding.js';
 import { BasicConversationSidebar, BasicShellHeading, BasicUnsupportedDestination, MobileInterfaceView } from './components/basic/BasicShellChrome.js';
 import { isBasicUiRouteSupported, useBasicUi } from './lib/basic-ui.js';
@@ -59,6 +59,7 @@ import { ShortcutsHelp } from './components/ShortcutsHelp.js';
 import { AgentModalHost } from './components/AgentModalHost.js';
 import { ThreadModalHost } from './components/ThreadModalHost.js';
 import { SessionMoveDialog } from './components/SessionMoveDialog.js';
+import { BotReplyNotifications, useUnreadBotReplies } from './lib/bot-reply-notifications.js';
 import { QuickAccessDrawers } from './components/QuickAccessDrawers.js';
 import { HostInstallDrawer } from './components/HostInstallDrawer.js';
 import { Walkthrough } from './components/Walkthrough.js';
@@ -77,6 +78,9 @@ import { ExtensionConsent } from './components/ExtensionConsent.js';
 import { PluginContentScriptsHost } from './plugins/PluginContentScriptsHost.js';
 import { PluginThemesHost } from './plugins/PluginThemesHost.js';
 import { ModulePanelHost } from './modules/ModulePanelHost.js';
+import { ProjectAssetsView } from './views/project/ProjectAssetsView.js';
+import { useAssetUpdates } from './lib/project-assets.js';
+import { PROJECT_ASSETS_ROUTE_PATH } from './lib/route-paths.js';
 import { ModuleBackgroundHost } from './modules/ModuleBackgroundHost.js';
 import { useMergedModules } from './modules/index.js';
 import { initExtensionModules, reconcileExtensionModules } from './modules/loader.js';
@@ -91,6 +95,7 @@ import {
   useUi,
   usePersonas,
   useUnreadInboxCount,
+  useInboxScopeProjectId,
   useInbox,
   useInboxRead,
   useUpdates,
@@ -199,6 +204,7 @@ function AppRoutes({ suggestionsEnabled, profileSetup }: { suggestionsEnabled: b
   return (
     <>
       <Routes>
+        <Route path={PROJECT_ASSETS_ROUTE_PATH} element={<ProjectAssetsView />} />
         <Route path={APP_ROOT_ROUTE_PATH} element={null} />
         <Route path={SETUP_ROUTE_PATH} element={null} />
         <Route path={INBOX_ROUTE_PATH} element={null} />
@@ -256,6 +262,7 @@ export function App() {
 }
 
 function AppShell() {
+  useAssetUpdates();
   const basicUi = useBasicUi();
   const [basicSidebarCollapsed, setBasicSidebarCollapsed] = useState(false);
   const hasSetupPages = useSetupPages(s => s.pages.length > 0);
@@ -295,6 +302,8 @@ function AppShell() {
     if (nav === 'suggestions' && !suggestionsEnabled) useUi.getState().setNav('home');
   }, [nav, suggestionsEnabled]);
   const unreadInbox = useUnreadInboxCount();
+  const replyNotifications = useUnreadBotReplies(useInboxScopeProjectId());
+  const unreadNotifications = unreadInbox + replyNotifications.length;
   const notificationsOpen = useUi((s) => s.notificationsDrawerOpen);
   // Count only LIVE followed agents — the same intersection the drawer renders —
   // so the badge can't say "3" while the drawer shows "0" after a relaunch
@@ -310,10 +319,10 @@ function AppShell() {
   const modules = useMergedModules();
   const pluginAppsReconciled = usePluginAppModules(state => state.reconciled);
   const scopedProjectId = getScopedProjectId();
-  const customViewsEnabled = useData(state => state.customViewsEnabled);
-  const workModes = useWorkModes(customViewsEnabled && !scopedProjectId, pluginAppsReconciled, basicUi);
+  const workModes = useWorkModes(!scopedProjectId, pluginAppsReconciled, basicUi);
   const basicPageAvailable = isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
-  const basicUnsupported = basicUi && !basicPageAvailable;
+  const editingView = workModes.enabled && !!workModes.editor;
+  const basicUnsupported = basicUi && !basicPageAvailable && !editingView;
   const { isCompact, setDrawerOpen } = mobileNavigation;
   useEffect(() => {
     if (isCompact && workModes.editor) setDrawerOpen(false);
@@ -790,6 +799,7 @@ function AppShell() {
   const shellLayout = resolveShellLayout(nav, projectRailLocked);
   const titlebarProject = scopedProject ?? (projectRailLocked ? focusedProject : null);
   const { useProfileRail, enabled: profilesEnabled } = workModes;
+  const desktopViewMenu = profilesEnabled && !isCompact ? <WorkModeMenu {...workModes} /> : undefined;
   // Settings, plugin management and project focus have their own working navigation.
   // A plugin's content page in the Extensions hub can itself be a view destination.
   const showViewRail = useProfileRail && !scopedProject && !(focusedProject && projectRailLocked)
@@ -829,6 +839,7 @@ function AppShell() {
           onToggleNavigation={mobileNavigation.isCompact
             ? () => mobileNavigation.setDrawerOpen(!mobileNavigation.drawerOpen)
             : () => setBasicSidebarCollapsed(value => !value)} />}
+        {basicUi && desktopViewMenu}
         {mobileNavigation.isCompact && <MobileSettingsBack hidden={mobileNavigation.drawerOpen} />}
         {/* Keep portal targets mounted while independent viewport subscribers update. */}
         <div id={MOBILE_THREAD_TITLE_ID} className="mobile-thread-title-slot" />
@@ -838,17 +849,17 @@ function AppShell() {
             project={titlebarProject}
             profileHome={profilesEnabled ? workModes.home : undefined}
             profileId={profilesEnabled ? workModes.profile.id : undefined}
-            leading={profilesEnabled && !basicUi ? <WorkModeSwitch {...workModes} /> : undefined}
+            leading={basicUi ? undefined : desktopViewMenu}
           />
         ) : (<>
-          {profilesEnabled && !basicUi && !isCompact && <WorkModeSwitch {...workModes} />}
+          {!basicUi && desktopViewMenu}
           <ShellTitlebarTitle
             project={titlebarProject}
             label={titlebarLabel}
             compact={mobileNavigation.isCompact}
           />
         </>)}
-        {!mobileNavigation.isCompact && <TitlebarControls basic={basicUi} currentPageAvailable={basicPageAvailable} unread={unreadInbox}
+        {!mobileNavigation.isCompact && <TitlebarControls basic={basicUi} currentPageAvailable={basicPageAvailable} unread={unreadNotifications}
           favorites={favoriteCount} notificationsOpen={notificationsOpen}
           discoveryEnabled={projectsLoaded && !onboardingActive && !isScopedWindow()} />}
         <div id={MOBILE_THREAD_CONTROLS_ID} className="mobile-thread-controls-slot" />
@@ -872,9 +883,9 @@ function AppShell() {
             <button type="button" className="mobile-nav-notifications" onClick={() => {
               mobileNavigation.setDrawerOpen(false);
               useUi.getState().toggleNotificationsDrawer();
-            }} aria-label={unreadInbox > 0 ? `Notifications — ${unreadInbox} unread` : 'Notifications'}>
+            }} aria-label={unreadNotifications > 0 ? `Notifications — ${unreadNotifications} unread` : 'Notifications'}>
               <Bell size={18} aria-hidden="true" /> Notifications
-              {unreadInbox > 0 && <span className="nav-badge" aria-hidden="true">{unreadInbox > 99 ? '99+' : unreadInbox}</span>}
+              {unreadNotifications > 0 && <span className="nav-badge" aria-hidden="true">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}
             </button>
             <HelpToggle />
             <button type="button" className="mobile-nav-notifications" data-testid="mobile-help-videos" onClick={() => {
@@ -913,19 +924,18 @@ function AppShell() {
       </MobileAgentNavigation>
       </>}
       </MobileNavDrawer>
-      {profilesEnabled && (basicUi || isCompact) && <WorkModeEditor {...workModes} />}
       <MobileShellReporter unread={unreadInbox} />
-      {/* One persistent landmark. display:contents on .shell-main so route
-          panels still participate in the app-shell grid. Workspace stays
-          mounted (CSS-hidden) so the terminal portal always has its park
-          anchor. TerminalSurface must stay mounted across nav — this landmark
-          already does that; it must not sit beside the shell as a host node. */}
-      <main className="shell-main" inert={basicUnsupported || (mobileNavigation.isCompact && mobileNavigation.drawerOpen)}>
+      {/* Panels remain direct children so the collapsed grid and sheet styles still apply.
+          Keep them mounted while editing to preserve their content and native browser tabs. */}
+      <main className="shell-main" hidden={editingView} inert={basicUnsupported || editingView || (mobileNavigation.isCompact && mobileNavigation.drawerOpen)}>
         <HashNavigationScroll />
         <ProfileBinding.Provider value={profilesEnabled ? workModes.binding : undefined}>
           <AppRoutes suggestionsEnabled={suggestionsEnabled} profileSetup={workModes.showSetup ? <ProfileSetup shell={workModes} /> : undefined} />
         </ProfileBinding.Provider>
       </main>
+      {editingView && <div className="profile-editor-main" role="main" inert={mobileNavigation.isCompact && mobileNavigation.drawerOpen}>
+        <WorkModeEditor {...workModes} />
+      </div>}
       {basicUnsupported && <BasicUnsupportedDestination />}
       {/* The global Agents sidebar can open the shared launcher while no project
           workspace is mounted. Keep one host here for every non-project route;
@@ -965,7 +975,7 @@ function AppShell() {
       <AgentModalHost />
       <ThreadModalHost />
       <SessionMoveDialog />
-      <QuickAccessDrawers />
+      <BotReplyNotifications.Provider value={replyNotifications}><QuickAccessDrawers /></BotReplyNotifications.Provider>
       <HostInstallDrawer />
       <OnboardingHost />
       {!onboardingActive && <WalkthroughHost />}

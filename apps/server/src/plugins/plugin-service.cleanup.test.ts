@@ -80,7 +80,7 @@ it('does not block healthy plugin management when startup pruning encounters a l
 it('preserves the npm recovery failure when its fresh cache cleanup is locked', async () => {
   let installs = 0;
   service = createPluginService({ dataDir: root, bundledRoot: join(root, 'bundled'), hostVersion: '2.3.1', activationStabilizationMs: 0, spawnNpm: async (args, dir) => {
-    if (args[0] !== 'install') return { code: 0, stdout: '', stderr: '' };
+    if (args[0] !== 'add') return { code: 0, stdout: '', stderr: '' };
     if (++installs > 1) { locks.path = join(dir, '..', 'npm-recovery-cache'); return { code: 1, stdout: '', stderr: 'registry unavailable' }; }
     const packageRoot = join(dir, 'node_modules/remote-fixture'); mkdirSync(packageRoot, { recursive: true });
     writeFileSync(join(packageRoot, 'package.json'), JSON.stringify({ name: 'zcc-plugin-remote-fixture', version: '1.0.0',

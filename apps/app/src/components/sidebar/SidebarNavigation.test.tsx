@@ -50,6 +50,27 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('sidebar visibility and customization', () => {
+  it('keeps View More for actions and protects the View home from removal', () => {
+    const customizeView = vi.fn();
+    const save = vi.fn();
+    const order = items.map(item => item.id);
+    render(<MemoryRouter><SidebarRail className="sidebar" navAriaLabel="Desk" storageKey="view-profile/desk"
+      pinnedIds={[]} items={items}
+      profileNavigation={{ homeId: 'home', order, hidden: ['feed'], customize: customizeView, save }} /></MemoryRouter>);
+
+    more();
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Customize view', 'Report a bug']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Customize view' }));
+    expect(customizeView).toHaveBeenCalledOnce();
+
+    fireEvent.contextMenu(screen.getByTestId('nav-home'));
+    expect(screen.queryByRole('menuitem', { name: 'Remove from View' })).toBeNull();
+    fireEvent.contextMenu(screen.getByTestId('nav-inbox'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from View' }));
+    expect(save).toHaveBeenCalledWith(order, ['feed', 'inbox']);
+    expect(h.configSet).not.toHaveBeenCalled();
+  });
+
   it('repositions when late plugin destinations grow the popup or the viewport shrinks', () => {
     let height = 200;
     let resized!: () => void;
@@ -110,6 +131,23 @@ describe('sidebar visibility and customization', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  it('offers Report a bug in the More menu instead of the utility bar', () => {
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    render(<Rail />);
+    const bar = screen.getByLabelText('Sidebar utilities');
+    expect(within(bar).queryByRole('button', { name: 'Report a bug' })).toBeNull();
+    fireEvent.contextMenu(screen.getByTestId('nav-feed'), { clientX: 130, clientY: 240 });
+    expect(screen.queryByRole('menuitem', { name: 'Report a bug' })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    cleanup();
+    render(<Rail />);
+    more();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Report a bug' }));
+    expect(open).toHaveBeenCalledWith(expect.stringContaining('http'), '_blank', 'noopener');
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
   it('hides a destination by right-click and keeps it reachable through More', async () => {
     render(<Rail />);
     fireEvent.contextMenu(screen.getByTestId('nav-feed'), { clientX: 130, clientY: 240 });
@@ -125,16 +163,19 @@ describe('sidebar visibility and customization', () => {
   });
 
   it('restores checkbox visibility in the saved order, including pinned and disabled items', async () => {
-    useUi.setState({ sidebarNavOrder: ['home', 'inbox', 'history', 'feed', 'sample/panel', 'projects'] });
+    useUi.setState({
+      sidebarNavOrder: ['home', 'inbox', 'history', 'feed', 'sample/panel', 'projects'],
+      sidebarNavHidden: ['home']
+    });
     render(<Rail />);
     const dialog = customize();
-    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(5);
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(4);
     expect(within(dialog).queryByRole('button', { name: 'Reorder New Chat' })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Reorder Feed' })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Feed in sidebar' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Show New Chat in sidebar' }));
+    expect(screen.queryByRole('checkbox', { name: 'Show New Chat in sidebar' })).toBeNull();
     expect(screen.queryByTestId('nav-feed')).toBeNull();
-    expect(screen.queryByTestId('nav-home')).toBeNull();
+    expect(screen.getByTestId('nav-home').nextElementSibling?.contains(screen.getByTestId('sidebar-navigation'))).toBe(true);
     expect(screen.getByTestId('projects-section')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Feed in sidebar' }));
@@ -339,7 +380,7 @@ it('expands the compact rail directly into a visible borrowed section and preser
     const location = useLocation();
     return <><SidebarRail className="sidebar" navAriaLabel="Desk" railVariant={mode === 'rail' ? 'rail' : 'expanded'}
       storageKey="view-profile/desk" pinnedIds={[]} items={items}
-      profileNavigation={{ order: items.map(row => row.id), hidden: ['collection:bots'], customize: vi.fn(), save: vi.fn() }} />
+      profileNavigation={{ homeId: 'mode:sample/records/list', order: items.map(row => row.id), hidden: ['collection:bots'], customize: vi.fn(), save: vi.fn() }} />
       <output aria-label="Selected view">{location.state?.viewProfileId}</output></>;
   }
   useUi.setState({ sidebarMode: 'rail' });

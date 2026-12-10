@@ -83,8 +83,10 @@ function createBridgeProtocolAdapterForId(
       // Restore only host values named by the installed provider declaration;
       // inherited runtime variables are otherwise scrubbed before spawn.
       env: {
-        ...Object.fromEntries((bridgeLaunch.envPassthrough ?? []).flatMap(name =>
-          process.env[name] === undefined ? [] : [[name, process.env[name]!]])),
+        ...Object.fromEntries((bridgeLaunch.envPassthrough ?? []).flatMap(name => {
+          const value = process.env[name] ?? bridgeLaunch.envPassthroughDefaults?.[name];
+          return value === undefined ? [] : [[name, value]];
+        })),
         ...options.bridgeNodeEnv,
       },
     },

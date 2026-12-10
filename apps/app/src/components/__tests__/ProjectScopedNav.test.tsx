@@ -28,6 +28,7 @@ const h = vi.hoisted(() => {
     exitProjectFocus: vi.fn()
   };
   const data = {
+    projects: [] as Project[],
     goalsEnabled: false,
     followUpsEnabled: false,
     suggestionsEnabled: false
@@ -96,6 +97,7 @@ vi.mock('../../plugins/plugin-view-windows', () => ({
 vi.mock('../../lib/resolveIcon', () => ({
   resolveIcon: () => () => null
 }));
+vi.mock('../sidebar/SidebarAccountButton.js', () => ({ SidebarAccountButton: () => null }));
 vi.mock('../SidebarRail', async (importOriginal) => {
   const original = await importOriginal<typeof import('../SidebarRail.js')>();
   return {
@@ -161,7 +163,7 @@ describe('ProjectScopedNav matches the global sidebar chrome', () => {
     expect(h.railItems.find((item) => item.kind === 'row' && item.id === 'agents')).toMatchObject({ active: true });
   });
 
-  it.each(['focus', 'window'] as const)('pins New Chat before Inbox in the %s rail', (variant) => {
+  it.each(['focus', 'window'] as const)('pins New Chat above navigation in the %s rail', (variant) => {
     const markup = renderNav(<ProjectScopedNav project={project} variant={variant} />);
     const start = markup.indexOf('data-testid="project-nav-home"');
     expect(start).toBeGreaterThan(-1);
@@ -170,6 +172,7 @@ describe('ProjectScopedNav matches the global sidebar chrome', () => {
     expect(row).toContain('>New Chat<');
     expect(markup).not.toContain('data-sortable-nav-id="home"');
     expect(start).toBeLessThan(markup.indexOf('data-testid="project-nav-inbox"'));
+    expect(markup).not.toContain('sidebar-projects-shortcut');
   });
 
   it('keeps threads in the project tree when a thread-list plugin is active', () => {
@@ -193,7 +196,8 @@ describe('ProjectScopedNav matches the global sidebar chrome', () => {
     expect(markup).toContain('class="sidebar-resizer"');
     expect(markup).toContain('aria-label="Settings"');
     expect(markup).toContain('href="/projects/proj-1/settings"');
-    expect(markup).toContain('aria-label="Report a bug"');
+    expect(markup).not.toContain('aria-label="Report a bug"');
+    expect(markup).toContain('aria-label="More"');
     expect(markup).toContain('aria-label="New Window"');
     expect(markup).not.toContain('>Settings<');
     expect(markup).not.toContain('>Open in new window<');
@@ -279,7 +283,8 @@ describe('ProjectScopedNav matches the global sidebar chrome', () => {
     expect(markup).toContain('aria-label="New Window"');
     expect(markup).toContain('aria-label="Settings"');
     expect(markup).toContain('href="/projects/proj-1/settings"');
-    expect(markup).toContain('aria-label="Report a bug"');
+    expect(markup).not.toContain('aria-label="Report a bug"');
+    expect(markup).toContain('aria-label="More"');
     expect(markup).not.toContain('aria-label="Go back"');
     expect(markup).toContain('aria-label="Back to all projects"');
     expect(markup).toContain('title="Back to all projects"');

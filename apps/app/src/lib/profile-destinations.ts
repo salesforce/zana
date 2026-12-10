@@ -4,7 +4,7 @@ import type { AppModule } from '@zana-ai/zcc-extension-sdk/renderer';
 import { getAgentsRoutePath, getExtensionsHubPageRoutePath, getInboxRoutePath, getNavRoutePath, getNewThreadRoutePath, getPluginDetailRoutePath, getPluginPanelRoutePath, getPluginsRoutePath, getSchedulerRoutePath } from './route-paths.js';
 import { defaultGlobalSidebarOrder, NATIVE_PINNED_BOTS_ID, normalizeSidebarNavOrder, PINNED_SIDEBAR_NAV_IDS, PROFILE_PROJECTS_ID, PROJECTS_SECTION_SORT_ID } from '../components/sidebarNavOrder.js';
 import { STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
-import { ENGINEERING, PROFILE_SETUP, type ViewProfile } from './view-profiles.js';
+import { DEFAULT_VIEW, PROFILE_SETUP, type ViewProfile } from './view-profiles.js';
 import { pluginWorkModes, type PluginWorkMode } from './work-mode.js';
 
 export const PROFILE_BOTS_ID = 'collection:bots';
@@ -42,6 +42,7 @@ export interface ProfileDestination {
   section?: 'provider' | 'bots';
   group?: string;
   defaultVisible?: boolean;
+  defaultBasicHome?: boolean;
 }
 
 function modePages(profile: ViewProfile, owner: PluginWorkMode): ProfileDestination[] {
@@ -52,8 +53,10 @@ function modePages(profile: ViewProfile, owner: PluginWorkMode): ProfileDestinat
   return declared.map(page => {
     const id = modeDestinationId(profile.provider, owner.key, page.id);
     const href = registration.destinations ? pluginDestination(owner, page.id, connection) : owner.href;
+    const defaultBasicHome = own && page.id === registration.basicHome;
     return { id, label: page.label, icon: page.icon ?? owner.panel.icon, href: href ?? unavailableDestination(id),
-      available: !!href, visible: own && page.visible !== false, group: owner.panel.title, owner, localPageId: page.id };
+      available: !!href, visible: own && page.visible !== false, group: owner.panel.title, owner, localPageId: page.id,
+      ...(defaultBasicHome && { basic: true, defaultBasicHome }) };
   });
 }
 
@@ -71,41 +74,44 @@ export function profileDestinations(
   profile: ViewProfile, mode: PluginWorkMode | undefined, panels: readonly PluginNavPanelRegistration[], modules: readonly AppModule[],
   options?: { followUps: boolean; suggestions: boolean; nativeOrder?: unknown; nativeHidden?: readonly string[] },
 ): ProfileDestination[] {
-  const engineering = profile.provider === ENGINEERING.id;
+  const usesBuiltInPages = profile.provider === DEFAULT_VIEW.provider;
   const supplied: ProfileDestination[] = [];
-  const nativeEngineering = profile.id === ENGINEERING.id;
-  function add(id: string, label: string, icon: string, href?: string, visible = nativeEngineering, nativeId?: string, group = 'App') {
+  const nativeDefault = profile.id === DEFAULT_VIEW.id;
+  function add(id: string, label: string, icon: string, href?: string, visible = nativeDefault, nativeId?: string, group = 'App') {
     supplied.push({ id, label, icon, href, visible, nativeId, available: true, group });
   }
   if (mode) supplied.push(...modePages(profile, mode));
-  add('app:new', 'New Chat', 'SquarePen', getNewThreadRoutePath(), nativeEngineering, 'home');
-  add('app:inbox', 'Inbox', 'Inbox', getInboxRoutePath(), nativeEngineering, 'inbox');
-  add('app:agents', 'Agents', 'Bot', getAgentsRoutePath(), nativeEngineering, 'agents');
-  add('app:history', 'History', 'History', undefined, nativeEngineering, 'conversation-history');
-  add('app:scheduler', 'Scheduler', 'Clock', getSchedulerRoutePath(), nativeEngineering, 'scheduler');
-  add('app:plugins', 'Plugins', 'Blocks', getPluginsRoutePath(), nativeEngineering, 'extensions');
-  if (options?.followUps) add('app:followups', 'Follow-ups', 'MessageCircleQuestion', getNavRoutePath('followups'), nativeEngineering, 'followups');
-  if (options?.suggestions) add('app:suggestions', 'Next steps', 'Sparkles', getNavRoutePath('suggestions'), nativeEngineering, 'suggestions');
+  add('app:new', 'New Chat', 'SquarePen', getNewThreadRoutePath(), nativeDefault, 'home');
+  add('app:inbox', 'Inbox', 'Inbox', getInboxRoutePath(), nativeDefault, 'inbox');
+  add('app:agents', 'Agents', 'Bot', getAgentsRoutePath(), nativeDefault, 'agents');
+  add('app:history', 'History', 'History', undefined, nativeDefault, 'conversation-history');
+  add('app:scheduler', 'Scheduler', 'Clock', getSchedulerRoutePath(), nativeDefault, 'scheduler');
+  add('app:plugins', 'Plugins', 'Blocks', getPluginsRoutePath(), nativeDefault, 'extensions');
+  if (options?.followUps) add('app:followups', 'Follow-ups', 'MessageCircleQuestion', getNavRoutePath('followups'), nativeDefault, 'followups');
+  if (options?.suggestions) add('app:suggestions', 'Next steps', 'Sparkles', getNavRoutePath('suggestions'), nativeDefault, 'suggestions');
   const registered = new Set(panels.map(panel => panel.pluginId));
   const pluginNames = new Map(modules.map(module => [module.id, module.title]));
   const modes = pluginWorkModes(panels);
   for (const module of modules) {
     if (!module.panel || module.placement === 'settings' || module.projectTab?.global === false || registered.has(module.id) || 'loadError' in module && module.loadError) continue;
-    add('module:' + module.id, module.title, module.icon || 'Blocks', getNavRoutePath(module.id), nativeEngineering, module.id, 'Plugins');
+    add('module:' + module.id, module.title, module.icon || 'Blocks', getNavRoutePath(module.id), nativeDefault, module.id, 'Plugins');
   }
   for (const panel of panels) {
     if (panel.experimental_workMode && panel.placement === 'unlisted') continue;
     const path = panel.path ?? panel.id;
     const native = navPanelListsInSidebar(panel.placement);
+    const defaultBasicHome = panel.experimental_basicHomeFor === profile.id
+      || profile.id !== DEFAULT_VIEW.id && panel.experimental_basicHomeFor === profile.provider;
     const href = panel.placement === 'extensions' ? getExtensionsHubPageRoutePath({ pluginId: panel.pluginId, pageId: path })
       : getPluginPanelRoutePath({ pluginId: panel.pluginId, path });
-    supplied.push({ id: 'panel:' + panel.pluginId + '/' + panel.id, label: panel.title, icon: panel.icon, href,
-      visible: nativeEngineering && native, available: true, nativeId: native ? panel.pluginId + '/' + path : undefined,
+    supplied.push({ id: 'panel:' + panel.pluginId + '/' + panel.id, label: panel.experimental_profileBots ? panel.title + ' directory' : panel.title, icon: panel.icon, href,
+      visible: defaultBasicHome || (nativeDefault && native), available: true, nativeId: native ? panel.pluginId + '/' + path : undefined,
+      ...(defaultBasicHome ? { basic: true, defaultBasicHome } : {}),
       group: pluginNames.get(panel.pluginId) || 'Plugins', owner: modes.find(item => item.panel === panel) });
   }
   // Older saved views have no tree preference. Use their provider's starter default.
   const starter = STARTER_VIEW_PROFILES.find(template => template.provider === profile.provider);
-  const showProjects = engineering || !!starter?.destinations.find(row => row.id === PROFILE_PROJECTS_ID)?.visible;
+  const showProjects = usesBuiltInPages || !!starter?.destinations.find(row => row.id === PROFILE_PROJECTS_ID)?.visible;
   supplied.push({ id: PROFILE_PROJECTS_ID, label: 'Machines and Projects', icon: 'Monitor', available: true,
     visible: showProjects, nativeId: PROJECTS_SECTION_SORT_ID, group: 'App' });
   const others = modes.filter(owner => owner.key !== mode?.key);
@@ -119,7 +125,7 @@ export function profileDestinations(
     }
   }
   if (panels.some(panel => panel.experimental_profileBots) || profile.pinnedBots?.length) {
-    supplied.push({ id: PROFILE_BOTS_ID, label: 'Pinned bots', icon: 'Pin', available: true,
+    supplied.splice(supplied.findIndex(row => row.id === PROFILE_PROJECTS_ID), 0, { id: PROFILE_BOTS_ID, label: 'Bots', icon: 'Bot', available: true,
       visible: true, group: 'App', section: 'bots', nativeId: NATIVE_PINNED_BOTS_ID });
   }
   for (const row of supplied) row.defaultVisible = row.visible;
@@ -128,15 +134,20 @@ export function profileDestinations(
     const row = catalogue.get(id);
     catalogue.delete(id);
     const missingPlugin = viewDestinationPluginId(id);
-    return row ? { ...row, visible, basic } : { id, label: label ?? id, icon: 'Blocks', visible, basic, available: false,
-      href: missingPlugin ? getPluginDetailRoutePath(missingPlugin) : mode || engineering ? unavailableDestination(id) : PROFILE_SETUP };
+    return row ? { ...row, visible, basic: basic ?? row.basic } : { id, label: label ?? id, icon: 'Blocks', visible, basic, available: false,
+      href: missingPlugin ? getPluginDetailRoutePath(missingPlugin) : mode || usesBuiltInPages ? unavailableDestination(id) : PROFILE_SETUP };
   });
   const result = [...configured, ...catalogue.values()];
-  if (profile === ENGINEERING || (nativeEngineering && options?.nativeHidden)) {
+  if (!profile.destinations.some(row => row.id === PROFILE_BOTS_ID)) {
+    const bots = result.findIndex(row => row.id === PROFILE_BOTS_ID);
+    const projects = result.findIndex(row => row.id === PROFILE_PROJECTS_ID);
+    if (projects >= 0 && bots > projects) result.splice(projects, 0, ...result.splice(bots, 1));
+  }
+  if (profile === DEFAULT_VIEW || (nativeDefault && options?.nativeHidden)) {
     const native = new Map(result.filter(row => row.nativeId).map(row => [row.nativeId!, row]));
     const moduleIds = supplied.flatMap(row => row.id.startsWith('module:') && row.nativeId ? [row.nativeId] : []);
     const available = defaultGlobalSidebarOrder(moduleIds, panels).filter(id => native.has(id));
-    const order = normalizeSidebarNavOrder(options?.nativeOrder, available, PINNED_SIDEBAR_NAV_IDS, [NATIVE_PINNED_BOTS_ID]);
+    const order = normalizeSidebarNavOrder(options?.nativeOrder, available, PINNED_SIDEBAR_NAV_IDS);
     const pinned = new Set<string>(PINNED_SIDEBAR_NAV_IDS);
     const displayed = [...order.filter(id => pinned.has(id)), ...order.filter(id => !pinned.has(id))];
     return [...displayed.map(id => ({ ...native.get(id)!, visible: !options?.nativeHidden?.includes(id)

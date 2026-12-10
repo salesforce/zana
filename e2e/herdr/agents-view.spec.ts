@@ -101,14 +101,14 @@ test('One native Herdr hierarchy joins original Zana and Herdr CLI agents in pro
     }, { projectId, profile, title });
     const studioCli = await launch(studio.id, 'pi', studioTitle);
     const reviewCli = await launch(review.id, 'pi', reviewTitle);
-    await launch(studio.id, 'shell', shellTitle);
+    await launch(archive.id, 'shell', shellTitle);
     await win.evaluate(async ({ projectId, title }) => {
       const thread = await fetch('/api/v1/threads', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ projectId, providerId: 'fake', title, input: 'Review the storefront plan' }),
       });
       if (!thread.ok) throw Error(await thread.text());
-    }, { projectId: studio.id, title: threadTitle });
+    }, { projectId: archive.id, title: threadTitle });
 
     await navigate('/agents');
     const views = win.getByRole('group', { name: 'Agents view', exact: true }).filter({ visible: true });
@@ -184,7 +184,8 @@ test('One native Herdr hierarchy joins original Zana and Herdr CLI agents in pro
     };
 
     await onlyOneHierarchy();
-    for (const name of [studio.name, review.name, archive.name]) await expect.poll(() => railEntries('spaces')).toContain(name);
+    for (const name of [studio.name, review.name]) await expect.poll(() => railEntries('spaces')).toContain(name);
+    expect(await railEntries('spaces')).not.toContain(archive.name);
     for (const title of [studioTitle, reviewTitle, nativeTitle]) await expect.poll(() => railEntries('agents')).toContain(railTitle(title));
     expect((await readNativeRail(cells)).agents.filter(line => /\bpi$/.test(line))).toHaveLength(3);
     expect(await paintedContrast(app, panel, studio.name)).toBeGreaterThanOrEqual(3);
@@ -194,9 +195,16 @@ test('One native Herdr hierarchy joins original Zana and Herdr CLI agents in pro
     for (const name of ['Pane browser', 'New terminal', 'Choose terminal', 'Use in chat', 'Follow pane']) {
       await expect(button(name)).toHaveCount(0);
     }
-    await pickNative('spaces', archive.name);
-    await expect(cells).toContainText('No running CLI agents');
+    // Archive already has a shell and a conversation. Its first CLI agent adds
+    // the space, and closing that agent removes it while the shell is still open.
+    const archiveCli = await launch(archive.id, 'pi', 'Archive check');
+    await expect.poll(() => railEntries('spaces'), { timeout: 20_000 }).toContain(archive.name);
+    await win.evaluate(id => window.cc.terminals.close(id), archiveCli.id);
+    await expect.poll(() => railEntries('spaces'), { timeout: 20_000 }).not.toContain(archive.name);
+    expect(await railEntries('spaces')).toContain(studio.name);
+    expect(await railEntries('spaces')).toContain(review.name);
     expect(await projectShellIds()).toEqual(originalProjectShells);
+    await pickNative('spaces', studio.name);
     await checkDesktop(studioTitle, studio.id, studioCli, 'Review the cart');
     await checkDesktop(reviewTitle, review.id, reviewCli, 'Trace the stock update');
     await expect(win).toHaveURL(/\/agents$/);
@@ -277,8 +285,11 @@ test('One native Herdr hierarchy joins original Zana and Herdr CLI agents in pro
     await navigate('/projects/' + studio.id + '/herdr-preview');
     const full = win.getByRole('region', { name: 'Herdr', exact: true });
     await full.getByRole('button', { name: 'Shell only', exact: true }).click();
-    await expect(full.getByRole('button', { name: 'New terminal', exact: true })).toBeVisible();
-    await expect(full.getByRole('button', { name: 'Pane browser', exact: true })).toBeVisible();
+    await expect(full.getByRole('button', { name: 'Split right', exact: true })).toBeVisible();
+    await expect(full.getByRole('button', { name: 'Follow pane', exact: true })).toBeVisible();
+    for (const name of ['Pane browser', 'Choose terminal', 'New terminal']) {
+      await expect(full.getByRole('button', { name, exact: true })).toHaveCount(0);
+    }
   } finally {
     try { if (app) await closeApp(app.electron); }
     finally {

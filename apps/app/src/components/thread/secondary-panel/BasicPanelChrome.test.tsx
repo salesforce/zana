@@ -8,10 +8,10 @@ afterEach(cleanup);
 
 describe('Basic preview policy', () => {
   it.each(['file-preview', 'storage-preview', 'browser', 'plugin'])('supports contextual %s previews', kind => {
-    expect(basicPanelTabSupported(kind)).toBe(true);
+    expect(basicPanelTabSupported({ kind })).toBe(true);
   });
   it.each(['terminal', 'explorer', 'inbox', 'agent', 'new-tab', 'unknown'])('keeps %s in Advanced', kind => {
-    expect(basicPanelTabSupported(kind)).toBe(false);
+    expect(basicPanelTabSupported({ kind })).toBe(false);
   });
   it('allows files and plan pins but requires Advanced for changes or missing tabs', () => {
     const state = emptySecondaryPanelState();
@@ -29,6 +29,20 @@ function fixture(state: ThreadSecondaryPanelState, showInfo = true, showPlan = t
 }
 
 describe('Basic preview tabs', () => {
+  it('offers a bot reply tab in Basic without exposing ordinary agent tabs', () => {
+    const state: ThreadSecondaryPanelState = { ...emptySecondaryPanelState(), activeId: 'reply', tabs: [
+      { id: 'reply', kind: 'agent', title: 'Review follow-up', botReplySourceSeq: 12 },
+      { id: 'agent', kind: 'agent', title: 'Another agent' }
+    ] };
+    expect(basicPanelActiveSupported(state)).toBe(true);
+    expect(basicPanelActiveSupported({ ...state, activeId: 'agent' })).toBe(false);
+    const { callbacks } = fixture(state);
+    expect(screen.queryByRole('button', { name: 'Another agent' })).toBeNull();
+    const reply = screen.getByRole('button', { name: 'Review follow-up', exact: true });
+    expect(reply.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(reply);
+    expect(callbacks.onActivateTab).toHaveBeenCalledWith('reply');
+  });
   it('exposes results, maximize and hide without advanced launchers or closing hidden terminal tabs', () => {
     const state: ThreadSecondaryPanelState = { ...emptySecondaryPanelState(), activeId: 'report', tabs: [
       { id: 'report', kind: 'file-preview', title: 'Weekly update' }, { id: 'shell', kind: 'terminal', title: 'Shell' }
