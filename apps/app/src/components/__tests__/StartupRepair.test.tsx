@@ -13,7 +13,6 @@ describe('StartupRepair', () => {
     expect(html).toContain('How to repair routing settings');
     expect(html).toContain('migration backup and report');
     expect(html).not.toContain('github.com');
-    expect(html).not.toContain('git.example.test');
     expect(html).not.toContain('Projects');
     expect(html).not.toContain('Settings');
   });

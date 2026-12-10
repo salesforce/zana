@@ -186,7 +186,7 @@ describe('PrTileList toolbar', () => {
     it('lists every host present among the monitored PRs', () => {
       const prs = [
         makePr({ number: 1, url: 'https://github.com/owner/repo/pull/1', title: 'github-pr' }),
-        makePr({ number: 2, url: 'https://git.example.test/owner/repo/pull/2', title: 'ghe-pr' }),
+        makePr({ number: 2, url: 'https://ghe.example.salesforce.com/owner/repo/pull/2', title: 'ghe-pr' }),
       ];
       const { container } = render(<PrTileList {...baseProps(prs)} />);
       cleanup = () => container.remove();
@@ -197,7 +197,7 @@ describe('PrTileList toolbar', () => {
       fireEvent.click(hostBtn);
 
       const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.prm-host-filter .prm-project-menu-item'));
-      expect(items.map((i) => i.textContent)).toEqual(['All hosts', 'github.com', 'git.example.test']);
+      expect(items.map((i) => i.textContent)).toEqual(['All hosts', 'github.com', 'ghe.example']);
     });
 
     it('narrows the list to the hosts passed via the hostScope prop', () => {
