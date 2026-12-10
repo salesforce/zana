@@ -1260,7 +1260,7 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
   }
 });
 
-test('Basic opens the built-in Zana bot from above New chat', async ({ app }) => {
+test('Basic opens the built-in Zana bot from below New chat', async ({ app }) => {
   const page = app.window;
   await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
@@ -1269,7 +1269,7 @@ test('Basic opens the built-in Zana bot from above New chat', async ({ app }) =>
   const shortcut = sidebar.getByRole('button', { name: 'Zana', exact: true });
   const newChat = sidebar.getByRole('link', { name: 'New chat', exact: true });
   await expect(shortcut).toBeVisible();
-  await expect(shortcut.locator('xpath=following-sibling::*[1]')).toHaveText('New chat');
+  await expect(shortcut.locator('xpath=preceding-sibling::*[1]')).toHaveText('New chat');
   const light = await page.locator('html').getAttribute('data-theme') === 'light';
   const buttonBackground = light ? 'rgb(255, 255, 255)' : 'rgb(30, 30, 30)';
   await page.mouse.move(0, 0);
