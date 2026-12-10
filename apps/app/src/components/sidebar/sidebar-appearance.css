@@ -280,7 +280,7 @@
 }
 
 /* Assign a measurable viewport to collection lists that page their rows. */
-.sidebar-section-sortable[data-sidebar-collection-pane='limited']:has(> section > [data-sidebar-collection-intrinsic-height]) {
+.sidebar-section-sortable[data-sidebar-collection-pane='limited']:has(> section > [data-sidebar-collection-intrinsic-height]:not([data-sidebar-collection-fit-content])) {
   height: var(--sidebar-collection-height, auto);
 }
 
@@ -320,6 +320,10 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.sidebar-section-sortable[data-sidebar-collection-pane='limited'] > section > [data-sidebar-collection-fit-content][data-sidebar-collection-body] {
+  flex: 0 1 auto;
 }
 
 .basic-ui-conversations[data-sidebar-collection-split] [data-sidebar-collection-body] {
@@ -379,8 +383,12 @@
 }
 
 .sidebar-collection-divider:focus-visible {
+  outline: none;
+}
+
+.sidebar-collection-divider:focus-visible::after {
   outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 body:has(.sidebar-collection-divider[data-dragging]) {

@@ -617,6 +617,7 @@ const railListCss = `
 .bt-rail .bt-rail-count { color: var(--text-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .bt-rail .project-terminals { margin: 0 5px 0 11px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, var(--border) 75%, transparent); }
 .bt-rail .project-terminals[hidden] { display: none; }
+.bt-rail-body { flex-basis: var(--bt-rail-list-height, auto); }
 .bt-rail-list { display: grid; gap: 2px; max-height: min(45vh, 440px); overflow: auto; scrollbar-width: thin; }
 .bt-rail .bt-rail-more { min-height: var(--bt-rail-footer-height); padding: 3px 8px; border-radius: 4px; text-align: left; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .bt-rail .bt-rail-more:hover { background: var(--bg-elevated); }
@@ -767,10 +768,12 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
     if (sort === 'updated') return b.updatedAt - a.updatedAt;
     return pinRank(b) - pinRank(a);
   });
-  const { capacity, intrinsicHeight } = useBotRailSizing(expanded ? matches.length : 0, BASIC_BOT_LIMIT, bodyRef, listRef, footerRef);
+  const { capacity, intrinsicHeight, firstRowHeight, rowPitch } = useBotRailSizing(
+    expanded ? matches.length : 0, BASIC_BOT_LIMIT, bodyRef, listRef, footerRef, undefined, true
+  );
   const visible = matches.slice(0, Math.max(capacity, revealed));
   const remaining = matches.length - visible.length;
-  const canShowFewer = visible.length > capacity;
+  const canShowFewer = revealed > 0 && matches.length > 0;
   const paginationId = remaining > 0 || canShowFewer ? `${branchId}-pagination` : undefined;
 
   async function reload() {
@@ -825,9 +828,12 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
       setPinnedOnly(false);
       void refresh();
     }} />}
-    <div id={branchId} ref={bodyRef} className="project-terminals" data-sidebar-collection-body
+    <div id={branchId} ref={bodyRef} className="project-terminals bt-rail-body" data-sidebar-collection-body data-sidebar-collection-fit-content
       data-sidebar-collection-intrinsic-height={matches.length > 0 && intrinsicHeight > 0 ? intrinsicHeight : undefined}
-      style={matches.length > 0 && intrinsicHeight > 0 ? { flexBasis: intrinsicHeight } : undefined} hidden={!expanded}>
+      data-sidebar-collection-first-row-height={matches.length > 0 && firstRowHeight > 0 ? firstRowHeight : undefined}
+      data-sidebar-collection-revealed-height={canShowFewer && rowPitch > 0
+        ? firstRowHeight + (Math.min(revealed, matches.length) - 1) * rowPitch : undefined}
+      style={matches.length > 0 && intrinsicHeight > 0 ? { '--bt-rail-list-height': `${intrinsicHeight}px` } as CSSProperties : undefined} hidden={!expanded}>
       {error && <p className="bt-rail-note" role="alert">Couldn’t load bots. <button type="button" onClick={() => void refresh()}>Retry</button></p>}
       {openError && <p className="bt-rail-note" role="alert">{openError}</p>}
       {!error && !matches.length && <p className="bt-rail-note">{!loaded ? 'Loading bots…' : pinnedOnly ? 'No pinned bots.' : 'No bots yet.'}</p>}

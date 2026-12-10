@@ -34,8 +34,8 @@ it('responds to the body resize, exposes the full roster height, and stops obser
     const body = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLDivElement>(null);
     const footer = useRef<HTMLElement>(null);
-    const sizing = useBotRailSizing(total, 5, body, list, footer);
-    return <section data-sidebar-collection-pane="limited">
+    const sizing = useBotRailSizing(total, 5, body, list, footer, undefined, true);
+    return <section className="sidebar-section-sortable" data-sidebar-collection-pane="limited" data-testid="pane">
       <div ref={body} data-testid="body"><div ref={list} style={{ rowGap: '2px' }}>
         <div className="project-thread-row-wrap" data-testid="row" />
       </div></div>
@@ -53,6 +53,12 @@ it('responds to the body resize, exposes the full roster height, and stops obser
   act(measure);
   expect(screen.getByText('3 / 328')).toBeTruthy();
   height = 196;
+  act(measure);
+  expect(screen.getByText('6 / 328')).toBeTruthy();
+  const pane = screen.getByTestId('pane');
+  vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ height: 160 }));
+  pane.style.maxHeight = '226px';
+  height = 130;
   act(measure);
   expect(screen.getByText('6 / 328')).toBeTruthy();
   body.parentElement!.dataset.sidebarCollectionPane = 'fill';
