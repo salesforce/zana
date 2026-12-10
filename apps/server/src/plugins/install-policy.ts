@@ -1,4 +1,4 @@
-import { parseMarketplaceSource, marketplaceSourceDisplay } from './marketplace-source.js';
+import { parseMarketplaceSource, marketplaceSourceKey } from './marketplace-source.js';
 import {
   DEFAULT_OFFICIAL_MARKETPLACE_URL,
   resolveCommunityMarketplaceSource,
@@ -58,10 +58,23 @@ export class InstallPolicyError extends Error {
   }
 }
 
+/**
+ * Identity used to compare catalog sources. Git sources match on host + repo
+ * path + ref regardless of transport (https, ssh://git@, scp-style git@host:),
+ * `.git` suffix, trailing slash, or host case, so the same seeded repository
+ * still counts when a user's clone/remote uses the other form. Non-default
+ * ports stay part of the identity. Other kinds compare exactly.
+ */
 function canonical(raw: string | null | undefined): string | null {
   if (!raw) return null;
   try {
-    return marketplaceSourceDisplay(parseMarketplaceSource(raw));
+    const source = parseMarketplaceSource(raw);
+    if (source.kind !== 'git') return marketplaceSourceKey(source);
+    const url = new URL(source.url);
+    const path = url.pathname.replace(/\/+$/u, '').replace(/\.git$/iu, '');
+    const port = url.port ? `:${url.port}` : '';
+    const ref = source.ref === 'HEAD' ? '' : `@${source.ref}`;
+    return `git:${url.hostname.toLowerCase()}${port}${path}${ref}`;
   } catch {
     return null;
   }
