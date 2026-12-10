@@ -11,7 +11,7 @@ import {
   getInstalledViewProfileVersions, hasSavedProfile, installedViewProfileSources, installViewProfile,
   isLocalProfilePath, openProfileLocation, profileCatalogue, profileForAttention, profileLocation,
   profileRevision, readDefaultProfile, rememberProfileAttention, rememberProfileLocation, rememberWindowProfile,
-  localProfilePreferences, replaceLocalProfilePreferences, saveViewProfile, subscribeViewProfiles, uniqueProfileName
+  hiddenViewIds, localProfilePreferences, replaceLocalProfilePreferences, saveViewProfile, setViewHidden, subscribeViewProfiles, uniqueProfileName
 } from '../view-profiles.js';
 
 const panel: PluginNavPanelRegistration = { pluginId: 'records', generation: 1, id: 'cases', path: 'desk', title: 'Case desk', icon: 'Inbox',
@@ -301,4 +301,15 @@ it('isolates failing contribution callbacks and retains third-party dependency m
   expect(results.find(row=>row.id==='escape')?.available).toBe(false);
   expect(results.find(row=>row.id==='module:reports')?.label).toBe('Reports');
   expect(results.some(row=>row.id==='module:bad')).toBe(false);
+});
+
+
+it('restores switcher visibility from the desktop snapshot and keeps Default visible', () => {
+  replaceLocalProfilePreferences({ version: 2, entries: {}, hidden: { 'records/cases': true, 'records/other': false } });
+  expect(hiddenViewIds()).toEqual(new Set(['records/cases']));
+  expect(localProfilePreferences().hidden).toEqual({ 'records/cases': true });
+  expect(() => setViewHidden(DEFAULT_VIEW.id, true)).toThrow('cannot be hidden');
+  replaceLocalProfilePreferences({ version: 2, entries: {} });
+  expect(hiddenViewIds()).toEqual(new Set());
+  expect(localProfilePreferences().hidden).toBeUndefined();
 });

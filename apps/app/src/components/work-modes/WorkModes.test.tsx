@@ -583,3 +583,33 @@ it('returns to Manage Views after deleting the active personal View', async () =
   const manager = await screen.findByRole('region', { name: 'Manage Views' });
   expect(within(manager).queryByText('FDE')).toBeNull();
 });
+
+
+it('publishes installed Views after desktop hydration and refreshes the catalogue on focus', async () => {
+  const config = {
+    get: vi.fn(async () => ({ viewProfilePreferences: { version: 2, entries: {} } })),
+    set: vi.fn(),
+    onChanged: vi.fn(() => vi.fn()),
+  };
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal('cc', { config });
+  vi.stubGlobal('fetch', send);
+  try {
+    const view = mount();
+    await waitFor(() => expect(send).toHaveBeenCalledWith('/api/v1/views/catalogue', expect.objectContaining({ method: 'POST' })));
+    const [url, request] = send.mock.calls[0]!;
+    expect(url).toBe('/api/v1/views/catalogue');
+    expect(JSON.parse(String(request?.body)).views).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'default' }),
+      expect.objectContaining({ id: 'salesforce/sales', layout: expect.objectContaining({ name: 'Sales' }) }),
+    ]));
+    fireEvent.focus(window);
+    expect(send).toHaveBeenCalledTimes(2);
+    view.unmount();
+    expect(request?.signal?.aborted).toBe(true);
+    fireEvent.focus(window);
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
