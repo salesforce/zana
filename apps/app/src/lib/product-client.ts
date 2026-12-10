@@ -815,15 +815,17 @@ function httpProduct(): Pick<
       sendNextTurn: async (threadId: string, itemId: string) => {
         if (hasDesktopBridge()) return window.cc.threads.sendNextTurn(threadId, itemId);
         const path = `/threads/${encodeURIComponent(threadId)}/${itemId.startsWith('peer_') ? 'peer-messages' : 'next-turn'}`;
-        const queue = await apiJson<{ items: Array<{ id: string; text: string; status: string; updatedAt: number }> }>(path);
+        const queue = await apiJson<{ paused?: boolean; items: Array<{ id: string; text: string; status: string; updatedAt: number }> }>(path);
+        // The server's own paused flag decides; a stopped recipient is resumed by this confirmed send only.
+        const resume = itemId.startsWith('peer_') && queue.paused === true;
         const item = queue.items.find(row => row.id === itemId);
         if (!item || !(itemId.startsWith('peer_') ? ['pending'] : ['queued', 'failed']).includes(item.status)) throw new Error('Queued message is unavailable');
         const preview = item.text.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
-        if (!window.confirm(`${itemId.startsWith('peer_') ? 'Deliver this peer message using the recipient’s existing tools and permissions?' : 'Send this queued message now?'}\n\n${preview.slice(0, 240)}${preview.length > 240 ? '…' : ''}`)) {
+        if (!window.confirm(`${itemId.startsWith('peer_') ? (resume ? 'Resume this stopped thread and deliver this peer message using its existing tools and permissions?' : 'Deliver this peer message using the recipient’s existing tools and permissions?') : 'Send this queued message now?'}\n\n${preview.slice(0, 240)}${preview.length > 240 ? '…' : ''}`)) {
           throw new Error('Send now was cancelled');
         }
         return apiJson(`${path}/${encodeURIComponent(itemId)}/send`, {
-          method: 'POST', body: JSON.stringify({ confirmed: true, expectedUpdatedAt: item.updatedAt })
+          method: 'POST', body: JSON.stringify({ confirmed: true, expectedUpdatedAt: item.updatedAt, ...(resume ? { resume: true } : {}) })
         });
       },
       updateSettings: async (threadId, input) => {

@@ -9463,7 +9463,7 @@ export async function sendQueuedMessageNow(win: BrowserWindow, threadId: unknown
   }
   const threadPath = `api/v1/threads/${encodeURIComponent(threadId)}`;
   const queuePath = `${threadPath}/${peerReview ? 'peer-messages' : 'next-turn'}`;
-  async function selectedItem(): Promise<{ id: string; text: string; updatedAt: number; to?: string }> {
+  async function selectedItem(): Promise<{ id: string; text: string; updatedAt: number; to?: string; paused: boolean }> {
     const result = await readBounded(queuePath);
     if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true
       || !('items' in result) || !Array.isArray(result.items)) throw new Error('Queued send is unavailable');
@@ -9476,7 +9476,9 @@ export async function sendQueuedMessageNow(win: BrowserWindow, threadId: unknown
       || (peerReview && (!('to' in item) || typeof item.to !== 'string'))) {
       throw new Error('Queued message no longer exists');
     }
+    // Only the server's own paused flag can request a resume; the renderer never supplies it.
     return { id: item.id as string, text: item.text as string, updatedAt: item.updatedAt as number,
+      paused: peerReview && 'paused' in result && result.paused === true,
       ...(peerReview && 'to' in item ? { to: String(item.to) } : {}) };
   }
   const thread = await readBounded(threadPath);
@@ -9492,21 +9494,21 @@ export async function sendQueuedMessageNow(win: BrowserWindow, threadId: unknown
     return clean.length > max ? `${clean.slice(0, max)}...` : clean;
   };
   const confirmation = await dialog.showMessageBox(win, {
-    type: 'question', title: peerReview ? 'Deliver peer message?' : 'Send queued message now?',
+    type: 'question', title: peerReview ? (item.paused ? 'Resume thread and deliver peer message?' : 'Deliver peer message?') : 'Send queued message now?',
     message: peerReview ? `Deliver peer message to ${preview(item.to!, 80)}?` : `Send queued message to ${preview(thread.thread.title, 80) || 'Untitled thread'}?`,
-    detail: peerReview ? `Message: ${preview(item.text, 4000)}\n\nThis starts work using the recipient’s existing tools and permissions. Review the full message in the thread before confirming.` : `Message: ${preview(item.text, 240) || '(no text)'}\n\nThis can override a plugin dispatch wait.`,
-    buttons: ['Cancel', peerReview ? 'Deliver' : 'Send now'], defaultId: 0, cancelId: 0, noLink: true
+    detail: peerReview ? `Message: ${preview(item.text, 4000)}\n\n${item.paused ? 'This thread was stopped. Confirming resumes it. ' : ''}This starts work using the recipient’s existing tools and permissions. Review the full message in the thread before confirming.` : `Message: ${preview(item.text, 240) || '(no text)'}\n\nThis can override a plugin dispatch wait.`,
+    buttons: ['Cancel', peerReview ? (item.paused ? 'Resume and deliver' : 'Deliver') : 'Send now'], defaultId: 0, cancelId: 0, noLink: true
   });
   if (confirmation.response !== 1 || win.isDestroyed()) throw new Error('Send now was cancelled');
   const current = await selectedItem();
-  if (current.id !== item.id || current.updatedAt !== item.updatedAt || current.text !== item.text || current.to !== item.to) {
+  if (current.id !== item.id || current.updatedAt !== item.updatedAt || current.text !== item.text || current.to !== item.to || current.paused !== item.paused) {
     throw new Error('Queued message changed; confirm again');
   }
   const proof = signUiSend(ensureProductServerCredential(), threadId, item.id);
   const response = await fetch(new URL(`${queuePath}/${encodeURIComponent(item.id)}/send`, base), {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-zcc-ui-send-proof': proof },
-    body: JSON.stringify({ confirmed: true, expectedUpdatedAt: item.updatedAt }), signal: AbortSignal.timeout(15_000)
+    body: JSON.stringify({ confirmed: true, expectedUpdatedAt: item.updatedAt, ...(item.paused ? { resume: true } : {}) }), signal: AbortSignal.timeout(15_000)
   });
   const result = await response.json() as { ok?: boolean; error?: string; message?: string };
   if (!response.ok || result.ok !== true) throw new Error(result.message ?? result.error ?? 'Send now failed');

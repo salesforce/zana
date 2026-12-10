@@ -3,7 +3,7 @@ import { getConversationThread, isThreadQueueAutoSendPaused, listDeferredThreadM
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { ThreadCreateError } from '../../http/thread-create.js';
 import type { PeerCaller, ThreadPeer } from '../agents/peer-tool-contract.js';
-import { deferConversationSend } from './conversation-deferred-messages.js';
+import { deferConversationSend, resumeConversationQueue } from './conversation-deferred-messages.js';
 import { conversationThreadView } from './conversation-thread-view.js';
 import { PEER_RECEIVED_EVENT, writePeerEvent } from './thread-peer-directory.js';
 
@@ -128,7 +128,7 @@ export function markPeerDelivered(ctx: ProductHttpContext, item: PeerReview): vo
   });
   publish(ctx, item.ownerThreadId);
 }
-export async function reviewPeerMessage(ctx: ProductHttpContext, threadId: string, id: string, revision: number, decision: 'deliver' | 'discard'): Promise<void> {
+export async function reviewPeerMessage(ctx: ProductHttpContext, threadId: string, id: string, revision: number, decision: 'deliver' | 'discard', options: { resumeStopped?: boolean } = {}): Promise<void> {
   const item = getPeerReview(ctx, id);
   if (!item || item.ownerThreadId !== threadId) throw new ThreadCreateError(404, 'unknown_peer_message', 'Peer message is unavailable.');
   if (item.status === 'delivered' && decision === 'deliver' || item.status === 'discarded' && decision === 'discard') return;
@@ -145,8 +145,13 @@ export async function reviewPeerMessage(ctx: ProductHttpContext, threadId: strin
     const source = getConversationThread(ctx.db, item.sender.sessionId);
     if (!source || source.archivedAt !== null || source.visibility !== 'visible' || source.projectId !== item.projectId) throw failure('Sender is no longer available.');
   }
-  if (item.recipient.kind === 'thread' && (owner.status === 'stopping' || isThreadQueueAutoSendPaused(ctx.db, threadId))) {
-    throw failure('Recipient stopped. Resume it explicitly, then review this message again.');
+  if (item.recipient.kind === 'thread' && owner.status === 'stopping') {
+    throw failure('Recipient is still stopping. Try again in a moment.');
+  }
+  if (item.recipient.kind === 'thread' && isThreadQueueAutoSendPaused(ctx.db, threadId)) {
+    // Only the caller that verified a user confirmation passes resumeStopped; a peer or agent never does.
+    if (options.resumeStopped !== true) throw failure('Recipient stopped. Resume it explicitly, then review this message again.');
+    resumeConversationQueue(ctx, threadId);
   }
   const generation = ctx.config.getConfig().threadCommunicationGeneration ?? 0;
   ctx.db.transaction(() => {
