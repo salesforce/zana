@@ -41,6 +41,12 @@ describe('org-string-scan PR workflow (#1118)', () => {
     expect(withSecret[0].run).toContain('--range');
   });
 
+  it('scans from the merge base so a stale base sha cannot trip the strict commit cap', () => {
+    const step = pr.jobs.scan.steps.find((s) => s.run?.includes('--range'));
+    expect(step?.run).toMatch(/git merge-base "\$\{BASE_SHA\}" "\$\{HEAD_SHA\}"/);
+    expect(step?.run).not.toMatch(/--range "\$\{BASE_SHA\}\.\./);
+  });
+
   it('scans in strict mode so an incomplete scan cannot pass', () => {
     expect(runs(pr.jobs.scan)).toContain('ZANA_ORG_SCAN_STRICT=1');
     expect(runs(fork.jobs['scan-fork'])).toContain('ZANA_ORG_SCAN_STRICT=1');
