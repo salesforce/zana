@@ -190,8 +190,8 @@ Override or disable this catalog independently with
 ## Internal marketplace (Salesforce)
 
 Salesforce-internal plugins remain seeded automatically from
-[`chatbots/zana-internal-marketplace`](https://git.soma.salesforce.com/chatbots/zana-internal-marketplace)
-on git.soma. Salesforce controls access through its existing Git authentication
+the internal marketplace repository (ask your administrator for its location)
+on the internal Git host. Salesforce controls access through its existing Git authentication
 and employee access policies. Adding the public catalog does not grant access
 to the internal repository or replace an existing internal catalog.
 

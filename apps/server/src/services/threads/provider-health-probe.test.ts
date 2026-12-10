@@ -194,7 +194,7 @@ describe('probeInstalledProviderHealth', () => {
         if (command.providerId === FIXTURE_ID) return healthResult('not_installed');
         return healthResult('ready');
       }),
-      hostId: 'sfwork',
+      hostId: 'example-user',
       artifacts
     });
     expect(result[FIXTURE_ID]).toBe(false);

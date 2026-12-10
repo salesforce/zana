@@ -630,7 +630,7 @@ describe('golden argv — codex scoped hook trust', () => {
     mgr.setMcpBaseUrl(MCP_BASE);
     mgr.create({
       projectId: 'proj1', profile: 'codex', cwd: '/tmp/work', cols: 80, rows: 24, config: BASE_CONFIG,
-      remote: { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' },
+      remote: { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' },
       nativeToolPolicyRequired: false
     });
     const remoteCmd = spawns[0]!.args.join(' ');
@@ -689,7 +689,7 @@ describe('golden command — remote buildRemoteCmd matrix', () => {
     spawns.length = 0;
   });
 
-  const remote: ProjectRemote = { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' };
+  const remote: ProjectRemote = { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' };
 
   for (const profile of PROFILES.filter((profile) => !profile.startsWith('afcode'))) {
     for (const layer of LAYERS) {
@@ -796,7 +796,7 @@ describe('inherited parent-session callback env', () => {
       mgr.setMcpBaseUrl(MCP_BASE);
       mgr.create({
         projectId: 'proj1', profile: 'claude', cwd: '/tmp/work', cols: 80, rows: 24, config: BASE_CONFIG,
-        remote: { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' },
+        remote: { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' },
         ...(skillSettings ? { skillSettings } : {})
       });
       return (spawns[spawns.length - 1]!.args as string[]).join(' ');
@@ -811,7 +811,7 @@ describe('inherited parent-session callback env', () => {
       mgr.setMcpBaseUrl(MCP_BASE);
       mgr.create({
         projectId: 'proj1', profile: 'codex', cwd: '/tmp/work', cols: 80, rows: 24, config: BASE_CONFIG,
-        remote: { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' }
+        remote: { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' }
       });
       const call = spawns[spawns.length - 1]!;
       expect(call.command).toBe('ssh');

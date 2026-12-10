@@ -19,7 +19,7 @@ import {
 } from "../src/timeline-view.js";
 
 /**
- * Frame-by-frame progression test. The frames mirror Michael's
+ * Frame-by-frame progression test. The frames mirror the design's
  * `plans/timeline-rows.md` example: a turn that starts with a user message,
  * accumulates exploration work, has the exploration bundle displaced when a
  * file edit lands, and finally collapses into a step-summary at the next

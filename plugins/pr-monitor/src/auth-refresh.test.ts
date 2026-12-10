@@ -89,7 +89,7 @@ describe('auth/identity refresh (AC-ORG-5.4, AC-PPL-4.4/5.1)', () => {
     // (still one identity) — only Re-discover pulls the new one in.
     vi.mocked(getAuthHosts).mockResolvedValue([
       { host: 'github.com', login: 'alice', apiBaseUrl: 'https://api.github.com', active: true },
-      { host: 'git.soma', login: 'alice-ent', apiBaseUrl: 'https://git.soma/api/v3', active: false },
+      { host: 'git.example.test', login: 'alice-ent', apiBaseUrl: 'https://git.example.test/api/v3', active: false },
     ]);
     const stillStale = await module.getAuthor();
     expect(stillStale.author?.identities).toHaveLength(1);
@@ -98,7 +98,7 @@ describe('auth/identity refresh (AC-ORG-5.4, AC-PPL-4.4/5.1)', () => {
     expect(res.ok).toBe(true);
 
     const after = await module.getAuthor();
-    expect(after.author?.identities.map((i) => i.host).sort()).toEqual(['git.soma', 'github.com']);
-    expect(after.author?.identities.find((i) => i.host === 'git.soma')?.login).toBe('alice-ent');
+    expect(after.author?.identities.map((i) => i.host).sort()).toEqual(['git.example.test', 'github.com']);
+    expect(after.author?.identities.find((i) => i.host === 'git.example.test')?.login).toBe('alice-ent');
   });
 });

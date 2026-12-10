@@ -230,9 +230,9 @@ export function computeClosedStatus(
  * for an unrecognized shape so callers can short-circuit to 'closed-abandoned'
  * rather than throwing.
  *
- * e.g. https://gitcore.soma.salesforce.com/core-2206/core-262-public/pull/109504
- *   -> { host: 'gitcore.soma.salesforce.com', owner: 'core-2206',
- *        repo: 'core-262-public', number: '109504' }
+ * e.g. https://gitcore.example.test/example-org/example-repo/pull/109504
+ *   -> { host: 'gitcore.example.test', owner: 'example-org',
+ *        repo: 'example-repo', number: '109504' }
  */
 export function parsePrUrl(url: string): { host: string; owner: string; repo: string; number: string } | null {
   const m = /^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec((url ?? '').trim());

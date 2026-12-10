@@ -56,9 +56,9 @@ describe('account navigation', () => {
   it('refreshes sign-in and sign-out state when the tab returns or the route changes', async () => {
     const { rerender } = render(createElement(Nav));
     await screen.findByRole('link', { name: 'Log in' });
-    fetchMock.mockResolvedValue(reply({ username: 'grebmann1' }));
+    fetchMock.mockResolvedValue(reply({ username: 'example-user' }));
     fireEvent.focus(window);
-    await screen.findByRole('link', { name: 'Dashboard · grebmann1' });
+    await screen.findByRole('link', { name: 'Dashboard · example-user' });
     fetchMock.mockResolvedValue(reply(null));
     fireEvent(window, new Event('pageshow'));
     await screen.findByRole('link', { name: 'Log in' });
@@ -127,14 +127,14 @@ describe('account navigation', () => {
 
   it('keeps the shared account button on Connect and marks it as the current destination on both layouts', async () => {
     route.path = '/connect/';
-    fetchMock.mockResolvedValue(reply({ username: 'grebmann1' }));
+    fetchMock.mockResolvedValue(reply({ username: 'example-user' }));
     render(createElement(Nav));
-    const account = await screen.findByRole('link', { name: 'Dashboard · grebmann1' });
+    const account = await screen.findByRole('link', { name: 'Dashboard · example-user' });
     expect(account.getAttribute('aria-current')).toBe('page');
     expect(account.previousElementSibling?.textContent).toBe('Download');
     expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
-    for (const link of screen.getAllByRole('link', { name: 'Dashboard · grebmann1' })) {
+    for (const link of screen.getAllByRole('link', { name: 'Dashboard · example-user' })) {
       expect(link.getAttribute('aria-current')).toBe('page');
     }
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -152,9 +152,9 @@ describe('account navigation', () => {
   });
 
   it('preserves the header structure when moving between the homepage and dashboard', async () => {
-    fetchMock.mockResolvedValue(reply({ username: 'grebmann1' }));
+    fetchMock.mockResolvedValue(reply({ username: 'example-user' }));
     const { rerender } = render(createElement(Nav));
-    await screen.findByRole('link', { name: 'Dashboard · grebmann1' });
+    await screen.findByRole('link', { name: 'Dashboard · example-user' });
     const header = screen.getByRole('navigation');
     const brand = header.querySelector('.brand')!.outerHTML;
     const destinations = [...header.querySelectorAll('a')].map(link => [link.getAttribute('href'), link.textContent]);

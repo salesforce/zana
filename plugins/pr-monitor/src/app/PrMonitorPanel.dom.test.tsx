@@ -683,7 +683,7 @@ describe('PrMonitorPanel sync-health clue + Remove/Keep prompt (R-REPO-013/015/0
 
   it('AC-REPO-13.5: a disconnected host shows ONE clue with an Open Settings action', async () => {
     const { host } = makeStatefulHost({
-      health: { ...EMPTY_SYNC_HEALTH, disconnectedHosts: ['github.com'], outageHosts: ['git.soma'] },
+      health: { ...EMPTY_SYNC_HEALTH, disconnectedHosts: ['github.com'], outageHosts: ['git.example.test'] },
     });
     const container = mount(host);
     await flush();

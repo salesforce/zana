@@ -7,7 +7,7 @@ test.use({ isolateBundledCatalog: true, launchEnv: { ZCC_FAKE_PROVIDER: '1' } })
 
 test('remote daemon installation uses the notification panel styling with bounded logs and readable errors', async ({ app }, testInfo) => {
   const win = app.window;
-  const target = 'sfwork@remote-machine-with-a-long-name.example.invalid';
+  const target = 'example-user@remote-machine-with-a-long-name.example.invalid';
   const error = `${target}: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).`;
   const command = 'ssh remote-machine zcc-host join';
   await win.route('**/api/v1/hosts', route => route.fulfill({ json: [{

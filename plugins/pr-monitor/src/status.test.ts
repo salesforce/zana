@@ -314,12 +314,12 @@ describe('SYNC_RE (Salesforce workflow detection)', () => {
 
 describe('parsePrUrl', () => {
   it('parses a gitcore URL', () => {
-    const url = 'https://gitcore.soma.salesforce.com/core-2206/core-262-public/pull/109504';
+    const url = 'https://gitcore.example.test/example-org/example-repo/pull/109504';
     const parsed = parsePrUrl(url);
     expect(parsed).toEqual({
-      host: 'gitcore.soma.salesforce.com',
-      owner: 'core-2206',
-      repo: 'core-262-public',
+      host: 'gitcore.example.test',
+      owner: 'example-org',
+      repo: 'example-repo',
       number: '109504',
     });
   });

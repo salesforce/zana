@@ -19,11 +19,11 @@ describe('SshHostProviderRegistry', () => {
   it('only forwards valid structured host fields across the extension boundary', () => {
     expect(
       asSshHosts([
-        { alias: 'workspace', hostname: 'host', user: 'sfwork', proxyJump: 'bastion', ignored: 'x' },
+        { alias: 'workspace', hostname: 'host', user: 'example-user', proxyJump: 'bastion', ignored: 'x' },
         { hostname: 'missing-alias' },
         'not-an-object'
       ])
-    ).toEqual([{ alias: 'workspace', hostname: 'host', user: 'sfwork', proxyJump: 'bastion' }]);
+    ).toEqual([{ alias: 'workspace', hostname: 'host', user: 'example-user', proxyJump: 'bastion' }]);
   });
 
   it('fails closed for malformed provider sync responses', () => {
@@ -39,13 +39,13 @@ describe('SshHostProviderRegistry', () => {
       mergeSshHosts(
         [
           { alias: 'github.com' },
-          { alias: 'workspace', hostname: 'stale', user: 'sfwork' }
+          { alias: 'workspace', hostname: 'stale', user: 'example-user' }
         ],
-        [{ alias: 'workspace', hostname: 'fresh', user: 'sfwork' }]
+        [{ alias: 'workspace', hostname: 'fresh', user: 'example-user' }]
       )
     ).toEqual([
       { alias: 'github.com' },
-      { alias: 'workspace', hostname: 'fresh', user: 'sfwork' }
+      { alias: 'workspace', hostname: 'fresh', user: 'example-user' }
     ]);
   });
 });

@@ -1,6 +1,6 @@
 /**
  * "Host" filter picker (R-LIST-027) — the toolbar dropdown that narrows the PR
- * list to one or more git hosts (e.g. `github.com`, `git.soma.salesforce.com`).
+ * list to one or more git hosts (e.g. `github.com`, `git.example.test`).
  * Presentation-only: unlike {@link SyncFilterMenu}'s repository scope, this
  * filter never changes what a sync re-checks — it only narrows what's shown.
  *

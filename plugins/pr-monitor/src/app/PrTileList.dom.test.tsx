@@ -186,7 +186,7 @@ describe('PrTileList toolbar', () => {
     it('lists every host present among the monitored PRs', () => {
       const prs = [
         makePr({ number: 1, url: 'https://github.com/owner/repo/pull/1', title: 'github-pr' }),
-        makePr({ number: 2, url: 'https://git.soma.salesforce.com/owner/repo/pull/2', title: 'ghe-pr' }),
+        makePr({ number: 2, url: 'https://git.example.test/owner/repo/pull/2', title: 'ghe-pr' }),
       ];
       const { container } = render(<PrTileList {...baseProps(prs)} />);
       cleanup = () => container.remove();
@@ -197,15 +197,15 @@ describe('PrTileList toolbar', () => {
       fireEvent.click(hostBtn);
 
       const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.prm-host-filter .prm-project-menu-item'));
-      expect(items.map((i) => i.textContent)).toEqual(['All hosts', 'github.com', 'git.soma']);
+      expect(items.map((i) => i.textContent)).toEqual(['All hosts', 'github.com', 'git.example.test']);
     });
 
     it('narrows the list to the hosts passed via the hostScope prop', () => {
       const prs = [
         makePr({ number: 1, url: 'https://github.com/owner/repo/pull/1', title: 'github-pr' }),
-        makePr({ number: 2, url: 'https://git.soma.salesforce.com/owner/repo/pull/2', title: 'ghe-pr' }),
+        makePr({ number: 2, url: 'https://git.example.test/owner/repo/pull/2', title: 'ghe-pr' }),
       ];
-      const { container } = render(<PrTileList {...baseProps(prs, { hostScope: ['git.soma.salesforce.com'] })} />);
+      const { container } = render(<PrTileList {...baseProps(prs, { hostScope: ['git.example.test'] })} />);
       cleanup = () => container.remove();
 
       const titles = Array.from(container.querySelectorAll('.prm-tile-title')).map((t) => t.textContent);
@@ -216,7 +216,7 @@ describe('PrTileList toolbar', () => {
     it('emits onHostScopeChange when toggling a host, without closing the menu', () => {
       const prs = [
         makePr({ number: 1, url: 'https://github.com/owner/repo/pull/1' }),
-        makePr({ number: 2, url: 'https://git.soma.salesforce.com/owner/repo/pull/2' }),
+        makePr({ number: 2, url: 'https://git.example.test/owner/repo/pull/2' }),
       ];
       const calls: string[][] = [];
       const { container } = render(
@@ -244,7 +244,7 @@ describe('PrTileList toolbar', () => {
     it('reflects the host-scoped set in tab counts and the shown count', () => {
       const prs = [
         makePr({ number: 1, url: 'https://github.com/owner/repo/pull/1' }),
-        makePr({ number: 2, url: 'https://git.soma.salesforce.com/owner/repo/pull/2' }),
+        makePr({ number: 2, url: 'https://git.example.test/owner/repo/pull/2' }),
       ];
       const { container } = render(<PrTileList {...baseProps(prs, { hostScope: ['github.com'] })} />);
       cleanup = () => container.remove();

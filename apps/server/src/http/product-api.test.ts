@@ -498,7 +498,7 @@ describe('product HTTP', () => {
         capabilities
       })
     );
-    server.ctx.hostHub.resolveHostId = (hostId?: string) => hostId ?? 'sfwork';
+    server.ctx.hostHub.resolveHostId = (hostId?: string) => hostId ?? 'example-user';
     server.ctx.hostHub.callHostOnlineRpc = async (input: { command: { type: string } }) => {
       if (input.command.type === 'provider.status') {
         return {
@@ -533,7 +533,7 @@ describe('product HTTP', () => {
       throw new Error(`unexpected ${input.command.type}`);
     };
 
-    const execution = await fetch(`${server.url}api/v1/system/execution-options?hostId=sfwork`);
+    const execution = await fetch(`${server.url}api/v1/system/execution-options?hostId=example-user`);
     expect(execution.status).toBe(200);
     const options = await execution.json() as { providers: Array<{ id: string }> };
     expect(options.providers.map((row) => row.id)).toContain('claude-code');
@@ -763,7 +763,7 @@ describe('product HTTP', () => {
         capabilities
       })
     );
-    server.ctx.hostHub.resolveHostId = (hostId?: string) => hostId ?? 'sfwork';
+    server.ctx.hostHub.resolveHostId = (hostId?: string) => hostId ?? 'example-user';
     server.ctx.hostHub.callHostOnlineRpc = async (input: { command: { type: string } }) => {
       if (input.command.type === 'provider.status') {
         return {
@@ -789,7 +789,7 @@ describe('product HTTP', () => {
       throw new Error(`unexpected ${input.command.type}`);
     };
 
-    const execution = await fetch(`${server.url}api/v1/system/execution-options?hostId=sfwork`);
+    const execution = await fetch(`${server.url}api/v1/system/execution-options?hostId=example-user`);
     expect(execution.status).toBe(200);
     const options = await execution.json() as { providers: Array<{ id: string }> };
     expect(options.providers.map((row) => row.id)).toContain('acp-opencode');

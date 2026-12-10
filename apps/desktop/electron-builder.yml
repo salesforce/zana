@@ -1,6 +1,6 @@
 appId: dev.grebmann.zana-command-center
 productName: Zana
-copyright: © 2026 grebmann
+copyright: © 2026 Salesforce, Inc.
 
 directories:
   buildResources: resources

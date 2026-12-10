@@ -123,7 +123,7 @@ describe('AddMachineDialogView', () => {
         { host: 'educational-roadrunner', label: 'Roadrunner', detail: 'educational-roadrunner', group: 'project' },
         { host: 'kit-kat', label: 'kit-kat', group: 'project' },
         { host: 'limited-pony', label: 'Pony', detail: 'limited-pony', group: 'project' },
-        { host: 'github-work', label: 'github-work', group: 'ssh-config', detail: 'github.com @grebmann' }
+        { host: 'github-work', label: 'github-work', group: 'ssh-config', detail: 'github.com @example-user' }
       ]
     }));
     expect(html).toContain('ssh -o ExitOnForwardFailure=yes -R 18782:127.0.0.1:8780 limited-pony');

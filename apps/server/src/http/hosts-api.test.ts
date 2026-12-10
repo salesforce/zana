@@ -59,12 +59,12 @@ async function start(envUrl?: string) {
 describe('hosts API', () => {
   it('prepares explicit SSH, project and repair requests before installing, using server-owned identities', async () => {
     const dataDir = await start();
-    writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ version: 1, projects: [{ id: 'managed-project', name: 'Managed', path: '/placeholder', createdAt: 1, lastActiveAt: 1, remote: { host: 'managed-alias', user: 'sfwork', remotePath: '/repo' } }] }));
+    writeFileSync(join(dataDir, 'projects.json'), JSON.stringify({ version: 1, projects: [{ id: 'managed-project', name: 'Managed', path: '/placeholder', createdAt: 1, lastActiveAt: 1, remote: { host: 'managed-alias', user: 'example-user', remotePath: '/repo' } }] }));
     const prepare = vi.fn(async (_remote: unknown, _signal: AbortSignal, notify: (name: string) => void) => { notify('Workspace fixture'); throw new SshPreparationError('Complete workspace sign-in before retrying.'); });
     server!.ctx.plugins = { prepareSshConnection: prepare } as never;
     upsertHost(server!.ctx.db, { name: 'Primary', hostKeyHash: 'a'.repeat(64), isPrimary: true });
     const remote = upsertHost(server!.ctx.db, { name: 'Remote', hostKeyHash: 'b'.repeat(64) });
-    updateHostSshIdentity(server!.ctx.db, remote.id, { host: 'managed-alias', user: 'sfwork' });
+    updateHostSshIdentity(server!.ctx.db, remote.id, { host: 'managed-alias', user: 'example-user' });
     for (const [path, body] of [
       ['bootstrap', { ssh: { host: 'managed-alias' } }],
       ['bootstrap', { projectId: 'managed-project' }],
@@ -77,7 +77,7 @@ describe('hosts API', () => {
       expect(events.some(event => event.stage === 'install' || event.stage === 'ssh')).toBe(false);
     }
     expect(prepare.mock.calls.map(([identity]) => identity)).toEqual([
-      { host: 'managed-alias' }, { host: 'managed-alias', user: 'sfwork' }, { host: 'managed-alias', user: 'sfwork' }
+      { host: 'managed-alias' }, { host: 'managed-alias', user: 'example-user' }, { host: 'managed-alias', user: 'example-user' }
     ]);
     const retryPreparationId = 'c7f8174c-df89-44b6-90e3-fec1c151b544';
     for (const [path, target] of [['bootstrap', { projectId: 'managed-project' }], ['bootstrap', { ssh: { host: 'managed-alias' } }], [`${remote.id}/repair`, {}]] as const) {
@@ -91,7 +91,7 @@ describe('hosts API', () => {
     const invalid = await fetch(`${server!.url}api/v1/hosts/bootstrap`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ssh: { host: '-bad' } }) });
     expect(await invalid.text()).toContain('invalid_ssh'); expect(prepare).toHaveBeenCalledTimes(6);
     vi.spyOn(server!.ctx.hostHub, 'connectedHostIds').mockReturnValue([remote.id]);
-    const reused = await fetch(`${server!.url}api/v1/hosts/bootstrap`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ssh: { host: 'managed-alias', user: 'sfwork' } }) });
+    const reused = await fetch(`${server!.url}api/v1/hosts/bootstrap`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ssh: { host: 'managed-alias', user: 'example-user' } }) });
     expect(await reused.text()).toContain('already connected'); expect(prepare).toHaveBeenCalledTimes(6);
     delete server!.ctx.plugins;
   });

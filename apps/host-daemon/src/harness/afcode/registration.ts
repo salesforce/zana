@@ -23,7 +23,7 @@ export const afcodeHarness: HarnessRegistration = {
   supportedScopes: ['local'],
   verification: {
     enabledConfigKey: 'harnessAfcodeEnabled',
-    installHint: 'https://git.soma.salesforce.com/grebmann/afcode/tree/u/grebmann/add-ACP-for-zana-ide',
+    installHint: 'Install the afcode CLI and make sure it is on your PATH',
     versionArgs: ['--version']
   }
 };

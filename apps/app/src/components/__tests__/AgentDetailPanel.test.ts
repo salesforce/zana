@@ -21,9 +21,9 @@ describe('agentDirectoryFacts', () => {
 
 describe('agentDirectoryDisplayPath', () => {
   it('replaces an empty or placeholder cwd with the resolved remote path', () => {
-    expect(agentDirectoryDisplayPath('.', '/home/sfwork')).toBe('/home/sfwork');
+    expect(agentDirectoryDisplayPath('.', '/home/user')).toBe('/home/user');
     expect(agentDirectoryDisplayPath('', null)).toBe('$HOME');
-    expect(agentDirectoryDisplayPath('/opt/workspace/core', '/home/sfwork')).toBe('/opt/workspace/core');
+    expect(agentDirectoryDisplayPath('/opt/workspace/core', '/home/user')).toBe('/opt/workspace/core');
   });
 });
 

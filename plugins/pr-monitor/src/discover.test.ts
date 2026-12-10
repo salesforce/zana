@@ -61,11 +61,11 @@ vi.mock('../lib/gh-client.js', () => ({
         ],
       };
     }
-    if (host === 'gitcore.soma.salesforce.com' && login === 'testuser') {
+    if (host === 'gitcore.example.test' && login === 'testuser') {
       return {
         ok: true,
         prs: [
-          { url: 'https://gitcore.soma.salesforce.com/core-2206/core-262-public/pull/123997', title: 'Core PR', number: 123997, repo: 'core-2206/core-262-public', author: { login: 'testuser' }, isDraft: false },
+          { url: 'https://gitcore.example.test/example-org/example-repo/pull/123997', title: 'Core PR', number: 123997, repo: 'example-org/example-repo', author: { login: 'testuser' }, isDraft: false },
         ],
       };
     }
@@ -206,7 +206,7 @@ describe('auto-discovery (authored-only, author:@me)', () => {
     const { getAuthHosts } = await import('../lib/gh-client.js');
     vi.mocked(getAuthHosts).mockResolvedValueOnce([
       { host: 'github.com', login: 'testuser', apiBaseUrl: 'https://api.github.com', active: true },
-      { host: 'gitcore.soma.salesforce.com', login: 'testuser', apiBaseUrl: 'https://gitcore.soma.salesforce.com/api/v3', active: false },
+      { host: 'gitcore.example.test', login: 'testuser', apiBaseUrl: 'https://gitcore.example.test/api/v3', active: false },
     ]);
     const module = prMonitorMainModule.setup(ctx);
     storage.set('settings', makeSettings());
@@ -217,27 +217,27 @@ describe('auto-discovery (authored-only, author:@me)', () => {
     const prs = storage.get('prs') as Record<string, MonitoredPr>;
     // #1 + #2 from github.com, #123997 from gitcore → 3 total.
     expect(Object.keys(prs)).toHaveLength(3);
-    expect(prs['https://gitcore.soma.salesforce.com/core-2206/core-262-public/pull/123997']).toBeDefined();
-    expect(prs['https://gitcore.soma.salesforce.com/core-2206/core-262-public/pull/123997'].discoveredVia)
-      .toContain('authored:testuser@gitcore.soma.salesforce.com');
+    expect(prs['https://gitcore.example.test/example-org/example-repo/pull/123997']).toBeDefined();
+    expect(prs['https://gitcore.example.test/example-org/example-repo/pull/123997'].discoveredVia)
+      .toContain('authored:testuser@gitcore.example.test');
   });
 
   it('honors the discoverHosts enable-subset', async () => {
     const { getAuthHosts } = await import('../lib/gh-client.js');
     vi.mocked(getAuthHosts).mockResolvedValueOnce([
       { host: 'github.com', login: 'testuser', apiBaseUrl: 'https://api.github.com', active: true },
-      { host: 'gitcore.soma.salesforce.com', login: 'testuser', apiBaseUrl: 'https://gitcore.soma.salesforce.com/api/v3', active: false },
+      { host: 'gitcore.example.test', login: 'testuser', apiBaseUrl: 'https://gitcore.example.test/api/v3', active: false },
     ]);
     const module = prMonitorMainModule.setup(ctx);
     // Only gitcore enabled → github.com PRs must NOT be discovered.
-    storage.set('settings', makeSettings({ discoverHosts: ['gitcore.soma.salesforce.com'] }));
+    storage.set('settings', makeSettings({ discoverHosts: ['gitcore.example.test'] }));
     storage.set('prs', {});
 
     await module.pollAll();
 
     const prs = storage.get('prs') as Record<string, MonitoredPr>;
     expect(Object.keys(prs)).toHaveLength(1);
-    expect(prs['https://gitcore.soma.salesforce.com/core-2206/core-262-public/pull/123997']).toBeDefined();
+    expect(prs['https://gitcore.example.test/example-org/example-repo/pull/123997']).toBeDefined();
     expect(prs['https://github.com/org/repo/pull/1']).toBeUndefined();
   });
 
@@ -392,7 +392,7 @@ describe('auto-discovery (authored-only, author:@me)', () => {
   it('logs unauth error when a host search fails', async () => {
     const { getAuthHosts, searchPrs } = await import('../lib/gh-client.js');
     vi.mocked(getAuthHosts).mockResolvedValueOnce([
-      { host: 'gitcore.soma.salesforce.com', login: 'testuser', apiBaseUrl: 'https://gitcore.soma.salesforce.com/api/v3', active: true },
+      { host: 'gitcore.example.test', login: 'testuser', apiBaseUrl: 'https://gitcore.example.test/api/v3', active: true },
     ]);
     // This host's search fails auth on this run.
     vi.mocked(searchPrs).mockResolvedValueOnce({ ok: false, error: 'unauth' });

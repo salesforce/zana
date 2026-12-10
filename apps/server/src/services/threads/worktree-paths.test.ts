@@ -35,13 +35,13 @@ describe('worktree paths', () => {
   });
 
   it('derives the host data dir from clone_default_path so personal workspaces stay on that box', () => {
-    expect(hostDataDirFromCloneDefaultPath('/home/sfwork/.zcc-machines/app/checkouts/zcc'))
-      .toBe('/home/sfwork/.zcc-machines/app');
+    expect(hostDataDirFromCloneDefaultPath('/home/user/.zcc-machines/app/checkouts/zcc'))
+      .toBe('/home/user/.zcc-machines/app');
     expect(hostDataDirFromCloneDefaultPath('/Users/me/.zcc/checkouts/zcc')).toBe('/Users/me/.zcc');
     expect(resolvePersonalTargetPathFromCloneDefault(
-      '/home/sfwork/.zcc-machines/app/checkouts/zcc',
+      '/home/user/.zcc-machines/app/checkouts/zcc',
       'env-1'
-    )).toBe('/home/sfwork/.zcc-machines/app/personal-workspaces/env-1');
+    )).toBe('/home/user/.zcc-machines/app/personal-workspaces/env-1');
     expect(() => hostDataDirFromCloneDefaultPath('/tmp/zcc')).toThrow(/not under checkouts/);
     expect(() => hostDataDirFromCloneDefaultPath('/checkouts/zcc')).toThrow(/could not derive host data dir/);
   });

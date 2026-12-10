@@ -239,7 +239,7 @@ describe('provider CLI health', () => {
       if (key.includes('which codex')) return { stdout: '/opt/homebrew/bin/codex\n' };
       if (key.includes('codex --version')) return { stdout: 'codex 0.145.0\n' };
       if (key.includes('view @openai/codex')) return { stdout: '0.152.1\n' };
-      if (key.includes('prefix -g')) return { stdout: '/Users/grebmann/.devbar/pkgs/npm\n' };
+      if (key.includes('prefix -g')) return { stdout: '/Users/example/.devbar/pkgs/npm\n' };
       if (key.includes('list -g')) {
         return { stdout: JSON.stringify({ dependencies: { '@openai/codex': { version: '0.152.1' } } }) };
       }
@@ -586,11 +586,11 @@ describe('provider CLI health', () => {
     });
     const opencode = resolveProviderCliUpdateCommand({
       definition: getProviderCliDefinition('opencode'),
-      executablePath: '/Users/grebmann/.local/bin/opencode'
+      executablePath: '/Users/example/.local/bin/opencode'
     });
     expect(opencode).toMatchObject({
       displayCommand: 'opencode upgrade',
-      command: '/Users/grebmann/.local/bin/opencode',
+      command: '/Users/example/.local/bin/opencode',
       args: ['upgrade']
     });
     const pi = resolveProviderCliUpdateCommand({
@@ -609,7 +609,7 @@ describe('provider CLI health', () => {
       executablePath: '/opt/homebrew/bin/codex',
       version: updated ? '0.152.1' : '0.145.0',
       latest: '0.152.1',
-      npmPrefix: '/Users/grebmann/.devbar/pkgs/npm',
+      npmPrefix: '/Users/example/.devbar/pkgs/npm',
       npmGlobalPackage: '@openai/codex',
       npmGlobalVersion: '0.152.1'
     })(call));
@@ -667,7 +667,7 @@ describe('provider CLI health', () => {
       executablePath: '/opt/homebrew/bin/codex',
       version: '0.145.0',
       latest: '0.152.1',
-      npmPrefix: '/Users/grebmann/.devbar/pkgs/npm',
+      npmPrefix: '/Users/example/.devbar/pkgs/npm',
       npmGlobalPackage: '@openai/codex',
       npmGlobalVersion: '0.152.1'
     })(call));

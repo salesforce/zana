@@ -10,7 +10,7 @@ describe('ComposerRemoteHostBadge', () => {
     expect(html).toContain('data-testid="composer-remote-host-badge"');
     expect(html).toContain('Offline');
     expect(html).toContain('is-offline');
-    expect(html).not.toContain('/home/sfwork');
+    expect(html).not.toContain('/home/user');
     expect(html).not.toContain('limited-pony');
     expect(html).not.toContain('composer-remote-host-path');
   });

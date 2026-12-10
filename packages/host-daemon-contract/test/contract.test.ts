@@ -3196,7 +3196,7 @@ describe("host-daemon session schemas", () => {
       hostDaemonSessionOpenRequestSchema.parse({
         hostId: "host_123",
         instanceId: "instance_1",
-        hostName: "Michael's MacBook",
+        hostName: "Example's MacBook",
         hostType: "persistent",
         hasMachineCredential: true,
         platform: "darwin",
@@ -3219,7 +3219,7 @@ describe("host-daemon session schemas", () => {
       hostDaemonSessionOpenRequestSchema.parse({
         hostId: "host_123",
         instanceId: "instance_1",
-        hostName: "Michael's MacBook",
+        hostName: "Example's MacBook",
         hostType: "persistent",
         hasMachineCredential: false,
         platform: "darwin",
@@ -3244,7 +3244,7 @@ describe("host-daemon session schemas", () => {
       hostDaemonSessionOpenRequestSchema.parse({
         hostId: "host_123",
         instanceId: "instance_1",
-        hostName: "Michael's MacBook",
+        hostName: "Example's MacBook",
         hostType: "persistent",
         hasMachineCredential: true,
         platform: "darwin",
@@ -3262,7 +3262,7 @@ describe("host-daemon session schemas", () => {
       hostDaemonSessionOpenRequestSchema.parse({
         hostId: "host_123",
         instanceId: "instance_1",
-        hostName: "Michael's MacBook",
+        hostName: "Example's MacBook",
         hostType: "persistent",
         hasMachineCredential: true,
         platform: "darwin",
@@ -3278,7 +3278,7 @@ describe("host-daemon session schemas", () => {
       hostDaemonSessionOpenRequestSchema.parse({
         hostId: "host_123",
         instanceId: "instance_1",
-        hostName: "Michael's MacBook",
+        hostName: "Example's MacBook",
         hostType: "persistent",
         hasMachineCredential: true,
         platform: "darwin",

@@ -1669,7 +1669,7 @@ describe("buildTimelineRowTitle", () => {
 
   it("includes the skill name when compacting SKILL.md read titles", () => {
     const skillPath =
-      "/Users/brsbl/.codex/plugins/cache/openai-bundled/browser/26.608.12217/skills/control-in-app-browser/SKILL.md";
+      "/Users/example/.codex/plugins/cache/openai-bundled/browser/26.608.12217/skills/control-in-app-browser/SKILL.md";
     const row = {
       ...toolRow(),
       toolArgs: { file_path: skillPath },
@@ -1687,7 +1687,7 @@ describe("buildTimelineRowTitle", () => {
 
   it("uses the plugin name when compacting plugin-root SKILL.md read titles", () => {
     const skillPath =
-      "/Users/brsbl/.codex/plugins/cache/openai-bundled/browser/26.608.12217/SKILL.md";
+      "/Users/example/.codex/plugins/cache/openai-bundled/browser/26.608.12217/SKILL.md";
     const row = {
       ...toolRow(),
       toolArgs: { file_path: skillPath },

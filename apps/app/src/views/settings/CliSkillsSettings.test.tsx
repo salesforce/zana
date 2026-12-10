@@ -18,7 +18,7 @@ describe('CliSkillsMachinePanel', () => {
         machines={[
           {
             hostId: 'h1',
-            hostName: 'grebmann-ltmmfjc.internal.salesforce.com',
+            hostName: 'dev-host.example.test',
             status: 'outdated'
           }
         ]}
@@ -28,7 +28,7 @@ describe('CliSkillsMachinePanel', () => {
       />
     );
     expect(html).toContain('data-testid="cli-skills-status"');
-    expect(html).toContain('grebmann-ltmmfjc.internal.salesforce.com');
+    expect(html).toContain('dev-host.example.test');
     expect(html).toContain('Needs update');
     expect(html).toContain('Update');
     expect(html).not.toContain('Install all');

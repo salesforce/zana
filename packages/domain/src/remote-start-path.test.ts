@@ -13,7 +13,7 @@ const pony: RemoteStartPathHost = {
   isPrimary: false,
   sshHost: 'limited-pony',
   defaultWorkspacePath: '/opt/workspace/core',
-  homeDir: '/home/sfwork'
+  homeDir: '/home/user'
 };
 
 const kit: RemoteStartPathHost = {
@@ -21,8 +21,8 @@ const kit: RemoteStartPathHost = {
   name: 'Kit Kat',
   isPrimary: false,
   sshHost: 'kit-kat',
-  defaultWorkspacePath: '/home/sfwork/core',
-  homeDir: '/home/sfwork'
+  defaultWorkspacePath: '/home/user/core',
+  homeDir: '/home/user'
 };
 
 const primary: RemoteStartPathHost = {
@@ -108,7 +108,7 @@ describe('resolveRemoteStartPath', () => {
       remoteToolProxy: false,
       hosts: [{ ...pony, defaultWorkspacePath: '  ' }],
       remoteDefaultPath: '  '
-    })).toMatchObject({ path: '/home/sfwork', source: 'home', host: { id: 'h-pony' } });
+    })).toMatchObject({ path: '/home/user', source: 'home', host: { id: 'h-pony' } });
 
     expect(resolveRemoteStartPath({
       project: { path: '/tmp/placeholder', remote: { host: 'unpaired' } },

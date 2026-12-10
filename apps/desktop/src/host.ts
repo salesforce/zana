@@ -4162,7 +4162,7 @@ function sendToFocused(channel: string, ...args: unknown[]) {
  * Re-assert "regular" (Dock-present) activation on macOS. We ship NO
  * `LSUIElement` in Info.plist, yet the app can end up accessory/menu-bar-only —
  * LaunchServices can cache a stale `UIElement` classification for our bundle id
- * (common with many local dev builds sharing `dev.grebmann.zana-command-center`),
+ * (common with many local dev builds sharing one bundle id),
  * and the policy can also drift to accessory during a long-lived session. This
  * is idempotent and a no-op when already regular, so it's safe to call on every
  * window surface — not just at boot — which is what keeps the Dock icon from
@@ -9857,7 +9857,7 @@ function buildAppMenu() {
         },
         {
           label: 'View on GitHub',
-          click: () => shell.openExternal('https://github.com/grebmann/zana-command-center')
+          click: () => shell.openExternal('https://github.com/salesforce/zana')
         }
       ]
     }
@@ -10103,7 +10103,7 @@ async function bootstrapNormal() {
     applicationName: 'Zana',
     applicationVersion: app.getVersion(),
     version: app.getVersion(),
-    copyright: '© 2026 grebmann',
+    copyright: '© 2026 Salesforce, Inc.',
     credits: ABOUT_CREDITS,
     website: 'https://github.com/salesforce/zana',
     iconPath: iconPath ?? undefined

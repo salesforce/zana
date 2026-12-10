@@ -1071,7 +1071,7 @@ describe("server-contract canonical schemas", () => {
     expect(() =>
       contract.updateProjectSourceRequestSchema.parse({
         type: "local_path",
-        path: " C:\\Users\\michael\\bb\\ ",
+        path: " C:\\Users\\example\\bb\\ ",
       }),
     ).toThrow("Native Windows paths are not supported");
 

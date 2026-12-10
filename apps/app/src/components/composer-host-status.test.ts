@@ -240,7 +240,7 @@ describe('composer host status', () => {
   });
 
   it('labels this machine and online/offline status', () => {
-    expect(shortHostName('grebmann-ltmmfjc.internal.salesforce.com')).toBe('grebmann-ltmmfjc');
+    expect(shortHostName('dev-host.example.test')).toBe('dev-host');
     expect(shortHostName('MacBook-Pro.local')).toBe('MacBook-Pro');
     expect(shortHostName('10.0.0.5')).toBe('10.0.0.5');
     expect(shortHostName('fe80::1')).toBe('fe80::1');
@@ -250,14 +250,14 @@ describe('composer host status', () => {
     expect(hostPickerDescription(primary)).toBe('Laptop · Online');
     expect(hostPickerLabel(host({
       id: 'h-fqdn',
-      name: 'grebmann-ltmmfjc.internal.salesforce.com',
+      name: 'dev-host.example.test',
       isPrimary: true
     }))).toBe('Primary machine');
     expect(hostPickerDescription(host({
       id: 'h-fqdn',
-      name: 'grebmann-ltmmfjc.internal.salesforce.com',
+      name: 'dev-host.example.test',
       isPrimary: true
-    }))).toBe('grebmann-ltmmfjc · Online');
+    }))).toBe('dev-host · Online');
     expect(hostPickerLabel(remoteHost)).toBe('Devbox');
     expect(hostPickerDescription(remoteHost)).toBe('Offline');
     expect(composerHostActionChipLabel({ kind: 'ready' })).toBeNull();

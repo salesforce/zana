@@ -29,7 +29,7 @@ describe('registry.providerFor — pi family', () => {
 
 describe('PiProvider', () => {
   const p = new PiProvider();
-  const remote: ProjectRemote = { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' };
+  const remote: ProjectRemote = { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' };
 
   it('resolveLaunch: bare pi, no args', () => {
     expect(p.resolveLaunch('pi', CONFIG, false)).toEqual({ command: 'pi', args: [] });
@@ -84,7 +84,7 @@ describe('PiProvider', () => {
     const cfg: AppConfig = { ...CONFIG, piProvider: 'google', piModel: 'gemini-3.1-pro-preview' };
     const { cmd } = p.buildRemoteCommand({ profile: 'pi', config: cfg, remote });
     expect(cmd).toBe(
-      `cd '/home/sfwork/core' && exec 'pi' '--provider' 'google' '--model' 'gemini-3.1-pro-preview'`
+      `cd '/home/user/core' && exec 'pi' '--provider' 'google' '--model' 'gemini-3.1-pro-preview'`
     );
   });
 
@@ -134,7 +134,7 @@ describe('PiProvider', () => {
 
   it('remote command cds and execs pi', () => {
     expect(p.buildRemoteCommand({ profile: 'pi', config: CONFIG, remote }).cmd).toBe(
-      `cd '/home/sfwork/core' && exec 'pi'`
+      `cd '/home/user/core' && exec 'pi'`
     );
   });
 
@@ -145,7 +145,7 @@ describe('PiProvider', () => {
       remote,
       extraArgs: ['hello world']
     });
-    expect(cmd).toBe(`cd '/home/sfwork/core' && exec 'pi' '--continue' 'hello world'`);
+    expect(cmd).toBe(`cd '/home/user/core' && exec 'pi' '--continue' 'hello world'`);
   });
 
   it('title maps each profile', () => {

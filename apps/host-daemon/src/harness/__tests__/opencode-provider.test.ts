@@ -407,7 +407,7 @@ describe('OpenCodeProvider', () => {
       profile: 'opencode-resume', resumeSessionId: 'ses_exact'
     });
   });
-  const remote: ProjectRemote = { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' };
+  const remote: ProjectRemote = { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' };
 
   it('resolveLaunch: bare opencode, no args', () => {
     expect(p.resolveLaunch('opencode', CONFIG, false)).toEqual({ command: 'opencode', args: [] });
@@ -563,7 +563,7 @@ describe('OpenCodeProvider', () => {
 
   it('remote command starts OpenCode in a pane-local login shell', () => {
     expect(p.buildRemoteCommand({ profile: 'opencode', config: CONFIG, remote }).cmd).toBe(
-      `cd '/home/sfwork/core' && exec 'bash' '-lic' ${shellQuote(`exec ${shellQuoteArgv(['opencode'])}`)}`
+      `cd '/home/user/core' && exec 'bash' '-lic' ${shellQuote(`exec ${shellQuoteArgv(['opencode'])}`)}`
     );
   });
 
@@ -572,7 +572,7 @@ describe('OpenCodeProvider', () => {
     const { cmd } = p.buildRemoteCommand({ profile: 'opencode', config: CONFIG, remote, remoteMcpUrl: url });
     const configContent = JSON.stringify({ mcp: { 'zcc-inbox': { type: 'remote', url, enabled: true } } });
     const inner = `export ${shellQuote(`OPENCODE_CONFIG_CONTENT=${configContent}`)}; exec ${shellQuoteArgv(['opencode'])}`;
-    expect(cmd).toBe(`cd '/home/sfwork/core' && exec 'bash' '-lic' ${shellQuote(inner)}`);
+    expect(cmd).toBe(`cd '/home/user/core' && exec 'bash' '-lic' ${shellQuote(inner)}`);
     // The var is set INSIDE the -lic script (after profile sourcing), NOT as an
     // outer `env KEY=… bash …` prefix — a login profile that configures opencode
     // re-sources over an outer `env` and clobbered zcc-inbox,
@@ -589,7 +589,7 @@ describe('OpenCodeProvider', () => {
       extraArgs: ['--prompt', 'hello world']
     });
     expect(cmd).toBe(
-      `cd '/home/sfwork/core' && exec 'bash' '-lic' ${shellQuote(
+      `cd '/home/user/core' && exec 'bash' '-lic' ${shellQuote(
         `exec ${shellQuoteArgv(['opencode', '--continue', '--prompt', 'hello world'])}`
       )}`
     );
@@ -649,7 +649,7 @@ describe('OpenCodeProvider', () => {
       }
     });
     expect(cmd).toBe(
-      `cd '/home/sfwork/core' && exec 'bash' '-lic' ${shellQuote(
+      `cd '/home/user/core' && exec 'bash' '-lic' ${shellQuote(
         `exec ${shellQuoteArgv(['opencode', '--model', 'custom/gemini-3.5-flash', '--agent', 'build', '--auto'])}`
       )}`
     );

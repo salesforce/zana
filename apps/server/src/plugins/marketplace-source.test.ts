@@ -61,19 +61,19 @@ describe('parseMarketplaceSource', () => {
       url: 'https://example.test/mp.git',
       ref: 'main'
     });
-    expect(parseMarketplaceSource('git+ssh://git@git.soma.salesforce.com/chatbots/catalog.git@main')).toEqual({
+    expect(parseMarketplaceSource('git+ssh://git@git.example.test/example-org/catalog.git@main')).toEqual({
       kind: 'git',
-      url: 'ssh://git@git.soma.salesforce.com/chatbots/catalog.git',
+      url: 'ssh://git@git.example.test/example-org/catalog.git',
       ref: 'main'
     });
-    expect(parseMarketplaceSource('git:ssh://git@git.soma.salesforce.com/chatbots/catalog.git@release')).toEqual({
+    expect(parseMarketplaceSource('git:ssh://git@git.example.test/example-org/catalog.git@release')).toEqual({
       kind: 'git',
-      url: 'ssh://git@git.soma.salesforce.com/chatbots/catalog.git',
+      url: 'ssh://git@git.example.test/example-org/catalog.git',
       ref: 'release'
     });
-    expect(parseMarketplaceSource('git@git.soma.salesforce.com:chatbots/catalog.git')).toEqual({
+    expect(parseMarketplaceSource('git@git.example.test:example-org/catalog.git')).toEqual({
       kind: 'git',
-      url: 'ssh://git@git.soma.salesforce.com/chatbots/catalog.git',
+      url: 'ssh://git@git.example.test/example-org/catalog.git',
       ref: 'HEAD'
     });
     const parsed = parseMarketplaceSource('path:/tmp/catalog');
@@ -102,7 +102,7 @@ describe('parseMarketplaceSource', () => {
       'https://example.test/marketplace.json?token=secret',
       'git:https://example.test/catalog#main',
       'git:https://user@example.test/catalog',
-      'git+ssh://user@git.soma.salesforce.com/catalog'
+      'git+ssh://user@git.example.test/catalog'
     ]) {
       expect(() => parseMarketplaceSource(source)).toThrow(/refused/);
     }
@@ -130,8 +130,8 @@ describe('parseMarketplaceSource', () => {
 
   it('treats git URLs with and without a .git suffix as the same source', () => {
     expect(marketplaceSourcesEqual(
-      'git:https://git.soma.salesforce.com/chatbots/zana-internal-marketplace.git',
-      'git:https://git.soma.salesforce.com/chatbots/zana-internal-marketplace'
+      'git:https://git.example.test/example-org/zana-internal-marketplace.git',
+      'git:https://git.example.test/example-org/zana-internal-marketplace'
     )).toBe(true);
     expect(marketplaceSourcesEqual(
       'https://example.test/a.json',

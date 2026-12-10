@@ -11,8 +11,8 @@
  * Examples:
  *   - `/Users/foo/my.app_dir`
  *     → `-Users-foo-my-app-dir`
- *   - `/Users/grebmann/.npm/_npx/x/node_modules`
- *     → `-Users-grebmann--npm--npx-x-node-modules`
+ *   - `/Users/example/.npm/_npx/x/node_modules`
+ *     → `-Users-example--npm--npx-x-node-modules`
  *
  * Verified against real ~/.claude/projects directory names. Pure function,
  * exported for tests and cross-module reuse.

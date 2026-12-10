@@ -179,7 +179,7 @@ describe('broker-caps — gated fs', () => {
 
 describe('broker-caps — remote defaults', () => {
   it('requires remote:defaults and delegates only the global path field', async () => {
-    const get = vi.fn(() => ({ remoteDefaultPath: '/home/sfwork/core' }));
+    const get = vi.fn(() => ({ remoteDefaultPath: '/home/user/core' }));
     const set = vi.fn((input: { remoteDefaultPath?: string }) => input.remoteDefaultPath ? input : {});
     const caps = createBrokerCapabilities(
       new PermissionBroker({
@@ -191,7 +191,7 @@ describe('broker-caps — remote defaults', () => {
       { remoteDefaults: { get, set } }
     );
 
-    await expect(caps.getRemoteDefaults!('salesforce')).resolves.toEqual({ remoteDefaultPath: '/home/sfwork/core' });
+    await expect(caps.getRemoteDefaults!('salesforce')).resolves.toEqual({ remoteDefaultPath: '/home/user/core' });
     await expect(caps.setRemoteDefaults!('salesforce', { remoteDefaultPath: '/workspace/core' })).resolves.toEqual({ remoteDefaultPath: '/workspace/core' });
     await expect(caps.getRemoteDefaults!('other')).rejects.toThrow(/PermissionDenied/);
     expect(set).toHaveBeenCalledWith({ remoteDefaultPath: '/workspace/core' });
@@ -206,16 +206,16 @@ describe('broker-caps — extension installation', () => {
         builtinIds: new Set(),
         grants: () => grantFromManifest(
           ['extensions:install'],
-          { extensionInstallAllowlist: ['https://git.soma.salesforce.com/chatbots/zcc-extension-gus'] },
+          { extensionInstallAllowlist: ['https://git.example.test/example-org/zcc-extension-gus'] },
           '/tmp/salesforce'
         )
       }),
       { installExtensionFromGit: install }
     );
 
-    await expect(caps.installExtensionFromGit!('salesforce', { url: 'https://git.soma.salesforce.com/chatbots/zcc-extension-gus' })).resolves.toEqual({ id: 'gus' });
+    await expect(caps.installExtensionFromGit!('salesforce', { url: 'https://git.example.test/example-org/zcc-extension-gus' })).resolves.toEqual({ id: 'gus' });
     await expect(caps.installExtensionFromGit!('salesforce', { url: 'https://example.invalid/unapproved' })).rejects.toThrow(/PermissionDenied/);
-    expect(install).toHaveBeenCalledWith({ url: 'https://git.soma.salesforce.com/chatbots/zcc-extension-gus' });
+    expect(install).toHaveBeenCalledWith({ url: 'https://git.example.test/example-org/zcc-extension-gus' });
   });
 });
 

@@ -48,7 +48,7 @@ if(live){
   upsertHost(db, { id: remoteId, name: 'Blocked remote', hostKeyHash: 'b'.repeat(64), isPrimary: false });
   updateHostSshIdentity(db, remoteId, { host: remote }); db.close();
   writeFileSync(join(dataDir, 'projects.json'), JSON.stringify([{ id: 'blocked-remote', name: 'Blocked remote', path: join(home, 'placeholder'), hostId: remoteId,
-    remote: { host: remote, remotePath: liveHost ? '/home/sfwork' : remoteHome }, createdAt: 1, lastActiveAt: 1 }]));
+    remote: { host: remote, remotePath: liveHost ? '/home/user' : remoteHome }, createdAt: 1, lastActiveAt: 1 }]));
   const cert = join(home, 'cert.pem'), key = join(home, 'key.pem');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1'], { stdio: 'ignore' });
   const edge = createServer({ cert: readFileSync(cert), key: readFileSync(key) }, async (req, res) => {
