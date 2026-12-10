@@ -175,7 +175,7 @@ describe('sidebar visibility and customization', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Feed in sidebar' }));
     expect(screen.queryByRole('checkbox', { name: 'Show New Chat in sidebar' })).toBeNull();
     expect(screen.queryByTestId('nav-feed')).toBeNull();
-    expect(within(screen.getByRole('group', { name: 'Sidebar shortcuts' })).getByTestId('nav-home')).toBeTruthy();
+    expect(screen.getByTestId('nav-home').nextElementSibling?.contains(screen.getByTestId('sidebar-navigation'))).toBe(true);
     expect(screen.getByTestId('projects-section')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Feed in sidebar' }));

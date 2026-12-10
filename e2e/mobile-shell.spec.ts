@@ -354,7 +354,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
     );
     const drawer = phone.getByRole('dialog', { name: 'Navigation', exact: true });
     const viewPicker = drawer.locator('summary[aria-label="View: Default"]');
-    const shortcuts = drawer.getByRole('group', { name: 'Sidebar shortcuts', exact: true });
+    const newChat = drawer.getByRole('link', { name: 'New Chat', exact: true });
     const projectsTile = drawer.locator('.mobile-tools-grid').getByRole('button', { name: 'Projects', exact: true });
     const expectFullscreenDrawer = async (width: number, height = 844) => {
       await expect.poll(() => drawer.boundingBox()).toEqual({ x: 0, y: 0, width, height });
@@ -369,8 +369,8 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await expect(viewPicker).toBeVisible();
       await expect(drawer.locator('[data-sortable-nav-id]')).toHaveCount(0);
       await expect(drawer.locator('.sidebar-resizer')).toHaveCount(0);
-      await expect(shortcuts.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
-      await expect(shortcuts.getByRole('button', { name: 'Projects', exact: true })).toBeVisible();
+      await expect(newChat).toBeVisible();
+      await expect(drawer.getByRole('button', { name: 'Projects', exact: true })).toHaveCount(0);
       await expect(drawer.getByTestId('mobile-nav-inbox')).toBeVisible();
       const overviewShortcut = drawer.getByTestId('mobile-nav-agents');
       await expect(overviewShortcut).toHaveAttribute('href', '/agents');
@@ -450,7 +450,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       await expect(drawer.getByTestId('nav-agents')).toBeVisible();
       await expect(drawer.getByTestId('nav-scheduler')).toBeVisible();
       await expect(drawer.locator('.mobile-tools-grid').getByTestId('nav-home')).toHaveCount(0);
-      await expect(shortcuts.getByRole('link', { name: 'New Chat', exact: true })).toBeVisible();
+      await expect(newChat).toBeVisible();
       await expect(drawer.getByTestId('nav-inbox')).toHaveCount(0);
       // More lives in the utility bar beside Settings, so it stays in the drawer's tools view.
       await expect(drawer.getByRole('button', { name: 'More', exact: true })).toBeVisible();
@@ -495,8 +495,7 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
         await expectFullscreenDrawer(width, 568);
         await expect(filter).toBeVisible();
         expect((await menuScroll.boundingBox())!.height).toBeGreaterThan(100);
-        await expect(shortcuts.getByRole('link', { name: 'New Chat', exact: true })).toBeInViewport();
-        await expect(shortcuts.getByRole('button', { name: 'Projects', exact: true })).toBeInViewport();
+        await expect(newChat).toBeInViewport();
         await phone.screenshot({ path: testInfo.outputPath('mobile-project-picker-short.png') });
         await phone.setViewportSize({ width, height: 844 });
       }

@@ -31,7 +31,6 @@ import { SidebarResizer } from './SidebarResizer.js';
 import { NewWindowButton } from './sidebar/NewWindowButton.js';
 import { SidebarFooterSlot } from './sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from './sidebar/SidebarAccountButton.js';
-import { SidebarQuickActions } from './sidebar/SidebarQuickActions.js';
 import { SidebarCollectionDivider } from './sidebar/SidebarCollectionDivider.js';
 import {
   SortableNavItem,
@@ -305,6 +304,7 @@ export function SidebarRail({
   return (
     <aside className={`${className}${rail ? ' sidebar--rail' : ''}`}>
       {header}
+      {renderItem(newChatId, false)}
       {dismissMobileNav ? (
         <MobileSidebarNav
           items={visibleIds(orderedIds).map((id) => itemsById.get(id)!)}
@@ -358,7 +358,6 @@ export function SidebarRail({
         collapseBehavior={collapseBehavior}
         onCollapseBehaviorChange={(b) => useUi.getState().setSidebarCollapseBehavior(b)} />}
       {storageKey !== PROJECT_NAV_ORDER_KEY && <SidebarFooterSlot />}
-      <SidebarQuickActions newChat={renderItem(newChatId, false)} />
       <div className="sidebar-utility-bar" aria-label="Sidebar utilities">
         <SidebarAccountButton />
         <Link

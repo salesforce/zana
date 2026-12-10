@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { TerminalSession } from '@zana-ai/zcc-domain/product';
@@ -10,14 +10,13 @@ import { MobileAgentNavigation } from './MobileAgentNavigation';
 const h = vi.hoisted(() => ({
   data: { projects: [{ id: 'p', name: 'Zana project' }], terminals: {} as Record<string, TerminalSession[]> },
   roster: { threads: [] as ThreadListItem[], loading: false },
-  archive: vi.fn(), remove: vi.fn(), closeTerminal: vi.fn(), closePanes: vi.fn(), toast: vi.fn(), enterProjectFocus: vi.fn(),
+  archive: vi.fn(), remove: vi.fn(), closeTerminal: vi.fn(), closePanes: vi.fn(), toast: vi.fn(),
   status: { byId: {}, since: {} }, unread: 0, ensure: vi.fn(), dismiss: vi.fn()
 }));
 vi.mock('../store', () => ({
   useData: Object.assign((select: (state: typeof h.data) => unknown) => select(h.data), { getState: () => ({ closeTerminal: h.closeTerminal }) }),
   errorMessage: (error: Error) => error.message, pushErrorToast: h.toast,
   useAgentStatus: (select: (state: typeof h.status) => unknown) => select(h.status),
-  useUi: (select: (state: unknown) => unknown) => select({ enterProjectFocus: h.enterProjectFocus }),
   useUnreadInboxCount: () => h.unread
 }));
 vi.mock('../thread-store', () => ({ useThreads: Object.assign((select: (state: typeof h.roster) => unknown) => select(h.roster), { getState: () => ({ remove: h.remove }) }) }));
@@ -76,19 +75,10 @@ it('searches names and projects, clears with focus returned to search, and repor
 
 it('opens the existing new-agent composer and closes the menu', () => {
   mount({ path: '/' });
-  const footer = screen.getByRole('group', { name: 'Sidebar shortcuts' });
-  fireEvent.click(within(footer).getByRole('link', { name: 'New Chat' }));
+  const newChat = screen.getByRole('link', { name: 'New Chat' });
+  expect(screen.getByRole('navigation', { name: 'Agents navigation' }).firstElementChild).toBe(newChat);
+  fireEvent.click(newChat);
   expect(screen.getByTestId('location').textContent).toBe('/threads/new');
-  expect(h.dismiss).toHaveBeenCalledOnce();
-});
-
-it('opens the selected project from the footer and closes the menu', () => {
-  mount();
-  const footer = screen.getByRole('group', { name: 'Sidebar shortcuts' });
-  fireEvent.click(within(footer).getByRole('button', { name: 'Projects' }));
-  const picker = screen.getByRole('dialog', { name: 'Choose project' });
-  fireEvent.click(within(picker).getByRole('button', { name: 'Zana project' }));
-  expect(h.enterProjectFocus).toHaveBeenCalledExactlyOnceWith('p');
   expect(h.dismiss).toHaveBeenCalledOnce();
 });
 

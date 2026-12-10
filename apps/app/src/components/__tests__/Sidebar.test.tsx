@@ -138,7 +138,7 @@ describe('Sidebar structure and compact accessibility', () => {
     expect(markup).toContain('data-testid="sidebar-projects"');
     expect(markup).not.toContain('data-sortable-sidebar-section-id="sidebar-section:agents"');
     expect(markup).toContain('data-sortable-sidebar-section-id="sidebar-section:projects"');
-    expect(markup.indexOf('data-testid="nav-home"')).toBeGreaterThan(
+    expect(markup.indexOf('data-testid="nav-home"')).toBeLessThan(
       markup.indexOf('data-sortable-sidebar-section-id="sidebar-section:projects"')
     );
     expect(markup.indexOf('data-testid="nav-inbox"')).toBeLessThan(
