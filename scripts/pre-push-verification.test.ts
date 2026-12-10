@@ -35,7 +35,7 @@ it('accepts only canonical GitHub remote spellings and configured aliases', () =
   expect(githubRepository('git@github.com:salesforce/zana.git')).toBe('salesforce/zana');
   expect(githubRepository('git@github.com-work-public:salesforce/zana.git', { 'github.com-work-public': 'github.com' })).toBe('salesforce/zana');
   expect(githubRepository('git@github.com-work-public:salesforce/zana.git')).toBeNull();
-  expect(githubRepository('git@git.soma.salesforce.com:salesforce/zana.git')).toBeNull();
+  expect(githubRepository('git@git.example.test:salesforce/zana.git')).toBeNull();
   expect(githubRepository('https://github.com/fork/zana.git')).toBeNull();
 });
 

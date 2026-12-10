@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { inspectInvitation, optionsFromArgs, reconcileInvitation, runInvitation, validateOptions } from './testflight-public-link.mjs';
 
-const options = { action: 'publish', appId: '6817069720', groupId: 'cea0a86f-4116-47f1-a394-caea0e7df9a0', buildId: '44c62eba-f183-447b-b901-8b2249afd955', version: '2.3.0', build: '2', limit: 1000 };
+const options = { action: 'publish', appId: '1234567890', groupId: '00000000-0000-4000-8000-000000000001', buildId: '00000000-0000-4000-8000-000000000002', version: '2.3.0', build: '2', limit: 1000 };
 const url = 'https://testflight.apple.com/join/Abcd1234';
 function apple() {
   const group = { id: options.groupId, attributes: { isInternalGroup: false, publicLinkEnabled: false, publicLinkLimitEnabled: false, publicLinkLimit: 0, publicLink: null as string | null } };

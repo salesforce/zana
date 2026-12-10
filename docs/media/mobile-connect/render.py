@@ -22,7 +22,7 @@ ACCENT = '#baa9ff'
 PURPLE = '#6543c0'
 GREEN = '#7ce4bd'
 CODE = '7A2F-9C4D-81E3-5B60'
-DOMAIN = 'grebmann.zana-ide.com'
+DOMAIN = 'yourname.zana-ide.com'
 VOICE = 'en-US-AvaMultilingualNeural'
 VOICE_RATE = '-5%'
 FONT_DIR = Path('/System/Library/Fonts/Supplemental')
@@ -152,14 +152,14 @@ def browser(state='account'):
     rr(im, (17,14,1023,60), '#eeeeF6', 12)
     txt(im, (520,37), 'zana-ide.com/connect', 20, '#4f4a65', anchor='mm')
     txt(im, (48,100), 'Zana Connect', 27, '#261d3b', True)
-    badge(im, (748,90), 'GitHub · grebmann', '#615283', '#ece7fa')
+    badge(im, (748,90), 'GitHub · yourname', '#615283', '#ece7fa')
     rr(im, (47,159,992,610), '#ffffff', 17, '#dedbea')
     if state=='account':
         txt(im, (83,197), 'Connect your first computer', 31, '#261d3b', True)
         wrap(im, (83,251), 'Choose your permanent address, then connect the computer that will keep this Zana running.', 828, 23, '#676076')
         txt(im, (83,348), 'Your address', 20, '#352b4d', True)
         rr(im, (83,389,916,452), '#faf9fe', 11, '#b8acd4', 2)
-        txt(im, (106,409), 'grebmann', 25, '#241b3b')
+        txt(im, (106,409), 'yourname', 25, '#241b3b')
         txt(im, (502,410), '.zana-ide.com', 25, '#777083')
         button(im, (83,495,612,554), 'Reserve address and get code', size=23)
     else:
@@ -465,7 +465,7 @@ def write_text_assets():
 84-second, 1920 × 1080, 24 fps MP4 with English neural voiceover (Microsoft Ava Multilingual),
 on-screen instructions, and a complete subtitle transcript.
 Illustrated screens use the current product's button labels and sample project data.
-The on-screen address **grebmann.zana-ide.com** and connect code are examples.
+The on-screen address **yourname.zana-ide.com** and connect code are examples.
 The narration asks viewers to choose their own subdomain.
 The video starts with Zana installed on the computer. Phone installation is shown after the computer connects to the chosen subdomain.
 

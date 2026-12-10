@@ -4,7 +4,7 @@ Zana Mobile is an Expo / React Native iOS and Android shell around the existing 
 
 ## What BB does, and what we adopted
 
-Inspected `/Users/grebmann/zcc-workspace/bb` at commit `9e1641114`, especially `apps/mobile/README.md`, `apps/mobile/src/screens/webview/ProfileWebViewScreen.tsx`, `useShellBridge.ts`, the profile/session/link modules, `packages/mobile-bridge`, `packages/connect-client`, and the mobile plans.
+Inspected `<bb-checkout>` at commit `9e1641114`, especially `apps/mobile/README.md`, `apps/mobile/src/screens/webview/ProfileWebViewScreen.tsx`, `useShellBridge.ts`, the profile/session/link modules, `packages/mobile-bridge`, `packages/connect-client`, and the mobile plans.
 
 BB's **current implementation** is its WebView shell (#2515). Its older `plans/bb-mobile-expo.md` / progress log describes an earlier effort to recreate product screens natively; that is not the current app architecture. Copying those historical plans would produce the wrong implementation.
 
