@@ -17,12 +17,12 @@ const coreRepo = { id: 'core-repo', name: 'zana-command-center' };
 const remoteBox = {
   id: 'pony',
   name: 'limited-pony',
-  remote: { host: 'limited-pony', user: 'sfwork' }
+  remote: { host: 'limited-pony', user: 'example-user' }
 };
 
 describe('composerProjectRemoteDescription', () => {
   it('labels SSH-backed projects with host, and skips local ones', () => {
-    expect(composerProjectRemoteDescription(remoteBox)).toBe('Remote · sfwork@limited-pony');
+    expect(composerProjectRemoteDescription(remoteBox)).toBe('Remote · example-user@limited-pony');
     expect(composerProjectRemoteDescription({ remote: { host: 'devbox' } })).toBe('Remote · devbox');
     expect(composerProjectRemoteDescription({ hostId: 'h-remote' })).toBe('Remote machine');
     expect(composerProjectRemoteDescription({ remote: undefined })).toBeUndefined();
@@ -57,7 +57,7 @@ describe('composerProjectPickerRows', () => {
       value: 'pony',
       label: 'limited-pony',
       remote: true,
-      description: 'Remote · sfwork@limited-pony'
+      description: 'Remote · example-user@limited-pony'
     });
     expect(rows.find((row) => row.value === 'alpha')?.remote).toBeUndefined();
     expect(composerProjectPickerRows([{ id: 'on-host', name: 'app', hostId: 'h-remote' }])[0]).toEqual({
@@ -67,7 +67,7 @@ describe('composerProjectPickerRows', () => {
       description: 'Remote machine'
     });
     expect(picklistOptionVisible(
-      { label: 'limited-pony', description: 'Remote · sfwork@limited-pony' },
+      { label: 'limited-pony', description: 'Remote · example-user@limited-pony' },
       'remote'
     )).toBe(true);
     expect(picklistOptionVisible({ label: 'alpha-repo' }, 'remote')).toBe(false);

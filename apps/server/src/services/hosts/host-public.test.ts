@@ -7,7 +7,7 @@ describe('sanitizeDefaultWorkspacePath', () => {
     expect(sanitizeDefaultWorkspacePath('   ')).toBeNull();
     expect(sanitizeDefaultWorkspacePath(null)).toBeNull();
     expect(sanitizeDefaultWorkspacePath('/opt/workspace/core')).toBe('/opt/workspace/core');
-    expect(sanitizeDefaultWorkspacePath('  /home/sfwork/core  ')).toBe('/home/sfwork/core');
+    expect(sanitizeDefaultWorkspacePath('  /home/user/core  ')).toBe('/home/user/core');
     expect(() => sanitizeDefaultWorkspacePath('opt/workspace')).toThrow(/absolute/);
     expect(() => sanitizeDefaultWorkspacePath('/x\n/y')).toThrow(/control/);
     expect(() => sanitizeDefaultWorkspacePath(`/${'a'.repeat(256)}`)).toThrow(/too long/);

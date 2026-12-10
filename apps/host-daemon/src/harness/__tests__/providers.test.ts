@@ -279,7 +279,7 @@ describe('ClaudeCodeProvider.title', () => {
 
 describe('ClaudeCodeProvider.buildRemoteCommand', () => {
   const p = new ClaudeCodeProvider();
-  const remote: ProjectRemote = { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' };
+  const remote: ProjectRemote = { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' };
   it('preserves a runnable remote command when a model contribution has no CLI arguments', () => {
     const provider = new ClaudeCodeProvider();
     const contribution = vi.spyOn(provider, 'modelContribution').mockReturnValue({} as ReturnType<ClaudeCodeProvider['modelContribution']>);
@@ -314,7 +314,7 @@ describe('ClaudeCodeProvider.buildRemoteCommand', () => {
   it('cds into the remote path and execs the claude argv (auto mode on ⇒ env prefix)', () => {
     const { cmd } = p.buildRemoteCommand({ profile: 'claude', config: CONFIG, remote });
     expect(cmd).toBe(
-      `cd '/home/sfwork/core' && CLAUDE_CODE_ENABLE_AUTO_MODE=1 exec 'claude' '--permission-mode' 'auto'`
+      `cd '/home/user/core' && CLAUDE_CODE_ENABLE_AUTO_MODE=1 exec 'claude' '--permission-mode' 'auto'`
     );
   });
 
@@ -326,7 +326,7 @@ describe('ClaudeCodeProvider.buildRemoteCommand', () => {
   it('layers project settings after base args', () => {
     const ps: ProjectSettings = { model: 'sonnet' };
     const { cmd } = p.buildRemoteCommand({ profile: 'claude-yolo', config: CONFIG, remote, projectSettings: ps });
-    expect(cmd).toBe(`cd '/home/sfwork/core' && exec 'claude' '--dangerously-skip-permissions' '--model' 'sonnet'`);
+    expect(cmd).toBe(`cd '/home/user/core' && exec 'claude' '--dangerously-skip-permissions' '--model' 'sonnet'`);
   });
 
   it('folds a persona AND project allowedTools into ONE merged flag (no silent drop)', () => {

@@ -33,25 +33,25 @@ describe('host SSH identity', () => {
   it('names a machine after the SSH alias it was first paired through', () => {
     const db = open();
     const host = upsertHost(db, { name: 'wmqzgvj45eds0hqkctr35t16711', hostKeyHash: 'h'.repeat(64) });
-    expect(updateHostSshIdentity(db, host.id, { host: 'sfw-264', user: 'sfwork' })).toMatchObject({
-      name: 'sfw-264', sshHost: 'sfw-264', sshUser: 'sfwork'
+    expect(updateHostSshIdentity(db, host.id, { host: 'devbox-1', user: 'example-user' })).toMatchObject({
+      name: 'devbox-1', sshHost: 'devbox-1', sshUser: 'example-user'
     });
   });
 
   it('keeps the existing name when the identity was already recorded', () => {
     const db = open();
     const host = upsertHost(db, { name: 'pod-name', hostKeyHash: 'h'.repeat(64) });
-    updateHostSshIdentity(db, host.id, { host: 'sfw-264' });
+    updateHostSshIdentity(db, host.id, { host: 'devbox-1' });
     renameHost(db, host.id, 'Build box');
-    expect(updateHostSshIdentity(db, host.id, { host: 'sfw-264-alt', user: 'sfwork' })).toMatchObject({
-      name: 'Build box', sshHost: 'sfw-264-alt'
+    expect(updateHostSshIdentity(db, host.id, { host: 'devbox-1-alt', user: 'example-user' })).toMatchObject({
+      name: 'Build box', sshHost: 'devbox-1-alt'
     });
   });
 
   it('renames an alias-derived name to the new alias but keeps a user-chosen name', () => {
     const db = open();
     const host = upsertHost(db, { name: 'pod-name', hostKeyHash: 'h'.repeat(64) });
-    updateHostSshIdentity(db, host.id, { host: 'sfw-264' });
+    updateHostSshIdentity(db, host.id, { host: 'devbox-1' });
     expect(updateHostSshIdentity(db, host.id, { host: 'sfw-300' })?.name).toBe('sfw-300');
     renameHost(db, host.id, 'Build box');
     const reused = upsertHost(db, { id: host.id, name: 'Build box', hostKeyHash: 'h'.repeat(64) });
@@ -63,28 +63,28 @@ describe('host SSH identity', () => {
     upsertHost(db, { name: 'laptop', hostKeyHash: 'p'.repeat(64), isPrimary: true });
     const host = upsertHost(db, { name: 'gone', hostKeyHash: 'h'.repeat(64), isPrimary: false });
     expect(destroyHost(db, host.id)?.destroyedAt).toBeTruthy();
-    expect(updateHostSshIdentity(db, host.id, { host: 'sfw-264' })).toBeNull();
+    expect(updateHostSshIdentity(db, host.id, { host: 'devbox-1' })).toBeNull();
     expect(getHost(db, host.id)?.name).toBe('gone');
   });
 
   it('matches an alias-only identity for a user-qualified lookup, preferring an exact user', () => {
     const db = open();
     const aliasOnly = upsertHost(db, { name: 'a', hostKeyHash: 'a'.repeat(64) });
-    updateHostSshIdentity(db, aliasOnly.id, { host: 'sfw-264' });
-    expect(findHostBySsh(db, { host: 'sfw-264', user: 'sfwork' })?.id).toBe(aliasOnly.id);
-    expect(findHostBySsh(db, { host: 'sfw-264' })?.id).toBe(aliasOnly.id);
+    updateHostSshIdentity(db, aliasOnly.id, { host: 'devbox-1' });
+    expect(findHostBySsh(db, { host: 'devbox-1', user: 'example-user' })?.id).toBe(aliasOnly.id);
+    expect(findHostBySsh(db, { host: 'devbox-1' })?.id).toBe(aliasOnly.id);
 
     const exact = upsertHost(db, { name: 'b', hostKeyHash: 'b'.repeat(64) });
-    updateHostSshIdentity(db, exact.id, { host: 'sfw-264', user: 'sfwork' });
-    expect(findHostBySsh(db, { host: 'sfw-264', user: 'sfwork' })?.id).toBe(exact.id);
+    updateHostSshIdentity(db, exact.id, { host: 'devbox-1', user: 'example-user' });
+    expect(findHostBySsh(db, { host: 'devbox-1', user: 'example-user' })?.id).toBe(exact.id);
   });
 
   it('does not match another user or another alias', () => {
     const db = open();
     const host = upsertHost(db, { name: 'a', hostKeyHash: 'a'.repeat(64) });
-    updateHostSshIdentity(db, host.id, { host: 'sfw-264', user: 'root' });
-    expect(findHostBySsh(db, { host: 'sfw-264', user: 'sfwork' })).toBeNull();
-    expect(findHostBySsh(db, { host: 'sfw-265' })).toBeNull();
+    updateHostSshIdentity(db, host.id, { host: 'devbox-1', user: 'root' });
+    expect(findHostBySsh(db, { host: 'devbox-1', user: 'example-user' })).toBeNull();
+    expect(findHostBySsh(db, { host: 'devbox-2' })).toBeNull();
   });
 
   describe('name provenance', () => {
@@ -163,9 +163,9 @@ describe('host SSH identity', () => {
       first.close();
 
       const re = openDatabase(file);
-      expect(updateHostSshIdentity(re, host.id, { host: 'sfw-264' })).toMatchObject({
-        name: 'sfw-264',
-        sshHost: 'sfw-264',
+      expect(updateHostSshIdentity(re, host.id, { host: 'devbox-1' })).toMatchObject({
+        name: 'devbox-1',
+        sshHost: 'devbox-1',
         nameUserSet: false
       });
       re.close();

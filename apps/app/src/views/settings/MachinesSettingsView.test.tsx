@@ -53,7 +53,7 @@ const config: AppConfig = {
 function host(overrides: Partial<Host> = {}): Host {
   return {
     id: 'h1',
-    name: 'grebmann-ltmmfjc.internal.salesforce.com',
+    name: 'dev-host.example.test',
     type: 'persistent',
     status: 'connected',
     maxPermissionMode: 'full',
@@ -319,7 +319,7 @@ describe('MachineCard', () => {
       />
     );
     expect(html).toContain('machine-card');
-    expect(html).toContain('grebmann-ltmmfjc.internal.salesforce.com');
+    expect(html).toContain('dev-host.example.test');
     expect(html).toContain('Online');
     expect(html).toContain('0 projects');
     expect(html).toContain('Permission ceiling');

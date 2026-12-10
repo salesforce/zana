@@ -798,14 +798,14 @@ describe('persona reasoning effort on claude-resume and remote (#584 review roun
     const { cmd } = new ClaudeCodeProvider().buildRemoteCommand({
       profile: 'claude',
       config: CONFIG,
-      remote: { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' },
+      remote: { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' },
       persona: { id: 'p', name: 'P', reasoningLevel: 'high' }
     });
     expect(cmd).toContain("'--effort' 'high'");
     const bare = new ClaudeCodeProvider().buildRemoteCommand({
       profile: 'claude',
       config: CONFIG,
-      remote: { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' },
+      remote: { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' },
       persona: { id: 'p', name: 'P' }
     });
     expect(bare.cmd).not.toContain('--effort');

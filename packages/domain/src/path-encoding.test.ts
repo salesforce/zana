@@ -4,14 +4,14 @@ import { encodeProjectCwd } from './path-encoding.js';
 describe('encodeProjectCwd', () => {
   it('replaces every non-alphanumeric character with a dash', () => {
     // Verified against real ~/.claude/projects directory names.
-    expect(encodeProjectCwd('/Users/grebmann/Documents/claude-workspace/zana-command-center')).toBe(
-      '-Users-grebmann-Documents-claude-workspace-zana-command-center'
+    expect(encodeProjectCwd('/Users/example/Documents/claude-workspace/zana-command-center')).toBe(
+      '-Users-example-Documents-claude-workspace-zana-command-center'
     );
-    expect(encodeProjectCwd('/Users/grebmann/.legacy-provider/notebook')).toBe(
-      '-Users-grebmann--legacy-provider-notebook'
+    expect(encodeProjectCwd('/Users/example/.legacy-provider/notebook')).toBe(
+      '-Users-example--legacy-provider-notebook'
     );
-    expect(encodeProjectCwd('/Users/grebmann/.npm/_npx/x/node_modules')).toBe(
-      '-Users-grebmann--npm--npx-x-node-modules'
+    expect(encodeProjectCwd('/Users/example/.npm/_npx/x/node_modules')).toBe(
+      '-Users-example--npm--npx-x-node-modules'
     );
   });
 

@@ -19,11 +19,11 @@ describe('deriveSyncClue', () => {
 
   it('AC-REPO-13.5: disconnect wins over remote-gone and outage', () => {
     const clue = deriveSyncClue(
-      health({ disconnectedHosts: ['git.soma'], remoteGone: ['a/b'], outageHosts: ['github.com'] })
+      health({ disconnectedHosts: ['git.example.test'], remoteGone: ['a/b'], outageHosts: ['github.com'] })
     );
     expect(clue?.kind).toBe('disconnect');
     expect(clue?.action).toBe('settings');
-    expect(clue?.subjects).toEqual(['git.soma']);
+    expect(clue?.subjects).toEqual(['git.example.test']);
   });
 
   it('remote-gone wins over outage', () => {
@@ -46,8 +46,8 @@ describe('deriveSyncClue', () => {
   it('pluralizes disconnect host list', () => {
     const one = deriveSyncClue(health({ disconnectedHosts: ['github.com'] }));
     expect(one?.message).toContain('github.com');
-    const two = deriveSyncClue(health({ disconnectedHosts: ['github.com', 'git.soma'] }));
-    expect(two?.message).toContain('github.com and git.soma');
+    const two = deriveSyncClue(health({ disconnectedHosts: ['github.com', 'git.example.test'] }));
+    expect(two?.message).toContain('github.com and git.example.test');
   });
 
   it('pluralizes remote-gone count', () => {

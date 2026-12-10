@@ -49,7 +49,7 @@ describe('registry.providerFor — cursor + codex families', () => {
 
 describe('CursorProvider', () => {
   const p = new CursorProvider();
-  const remote: ProjectRemote = { host: 'devbox', user: 'sfwork', remotePath: '/home/sfwork/core' };
+  const remote: ProjectRemote = { host: 'devbox', user: 'example-user', remotePath: '/home/user/core' };
 
   it('resolveLaunch: bare cursor-agent, no args', () => {
     expect(p.resolveLaunch('cursor', CONFIG, false)).toEqual({ command: 'cursor-agent', args: [] });
@@ -110,7 +110,7 @@ describe('CursorProvider', () => {
 
   it('remote command cds and execs cursor-agent', () => {
     expect(p.buildRemoteCommand({ profile: 'cursor', config: CONFIG, remote }).cmd).toBe(
-      `cd '/home/sfwork/core' && exec 'cursor-agent'`
+      `cd '/home/user/core' && exec 'cursor-agent'`
     );
   });
 
@@ -121,7 +121,7 @@ describe('CursorProvider', () => {
       remote,
       extraArgs: ['hello world']
     });
-    expect(cmd).toBe(`cd '/home/sfwork/core' && exec 'cursor-agent' '--resume' 'hello world'`);
+    expect(cmd).toBe(`cd '/home/user/core' && exec 'cursor-agent' '--resume' 'hello world'`);
   });
 
   it('title maps each profile', () => {

@@ -47,7 +47,7 @@ describe('threadSecondaryPanelLogic', () => {
   it('labels SSH targets, connection status, and remote-tool-proxy environment', () => {
     expect(sshTargetLabel(null)).toBeNull();
     expect(sshTargetLabel({ host: 'limited-pony' })).toBe('limited-pony');
-    expect(sshTargetLabel({ host: 'limited-pony', user: 'sfwork' })).toBe('sfwork@limited-pony');
+    expect(sshTargetLabel({ host: 'limited-pony', user: 'example-user' })).toBe('example-user@limited-pony');
     expect(sshStatusText('connected')).toBe('Connected');
     expect(sshStatusText('unreachable')).toBe('Unreachable');
     expect(sshStatusText('checking')).toBe('Checking');
@@ -388,25 +388,25 @@ describe('threadSecondaryPanelLogic', () => {
   });
 
   it('hydrates ControlMaster SSH status for this-machine remote threads', async () => {
-    const ssh = { id: 'p-ssh', remote: { host: 'limited-pony', user: 'sfwork' } };
+    const ssh = { id: 'p-ssh', remote: { host: 'limited-pony', user: 'example-user' } };
     await expect(hydrateRemoteToolProxyInfo({ ...ssh, hostId: 'h1' }, {
-      remoteRoot: async () => ({ ok: true, root: '/home/sfwork/core' }),
+      remoteRoot: async () => ({ ok: true, root: '/home/user/core' }),
       executionHostId: 'h1'
     })).resolves.toMatchObject({ active: false });
     await expect(hydrateRemoteToolProxyInfo({ ...ssh, hostId: 'h1' }, {
-      remoteRoot: async () => ({ ok: true, root: '/home/sfwork/core' }),
+      remoteRoot: async () => ({ ok: true, root: '/home/user/core' }),
       executionHostId: 'h-primary'
     })).resolves.toEqual({
       active: true,
-      sshTarget: 'sfwork@limited-pony',
+      sshTarget: 'example-user@limited-pony',
       sshStatus: 'connected',
-      remoteDirectory: '/home/sfwork/core'
+      remoteDirectory: '/home/user/core'
     });
     await expect(hydrateRemoteToolProxyInfo(ssh, {
       remoteRoot: async () => ({ ok: true, root: '/opt/workspace/core-public' })
     })).resolves.toEqual({
       active: true,
-      sshTarget: 'sfwork@limited-pony',
+      sshTarget: 'example-user@limited-pony',
       sshStatus: 'connected',
       remoteDirectory: '/opt/workspace/core-public'
     });
@@ -414,7 +414,7 @@ describe('threadSecondaryPanelLogic', () => {
       remoteRoot: async () => ({ ok: false, message: 'timeout' })
     })).resolves.toEqual({
       active: true,
-      sshTarget: 'sfwork@limited-pony',
+      sshTarget: 'example-user@limited-pony',
       sshStatus: 'unreachable',
       remoteDirectory: null
     });

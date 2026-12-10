@@ -201,9 +201,9 @@ describe('SettingsView — Organizations area (R-ORG-*)', () => {
         ok: true,
         orgs: [
           {
-            host: 'gitcore.soma.salesforce.com',
+            host: 'gitcore.example.test',
             login: 'my-org',
-            apiBaseUrl: 'https://gitcore.soma.salesforce.com/api/v3',
+            apiBaseUrl: 'https://gitcore.example.test/api/v3',
             shortHost: 'gitcore',
             connection: 'connected',
           },
@@ -975,9 +975,9 @@ describe('SettingsView — Traceability coverage (fabricated citations)', () => 
       resolveRediscover = resolve;
     });
     const connectedOrg = {
-      host: 'gitcore.soma.salesforce.com',
+      host: 'gitcore.example.test',
       login: 'my-org',
-      apiBaseUrl: 'https://gitcore.soma.salesforce.com/api/v3',
+      apiBaseUrl: 'https://gitcore.example.test/api/v3',
       shortHost: 'gitcore',
       connection: 'connected' as const,
     };

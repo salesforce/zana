@@ -142,7 +142,7 @@ describe('fetchChecks', () => {
       capturedArgs = args;
       return { code: 0, stdout: '[]', stderr: '' };
     });
-    await fetchChecks(ctx, 'https://gitcore.soma.salesforce.com/org/repo/pull/42');
+    await fetchChecks(ctx, 'https://gitcore.example.test/org/repo/pull/42');
     // AC-CORE-3.1: argv reordered to place flags before `--`, positionals after
     expect(capturedArgs).toEqual([
       'pr',
@@ -150,7 +150,7 @@ describe('fetchChecks', () => {
       '--json',
       'name,state,bucket',
       '--',
-      'https://gitcore.soma.salesforce.com/org/repo/pull/42',
+      'https://gitcore.example.test/org/repo/pull/42',
     ]);
     expect(capturedArgs).not.toContain('--hostname');
   });
@@ -344,7 +344,7 @@ describe('fetchMergeState', () => {
       capturedArgs = args;
       return { code: 0, stdout: '{}', stderr: '' };
     });
-    await fetchMergeState(ctx, 'https://gitcore.soma.salesforce.com/org/repo/pull/42');
+    await fetchMergeState(ctx, 'https://gitcore.example.test/org/repo/pull/42');
     // AC-CORE-3.1: argv reordered to place flags before `--`, positionals after
     expect(capturedArgs).toEqual([
       'pr',
@@ -352,7 +352,7 @@ describe('fetchMergeState', () => {
       '--json',
       'state,mergeStateStatus,mergeable,reviewDecision,title,baseRefName,headRefName,author,isDraft,body,createdAt,updatedAt,reviews,reviewRequests',
       '--',
-      'https://gitcore.soma.salesforce.com/org/repo/pull/42',
+      'https://gitcore.example.test/org/repo/pull/42',
     ]);
     expect(capturedArgs).not.toContain('--hostname');
   });
@@ -552,9 +552,9 @@ describe('ghApi', () => {
       capturedArgs = args;
       return { code: 0, stdout: '{}', stderr: '' };
     });
-    await ghApi(ctx, 'gitcore.soma.salesforce.com', 'repos/org/repo/pulls/42/comments');
+    await ghApi(ctx, 'gitcore.example.test', 'repos/org/repo/pulls/42/comments');
     // AC-CORE-3.1: argv reordered to place flags before `--`, positionals after
-    expect(capturedArgs).toEqual(['api', '--hostname', 'gitcore.soma.salesforce.com', '--', 'repos/org/repo/pulls/42/comments']);
+    expect(capturedArgs).toEqual(['api', '--hostname', 'gitcore.example.test', '--', 'repos/org/repo/pulls/42/comments']);
   });
 
   it('places end-of-options -- separator before path positional (AC-CORE-3.1)', async () => {
@@ -583,26 +583,26 @@ describe('apiBaseUrlForHost', () => {
   });
 
   it('uses /api/v3 for GitHub Enterprise hosts', () => {
-    expect(apiBaseUrlForHost('gitcore.soma.salesforce.com')).toBe(
-      'https://gitcore.soma.salesforce.com/api/v3'
+    expect(apiBaseUrlForHost('gitcore.example.test')).toBe(
+      'https://gitcore.example.test/api/v3'
     );
-    expect(apiBaseUrlForHost('git.soma.salesforce.com')).toBe(
-      'https://git.soma.salesforce.com/api/v3'
+    expect(apiBaseUrlForHost('git.example.test')).toBe(
+      'https://git.example.test/api/v3'
     );
   });
 });
 
 describe('parseAuthStatus', () => {
   // Real `gh auth status` output captured from a machine authed to two GHE hosts.
-  const TWO_HOSTS = `git.soma.salesforce.com
-  ✓ Logged in to git.soma.salesforce.com account geoffrey-baker (keyring)
+  const TWO_HOSTS = `git.example.test
+  ✓ Logged in to git.example.test account example-user (keyring)
   - Active account: true
   - Git operations protocol: https
   - Token: gho_************************************
   - Token scopes: 'gist', 'read:org', 'repo', 'user', 'workflow'
 
-gitcore.soma.salesforce.com
-  ✓ Logged in to gitcore.soma.salesforce.com account geoffrey-baker (keyring)
+gitcore.example.test
+  ✓ Logged in to gitcore.example.test account example-user (keyring)
   - Active account: true
   - Git operations protocol: https
   - Token: gho_************************************
@@ -612,15 +612,15 @@ gitcore.soma.salesforce.com
     const accounts = parseAuthStatus(TWO_HOSTS);
     expect(accounts).toEqual([
       {
-        host: 'git.soma.salesforce.com',
-        login: 'geoffrey-baker',
-        apiBaseUrl: 'https://git.soma.salesforce.com/api/v3',
+        host: 'git.example.test',
+        login: 'example-user',
+        apiBaseUrl: 'https://git.example.test/api/v3',
         active: true,
       },
       {
-        host: 'gitcore.soma.salesforce.com',
-        login: 'geoffrey-baker',
-        apiBaseUrl: 'https://gitcore.soma.salesforce.com/api/v3',
+        host: 'gitcore.example.test',
+        login: 'example-user',
+        apiBaseUrl: 'https://gitcore.example.test/api/v3',
         active: true,
       },
     ]);
@@ -697,13 +697,13 @@ describe('getAuthHosts', () => {
     const ctx = makeCtx(async () => ({
       code: 0,
       stdout: '',
-      stderr: `git.soma.salesforce.com
-  ✓ Logged in to git.soma.salesforce.com account geoffrey-baker (keyring)
+      stderr: `git.example.test
+  ✓ Logged in to git.example.test account example-user (keyring)
   - Active account: true`,
     }));
     const accounts = await getAuthHosts(ctx);
     expect(accounts).toHaveLength(1);
-    expect(accounts[0].host).toBe('git.soma.salesforce.com');
+    expect(accounts[0].host).toBe('git.example.test');
   });
 
   it('returns [] when gh could not spawn', async () => {
@@ -732,7 +732,7 @@ describe('getAuthHosts', () => {
       stdout: `github.com
   ✓ Logged in to github.com account octocat (oauth_token)
   - Active account: true`,
-      stderr: 'gitcore.soma.salesforce.com: authentication failed',
+      stderr: 'gitcore.example.test: authentication failed',
     }));
     const accounts = await getAuthHosts(ctx);
     expect(accounts).toHaveLength(1);

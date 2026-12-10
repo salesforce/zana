@@ -29,7 +29,7 @@ describe('parseSshConfig', () => {
       [
         'Host devbox',
         '  HostName 10.0.0.5',
-        '  User sfwork',
+        '  User example-user',
         '',
         'Host personal',
         '  HostName work.example.com',
@@ -41,7 +41,7 @@ describe('parseSshConfig', () => {
     );
     const hosts = await parseSshConfig(cfg);
     expect(hosts).toEqual([
-      { alias: 'devbox', hostname: '10.0.0.5', user: 'sfwork' },
+      { alias: 'devbox', hostname: '10.0.0.5', user: 'example-user' },
       { alias: 'personal', hostname: 'work.example.com', user: 'alice' },
       { alias: 'noUser', hostname: 'plain.example.com', user: undefined }
     ]);
@@ -54,12 +54,12 @@ describe('parseSshConfig', () => {
       [
         'Host viabastion',
         '  HostName 10.0.0.9',
-        '  User sfwork',
+        '  User example-user',
         '  ProxyJump jump@bastion.example.com',
         '',
         'Host direct',
         '  HostName d.example.com',
-        '  User sfwork',
+        '  User example-user',
         '  ProxyJump none'
       ].join('\n')
     );
@@ -68,10 +68,10 @@ describe('parseSshConfig', () => {
       {
         alias: 'viabastion',
         hostname: '10.0.0.9',
-        user: 'sfwork',
+        user: 'example-user',
         proxyJump: 'jump@bastion.example.com'
       },
-      { alias: 'direct', hostname: 'd.example.com', user: 'sfwork', proxyJump: undefined }
+      { alias: 'direct', hostname: 'd.example.com', user: 'example-user', proxyJump: undefined }
     ]);
   });
 
@@ -79,7 +79,7 @@ describe('parseSshConfig', () => {
     const cfg = join(dir, 'config');
     await writeFile(
       cfg,
-      ['Host *', '  User sfwork', '', 'Host real', '  HostName r.example.com', '  User sfwork'].join('\n')
+      ['Host *', '  User example-user', '', 'Host real', '  HostName r.example.com', '  User example-user'].join('\n')
     );
     const hosts = await parseSshConfig(cfg);
     expect(hosts.map((h) => h.alias)).toEqual(['real']);
@@ -94,11 +94,11 @@ describe('parseSshConfig', () => {
       [
         'Host a b c',
         '  HostName shared.example.com',
-        '  User sfwork',
+        '  User example-user',
         '',
         'Host real',
         '  HostName r.example.com',
-        '  User sfwork'
+        '  User example-user'
       ].join('\n')
     );
     const hosts = await parseSshConfig(cfg);
@@ -109,11 +109,11 @@ describe('parseSshConfig', () => {
     const cfg = join(dir, 'config');
     const inc = join(dir, 'conf.d');
     await mkdir(inc);
-    await writeFile(join(inc, 'one.conf'), 'Host one\n  HostName one.example.com\n  User sfwork\n');
-    await writeFile(join(inc, 'two.conf'), 'Host two\n  HostName two.example.com\n  User sfwork\n');
+    await writeFile(join(inc, 'one.conf'), 'Host one\n  HostName one.example.com\n  User example-user\n');
+    await writeFile(join(inc, 'two.conf'), 'Host two\n  HostName two.example.com\n  User example-user\n');
     await writeFile(
       cfg,
-      ['Host top', '  HostName top.example.com', '  User sfwork', '', `Include ${inc}/*.conf`].join('\n')
+      ['Host top', '  HostName top.example.com', '  User example-user', '', `Include ${inc}/*.conf`].join('\n')
     );
     const hosts = await parseSshConfig(cfg);
     expect(hosts.map((h) => h.alias).sort()).toEqual(['one', 'top', 'two']);
@@ -123,10 +123,10 @@ describe('parseSshConfig', () => {
     const cfg = join(dir, 'config');
     await writeFile(
       cfg,
-      ['# comment', '', 'Host h1', '  # inner comment', '  HostName h.example.com', '  User sfwork'].join('\n')
+      ['# comment', '', 'Host h1', '  # inner comment', '  HostName h.example.com', '  User example-user'].join('\n')
     );
     const hosts = await parseSshConfig(cfg);
-    expect(hosts).toEqual([{ alias: 'h1', hostname: 'h.example.com', user: 'sfwork' }]);
+    expect(hosts).toEqual([{ alias: 'h1', hostname: 'h.example.com', user: 'example-user' }]);
   });
 
   it('avoids infinite recursion on Include cycles', async () => {
@@ -134,11 +134,11 @@ describe('parseSshConfig', () => {
     const b = join(dir, 'b');
     await writeFile(
       a,
-      [`Include ${b}`, 'Host onlya', '  HostName a.example.com', '  User sfwork'].join('\n')
+      [`Include ${b}`, 'Host onlya', '  HostName a.example.com', '  User example-user'].join('\n')
     );
     await writeFile(
       b,
-      [`Include ${a}`, 'Host onlyb', '  HostName b.example.com', '  User sfwork'].join('\n')
+      [`Include ${a}`, 'Host onlyb', '  HostName b.example.com', '  User example-user'].join('\n')
     );
     const hosts = await parseSshConfig(a);
     const aliases = hosts.map((h) => h.alias).sort();

@@ -14,8 +14,8 @@ function probe(over: Partial<RepoProbe>): RepoProbe {
 
 describe('reduceSyncHealth — disconnect (AC-REPO-13.1/15.5)', () => {
   it('surfaces a host with invalid gh auth as disconnected', () => {
-    const { health } = reduceSyncHealth(undefined, [], ['git.soma']);
-    expect(health.disconnectedHosts).toEqual(['git.soma']);
+    const { health } = reduceSyncHealth(undefined, [], ['git.example.test']);
+    expect(health.disconnectedHosts).toEqual(['git.example.test']);
     expect(health.outageHosts).toEqual([]);
   });
 
@@ -23,10 +23,10 @@ describe('reduceSyncHealth — disconnect (AC-REPO-13.1/15.5)', () => {
     // Same host: auth is bad AND its only repo probed as outage. Disconnect wins.
     const { health } = reduceSyncHealth(
       undefined,
-      [probe({ host: 'git.soma', fault: 'outage' })],
-      ['git.soma']
+      [probe({ host: 'git.example.test', fault: 'outage' })],
+      ['git.example.test']
     );
-    expect(health.disconnectedHosts).toEqual(['git.soma']);
+    expect(health.disconnectedHosts).toEqual(['git.example.test']);
     expect(health.outageHosts).toEqual([]);
   });
 

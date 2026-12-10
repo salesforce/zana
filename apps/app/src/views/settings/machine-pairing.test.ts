@@ -74,14 +74,14 @@ describe('machine pairing command', () => {
     ]);
     expect(mergePairingSshHosts(options, [
       'kit-kat',
-      { alias: 'github-work', hostname: 'github.com', user: 'grebmann' }
+      { alias: 'github-work', hostname: 'github.com', user: 'example-user' }
     ])).toEqual([
       ...options,
       {
         host: 'github-work',
         label: 'github-work',
         group: 'ssh-config',
-        detail: 'github.com @grebmann'
+        detail: 'github.com @example-user'
       }
     ]);
   });

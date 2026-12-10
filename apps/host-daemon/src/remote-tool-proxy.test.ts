@@ -64,9 +64,9 @@ describe('remote tool proxy helpers', () => {
   });
 
   it('keeps the global remote start-path fallback on the per-thread proxy', () => {
-    expect(buildThreadRemoteProxy({ host: 'limited-pony' }, '/home/sfwork/core')).toEqual({
+    expect(buildThreadRemoteProxy({ host: 'limited-pony' }, '/home/user/core')).toEqual({
       remote: { host: 'limited-pony' },
-      defaultPath: '/home/sfwork/core'
+      defaultPath: '/home/user/core'
     });
     expect(buildThreadRemoteProxy({ host: 'limited-pony' })).toEqual({
       remote: { host: 'limited-pony' }

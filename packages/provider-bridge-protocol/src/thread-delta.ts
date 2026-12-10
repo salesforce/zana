@@ -486,7 +486,7 @@ export const threadDeltaSchema = z.discriminatedUnion("kind", [
 
   /**
    * The item settled. `item` is REQUIRED and always carries the full terminal
-   * item shape (Michael's uniform close rule, 2026-08-18): the assembler
+   * item shape (the uniform close rule, 2026-08-18): the assembler
    * builds the completed item from it. With a same-shaped item open under the
    * key, the terminal shape wins and the opened item contributes only its
    * minted id; with a different-shaped item open, the assembler closes the

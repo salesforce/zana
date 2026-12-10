@@ -7,10 +7,10 @@ const hosts: SshHostEntry[] = [
   {
     alias: 'limited-pony',
     hostname: 'cursorssh-1.example',
-    user: 'sfwork'
+    user: 'example-user'
   },
-  { alias: 'educational-roadrunner', user: 'sfwork' },
-  { alias: 'kit-kat', user: 'sfwork' }
+  { alias: 'educational-roadrunner', user: 'example-user' },
+  { alias: 'kit-kat', user: 'example-user' }
 ];
 
 function view(overrides: Partial<Parameters<typeof AddRemoteProjectDialogView>[0]> = {}) {

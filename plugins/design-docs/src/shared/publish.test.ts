@@ -9,7 +9,7 @@ describe('parsePublishTarget', () => {
     expect(parsePublishTarget({ repo: '  ', branch: ' gh-pages ', folder: 'docs' })).toEqual({ repo: null, branch: 'gh-pages', folder: 'docs' });
     for (const repo of [
       'https://github.com/owner/repo',
-      'https://git.soma.salesforce.com/grebmann/agentforce-builder-collaboration-design.git',
+      'https://git.example.test/example-user/example-repo.git',
       'ssh://git@github.com:22/owner/repo.git',
       'git@github.com:owner/repo.git'
     ]) {
@@ -33,7 +33,7 @@ describe('pagesUrl', () => {
   it('maps github.com and GitHub Enterprise repositories to their Pages URL', () => {
     expect(pagesUrl('https://github.com/Owner/repo.git')).toBe('https://Owner.github.io/repo/');
     expect(pagesUrl('git@github.com:owner/owner.github.io.git')).toBe('https://owner.github.io/');
-    expect(pagesUrl('https://git.soma.salesforce.com/grebmann/design-site')).toBe('https://git.soma.salesforce.com/pages/grebmann/design-site/');
+    expect(pagesUrl('https://git.example.test/example-user/design-site')).toBe('https://git.example.test/pages/example-user/design-site/');
     expect(pagesUrl('ssh://git@GHE.example.com:2222/team/site.git')).toBe('https://ghe.example.com/pages/team/site/');
     expect(pagesUrl('not a url')).toBeNull();
   });

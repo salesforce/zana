@@ -51,11 +51,11 @@ describe('Publish', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/clone URL/);
     expect(publishButton().disabled).toBe(true);
 
-    fireEvent.change(field('Clone URL'), { target: { value: ' https://git.soma.salesforce.com/grebmann/design-site ' } });
+    fireEvent.change(field('Clone URL'), { target: { value: ' https://git.example.test/example-user/design-site ' } });
     fireEvent.change(field('Branch'), { target: { value: 'a b' } });
     expect(screen.getByRole('alert').textContent).toMatch(/valid git branch/);
     fireEvent.change(field('Branch'), { target: { value: 'gh-pages' } });
-    expect(screen.getByText('https://git.soma.salesforce.com/pages/grebmann/design-site/')).toBeTruthy();
+    expect(screen.getByText('https://git.example.test/pages/example-user/design-site/')).toBeTruthy();
 
     harness.fail('publish', 'no provider');
     fireEvent.click(publishButton());
@@ -66,13 +66,13 @@ describe('Publish', () => {
     harness.restore('publish');
     fireEvent.click(publishButton());
     await waitFor(() => expect(harness.spawn).toHaveBeenCalledTimes(1));
-    expect((harness.spawn.mock.calls[0] as unknown as [Spawned])[0].prompt).toContain('https://git.soma.salesforce.com/grebmann/design-site, branch gh-pages');
-    expect(loadTarget(doc.id)).toEqual({ repo: 'https://git.soma.salesforce.com/grebmann/design-site', branch: 'gh-pages', folder: 'root' });
+    expect((harness.spawn.mock.calls[0] as unknown as [Spawned])[0].prompt).toContain('https://git.example.test/example-user/design-site, branch gh-pages');
+    expect(loadTarget(doc.id)).toEqual({ repo: 'https://git.example.test/example-user/design-site', branch: 'gh-pages', folder: 'root' });
 
     // Publishing again starts from the saved target.
     openDialog();
     expect(field('Repository').textContent).toBe('Another repository…');
-    expect(field('Clone URL').value).toBe('https://git.soma.salesforce.com/grebmann/design-site');
+    expect(field('Clone URL').value).toBe('https://git.example.test/example-user/design-site');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });

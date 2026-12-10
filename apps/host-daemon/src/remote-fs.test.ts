@@ -25,34 +25,34 @@ import {
 import type { ProjectRemote, RemoteExecResult, RemoteRootResult } from '@zana-ai/zcc-domain/product';
 
 describe('confineRemote', () => {
-  const root = '/home/sfwork/project';
+  const root = '/home/user/project';
 
   it('accepts the root itself', () => {
     expect(confineRemote(root, root)).toBe(root);
   });
 
   it('accepts a descendant absolute path', () => {
-    expect(confineRemote(root, '/home/sfwork/project/src/index.ts')).toBe(
-      '/home/sfwork/project/src/index.ts'
+    expect(confineRemote(root, '/home/user/project/src/index.ts')).toBe(
+      '/home/user/project/src/index.ts'
     );
   });
 
   it('resolves a relative path against the root', () => {
-    expect(confineRemote(root, 'src/index.ts')).toBe('/home/sfwork/project/src/index.ts');
+    expect(confineRemote(root, 'src/index.ts')).toBe('/home/user/project/src/index.ts');
   });
 
   it('normalizes redundant separators and dot segments', () => {
-    expect(confineRemote(root, '/home/sfwork/project/./src//app.ts')).toBe(
-      '/home/sfwork/project/src/app.ts'
+    expect(confineRemote(root, '/home/user/project/./src//app.ts')).toBe(
+      '/home/user/project/src/app.ts'
     );
   });
 
   it('strips a trailing slash', () => {
-    expect(confineRemote(root, '/home/sfwork/project/src/')).toBe('/home/sfwork/project/src');
+    expect(confineRemote(root, '/home/user/project/src/')).toBe('/home/user/project/src');
   });
 
   it('rejects a parent escape via ..', () => {
-    expect(confineRemote(root, '/home/sfwork/project/../secrets')).toBeNull();
+    expect(confineRemote(root, '/home/user/project/../secrets')).toBeNull();
   });
 
   it('rejects a relative .. escape', () => {
@@ -64,13 +64,13 @@ describe('confineRemote', () => {
   });
 
   it('rejects a sibling that shares the root prefix string', () => {
-    // "/home/sfwork/project-evil" starts with the root STRING but is not a
+    // "/home/user/project-evil" starts with the root STRING but is not a
     // descendant — the trailing-separator check must catch this.
-    expect(confineRemote(root, '/home/sfwork/project-evil/x')).toBeNull();
+    expect(confineRemote(root, '/home/user/project-evil/x')).toBeNull();
   });
 
   it('rejects a path that .. back to exactly the prefix sibling', () => {
-    expect(confineRemote(root, '/home/sfwork/project/../project-evil')).toBeNull();
+    expect(confineRemote(root, '/home/user/project/../project-evil')).toBeNull();
   });
 });
 
@@ -82,13 +82,13 @@ describe('sshBaseArgs', () => {
   });
 
   it('threads -J <spec> before the target when proxyJump is set', () => {
-    const args = sshBaseArgs({ host: 'devbox', user: 'sfwork', proxyJump: 'jump@bastion' });
+    const args = sshBaseArgs({ host: 'devbox', user: 'example-user', proxyJump: 'jump@bastion' });
     const j = args.indexOf('-J');
     expect(j).toBeGreaterThanOrEqual(0);
     expect(args[j + 1]).toBe('jump@bastion');
     // Jump opt precedes the target (last element).
     expect(j).toBeLessThan(args.length - 1);
-    expect(args.at(-1)).toBe('sfwork@devbox');
+    expect(args.at(-1)).toBe('example-user@devbox');
   });
 
   it('rejects a flag-shaped proxyJump', () => {
@@ -472,14 +472,14 @@ describe('remote-fs over a fake ssh', () => {
 // ProjectRemote here; a non-remote / unknown id must never reach ssh. Tested with
 // fully mocked deps so the gating is verified in isolation.
 describe('resolveAndExecRemote (gating, mocked deps)', () => {
-  const REMOTE: ProjectRemote = { host: 'fake-host', remotePath: '/home/sfwork/core' };
-  const okRoot: RemoteRootResult = { ok: true, root: '/home/sfwork/core' };
+  const REMOTE: ProjectRemote = { host: 'fake-host', remotePath: '/home/user/core' };
+  const okRoot: RemoteRootResult = { ok: true, root: '/home/user/core' };
   const okExec: RemoteExecResult = { ok: true, code: 0, stdout: 'hi', stderr: '', truncated: false };
 
   function deps(over: Partial<RemoteExecResolveDeps> = {}): RemoteExecResolveDeps {
     return {
       findRemote: () => REMOTE,
-      defaultPath: '/home/sfwork/core',
+      defaultPath: '/home/user/core',
       resolveRoot: async () => okRoot,
       exec: async () => okExec,
       ...over
@@ -529,11 +529,11 @@ describe('resolveAndExecRemote (gating, mocked deps)', () => {
       deps({ exec }),
       'prj',
       'git status',
-      { cwd: '/home/sfwork/core/services', timeoutMs: 5000 }
+      { cwd: '/home/user/core/services', timeoutMs: 5000 }
     );
     expect(res).toEqual(okExec);
-    expect(exec).toHaveBeenCalledWith(REMOTE, '/home/sfwork/core', 'git status', {
-      cwd: '/home/sfwork/core/services',
+    expect(exec).toHaveBeenCalledWith(REMOTE, '/home/user/core', 'git status', {
+      cwd: '/home/user/core/services',
       timeoutMs: 5000
     });
   });
@@ -546,13 +546,13 @@ describe('resolveAndExecRemote (gating, mocked deps)', () => {
 });
 
 describe('resolveAndReadRemote (gating, mocked deps)', () => {
-  const REMOTE: ProjectRemote = { host: 'fake-host', remotePath: '/home/sfwork/core' };
-  const okRoot: RemoteRootResult = { ok: true, root: '/home/sfwork/core' };
+  const REMOTE: ProjectRemote = { host: 'fake-host', remotePath: '/home/user/core' };
+  const okRoot: RemoteRootResult = { ok: true, root: '/home/user/core' };
 
   function deps(over: Partial<RemoteFsResolveDeps> = {}): RemoteFsResolveDeps {
     return {
       findRemote: () => REMOTE,
-      defaultPath: '/home/sfwork/core',
+      defaultPath: '/home/user/core',
       resolveRoot: async () => okRoot,
       exec: async () => ({ ok: true, code: 0, stdout: '', stderr: '' }),
       readFile: async () => ({ ok: true, content: 'hi', bytes: 2, binary: false }),
@@ -579,9 +579,9 @@ describe('resolveAndReadRemote (gating, mocked deps)', () => {
 
   it('passes the store-resolved remote, root, and continuation cursor through to read', async () => {
     const readFile = vi.fn(async () => ({ ok: true as const, content: 'hi', bytes: 2, binary: false }));
-    const res = await resolveAndReadRemote(deps({ readFile }), 'prj', '/home/sfwork/core/README.md', 2_097_152);
+    const res = await resolveAndReadRemote(deps({ readFile }), 'prj', '/home/user/core/README.md', 2_097_152);
     expect(res.ok).toBe(true);
-    expect(readFile).toHaveBeenCalledWith(REMOTE, '/home/sfwork/core', '/home/sfwork/core/README.md', 2_097_152);
+    expect(readFile).toHaveBeenCalledWith(REMOTE, '/home/user/core', '/home/user/core/README.md', 2_097_152);
   });
 });
 

@@ -90,9 +90,9 @@ describe('preference groups', () => {
  */
 describe('tokenizeArgsLine', () => {
   it('splits a flag and its value into separate tokens', () => {
-    expect(tokenizeArgsLine('--plugin-dir /Users/grebmann/dummy-test-plugin')).toEqual([
+    expect(tokenizeArgsLine('--plugin-dir /Users/example/dummy-test-plugin')).toEqual([
       '--plugin-dir',
-      '/Users/grebmann/dummy-test-plugin'
+      '/Users/example/dummy-test-plugin'
     ]);
   });
 
@@ -107,9 +107,9 @@ describe('tokenizeArgsLine', () => {
   });
 
   it('keeps a quoted segment with an embedded space as one token', () => {
-    expect(tokenizeArgsLine('--plugin-dir "/Users/grebmann/My Plugin"')).toEqual([
+    expect(tokenizeArgsLine('--plugin-dir "/Users/example/My Plugin"')).toEqual([
       '--plugin-dir',
-      '/Users/grebmann/My Plugin'
+      '/Users/example/My Plugin'
     ]);
   });
 

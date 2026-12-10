@@ -42,8 +42,8 @@ export function statusLabel(s: PrRollupStatus): string {
 
 /**
  * Short display host (AC-ORG-3.1 rule, mirrored here for the host filter):
- * strip a trailing `.salesforce.com` (`gitcore.soma.salesforce.com` →
- * `gitcore.soma`); every other host — including `github.com` — is shown as-is.
+ * strip a trailing `.salesforce.com` (`<name>.salesforce.com` →
+ * `<name>`); every other host — including `github.com` — is shown as-is.
  * `src/main/pr-main.ts`'s `shortHost` is the canonical rule; this copy exists
  * because the host filter derives its hosts from `pr.url` client-side (no
  * `host.call` round trip), unlike the Organizations/Repositories areas which

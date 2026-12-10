@@ -357,8 +357,8 @@ export function apiBaseUrlForHost(host: string): string {
  * the logged-in account login and whether it is the active account — both of
  * which `gh` prints in the indented block:
  *
- *   git.soma.salesforce.com
- *     ✓ Logged in to git.soma.salesforce.com account geoffrey-baker (keyring)
+ *   git.example.test
+ *     ✓ Logged in to git.example.test account example-user (keyring)
  *     - Active account: true
  *
  * `gh` has no `--json` for this command, so we parse the human output. It writes
@@ -761,7 +761,7 @@ export const REPOS_PAGE_WINDOW = 5;
  * few-page fetch truncates badly because `sort=full_name` clusters an owner's
  * repos together (e.g. `a360` alone is ~1316 repos = 14 full pages), so the
  * first N pages surface only ONE or TWO owner groups and later owners
- * (`a360core`, `core-2206`, `MarketingCloudSdk`, …) stay hidden behind "Load
+ * (`a360core`, `example-org`, `MarketingCloudSdk`, …) stay hidden behind "Load
  * more". To match, one call walks pages to EXHAUSTION (until a short page),
  * fetching {@link REPOS_PAGE_WINDOW} pages concurrently to stay fast, bounded by
  * a {@link REPOS_PAGES_PER_BATCH} safety cap. `hasMore` is true ONLY when that

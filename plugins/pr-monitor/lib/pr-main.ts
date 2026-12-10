@@ -742,7 +742,7 @@ async function pruneDismissed(ctx: PrMonitorContext): Promise<void> {
 
 /**
  * Short display host (AC-ORG-3.1): strip a trailing `.salesforce.com`
- * (`gitcore.soma.salesforce.com` → `gitcore.soma`); every other host — including
+ * (`<name>.salesforce.com` → `<name>`); every other host — including
  * `github.com` — is shown as-is. Exported-ish (module-local) so the renderer can
  * mirror it; kept here as the canonical rule.
  */

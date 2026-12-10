@@ -80,8 +80,8 @@ describe('remoteWorkspacePath', () => {
       name: 'Devbox',
       isPrimary: false,
       sshHost: 'devbox',
-      defaultWorkspacePath: '/home/sfwork/core'
-    }])).toBe('/home/sfwork/core');
+      defaultWorkspacePath: '/home/user/core'
+    }])).toBe('/home/user/core');
     expect(remoteWorkspacePath(sshWithoutPath, false, '/opt/workspace')).toBe('/opt/workspace');
     expect(remoteWorkspacePath(sshWithoutPath, false, '  /opt/workspace  ')).toBe('/opt/workspace');
   });

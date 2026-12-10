@@ -103,7 +103,7 @@ describe('hostOf', () => {
   });
 
   it('extracts a GitHub Enterprise host', () => {
-    expect(hostOf('https://git.soma.salesforce.com/owner/repo/pull/42')).toBe('git.soma.salesforce.com');
+    expect(hostOf('https://git.example.test/owner/repo/pull/42')).toBe('git.example.test');
   });
 
   it('handles trailing path segments, fragments, and query strings', () => {

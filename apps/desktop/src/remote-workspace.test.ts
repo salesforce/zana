@@ -14,7 +14,7 @@ const project: Project = {
   createdAt: 1,
   lastActiveAt: 1,
   hostId: 'h-pony',
-  remote: { host: 'limited-pony', user: 'sfwork' }
+  remote: { host: 'limited-pony', user: 'example-user' }
 };
 
 afterEach(() => {
@@ -29,11 +29,11 @@ describe('stampedProjectRemote', () => {
       isPrimary: false,
       sshHost: 'limited-pony',
       defaultWorkspacePath: '/opt/workspace/core',
-      homeDir: '/home/sfwork'
+      homeDir: '/home/user'
     }]);
     expect(stampedProjectRemote(project, '/opt/workspace/core-public')).toEqual({
       host: 'limited-pony',
-      user: 'sfwork',
+      user: 'example-user',
       remotePath: '/opt/workspace/core'
     });
   });
@@ -44,7 +44,7 @@ describe('stampedProjectRemote', () => {
     );
     expect(stampedProjectRemote(project)).toEqual({
       host: 'limited-pony',
-      user: 'sfwork'
+      user: 'example-user'
     });
   });
 });
@@ -64,8 +64,8 @@ describe('refreshRemoteStartPathHosts', () => {
         isPrimary: false,
         canRepairViaSsh: true,
         sshHost: 'kit-kat',
-        defaultWorkspacePath: '/home/sfwork/core',
-        homeDir: '/home/sfwork',
+        defaultWorkspacePath: '/home/user/core',
+        homeDir: '/home/user',
         createdAt: 1,
         updatedAt: 1
       }
@@ -78,8 +78,8 @@ describe('refreshRemoteStartPathHosts', () => {
           name: 'Kit Kat',
           isPrimary: false,
           sshHost: 'kit-kat',
-          defaultWorkspacePath: '/home/sfwork/core',
-          homeDir: '/home/sfwork'
+          defaultWorkspacePath: '/home/user/core',
+          homeDir: '/home/user'
         }
       ]);
     } finally {

@@ -16,14 +16,14 @@ import {
 describe('encodeProjectCwd (shared canonical)', () => {
   it('replaces every non-alphanumeric char with a dash (slash, dot, underscore)', () => {
     // Verified against real ~/.claude/projects dir names.
-    expect(encodeProjectCwd('/Users/grebmann/Documents/claude-workspace/zana-command-center')).toBe(
-      '-Users-grebmann-Documents-claude-workspace-zana-command-center'
+    expect(encodeProjectCwd('/Users/example/Documents/claude-workspace/zana-command-center')).toBe(
+      '-Users-example-Documents-claude-workspace-zana-command-center'
     );
-    expect(encodeProjectCwd('/Users/grebmann/.legacy-provider/notebook')).toBe(
-      '-Users-grebmann--legacy-provider-notebook'
+    expect(encodeProjectCwd('/Users/example/.legacy-provider/notebook')).toBe(
+      '-Users-example--legacy-provider-notebook'
     );
-    expect(encodeProjectCwd('/Users/grebmann/.npm/_npx/x/node_modules')).toBe(
-      '-Users-grebmann--npm--npx-x-node-modules'
+    expect(encodeProjectCwd('/Users/example/.npm/_npx/x/node_modules')).toBe(
+      '-Users-example--npm--npx-x-node-modules'
     );
   });
 
@@ -40,7 +40,7 @@ describe('encodeProjectCwd (shared canonical)', () => {
 
 describe('encodeProjectDir (backward-compatible re-export)', () => {
   it('delegates to encodeProjectCwd and produces identical output', () => {
-    const testPath = '/Users/grebmann/Documents/claude-workspace/zana-command-center';
+    const testPath = '/Users/example/Documents/claude-workspace/zana-command-center';
     expect(encodeProjectDir(testPath)).toBe(encodeProjectCwd(testPath));
 
     const pathWithSpecialChars = '/Users/x/my.app_dir';

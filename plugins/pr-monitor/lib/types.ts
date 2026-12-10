@@ -632,7 +632,7 @@ export const PREFETCH_ORGS_CACHE_KEY = 'prefetch:orgs';
 export const PREFETCH_REPOS_CACHE_KEY = 'prefetch:repos';
 export const PREFETCH_AUTHOR_CACHE_KEY = 'prefetch:author';
 
-// Match both public GitHub and GitHub Enterprise (e.g., gitcore.soma.salesforce.com)
+// Match both public GitHub and GitHub Enterprise (e.g., gitcore.example.test)
 const GITHUB_PR_URL_RE = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
 
 /**
@@ -660,7 +660,7 @@ export function prNumber(url: string): number {
 }
 
 /**
- * Extract the git host (e.g. `github.com`, `git.soma.salesforce.com`) from a
+ * Extract the git host (e.g. `github.com`, `git.example.test`) from a
  * GitHub PR URL. Backs the host/remote filter (R-LIST-027) — every
  * {@link MonitoredPr} carries its host implicitly in `url`, not as a stored
  * field, so filtering by host derives it on read. Throws if the URL is not a
