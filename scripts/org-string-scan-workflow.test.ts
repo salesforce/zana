@@ -35,6 +35,15 @@ describe('org-string-scan PR workflow (#1118)', () => {
     expect(env.HEAD_SHA).toContain('inputs.head_sha');
   });
 
+  it('fails a dispatched run whose head is not the branch head the check attaches to', () => {
+    const [guard] = pr.jobs.scan.steps;
+    expect(guard.if).toBe("github.event_name == 'workflow_dispatch'");
+    expect(guard.run).toMatch(/"\$\{GITHUB_SHA\}" != "\$\{DISPATCH_HEAD_SHA\}"/);
+    expect(guard.run).toContain('exit 1');
+    expect(guard.env?.DISPATCH_HEAD_SHA).toBe('${{ inputs.head_sha }}');
+    expect(pr.jobs.scan.steps.findIndex((s) => s.uses?.startsWith('actions/checkout'))).toBeGreaterThan(0);
+  });
+
   it('is dispatched by the Dependabot lockfile sync on the new commit', () => {
     expect(sync).toMatch(/gh workflow run org-string-scan\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$NEW_SHA"/);
   });
