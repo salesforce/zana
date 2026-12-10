@@ -75,6 +75,35 @@ function setup({ reverse = false, content = 320, space = 600, neighbor = true, b
 }
 
 describe('sidebar collection divider', () => {
+  it('makes room for a revealed page within the split budget and restores the saved height', () => {
+    localStorage.setItem(storageKey, '0.4');
+    const { body, divider, wrapper } = setup({ content: 600 });
+    const height = () => parseFloat(wrapper!.style.getPropertyValue('--sidebar-collection-height'));
+    const baseline = height();
+    const reveal = (pixels?: number) => {
+      if (pixels) body!.dataset.sidebarCollectionRevealedHeight = String(pixels);
+      else delete body!.dataset.sidebarCollectionRevealedHeight;
+      refresh();
+      flush();
+    };
+    reveal(300);
+    expect(height()).toBe(336);
+    reveal(600);
+    expect(height()).toBe(450);
+    expect(localStorage.getItem(storageKey)).toBe('0.4');
+    reveal();
+    expect(height()).toBe(baseline);
+    reveal(300);
+    fireEvent.keyDown(divider, { key: 'Home' });
+    const manualHeight = height();
+    reveal(300);
+    expect(height()).toBe(manualHeight);
+    reveal(400);
+    expect(height()).toBe(436);
+    reveal();
+    expect(height()).toBe(manualHeight);
+  });
+
   it('coalesces pointer movement, then persists the final share on release', () => {
     const { divider, wrapper, unmount } = setup();
     const height = () => parseFloat(wrapper!.style.getPropertyValue('--sidebar-collection-height'));

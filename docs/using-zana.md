@@ -25,10 +25,12 @@ In Advanced, hover in the narrow gap between **Bots** and **Machines** (or
 **Projects**) to reveal the resize grip. Drag it to give either list more room.
 Both lists scroll with hidden scrollbars. The headers, project filter and
 **Show more** button stay visible when their lists scroll. Bots shows as many
-rows as fit. **Show more** adds another batch sized to the pane. Use **Show fewer**
-in **Organize bots** to return to the rows that fit. **Show fewer** appears below
-the list once you reach the end. Bots you reveal remain available by scrolling
-if you shrink the pane. Focus the divider and press **Up** or **Down** to resize
+whole rows as fit, with **Show more** directly below the list. It adds another
+batch and grows the pane while leaving room for Projects. Scroll inside Bots
+once the pane reaches that limit. Use **Show fewer** in **Organize bots** to
+return to your saved divider height. **Show fewer** appears below the list once
+you reach the end. Revealed bots remain available by scrolling if you shrink
+the pane. Focus the divider and press **Up** or **Down** to resize
 with the keyboard. Double-click the divider to reset it. Zana remembers the
 split for each View on this device.
 
