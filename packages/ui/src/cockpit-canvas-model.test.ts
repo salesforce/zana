@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest';
-import { changeCanvasCard, createCockpitLayout, fitCanvas, initialCamera, readCanvasPreference, writeCanvasPreference, zoomCanvas } from './cockpit-canvas-model.js';
+import { changeCanvasCard, createCockpitLayout, fitCanvas, initialCamera, readCanvasPreference, readHiddenCanvasCards, writeCanvasPreference, writeHiddenCanvasCards, zoomCanvas } from './cockpit-canvas-model.js';
 
 const limits = { minWidth: 235, minHeight: 310 };
 const meeting = { id: 'meetings', x: 5, y: 60, width: 370, height: 350 };
@@ -62,4 +62,24 @@ it('preserves valid rectangles and bounds dimensions in older preferences', () =
   expect(readCanvasPreference(key, definitions)).toEqual({
     camera: { x: -3, y: 9, scale: 2 }, fit: true, cards: [{ ...meeting, width: limits.minWidth }],
   });
+});
+
+it('recovers invalid visibility preferences and stores stable card IDs', () => {
+  const key = 'test:canvas';
+  localStorage.setItem(key + ':hidden-cards', '{');
+  expect(readHiddenCanvasCards(key)).toEqual(new Set());
+  localStorage.setItem(key + ':hidden-cards', JSON.stringify(['work', 'work', 9, null]));
+  expect(readHiddenCanvasCards(key)).toEqual(new Set(['work']));
+  writeHiddenCanvasCards(key, new Set(['meetings']));
+  expect(readHiddenCanvasCards(key)).toEqual(new Set(['meetings']));
+  expect(readHiddenCanvasCards(key + ':other-view')).toEqual(new Set());
+});
+
+it('starts a canvas without a summary at the top and applies optional visibility defaults', () => {
+  const layout = createCockpitLayout({ main: [{ id: 'work', height: 300 }], side: [{ id: 'meetings', height: 450 }] });
+  expect(layout(1060, 'wide').map(({ id, y }) => [id, y])).toEqual([['work', 0], ['meetings', 0]]);
+  expect(layout(360, 'narrow').map(({ id, y }) => [id, y])).toEqual([['meetings', 0], ['work', 464]]);
+  expect(readHiddenCanvasCards('test:defaults', ['meetings'])).toEqual(new Set(['meetings']));
+  writeHiddenCanvasCards('test:defaults', new Set());
+  expect(readHiddenCanvasCards('test:defaults', ['meetings'])).toEqual(new Set());
 });

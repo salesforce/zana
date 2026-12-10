@@ -61,6 +61,7 @@ extraResources:
       - src/cockpit-canvas.tsx
       - src/cockpit-canvas-model.ts
       - src/cockpit-canvas-styles.ts
+      - src/cockpit-stencil.tsx
       - src/use-cockpit-canvas.ts
       - src/calendar-agenda.tsx
       - src/calendar-source-client.ts

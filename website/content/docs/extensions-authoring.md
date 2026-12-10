@@ -243,6 +243,17 @@ npm version or git commit and asks for confirmation.
 Plugin panels mount in `.module-panel-slot`. Do not set `grid-column` on the
 root; fill 100% and put `max-width` only on an inner reading-width wrapper.
 
+### View cockpits
+
+Use `CockpitCanvas` and a stable storage key per View. The **Cards** toolbar
+control saves visibility across wide and narrow panes. Hidden cards retain
+their position and size, and **Fit** frames the visible cards.
+
+Use `zcc-cockpit-panel` on each card root and `zcc-cockpit-scroll` on a named,
+focusable list inside a flex-column card. The shared styles hide the scrollbar
+and keep the heading, filters, and actions in view while the rows scroll. The
+`create-cockpit` starter demonstrates this with its work queue.
+
 ### Calendar agendas
 
 Use `CalendarAgenda` from `@zana-ai/zcc-ui/calendar-agenda` for calendar agendas

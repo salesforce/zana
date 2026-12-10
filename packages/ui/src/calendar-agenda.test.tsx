@@ -1,11 +1,27 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CalendarAgenda, type CalendarAgendaClient, type CalendarAgendaSupplement } from './calendar-agenda.js';
 
 afterEach(() => {
   cleanup();
   window.localStorage.removeItem('test-calendar-source');
+});
+
+it.each([['timeline', 'timeline'], ['list', 'rows']] as const)('shows a %s stencil until its agenda arrives', async (presentation, variant) => {
+  let finish!: (result: Awaited<ReturnType<CalendarAgendaClient['readAgenda']>>) => void;
+  const client: CalendarAgendaClient = {
+    listSources: () => [{ id: 'team', label: 'Team schedule' }],
+    readAgenda: () => new Promise(resolve => { finish = resolve; })
+  };
+  render(<CalendarAgenda client={client} defaultSourceId="team" serviceName="Team calendar" presentation={presentation} />);
+  const status = (await screen.findByText('Loading Team calendar…')).closest('[role="status"]');
+  expect(status?.getAttribute('data-variant')).toBe(variant);
+  expect(status?.querySelectorAll('[aria-hidden] .zcc-cockpit-stencil-row')).toHaveLength(3);
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
+  await act(async () => { finish({ state: 'connected', items: [] }); });
+  await screen.findByText('No events today.');
+  expect(screen.queryByText('Loading Team calendar…')).toBeNull();
 });
 
 it('shows events from a custom source with the shared timeline and details', async () => {

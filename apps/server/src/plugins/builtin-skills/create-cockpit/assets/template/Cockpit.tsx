@@ -1,6 +1,7 @@
+import { CalendarDays } from 'lucide-react';
 import { useState } from 'react';
 import { CalendarAgenda, calendarAgendaPresentation, type CalendarAgendaClient } from '@zana-ai/zcc-ui/calendar-agenda';
-import { CockpitCanvas, type CanvasLayout } from '@zana-ai/zcc-ui/cockpit-canvas';
+import { CockpitCanvas, CockpitStencil, type CanvasLayout } from '@zana-ai/zcc-ui/cockpit-canvas';
 import { cockpitId, cockpitName } from './config.js';
 
 const calendar: CalendarAgendaClient = {
@@ -28,11 +29,17 @@ const calendar: CalendarAgendaClient = {
   },
 };
 
+const pendingCalendar: CalendarAgendaClient = { ...calendar, readAgenda: () => new Promise(() => undefined) };
+
 const work = [
   { title: 'Review staging rollout', owner: 'Mira Chen', status: 'In progress' },
   { title: 'Confirm data export sign-off', owner: 'Eli Grant', status: 'Blocked' },
   { title: 'Update the handoff checklist', owner: 'Alex Morgan', status: 'In progress' },
   { title: 'Publish the support guide', owner: 'Sam Patel', status: 'Ready' },
+  { title: 'Approve rollback instructions', owner: 'Eli Grant', status: 'In progress' },
+  { title: 'Check dashboard alerts', owner: 'Alex Morgan', status: 'Ready' },
+  { title: 'Confirm the release owner', owner: 'Mira Chen', status: 'Blocked' },
+  { title: 'Update the service directory', owner: 'Sam Patel', status: 'Ready' },
 ];
 
 const defaultLayout: CanvasLayout = (viewportWidth, size) => {
@@ -72,9 +79,11 @@ const styles = `
 .demo-metrics { min-width: 92px; padding: 9px 12px; border: 1px solid #c4b3ed55; border-radius: 10px; background: #b89de225; }
 .demo-metrics strong { font-size: 27px; line-height: 1; }
 .demo-card {
+  display: flex; flex-direction: column;
   border: 1px solid var(--border, #d5deea); border-radius: 16px;
   background: var(--bg-panel, white); box-shadow: 0 1px 3px #16263e15;
 }
+.demo-card > :not(.zcc-cockpit-scroll) { flex-shrink: 0; }
 .demo-card h2 { font-size: 16px; margin: 0 0 3px; }
 .demo-card header { padding: 14px 13px 10px; }
 .demo-card p, .demo-row span { color: var(--text-muted, #536476); }
@@ -85,6 +94,7 @@ const styles = `
 }
 .demo-card nav button[aria-pressed="true"] { color: var(--accent, #075cb9); border-color: currentColor; }
 .demo-card ul { list-style: none; margin: 0; padding: 0; }
+.demo-loading { padding-inline: 13px; }
 .demo-row {
   display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px;
   border-top: 1px solid var(--border, #d5deea); padding: 9px 13px;
@@ -97,36 +107,40 @@ const styles = `
 }
 `;
 
-export function DemoCockpit({ viewId = 'demo' }: { viewId?: string }) {
+export function DemoCockpit({ viewId = 'demo', loading = false }: { viewId?: string; loading?: boolean }) {
   const [filter, setFilter] = useState('All');
   return <main className="demo-cockpit-host">
     <style>{styles}</style>
     <CockpitCanvas label="Delivery canvas" storageKey={cockpitId + ':canvas:v1:' + viewId}
       defaultLayout={defaultLayout} cards={[
         { id: 'summary', title: 'Delivery summary', minWidth: 230, minHeight: 128, render: () =>
-          <header className="demo-hero">
+          <header className="demo-hero zcc-cockpit-panel">
             <div><p>Sample data</p><h1>{cockpitName}</h1></div>
-            <div className="demo-metrics"><strong>{work.length}</strong><p>Open work items</p></div>
+            <div className="demo-metrics">
+              {loading ? <CockpitStencil label="Loading open work count" variant="metric" /> : <strong>{work.length}</strong>}
+              <p>Open work items</p>
+            </div>
           </header> },
         { id: 'work', title: 'Work queue', minWidth: 250, minHeight: 210, render: () =>
-          <section className="demo-card" aria-label="Work queue">
+          <section className="demo-card zcc-cockpit-panel" aria-label="Work queue">
             <header><h2>Work queue</h2><p>Tasks for the next release</p></header>
             <nav aria-label="Work status">
               {['All', 'In progress', 'Blocked'].map(status => <button key={status} type="button"
                 aria-pressed={status === filter} onClick={() => setFilter(status)}>{status}</button>)}
             </nav>
-            <ul>{work.filter(item => filter === 'All' || item.status === filter).map(item =>
+            {loading ? <CockpitStencil label="Loading work queue" className="demo-loading" rows={4} /> :
+              <ul className="zcc-cockpit-scroll" aria-label="Work queue items" tabIndex={0}>{work.filter(item => filter === 'All' || item.status === filter).map(item =>
               <li key={item.title} className="demo-row">
                 <div><strong>{item.title}</strong><br /><span>{item.owner}</span></div><span>{item.status}</span>
-              </li>)}</ul>
+              </li>)}</ul>}
           </section> },
         { id: 'agenda', title: 'Agenda', minWidth: 235, minHeight: 310, render: size =>
-          <CalendarAgenda client={calendar} serviceName="Demo calendar" defaultSourceId="team"
-            presentation={calendarAgendaPresentation(size)} /> },
+          <CalendarAgenda client={loading ? pendingCalendar : calendar} serviceName="Demo calendar" defaultSourceId="team"
+            icon={<CalendarDays size={18} aria-hidden="true" />} presentation={calendarAgendaPresentation(size)} /> },
         { id: 'milestones', title: 'Milestones', minWidth: 225, minHeight: 125, render: () =>
-          <section className="demo-card" aria-label="Milestones">
+          <section className="demo-card zcc-cockpit-panel" aria-label="Milestones">
             <header><h2>Milestones</h2><p>Next 7 days</p></header>
-            <ul>
+            <ul className="zcc-cockpit-scroll" aria-label="Milestone items" tabIndex={0}>
               <li className="demo-row"><strong>Release readiness review</strong><span>Thursday</span></li>
               <li className="demo-row"><strong>Support handoff</strong><span>Friday</span></li>
             </ul>

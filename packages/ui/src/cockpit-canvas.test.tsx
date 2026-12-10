@@ -19,6 +19,7 @@ const props = {
 };
 let width = 1060;
 const button = (name: string) => screen.getByRole('button', { name });
+const openControls = () => fireEvent.click(button('Canvas controls'));
 const region = () => screen.getByRole('region', { name: 'Delivery canvas' });
 const card = (id: string) => region().querySelector<HTMLDivElement>(`[data-block="${id}"]`)!;
 const camera = () => region().querySelector<HTMLDivElement>('.zcc-canvas-plane')!.style.transform;
@@ -29,10 +30,39 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
+it('reveals canvas controls on demand and returns to Select when closed', () => {
+  const { container } = render(<CockpitCanvas {...props} />);
+  const cockpit = container.firstElementChild!;
+  const hasGrid = () => getComputedStyle(cockpit).backgroundImage.includes('radial-gradient(');
+  const gear = button('Canvas controls');
+
+  expect(gear.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('button', { name: 'Hand tool' })).toBeNull();
+  expect(hasGrid()).toBe(false);
+  openControls();
+  expect(gear.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(button('Hand tool'));
+  expect(hasGrid()).toBe(true);
+  fireEvent.click(button('Zoom in'));
+  const zoomed = camera();
+  fireEvent.keyDown(button('Zoom in'), { key: 'Escape' });
+  expect(gear.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(gear);
+  expect(screen.queryByRole('button', { name: 'Reset layout' })).toBeNull();
+  expect(hasGrid()).toBe(false);
+  expect(camera()).toBe(zoomed);
+
+  openControls();
+  expect(button('Select tool').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(gear);
+  expect(button('Fit visible cards')).toBeTruthy();
+});
+
 it('moves and resizes by exact deltas, preserves neighbors and lets a card overlap', () => {
   render(<CockpitCanvas {...props} />);
   expect(screen.queryByRole('button', { name: 'Move Agenda' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Resize from left Agenda' })).toBeNull();
+  openControls();
   fireEvent.click(button('Hand tool'));
   const before = card('queue').style.transform;
   const move = button('Move Agenda');
@@ -59,6 +89,7 @@ it('moves and resizes by exact deltas, preserves neighbors and lets a card overl
 it.each([['Select tool', 'metaKey'], ['Hand tool', 'ctrlKey']])('pans over a card in %s with %s held', (tool, modifier) => {
   const open = vi.fn();
   render(<CockpitCanvas {...props} cards={[{ ...cards[0], render: () => <button type="button" onClick={open}>Open pipeline</button> }, ...cards.slice(1)]} />);
+  openControls();
   fireEvent.click(button(tool));
   const surface = button('Open pipeline');
   const before = camera();
@@ -83,6 +114,22 @@ it.each([['Select tool', 'metaKey'], ['Hand tool', 'ctrlKey']])('pans over a car
   expect(camera()).toContain('scale(1.49');
 });
 
+it.each(['metaKey', 'ctrlKey'])('preserves link activation with %s held', modifier => {
+  const open = vi.fn((event: React.MouseEvent) => { event.preventDefault(); });
+  render(<CockpitCanvas {...props} cards={[{
+    ...cards[0],
+    render: () => <a href="https://example.test" onClick={open}><span>Open pipeline</span></a>,
+  }, ...cards.slice(1)]} />);
+  const text = screen.getByText('Open pipeline');
+  const before = camera();
+  const pointer = { pointerId: 1, button: 0, [modifier]: true };
+  expect(fireEvent.pointerDown(text, pointer)).toBe(true);
+  fireEvent.pointerUp(text, pointer);
+  fireEvent.click(text, pointer);
+  expect(open).toHaveBeenCalledOnce();
+  expect(camera()).toBe(before);
+});
+
 it('keeps wheel scrolling inside cards in either mode and leaves Fit on a modified drag', () => {
   render(<CockpitCanvas {...props} cards={[cards[0], { ...cards[1], render: () => <div data-testid="scroller" /> }, cards[2]]} />);
   const scroller = screen.getByTestId('scroller');
@@ -96,14 +143,15 @@ it('keeps wheel scrolling inside cards in either mode and leaves Fit on a modifi
   expect(camera()).toBe(before);
   fireEvent.pointerDown(region(), { button: 0, pointerId: 1 });
   expect(document.activeElement).toBe(region());
+  openControls();
   fireEvent.click(button('Hand tool'));
   fireEvent.wheel(scroller, { deltaY: 45 });
   expect(camera()).toBe(before);
   fireEvent.click(button('Resize Agenda'));
   fireEvent(screen.getByRole('dialog', { name: 'Arrange Agenda' }), new Event('cancel', { cancelable: true }));
   expect(screen.queryByRole('dialog', { name: 'Arrange Agenda' })).toBeNull();
-  fireEvent.click(button('Fit all cards'));
-  expect(button('Fit all cards').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Fit visible cards'));
+  expect(button('Fit visible cards').getAttribute('aria-pressed')).toBe('true');
   const fitted = camera();
   fireEvent.wheel(scroller, { deltaY: 90 });
   expect(camera()).toBe(fitted);
@@ -111,7 +159,7 @@ it('keeps wheel scrolling inside cards in either mode and leaves Fit on a modifi
   fireEvent.pointerMove(region(), { clientX: 73, clientY: 69, pointerId: 1 });
   fireEvent.pointerUp(region(), { pointerId: 1 });
   expect(camera()).not.toBe(fitted);
-  expect(button('Fit all cards').getAttribute('aria-pressed')).toBe('false');
+  expect(button('Fit visible cards').getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(button('Select tool'));
   expect(screen.queryByRole('button', { name: 'Move Agenda' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Resize Agenda' })).toBeNull();
@@ -122,6 +170,7 @@ it('pans near the edge during a drag and restores the last saved view when the p
   vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { tick = callback; return 1; });
   vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => { tick = undefined; });
   render(<CockpitCanvas {...props} />);
+  openControls();
   fireEvent.click(button('Hand tool'));
   const original = camera();
   const geometry = card('meeting-list').style.transform;
@@ -149,6 +198,7 @@ it('retains saved geometry through card additions, removals and viewport changes
   expect(card('meeting-list')).toBeNull();
   expect(card('retired')).toBeNull();
   expect(camera()).toBe('translate(-3px, 9px) scale(0.8)');
+  openControls();
   fireEvent.click(button('Reset layout'));
   expect(card('notes').style.width).toBe('900px');
   fireEvent.click(button('Undo'));
@@ -168,29 +218,135 @@ it('retains saved geometry through card additions, removals and viewport changes
   expect(camera()).toContain('scale(1)');
 });
 
-it('starts with supplied geometry and keeps a keyboard-focused card control on screen', () => {
-  const initialLayout = (): CanvasCard[] => props.defaultLayout().map(item => ({ ...item, width: item.width + 20 }));
-  render(<CockpitCanvas {...props} className="example-canvas" initialLayout={initialLayout}
-    cards={cards.map(item => item.id === 'queue' ? { ...item, render: () => <button>Open work</button> } : item)} />);
-  expect(card('queue').style.width).toBe('455px');
-  expect(region().closest('.example-canvas')).toBeTruthy();
-  const open = button('Open work');
-  vi.spyOn(open, 'matches').mockReturnValue(true);
-  const bounds = vi.fn(() => new DOMRect(-30, -30, 100, 28));
-  Object.defineProperty(open, 'getBoundingClientRect', { value: bounds });
-  const original = camera();
-  fireEvent.focusIn(open);
-  expect(camera()).not.toBe(original);
-  expect(card('queue').style.width).toBe('455px');
+it('switches at the configured pane width and restores each layout without saving the resize', () => {
+  let measure = () => {};
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { measure = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const saved = JSON.stringify({ camera: { x: 8, y: 8, scale: 1 }, cards: props.defaultLayout(), fit: true });
+  localStorage.setItem('test:delivery:wide', saved);
+  const resize = (nextWidth: number) => act(() => { width = nextWidth; measure(); });
+  try {
+    render(<CockpitCanvas {...props} stackBelow={940} defaultLayout={createCockpitLayout({
+      summary: { id: 'notes', height: 150 },
+      main: [{ id: 'queue', height: 380 }],
+      side: [{ id: 'meeting-list', height: 520 }]
+    })} />);
 
-  bounds.mockReturnValue(new DOMRect(1100, 850, 100, 28));
-  const fromLeft = camera();
-  fireEvent.focusIn(open);
-  expect(camera()).not.toBe(fromLeft);
-  bounds.mockReturnValue(new DOMRect(100, 100, 100, 28));
-  const inside = camera();
-  fireEvent.focusIn(open);
-  expect(camera()).toBe(inside);
+    resize(940);
+    expect(card('meeting-list').style.transform).toBe('translate(449px, 164px)');
+    resize(939);
+    expect(card('meeting-list').style.width).toBe('915px');
+    expect(card('meeting-list').style.transform).toBe('translate(0px, 164px)');
+    expect(camera()).toBe('translate(8px, 8px) scale(1)');
+    expect(localStorage.getItem('test:delivery:narrow')).toBeNull();
+    resize(1000);
+    expect(card('meeting-list').style.transform).toBe('translate(449px, 164px)');
+    expect(localStorage.getItem('test:delivery:wide')).toBe(saved);
+  } finally {
+    cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('saves visibility per View across layouts and restores the moved card in place', () => {
+  const wideLayout = { camera: { x: -3, y: 9, scale: .8 }, cards: props.defaultLayout() };
+  wideLayout.cards[2] = { id: 'meeting-list', x: 562, y: 196, width: 399, height: 512 };
+  const key = 'test:delivery:wide';
+  localStorage.setItem(key, JSON.stringify(wideLayout));
+  const wide = render(<CockpitCanvas {...props} />);
+  const before = card('queue').style.transform;
+  fireEvent.click(button('Cards'));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Agenda' }));
+  expect(screen.getByText('2 of 3 visible')).toBeTruthy();
+  expect(card('meeting-list')).toBeNull();
+  expect(card('queue').style.transform).toBe(before);
+  expect(localStorage.getItem(key)).toBe(JSON.stringify(wideLayout));
+  wide.unmount();
+
+  width = 350;
+  const narrow = render(<CockpitCanvas {...props} />);
+  expect(card('meeting-list')).toBeNull();
+  narrow.rerender(<CockpitCanvas {...props} storageKey="test:another-view" />);
+  expect(card('meeting-list')).not.toBeNull();
+  narrow.unmount();
+
+  width = 1060;
+  render(<CockpitCanvas {...props} />);
+  expect(card('meeting-list')).toBeNull();
+  fireEvent.click(button('Cards'));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Agenda' }));
+  expect(card('meeting-list').style.transform).toBe('translate(562px, 196px)');
+  expect(card('meeting-list').style.width).toBe('399px');
+  expect(card('meeting-list').style.height).toBe('512px');
+});
+
+it('fits the visible bounds, restores the previous camera and recovers an empty canvas', () => {
+  render(<CockpitCanvas {...props} />);
+  const fit = button('Fit visible cards');
+  const toggle = button('Cards');
+  const manualCamera = camera();
+  fireEvent.click(fit);
+  const fittedCamera = camera();
+  expect(fittedCamera).not.toBe(manualCamera);
+
+  fireEvent.click(toggle);
+  const menu = screen.getByRole('region', { name: 'Cards' });
+  const [summary, queue, agenda] = within(menu).getAllByRole('checkbox');
+  expect(document.activeElement).toBe(summary);
+  fireEvent.click(agenda);
+  fireEvent.click(summary);
+  expect(camera()).not.toBe(fittedCamera);
+  fireEvent.click(queue);
+  expect(screen.getByText('All cards are hidden')).toBeTruthy();
+  expect(fit.hasAttribute('disabled')).toBe(true);
+  fireEvent.keyDown(queue, { key: 'Escape' });
+  expect(document.activeElement).toBe(toggle);
+
+  fireEvent.click(button('Choose cards'));
+  fireEvent.keyDown(screen.getByRole('checkbox', { name: 'Summary' }), { key: 'Escape' });
+  expect(document.activeElement).toBe(button('Choose cards'));
+  fireEvent.click(button('Choose cards'));
+  fireEvent.click(button('Show all cards'));
+  expect(screen.queryByText('All cards are hidden')).toBeNull();
+  expect(screen.getByText('3 of 3 visible')).toBeTruthy();
+  fireEvent.pointerDown(region());
+  expect(screen.queryByRole('region', { name: 'Cards' })).toBeNull();
+  fireEvent.click(fit);
+  expect(camera()).toBe(manualCamera);
+});
+
+it('only lists available cards and keeps their visibility separate from layout reset', () => {
+  render(<CockpitCanvas {...props} cards={[...cards.slice(0, 2), { ...cards[2], hidden: true }]} />);
+  fireEvent.click(button('Cards'));
+  const menu = screen.getByRole('region', { name: 'Cards' });
+  expect(within(menu).queryByRole('checkbox', { name: 'Agenda' })).toBeNull();
+  fireEvent.click(within(menu).getByRole('checkbox', { name: 'Work queue' }));
+  fireEvent.pointerDown(button('Canvas controls'));
+  openControls();
+  fireEvent.click(button('Reset layout'));
+  expect(card('queue')).toBeNull();
+  fireEvent.click(button('Cards'));
+  fireEvent.click(button('Show all cards'));
+  expect(card('queue')).not.toBeNull();
+  expect(card('meeting-list')).toBeNull();
+});
+
+it('keeps the fixed header outside card choices and respects saved visibility over defaults', () => {
+  const focused = { ...props, header: <h2>Delivery shortcuts</h2>, defaultHiddenCardIds: ['queue'] };
+  const first = render(<CockpitCanvas {...focused} />);
+  expect(card('queue')).toBeNull();
+  expect(region().contains(screen.getByRole('heading', { name: 'Delivery shortcuts' }))).toBe(false);
+  fireEvent.click(button('Cards'));
+  const choices = within(screen.getByRole('region', { name: 'Cards' }));
+  expect(choices.queryByRole('checkbox', { name: 'Delivery shortcuts' })).toBeNull();
+  expect(choices.getByText('2 of 3 visible')).toBeTruthy();
+  fireEvent.click(choices.getByRole('button', { name: 'Show all cards' }));
+  first.unmount();
+  render(<CockpitCanvas {...focused} />);
+  expect(card('queue')).not.toBeNull();
 });
 
 it('switches at the configured pane width and restores each layout without saving the resize', () => {
