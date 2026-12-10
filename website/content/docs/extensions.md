@@ -199,8 +199,11 @@ The internal catalog is Official (not removable). Discovery is bounded and
 non-interactive; if Git access is unavailable, it is skipped silently while the
 public catalog remains usable. An existing internal cache stays available.
 
+Page Host is approved for installation from the internal catalog. Install it
+from the Salesforce Essentials pack or use the CLI.
+
 ```bash
-zcc marketplace install <plugin-id>@internal
+zcc marketplace install page-host@internal
 ```
 
 `ZCC_INTERNAL_MARKETPLACE_SOURCE` continues to override or disable only the
