@@ -1420,7 +1420,7 @@ test('the Bot activity tab shows live work and opens the routine result', async 
 });
 
 test.describe('Custom views', () => {
-  test('Engineering uses one Bots group for suggested pins, native chat and the bot directory', async ({ app }, testInfo) => {
+  test('Default uses one Bots group for suggested pins, native chat and the bot directory', async ({ app }, testInfo) => {
     const page = app.window;
     const section = botRail(page);
     await expect(section).toHaveCount(1);
@@ -1473,7 +1473,7 @@ test.describe('Custom views', () => {
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(names).toHaveText(['Second Bot', 'First Bot']);
 
-    await view('Engineering').click();
+    await view('Default').click();
     await page.getByRole('button', { name: 'Duplicate view', exact: true }).click();
     const duplicate = page.getByRole('region', { name: 'Duplicate view' });
     await duplicate.getByLabel('Name', { exact: true }).fill('Bot review desk');
@@ -1502,8 +1502,8 @@ test.describe('Custom views', () => {
     await expect(names).toHaveText(['Second Bot']);
 
     await view('Bot review desk').click();
-    await page.getByRole('button', { name: 'Engineering', exact: true }).click();
-    await expect(view('Engineering')).toBeVisible();
+    await page.getByRole('button', { name: 'Default', exact: true }).click();
+    await expect(view('Default')).toBeVisible();
     await showPinnedBots(page);
     await expect(names).toHaveText(['Second Bot', 'First Bot']);
   });

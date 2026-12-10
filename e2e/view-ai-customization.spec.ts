@@ -9,8 +9,8 @@ test('reviews a thread proposal beside the View editor and persists the accepted
   const page = app.window;
   await page.setViewportSize({ width: 1360, height: 900 });
   const switcher = (name: string) => page.locator(`summary[aria-label="View: ${name}"]`);
-  await expect(switcher('Engineering')).toBeVisible({ timeout: 30_000 });
-  await switcher('Engineering').click();
+  await expect(switcher('Default')).toBeVisible({ timeout: 30_000 });
+  await switcher('Default').click();
   await page.getByRole('button', { name: 'Duplicate view' }).click();
   const editor = page.getByRole('region', { name: 'Duplicate view' });
   const field = editor.getByRole('textbox', { name: 'Name', exact: true });
@@ -44,11 +44,11 @@ test('reviews a thread proposal beside the View editor and persists the accepted
   await suggestion.hover();
   await review.click();
   await expect(assistant.getByRole('list', { name: 'Proposed changes' })).toContainText('Focus desk');
-  await expect(field).toHaveValue('Engineering copy');
+  await expect(field).toHaveValue('Default copy');
   await editor.getByRole('button', { name: 'Apply to editor' }).click();
   await expect(field).toHaveValue('Focus desk');
   await editor.getByRole('button', { name: 'Undo AI changes' }).click();
-  await expect(field).toHaveValue('Engineering copy');
+  await expect(field).toHaveValue('Default copy');
   await suggestion.hover();
   await review.click();
   await editor.getByRole('button', { name: 'Apply to editor' }).click();
