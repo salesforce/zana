@@ -24,6 +24,8 @@ interface CollectionLayout {
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+// Row measurements can change during a resize while the revealed page stays the same.
+const revealKey = (body?: HTMLElement) => body?.dataset.sidebarCollectionRevealedCount ?? body?.dataset.sidebarCollectionRevealedHeight;
 
 function collectionBounds(
   space: number, collectionChrome: number, contentHeight: number, fillChrome: number, firstRowHeight: number
@@ -69,9 +71,8 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
     let layout: CollectionLayout | undefined;
     let bounds: Bounds | undefined;
     let height = 0;
-    let revealedBodyHeight = 0;
     let revealedHeight = 0;
-    let ignoredRevealHeight = 0;
+    let ignoredReveal: string | undefined;
     let measureFrame = 0;
     let dragFrame = 0;
     let drag: { id: number; startY: number; y: number; startHeight: number } | undefined;
@@ -103,7 +104,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
 
     function applySavedHeight() {
       if (!bounds) return;
-      apply(Math.max(share * bounds.available, revealedBodyHeight === ignoredRevealHeight ? 0 : revealedHeight));
+      apply(Math.max(share * bounds.available, revealKey(layout?.body) === ignoredReveal ? 0 : revealedHeight));
     }
 
     function finish(commit: boolean) {
@@ -116,7 +117,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       if (divider!.hasPointerCapture(current.id)) divider!.releasePointerCapture(current.id);
       if (!bounds) return;
       if (commit && current.y !== current.startY) {
-        ignoredRevealHeight = revealedBodyHeight;
+        ignoredReveal = revealKey(layout?.body);
         apply(current.startHeight + (current.y - current.startY) * (layout?.fillFirst ? -1 : 1));
         share = height / bounds.available;
         writeLocalStorageItem(key, String(share));
@@ -137,7 +138,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
           next.fillBody !== layout?.fillBody || next.fillFirst !== layout?.fillFirst) {
         finish(false);
         clearLayout();
-        ignoredRevealHeight = 0;
+        ignoredReveal = undefined;
       }
       layout = next;
       const fixed = Array.from(nav!.children).filter(row => row !== next?.wrapper && row !== next?.collection);
@@ -160,8 +161,8 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       const intrinsicHeight = Number(body.dataset.sidebarCollectionIntrinsicHeight);
       const contentHeight = Number.isFinite(intrinsicHeight) && intrinsicHeight > 0 ? intrinsicHeight : body.scrollHeight;
       const collectionChrome = Math.max(collection.getBoundingClientRect().height, collection.scrollHeight) - body.getBoundingClientRect().height;
-      revealedBodyHeight = Number(body.dataset.sidebarCollectionRevealedHeight) || 0;
-      if (!revealedBodyHeight) ignoredRevealHeight = 0;
+      const revealedBodyHeight = Number(body.dataset.sidebarCollectionRevealedHeight) || 0;
+      if (!revealKey(body)) ignoredReveal = undefined;
       revealedHeight = revealedBodyHeight ? Math.ceil(collectionChrome + revealedBodyHeight) : 0;
       bounds = bothOpen ? collectionBounds(
         availableHeight(next), collectionChrome, contentHeight,
@@ -208,7 +209,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
     function reset() {
       if (!bounds || divider!.hidden) return;
       share = DEFAULT_SHARE;
-      ignoredRevealHeight = revealedBodyHeight;
+      ignoredReveal = revealKey(layout?.body);
       applySavedHeight();
       writeLocalStorageItem(key, String(share));
     }
@@ -228,7 +229,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       }[event.key];
       if (next === undefined) return;
       event.preventDefault();
-      ignoredRevealHeight = revealedBodyHeight;
+      ignoredReveal = revealKey(layout?.body);
       apply(next);
       share = height / bounds.available;
       writeLocalStorageItem(key, String(share));
@@ -237,7 +238,7 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
     const changes = new MutationObserver(scheduleMeasure);
     changes.observe(nav, { subtree: true, childList: true, attributes: true,
       attributeFilter: ['hidden', 'data-sidebar-collection-intrinsic-height', 'data-sidebar-collection-first-row-height',
-        'data-sidebar-collection-revealed-height'] });
+        'data-sidebar-collection-revealed-count', 'data-sidebar-collection-revealed-height'] });
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     divider.addEventListener('pointerdown', start, options);

@@ -30,7 +30,8 @@ export const RESERVED_ZCC_CLI_COMMANDS: readonly string[] = [
   'team',
   'term',
   'terminal',
-  'thread'
+  'thread',
+  'views',
 ];
 
 /** @deprecated Use RESERVED_ZCC_CLI_COMMANDS. */
