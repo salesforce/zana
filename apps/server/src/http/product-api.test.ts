@@ -71,6 +71,18 @@ afterEach(async () => {
 });
 
 describe('product HTTP', () => {
+  it('lists Views through the product HTTP router', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-view-inventory-route-'));
+    server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
+    const response = await fetch(`${server.url}api/v1/views`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'list' }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ views: [{ id: 'default', startup: true }] });
+  });
+
   it('restricts personal page allocation to the enabled view editor', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-view-pages-route-'));
     server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });

@@ -76,6 +76,17 @@ it('manages visibility, startup and personal deletion from a conversation tool',
   expect(ctx.hub.emit).toHaveBeenCalledWith('config:changed', expect.anything());
 });
 
+it('returns a readable tool error when the config store throws a non-Error value', async () => {
+  const ctx = fixture();
+  vi.spyOn(ctx.config, 'getConfig').mockImplementationOnce(() => { throw 'unavailable'; });
+  const response = await invokeHostSessionTool(ctx, {
+    name: 'views', threadId: 'thread-a', projectId: 'project-a', input: { action: 'list' },
+  });
+  expect(response).toMatchObject({
+    success: false,
+    contentItems: [{ type: 'inputText', text: expect.stringContaining('View operation failed.') }],
+  });
+});
 
 it('lists installed plugin Views from the live catalogue and keeps saved settings authoritative', async () => {
   const ctx = fixture();
