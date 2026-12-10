@@ -1,3 +1,4 @@
+import { viewProfileRevision } from './view-profile-revision.js';
 import { parseViewProfilePreferences, mergeViewProfilePreferences } from '@zana-ai/zcc-domain';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -260,6 +261,9 @@ export function createConfigStore(
       if (patch.viewProfilePreferences !== undefined) {
         const preferences = parseViewProfilePreferences(patch.viewProfilePreferences);
         if (!preferences) throw new Error('Invalid view settings.');
+        if (preferences.ifMatch && viewProfileRevision(current.viewProfilePreferences?.entries[preferences.ifMatch.id]) !== preferences.ifMatch.revision) {
+          throw new Error('This View changed. Read it again before saving.');
+        }
         next.viewProfilePreferences = mergeViewProfilePreferences(current.viewProfilePreferences, preferences);
       }
       const committed = deps.canonicalConfigForWrite(next);

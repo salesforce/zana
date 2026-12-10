@@ -1,7 +1,7 @@
 import { PopoverPicklist } from '../ui/PopoverPicklist.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { DEFAULT_VIEW_ID, type ProfileBotRef } from '@zana-ai/zcc-domain';
+import { DEFAULT_VIEW_ID, isPersonalViewId, type ProfileBotRef } from '@zana-ai/zcc-domain';
 import { resolveProfileBotPins, type ProfileBotDirectory } from '../../lib/profile-bots.js';
 import type { PageBuilder } from './use-view-page-build.js';
 import { ViewAiCustomization, VIEW_AI_TAB_TITLE } from './ViewAiCustomization.js';
@@ -30,8 +30,9 @@ export interface ProfileLayoutDraft {
   providerSettings?: ViewProfile['providerSettings'];
 }
 
-export function ProfileEditor({ initial, destinations, mode, modes = [], layoutSources = [], copyLayout, pageBuilder, routePageId, basic = false, basicSections = [], duplicate, directory, focusPins, defaultId, onCancel, onDelete, onSave }: {
+export function ProfileEditor({ initial, destinations, mode, modes = [], layoutSources = [], copyLayout, pageBuilder, routePageId, basic = false, basicSections = [], duplicate, directory, focusPins, defaultId, fromManager = false, onCancel, onDelete, onSave }: {
   basic?: boolean;
+  fromManager?: boolean;
   basicSections?: readonly { id: string; label: string }[];
   pageBuilder?: PageBuilder;
   routePageId?: string;
@@ -39,7 +40,7 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
   layoutSources?: readonly { id: string; name: string }[];
   copyLayout?(id: string): ProfileLayoutDraft;
   initial: ViewProfile; destinations: readonly ProfileDestination[]; mode?: PluginWorkMode; duplicate: boolean;
-  directory: ProfileBotDirectory; focusPins: boolean; defaultId: string; onCancel(): void; onDelete(): void; onSave(value: ViewProfile, makeDefault: boolean): void;
+  directory: ProfileBotDirectory; focusPins: boolean; defaultId: string; onCancel(): void; onDelete?(): void; onSave(value: ViewProfile, makeDefault: boolean): void;
 }) {
   const titleId = useId();
   const tabsId = useId();
@@ -157,7 +158,10 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
     else onCancel();
   }}>
     <header className="profile-editor-header">
-      <h1 ref={headingRef} tabIndex={-1} id={titleId}>{title}</h1>
+      <div>
+        <h1 ref={headingRef} tabIndex={-1} id={titleId}>{title}</h1>
+        {fromManager && <small className="profile-editor-view-name">{initial.name}</small>}
+      </div>
       <button ref={aiButtonRef} className="btn" type="button" aria-expanded={aiOpen} onClick={toggleAi}>
         <Sparkles size={15} aria-hidden="true" /> Customize with AI
       </button>
@@ -165,73 +169,82 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
     <div ref={layoutRef}
       className={`profile-editor-layout plugin-panel-host-layout${aiOpen ? ' is-secondary-open' : ''}${aiOpen && aiPanelState.isMaximized ? ' is-secondary-maximized' : ''}${compact ? ' is-compact' : ''}`}
       style={aiOpen ? { ['--thread-secondary-width' as string]: `${aiPanelState.widthPx}px` } : undefined}>
-      <div className="profile-editor-fields split-plugin-main">
-        <div className="profile-editor-form">
-          <div className="profile-fields profile-layout-fields">
-            <label>Name<input value={name} maxLength={80} readOnly={!duplicate && initial.id === DEFAULT_VIEW_ID}
-              onChange={event => setName(event.target.value)} /></label>
-            {copyLayout && layoutSources.length > 0 && <label>Copy layout from
-              <PopoverPicklist ariaLabel="Copy layout from" value="" placeholder="Choose a view…" searchable={layoutSources.length > 8}
-                onChange={applyCopy} options={layoutSources.map(row => ({ value: row.id, label: row.name }))} />
-            </label>}
-            {copiedFrom && <p className="profile-copy-status" role="status">Copied the layout from {copiedFrom}.</p>}
-          </div>
-          <div className="profile-editor-tabs" role="tablist" aria-label="Interface settings" onKeyDown={event => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-            event.preventDefault();
-            const next = event.key === 'Home' ? 'Basic' : event.key === 'End' ? 'Advanced' : activeTab === 'Basic' ? 'Advanced' : 'Basic';
-            setActiveTab(next);
-            document.getElementById(tabsId + '-tab-' + next)?.focus();
-          }}>
-            {interfaceTabs.map(tab => <button key={tab} type="button" role="tab" id={tabsId + '-tab-' + tab}
-              aria-controls={tabsId + '-panel-' + tab} aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1}
-              onClick={() => setActiveTab(tab)}>{tab}</button>)}
-          </div>
-          <div className="profile-editor-tabpanel" role="tabpanel" id={tabsId + '-panel-Advanced'} aria-labelledby={tabsId + '-tab-Advanced'}
-            hidden={activeTab !== 'Advanced'} tabIndex={0}>
-            <label className="profile-advanced-home">Home
-              <PopoverPicklist ariaLabel="Home" value={home} onChange={setHome} searchable={rows.length > 12}
-                options={rows.filter(row => row.href && (row.available || row.id === home))
-                  .map(row => ({ value: row.id, label: labels.get(row.id)! }))} />
-            </label>
-            <ProfileDestinationPicker key={copyRevision} rows={rows} home={home} labels={labels} onChange={setRows} />
-            {(primaryUsed || connection) && <div className="profile-fields">
-              <ProfileConnectionPicker mode={mode} value={connection} label="Connection" onChange={setConnection} />
+      <div className="profile-editor-pane split-plugin-main">
+        <div className="profile-editor-fields">
+          <div className="profile-editor-form">
+            <div className="profile-fields profile-layout-fields">
+              <label>Name<input value={name} maxLength={80} readOnly={!duplicate && initial.id === DEFAULT_VIEW_ID}
+                onChange={event => setName(event.target.value)} /></label>
+              {copyLayout && layoutSources.length > 0 && <label>Copy layout from
+                <PopoverPicklist ariaLabel="Copy layout from" value="" placeholder="Choose a view…" searchable={layoutSources.length > 8}
+                  onChange={applyCopy} options={layoutSources.map(row => ({ value: row.id, label: row.name }))} />
+              </label>}
+              {copiedFrom && <p className="profile-copy-status" role="status">Copied the layout from {copiedFrom}.</p>}
+            </div>
+            <div className="profile-editor-tabs" role="tablist" aria-label="Interface settings" onKeyDown={event => {
+              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === 'Home' ? 'Basic' : event.key === 'End' ? 'Advanced' : activeTab === 'Basic' ? 'Advanced' : 'Basic';
+              setActiveTab(next);
+              document.getElementById(tabsId + '-tab-' + next)?.focus();
+            }}>
+              {interfaceTabs.map(tab => <button key={tab} type="button" role="tab" id={tabsId + '-tab-' + tab}
+                aria-controls={tabsId + '-panel-' + tab} aria-selected={activeTab === tab} tabIndex={activeTab === tab ? 0 : -1}
+                onClick={() => setActiveTab(tab)}>{tab}</button>)}
+            </div>
+            <div className="profile-editor-tabpanel" role="tabpanel" id={tabsId + '-panel-Advanced'} aria-labelledby={tabsId + '-tab-Advanced'}
+              hidden={activeTab !== 'Advanced'} tabIndex={0}>
+              <label className="profile-advanced-home">Home
+                <PopoverPicklist ariaLabel="Home" value={home} onChange={setHome} searchable={rows.length > 12}
+                  options={rows.filter(row => row.href && (row.available || row.id === home))
+                    .map(row => ({ value: row.id, label: labels.get(row.id)! }))} />
+              </label>
+              <ProfileDestinationPicker key={copyRevision} rows={rows} home={home} labels={labels} onChange={setRows} />
+              {(primaryUsed || connection) && <div className="profile-fields">
+                <ProfileConnectionPicker mode={mode} value={connection} label="Connection" onChange={setConnection} />
+              </div>}
+              {recordModes.some(item => item.key === initial.provider) &&
+                <label className="profile-toggle"><input type="checkbox" checked={context} onChange={event => setContext(event.target.checked)} />Show record context</label>}
+              {foreignModes.filter(item => item.panel.experimental_workMode?.listConnections || item.panel.experimental_workMode?.supportsRecordContext !== false)
+                .map(item => <fieldset key={item.key} className="profile-provider-settings">
+                  <legend>{item.panel.title}</legend>
+                  <div className="profile-fields">
+                    <ProfileConnectionPicker mode={item} value={settings?.[item.key]?.connectionId ?? ''} label={item.panel.title + ' connection'}
+                      onChange={id => updateSettings(item.key, { connectionId: id || undefined })} />
+                  </div>
+                  {item.panel.experimental_workMode?.supportsRecordContext !== false && <label className="profile-toggle">
+                    <input type="checkbox" checked={settings?.[item.key]?.showContext ?? true}
+                      onChange={event => updateSettings(item.key, { showContext: event.target.checked })} />
+                    Show {item.panel.title} record context
+                  </label>}
+                </fieldset>)}
+              {(directory.providers.length > 0 || pins !== undefined) && <ProfileBotPicker profile={initial} directory={directory} pins={pins} onChange={setPins} focus={focusPins} />}
+            </div>
+            <div className="profile-editor-tabpanel" role="tabpanel" id={tabsId + '-panel-Basic'} aria-labelledby={tabsId + '-tab-Basic'}
+              hidden={activeTab !== 'Basic'} tabIndex={0}>
+              <BasicProfileSidebar rows={rows} home={home} labels={labels} onChange={setRows} basicHome={effectiveBasicHome} onBasicHome={setBasicHome}
+                sections={[...basicSections, basicConversationsSection]} order={basicSidebarOrder} onOrder={setBasicSidebarOrder} />
+            </div>
+            <label className="profile-toggle"><input type="checkbox" checked={makeDefault}
+              disabled={!duplicate && initial.id === defaultId} onChange={event => setMakeDefault(event.target.checked)} />Default for new windows</label>
+            {!duplicate && onDelete && isPersonalViewId(initial.id) && <div className="profile-delete">
+              {remove ? <><p>Delete this view? Your threads and records will stay available.</p>
+                <button className="btn danger" onClick={() => {
+                  if (profileRevision(initial.id) !== base) { setSaveError('This view changed. Reopen the editor before deleting it.'); return; }
+                  try { onDelete(); } catch { setSaveError('The view could not be deleted.'); }
+                }}>Confirm delete</button>
+                <button className="btn" onClick={() => setRemove(false)}>Keep view</button></>
+                : <button className="btn" onClick={() => setRemove(true)}>Delete view</button>}
             </div>}
-            {recordModes.some(item => item.key === initial.provider) &&
-              <label className="profile-toggle"><input type="checkbox" checked={context} onChange={event => setContext(event.target.checked)} />Show record context</label>}
-            {foreignModes.filter(item => item.panel.experimental_workMode?.listConnections || item.panel.experimental_workMode?.supportsRecordContext !== false)
-              .map(item => <fieldset key={item.key} className="profile-provider-settings">
-                <legend>{item.panel.title}</legend>
-                <div className="profile-fields">
-                  <ProfileConnectionPicker mode={item} value={settings?.[item.key]?.connectionId ?? ''} label={item.panel.title + ' connection'}
-                    onChange={id => updateSettings(item.key, { connectionId: id || undefined })} />
-                </div>
-                {item.panel.experimental_workMode?.supportsRecordContext !== false && <label className="profile-toggle">
-                  <input type="checkbox" checked={settings?.[item.key]?.showContext ?? true}
-                    onChange={event => updateSettings(item.key, { showContext: event.target.checked })} />
-                  Show {item.panel.title} record context
-                </label>}
-              </fieldset>)}
-            {(directory.providers.length > 0 || pins !== undefined) && <ProfileBotPicker profile={initial} directory={directory} pins={pins} onChange={setPins} focus={focusPins} />}
           </div>
-          <div className="profile-editor-tabpanel" role="tabpanel" id={tabsId + '-panel-Basic'} aria-labelledby={tabsId + '-tab-Basic'}
-            hidden={activeTab !== 'Basic'} tabIndex={0}>
-            <BasicProfileSidebar rows={rows} home={home} labels={labels} onChange={setRows} basicHome={effectiveBasicHome} onBasicHome={setBasicHome}
-              sections={[...basicSections, basicConversationsSection]} order={basicSidebarOrder} onOrder={setBasicSidebarOrder} />
-          </div>
-          <label className="profile-toggle"><input type="checkbox" checked={makeDefault}
-            disabled={!duplicate && initial.id === defaultId} onChange={event => setMakeDefault(event.target.checked)} />Default for new windows</label>
-          {!duplicate && initial.id.startsWith('local-') && <div className="profile-delete">
-            {remove ? <><p>Delete this view? Your threads and records will stay available.</p>
-              <button className="btn danger" onClick={() => {
-                if (profileRevision(initial.id) !== base) { setSaveError('This view changed. Reopen the editor before deleting it.'); return; }
-                try { onDelete(); } catch { setSaveError('The view could not be deleted.'); }
-              }}>Confirm delete</button>
-              <button className="btn" onClick={() => setRemove(false)}>Keep view</button></>
-              : <button className="btn" onClick={() => setRemove(true)}>Delete view</button>}
-          </div>}
         </div>
+        <footer className="profile-editor-footer">
+          {saveError && <p role="alert">{saveError}</p>}
+          <button type="button" className="btn" onClick={onCancel}>{fromManager ? 'Back to Views' : 'Cancel'}</button>
+          <button type="button" className="btn primary" disabled={!name.trim() || (duplicate && pins === undefined && directory.loading)} onClick={save}>
+            {duplicate ? 'Create view' : 'Save view'}
+          </button>
+        </footer>
       </div>
       <ViewAiCustomization key={copyRevision} ownerId={panelOwner} panel={aiPanel} onClose={closeAi}
         authoring={pageBuilder && { id: (duplicate ? 'copy/' : '') + initial.id, api: pageBuilder, routePageId, basic: activeTab === 'Basic', basicHome: effectiveBasicHome,
@@ -247,12 +260,5 @@ export function ProfileEditor({ initial, destinations, mode, modes = [], layoutS
             updateSettings(draft.contextProvider, { showContext: draft.context });
         }} />
     </div>
-    <footer className="profile-editor-footer">
-      {saveError && <p role="alert">{saveError}</p>}
-      <button type="button" className="btn" onClick={onCancel}>Cancel</button>
-      <button type="button" className="btn primary" disabled={!name.trim() || (duplicate && pins === undefined && directory.loading)} onClick={save}>
-        {duplicate ? 'Create view' : 'Save view'}
-      </button>
-    </footer>
   </section>;
 }

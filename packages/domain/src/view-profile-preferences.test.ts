@@ -67,3 +67,26 @@ it('round-trips the Basic sidebar order and rejects malformed, duplicate or over
     expect(parse(invalid)).toBeUndefined();
   }
 });
+
+it('merges switcher visibility per View and clears it when a personal View is deleted', () => {
+  const hidden = mergeViewProfilePreferences(undefined, {
+    entries: { 'local-copy': entry },
+    hidden: { sales: true, 'local-copy': true, 'local-missing': true, 'local-plugin/view': true },
+  });
+  expect(hidden.hidden).toEqual({ sales: true, 'local-copy': true, 'local-plugin/view': true });
+  expect(parseViewProfilePreferences(hidden)).toEqual(hidden);
+  const updated = mergeViewProfilePreferences(hidden, { entries: {}, hidden: { engineering: true } });
+  expect(updated.hidden).toEqual({ sales: true, engineering: true, 'local-copy': true, 'local-plugin/view': true });
+  expect(mergeViewProfilePreferences(updated, {
+    entries: { 'local-copy': null }, hidden: { sales: false, engineering: false, 'local-plugin/view': false },
+  }).hidden).toBeUndefined();
+});
+
+it('rejects malformed, protected, and oversized switcher visibility', () => {
+  for (const hidden of [null, [], { sales: 'yes' }, { default: true }, { 'bad id': true },
+    Object.fromEntries(Array.from({ length: 257 }, (_, n) => [String(n), true]))]) {
+    expect(parseViewProfilePreferences({ entries: {}, hidden })).toBeUndefined();
+  }
+  const hidden = Object.fromEntries(Array.from({ length: 256 }, (_, n) => [String(n), true]));
+  expect(() => mergeViewProfilePreferences({ entries: {}, hidden }, { entries: {}, hidden: { extra: true } })).toThrow(/256/);
+});

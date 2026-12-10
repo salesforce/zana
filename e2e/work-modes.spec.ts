@@ -1,4 +1,5 @@
-import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
@@ -595,4 +596,81 @@ test('adds a borrowed record sidebar to Default in the paired phone drawer', asy
       } finally { await browser.close(); }
     } finally { await gateway.close(); }
   } finally { await closeApp(app.electron); }
+});
+
+test('Manage Views opens directly, edits an inactive View, and persists switcher visibility', async ({ home }) => {
+  seedMode(home);
+  const app = await launchApp(home, options);
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
+    const switcher = page.locator('.titlebar').getByLabel('View: Default');
+    const openManager = async () => {
+      await switcher.click();
+      await page.getByRole('button', { name: /^Manage Views/ }).click();
+      return page.getByRole('region', { name: 'Manage Views', exact: true });
+    };
+    const manager = await openManager();
+    await manager.getByRole('button', { name: 'Customize Records (Plugin)', exact: true }).click();
+    const editor = page.getByRole('region', { name: 'Customize view', exact: true });
+    await expect(editor.getByRole('textbox', { name: 'Name' })).toHaveValue('Records');
+    await expect(switcher).toBeVisible();
+    await editor.getByRole('button', { name: 'Save view', exact: true }).click();
+    await expect(manager).toBeVisible();
+    await manager.getByRole('button', { name: 'Hide Records (Plugin)', exact: true }).click();
+    const recordsRow = manager.getByRole('listitem').filter({ hasText: 'Records' });
+    await expect(recordsRow.getByRole('status')).toHaveText('Hidden');
+    await expect.poll(() => page.evaluate(async () =>
+      (await window.cc.config.get()).viewProfilePreferences?.hidden?.['work-mode-fixture/records'])).toBe(true);
+
+    await page.reload();
+    await openManager();
+    await manager.getByRole('button', { name: 'Show Records (Plugin)', exact: true }).click();
+    await expect(recordsRow.getByRole('status')).toHaveText('Visible');
+    await switcher.click();
+    await expect(page.locator('.titlebar').getByRole('button', { name: 'Records', exact: true })).toBeVisible();
+  } finally {
+    await closeApp(app.electron);
+  }
+});
+
+test('edits Views through the CLI and an ordinary thread and updates the open switcher', async ({ home }) => {
+  seedMode(home);
+  const app = await launchApp(home, { ...options, env: { ...options.env, ZCC_FAKE_PROVIDER: '1' } });
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
+    const root = process.env.ZCC_E2E_APP_ROOT ?? process.cwd();
+    const cli = join(root, 'packages', 'cli', 'dist', 'bin', 'zcc.js');
+    const endpoint = new URL('/api/v1/threads', page.url()).href;
+    const run = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [cli, 'views', ...args, '--json'], {
+      env: { ...process.env, ZCC_DATA_DIR: join(home, '.zcc'), ZCC_SERVER_URL: new URL(page.url()).origin },
+    })).stdout);
+    await expect.poll(async () => (await run('list')).views.map((view: { name: string }) => view.name)).toContain('Records');
+    const { view: copy } = await run('duplicate', 'work-mode-fixture/records', 'Records from CLI');
+    const { revision } = await run('get', copy.id);
+    await run('update', copy.id, '{"name":"CLI desk"}', '--revision', revision);
+
+    const switcher = page.locator('.titlebar').getByLabel('View: Default');
+    await switcher.click();
+    await expect(page.getByRole('button', { name: 'CLI desk', exact: true })).toBeVisible();
+    await switcher.click();
+    const projectPath = join(home, 'views-thread-project');
+    mkdirSync(projectPath);
+    const project = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path: projectPath } });
+    expect(project.ok(), await project.text()).toBe(true);
+    const projectId = (await project.json()).project.id;
+    const args = Buffer.from(JSON.stringify({ action: 'hide', id: copy.id })).toString('base64url');
+    const thread = await page.request.post(endpoint, { data: {
+      projectId, providerId: 'fake', title: 'Hide View from an ordinary thread',
+      input: `call_tool:views tool_args:${args} report_tool_result`,
+    } });
+    expect(thread.ok(), await thread.text()).toBe(true);
+    await expect.poll(async () => (await run('get', copy.id)).view.hidden, { timeout: 30_000 }).toBe(true);
+    await switcher.click();
+    await expect(page.getByRole('button', { name: 'CLI desk', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Manage Views 1 hidden' })).toBeVisible();
+  } finally {
+    await closeApp(app.electron);
+  }
 });

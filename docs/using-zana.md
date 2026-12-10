@@ -82,6 +82,19 @@ Salesforce starter Views appear when their provider is installed. **Customize
 view** opens the editor in the center. If a browser tab is open in the side
 panel, closing the editor returns you to the same browser page.
 
+Open **Manage Views** from the View switcher to see all built-in, plugin, and
+personal Views, including hidden ones. The list marks the View currently open
+and the one that opens on startup. Choose **Customize** on a row to edit its
+layout while keeping the current View open. Saving or going back returns you to
+the list.
+
+The **Visible** or **Hidden** badge beside each View name shows its switcher
+status. **Hide** removes a View from the switcher immediately. Use **Show** to
+bring it back. Default is always visible. The row's **More actions** button offers
+**Duplicate**, **Set as startup View**, and **Delete** for personal Views.
+Deleting a personal View removes its layout. Your threads and records remain
+available. Use **Browse templates** to discover additional Views.
+
 In Basic on desktop, drag a page row or
 section heading to save the sidebar order for the current View. The **Basic**
 and **Advanced** tabs in the editor also offer move buttons for their
@@ -93,10 +106,15 @@ to find optional pages, including pages from other plugins. To take a shortcut
 off the sidebar, right-click it and choose **Remove from View**. You can add it
 again in the View editor. Use the **Plugins** hub to manage installed plugins.
 
+You can also ask from a regular Zana thread. For example, say “Rename my Field
+delivery View to FDE and hide it from the switcher.” The `views` tool finds the
+View and saves the requested changes. The terminal equivalent is `zcc views`.
+
 **Customize with AI** opens a thread in the right panel. Send a message or ask
 a follow-up while you edit. The selected agent receives the current View
 layout, eligible bot names, and local page names. Use **Review View changes**
 on the reply and **Apply to editor** to update the draft, then **Save view**.
+**Save view** and **Cancel** stay below the settings pane while the assistant is open.
 On a phone or in a narrow window, close the panel to return to settings.
 
 To build a personal page, turn on **Install plugins from a local folder** under

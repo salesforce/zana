@@ -1,9 +1,8 @@
-import { basicSidebarOrderSchema, DEFAULT_VIEW_ID, isViewPage, profileBotPinsSchema, startupViewId, viewProviderSettingsSchema, type ProfileBotRef, type ViewProfilePreferences, type ViewProviderSettings } from '@zana-ai/zcc-domain';
+import { basicSidebarOrderSchema, DEFAULT_VIEW_ID, MAX_HIDDEN_VIEWS, defaultViewLayout, isPersonalViewId, isViewPage, profileBotPinsSchema, startupViewId, viewProviderSettingsSchema, type ProfileBotRef, type ViewProfilePreferences, type ViewProviderSettings } from '@zana-ai/zcc-domain';
 import { applicationTabId, readApplicationTabs } from './application-tabs.js';
 import { listNavPanels } from '../plugins/plugin-slots.js';
 import { pluginWorkModes, type PluginWorkMode } from './work-mode.js';
 import { RETIRED_STARTER_VIEW_IDS, STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
-import { PROFILE_PROJECTS_ID } from '../components/sidebarNavOrder.js';
 
 export interface ViewProfileTemplate {
   name: string;
@@ -25,6 +24,7 @@ export interface ViewProfile extends ViewProfileTemplate {
 }
 
 const prefix = 'zcc.view-profiles.v1/';
+const hiddenKey = 'zcc.hidden-view-profiles.v1';
 const defaultKey = 'zcc.default-view-profile.v2';
 const changeEvent = 'zcc:view-profiles-changed';
 export const PROFILE_WRITE_EVENT = 'zcc:view-profile-preference-write';
@@ -39,14 +39,7 @@ const maxProfiles = 64;
 const maxSavedLayoutSize = 160_000;
 const isText = (value: unknown, max = 200): value is string => typeof value === 'string' && !!value.trim() && value.length <= max;
 const isId = (value: unknown, max = 200): value is string => isText(value, max) && /^[\w:/.-]+$/.test(value);
-const defaultHome = 'app:agents';
-const defaultDestinations = ['app:new', 'app:inbox', defaultHome, 'app:history', 'app:scheduler', 'app:plugins', PROFILE_PROJECTS_ID];
-
-export const DEFAULT_VIEW: ViewProfile = {
-  // "engineering" remains the portable provider key for built-in pages and older layouts.
-  id: DEFAULT_VIEW_ID, provider: 'engineering', name: 'Default', home: defaultHome,
-  destinations: defaultDestinations.map(id => ({ id, visible: true })), showContext: true
-};
+export const DEFAULT_VIEW: ViewProfile = { ...defaultViewLayout, id: DEFAULT_VIEW_ID };
 
 function normalize(template: ViewProfileTemplate & Pick<ViewProfile, 'basicSidebarOrder'>) {
   if (!isId(template.provider) || !isText(template.name, 80) || !isId(template.home, 512) || !isViewPage(template.home)
@@ -91,8 +84,32 @@ function persistedProfiles(): ViewProfile[] {
   return rows;
 }
 
+export function hiddenViewIds(): Set<string> {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(hiddenKey) ?? '[]');
+    if (Array.isArray(ids) && ids.length <= MAX_HIDDEN_VIEWS) {
+      return new Set(ids.filter(id => isId(id) && id !== DEFAULT_VIEW_ID));
+    }
+  } catch { /* Storage is unavailable. */ }
+  return new Set();
+}
+
+export function setViewHidden(id: string, hidden: boolean) {
+  if (!isId(id) || id === DEFAULT_VIEW_ID) throw new Error('This View cannot be hidden.');
+  const ids = hiddenViewIds();
+  if (hidden) ids.add(id);
+  else ids.delete(id);
+  if (ids.size > MAX_HIDDEN_VIEWS) throw new Error('You can hide up to 256 Views.');
+  localStorage.setItem(hiddenKey, JSON.stringify([...ids]));
+  const patch: ViewProfilePreferences = { entries: {}, hidden: { [id]: hidden } };
+  window.dispatchEvent(new CustomEvent(PROFILE_WRITE_EVENT, { detail: patch }));
+  window.dispatchEvent(new Event(changeEvent));
+}
+
 export function localProfilePreferences(): ViewProfilePreferences {
-  return { version: 2, entries: Object.fromEntries(persistedProfiles().map(({id, ...layout}) => [id, layout])), defaultId: readDefaultProfile() };
+  const hidden = hiddenViewIds();
+  return { version: 2, entries: Object.fromEntries(persistedProfiles().map(({id, ...layout}) => [id, layout])), defaultId: readDefaultProfile(),
+    ...(hidden.size ? { hidden: Object.fromEntries([...hidden].map(id => [id, true])) } : {}) };
 }
 
 export function replaceLocalProfilePreferences(snapshot: ViewProfilePreferences) {
@@ -105,6 +122,8 @@ export function replaceLocalProfilePreferences(snapshot: ViewProfilePreferences)
     const value = JSON.stringify({ ...normalize(entry), connectionId: entry.connectionId, providerSettings: entry.providerSettings, source: entry.source });
     if (localStorage.getItem(prefix + id) !== value) { localStorage.setItem(prefix + id, value); changed = true; }
   }
+  const hidden = JSON.stringify(Object.entries(snapshot.hidden ?? {}).filter(([, flag]) => flag).map(([id]) => id));
+  if (hidden !== JSON.stringify([...hiddenViewIds()])) { localStorage.setItem(hiddenKey, hidden); changed = true; }
   const selection = startupViewId(snapshot);
   if (readDefaultProfile() !== selection) { localStorage.setItem(defaultKey, selection); changed = true; }
   if (changed) window.dispatchEvent(new Event(changeEvent));
@@ -196,7 +215,7 @@ export function getInstalledViewProfileVersions(catalog: string, templateId: str
 
 export function subscribeViewProfiles(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === defaultKey || event.key.startsWith(prefix)) listener();
+    if (event.key === null || event.key === defaultKey || event.key === hiddenKey || event.key.startsWith(prefix)) listener();
   };
   window.addEventListener('storage', onStorage);
   window.addEventListener(changeEvent, listener);
@@ -244,8 +263,10 @@ export function installedViewProfileSources(): Source[] {
 }
 
 export function deleteViewProfile(id: string) {
-  if (!isId(id) || !id.startsWith('local-')) throw new Error('Only personal views can be deleted.');
+  if (!isId(id) || !isPersonalViewId(id)) throw new Error('Only personal views can be deleted.');
   localStorage.removeItem(prefix + id);
+  const hidden = hiddenViewIds();
+  if (hidden.delete(id)) localStorage.setItem(hiddenKey, JSON.stringify([...hidden]));
   if (readDefaultProfile() === id) localStorage.removeItem(defaultKey);
   window.dispatchEvent(new CustomEvent(PROFILE_WRITE_EVENT, { detail: { entries: { [id]: null } } }));
   try {
@@ -303,4 +324,12 @@ export function isLocalProfilePath(value: unknown): value is string {
 export function rememberProfileLocation(id: string, href: string): void {
   if (!isLocalProfilePath(href)) return;
   try { sessionStorage.setItem('zcc.view-location.v1/' + id, href); } catch { /* private session */ }
+}
+
+export function setDefaultView(id: string) {
+  if (!isId(id)) throw new Error('Invalid view identifier.');
+  localStorage.setItem(defaultKey, id);
+  const patch: ViewProfilePreferences = { version: 2, entries: {}, defaultId: id };
+  window.dispatchEvent(new CustomEvent(PROFILE_WRITE_EVENT, { detail: patch }));
+  window.dispatchEvent(new Event(changeEvent));
 }
