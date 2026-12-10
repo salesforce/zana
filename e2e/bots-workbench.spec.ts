@@ -179,6 +179,8 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await expect(pagination).toBeInViewport({ ratio: 1 });
   await botBody.evaluate(list => { list.scrollTop = 0; });
   const paginationTop = (await pagination.boundingBox())!.y;
+  await expect(divider).toHaveAttribute('aria-valuenow', (await divider.getAttribute('aria-valuemin'))!);
+  await expect.poll(() => botBody.evaluate(list => list.scrollHeight - list.clientHeight)).toBeGreaterThan(0);
   await botBody.hover();
   await page.mouse.wheel(0, 100);
   await expect.poll(() => botBody.evaluate(list => list.scrollTop)).toBeGreaterThan(0);

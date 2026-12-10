@@ -80,9 +80,11 @@ describe('sidebar collection divider', () => {
     const { body, divider, wrapper } = setup({ content: 600 });
     const height = () => parseFloat(wrapper!.style.getPropertyValue('--sidebar-collection-height'));
     const baseline = height();
-    const reveal = (pixels?: number) => {
+    const reveal = (pixels?: number, count?: number) => {
       if (pixels) body!.dataset.sidebarCollectionRevealedHeight = String(pixels);
       else delete body!.dataset.sidebarCollectionRevealedHeight;
+      if (count) body!.dataset.sidebarCollectionRevealedCount = String(count);
+      else delete body!.dataset.sidebarCollectionRevealedCount;
       refresh();
       flush();
     };
@@ -93,12 +95,12 @@ describe('sidebar collection divider', () => {
     expect(localStorage.getItem(storageKey)).toBe('0.4');
     reveal();
     expect(height()).toBe(baseline);
-    reveal(300);
+    reveal(300, 6);
     fireEvent.keyDown(divider, { key: 'Home' });
     const manualHeight = height();
-    reveal(300);
+    reveal(301, 6);
     expect(height()).toBe(manualHeight);
-    reveal(400);
+    reveal(400, 8);
     expect(height()).toBe(436);
     reveal();
     expect(height()).toBe(manualHeight);

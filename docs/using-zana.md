@@ -31,8 +31,9 @@ once the pane reaches that limit. Use **Show fewer** in **Organize bots** to
 return to your saved divider height. **Show fewer** appears below the list once
 you reach the end. Revealed bots remain available by scrolling if you shrink
 the pane. Focus the divider and press **Up** or **Down** to resize
-with the keyboard. Double-click the divider to reset it. Zana remembers the
-split for each View on this device.
+with the keyboard. When Bots is above Projects, **Home** shrinks Bots to one
+visible row. Double-click the divider to reset it. Zana remembers the split for
+each View on this device.
 
 In the sidebar, open **Organize projects** and turn on **Hide empty
 projects** to hide projects with no visible threads or CLI agents. Zana remembers

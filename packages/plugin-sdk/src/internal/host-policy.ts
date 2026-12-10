@@ -102,6 +102,7 @@ export const RESERVED_AGENT_TOOL_NAMES: readonly string[] = [
   "list_projects",
   "register_project",
   "create_local_extension",
+  "views",
 ];
 
 /** JSON values ≤256KB; larger writes are rejected with a clear error. */

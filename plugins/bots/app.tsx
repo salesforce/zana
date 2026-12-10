@@ -831,6 +831,7 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
     <div id={branchId} ref={bodyRef} className="project-terminals bt-rail-body" data-sidebar-collection-body data-sidebar-collection-fit-content
       data-sidebar-collection-intrinsic-height={matches.length > 0 && intrinsicHeight > 0 ? intrinsicHeight : undefined}
       data-sidebar-collection-first-row-height={matches.length > 0 && firstRowHeight > 0 ? firstRowHeight : undefined}
+      data-sidebar-collection-revealed-count={canShowFewer ? revealed : undefined}
       data-sidebar-collection-revealed-height={canShowFewer && rowPitch > 0
         ? firstRowHeight + (Math.min(revealed, matches.length) - 1) * rowPitch : undefined}
       style={matches.length > 0 && intrinsicHeight > 0 ? { '--bt-rail-list-height': `${intrinsicHeight}px` } as CSSProperties : undefined} hidden={!expanded}>
