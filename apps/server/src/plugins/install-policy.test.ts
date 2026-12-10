@@ -59,12 +59,12 @@ describe('install policy', () => {
     }
   });
 
-  it('allows only the five named entries from the internal catalog', () => {
-    expect(INTERNAL_CATALOG_ALLOWLIST).toEqual(['enterprise-integrations', 'gus', 'salesforce', 'salesforce-workspaces', 'work']);
+  it('allows only the named entries from the internal catalog', () => {
+    expect(INTERNAL_CATALOG_ALLOWLIST).toEqual(['enterprise-integrations', 'gus', 'page-host', 'salesforce', 'salesforce-workspaces', 'work']);
     for (const id of INTERNAL_CATALOG_ALLOWLIST) {
-      expect(catalogEntryAllowed(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, id, locked)).toBe(true);
+      expect(() => assertInstallAllowed({ kind: 'catalog', marketplaceSource: DEFAULT_INTERNAL_MARKETPLACE_SOURCE, entryId: id }, locked)).not.toThrow();
     }
-    for (const id of ['aida', 'sf-estimator', 'page-host']) {
+    for (const id of ['aida', 'sf-estimator']) {
       expect(catalogEntryAllowed(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, id, locked)).toBe(false);
       expect(() => assertInstallAllowed({ kind: 'catalog', marketplaceSource: DEFAULT_INTERNAL_MARKETPLACE_SOURCE, entryId: id }, locked)).toThrow(/disabled by policy/);
     }
@@ -79,7 +79,7 @@ describe('install policy', () => {
   it('identifies catalogs by source, so a spoofed name cannot select a blocked row', () => {
     const spoof = row('https://evil.example/marketplace.json', 'internal');
     const real = row(DEFAULT_INTERNAL_MARKETPLACE_SOURCE, 'internal');
-    expect(allowedCatalogsForEntry([spoof, real], 'gus', locked)).toEqual([real]);
+    expect(allowedCatalogsForEntry([spoof, real], 'page-host', locked)).toEqual([real]);
     expect(allowedCatalogsForEntry([spoof, real], 'aida', locked)).toEqual([]);
   });
 

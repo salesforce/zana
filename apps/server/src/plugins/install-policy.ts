@@ -24,6 +24,7 @@ import type { MarketplaceCatalogRow } from './marketplace-store.js';
 export const INTERNAL_CATALOG_ALLOWLIST: readonly string[] = [
   'enterprise-integrations',
   'gus',
+  'page-host',
   'salesforce',
   'salesforce-workspaces',
   'work'
