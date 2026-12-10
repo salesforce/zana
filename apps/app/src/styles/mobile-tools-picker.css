@@ -56,3 +56,9 @@
 @media (min-width: 600px) {
   .mobile-tools-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+@media (max-height: 640px) {
+  .mobile-nav-dialog .sidebar:has(.mobile-tools-section) > .sidebar-utility-bar {
+    display: none;
+  }
+}

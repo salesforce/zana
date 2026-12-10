@@ -9,7 +9,7 @@ import { SidebarFooterSlot } from '../sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from '../sidebar/SidebarAccountButton.js';
 import { NewWindowButton } from '../sidebar/NewWindowButton.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
-import { SidebarQuickActions } from '../sidebar/SidebarQuickActions.js';
+import { BasicProjectShortcut } from '../sidebar/BasicProjectShortcut.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { MobileActionSheet } from '../MobilePageHeader.js';
 import { useData } from '../../store.js';
@@ -277,6 +277,10 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       onClick={() => void product.windows.leaveProject('home')}>
       <ArrowLeft size={17} aria-hidden="true" />Back
     </button>}
+    <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)}
+      state={views ? { viewProfileId: views.profile.id } : undefined} onClick={onNavigate}>
+      <Plus size={17} aria-hidden="true" />New chat
+    </Link>
     {assistant && assistantProvider && <BasicAssistantShortcut
       key={JSON.stringify([assistant.contributorId, assistant.id])}
       bot={assistant} open={assistantProvider.open} viewId={views?.profile.id} onNavigate={onNavigate} />}
@@ -297,12 +301,7 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
           resizeKey={!searching && !dismissMobileNav ? 'basic/default/' + (scopedProjectId ?? 'global') : undefined} />)}
     </div>
     <SidebarFooterSlot />
-    <SidebarQuickActions basic newChat={
-      <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)}
-        state={views ? { viewProfileId: views.profile.id } : undefined} onClick={onNavigate}>
-        <Plus size={17} aria-hidden="true" />New chat
-      </Link>
-    } />
+    {!scopedProjectId && <BasicProjectShortcut />}
     {(!scopedProjectId || showDesktopWindowControls) && <div className="basic-ui-account-actions">
       {!scopedProjectId && <>
         <SidebarAccountButton />

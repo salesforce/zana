@@ -87,7 +87,6 @@ describe('Basic conversation navigation', () => {
     const onNavigate = sidebar();
     const assistant = await screen.findByRole('button', { name: 'Zana', exact: true });
     const newChat = screen.getByRole('link', { name: 'New chat' });
-    expect(assistant.closest('.sidebar-quick-actions')).toBeNull();
     expect(screen.queryByRole('link', { name: /Chat one/ })).toBeNull();
     fireEvent.click(assistant);
     await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/one'));
@@ -343,17 +342,25 @@ describe('Basic shell controls', () => {
     expect(basic.getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('keeps New chat and Projects in the Basic sidebar footer and the brand in the Advanced handoff', () => {
+  it('puts New chat first, keeps project access in Basic and shows the brand in the Advanced handoff', () => {
     render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /><BasicUnsupportedDestination /></MemoryRouter>);
     const sidebar = screen.getByRole('complementary', { name: 'Conversations' });
-    const footer = screen.getByRole('group', { name: 'Sidebar shortcuts' });
-    expect(sidebar.contains(footer)).toBe(true);
-    expect(footer.contains(screen.getByRole('link', { name: 'New chat' }))).toBe(true);
-    expect(footer.contains(screen.getByRole('button', { name: 'Projects' }))).toBe(true);
+    expect(sidebar.firstElementChild).toBe(within(sidebar).getByRole('link', { name: 'New chat' }));
+    expect(within(sidebar).getByRole('button', { name: 'Projects' })).toBeTruthy();
     expect(sidebar.querySelector('.zana-brand-icon')).toBeNull();
     const mark = document.querySelector('.basic-ui-unsupported > .zana-brand-icon') as HTMLElement;
     expect(mark.style.mask).toContain(zanaGlyph);
     expect(mark.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('puts project New chat first in a dedicated Basic project window', () => {
+    data.scoped = 'p2';
+    render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
+    const sidebar = screen.getByRole('complementary', { name: 'Conversations' });
+    const newChat = within(sidebar).getByRole('link', { name: 'New chat' });
+    expect(sidebar.firstElementChild).toBe(newChat);
+    expect(newChat.getAttribute('href')).toBe('/projects/p2/threads/new');
+    expect(within(sidebar).queryByRole('button', { name: 'Projects' })).toBeNull();
   });
 
   it.each<[string, string | null, string]>([
