@@ -126,15 +126,15 @@ test('Advanced sidebar sizes bot pages to the available space alongside Machines
   await expect(botBody).toHaveCSS('scrollbar-width', 'none');
   await expect(botBody.locator('[data-sidebar-collection-content]')).toHaveCSS('scrollbar-width', 'none');
   await expect(projectsBody).toHaveCSS('scrollbar-width', 'none');
-  const [footerBox, headerBox, settingsBox] = await Promise.all([
-    showMore.boundingBox(), projectsHeader.boundingBox(), sidebar.getByRole('link', { name: 'Settings', exact: true }).boundingBox()
+  const [footerBox, headerBox, shortcutsBox] = await Promise.all([
+    showMore.boundingBox(), projectsHeader.boundingBox(), sidebar.getByRole('group', { name: 'Sidebar shortcuts' }).boundingBox()
   ]);
   expect(headerBox!.y - (footerBox!.y + footerBox!.height)).toBeLessThanOrEqual(10);
   const treeContentBottom = await projectsBody.evaluate(tree =>
     tree.getBoundingClientRect().bottom - parseFloat(getComputedStyle(tree).paddingBottom)
   );
-  expect(settingsBox!.y - treeContentBottom).toBeGreaterThanOrEqual(0);
-  expect(settingsBox!.y - treeContentBottom).toBeLessThanOrEqual(8);
+  expect(shortcutsBox!.y - treeContentBottom).toBeGreaterThanOrEqual(0);
+  expect(shortcutsBox!.y - treeContentBottom).toBeLessThanOrEqual(8);
   await away.focus();
   await away.hover();
   await expect.poll(gripOpacity).toEqual(['0', '0']);
