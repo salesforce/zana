@@ -47,6 +47,7 @@ jobs:
           dir="$(mktemp -d "${RUNNER_TEMP}/org-scan.XXXXXX")"
           printf '%s\n' "${PATTERNS_TEXT}" > "${dir}/patterns.txt"
           export ZANA_ORG_SCAN_PATTERNS="${dir}/patterns.txt"
+          export ZANA_ORG_SCAN_STRICT=1
           node scripts/org-string-scan.mjs --range "${BASE_SHA}..${HEAD_SHA}"
         env:
           PATTERNS_TEXT: ${{ secrets.ZANA_ORG_SCAN_PATTERNS_TEXT }}

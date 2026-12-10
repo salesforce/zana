@@ -41,6 +41,11 @@ describe('org-string-scan PR workflow (#1118)', () => {
     expect(withSecret[0].run).toContain('--range');
   });
 
+  it('scans in strict mode so an incomplete scan cannot pass', () => {
+    expect(runs(pr.jobs.scan)).toContain('ZANA_ORG_SCAN_STRICT=1');
+    expect(runs(fork.jobs['scan-fork'])).toContain('ZANA_ORG_SCAN_STRICT=1');
+  });
+
   it('never interpolates event data into a shell script', () => {
     for (const job of Object.values(pr.jobs)) expect(runs(job)).not.toContain('${{');
   });

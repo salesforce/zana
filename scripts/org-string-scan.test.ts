@@ -127,6 +127,19 @@ describe('runCli --tree / --worktree / --range', () => {
     expect(c.err.join('\n')).toContain('NOTICE: this mode reads uncommitted content');
   });
 
+  it('strict mode fails an incomplete range scan; default mode still passes it', async () => {
+    const r = repo({ 'a.txt': 'clean\n' });
+    r.git('commit', '-q', '--allow-empty', '-m', 'two');
+    r.git('commit', '-q', '--allow-empty', '-m', 'three');
+    const base = { ...env(patternFile(`${S1}\n`)), ZANA_ORG_SCAN_MAX_COMMITS: '1' };
+    const lax = capture();
+    expect(await runCli(['--range', 'HEAD~2..HEAD'], { cwd: r.dir, env: base, io: lax.io, runner: inline })).toBe(0);
+    expect(lax.err.join('\n')).toContain('SCAN INCOMPLETE');
+    const strict = capture();
+    expect(await runCli(['--range', 'HEAD~2..HEAD'], { cwd: r.dir, env: { ...base, ZANA_ORG_SCAN_STRICT: '1' }, io: strict.io, runner: inline })).toBe(1);
+    expect(strict.err.join('\n')).toContain('strict mode');
+  });
+
   it('scans a range with sha-prefixed output', async () => {
     const r = repo({ 'a.txt': 'x\n' });
     writeFileSync(join(r.dir, 'b.txt'), `${S1}\n`);
