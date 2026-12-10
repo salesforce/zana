@@ -47,7 +47,7 @@ ident:re:example-org\.invalid$
 - `ident:` patterns are checked only against author and committer name and email, as `Name <email>`. They use `re:` or a literal after the prefix.
 - Only a byte-order mark and carriage returns are stripped from the pattern file. Spaces inside or at the end of a line are part of the pattern. A trailing carriage return on scanned text is ignored, so `$` patterns match CRLF files.
 - Invalid lines fail the whole file: an empty pattern, a pattern that matches the empty string, a literal shorter than 3 characters, a regular expression that does not compile, a pattern longer than 512 characters, or more than 500 patterns. The error names line numbers only (the first 20, then `and N more`). A pattern file over 1 MiB is rejected with its own message.
-- Lines longer than 4096 characters are still tested, in overlapping 4096-character windows, so nothing is skipped. A `^` pattern can therefore match at a window start inside a very long line.
+- Every line is tested whole, however long, so `^`, `$` and long `re:` matches behave as written. Cost is bounded by the worker's hard time budget (`ZANA_ORG_SCAN_TIMEOUT_MS`), which fails closed.
 
 ## Commands
 
@@ -94,9 +94,9 @@ Run these in the repository, replacing `N` with the number. The numbers are posi
 | --- | --- |
 | `--tree` (HEAD) | `git ls-tree -r -z --name-only HEAD \| tr '\0' '\n' \| sed -n 'Np'` |
 | `--worktree` | `git ls-files -z \| tr '\0' '\n' \| sed -n 'Np'` |
-| hook or `--range`, commit `<sha12>` | `git diff-tree --no-commit-id --name-only -r -z --root -c -M <sha12> \| tr '\0' '\n' \| sed -n 'Np'` |
+| hook or `--range`, commit `<sha12>` | `git log -1 --format= --cc -p -M --no-color --text <sha12> \| rg '^diff --' \| sed -n 'Np'` |
 
-For commits, `N` is the position among that commit's changed files in the order Git emits them (a rename counts once, under its new name; a merge lists only files changed against every parent). `tr` and `sed` need a POSIX shell; on Windows run the Git command in Git Bash or WSL, or pipe it to `Select-Object -Index (N-1)` after splitting on NUL (for example `(git ls-files -z) -split "`0" | Select-Object -Index (N-1)`). A path containing a newline splits across lines under `tr`; use `-z`-aware tooling for those.
+For commits, `N` is the position among that commit's changed files in the order Git emits them (a rename counts once, under its new name; a merge lists only files with a combined `--cc` diff, which can omit a file that each parent changed in a different hunk, so use the `--cc` command above, not `diff-tree`). The command prints the `diff --git` / `diff --cc` header line at position N, which contains the name. `tr` and `sed` need a POSIX shell; on Windows run the Git command in Git Bash or WSL, or pipe it to `Select-Object -Index (N-1)` after splitting on NUL (for example `(git ls-files -z) -split "`0" | Select-Object -Index (N-1)`). A path containing a newline splits across lines under `tr`; use `-z`-aware tooling for those.
 
 ## False positives
 
@@ -108,14 +108,14 @@ For commits, `N` is the position among that commit's changed files in the order 
 
 The list names the strings it hides, so the repository can never carry it. Maintainers keep one canonical copy in a private internal location and hand it to internal contributors out of band. Copy it to the path above with mode 600, or point `ZANA_ORG_SCAN_PATTERNS` at it. Contributors without the file are not affected: the hook skips with a notice.
 
-Enforcement does not depend on every contributor having the file. The CI check (#1118) reads the same list from a repository secret:
+Enforcement does not depend on every contributor having the file. The CI check planned in #1118 will read the same list from a repository secret:
 
-- Pull requests from the same repository run the scan in a plain `pull_request` job with the secret exposed as an environment variable.
-- Pull requests from forks never receive secrets. An unprivileged job uploads the diff as an artifact; a separate `workflow_run` job defined on the default branch downloads it and scans it with the secret. That job never checks out or runs fork code, and it reports only pass or fail, never matches.
+- Pull requests from the same repository will run the scan in a plain `pull_request` job with the secret exposed as an environment variable.
+- Pull requests from forks never receive secrets. An unprivileged job will upload the diff as an artifact; a separate `workflow_run` job defined on the default branch will download it and scan it with the secret. That job never checks out or runs fork code, and reports only pass or fail, never matches.
 
 ## What it does not do
 
-A local hook is a convenience, not a control. These all skip it: `--no-verify`, an unset `core.hooksPath`, a fresh clone without hooks, bots, forks, pushes through a web UI or API, and squash merges made on GitHub. Without a pattern file, or with `--no-verify`, the TinyNod review sees an unscanned diff. The enforced version is the CI check tracked in #1118. It reuses the same matcher and file format (`scripts/org-string-scan/matcher.mjs`). The matcher's `parsePatterns` returns `{ version, patterns, ident, allowPaths, errors, ok }`; a consumer must check `ok` (equivalently `errors`) before trusting `patterns`, because any invalid line invalidates the whole file. Compiled patterns are opaque (`{ line, test(text) }`) and print as `[redacted]`.
+A local hook is a convenience, not a control. These all skip it: `--no-verify`, an unset `core.hooksPath`, a fresh clone without hooks, bots, forks, pushes through a web UI or API, and squash merges made on GitHub. Without a pattern file, or with `--no-verify`, the TinyNod review sees an unscanned diff. The enforced version is the CI check planned in #1118. It reuses the same matcher and file format (`scripts/org-string-scan/matcher.mjs`). The matcher's `parsePatterns` returns `{ version, patterns, ident, allowPaths, errors, ok }`; a consumer must check `ok` (equivalently `errors`) before trusting `patterns`, because any invalid line invalidates the whole file. Compiled patterns are opaque (`{ line, test(text) }`) and print as `[redacted]`.
 
 Known limits:
 

@@ -7,6 +7,7 @@
  * Results carry locations only: { sha?, path?, line?, kind }.
  */
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,9 +29,11 @@ export class ScanFailure extends Error {
 }
 
 const ZERO_OID = /^0+$/;
-const HEADER_START = '\0\x01C\0';
-const HEADER_END = '\0\x01E\0';
-const LOG_FORMAT = '--format=%x00%x01C%x00%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x00%x01E%x00';
+// Framing markers carry a per-run random nonce, so blob content (scanned with --text) cannot forge them.
+const newNonce = () => randomBytes(12).toString('hex');
+const startMarker = (nonce) => `\0\x01C${nonce}\0`;
+const endMarker = (nonce) => `\0\x01E${nonce}\0`;
+const logFormat = (nonce) => `--format=%x00%x01C${nonce}%x00%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x00%x01E${nonce}%x00`;
 // Pinned so user or repo diff configuration cannot change what is scanned.
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '-U0', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', '--root', '--cc', '--text', '--no-show-signature'];
 
@@ -144,7 +147,14 @@ export function cUnquote(token) {
   const bytes = [];
   for (let i = 0; i < body.length; i += 1) {
     const char = body[i];
-    if (char !== '\\') { bytes.push(...Buffer.from(char, 'utf8')); continue; }
+    if (char !== '\\') {
+      // Encode the whole unescaped run so surrogate pairs (non-BMP characters) stay intact.
+      const stop = body.indexOf('\\', i);
+      const run = body.slice(i, stop < 0 ? body.length : stop);
+      bytes.push(...Buffer.from(run, 'utf8'));
+      i += run.length - 1;
+      continue;
+    }
     const next = body[i + 1];
     if (next !== undefined && /[0-7]/.test(next)) {
       const octal = /^[0-7]{1,3}/.exec(body.slice(i + 1))[0];
@@ -192,7 +202,17 @@ export function createPatchScanner(parsed, onMatch) {
   let fileOrdinal = 0;
   let pathOrdinal = 0;
 
-  const startFile = () => { path = null; skipFile = false; gitlink = false; pathHit = false; inHunk = false; };
+  // A path match is held until the file is known not to be a deletion (removing a bad name is the fix).
+  let pendingPath = null;
+  let deleted = false;
+  const emitPending = () => {
+    const held = pendingPath;
+    pendingPath = null;
+    if (!held || deleted || seen.has(held.path)) return;
+    seen.add(held.path);
+    onMatch({ path: held.path, line: 0, kind: 'path', pathOrdinal: held.ordinal }, held.sha);
+  };
+  const startFile = () => { emitPending(); deleted = false; path = null; skipFile = false; gitlink = false; pathHit = false; inHunk = false; };
   // `stripB` is true only for `+++ b/...` lines; other headers carry no prefix.
   const setPath = (cleaned, sha) => {
     if (!cleaned || cleaned === path) return;
@@ -200,10 +220,7 @@ export function createPatchScanner(parsed, onMatch) {
     pathOrdinal = fileOrdinal;
     skipFile = isAllowedPath(path, parsed.allowPaths);
     pathHit = !skipFile && lineMatches(path, parsed.patterns);
-    if (pathHit && !seen.has(path)) {
-      seen.add(path);
-      onMatch({ path, line: 0, kind: 'path', pathOrdinal }, sha);
-    }
+    pendingPath = pathHit ? { path, ordinal: pathOrdinal, sha } : null;
   };
   const stripB = (value) => (value.startsWith('b/') ? value.slice(2) : value);
 
@@ -221,13 +238,15 @@ export function createPatchScanner(parsed, onMatch) {
     if (line.startsWith('@@')) {
       const header = /^(@{2,}) .* \+(\d+)(?:,\d+)? @@/.exec(line);
       if (!header) { inHunk = false; return; }
+      emitPending();
       inHunk = true;
       width = header[1].length - 1;
       newLine = Number(header[2]);
       return;
     }
     if (!inHunk) {
-      if (line.startsWith('+++ ')) { if (line !== '+++ /dev/null') setPath(stripB(unquote(line.slice(4))), sha); }
+      if (line.startsWith('+++ ')) { if (line === '+++ /dev/null') deleted = true; else setPath(stripB(unquote(line.slice(4))), sha); }
+      else if (line.startsWith('deleted file mode ')) deleted = true;
       else if (line.startsWith('rename to ')) setPath(unquote(line.slice(10)), sha);
       else if (/^(?:index \S+ 160000|(?:new|old|deleted|new file) mode 160000)$/.test(line)) gitlink = true;
       return;
@@ -250,12 +269,13 @@ export function createPatchScanner(parsed, onMatch) {
     for (const line of lines) feedLine(line);
   };
   return {
-    begin(next) { flush(); sha = next; seen = new Set(); fileOrdinal = 0; pathOrdinal = 0; startFile(); },
+    begin(next) { flush(); emitPending(); sha = next; seen = new Set(); fileOrdinal = 0; pathOrdinal = 0; startFile(); },
     feed: consume,
     flush,
   };
   function flush() {
     if (pending) { const line = pending; pending = ''; feedLine(line); }
+    emitPending();
   }
 }
 
@@ -271,7 +291,9 @@ function partialMarker(text, marker) {
  * (for example under --text) are plain content. A marker split across chunks
  * is held back until it completes.
  */
-export function createLogParser({ onCommit, onPatchText, onPatchEnd }) {
+export function createLogParser({ onCommit, onPatchText, onPatchEnd, nonce = '' }) {
+  const HEADER_START = startMarker(nonce);
+  const HEADER_END = endMarker(nonce);
   let buf = '';
   let state = 'patch';
   return {
@@ -300,7 +322,9 @@ export function createLogParser({ onCommit, onPatchText, onPatchEnd }) {
         onCommit({ sha, an, ae, cn, ce, body: body.join('\0') });
       }
     },
-    end() {
+    /** `truncated` is true when the stream was stopped early on purpose; otherwise an unfinished header fails closed. */
+    end(truncated = false) {
+      if (state === 'header' && !truncated) throw new ScanFailure('git-error');
       if (state === 'patch' && buf) { onPatchText(buf); buf = ''; }
       onPatchEnd();
     },
@@ -316,7 +340,9 @@ const FALLBACK_REF = 'refs/remotes/origin/main';
 async function streamLog(cwd, oids, { patch, parsed, caps, startedAt, result }) {
   if (!oids.length) return;
   const scanner = createPatchScanner(parsed, (match, sha) => result.matches.push({ sha: short(sha), ...match }));
+  const nonce = newNonce();
   const parser = createLogParser({
+    nonce,
     onCommit({ sha, an, ae, cn, ce, body }) {
       scanner.begin(sha);
       result.commits += 1;
@@ -327,14 +353,14 @@ async function streamLog(cwd, oids, { patch, parsed, caps, startedAt, result }) 
     onPatchText: scanner.feed,
     onPatchEnd: scanner.flush,
   });
-  const args = ['-c', 'core.quotepath=off', '-c', 'diff.renames=true', 'log', '--stdin', '--no-walk=unsorted', LOG_FORMAT, ...(patch ? DIFF_FLAGS.concat(['-p']) : ['-s'])];
+  const args = ['-c', 'core.quotepath=off', '-c', 'diff.renames=true', 'log', '--stdin', '--no-walk=unsorted', logFormat(nonce), ...(patch ? DIFF_FLAGS.concat(['-p']) : ['-s'])];
   const { code, stopped } = await streamGit(args, {
     cwd, input: `${oids.join('\n')}\n`,
     onChunk: (chunk) => { parser.feed(chunk); return Date.now() - startedAt > caps.maxMs; },
   });
   if (stopped) result.warnings.add('time-cap');
   else if (code !== 0) throw new ScanFailure('git-error');
-  parser.end();
+  parser.end(stopped);
 }
 
 /** Shallow boundary commits. Fails closed on any read error other than a missing file. */

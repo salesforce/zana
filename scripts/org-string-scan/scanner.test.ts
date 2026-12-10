@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chmod } from 'node:fs/promises';
@@ -13,6 +14,8 @@ import {
 const S1 = 'ZZ-FAKE-ORG-1';
 const S2 = 'ZZ-FAKE-HOST-2';
 const PERSON = 'ZZ-FAKE-PERSON-3';
+// Symlink creation needs privilege on Windows.
+const itSymlink = process.platform === 'win32' ? it.skip : it;
 const parsed = parsePatterns(`${S1}\n${S2}\nident:${PERSON}\nallow-path:allowed/**\n`);
 const root = mkdtempSync(join(tmpdir(), 'org-scan-scanner-'));
 const ZERO = '0'.repeat(40);
@@ -69,7 +72,7 @@ describe('push range scanning', () => {
     expect(out.matches.map((m) => [m.path, m.line])).toEqual([['a.txt', 2]]);
   });
 
-  it('ignores a match that was added then removed within the pushed range', async () => {
+  it('scans intermediate commits, so a match added then removed within the range is still reported', async () => {
     const r = makeRepo();
     const base = r.commit({ 'a.txt': 'clean\n' });
     r.commit({ 'a.txt': `clean\n${S1}\n` });
@@ -320,7 +323,7 @@ describe('push range scanning', () => {
     r.commit({ 'b.txt': 'y\n' });
     r.commit({ 'c.txt': 'z\n' });
     const shallow = join(root, `shallow${counter += 1}`);
-    execFileSync('git', ['clone', '-q', '--depth', '2', `file://${r.dir}`, shallow], { stdio: 'ignore' });
+    execFileSync('git', ['clone', '-q', '--depth', '2', pathToFileURL(r.dir).href, shallow], { stdio: 'ignore' });
     execFileSync('git', ['update-ref', '-d', 'refs/remotes/origin/main'], { cwd: shallow });
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: shallow, encoding: 'utf8' }).trim();
     const out = await scanPush({ cwd: shallow, parsed, tuples: [tuple(head)] });
@@ -334,7 +337,7 @@ describe('push range scanning', () => {
     r.commit({ 'a.txt': 'x\n' });
     const head = r.commit({ 'b.txt': 'y\n' });
     const shallow = join(root, `shallow${counter += 1}`);
-    execFileSync('git', ['clone', '-q', '--depth', '1', `file://${r.dir}`, shallow], { stdio: 'ignore' });
+    execFileSync('git', ['clone', '-q', '--depth', '1', pathToFileURL(r.dir).href, shallow], { stdio: 'ignore' });
     execFileSync('git', ['update-ref', '-d', 'refs/remotes/origin/main'], { cwd: shallow });
     const shallowOid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: shallow, encoding: 'utf8' }).trim();
     const file = join(shallow, '.git', 'shallow');
@@ -393,6 +396,47 @@ describe('log and patch parsers', () => {
     expect(texts.join('')).toBe('+one\0two\0\x01 not a marker\n+tail\0');
   });
 
+  it('ignores forged framing markers in patch text and fails closed on an unfinished header', () => {
+    const texts: string[] = [];
+    const commits: string[] = [];
+    const nonce = 'abc123';
+    const mk = () => createLogParser({ nonce, onCommit: ({ sha }: { sha: string }) => commits.push(sha), onPatchText: (t: string) => texts.push(t), onPatchEnd() {} });
+    const forged = '+\0\x01C\0forged\0';
+    const parser = mk();
+    parser.feed(`\0\x01C${nonce}\0${'1'.repeat(40)}\0n\0e\0c\0ce\0m\0\x01E${nonce}\0${forged} then ${S1}\n`);
+    parser.end();
+    expect(commits).toEqual(['1'.repeat(40)]);
+    expect(texts.join('')).toContain(S1);
+    const open = mk();
+    open.feed(`\0\x01C${nonce}\0${'2'.repeat(40)}\0n`);
+    expect(() => open.end()).toThrowError(expect.objectContaining({ code: 'git-error' }));
+    const stopped = mk();
+    stopped.feed(`\0\x01C${nonce}\0${'3'.repeat(40)}\0n`);
+    expect(() => stopped.end(true)).not.toThrow();
+  });
+
+  it('decodes non-BMP characters inside C-quoted paths', () => {
+    expect(cUnquote('"a\\tb\u{1F600}c"')).toBe('a\tb\u{1F600}c');
+    expect(cUnquote('"\u{1F600}\\303\\251"')).toBe('\u{1F600}\u00e9');
+  });
+
+  it('does not report a path match for a deleted file but does for added, renamed and empty new files', () => {
+    const { patterns } = parsePatterns('ZZ-FAKE-PATH\n');
+    const run = (patch: string) => {
+      const matches: Array<{ kind: string; pathOrdinal?: number }> = [];
+      const scanner = createPatchScanner({ patterns, allowPaths: [], ident: [] }, (m: { kind: string; pathOrdinal?: number }) => matches.push(m));
+      scanner.begin('a'.repeat(40));
+      scanner.feed(patch);
+      scanner.flush();
+      return matches;
+    };
+    expect(run('diff --git a/zz-fake-path.txt b/zz-fake-path.txt\ndeleted file mode 100644\nindex 1..0\n--- a/zz-fake-path.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n')).toEqual([]);
+    expect(run('diff --git a/zz-fake-path.txt b/zz-fake-path.txt\nnew file mode 100644\nindex 0..1\n')).toHaveLength(1);
+    expect(run('diff --git a/zz-fake-path.txt b/zz-fake-path.txt\nnew file mode 100644\nindex 0..1\n--- /dev/null\n+++ b/zz-fake-path.txt\n@@ -0,0 +1 @@\n+x\n')).toHaveLength(1);
+    expect(run('diff --git a/old.txt b/zz-fake-path.txt\nsimilarity index 90%\nrename from old.txt\nrename to zz-fake-path.txt\n')).toHaveLength(1);
+    expect(run('diff --git a/ok.txt b/ok.txt\ndeleted file mode 100644\n--- a/ok.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\ndiff --git a/zz-fake-path.txt b/zz-fake-path.txt\nnew file mode 100644\n')[0].pathOrdinal).toBe(2);
+  });
+
   it('decodes C-quoted git paths', () => {
     expect(cUnquote('"a\\tb"')).toBe('a\tb');
     expect(cUnquote('"q\\"x\\\\y"')).toBe('q"x\\y');
@@ -429,7 +473,7 @@ describe('log and patch parsers', () => {
 });
 
 describe('tree scanning', () => {
-  it('reports every match by path and line, and counts expected skips', async () => {
+  itSymlink('reports every match by path and line, and counts expected skips', async () => {
     const r = makeRepo();
     r.write('target', 'x');
     symlinkSync('target', join(r.dir, 'link'));
@@ -462,7 +506,7 @@ describe('tree scanning', () => {
     expect(capped.skippedFiles.map((f) => f.reason)).toEqual(['file-cap', 'file-cap']);
   });
 
-  it('checks paths before any skip, for tree and worktree scans, and honours allow-path first', async () => {
+  itSymlink('checks paths before any skip, for tree and worktree scans, and honours allow-path first', async () => {
     const r = makeRepo();
     symlinkSync('target', join(r.dir, `${S1}-link`));
     r.commit({
@@ -495,7 +539,7 @@ describe('tree scanning', () => {
     await expect(scanTree({ cwd: join(root, 'nowhere'), parsed })).rejects.toMatchObject({ code: 'git-error' });
   });
 
-  it('scans the worktree from disk and notes uncommitted content', async () => {
+  itSymlink('scans the worktree from disk and notes uncommitted content', async () => {
     const r = makeRepo();
     r.commit({ 'a.txt': 'clean\n', 'gone.txt': 'g\n', 'big.txt': 'x'.repeat(200), 'bin.dat': Buffer.from([0, 1]), 'locked.txt': 'l\n' });
     symlinkSync('a.txt', join(r.dir, 'l2'));

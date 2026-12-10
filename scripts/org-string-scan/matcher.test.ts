@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { inspect } from 'node:util';
 import * as matcher from './matcher.mjs';
-import { isAllowedPath, lineMatches, MAX_GLOB_WILDCARDS, MAX_LINE_LENGTH, MAX_PATTERN_LENGTH, MAX_PATTERNS, parsePatterns, scanText } from './matcher.mjs';
+import { isAllowedPath, lineMatches, MAX_GLOB_WILDCARDS, MAX_PATTERN_LENGTH, MAX_PATTERNS, parsePatterns, scanText } from './matcher.mjs';
 
 const S1 = 'ZZ-FAKE-ORG-1';
 const S2 = 'ZZ-FAKE-HOST-2';
@@ -91,7 +91,7 @@ describe('parsePatterns', () => {
 
   it('keeps a frozen exported surface for the CI consumer', () => {
     expect(Object.keys(matcher).sort()).toEqual([
-      'FORMAT_MAJOR', 'LINE_WINDOW_OVERLAP', 'MAX_GLOB_WILDCARDS', 'MAX_LINE_LENGTH', 'MAX_PATTERNS', 'MAX_PATTERN_LENGTH', 'MIN_LITERAL_LENGTH',
+      'FORMAT_MAJOR', 'MAX_GLOB_WILDCARDS', 'MAX_PATTERNS', 'MAX_PATTERN_LENGTH', 'MIN_LITERAL_LENGTH',
       'isAllowedPath', 'lineMatches', 'parsePatterns', 'scanText',
     ]);
     const parsed = parsePatterns(`${S1}\n`);
@@ -137,13 +137,16 @@ describe('scanText', () => {
     expect(scanText(S1, undefined as never)).toEqual([]);
     expect(JSON.stringify(scanText(S1, patterns)).includes(S1)).toBe(false);
   });
-  it('tests over-long lines in overlapping windows instead of skipping them', () => {
-    const filler = 'x'.repeat(MAX_LINE_LENGTH * 3);
-    for (const offset of [0, 1, MAX_LINE_LENGTH - 5, MAX_LINE_LENGTH - 1, 3584, 3584 + 4090, MAX_LINE_LENGTH * 3 - 5]) {
+  it('tests over-long lines whole, so long regex matches and anchors behave as written', () => {
+    const filler = 'x'.repeat(10_000);
+    for (const offset of [0, 1, 4090, 4096, 9990]) {
       const line = `${filler.slice(0, offset)}${S1}${filler.slice(offset)}`;
       expect(lineMatches(line, patterns), String(offset)).toBe(true);
     }
     expect(lineMatches(filler, patterns)).toBe(false);
+    const { patterns: long } = parsePatterns('re:begin.{5000}end\nre:^anchor\n');
+    expect(lineMatches(`${'q'.repeat(3500)}begin${'y'.repeat(5000)}end`, long)).toBe(true);
+    expect(lineMatches(`${'q'.repeat(5000)}anchor`, long)).toBe(false);
     expect(scanText(`${S1}${filler}\nclean\nok ${S1}`, patterns)).toEqual([{ line: 1 }, { line: 3 }]);
   });
 

@@ -16,10 +16,8 @@
 export const FORMAT_MAJOR = 1;
 export const MAX_PATTERNS = 500;
 export const MAX_PATTERN_LENGTH = 512;
-export const MAX_LINE_LENGTH = 4096;
 export const MIN_LITERAL_LENGTH = 3;
 export const MAX_GLOB_WILDCARDS = 8;
-export const LINE_WINDOW_OVERLAP = 512;
 
 const HEADER_PREFIX = '# zana-org-scan v';
 const HEADER = /^# zana-org-scan v(\d+)\s*$/;
@@ -124,21 +122,13 @@ export function parsePatterns(input) {
 }
 
 /**
- * True when a single line matches any pattern. A trailing CR is ignored. Lines
- * over MAX_LINE_LENGTH are tested in overlapping windows, never skipped.
+ * True when a single line matches any pattern. A trailing CR is ignored. The
+ * whole line is tested, however long, so anchors and long matches behave as
+ * written; the caller's time budget (a worker with a hard timeout) bounds cost.
  */
 export function lineMatches(rawLine, patterns) {
   const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-  const windows = [];
-  if (line.length <= MAX_LINE_LENGTH) windows.push(line);
-  else {
-    const step = MAX_LINE_LENGTH - LINE_WINDOW_OVERLAP;
-    for (let start = 0; start < line.length; start += step) {
-      windows.push(line.slice(start, start + MAX_LINE_LENGTH));
-      if (start + MAX_LINE_LENGTH >= line.length) break;
-    }
-  }
-  for (const window of windows) for (const pattern of patterns) if (pattern.test(window)) return true;
+  for (const pattern of patterns) if (pattern.test(line)) return true;
   return false;
 }
 
