@@ -103,3 +103,35 @@ describe('install policy', () => {
     expect(installPolicyViolation({ kind: 'path' }, true)).toBeNull();
   });
 });
+
+describe('install policy git source equivalence', () => {
+  const https = DEFAULT_INTERNAL_MARKETPLACE_SOURCE;
+  const forms = [
+    'git:ssh://git@git.soma.salesforce.com/chatbots/zana-internal-marketplace.git',
+    'git@git.soma.salesforce.com:chatbots/zana-internal-marketplace.git',
+    'git:https://GIT.soma.salesforce.com/chatbots/zana-internal-marketplace',
+    'git:https://git.soma.salesforce.com/chatbots/zana-internal-marketplace.git/'
+  ];
+
+  it.each(forms)('treats %s as the seeded internal catalog', source => {
+    expect(catalogEntryAllowed(source, 'salesforce-workspaces', locked)).toBe(true);
+    expect(catalogEntryAllowed(source, 'not-allowlisted', locked)).toBe(false);
+    expect(catalogEntryAllowed(https, 'salesforce-workspaces', locked)).toBe(true);
+  });
+
+  it('still refuses a different repo, ref, host or port', () => {
+    for (const source of [
+      'git:https://git.soma.salesforce.com/chatbots/other.git',
+      'git:https://git.soma.salesforce.com/chatbots/zana-internal-marketplace.git@evil',
+      'git:https://git.example.com/chatbots/zana-internal-marketplace.git',
+      'git:ssh://git@git.soma.salesforce.com:2222/chatbots/zana-internal-marketplace.git'
+    ]) {
+      expect(catalogEntryAllowed(source, 'salesforce-workspaces', locked)).toBe(false);
+    }
+  });
+
+  it('lets marketplace-add accept the ssh form of a seeded source', () => {
+    expect(() => assertInstallAllowed({ kind: 'marketplace-add', source: forms[1]! }, locked)).not.toThrow();
+  });
+});
+
