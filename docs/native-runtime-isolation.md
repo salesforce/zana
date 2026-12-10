@@ -41,6 +41,8 @@ package-manager process or a destructive “restore ABI” finally block.
 
 ## Pre-push verification
 
+The first pre-push gate is the org-string scan, which checks what the push adds against patterns kept outside the checkout and is skipped with a notice when no pattern file exists. See [Org-string scan](org-string-scan.md). It runs before the checks below.
+
 Pre-push runs from a detached snapshot of pushed commit. Inert prose changes
 skip checks. Feature branches reuse installed dependencies when dependency inputs
 are unchanged, then typecheck and run related tests for source and unit-test

@@ -12,6 +12,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runHook as runOrgScanHook } from './org-string-scan.mjs';
 import * as tinynod from './tinynod-pre-push-review.mjs';
 
 const ZERO_OID = /^0+$/;
@@ -973,7 +974,25 @@ export function runPrePush({ input = readFileSync(0, 'utf8'), remoteUrl, platfor
  * started) and reports it. The exit code is decided before the review is
  * awaited and is never changed by it.
  */
-export async function runPrePushWithReview(options = {}) {
+export async function runPrePushWithReview(rawOptions = {}) {
+  let options = rawOptions;
+  if (options.scan) {
+    // The org-string scan is the first gate: it runs before the review, any
+    // snapshot, TinyNod or ledger work, so a blocked push sends nothing out.
+    // stdin is read once here and handed on unchanged.
+    const input = options.input ?? readFileSync(0, 'utf8');
+    options = { ...options, input };
+    const tuples = parseTuples(input);
+    if (tuples && !tuples.every((tuple) => ZERO_OID.test(tuple.localOid))) {
+      try {
+        const scanned = await options.scan({ tuples, remote: options.remote, remoteUrl: options.remoteUrl, root: options.root ?? process.cwd() });
+        if (scanned !== 0) return scanned || 1;
+      } catch {
+        (options.error ?? console.error)('pre-push: org-string scan failed unexpectedly; failing closed.');
+        return 1;
+      }
+    }
+  }
   const sessions = [];
   const prepare = options.review ?? prepareTinynodReview;
   const code = runPrePush({ ...options, review: (context) => {
@@ -987,6 +1006,17 @@ export async function runPrePushWithReview(options = {}) {
   return code;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  process.exitCode = await runPrePushWithReview({ remoteUrl: process.argv[3] });
+// Compare realpaths so a symlinked invocation path cannot skip the whole hook.
+const invokedDirectly = () => {
+  if (!process.argv[1]) return false;
+  try { return import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href; } catch { return false; }
+};
+
+if (invokedDirectly()) {
+  process.exitCode = await runPrePushWithReview({
+    remote: process.argv[2],
+    remoteUrl: process.argv[3],
+    input: readFileSync(0, 'utf8'),
+    scan: ({ tuples, remote, remoteUrl, root }) => runOrgScanHook({ tuples, remote, remoteUrl, cwd: root }),
+  });
 }

@@ -1,7 +1,8 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { acquireSnapshotSlot, changedPaths, configuredAliases, createPhaseTimer, githubRepository, parseTuples, prepareTinynodReview, runFastVerification, runFullVerification, runPrePush, runPrePushWithReview, selectPush, selectedTestFiles, snapshotCacheRoot, snapshotKey, spawnCommand, splitTestsByConfig, sweepStaleTempClones, windowsPnpm, withSnapshot, withTestTimeoutScale } from './pre-push-verification.mjs';
 
@@ -1408,6 +1409,62 @@ describe('runPrePushWithReview', () => {
   });
 });
 
+describe('org-string scan gate', () => {
+  const common = { remote: 'origin', remoteUrl: REMOTE, run: () => ({ status: 1 }), input: PUSH_INPUT, log: vi.fn(), error: vi.fn() };
+  const fast = () => ({ action: 'fast', reason: 'r', oid: OID, base: BASE, paths: [] });
+
+  it('runs first, before selection, review and verification, and passes the same input on', async () => {
+    const order: string[] = [];
+    const scan = vi.fn(async () => { order.push('scan'); return 0; });
+    const select = vi.fn(() => { order.push('select'); return fast(); });
+    const review = vi.fn(() => { order.push('review'); return null; });
+    const fastVerify = vi.fn(() => { order.push('verify'); });
+    expect(await runPrePushWithReview({ ...common, scan, select, review, fastVerify })).toBe(0);
+    expect(order).toEqual(['scan', 'select', 'review', 'verify']);
+    expect(scan).toHaveBeenCalledWith({ tuples: [feature], remote: 'origin', remoteUrl: REMOTE, root: process.cwd() });
+  });
+
+  it('blocks before any later gate when the scan fails or throws', async () => {
+    const select = vi.fn(fast);
+    const review = vi.fn(() => null);
+    const fastVerify = vi.fn();
+    const error = vi.fn();
+    expect(await runPrePushWithReview({ ...common, error, scan: async () => 1, select, review, fastVerify })).toBe(1);
+    expect(await runPrePushWithReview({ ...common, error, scan: async () => undefined as never, select, review, fastVerify })).toBe(1);
+    expect(await runPrePushWithReview({ ...common, error, scan: async () => { throw new Error('ZZ-FAKE-ORG-1'); }, select, review, fastVerify })).toBe(1);
+    expect(select).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+    expect(fastVerify).not.toHaveBeenCalled();
+    expect(JSON.stringify(error.mock.calls).includes('ZZ-FAKE-ORG-1')).toBe(false);
+  });
+
+  it('runs on skip decisions, but not for deletion-only or unparsable input', async () => {
+    const scan = vi.fn(async () => 0);
+    const skip = () => ({ action: 'skip', reason: 'docs only' });
+    await runPrePushWithReview({ ...common, scan, select: skip });
+    expect(scan).toHaveBeenCalledTimes(1);
+    const deletion = `refs/heads/f ${'0'.repeat(40)} refs/heads/f ${BASE}\n`;
+    await runPrePushWithReview({ ...common, scan, input: deletion, select: skip });
+    await runPrePushWithReview({ ...common, scan, input: 'garbage', select: skip });
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks the push on unparsable input even though the scan is skipped', async () => {
+    const scan = vi.fn(async () => 0);
+    const fastVerify = vi.fn();
+    const verify = vi.fn(() => 0);
+    const error = vi.fn();
+    expect(await runPrePushWithReview({ ...common, error, scan, input: 'garbage', fastVerify, verify })).toBe(1);
+    expect(scan).not.toHaveBeenCalled();
+    expect(fastVerify).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('is off unless a scan is injected, so other callers are unchanged', async () => {
+    expect(await runPrePushWithReview({ ...common, select: () => ({ action: 'skip', reason: 'r' }) })).toBe(0);
+  });
+});
+
 describe('verifiers start the review inside the clean snapshot', () => {
   it('starts it for fast and full verification with the pushed oid and a snapshot that is not the developer root', () => {
     const root = mkdtempSync(join(tmpdir(), 'zana-review-root-'));
@@ -1565,5 +1622,18 @@ it('runs a selected test under the config that includes it instead of the root c
       ['exec', 'vitest', 'run', 'apps/server/src/service.test.ts'],
       ['exec', 'vitest', 'run', '--config', 'vitest.release-coverage.config.ts', 'packages/plugin-build/src/build-plugin-app.test.ts'],
     ]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.skipIf(process.platform === 'win32')('main block still runs when invoked through a symlinked scripts path', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pre-push-link-'));
+  try {
+    const link = join(root, 'scripts-link');
+    symlinkSync(dirname(fileURLToPath(import.meta.url)), link, 'dir');
+    const env = { ...process.env, TINYNOD_SKIP_HOOK: '1', ZANA_TINYNOD_REVIEW: '', ZANA_ORG_SCAN_PATTERNS: join(root, 'absent.txt') };
+    const result = spawnSync(process.execPath, [join(link, 'pre-push-verification.mjs'), 'origin', 'file:///nowhere'], { cwd: root, input: 'garbage\n', encoding: 'utf8', env, timeout: 60000 });
+    const output = `${result.stdout}${result.stderr}`;
+    // Fail-open signature was: exit 0 with no output at all.
+    expect(result.status !== 0 || /pre-push:|org-string-scan/.test(output)).toBe(true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

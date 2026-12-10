@@ -19,6 +19,8 @@ git push
 
 You will see one line at the end of pre-push, for example `pre-push: tinynod review (advisory) clean: no findings`.
 
+The [org-string scan](org-string-scan.md) runs before this review, so a push it blocks sends nothing to the gateway. With no pattern file, or with `--no-verify`, the review sees an unscanned diff.
+
 ## Set up TinyNod
 
 TinyNod is the standalone CLI flavor of CodeNod. Ask the CodeNod maintainers for the current approved distribution and how to verify its provenance.
