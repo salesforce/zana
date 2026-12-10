@@ -108,14 +108,17 @@ For commits, `N` is the position among that commit's changed files in the order 
 
 The list names the strings it hides, so the repository can never carry it. Maintainers keep one canonical copy in a private internal location and hand it to internal contributors out of band. Copy it to the path above with mode 600, or point `ZANA_ORG_SCAN_PATTERNS` at it. Contributors without the file are not affected: the hook skips with a notice.
 
-Enforcement does not depend on every contributor having the file. The CI check planned in #1118 will read the same list from a repository secret:
+Enforcement does not depend on every contributor having the file. CI (#1118) reads the same list from the repository secret `ZANA_ORG_SCAN_PATTERNS_TEXT`, writes it to a private temporary file outside the checkout, and runs `--range` over the commits the PR adds:
 
-- Pull requests from the same repository will run the scan in a plain `pull_request` job with the secret exposed as an environment variable.
-- Pull requests from forks never receive secrets. An unprivileged job will upload the diff as an artifact; a separate `workflow_run` job defined on the default branch will download it and scan it with the secret. That job never checks out or runs fork code, and reports only pass or fail, never matches.
+- Pull requests from the same repository run the scan in `.github/workflows/org-string-scan.yml` (job "Org string scan"), a plain `pull_request` job. Its log lists locations (commit, file, line), never matched values. An unset secret fails the job rather than passing an unscanned PR.
+- Pull requests from forks never receive secrets. The same workflow's `fork-handoff` job only uploads the PR number and head commit. `.github/workflows/org-string-scan-fork.yml`, a `workflow_run` job that GitHub runs from the default branch, downloads it, fetches the commits from this repository's `refs/pull/N/head` ref and scans them with the secret. It never checks out or runs fork code, discards the scanner's output, and reports only the commit status "Org string scan (fork)" (pass or fail). Rerun `pnpm scan:org:push` locally to see locations.
+- Add the checks you want required ("Org string scan" and "Org string scan (fork)") to branch protection. They are not required until you do. The fork workflow only takes effect once it is on the default branch.
+- The secret is a snapshot. After the local pattern file changes, run `gh secret set ZANA_ORG_SCAN_PATTERNS_TEXT < ~/.config/zana/org-scan-patterns.txt`.
+- A same-repo PR runs its own copy of the workflow and scanner, so someone with write access could change them to leak the secret. Treat write access as trusted, as for any other repository secret.
 
 ## What it does not do
 
-A local hook is a convenience, not a control. These all skip it: `--no-verify`, an unset `core.hooksPath`, a fresh clone without hooks, bots, forks, pushes through a web UI or API, and squash merges made on GitHub. Without a pattern file, or with `--no-verify`, the TinyNod review sees an unscanned diff. The enforced version is the CI check planned in #1118. It reuses the same matcher and file format (`scripts/org-string-scan/matcher.mjs`). The matcher's `parsePatterns` returns `{ version, patterns, ident, allowPaths, errors, ok }`; a consumer must check `ok` (equivalently `errors`) before trusting `patterns`, because any invalid line invalidates the whole file. Compiled patterns are opaque (`{ line, test(text) }`) and print as `[redacted]`.
+A local hook is a convenience, not a control. These all skip it: `--no-verify`, an unset `core.hooksPath`, a fresh clone without hooks, bots, forks, pushes through a web UI or API, and squash merges made on GitHub. Without a pattern file, or with `--no-verify`, the TinyNod review sees an unscanned diff. The enforced version is the CI check described above. It reuses the same matcher and file format (`scripts/org-string-scan/matcher.mjs`). The matcher's `parsePatterns` returns `{ version, patterns, ident, allowPaths, errors, ok }`; a consumer must check `ok` (equivalently `errors`) before trusting `patterns`, because any invalid line invalidates the whole file. Compiled patterns are opaque (`{ line, test(text) }`) and print as `[redacted]`.
 
 Known limits:
 

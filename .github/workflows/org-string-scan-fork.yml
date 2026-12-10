@@ -1,0 +1,108 @@
+name: Org string scan (fork PRs)
+
+# Scans pull requests from forks, which cannot see repository secrets (#1118).
+# Runs on the default branch (workflow_run), so the scanner and workflow come from
+# trusted code. The fork's commits are fetched from this repository's own
+# refs/pull/N/head ref and read by git only: nothing from the fork is checked out,
+# built or executed. Output is discarded: the public log carries pass or fail only,
+# never a location or matched value. Rerun locally with `pnpm scan:org:push`.
+# The result is reported as the commit status "Org string scan (fork)".
+
+on:
+  workflow_run:
+    workflows: ["Org string scan"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  scan-fork:
+    name: Org string scan (fork)
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          name: org-string-scan-handoff
+          path: ${{ runner.temp }}/handoff
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Resolve the PR
+        id: pr
+        run: |
+          set -eu
+          file="${RUNNER_TEMP}/handoff/pr.json"
+          [ "$(wc -c < "${file}")" -lt 512 ] || { echo "handoff too large" >&2; exit 1; }
+          number="$(jq -er '.number | select(type == "number" and . == floor and . > 0) | tostring' "${file}")"
+          sha="$(jq -er '.headSha | select(test("^[0-9a-f]{40}$"))' "${file}")"
+          [ "${sha}" = "${RUN_HEAD_SHA}" ] || { echo "handoff does not match the triggering run" >&2; exit 1; }
+          base_ref="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .base.ref)"
+          git check-ref-format --branch "${base_ref}" >/dev/null
+          git fetch --no-tags origin "+refs/pull/${number}/head:refs/org-scan/pr" "+refs/heads/${base_ref}:refs/org-scan/base"
+          # The PR may have moved on since this run; a newer run will report for the newer commit.
+          if [ "$(git rev-parse refs/org-scan/pr)" != "${sha}" ]; then
+            echo "PR head moved; skipping" >&2
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          echo "range=$(git merge-base refs/org-scan/base refs/org-scan/pr)..${sha}" >> "${GITHUB_OUTPUT}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      - name: Scan
+        id: scan
+        if: steps.pr.outputs.skip != 'true'
+        run: |
+          set -u
+          if [ -z "${PATTERNS_TEXT}" ]; then
+            echo "ZANA_ORG_SCAN_PATTERNS_TEXT is not set; refusing to pass an unscanned PR" >&2
+            echo "result=failure" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          umask 077
+          dir="$(mktemp -d "${RUNNER_TEMP}/org-scan.XXXXXX")"
+          printf '%s\n' "${PATTERNS_TEXT}" > "${dir}/patterns.txt"
+          export ZANA_ORG_SCAN_PATTERNS="${dir}/patterns.txt"
+          # Output is discarded on purpose; only the exit code is reported.
+          if node scripts/org-string-scan.mjs --range "${RANGE}" >/dev/null 2>&1; then
+            echo "result=success" >> "${GITHUB_OUTPUT}"
+          else
+            echo "result=failure" >> "${GITHUB_OUTPUT}"
+          fi
+        env:
+          PATTERNS_TEXT: ${{ secrets.ZANA_ORG_SCAN_PATTERNS_TEXT }}
+          RANGE: ${{ steps.pr.outputs.range }}
+      - name: Report the result
+        if: always() && steps.pr.outputs.skip != 'true'
+        run: |
+          set -eu
+          state="${RESULT:-failure}"
+          case "${state}" in
+            success) description="No org strings found" ;;
+            *) state=failure; description="Org string scan failed; run pnpm scan:org:push locally" ;;
+          esac
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
+            -f state="${state}" -f context="Org string scan (fork)" -f description="${description}"
+          [ "${state}" = success ]
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ steps.scan.outputs.result }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha || github.event.workflow_run.head_sha }}
