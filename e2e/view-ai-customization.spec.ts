@@ -57,3 +57,38 @@ test('reviews a thread proposal beside the View editor and persists the accepted
   await page.reload();
   await expect(switcher('Focus desk')).toBeVisible();
 });
+
+test('keeps View editor actions below the settings pane as the AI panel opens and maximizes', async ({ app }) => {
+  const page = app.window;
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.locator('.titlebar').getByLabel('View: Default', { exact: true }).click();
+  await page.getByRole('button', { name: 'Customize view', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Customize view', exact: true });
+  const save = editor.getByRole('button', { name: 'Save view', exact: true });
+  const cancel = editor.getByRole('button', { name: 'Cancel', exact: true });
+  const assistant = editor.getByTestId('thread-secondary-panel');
+  const toggle = editor.getByRole('button', { name: 'Customize with AI' });
+  await expect(save).toBeVisible();
+  const unsplitSave = (await save.boundingBox())!;
+
+  await toggle.click();
+  await expect(assistant).toBeVisible();
+  const panel = (await assistant.boundingBox())!;
+  for (const control of [save, cancel]) {
+    const bounds = (await control.boundingBox())!;
+    expect(bounds.x + bounds.width).toBeLessThan(panel.x);
+  }
+  expect(panel.y + panel.height).toBeGreaterThan((await save.boundingBox())!.y);
+
+  const maximize = assistant.getByTestId('thread-secondary-maximize');
+  await maximize.click();
+  await expect(save).toBeHidden();
+  await expect(cancel).toBeHidden();
+  await maximize.click();
+  await expect(save).toBeVisible();
+
+  await assistant.getByTestId('thread-secondary-hide').click();
+  await expect(assistant).toBeHidden();
+  await expect(save).toBeVisible();
+  expect(Math.abs((await save.boundingBox())!.x - unsplitSave.x)).toBeLessThan(2);
+});

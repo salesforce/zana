@@ -502,3 +502,84 @@ it('saves a sidebar removal to the current View while a duplicate draft is open'
   expect(profiles.find(profile => profile.name === 'Sales')?.destinations.find(row => row.id === 'accounts')?.visible).toBe(false);
   expect(screen.getByRole('region', { name: 'Duplicate view' })).toBeTruthy();
 });
+
+it('opens the full View list directly and manages visibility and deletion', () => {
+  saveViewProfile({ ...DEFAULT_VIEW, id: 'local-fde', name: 'FDE' });
+  mount();
+  profileMenu('Default');
+  click('Manage Views');
+  let manager = screen.getByRole('region', { name: 'Manage Views' });
+  const statusOf = (name: string) => within(within(manager).getByText(name, { exact: true }).closest('li')!).getByRole('status').textContent;
+  expect(within(manager).getByText(/Built-in · Current/)).toBeTruthy();
+  expect(within(manager).queryByRole('button', { name: /Hide Default/ })).toBeNull();
+  expect(within(manager).getByText('Plugin · salesforce')).toBeTruthy();
+  expect(statusOf('Default')).toBe('Visible');
+  expect(statusOf('Sales')).toBe('Visible');
+
+  click('Hide Sales (Plugin)');
+  click('Hide FDE (Personal)');
+  expect(statusOf('FDE')).toBe('Hidden');
+  expect(statusOf('Sales')).toBe('Hidden');
+  click('Close');
+  profileMenu('Default');
+  expect(screen.queryByRole('button', { name: 'Sales', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'FDE', exact: true })).toBeNull();
+
+  click('Manage Views 2 hidden');
+  manager = screen.getByRole('region', { name: 'Manage Views' });
+  click('Show Sales (Plugin)');
+  expect(statusOf('Sales')).toBe('Visible');
+  click('More actions for FDE (Personal)');
+  click('Delete FDE');
+  click('Keep View');
+  expect(statusOf('FDE')).toBe('Hidden');
+  click('Delete FDE');
+  click('Confirm delete');
+  expect(within(manager).queryByText('FDE')).toBeNull();
+  expect(currentWindowProfile()).toBe(DEFAULT_VIEW.id);
+  fireEvent.keyDown(manager, { key: 'Escape' });
+  expect(screen.queryByRole('region', { name: 'Manage Views' })).toBeNull();
+  profileMenu('Default');
+  expect(button('Sales')).toBeTruthy();
+});
+
+it('edits, duplicates, and chooses a startup View without activating it', async () => {
+  saveViewProfile({ ...DEFAULT_VIEW, id: 'local-fde', name: 'FDE' });
+  mount();
+  profileMenu('Default');
+  click('Manage Views');
+  click('Customize FDE (Personal)');
+  expect(screen.getByLabelText('View: Default')).toBeTruthy();
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'FDE');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Field delivery' } });
+  click('Save view');
+  const manager = screen.getByRole('region', { name: 'Manage Views' });
+  expect(within(manager).getByText('Field delivery')).toBeTruthy();
+  click('Customize Field delivery (Personal)');
+  click('Back to Views');
+
+  click('More actions for Field delivery (Personal)');
+  click('Set as startup View');
+  expect(readDefaultProfile()).toBe('local-fde');
+  expect(screen.getByText('Personal · Opens on startup')).toBeTruthy();
+  click('More actions for Field delivery (Personal)');
+  click('Duplicate');
+  click('Create view');
+  expect(within(screen.getByRole('region', { name: 'Manage Views' })).getByText('Field delivery copy')).toBeTruthy();
+  expect(screen.getByLabelText('View: Default')).toBeTruthy();
+  await path('/agents');
+});
+
+it('returns to Manage Views after deleting the active personal View', async () => {
+  saveViewProfile({ ...DEFAULT_VIEW, id: 'local-fde', name: 'FDE' });
+  mount();
+  profileMenu('Default'); click('FDE');
+  await screen.findByLabelText('View: FDE');
+  profileMenu('FDE'); click('Manage Views');
+  click('More actions for FDE (Personal)');
+  click('Delete FDE');
+  click('Confirm delete');
+  expect(await screen.findByLabelText('View: Default')).toBeTruthy();
+  const manager = await screen.findByRole('region', { name: 'Manage Views' });
+  expect(within(manager).queryByText('FDE')).toBeNull();
+});

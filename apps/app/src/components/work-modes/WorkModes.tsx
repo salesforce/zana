@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { Check, ChevronDown, Copy, LayoutGrid, SlidersHorizontal, Store, Wrench } from 'lucide-react';
+import { Check, ChevronDown, Copy, LayoutGrid, Settings2, SlidersHorizontal, Store, Wrench } from 'lucide-react';
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -8,7 +8,7 @@ import { basicPageDestination, isBasicShortcut } from '../../lib/basic-view-page
 import { basicConversationsSection, orderBasicSidebarItems } from '../../lib/basic-sidebar-layout.js';
 import { resolveIcon } from '../../lib/resolveIcon.js';
 import { getPluginDetailRoutePath, getPluginPanelRoutePath } from '../../lib/route-paths.js';
-import { DEFAULT_VIEW, PROFILE_MARKETPLACE, profileCatalogue, saveViewProfile } from '../../lib/view-profiles.js';
+import { DEFAULT_VIEW, PROFILE_MARKETPLACE, profileCatalogue, saveViewProfile, setDefaultView, setViewHidden } from '../../lib/view-profiles.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
 import { destinationLabels } from '../../lib/profile-destination-labels.js';
 import { layoutDestinations } from '../../lib/profile-destinations.js';
@@ -17,6 +17,7 @@ import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { SidebarNavRow, SidebarRail, type SidebarRailItem } from '../SidebarRail.js';
 import { SortableNavItem, SortableSidebarSection, useSortableSidebarNav } from '../sidebarSortable.js';
 import { SidebarCollectionDivider } from '../sidebar/SidebarCollectionDivider.js';
+import { ViewManager } from './ViewManager.js';
 import { ProfileBotsSection } from './ProfileBots.js';
 import { createAuthoredViewPage, getAuthoredViewPage, launchViewPageBuild, listAuthoredViewPages } from '../../lib/view-page-authoring.js';
 import { product } from '../../lib/product-client.js';
@@ -48,6 +49,7 @@ export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) 
     return mode ? resolveIcon(mode.panel.icon) : LayoutGrid;
   };
   const ActiveIcon = iconFor(profile.provider);
+  const hiddenCount = profiles.filter(item => shell.hiddenProfiles.has(item.id)).length;
   return <details className="work-mode-switch" ref={menu} onKeyDown={event => {
       if (event.key === 'Escape' && menu.current?.open) { event.preventDefault(); event.stopPropagation(); close(); }
     }}>
@@ -56,7 +58,7 @@ export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) 
       </summary>
       <div className="work-mode-choices" aria-label="Views">
         <div className="work-mode-label">Views</div>
-        <div className="work-mode-options">{profiles.map(item => {
+        <div className="work-mode-options">{profiles.filter(item => !shell.hiddenProfiles.has(item.id)).map(item => {
           const Icon = iconFor(item.provider);
           return <button key={item.id} type="button" aria-label={item.name} aria-current={item.id === profile.id ? 'page' : undefined}
             onClick={() => { if (item.id !== profile.id) select(item); close(); shell.onNavigate?.(); }}>
@@ -66,6 +68,10 @@ export function WorkModeMenu(shell: ProfileShell & { onNavigate?: () => void }) 
           </button>;
         })}</div>
         <div className="work-mode-menu-actions">
+          <button type="button" onClick={() => { close(); shell.setEditor('manage'); shell.onNavigate?.(); }}>
+            <Settings2 size={15} aria-hidden="true" />Manage Views
+            {hiddenCount > 0 && <small>{hiddenCount} hidden</small>}
+          </button>
           <button type="button" onClick={() => { close(); shell.setEditor('customize'); shell.onNavigate?.(); }}><SlidersHorizontal size={15} />Customize view</button>
           <button type="button" onClick={() => { close(); shell.setEditor('duplicate'); shell.onNavigate?.(); }}><Copy size={15} />Duplicate view</button>
           <button type="button" onClick={() => { close(); void navigate(PROFILE_MARKETPLACE); shell.onNavigate?.(); }}><Store size={15} />Browse views</button>
@@ -83,14 +89,25 @@ const pageBuilder: PageBuilder = {
 };
 
 export function WorkModeEditor(shell: ProfileShell) {
-  const { profile } = shell;
+  const { editor, editorProfile, fromManager } = shell;
   const route = useRouteState();
-  const routePageId = route.pluginPanelPath === 'main' ? route.extensionsHubPluginId ?? route.nav : undefined;
-  return shell.editor ? <ProfileEditor key={profile.id + '/' + shell.editor} initial={profile} mode={shell.mode} destinations={shell.destinations} pageBuilder={pageBuilder} routePageId={routePageId} basic={shell.basic}
-      basicSections={shell.editor === 'duplicate' ? [] : shell.basicSections}
-      layoutSources={shell.layoutSources} copyLayout={shell.copyLayout} modes={shell.modes}
-      directory={shell.botDirectory} focusPins={shell.editor === 'pins'} duplicate={shell.editor === 'duplicate'} defaultId={shell.defaultId} onCancel={() => shell.setEditor(undefined)}
-      onDelete={shell.remove} onSave={shell.edit} /> : null;
+  const navigate = useNavigate();
+  const routePageId = editorProfile.id === shell.profile.id && route.pluginPanelPath === 'main'
+    ? route.extensionsHubPluginId ?? route.nav : undefined;
+  if (editor === 'manage') return <ViewManager profiles={shell.profiles} hiddenProfiles={shell.hiddenProfiles} modes={shell.modes}
+    activeId={shell.profile.id} defaultId={shell.defaultId}
+    onVisibilityChange={setViewHidden} onSetDefault={setDefaultView} onDelete={shell.remove}
+    onCustomize={id => shell.setEditor('customize', id)} onDuplicate={id => shell.setEditor('duplicate', id)}
+    onBrowse={() => void navigate(PROFILE_MARKETPLACE)} onClose={shell.closeEditor} />;
+  if (!editor) return null;
+  return <ProfileEditor key={editorProfile.id + '/' + editor + '/' + fromManager} initial={editorProfile}
+    mode={shell.modes.find(mode => mode.key === editorProfile.provider)} destinations={shell.editorDestinations}
+    pageBuilder={pageBuilder} routePageId={routePageId} basic={shell.basic}
+    basicSections={editor === 'duplicate' ? [] : shell.basicSections}
+    layoutSources={shell.layoutSources} copyLayout={shell.copyLayout} modes={shell.modes}
+    directory={shell.botDirectory} focusPins={editor === 'pins'} duplicate={editor === 'duplicate'} defaultId={shell.defaultId}
+    fromManager={fromManager} onCancel={shell.closeEditor}
+    onDelete={fromManager ? undefined : () => shell.remove(editorProfile.id)} onSave={shell.edit} />;
 }
 
 export function profileBotSection(shell: ProfileShell) {

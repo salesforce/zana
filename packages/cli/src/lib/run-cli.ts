@@ -111,6 +111,10 @@ export async function runCli(argv: string[], deps?: Partial<CliDeps>): Promise<C
   }
   const assetsCommand = argsNoData.find(arg => arg !== '--json') === 'assets';
   if (argsNoData.includes('--help') || argsNoData.includes('-h')) {
+    if (argsNoData.find(arg => arg !== '--json') === 'views') {
+      const { viewsUsage } = await import('./commands/views.js');
+      return { exitCode: 0, stdout: viewsUsage + '\n' };
+    }
     if (assetsCommand) {
       const { assetsUsage } = await import('./commands/assets.js');
       return { exitCode: 0, stdout: assetsUsage + '\n' };
@@ -164,6 +168,9 @@ export async function runCli(argv: string[], deps?: Partial<CliDeps>): Promise<C
     } else if (command === 'skill') {
       const { runSkillCommand } = await import('./commands/skill.js');
       return await runSkillCommand(subcommand, rest, jsonOutput, httpDeps);
+    } else if (command === 'views') {
+      const { runViewsCommand } = await import('./commands/views.js');
+      return await runViewsCommand(subcommand, rest, jsonOutput, httpDeps);
     } else if (command === 'settings') {
       const { runSettingsCommand } = await import('./commands/settings.js');
       return await runSettingsCommand(subcommand, rest, jsonOutput, httpDeps);
@@ -355,6 +362,7 @@ PRODUCT API (app must be running — ZCC_SERVER_URL, default http://127.0.0.1:87
   project list|show|create|files|content|skills|processes
   projects ls              Alias of project list
   skill list|show|files|cli-skills-status|install-cli-skills
+  views list|get|update|duplicate|show|hide|startup|delete
   settings show|general|experiment|appearance
   terminal list|create|show|output|wait|send|close
   team launch --team <id> --project <id> --goal "..." [--mode structured|freeform]

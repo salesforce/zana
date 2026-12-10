@@ -19,7 +19,7 @@ export const viewProviderSettingsSchema = z.record(providerKey, z.object({
 }).strict()).refine(entries => Object.keys(entries).length <= 128);
 export type ViewProviderSettings = z.infer<typeof viewProviderSettingsSchema>;
 
-const profileSchema = z.object({
+const layoutSchema = z.object({
   name, provider: id, home: destinationId, basicHome: destinationId.optional(), showContext: z.boolean(),
   basicSidebarOrder: basicSidebarOrderSchema.optional(),
   destinations: z.array(z.object({ id: destinationId, visible: z.boolean(), label: name.optional(), basic: z.boolean().optional() })).min(1).max(128),
@@ -27,16 +27,27 @@ const profileSchema = z.object({
   connectionId: z.string().min(1).max(200).optional(),
   providerSettings: viewProviderSettingsSchema.optional(),
   source: z.object({ catalog: z.string().min(1).max(4096), templateId: id, version: z.string().min(1).max(200) }).optional(),
-}).refine(row => new Set(row.destinations.map(item => item.id)).size === row.destinations.length
+});
+
+export const savedViewProfileSchema = layoutSchema.refine(row => new Set(row.destinations.map(item => item.id)).size === row.destinations.length
   && (!row.basicHome || (row.basicHome !== 'app:new' && isViewPage(row.basicHome) && row.destinations.some(item => item.id === row.basicHome && item.visible && item.basic)))
   && isViewPage(row.home) && row.destinations.some(item => item.id === row.home && item.visible));
 
-export type SavedViewProfile = z.infer<typeof profileSchema>;
+export type SavedViewProfile = z.infer<typeof savedViewProfileSchema>;
 export const DEFAULT_VIEW_ID = 'default';
+export const MAX_HIDDEN_VIEWS = 256;
+export function isPersonalViewId(key: string): boolean {
+  return key.startsWith('local-') && !key.includes('/');
+}
+
 export interface ViewProfilePreferences {
   /** Delta semantics on config.set. A null removes only this local profile. */
   entries: Record<string, SavedViewProfile | null>;
+  /** Switcher visibility delta. False shows the View again. */
+  hidden?: Record<string, boolean>;
   defaultId?: string;
+  /** Optional compare-and-swap guard on a single saved layout, omitted from snapshots. */
+  ifMatch?: { id: string; revision: string };
   /** Unversioned preferences predate the built-in Default View. */
   version?: 2;
 }
@@ -50,6 +61,13 @@ export function parseViewProfilePreferences(input: unknown): ViewProfilePreferen
   const value = input as Record<string,unknown>;
   if (!value.entries || typeof value.entries !== 'object' || Array.isArray(value.entries)) return;
   const entries = Object.entries(value.entries);
+  const guard = z.object({ id, revision: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional().safeParse(value.ifMatch);
+  if (!guard.success) return;
+  const hidden = value.hidden;
+  if (hidden !== undefined && (!hidden || typeof hidden !== 'object' || Array.isArray(hidden)
+    || Object.keys(hidden).length > MAX_HIDDEN_VIEWS)) return;
+  const visibility = Object.entries(hidden ?? {});
+  if (visibility.some(([key, flag]) => key === DEFAULT_VIEW_ID || !id.safeParse(key).success || typeof flag !== 'boolean')) return;
   if (entries.length > 64 || value.defaultId !== undefined && !id.safeParse(value.defaultId).success
     || value.version !== undefined && value.version !== 2) return;
   const validated = new Map<string, SavedViewProfile | null>();
@@ -61,12 +79,14 @@ export function parseViewProfilePreferences(input: unknown): ViewProfilePreferen
         (entry.providerSettings && Object.keys(entry.providerSettings).length > 128) ||
         (entry.basicSidebarOrder !== undefined && (!Array.isArray(entry.basicSidebarOrder) || entry.basicSidebarOrder.length > 256)) ||
         (entry.pinnedBots !== undefined && (!Array.isArray(entry.pinnedBots) || entry.pinnedBots.length > MAX_PROFILE_BOT_PINS))) return;
-      const parsed = profileSchema.safeParse(entry);
+      const parsed = savedViewProfileSchema.safeParse(entry);
       if (!parsed.success) return;
       validated.set(key, parsed.data);
     }
   }
   return { entries: Object.fromEntries(validated), ...(typeof value.defaultId === 'string' ? { defaultId: value.defaultId } : {}),
+    ...(hidden !== undefined ? { hidden: Object.fromEntries(visibility) } : {}),
+    ...(guard.data && { ifMatch: guard.data }),
     ...(value.version === 2 ? { version: 2 } : {}) };
 }
 
@@ -77,7 +97,54 @@ export function mergeViewProfilePreferences(current: ViewProfilePreferences | un
     else entries.delete(id);
   }
   if (entries.size > 64) throw new Error('You can save up to 64 views.');
+  const hidden = new Map(Object.entries(current?.hidden ?? {}).filter(([, flag]) => flag));
+  for (const [key, flag] of Object.entries(patch.hidden ?? {})) {
+    if (flag && key !== DEFAULT_VIEW_ID && (!isPersonalViewId(key) || entries.has(key))) hidden.set(key, true);
+    else hidden.delete(key);
+  }
+  for (const [key, profile] of Object.entries(patch.entries)) {
+    if (!profile) hidden.delete(key);
+  }
+  if (hidden.size > MAX_HIDDEN_VIEWS) throw new Error('You can hide up to 256 views.');
   const selected = patch.defaultId ?? startupViewId(current);
   return { version: 2, entries: Object.fromEntries(entries),
-    defaultId: selected.startsWith('local-') && !entries.has(selected) ? DEFAULT_VIEW_ID : selected };
+    ...(hidden.size ? { hidden: Object.fromEntries(hidden) } : {}),
+    defaultId: isPersonalViewId(selected) && !entries.has(selected) ? DEFAULT_VIEW_ID : selected };
+}
+
+
+export const defaultViewLayout: SavedViewProfile = {
+  name: 'Default', provider: 'engineering', home: 'app:agents', showContext: true,
+  destinations: ['app:new', 'app:inbox', 'app:agents', 'app:history', 'app:scheduler', 'app:plugins', 'collection:projects']
+    .map(id => ({ id, visible: true })),
+};
+
+export const viewLayoutPatchSchema = layoutSchema.omit({ provider: true, source: true }).partial().extend({
+  basicHome: destinationId.nullish(),
+  connectionId: connectionId.nullish(),
+}).strict().refine(patch => Object.keys(patch).length > 0, 'Supply at least one layout change');
+
+const viewRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const viewCommandInputSchema = z.object({
+  action: z.enum(['list', 'get', 'update', 'duplicate', 'show', 'hide', 'startup', 'delete']),
+  id: id.optional(),
+  patch: viewLayoutPatchSchema.optional(),
+  name: name.optional(),
+  revision: viewRevisionSchema.optional(),
+  confirmDelete: z.literal(true).optional(),
+}).strict();
+export type ViewCommandInput = z.infer<typeof viewCommandInputSchema>;
+
+/** A live editor reports available layouts. The saved config remains authoritative. */
+export const viewCatalogueInputSchema = z.object({
+  views: z.array(z.object({ id, layout: savedViewProfileSchema }).strict()).max(128),
+}).strict();
+
+export interface ViewSummary {
+  id: string;
+  name: string;
+  source: 'built-in' | 'plugin' | 'personal';
+  provider: string;
+  hidden: boolean;
+  startup: boolean;
 }
