@@ -8,30 +8,44 @@ name: Org string scan
 # fork job only records which PR to scan; org-string-scan-fork.yml (a workflow_run
 # job defined on the default branch) does the scan. Do NOT rename the jobs: a required
 # check is matched by name. Guard: scripts/org-string-scan-workflow.test.ts.
+#
+# Commits that dependabot-lockfile-sync.yml pushes with the workflow token do not fire
+# pull_request, so that workflow dispatches this one with the base and head SHAs. A dispatch
+# run on the PR branch reports under the same job name on the branch head commit.
 
 on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Base commit; the scan starts at its merge base with head_sha
+        required: true
+        type: string
+      head_sha:
+        description: Head commit to scan
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: org-string-scan-${{ github.event.pull_request.number }}
+  group: org-string-scan-${{ github.event.pull_request.number || inputs.head_sha }}
   cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
   scan:
     name: Org string scan
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -54,13 +68,13 @@ jobs:
           node scripts/org-string-scan.mjs --range "${range}"
         env:
           PATTERNS_TEXT: ${{ secrets.ZANA_ORG_SCAN_PATTERNS_TEXT }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
 
   # No secrets and no fork code is run here. It only tells the privileged workflow which PR to scan.
   fork-handoff:
     name: Org string scan (fork handoff)
-    if: github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
