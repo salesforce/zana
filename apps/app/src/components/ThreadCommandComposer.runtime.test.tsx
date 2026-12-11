@@ -972,6 +972,11 @@ describe('machine and project selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Composer options' }));
     expect(screen.getByRole('group', { name: 'Additional composer controls' }).textContent).toContain('Build machine');
   });
+  it('hides the machine and project location in a global bot conversation', () => {
+    h.hosts = [{ id: 'host1', name: 'Build machine' }];
+    render(composer({ threadedSend: { prepare: vi.fn(), onSent: vi.fn() } }));
+    expect(screen.queryByTestId('thread-env-label')).toBeNull();
+  });
   it('launches an explicitly seeded remote default after host roster refresh', async () => {
     h.project.quickAgent = true; h.threads = []; h.foreignLocation = true;
     const view = render(composer({ project: undefined, threadId: undefined, composerProjectId: 'p1', initialHostId: 'remote' }));
