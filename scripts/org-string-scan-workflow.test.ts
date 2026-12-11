@@ -177,6 +177,8 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     const step = sync.slice(sync.indexOf('name: Scan the head commit for org strings'));
     expect(step).toContain('NEW_SHA:-$HEAD_SHA');
     expect(step).toContain("check_name='Org string scan (required)'");
+    expect(step).toContain("'.check_runs | length'");
+    expect(step).not.toContain('conclusion == "success"');
     expect(step).toMatch(/gh workflow run org-string-scan\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$head"/);
     expect(step.slice(0, step.indexOf('run:'))).not.toMatch(/\bif:/);
     expect(sync).toContain('checks: read');

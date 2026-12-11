@@ -147,9 +147,11 @@ jobs:
         run: |
           set -eu
           head="${NEW_SHA:-$HEAD_SHA}"
-          passed="$(gh api -X GET "repos/$REPO/commits/$head/check-runs" -f check_name='Org string scan (required)' \
-            --jq '[.check_runs[] | select(.conclusion == "success")] | length')"
-          if [ "$passed" != 0 ]; then
+          # Any result, pass or fail, means this head was scanned; the scan is deterministic for a
+          # fixed head, so do not re-dispatch it every hour. Re-run a failed one from the Actions tab.
+          reported="$(gh api -X GET "repos/$REPO/commits/$head/check-runs" -f check_name='Org string scan (required)' \
+            --jq '.check_runs | length')"
+          if [ "$reported" != 0 ]; then
             echo "already scanned"
             exit 0
           fi
