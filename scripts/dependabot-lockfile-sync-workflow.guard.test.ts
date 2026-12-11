@@ -7,7 +7,7 @@ type Step = { uses?: string; run?: string; with?: Record<string, string>; ['work
 
 const workflow = yaml.load(readFileSync(join(__dirname, '..', '.github', 'workflows', 'dependabot-lockfile-sync.yml'), 'utf8')) as {
   on: Record<string, unknown>;
-  jobs: { sync: { steps: Step[] } };
+  jobs: { sync: { steps: Step[]; permissions: Record<string, string> } };
 };
 const steps = workflow.jobs.sync.steps;
 
@@ -43,5 +43,15 @@ describe('dependabot-lockfile-sync workflow trust boundary', () => {
       expect(step.run ?? '').not.toMatch(/\bpr\//u);
       expect(step['working-directory']).toBeUndefined();
     }
+  });
+
+  it('may read check runs and dispatch workflows, and never gets more than it needs', () => {
+    expect(workflow.jobs.sync.permissions).toEqual({ contents: 'write', actions: 'write', checks: 'read' });
+  });
+
+  it('dispatches the org-string scan with the base sha and the head it just resolved', () => {
+    const step = (steps as Array<Step & { name?: string }>).find((s) => s.name === 'Scan the head commit for org strings');
+    expect(step?.run).toContain('gh workflow run org-string-scan.yml');
+    expect(step?.run).toContain('-f head_sha="$head"');
   });
 });

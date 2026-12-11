@@ -130,12 +130,27 @@ jobs:
     permissions:
       contents: read
       checks: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+      # A dispatched scan fails closed when the branch moved after the sync chose its head
+      # (org-string-scan.yml). That failure says nothing about the new head, so report nothing
+      # and let the next sync dispatch a scan for it.
+      - name: Detect a dispatch that lost a race with a push
+        id: moved
+        run: |
+          set -eu
+          moved="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" \
+            --jq '[.jobs[].steps[] | select(.name == "Require the dispatched head to be the branch head" and .conclusion == "failure")] | length')"
+          echo "moved=${moved}" >> "${GITHUB_OUTPUT}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
       - name: Report the result
+        if: steps.moved.outputs.moved == '0'
         run: bash scripts/org-string-scan-report.sh
         env:
           GH_TOKEN: ${{ github.token }}
