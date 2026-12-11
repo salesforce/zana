@@ -139,3 +139,5 @@ Known limits:
 ## Testing the mechanism
 
 Tests use made-up sentinels such as `ZZ-FAKE-ORG-1` and always point `ZANA_ORG_SCAN_PATTERNS` at a temporary file. Do not add real values to tests, docs or fixtures.
+
+Two-results org-string scan smoke test; delete this line.
