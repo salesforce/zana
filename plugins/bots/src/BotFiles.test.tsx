@@ -18,6 +18,10 @@ beforeEach(() => {
 afterEach(cleanup);
 it('switches from Home to a job and opens the listed path in the producing thread', async () => {
   render(<BotFiles botId="scout" />);
+  await screen.findByText('0 files in Home');
+  const summary = screen.getByText('Files', { exact: true });
+  expect(summary.closest('details')?.open).toBe(false);
+  clickAfterEffects(summary);
   await screen.findByText('No files saved in this conversation.');
   clickAfterEffects(screen.getByRole('button', { name: 'Files from' }));
   clickAfterEffects(await screen.findByRole('option', { name: 'Job · Weekly brief' }));
@@ -31,7 +35,8 @@ it('switches from Home to a job and opens the listed path in the producing threa
 it('recovers after listing and preview errors and clears removed files on refresh', async () => {
   state.rpc.call.mockRejectedValueOnce(new Error('Unavailable'));
   render(<BotFiles botId="scout" />);
-  await screen.findByText('Unavailable');
+  clickAfterEffects(screen.getByText('Files', { exact: true }));
+  await screen.findByRole('alert');
   state.rpc.call.mockResolvedValueOnce(jobPage);
   clickAfterEffects(screen.getByRole('button', { name: 'Refresh files' }));
   state.rpc.call.mockRejectedValueOnce(new Error('File removed'));
@@ -45,6 +50,7 @@ it('recovers after listing and preview errors and clears removed files on refres
 it('shows a new bot’s empty state and lets the user switch away from an unavailable source', async () => {
   state.rpc.call.mockResolvedValueOnce({ threadId: null, sources: [], files: [], truncated: false });
   render(<BotFiles botId="new" />);
+  clickAfterEffects(screen.getByText('Files', { exact: true }));
   await screen.findByText('No conversations with saved files yet.');
   expect(screen.queryByLabelText('Files from')).toBeNull();
   state.rpc.call.mockResolvedValueOnce({ threadId: 'home', sources, files: [], truncated: false, filesError: 'This conversation has been removed.' });

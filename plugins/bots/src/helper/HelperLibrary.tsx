@@ -1,6 +1,5 @@
 import { Markdown, useRealtime, useRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Section } from '../BotSection.js';
 import { browseGuides, guideMarkdown, HELPER_GUIDES_CHANGED, type HelperGuide } from './catalog.js';
 
 export function HelperLibrary() {
@@ -29,7 +28,8 @@ export function HelperLibrary() {
   }, [refreshGuides]);
 
   return (
-    <Section label="Browse Zana guides">
+    <details className="bt-card bt-sec bt-memory bt-library-disclosure">
+      <summary className="bt-row-title">Browse Zana guides</summary>
       <p className="bt-empty-line">Zana guides are available offline.</p>
       <label className="bt-form-row">Search guides
         <input type="search" value={query} onChange={event => setQuery(event.target.value)} />
@@ -38,7 +38,7 @@ export function HelperLibrary() {
       {status === 'error' && <p role="alert">Couldn’t load guides.</p>}
       {status === 'ready' && guides.length === 0 && <p className="bt-empty-line">No matching guides.</p>}
       {guides.map(entry => <GuideSection key={entry.id} entry={entry} />)}
-    </Section>
+    </details>
   );
 }
 

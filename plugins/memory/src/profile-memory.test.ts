@@ -28,6 +28,13 @@ async function fixture() {
 const fields = { sourceThreadId: 'home', name: 'preference', summary: 'Use Friday', details: 'Prepare on Friday.' };
 
 describe('bot-owned native memory', () => {
+  it('saves a manual memory in the bot project without a source conversation', async () => {
+    const f = await fixture();
+    const { id } = await f.call('save', { name: 'manual', summary: 'Preference', details: 'Use brief reports.' });
+    expect(f.get).not.toHaveBeenCalled();
+    expect((await f.call('list')).memories).toMatchObject([{ id, editable: true, sourceThreadId: null }]);
+    expect((await f.call('list', { botId: 'other' })).memories).toEqual([]);
+  });
   it('previews a completed reply, saves only on review, preserves source and checks revisions on edits', async () => {
     const f = await fixture();
     expect(await f.call('draft', { sourceThreadId: 'home' })).toEqual({ details: 'A completed test reply.' });

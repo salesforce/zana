@@ -800,6 +800,7 @@ export function collectPluginAppRegistrations(
                 icon: requireNonEmptyString(kind, "icon", registration.icon),
               }
             : {}),
+          ...(registration.scope === "owned-replies" ? { scope: registration.scope } : {}),
           run: registration.run,
         });
       },

@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({
   definePluginApp: (setup: (app: unknown) => void) =>
-    setup({ slots: { settingsSection: (row: unknown) => state.registered.push(row), navPanel: (row: unknown) => state.registered.push(row), threadPanelAction: (row: unknown) => state.registered.push(row), experimental_agentsBoardThreadToggle: (row: unknown) => state.registered.push(row) } }),
+    setup({ slots: { settingsSection: (row: unknown) => state.registered.push(row), navPanel: (row: unknown) => state.registered.push(row), threadPanelAction: (row: unknown) => state.registered.push(row), messageAction: (row: unknown) => state.registered.push(row), experimental_agentsBoardThreadToggle: (row: unknown) => state.registered.push(row) } }),
   callPluginRpc: (...args: unknown[]) => memoryRpc(...args),
   useRpc: () => state.rpc,
   Markdown: ({ content, editor, className }: import('@zana-ai/zcc-plugin-sdk/app').MarkdownProps) => editor
@@ -732,12 +732,13 @@ it('lists jobs and memory in the library tab', async () => {
   clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
   await screen.findByText('Sweep');
   expect(screen.getByText(/archived ·/)).toBeTruthy();
+  clickAfterEffects(screen.getByText('Advanced', { exact: true }));
   expect(screen.getByText(/zcc memory search bot:scout/)).toBeTruthy();
   clickAfterEffects(screen.getByRole('button', { name: /Sweep/ }));
   expect(state.navigate.openPanelAgent).toHaveBeenCalledWith({ threadId: 'j1', title: 'Sweep' });
   jobs = [];
   for (const handler of [...state.activeSubscriptions]) handler();
-  await screen.findByText('No background jobs yet.');
+  await screen.findByText('No jobs yet');
   jobsError = true;
   for (const handler of [...state.activeSubscriptions]) handler();
   expect((await screen.findByRole('alert')).textContent).toBe('jobs down');
@@ -902,7 +903,7 @@ it('keeps tab panels mounted and supports arrow keys', async () => {
   const library = screen.getByRole('tab', { name: 'Library' });
   expect(library.getAttribute('aria-selected')).toBe('true');
   expect(document.activeElement).toBe(library);
-  await screen.findByText('No background jobs yet.');
+  await screen.findByText('No jobs yet');
   fireEvent.keyDown(library, { key: 'ArrowRight' });
   const vault = screen.getByRole('tab', { name: 'Vault' });
   expect(vault.getAttribute('aria-selected')).toBe('true');
@@ -1297,6 +1298,7 @@ it('keeps the offline guides in the standard Library', async () => {
   });
   render(<BotsPanel />);
   clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
+  clickAfterEffects(screen.getByText('Browse Zana guides', { exact: true }));
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search guides' }), { target: { value: 'choose a bot provider' } });
   expect(await screen.findByText('Bots · Choose a bot provider')).toBeTruthy();
 });
@@ -1315,6 +1317,7 @@ it('recovers after a guide load fails and keeps loaded guides when a refresh fai
   });
   render(<BotsPanel />);
   clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
+  clickAfterEffects(screen.getByText('Browse Zana guides', { exact: true }));
   expect(await screen.findByText('Couldn’t load guides.')).toBeTruthy();
 
   await act(async () => state.guideRefresh?.());
@@ -1345,6 +1348,7 @@ it('shows a correction and its main-branch link in an open Library', async () =>
   });
   render(<BotsPanel />);
   clickAfterEffects(await screen.findByRole('tab', { name: 'Library' }));
+  clickAfterEffects(screen.getByText('Browse Zana guides', { exact: true }));
   await waitFor(() => expect(guides).toHaveBeenCalledOnce());
   await act(async () => state.guideRefresh?.());
   clickAfterEffects(await screen.findByText('Slack · Corrected guide', { exact: true }));

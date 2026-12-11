@@ -59,6 +59,7 @@ export interface ThreadTimelineProps {
   onTitleLink?: (link: TimelineTitleLink) => void;
   onOpenDiff?: (path: string) => void;
   threadId?: string;
+  originPluginId?: string;
   waitingOnUser?: boolean;
   streamingContentKey?: string;
   projectId?: string | null;
@@ -115,6 +116,7 @@ export function ThreadTimeline({
   streamingContentKey,
   projectId,
   parentThreadId,
+  originPluginId,
   onFork,
   forceExpandedRowIds,
   searchHitRowId,
@@ -378,6 +380,7 @@ export function ThreadTimeline({
             forceExpandedRowIds={forceExpandedRowIds}
             projectId={projectId}
             parentThreadId={parentThreadId}
+            originPluginId={originPluginId}
             threadIdle={!busy && !awaitingUser}
             onFork={onFork}
             scopeActive={busy && !awaitingUser}

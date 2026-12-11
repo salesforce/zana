@@ -56,6 +56,7 @@ export const ConversationRow = memo(function ConversationRow({
   row,
   onCopy,
   threadId,
+  originPluginId,
   projectId,
   parentThreadId,
   threadIdle = false,
@@ -73,6 +74,7 @@ export const ConversationRow = memo(function ConversationRow({
   row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>;
   onCopy?: (text: string) => void;
   threadId?: string;
+  originPluginId?: string;
   projectId?: string | null;
   parentThreadId?: string | null;
   threadIdle?: boolean;
@@ -163,50 +165,52 @@ export const ConversationRow = memo(function ConversationRow({
     setEditing(false);
     setDraft(row.text ?? '');
   };
-  const pluginActions = includePluginMessageActions
-    ? actions.map((action) => {
-    const Icon = action.icon ? resolveIcon(action.icon) : null;
-    return (
-      <PluginSlotBoundary
-        key={`${action.pluginId}/${action.id}:${action.generation}`}
-        pluginId={action.pluginId}
-        generation={action.generation}
-      >
-        <button
-          type="button"
-          className="thread-message-action"
-          aria-label={action.title}
-          data-tooltip={action.title}
-          onClick={() => {
-            const selectedText = readTrimmedSelection() ?? undefined;
-            void action.run({
-              threadId: threadId ?? '',
-              message: {
-                id: row.id,
-                threadId: threadId ?? '',
-                role: row.role,
-                text,
-                sourceSeqEnd: row.sourceSeqEnd ?? 0
-              },
-              ...(selectedText ? { selectedText } : {}),
-              openPanel(options) {
-                return openPluginThreadPanel({
-                  pluginId: action.pluginId,
-                  threadId: threadId ?? null,
-                  actionId: options.actionId,
-                  title: options.title,
-                  params: options.params ?? null
-                });
-              }
-            });
-          }}
+  const visiblePluginActions = includePluginMessageActions ? actions : [];
+  const isCompletedReply = !!threadId && row.role === 'assistant' && !streaming && !!text && row.sourceSeqEnd > 0;
+  const pluginActions = visiblePluginActions
+    .filter(action => action.scope !== 'owned-replies' || (action.pluginId === originPluginId && isCompletedReply))
+    .map((action) => {
+      const Icon = action.icon ? resolveIcon(action.icon) : null;
+      return (
+        <PluginSlotBoundary
+          key={`${action.pluginId}/${action.id}:${action.generation}`}
+          pluginId={action.pluginId}
+          generation={action.generation}
         >
-          {Icon ? <Icon size={16} /> : action.title}
-        </button>
-      </PluginSlotBoundary>
-    );
-  })
-    : [];
+          <button
+            type="button"
+            className="thread-message-action"
+            aria-label={action.title}
+            data-tooltip={action.title}
+            onClick={() => {
+              const selectedText = readTrimmedSelection() ?? undefined;
+              void action.run({
+                threadId: threadId ?? '',
+                message: {
+                  id: row.id,
+                  threadId: threadId ?? '',
+                  role: row.role,
+                  text,
+                  sourceSeqEnd: row.sourceSeqEnd ?? 0
+                },
+                ...(selectedText ? { selectedText } : {}),
+                openPanel(options) {
+                  return openPluginThreadPanel({
+                    pluginId: action.pluginId,
+                    threadId: threadId ?? null,
+                    actionId: options.actionId,
+                    title: options.title,
+                    params: options.params ?? null
+                  });
+                }
+              });
+            }}
+          >
+            {Icon ? <Icon size={16} /> : action.title}
+          </button>
+        </PluginSlotBoundary>
+      );
+    });
   const localActions = (messageActions ?? [])
     .filter((action) => !action.roles || action.roles.includes(row.role))
     .map((action) => {
