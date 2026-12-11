@@ -72,8 +72,9 @@ For help using the app, choose **Zana Helper** under **Bots**.
 The conversation header shows Zana’s name and logo.
 Hover over a message or focus its action buttons to see the compact toolbar.
 The toolbar stays visible on touch screens. Choose **Reply in thread** on
-an answer to draft a reply in the side panel. After you send it, **View thread**
-reopens the reply. In Advanced, open projects from the **Machines** tree.
+an answer to draft a reply in the side panel. Select the reply count or
+**View thread** to reopen the discussion. In Advanced, open projects from the
+**Machines** tree.
 
 ## Custom views
 

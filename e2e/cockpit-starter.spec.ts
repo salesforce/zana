@@ -83,11 +83,11 @@ test('a fresh cockpit plugin reuses canvas and agenda interactions', async ({ ap
   await expect(items).toHaveCSS('scrollbar-width', 'none');
   await expect(agenda.getByRole('region', { name: 'Day timeline' })).toHaveCSS('scrollbar-width', 'none');
   await items.focus();
-  await items.press('PageDown');
+  await items.press('End');
   await expect.poll(() => items.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
   expect((await workHeading.boundingBox())!.y).toBe(startY);
   expect((await filters.boundingBox())!.y).toBe(filterY);
-  await items.press('PageUp');
+  await items.press('Home');
   await expect.poll(() => items.evaluate(node => node.scrollTop)).toBe(0);
   await work.hover();
   await expect(moveGrip).toHaveCount(0);

@@ -293,8 +293,7 @@ test('Main views and populated Inbox fit phone and tablet screens', async ({ app
       await expect(drawer).toBeHidden();
       await page.unroute(rosterUrl, badgeRoster);
       for (const [name, path, selector] of [
-        // Views are on by default: '/' lands on the Engineering profile home, which is New Chat.
-        ['home', '/', '.new-thread-view'],
+        ['home', '/', '.home-panel'],
         ['inbox', '/inbox', '.inbox-view'],
         ['agents', '/agents', '.agents-board'],
         ['scheduler', '/scheduler', '.scheduler-panel'],

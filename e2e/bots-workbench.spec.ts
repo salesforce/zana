@@ -413,11 +413,19 @@ test('Salesforce record checkboxes align, wrap, and retain the selected records'
   await expect(checkbox('Case')).not.toBeChecked();
 
   const measureOptions = async () => {
-    const card = (await records.locator('.bt-card').boundingBox())!;
+    const { card, options } = await records.locator('.bt-card').evaluate(element => {
+      const bounds = (node: Element) => node.getBoundingClientRect().toJSON();
+      return {
+        card: bounds(element),
+        options: Array.from(element.querySelectorAll('.bt-record-option'), option => ({
+          input: bounds(option.querySelector('input')!),
+          label: bounds(option.querySelector('span')!),
+        })),
+      };
+    });
+    expect(options).toHaveLength(labels.length);
     const boxes = [];
-    for (const name of labels) {
-      const input = (await checkbox(name).boundingBox())!;
-      const label = (await records.getByText(name, { exact: true }).boundingBox())!;
+    for (const { input, label } of options) {
       expect(label.x).toBeGreaterThan(input.x + input.width);
       expect(Math.abs(label.y + label.height / 2 - input.y - input.height / 2)).toBeLessThan(2);
       expect(label.x + label.width).toBeLessThan(card.x + card.width);
@@ -728,7 +736,8 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const botsToggle = sidebar.getByRole('button', { name: 'Bots', exact: true });
   await botsToggle.click();
   await expect(row).toBeHidden();
-  const search = sidebar.getByRole('searchbox');
+  await sidebar.getByRole('button', { name: 'Search chats', exact: true }).click();
+  const search = sidebar.getByRole('searchbox', { name: 'Search chats' });
   await search.fill('coach');
   await expect(row).toBeVisible();
   await search.press('Escape');
