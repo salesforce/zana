@@ -8,7 +8,10 @@ const secrets = {
   ZCC_SESSION_TOKEN: 'session-credential',
   ZCC_PEER_STORAGE_BOOT_KEY: 'boot-key',
   ZCC_PEER_STORAGE_KEY_REASON: 'reason',
-  ZCC_DEV_PEER_KEY_FILE: '/tmp/key'
+  ZCC_DEV_PEER_KEY_FILE: '/tmp/key',
+  ZCC_E2E_PEER_BOOT_KEY_HEX: 'hex-key',
+  ZCC_ASSET_TOKEN: 'asset-access-key',
+  ZCC_LIVE_PRODUCT_SERVER_CREDENTIAL: 'live-credential'
 };
 
 describe('pluginWorkerEnv', () => {

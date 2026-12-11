@@ -47,7 +47,7 @@ credentials, API keys, `SSH_AUTH_SOCK` and other variables are not passed, so
 configure a plugin through its settings, not the environment. Child processes started with
 `process.spawn`, and the git and package commands Zana runs to install a plugin,
 inherit the server environment minus Zana credentials (`ZCC_HOST_ENROLL_TOKEN`,
-`ZCC_SESSION_*`, `ZCC_PRODUCT_SERVER_CREDENTIAL` and the peer storage key).
+`ZCC_SESSION_*`, `ZCC_PRODUCT_SERVER_CREDENTIAL`, `ZCC_ASSET_TOKEN` and the peer storage key).
 
 `sshConnections.register({ owns, prepare })` lets an integration prepare its
 managed SSH aliases without adding vendor logic to core. `owns(remote, signal)`

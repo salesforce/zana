@@ -30,7 +30,8 @@ const WORKER_ENV_PREFIXES = ['LC_', 'XDG_', 'PROGRAMFILES'];
 
 /**
  * Zana credentials that must never reach plugin-visible environments. The host enroll token and session credentials
- * authorize host-daemon and control-plane calls; the product server credential and peer key are server secrets.
+ * authorize host-daemon and control-plane calls; the asset token is a Project access key; the product server
+ * credential and peer keys are server secrets. The list is name-based: add any new credential variable here.
  */
 export const PLUGIN_ENV_DENYLIST: readonly string[] = [
   'ZCC_HOST_ENROLL_TOKEN',
@@ -39,7 +40,10 @@ export const PLUGIN_ENV_DENYLIST: readonly string[] = [
   'ZCC_SESSION_TOKEN',
   'ZCC_PEER_STORAGE_BOOT_KEY',
   'ZCC_PEER_STORAGE_KEY_REASON',
-  'ZCC_DEV_PEER_KEY_FILE'
+  'ZCC_DEV_PEER_KEY_FILE',
+  'ZCC_E2E_PEER_BOOT_KEY_HEX',
+  'ZCC_ASSET_TOKEN',
+  'ZCC_LIVE_PRODUCT_SERVER_CREDENTIAL'
 ];
 const DENY = new Set(PLUGIN_ENV_DENYLIST);
 
