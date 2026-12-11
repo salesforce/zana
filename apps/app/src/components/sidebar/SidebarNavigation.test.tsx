@@ -6,6 +6,7 @@ import { SidebarRail, type SidebarRailItem } from '../SidebarRail.js';
 import { useUi } from '../../store.js';
 import { GLOBAL_NAV_ORDER_KEY, PROJECT_NAV_ORDER_KEY } from '../sidebarSortable.js';
 import { MobileNavDrawer } from '../MobileShellChrome.js';
+import { OpenPluginLauncher } from '../plugins/PluginLauncher.js';
 
 const h = vi.hoisted(() => ({
   configSet: vi.fn().mockResolvedValue({}),
@@ -50,6 +51,17 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('sidebar visibility and customization', () => {
+  it('opens the plugin launcher with visible, enabled destinations and restores the menu trigger', () => {
+    const open = vi.fn();
+    useUi.setState({ sidebarNavHidden: ['feed'] });
+    render(<OpenPluginLauncher.Provider value={open}><Rail /></OpenPluginLauncher.Provider>);
+    more();
+    const trigger = screen.getByRole('button', { name: 'More', exact: true });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open plugin' }));
+    expect(open).toHaveBeenCalledWith(trigger, ['/inbox', '/history']);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
   it('keeps View More for actions and protects the View home from removal', () => {
     const customizeView = vi.fn();
     const save = vi.fn();

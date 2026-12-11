@@ -1404,7 +1404,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
 
   const starterEvaluator = createStarterEvaluator({
     onError: (pluginId, starterId, error) => {
-      appendPluginLogLine(opts.dataDir, pluginId, 'warn', `starter ${starterId}: ${error instanceof Error ? error.message : String(error)}`);
+      appendPluginLogLine(opts.dataDir, pluginId, 'warn', `starter ${starterId}: ${String(error)}`);
     }
   });
 

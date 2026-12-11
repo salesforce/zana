@@ -482,6 +482,7 @@ describe('PluginService', () => {
     );
     const service = createPluginService({ dataDir, bundledRoot: root() });
     await service.install(pluginDir);
+    await service.install(writePlugin(join(root(), 'passive'), 'passive', 'export default function plugin() {}\n'));
     const rows = await service.conversationStarters({ projectId: 'p1' });
     expect(rows.map(row => [row.key, row.signal])).toEqual([
       ['starters:reviews', { value: '2', label: 'for p1' }],

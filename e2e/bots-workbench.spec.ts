@@ -736,11 +736,13 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const botsToggle = sidebar.getByRole('button', { name: 'Bots', exact: true });
   await botsToggle.click();
   await expect(row).toBeHidden();
-  await sidebar.getByRole('button', { name: 'Search chats', exact: true }).click();
+  const searchTrigger = sidebar.getByRole('button', { name: 'Search chats', exact: true });
+  await searchTrigger.click();
   const search = sidebar.getByRole('searchbox', { name: 'Search chats' });
   await search.fill('coach');
   await expect(row).toBeVisible();
   await search.press('Escape');
+  await expect(search).toHaveCount(0);
   await expect(row).toBeHidden();
   await botsToggle.click();
   await expect(row).toBeVisible();
@@ -794,7 +796,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const overflow = sidebar.getByRole('button', { name: 'Reviewer', exact: true });
   const actions = sidebar.getByRole('button', { name: 'Actions for Reviewer', exact: true });
   const botMenu = sidebar.getByRole('dialog', { name: 'Actions for Reviewer', exact: true });
-  await search.hover();
+  await botsToggle.hover();
   await expect(actions).toHaveCSS('opacity', '0');
   await overflow.hover();
   await expect(actions).toHaveCSS('opacity', '1');
@@ -813,6 +815,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await overflow.click({ button: 'right' });
   await botMenu.getByRole('button', { name: 'Unpin bot', exact: true }).click();
   await expect(overflow).toHaveCount(0);
+  await searchTrigger.click();
   await search.fill('reviewer');
   await expect(overflow).toBeVisible();
   await search.fill('missing');
@@ -822,7 +825,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await expect(page).toHaveURL(/\/threads\/[^/?#]+/);
   await expect(row).toHaveAttribute('aria-current', 'page');
   await expect(row.locator('.bt-name')).toHaveCSS('font-weight', '650');
-  await search.hover();
+  await botsToggle.hover();
   const selectedRow = row.locator('xpath=..');
   await expect(selectedRow).toHaveCSS('box-shadow', 'none');
   await expect(selectedRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -913,7 +916,12 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Advanced view', exact: true }));
   await expect(page.locator('.bt-basic')).toHaveCount(0);
   const rail = page.locator('.sidebar--global');
-  const activeBot = botRail(page).locator('.project-terminal-row[aria-current="true"]').filter({ hasText: 'Interview Coach' });
+  const advancedBots = botRail(page);
+  const activeBot = advancedBots.locator('.project-terminal-row[aria-current="true"]').filter({ hasText: 'Interview Coach' });
+  const showMoreBots = advancedBots.getByRole('button', { name: /^Show more/ });
+  for (let step = 0; step < allBotCount && await activeBot.count() === 0 && await showMoreBots.isVisible(); step++) {
+    await showMoreBots.click();
+  }
   await expect(activeBot).toHaveCount(1);
   await expect(activeBot.locator('.bt-av')).toHaveAttribute('data-shape', shape!);
   expect(await activeBot.locator('.bt-body > g').first().evaluate(avatarColor)).toBe(color);

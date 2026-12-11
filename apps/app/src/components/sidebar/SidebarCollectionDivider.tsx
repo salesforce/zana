@@ -231,7 +231,10 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       event.preventDefault();
       ignoredReveal = revealKey(layout?.body);
       apply(next);
-      share = height / bounds.available;
+      // Keep Home and End at the edge when the sidebar space changes after resizing.
+      share = event.key === 'Home' || event.key === 'End'
+        ? Number(next === bounds.max)
+        : height / bounds.available;
       writeLocalStorageItem(key, String(share));
     }
 

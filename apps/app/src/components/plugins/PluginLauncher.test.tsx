@@ -66,6 +66,19 @@ it('lists only openable pages missing from the current View', () => {
   ]);
 });
 
+it('includes global module panels and Basic homes without a project and orders matching page titles by plugin', () => {
+  const classic = { id: 'classic', title: 'Reports', icon: 'Blocks', panel: () => null };
+  const broken = { ...classic, id: 'broken', loadError: 'Unavailable' };
+  const rows = pluginLauncherEntries([
+    plugin('classic'), plugin('home', { status: 'needs-configuration' }), plugin('settings'), plugin('broken'), plugin('commands')
+  ], [panel('home', 'Reports', { placement: 'unlisted', experimental_basicHomeFor: 'engineering', path: 'reports' })], [], [
+    classic, { ...classic, id: 'settings', placement: 'settings' }, broken, { ...classic, id: 'commands', panel: undefined }
+  ], []);
+  expect(rows.map(({ pluginName, href }) => [pluginName, href])).toEqual([
+    ['classic', '/plugins/classic/panel'], ['home', '/plugins/home/reports']
+  ]);
+});
+
 it('searches the available pages and opens the highlighted option from the keyboard', () => {
   inventory.entries = [plugin('board'), plugin('notes', { hasSettings: true }), plugin('agenda'), plugin('releases', { description: 'Release tickets' })];
   inventory.panels = [panel('board', 'Board'), panel('agenda', 'Agenda'), panel('releases', 'Releases')];

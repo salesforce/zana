@@ -39,6 +39,21 @@ function fixture(threadId: string | undefined = 'thread-1') {
   return { ...result, pane, size, observers };
 }
 
+it('reports when the welcome is replaced by activity and clears it on unmount', () => {
+  const onWelcomeChange = vi.fn();
+  const timeline = (status: 'idle' | 'active') => (
+    <ThreadTimeline rows={[]} status={status} thinking={null} onWelcomeChange={onWelcomeChange} />
+  );
+  const { rerender, unmount } = render(timeline('idle'));
+  expect(onWelcomeChange).toHaveBeenLastCalledWith(true);
+  rerender(timeline('active'));
+  expect(onWelcomeChange).toHaveBeenLastCalledWith(false);
+  rerender(timeline('idle'));
+  expect(onWelcomeChange).toHaveBeenLastCalledWith(true);
+  unmount();
+  expect(onWelcomeChange).toHaveBeenLastCalledWith(false);
+});
+
 it('keeps the newest message visible when keyboard/options resize the timeline', () => {
   const { pane, size, observers, unmount } = fixture();
   const observer = observers.at(-1)!;
