@@ -34,6 +34,15 @@ afterEach(() => {
   useData.setState({ glassModeEnabled: initial });
 });
 
+it('saves the plugin legacy environment opt-in', async () => {
+  set.mockResolvedValueOnce({ pluginLegacyEnv: true });
+  render(<MemoryRouter initialEntries={['/settings/experimental']}><SettingsView /></MemoryRouter>);
+  const toggle = await screen.findByRole('switch', { name: 'Give plugins the full environment' });
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle);
+  await waitFor(() => expect(set).toHaveBeenCalledWith({ pluginLegacyEnv: true }));
+});
+
 it('updates the shell store with the saved Glass Mode preference', async () => {
   set.mockResolvedValueOnce({ glassModeEnabled: true }).mockResolvedValueOnce({ glassModeEnabled: false });
   render(<MemoryRouter initialEntries={['/settings/experimental']}><SettingsView /></MemoryRouter>);

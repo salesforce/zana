@@ -271,6 +271,25 @@ export const entries: readonly SettingsSearchEntry[] = [
     id: 'experimental.plugin-folder-install', section: 'experimental', anchor: 'plugin-install',
     label: 'Install plugins from a local folder', kind: 'setting', value: onOff(c => c.pluginFolderInstallEnabled, false), help: 'Plugins run with full access to your account. By default Zana installs only built-in plugins and plugins from approved catalogs. Turn this on to also install a plugin from a folder on this computer. Git, npm, archive and custom catalog installs stay blocked.',
     keywords: ['local plugin', 'folder install', 'unlock plugins', 'plugin policy']
+  },
+  {
+    id: 'experimental.plugin-environment',
+    section: 'experimental',
+    anchor: 'plugin-environment',
+    label: 'Plugin environment',
+    help: 'Control which environment variables plugins receive.',
+    keywords: ['plugin', 'environment', 'variables'],
+    kind: 'subsection'
+  },
+  {
+    id: 'experimental.plugin-legacy-environment',
+    section: 'experimental',
+    anchor: 'plugin-environment',
+    label: 'Give plugins the full environment',
+    help: "Temporary. Plugins now receive only a short list of environment variables. If a plugin stopped working after updating Zana, turn this on to give installed plugins the full environment again, minus Zana's own credentials. Plugins restart when you change it. Turn it off once the plugin is updated.",
+    keywords: ['plugin', 'environment', 'env', 'variables', 'broke', 'stopped working', 'allowlist', 'legacy'],
+    kind: 'setting',
+    value: onOff((c) => c.pluginLegacyEnv)
   }
 ];
 

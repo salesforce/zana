@@ -45,7 +45,12 @@ TLS variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`,
 `SSL_CERT_FILE`) and a few non-secret Zana locations (`ZCC_DATA_DIR`,
 `ZCC_SERVER_URL`). Names match case-insensitively on every platform. Cloud
 credentials, API keys, `SSH_AUTH_SOCK` and other variables are not passed, so
-configure a plugin through its settings, not the environment. Child processes started with
+configure a plugin through its settings, not the environment. If an installed
+plugin stopped working after an update because it reads one of those variables,
+turn on **Settings > Experimental > Give plugins the full environment**. Installed
+(non-bundled) plugins restart with the server environment minus Zana's own
+credentials, which stay withheld. It is a temporary escape hatch: turn it off
+once the plugin no longer needs it. Child processes started with
 `process.spawn`, and the git and package commands Zana runs to install a plugin,
 inherit the server environment minus Zana credentials (`ZCC_HOST_ENROLL_TOKEN`,
 `ZCC_SESSION_*`, `ZCC_PRODUCT_SERVER_CREDENTIAL`, `ZCC_ASSET_TOKEN` and the peer storage key).

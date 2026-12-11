@@ -65,6 +65,7 @@ Invariants:
 - The plugin worker thread gets `pluginWorkerEnv()` (`apps/server/src/plugins/plugin-env.ts`): an explicit allowlist, matched case-insensitively (Windows), never the server env.
 - `api.process.spawn` and `plugin-source-command.ts` children get `pluginChildEnv()`: the server env minus the Zana credential denylist.
 - `createProductHttpContext` and `http/listen.ts` delete `ZCC_HOST_ENROLL_TOKEN` from `process.env` once the token is persisted. Anything that reads it from env must run before that.
+- Opt-in `AppConfig.pluginLegacyEnv` (Settings > Experimental) gives non-bundled workers `pluginChildEnv()` instead of the allowlist (`pluginWorkerEnv(source, { legacy })`, `legacyEnvFor` in `plugin-service.ts`). `refreshLegacyEnv()` restarts them on change; both the HTTP config route and the utility-entry config event call it. The denylist still wins. Temporary: remove when the declared-env manifest field lands.
 - The allowlist stays generic; never name a plugin's variables in it (Rule 6). A plugin that needs a secret reads it through settings or secrets.
 
 Why: reduced exposure only. Same-user plugin code can still read `host-enroll.token` and the daemon `auth.json` until plugins are sandboxed.

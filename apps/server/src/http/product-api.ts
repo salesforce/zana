@@ -746,9 +746,11 @@ export async function handleProductHttp(
       const patch = (await readJsonBody(request)) as Partial<AppConfig>;
       const previousSafeMode = ctx.config.getConfig().pluginSafeMode === true;
       const previousDevelopmentMode = ctx.config.getConfig().pluginDevelopmentEnabled;
+      const previousLegacyEnv = ctx.config.getConfig().pluginLegacyEnv === true;
       const config = presentAppConfig(await setProductConfig(ctx, patch));
       if (previousSafeMode !== (config.pluginSafeMode === true)) await ctx.plugins?.refreshSafeMode();
       if (previousDevelopmentMode !== config.pluginDevelopmentEnabled) await ctx.plugins?.refreshDevelopmentMode();
+      if (previousLegacyEnv !== (config.pluginLegacyEnv === true)) await ctx.plugins?.refreshLegacyEnv();
       ctx.hub.emit('config:changed', config);
       try {
         await ctx.plugins?.syncInjectedSkillRoots?.();
