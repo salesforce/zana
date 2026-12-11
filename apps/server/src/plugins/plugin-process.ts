@@ -37,7 +37,7 @@ export async function defaultSpawnNpm(
       // FORCE_COLOR=0 keeps escape codes out of user-facing messages. NO_COLOR must be unset: Node warns on
       // stderr when both are set, and that warning would replace pnpm's real error text.
       env: { ...pnpmConfigEnvFromNpm(process.env), ELECTRON_RUN_AS_NODE: '1', FORCE_COLOR: '0', NO_COLOR: undefined, npm_config_fetch_timeout: '15000' },
-      timeoutMs: 120_000, signal
+      timeoutMs: 120_000, signal, credentials: 'registry'
     });
     return { ...result, stderr: stripAnsi(result.stderr), stdout: stripAnsi(result.stdout) };
   } finally { if (cache) await removePluginTemporaryDirectory(cache); }
