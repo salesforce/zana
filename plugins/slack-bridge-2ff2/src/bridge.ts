@@ -2688,6 +2688,7 @@ export class Bridge {
             AbortSignal.timeout(30_000),
           ]),
           this.diagramRenderer,
+          (message) => this.zcc.log.warn(message),
         );
         if (!allowed()) return;
         d = this.store.get("delivery", d.id)!;

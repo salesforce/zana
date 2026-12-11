@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
+import { bindPluginServices, createPluginServicesRegistry } from '@zana-ai/zcc-plugin-sdk/server';
 import { createPluginApi } from './plugin-api';
 import { createIsolatedPluginRuntime, PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, resolvePluginWorkerExecArgv } from './isolated-plugin-runtime';
 import { createPluginPeerCommit, PEER_WORKER_COMMIT_TIMEOUT_MS, PEER_WORKER_EXECUTION_TIMEOUT_MS } from './plugin-worker-bridge';
@@ -10,13 +11,14 @@ import { PairStore } from '../services/peers/pair-store';
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
-it('resolves tsx loader URL for TypeScript worker entries and empty argv for JavaScript', () => {
+it('resolves the heap cap, plus the tsx loader URL for TypeScript worker entries', () => {
   const tsArgv = resolvePluginWorkerExecArgv('/path/to/worker.ts');
-  expect(tsArgv[0]).toBe('--import');
-  expect(tsArgv[1]).toMatch(/^file:\/\/\/.+tsx/);
+  expect(tsArgv[0]).toBe(`--max-old-space-size=${PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB}`);
+  expect(tsArgv[1]).toBe('--import');
+  expect(tsArgv[2]).toMatch(/^file:\/\/\/.+tsx/);
 
   const jsArgv = resolvePluginWorkerExecArgv('/path/to/worker.js');
-  expect(jsArgv).toEqual([]);
+  expect(jsArgv).toEqual([`--max-old-space-size=${PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB}`]);
 });
 async function fixture(source: string, timings = {}, configure?: (api: ReturnType<typeof createPluginApi>['api']) => void) {
   const dir = await mkdtemp(join(tmpdir(), 'plugin-isolation-')); cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -114,19 +116,22 @@ it('disposes during initialization without leaking an unhandled rejection', asyn
   await expect(f.runtime.started).rejects.toThrow('stopped'); expect(f.failure).not.toHaveBeenCalled(); expect(f.runtime.isBusy()).toBe(false);
 });
 
-it('preserves trusted service values, Promise returns and errors through the worker', async () => {
+it('reaches trusted services asynchronously, preserving Promise returns and errors through the worker', async () => {
   const f = await fixture(`export default api => {
     const sdk = api.services.use('trusted');
     api.rpc.method('read', async () => {
       let rejected; try { await sdk.fail(); } catch (error) { rejected = error.message; }
-      let invalid; try { sdk.constructor; } catch (error) { invalid = error.message; }
-      return { version: sdk.version, present: 'version' in sdk, sync: sdk.sync(), lazy: await sdk.lazy().then(value => value), rejected, invalid };
+      let invalid; try { await sdk.constructor(); } catch (error) { invalid = error.message; }
+      let missing; try { await sdk.nope(); } catch (error) { missing = error.message; }
+      return { version: await sdk.version(), present: 'version' in sdk, sync: await sdk.sync(), lazy: await sdk.lazy(), rejected, invalid, missing };
     });
   }`, {}, api => {
-    api.services.use = (() => ({ version: 1, sync: () => 'sync', lazy: () => Promise.resolve('lazy'), fail: () => Promise.reject(Error('failed')) })) as typeof api.services.use;
+    const registry = createPluginServicesRegistry();
+    registry.provide('trusted', { version: 1, sync: () => 'sync', lazy: () => Promise.resolve('lazy'), fail: () => Promise.reject(Error('failed')) });
+    api.services.use = bindPluginServices('consumer', registry, () => {}).use;
   });
   await f.runtime.started;
-  expect(await f.rpc.get('read')!({})).toEqual({ version: 1, present: true, sync: 'sync', lazy: 'lazy', rejected: 'failed', invalid: 'Invalid plugin service method' });
+  expect(await f.rpc.get('read')!({})).toEqual({ version: 1, present: true, sync: 'sync', lazy: 'lazy', rejected: 'failed', invalid: 'Invalid plugin service method', missing: 'Unknown plugin service method: nope' });
 });
 
 async function peerFixture(callback: string, queueDelayMs = 0) {

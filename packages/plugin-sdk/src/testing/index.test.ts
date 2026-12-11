@@ -146,10 +146,10 @@ describe('createFakePluginHost', () => {
     const alpha = createFakePluginHost({ pluginId: 'alpha', services: registry });
     const beta = createFakePluginHost({ pluginId: 'beta', services: registry });
     alpha.zcc.services.provide({ ping: () => 'alpha' });
-    expect(beta.zcc.services.has('alpha')).toBe(true);
-    expect(beta.zcc.services.use<{ ping: () => string }>('alpha').ping()).toBe('alpha');
+    expect(await beta.zcc.services.has('alpha')).toBe(true);
+    expect(await beta.zcc.services.use<{ ping: () => string }>('alpha').ping()).toBe('alpha');
     await alpha.harness.dispose();
-    expect(() => beta.zcc.services.use<{ ping: () => string }>('alpha').ping()).toThrow(
+    await expect(beta.zcc.services.use<{ ping: () => string }>('alpha').ping()).rejects.toThrow(
       /unavailable/
     );
   });

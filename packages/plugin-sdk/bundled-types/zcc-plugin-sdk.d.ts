@@ -1008,8 +1008,11 @@ export interface PluginSdkProjectMachine {
     };
     readonly services: {
       provide(implementation: object): void;
-      use<T extends object>(pluginId: string): T;
-      has(pluginId: string): boolean;
+      /** Plugins run in separate processes: every member is an asynchronous call, so `await` it. */
+      use<T extends object>(pluginId: string): {
+        readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : () => Promise<T[K]>;
+      };
+      has(pluginId: string): Promise<boolean>;
     };
     onDispose(hook: () => void | Promise<void>): void;
   }

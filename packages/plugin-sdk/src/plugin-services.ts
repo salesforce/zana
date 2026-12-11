@@ -31,14 +31,27 @@ export interface PluginServices {
    */
   provide(implementation: object): void;
   /**
-   * Live proxy for another plugin's provided SDK. Method calls throw
+   * Live proxy for another plugin's provided SDK. Plugins run in separate
+   * processes, so every call settles asynchronously: `await` it, even when the
+   * provider's method is synchronous. A member that is not a function is read
+   * by calling it with no arguments. Calls reject with
    * {@link PluginServiceUnavailableError} until that plugin is running and
    * has called `provide`.
    */
-  use<T extends object>(pluginId: string): T;
-  /** True when that plugin has called `provide` for the current generation. */
-  has(pluginId: string): boolean;
+  use<T extends object>(pluginId: string): PluginServiceProxy<T>;
+  /**
+   * True when that plugin has called `provide` for the current generation.
+   * Always a promise, because plugins run in separate processes: `await` it.
+   */
+  has(pluginId: string): Promise<boolean>;
 }
+
+/** What a consumer sees of a provider's object: every member is an asynchronous call. */
+export type PluginServiceProxy<T extends object> = {
+  readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<Awaited<R>>
+    : () => Promise<T[K]>;
+};
 
 interface RegistryEntry {
   implementation: object;
@@ -103,6 +116,27 @@ export function createPluginServicesRegistry(): PluginServicesRegistry {
   };
 }
 
+/**
+ * Presents a registry's synchronous live proxy as the awaited contract: every member is an async callable. A member
+ * that is a function is called with the arguments; any other existing member is read by calling it with none. Anything
+ * else rejects, so a call to a method the provider lacks fails instead of silently returning `undefined`.
+ */
+function asAsyncServiceProxy<T extends object>(registry: PluginServicesRegistry, id: string): PluginServiceProxy<T> {
+  return new Proxy({} as PluginServiceProxy<T>, {
+    get(_target, prop) {
+      if (prop === 'then' || typeof prop === 'symbol') return undefined;
+      return async (...args: unknown[]) => {
+        const implementation = registry.use<Record<string, unknown>>(id);
+        const member = implementation[prop];
+        if (typeof member === 'function') return await (member as (...args: unknown[]) => unknown)(...args);
+        if (args.length === 0 && prop in implementation) return member;
+        throw new Error(`Unknown plugin service method: ${prop}`);
+      };
+    },
+    has(_target, prop) { return typeof prop === 'string'; }
+  });
+}
+
 export function bindPluginServices(
   pluginId: string,
   registry: PluginServicesRegistry,
@@ -114,9 +148,9 @@ export function bindPluginServices(
       onDispose(unregister);
     },
     use<T extends object>(id: string) {
-      return registry.use<T>(id);
+      return asAsyncServiceProxy<T>(registry, id);
     },
-    has(id) {
+    async has(id) {
       return registry.has(id);
     }
   };

@@ -1,4 +1,4 @@
-import { Worker } from 'node:worker_threads';
+import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -6,6 +6,8 @@ import { sqliteWorkerConfiguration } from '@zana-ai/zcc-db';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk';
 import { createPluginWorkerBridge, PEER_WORKER_COMMIT_TIMEOUT_MS } from './plugin-worker-bridge.js';
 import { pluginWorkerEnv } from './plugin-env.js';
+import { childProcessPort } from './plugin-process-port.js';
+import { PLUGIN_WORKER_PROCESS_FLAG } from './plugin-process-port.js';
 
 /**
  * Silence tolerated from a ready plugin worker before it is declared hung. The worker runs off the server thread, so
@@ -20,6 +22,8 @@ export const PLUGIN_HEARTBEAT_TIMEOUT_MS = 20_000;
 export const PLUGIN_STARTUP_TIMEOUT_MS = 40_000;
 // A 24MiB paired document needs multiple transient closure/hash copies during a rewrite.
 export const PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB = 384;
+// How long a killed worker may take to be reaped before termination is reported as unproven.
+export const PLUGIN_WORKER_KILL_TIMEOUT_MS = 10_000;
 
 let active = 0;
 function workerEntry(): string {
@@ -31,13 +35,24 @@ function workerEntry(): string {
 }
 
 export function resolvePluginWorkerExecArgv(entry: string, requireFn = createRequire(import.meta.url)): string[] {
-  return entry.endsWith('.ts') ? ['--import', pathToFileURL(requireFn.resolve('tsx')).href] : [];
+  // A process, unlike a worker thread, has no resourceLimits: the heap cap is a V8 flag. Stack size is the V8 default.
+  return [`--max-old-space-size=${PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB}`,
+    ...(entry.endsWith('.ts') ? ['--import', pathToFileURL(requireFn.resolve('tsx')).href] : [])];
+}
+
+/** Environment for the forked worker: the allowlist, plus what Electron needs to run a script instead of the app. */
+export function pluginWorkerProcessEnv(source: Readonly<Record<string, string | undefined>> = process.env, electron = Boolean(process.versions.electron), legacy = false): Record<string, string> {
+  return { ...pluginWorkerEnv(source, { legacy }), ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
 }
 
 export function createIsolatedPluginRuntime(options: {
   api: ZccPluginApi; entry: string; generation: number; databasePath: string;
   onFailure(error: Error): void; startupTimeoutMs?: number; heartbeatTimeoutMs?: number;
   admitCall?: () => void;
+  /** Base URL of this plugin's HTTP routes (no trailing slash), for the worker-local `http.localUrl`. */
+  localHttpBase?: string;
+  /** Test seam: replaces `child_process.fork`. */
+  fork?: typeof fork;
   /** Opt-in: give the worker the server environment minus the credential denylist instead of the allowlist. */
   legacyEnv?: boolean;
 }) {
@@ -47,15 +62,36 @@ export function createIsolatedPluginRuntime(options: {
   // Encode without exposing filesystem access or authority from a caller's free text.
   // The proxy binds each function to this already authenticated API instance.
   let bridge!: ReturnType<typeof createPluginWorkerBridge>;
-  const worker = new Worker(entry, { execArgv, env: pluginWorkerEnv(process.env, { legacy: options.legacyEnv === true }), workerData: {}, resourceLimits: { maxOldGenerationSizeMb: PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, stackSizeMb: 4 } });
+  const worker: ChildProcess = (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], {
+    execArgv, env: pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true), serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true
+  });
   active++;
-  // One worker termination is shared by the bridge's commit fence and runtime disposal.
-  let workerTermination: Promise<number> | undefined;
-  const terminate = () => workerTermination ??= worker.terminate();
-  bridge = createPluginWorkerBridge(worker, 'server', { terminate, admitCall: options.admitCall });
+  // A failed spawn emits `error` then `close` and never `exit`, so the slot is released on whichever ends the process first.
+  let slotReleased = false;
+  const releaseSlot = () => { if (!slotReleased) { slotReleased = true; active--; } };
+  worker.once('close', releaseSlot);
+  // One exit promise, created at spawn, observes the real end of the process for every later decision.
+  const exited = new Promise<void>(resolve => {
+    if (worker.exitCode !== null || worker.signalCode !== null) { resolve(); return; }
+    worker.once('exit', () => resolve());
+    worker.once('error', () => { if (worker.exitCode !== null || worker.signalCode !== null || worker.pid === undefined) resolve(); });
+  });
+  const exitedFlag = () => worker.exitCode !== null || worker.signalCode !== null;
+  // Killing is not proof of death: terminate resolves only once the process has been reaped, and rejects otherwise so
+  // the bridge's commit fence keeps its poison path (it never releases an executing lease on an unproven kill).
+  let workerTermination: Promise<void> | undefined;
+  const terminate = () => workerTermination ??= (async () => {
+    if (!exitedFlag()) {
+      try { worker.kill('SIGKILL'); } catch (cause) { if (!exitedFlag()) throw cause; return; }
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Plugin worker did not exit after SIGKILL')), PLUGIN_WORKER_KILL_TIMEOUT_MS); timer.unref(); });
+      try { await Promise.race([exited, timeout]); } finally { clearTimeout(timer); }
+    }
+  })();
+  const port = childProcessPort(worker);
+  bridge = createPluginWorkerBridge(port, 'server', { terminate, admitCall: options.admitCall });
   let stopped = false;
   let ready = false;
-  let apiWaitStarted: number | undefined;
   let lastHeartbeat = Date.now();
   let resolveReady!: () => void;
   let rejectReady!: (error: Error) => void;
@@ -83,7 +119,7 @@ export function createIsolatedPluginRuntime(options: {
     // queued heartbeats a bounded chance to arrive before blaming the worker.
     if (now - lastWatchdogCheck > Math.max(1_000, heartbeatTimeoutMs)) lastHeartbeat = now;
     lastWatchdogCheck = now;
-    if (ready && !commitGraceActive(now) && !(apiWaitStarted !== undefined && now - apiWaitStarted < 10_000) && now - lastHeartbeat > heartbeatTimeoutMs) fail(new Error('Plugin event loop stopped responding'));
+    if (ready && !commitGraceActive(now) && now - lastHeartbeat > heartbeatTimeoutMs) fail(new Error('Plugin event loop stopped responding'));
   }, 250);
   watchdog.unref();
   let termination: Promise<void> | undefined;
@@ -96,46 +132,28 @@ export function createIsolatedPluginRuntime(options: {
     return termination;
   }
   function fail(error: Error) { if (stopped) return; dispose(error); options.onFailure(error); }
-  worker.on('message', message => {
-    if (message.kind === 'api-wait') { apiWaitStarted = message.waiting ? Date.now() : undefined; if (!message.waiting) lastHeartbeat = Date.now(); }
+  worker.on('message', (message: any) => {
+    if (!message || typeof message !== 'object') return;
     if (message.kind === 'heartbeat') lastHeartbeat = Date.now();
     if (message.kind === 'ready') { ready = true; lastHeartbeat = Date.now(); clearTimeout(startup); resolveReady(); if (message.legacy) dispose(); }
     if (message.kind === 'failure') fail(new Error(message.message));
   });
-  worker.once('error', error => fail(error instanceof Error ? error : new Error(String(error))));
-  worker.once('exit', () => { active--; fail(new Error('Plugin worker exited')); });
-  worker.unref();
-  function serviceMember(id: string, method: string) {
+  worker.once('error', error => { if (worker.pid === undefined) releaseSlot(); fail(error instanceof Error ? error : new Error(String(error))); });
+  worker.once('exit', () => { releaseSlot(); fail(new Error('Plugin worker exited')); });
+  worker.unref(); worker.channel?.unref?.();
+  // Providers live in other plugin processes, so a call always settles asynchronously. The services adapter calls a
+  // function member, reads a non-function member when called with no arguments, and rejects an unknown method.
+  const serviceCall = async (id: string, method: string, args: unknown[]) => {
     if (['constructor', 'prototype', '__proto__'].includes(method)) throw new Error('Invalid plugin service method');
-    const service = options.api.services.use<Record<string, unknown>>(id);
-    return { present: method in service, value: service[method] };
-  }
-  // Observe a provider's actual return kind before waiting for its result. This
-  // preserves both synchronous methods and ordinary functions returning Promises.
-  const callService = async (id: string, method: string, args: unknown[]) => {
-    const fn = serviceMember(id, method).value;
-    if (typeof fn !== 'function') throw new Error(`Unknown plugin service method: ${method}`);
-    const observe = Reflect.get(fn, '__zccPluginInvokeObserved');
-    if (typeof observe === 'function') return observe(...args);
-    const result = fn(...args);
-    if (result && typeof result.then === 'function') {
-      const promise = Promise.resolve(result);
-      void promise.catch(() => {});
-      const follow = () => promise;
-      Object.defineProperty(follow, '__zccPluginOnce', { value: true });
-      return { asynchronous: true, value: follow };
-    }
-    return { asynchronous: false, value: result };
+    const service = options.api.services.use<Record<string, (...args: unknown[]) => Promise<unknown>>>(id);
+    return await service[method]!(...args);
   };
   // A first message supplies the API after the endpoint is listening.
-  try { worker.postMessage({ kind: 'initialize', data: {
+  try { port.postMessage({ kind: 'initialize', data: {
     api: bridge.encode(options.api),
-    callService: bridge.encode((id: string, method: string, args: unknown[]) => callService(id, method, args)),
-    serviceMember: bridge.encode((id: string, method: string) => {
-      const member = serviceMember(id, method);
-      return { present: member.present, method: typeof member.value === 'function', value: typeof member.value === 'function' ? undefined : member.value };
-    }),
-    entry: options.entry, generation: options.generation, databasePath: options.databasePath, sqlite: sqliteWorkerConfiguration()
+    serviceCall: bridge.encode(serviceCall),
+    entry: options.entry, generation: options.generation, databasePath: options.databasePath, sqlite: sqliteWorkerConfiguration(),
+    ...(options.localHttpBase ? { localHttpBase: options.localHttpBase } : {})
   }}); } catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }
-  return { started, dispose, isAlive: () => !stopped, isBusy: () => bridge.isBusy(), get retainedFunctions() { return bridge.retainedFunctions; } };
+  return { started, dispose, isAlive: () => !stopped && (bridge.fault as { code?: string } | undefined)?.code !== 'PLUGIN_TERMINATION_FAILED', isBusy: () => bridge.isBusy(), get retainedFunctions() { return bridge.retainedFunctions; } };
 }

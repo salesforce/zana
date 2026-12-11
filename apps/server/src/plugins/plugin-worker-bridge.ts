@@ -1,16 +1,25 @@
-import type { MessagePort, Worker } from 'node:worker_threads';
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { isMainThread } from 'node:worker_threads';
 import { PLUGIN_INTERACTION_MAX_TIMEOUT_MS } from '@zana-ai/zcc-domain/thread-runtime';
 import type { PeerGrantLease } from '../services/peers/pair-store.js';
 
 type Wire = any;
-type Port = Pick<MessagePort | Worker, 'postMessage' | 'on' | 'off'>;
+/**
+ * Message endpoint the bridge talks through: a forked child's IPC channel in production
+ * (`plugin-process-port.ts`), a `MessagePort` in tests. The bridge never assumes shared memory.
+ */
+export interface BridgePort {
+  postMessage(message: unknown, transfer?: unknown[]): unknown;
+  on(event: 'message', listener: (message: any) => void): unknown;
+  off(event: 'message', listener: (message: any) => void): unknown;
+}
+type Port = BridgePort;
 const TAG = '__zcc_plugin_wire';
 const MAX_PENDING = 64;
 const MAX_FUNCTIONS = 4096;
-const SYNC_BYTES = 16 * 1024 * 1024;
+// Calls the SDK types as returning void (log, rpc.method, ...) are not awaited by plugins, so a burst of them is
+// legitimately in flight at once. They get their own, larger bound than awaited calls.
+const MAX_DEFERRED = 4096;
 const CALL_TIMEOUT_MS = 120_000;
 const TOOL_APPROVAL_TIMEOUT_MS = 5 * 60_000;
 // A call carrying a live AbortSignal belongs to its caller and may wait on a person
@@ -73,6 +82,14 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
   commitSync?: (callback: () => any) => any;
   /** Throws to refuse a new outbound call (e.g. while the plugin is being updated). */
   admitCall?: () => void;
+  /**
+   * Plugin side only. Ends the plugin process after a rolled-back commit whose callback turned out to be asynchronous,
+   * so a rejected continuation never gets another turn to write. Must be an explicit hook: `isMainThread` is true in a
+   * forked child, so the old thread-based guard would silently skip the exit.
+   */
+  exitProcess?: () => void;
+  /** Plugin side only. Receives a failure of a call the SDK types as `void`, which nobody awaits. */
+  onDeferredFailure?: (error: Error) => void;
 }) {
   let nextId = 0;
   let stopped = false;
@@ -101,7 +118,18 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
   // Observed async service results cross the bridge in two calls. Keep their
   // one-shot continuation admitted across the gap between those calls.
   const remoteResults = new Set<number>();
-  const shared = side === 'plugin' ? new SharedArrayBuffer(SYNC_BYTES) : undefined;
+  // Host-side admission seam for fenced commits (host-issued, single-use commit id -> call id + host preflight).
+  // The gate itself never leaves the host, and the worker only echoes an id the host chose.
+  const fences = new Map<string, { callId: number; preflight: () => void }>();
+  // Plugin-side commits waiting for the host's go (call id -> the synchronous run).
+  const admissions = new Map<number, { run(): void; fail(error: Error): void }>();
+  // Calls the plugin does not await (typed void in the SDK). Failures are collected so activation can report them.
+  const deferred = new Set<Promise<unknown>>();
+  const deferredFailures: Error[] = [];
+  // Until activation has drained them, failures are kept for it (a refused registration must fail activation).
+  // Afterwards nothing drains them, so they go to the plugin-side hook instead.
+  let activationDrained = false;
+  const deferredIds = new Set<number>();
 
   function encode(value: any, path = '', depth = 0, seen = new Set<object>()): Wire {
     if (side === 'server' && depth === 0 && typeof value?.pluginId === 'string') pluginId = value.pluginId;
@@ -178,8 +206,8 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
         if (remoteResults.size >= MAX_FUNCTIONS && !remoteResults.has(value.id)) throw new Error('Plugin pending service result limit exceeded');
         remoteResults.add(value.id);
       }
-      const invokeResult = (args: any[], observe = false) => {
-        const result = invoke(value.id, args, observe, undefined, undefined, side === 'plugin' && value.approval === true);
+      const invokeResult = (args: any[], observe = false, isDeferred = false) => {
+        const result = invoke(value.id, args, observe, undefined, side === 'plugin' && value.approval === true, isDeferred);
         return value.once ? result.finally(() => remoteResults.delete(value.id)) : result;
       };
       const remote = (...args: any[]) => {
@@ -192,14 +220,17 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
             const id = functionIds.get(callback); if (id !== undefined) releaseFunction(id);
           });
         }
-        return side === 'plugin' && !value.async ? invokeSync(value.id, args) : invokeResult(args);
+        // Every host call is asynchronous across the process boundary. A function the SDK types as synchronous is
+        // sent without being awaited; its failure is collected instead of becoming an unhandled rejection.
+        if (side === 'plugin' && !value.async) return trackDeferred(invokeResult(args, false, true));
+        return invokeResult(args);
       };
       Object.defineProperty(remote, '__zccPluginInvokeObserved', { value: (...args: any[]) => invokeResult(args, true) });
       Object.defineProperty(remote, '__zccPluginOnce', { value: value.once });
       if (side === 'server' && options?.terminate) workerCommits.set(remote, {
         // A fenced commit is invoked directly rather than through invokeResult, so it settles its own
         // one-shot admission slot; release covers a commit that was never observed.
-        observe: (gate, preflight) => invoke(value.id, [], true, gate, preflight).finally(() => remoteResults.delete(value.id)),
+        observe: (gate, preflight) => invoke(value.id, [], true, { gate, preflight }).finally(() => remoteResults.delete(value.id)),
         release: () => { remoteResults.delete(value.id); if (!stopped) port.postMessage({ kind: 'release-function', id: value.id }, []); }
       });
       return remote;
@@ -248,12 +279,31 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
     }
   }
 
-  function invoke(fn: number, args: any[], observe = false, gate?: SharedArrayBuffer, preflight?: () => void, approval = false): Promise<any> {
+  function trackDeferred<T>(promise: Promise<T>): Promise<T> {
+    const settled: Promise<unknown> = promise.then(() => undefined, (error: unknown) => {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      if (!activationDrained) { if (deferredFailures.length < 64) deferredFailures.push(failure); }
+      else options?.onDeferredFailure?.(failure);
+    }).finally(() => deferred.delete(settled));
+    deferred.add(settled);
+    return promise;
+  }
+  /** Waits for every unawaited call made so far and returns the first failure, if any (activation reports it). */
+  async function drainDeferred(): Promise<Error | undefined> {
+    while (deferred.size) await Promise.all([...deferred]);
+    activationDrained = true;
+    return deferredFailures.splice(0)[0];
+  }
+
+  function invoke(fn: number, args: any[], observe = false, fence?: { gate: SharedArrayBuffer; preflight: () => void }, approval = false, isDeferred = false): Promise<any> {
+    const gate = fence?.gate;
     if (committing) throw new Error('Plugin commit callback cannot call host APIs');
     try { options?.admitCall?.(); } catch (error) { return Promise.reject(error); }
     if (stopped) return Promise.reject(fault ?? new Error('Plugin runtime stopped'));
-    if (pending.size >= MAX_PENDING) return Promise.reject(new Error('Plugin runtime is busy'));
+    // Unawaited calls (log lines, registrations) are bounded apart from awaited ones so a burst cannot starve real calls.
+    if (isDeferred ? deferredIds.size >= MAX_DEFERRED : pending.size - deferredIds.size >= MAX_PENDING) return Promise.reject(new Error('Plugin runtime is busy'));
     const id = ++nextId;
+    if (isDeferred) deferredIds.add(id);
     const owner = callerSignal(args);
     const context = side === 'server' ? randomUUID() : incomingContext.getStore();
     const resource = side === 'server' ? new AsyncResource('PluginWorkerInvocation', { requireManualDestroy: true }) : undefined;
@@ -263,12 +313,13 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
       let carried: number[] = [];
       let settled = false;
       let finished = false;
+      const commitId = fence ? randomUUID() : undefined;
       const finishCall = (run: () => void) => { if (finished) return; finished = true; if (gate) activeCommits--; run(); };
       const settle = (finish: () => void) => {
         if (settled) return;
-        settled = true; pending.delete(id); clearTimeout(timer); owner?.removeEventListener('abort', onAbort);
+        settled = true; pending.delete(id); deferredIds.delete(id); clearTimeout(timer); owner?.removeEventListener('abort', onAbort);
         if (resource) { contexts.delete(context!); resource.emitDestroy(); }
-        if (preflight) releaseFunction(functionIds.get(preflight)!);
+        if (commitId) fences.delete(commitId);
         // An observed call replies before the remote work ends, so its signals stay live.
         if (!observe) releaseSignals(carried);
         finish();
@@ -276,62 +327,55 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
       // Detach replies immediately, but keep the watchdog exemption until quiescence.
       const cancel = (error: Error) => settle(() => rejectFenced(gate, error => finishCall(() => reject(error)), error, id, fn));
       const onAbort = () => cancel(peerCommitFailures.get(owner!) ?? abortError(owner!));
-      const timer = setTimeout(() => cancel(new Error('Plugin callback timed out')), gate ? PEER_WORKER_COMMIT_TIMEOUT_MS : approval ? TOOL_APPROVAL_TIMEOUT_MS : owner ? SIGNALLED_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS);
+      let timer = setTimeout(() => cancel(new Error('Plugin callback timed out')), gate ? PEER_WORKER_COMMIT_TIMEOUT_MS : approval ? TOOL_APPROVAL_TIMEOUT_MS : owner ? SIGNALLED_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS);
       pending.set(id, { resolve: value => settle(() => finishCall(() => resolve(value))), reject: error => settle(() => finishCall(() => reject(error))), cancel });
       try {
         const outer = collectedSignals;
         collectedSignals = [];
         let wire: Wire;
-        let preflightWire: Wire;
-        try { wire = encode(args); if (gate) preflightWire = encode(preflight); }
+        try { wire = encode(args); }
         finally {
           carried = collectedSignals; collectedSignals = outer;
           for (const signalId of carried) signalRefs.set(signalId, (signalRefs.get(signalId) ?? 0) + 1);
         }
         owner?.addEventListener('abort', onAbort, { once: true });
-        port.postMessage({ kind: 'call', id, fn, args: wire, observe, ...(context ? { context } : {}), ...(gate ? { gate, preflight: preflightWire } : {}) }, []);
+        if (fence) {
+          // Admission is the CAS inside the host preflight. The execution deadline starts there, not at queueing, so a
+          // commit that waited behind the pair-store mutex still gets its full run budget (and a late go changes nothing).
+          fences.set(commitId!, { callId: id, preflight: () => {
+            fence.preflight();
+            if (settled) return;
+            clearTimeout(timer);
+            timer = setTimeout(() => cancel(new Error('Plugin callback timed out')), PEER_WORKER_COMMIT_TIMEOUT_MS);
+          } });
+          // The worker never sees the gate. It receives the host-issued commit id and the wall-clock deadline, and must ask the host to admit it.
+          port.postMessage({ kind: 'call', id, fn, args: wire, observe, ...(context ? { context } : {}), commit: { id: commitId, deadline: Number(Atomics.load(new BigInt64Array(fence.gate, 8), 0)) } }, []);
+        } else {
+          port.postMessage({ kind: 'call', id, fn, args: wire, observe, ...(context ? { context } : {}) }, []);
+        }
       } catch (error) { cancel(error as Error); }
     });
   }
   function rejectFenced(gate: SharedArrayBuffer | undefined, reject: (error: Error) => void, error: Error, callId: number, functionId: number) {
     // Never release an executing lease while its worker can still write SQLite.
     if (gate && Atomics.compareExchange(new Int32Array(gate), 0, 0, 2) === 1) {
+      // Once termination failed the runtime is poisoned and every RUNNING commit stays held: rejecting would unwind
+      // the pair-store transaction and release the mutex while a worker may still be writing.
+      if ((fault as { code?: string } | undefined)?.code === 'PLUGIN_TERMINATION_FAILED') return;
       const failed = (cause: unknown) => {
-        // Quiescence is unproven: invalidate admission permanently, never report success.
+        // Quiescence is unproven: invalidate admission permanently and hold this commit (never reject, never succeed).
         Atomics.store(new Int32Array(gate), 0, 2);
         fault = Object.assign(new Error(`Plugin worker termination failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause }), { code: 'PLUGIN_TERMINATION_FAILED' });
         stopped = true;
         console.error('[plugin-worker-bridge] Worker termination failed', { pluginId, callId, functionId, cause });
-        reject(fault);
         for (const call of [...pending.values()]) call.cancel(fault);
       };
-      try { void options!.terminate!().then(() => reject(error), failed); }
+      // The process is confirmed gone, but its done/error reply never arrived: the commit may or may not have been applied.
+      const unknown = () => reject(Object.assign(new Error(`Plugin commit outcome unknown: ${error.message}`, { cause: error }), { code: 'PLUGIN_COMMIT_OUTCOME_UNKNOWN' }));
+      try { void options!.terminate!().then(unknown, failed); }
       catch (cause) { failed(cause); }
     } else { reject(error); }
   }
-  function invokeSync(fn: number, args: any[]): any {
-    if (committing) throw new Error('Plugin commit callback cannot call host APIs');
-    if (stopped || !shared) throw fault ?? new Error('Plugin runtime stopped');
-    const header = new Int32Array(shared, 0, 2);
-    Atomics.store(header, 0, 0);
-    port.postMessage({ kind: 'api-wait', waiting: true }, []);
-    try {
-    port.postMessage({ kind: 'call', fn, args: encode(args), shared, context: incomingContext.getStore() }, []);
-    if (Atomics.wait(header, 0, 0, 10_000) === 'timed-out') {
-      const error = new Error('Plugin API call timed out');
-      dispose(error);
-      // Heartbeats can continue after this timeout. The parent must retire the
-      // unusable runtime even if plugin code catches the original exception.
-      port.postMessage({ kind: 'failure', message: error.message }, []);
-      throw error;
-    }
-    const bytes = new Uint8Array(shared, 8, Atomics.load(header, 1));
-    const result = JSON.parse(Buffer.from(bytes).toString('utf8'));
-    if (result.error) throw errorFrom(result.error);
-    return decode(result.value);
-    } finally { port.postMessage({ kind: 'api-wait', waiting: false }, []); }
-  }
-
   const onMessage = (message: any) => {
     if (!message || typeof message !== 'object') return;
     if (message.kind === 'release-function') { if (temporaryIds.has(message.id)) releaseFunction(message.id); return; }
@@ -342,20 +386,34 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
       try { if (message.error) call.reject(errorFrom(message.error)); else call.resolve(decode(message.value)); } catch (error) { call.reject(error as Error); }
       return;
     }
+    // Commit admission seam. Host: the worker asks to be admitted; the host runs its preflight (the lease CAS) and answers.
+    if (message.kind === 'admit') {
+      if (side !== 'server' || stopped) return;
+      // Single use: the id is consumed by its first admit, so a repeat, a forged id or a cancelled call is refused.
+      const fence = typeof message.commitId === 'string' ? fences.get(message.commitId) : undefined;
+      if (fence) fences.delete(message.commitId);
+      let denial: unknown;
+      if (!fence || fence.callId !== message.id) denial = new Error('peer grant lease no longer active');
+      else { try { fence.preflight(); } catch (error) { denial = error; } }
+      port.postMessage({ kind: 'admit-reply', id: message.id, ...(denial ? { error: errorValue(denial) } : { ok: true }) }, []);
+      return;
+    }
+    // Plugin: the host's go. The commit runs synchronously inside this handler: no await sits between admission and
+    // the worker-local transaction.
+    if (message.kind === 'admit-reply') {
+      const admission = admissions.get(message.id);
+      if (side !== 'plugin' || !admission) return;
+      admissions.delete(message.id);
+      if (message.error) admission.fail(errorFrom(message.error)); else admission.run();
+      return;
+    }
     if (message.kind !== 'call' || stopped) return;
-    if (message.shared && (!(message.shared instanceof SharedArrayBuffer) || message.shared.byteLength < 8 || message.shared.byteLength > SYNC_BYTES)) return;
     const reply = (value?: any, error?: any) => {
       if (stopped) return;
       let result: any;
       try { result = error ? { error: errorValue(error) } : { value: encode(value) }; }
       catch (cause) { result = { error: errorValue(cause) }; }
-      if (message.shared) {
-        const header = new Int32Array(message.shared, 0, 2);
-        let bytes = Buffer.from(JSON.stringify(result));
-        if (bytes.length > message.shared.byteLength - 8) bytes = Buffer.from(JSON.stringify({ error: { message: 'Plugin response exceeds the byte limit' } }));
-        new Uint8Array(message.shared, 8, bytes.length).set(bytes);
-        Atomics.store(header, 1, bytes.length); Atomics.store(header, 0, 1); Atomics.notify(header, 0);
-      } else { port.postMessage({ kind: 'reply', id: message.id, ...result }, []); }
+      port.postMessage({ kind: 'reply', id: message.id, ...result }, []);
     };
     const callback = functions.get(message.fn);
     if (!callback) { reply(undefined, new Error('Unknown plugin callback')); return; }
@@ -364,37 +422,22 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
       const context = typeof message.context === 'string' ? message.context : undefined;
       const resource = side === 'server' && context ? contexts.get(context) : undefined;
       const call = () => callback(...decode(message.args));
-      let result;
-      if (message.gate) {
-        if (side !== 'plugin' || !options?.commitSync || !(message.gate instanceof SharedArrayBuffer) || message.gate.byteLength !== 16) throw new Error('Invalid plugin commit fence');
-        const gate = new Int32Array(message.gate);
-        if (Date.now() >= Number(Atomics.load(new BigInt64Array(message.gate, 8), 0)) || Atomics.load(gate, 0) !== 0) throw new Error('peer grant lease no longer active');
+      if (message.commit) {
+        const deadline = Number(message.commit.deadline), commitId = message.commit.id;
+        if (side !== 'plugin' || !options?.commitSync || !Number.isFinite(deadline) || typeof commitId !== 'string' || !commitId) throw new Error('Invalid plugin commit fence');
+        if (Date.now() >= deadline) throw new Error('peer grant lease no longer active');
         if (callback.constructor.name === 'AsyncFunction') throw new Error('peer commit fence requires synchronous callback');
-        // Trusted host preflight claims admission after checking live enrollment under the lease.
-        decode(message.preflight)();
-        if (Atomics.load(gate, 0) !== 1) throw new Error('peer grant lease no longer active');
-        // No await or message roundtrip between admission and the worker-local transaction.
-        committing = true;
-        let asyncInvalid = false;
-        try { result = options.commitSync(() => {
-          const value = callback(...decode(message.args));
-          if (value && typeof value.then === 'function') {
-            asyncInvalid = true;
-            throw new Error('peer commit fence requires synchronous callback');
-          }
-          return value;
-        }); }
-        finally {
-          committing = false;
-          if (asyncInvalid) {
-            // Rollback has finished; exit before a rejected continuation gets another turn.
-            port.postMessage({ kind: 'failure', message: 'peer commit fence requires synchronous callback' }, []);
-            if (!isMainThread) process.exit(1);
-          }
-        }
-      } else {
-        result = side === 'plugin' && context ? incomingContext.run(context, call) : resource ? resource.runInAsyncScope(call) : call();
+        if (admissions.size >= MAX_PENDING) throw new Error('Plugin runtime is busy');
+        admissions.set(message.id, { fail: error => reply(undefined, error), run: () => {
+          try {
+            if (Date.now() >= deadline) throw new Error('peer grant lease no longer active');
+            reply(runCommit(callback, message.args));
+          } catch (error) { reply(undefined, error); }
+        } });
+        port.postMessage({ kind: 'admit', id: message.id, commitId }, []);
+        return;
       }
+      const result = side === 'plugin' && context ? incomingContext.run(context, call) : resource ? resource.runInAsyncScope(call) : call();
       if (message.observe) {
         if (result && typeof result.then === 'function') {
           const promise = Promise.resolve(result); void promise.catch(() => {});
@@ -403,17 +446,43 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
         } else { reply({ asynchronous: false, value: result }); }
         return;
       }
-      if (message.shared && !(result && typeof result.then === 'function')) reply(result);
-      else Promise.resolve(result).then(value => reply(value), error => reply(undefined, error));
+      Promise.resolve(result).then(value => reply(value), error => reply(undefined, error));
     } catch (error) { reply(undefined, error); }
   };
+  /** Plugin side: the admitted, worker-local synchronous transaction. Returns the observed (synchronous) result. */
+  function runCommit(callback: (...args: any[]) => any, wireArgs: Wire): any {
+    // Trusted host admission has already happened (the host's go); nothing here may await.
+    committing = true;
+    let asyncInvalid = false;
+    try {
+      const result = options!.commitSync!(() => {
+        const value = callback(...decode(wireArgs));
+        if (value && typeof value.then === 'function') {
+          asyncInvalid = true;
+          throw new Error('peer commit fence requires synchronous callback');
+        }
+        return value;
+      });
+      return { asynchronous: false, value: result };
+    } finally {
+      committing = false;
+      if (asyncInvalid) {
+        // Rollback has finished; exit before a rejected continuation gets another turn.
+        port.postMessage({ kind: 'failure', message: 'peer commit fence requires synchronous callback' }, []);
+        options?.exitProcess?.();
+      }
+    }
+  }
+
   port.on('message', onMessage);
   function dispose(error = new Error('Plugin runtime stopped')) {
     fault ??= error;
     stopped = true; port.off('message', onMessage);
-    remoteResults.clear();
+    remoteResults.clear(); fences.clear();
+    for (const admission of [...admissions.values()]) admission.fail(error);
+    admissions.clear();
     for (const call of [...pending.values()]) call.cancel(error);
-    pending.clear(); functions.clear();
+    pending.clear(); deferredIds.clear(); functions.clear();
     for (const resource of contexts.values()) resource.emitDestroy();
     contexts.clear(); incomingContext.disable();
     temporaryIds.clear();
@@ -430,6 +499,7 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
     get activeCommits() { return activeCommits; },
     get retainedFunctions() { return functions.size; },
     isBusy: () => pending.size > 0 || remoteResults.size > 0,
+    drainDeferred,
     dispose
   };
 }

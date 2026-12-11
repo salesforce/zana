@@ -1,7 +1,5 @@
-import { MessageChannel, Worker } from 'node:worker_threads';
+import { MessageChannel } from 'node:worker_threads';
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { PLUGIN_INTERACTION_MAX_TIMEOUT_MS } from '@zana-ai/zcc-domain/thread-runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPluginPeerCommit, createPluginWorkerBridge, PEER_WORKER_COMMIT_TIMEOUT_MS } from './plugin-worker-bridge';
@@ -41,34 +39,55 @@ it('rejects cyclic, overly deep and oversized collections', () => {
   expect(() => a.encode(Array(100001).fill(0))).toThrow('array'); expect(() => a.encode(Object.fromEntries(Array.from({ length: 10001 }, (_, i) => [i, 0])))).toThrow('object');
 });
 
-it('supports synchronous worker-side responses and refuses reuse after a deadline', () => {
-  const listeners = new Set<Function>(); let response: any = { value: 7 };
-  const port: any = { on(_name: string, fn: Function) { listeners.add(fn); }, off(_name: string, fn: Function) { listeners.delete(fn); }, postMessage(message: any) {
-    if (message.kind !== 'call') return;
-    const bytes = Buffer.from(JSON.stringify(response)); new Uint8Array(message.shared, 8, bytes.length).set(bytes); const header = new Int32Array(message.shared, 0, 2); Atomics.store(header, 1, bytes.length); Atomics.store(header, 0, 1);
-  } };
-  const bridge = createPluginWorkerBridge(port, 'plugin'); closes.push(() => bridge.dispose()); const fn = bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 1, async: false });
-  expect(fn()).toBe(7); response = { error: { message: 'bad API' } }; expect(() => fn()).toThrow('bad API');
+it('sends calls the SDK types as synchronous without blocking and collects their failures', async () => {
+  const sent: any[] = []; const listeners = new Set<Function>();
+  const port: any = { on(_name: string, fn: Function) { listeners.add(fn); }, off(_name: string, fn: Function) { listeners.delete(fn); }, postMessage(message: any) { sent.push(message); } };
+  const failures: Error[] = [];
+  const bridge = createPluginWorkerBridge(port, 'plugin', { onDeferredFailure: error => failures.push(error) }); closes.push(() => bridge.dispose());
+  expect(await bridge.drainDeferred()).toBeUndefined(); // activation is over: later failures go to the hook
+  const fn = bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 1, async: false });
+  const result = fn('a');
+  expect(result).toBeInstanceOf(Promise);
+  expect(sent).toEqual([{ kind: 'call', id: 1, fn: 1, args: ['a'], observe: false }]);
+  expect(sent[0]).not.toHaveProperty('shared');
+  for (const listener of listeners) listener({ kind: 'reply', id: 1, error: { message: 'bad API' } });
+  await expect(result).rejects.toThrow('bad API');
+  await Promise.resolve();
+  expect(failures.map(error => error.message)).toEqual(['bad API']);
 });
 
-it('reports a synchronous API timeout to the parent and retires all bridge calls', async () => {
-  const port = { on: vi.fn(), off: vi.fn(), postMessage: vi.fn() };
-  const bridge = createPluginWorkerBridge(port, 'plugin');
-  closes.push(() => bridge.dispose());
-  const fn = (async: boolean) => bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 1, async });
-  const sync = fn(false), remote = fn(true);
-  const pending = remote().catch((error: Error) => error);
-  bridge.encode(() => {});
-  vi.spyOn(Atomics, 'wait').mockReturnValueOnce('timed-out');
-  expect(() => sync()).toThrow('Plugin API call timed out');
-  expect(port.postMessage).toHaveBeenCalledWith({ kind: 'failure', message: 'Plugin API call timed out' }, []);
-  expect(port.off).toHaveBeenCalledWith('message', expect.any(Function));
-  expect(await pending).toMatchObject({ message: 'Plugin API call timed out' });
-  expect(bridge.isBusy()).toBe(false);
-  expect(bridge.retainedFunctions).toBe(0);
-  expect(() => sync()).toThrow('Plugin API call timed out');
-  await expect(remote()).rejects.toThrow('Plugin API call timed out');
-  expect(Atomics.wait).toHaveBeenCalledOnce();
+it('reports unawaited failures when draining, and bounds a burst of unawaited calls separately', async () => {
+  const sent: any[] = []; const listeners = new Set<Function>();
+  const port: any = { on(_name: string, fn: Function) { listeners.add(fn); }, off() {}, postMessage(message: any) { sent.push(message); } };
+  const bridge = createPluginWorkerBridge(port, 'plugin'); closes.push(() => bridge.dispose());
+  const quiet = bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 1, async: false });
+  const awaited = bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 2, async: true });
+  for (let i = 0; i < 200; i++) void quiet(i); // well past the awaited-call bound of 64
+  expect(sent).toHaveLength(200);
+  const inFlight = Array.from({ length: 64 }, () => awaited().catch(() => undefined));
+  await expect(awaited()).rejects.toThrow('busy');
+  const drained = bridge.drainDeferred();
+  for (const [index, message] of sent.entries()) for (const listener of listeners) listener(index === 3 || message.fn === 2 ? { kind: 'reply', id: message.id, error: { message: 'duplicate command' } } : { kind: 'reply', id: message.id, value: null });
+  await Promise.all(inFlight);
+  expect(await drained).toMatchObject({ message: 'duplicate command' });
+  expect(await bridge.drainDeferred()).toBeUndefined();
+});
+
+it('keeps unawaited failures for activation even when a failure hook is installed, then reports later ones to the hook', async () => {
+  const sent: any[] = []; const listeners = new Set<Function>();
+  const port: any = { on(_name: string, fn: Function) { listeners.add(fn); }, off() {}, postMessage(message: any) { sent.push(message); } };
+  const hook = vi.fn();
+  const bridge = createPluginWorkerBridge(port, 'plugin', { onDeferredFailure: hook }); closes.push(() => bridge.dispose());
+  const quiet = bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 1, async: false });
+  const reply = (message: any, error: string) => { for (const listener of listeners) listener({ kind: 'reply', id: message.id, error: { message: error } }); };
+  void quiet(); reply(sent[0], 'refused registration');
+  expect(await bridge.drainDeferred()).toMatchObject({ message: 'refused registration' });
+  expect(hook).not.toHaveBeenCalled();
+  void quiet(); reply(sent[1], 'late failure');
+  await Promise.resolve(); await Promise.resolve();
+  expect(hook).toHaveBeenCalledOnce();
+  expect(hook.mock.calls[0]![0]).toMatchObject({ message: 'late failure' });
+  expect(await bridge.drainDeferred()).toBeUndefined();
 });
 
 it('retains the shutdown reason for callbacks invoked after disposal', async () => {
@@ -285,11 +304,9 @@ function gate() {
 }
 function fencedPair() {
   let server!: (message: any) => void, plugin!: (message: any) => void;
-  // Test-only direct synchronous delivery emulates the worker's blocked host preflight.
+  // Both directions are asynchronous, as over a process IPC channel: admission is a real round trip.
   const aPort: any = { on(_name: string, fn: any) { server = fn; }, off() {}, postMessage(message: any) { setImmediate(() => plugin(message)); } };
-  const bPort: any = { on(_name: string, fn: any) { plugin = fn; }, off() {}, postMessage(message: any) {
-    if (message.shared) server(message); else setImmediate(() => server(message));
-  } };
+  const bPort: any = { on(_name: string, fn: any) { plugin = fn; }, off() {}, postMessage(message: any) { setImmediate(() => server(message)); } };
   const execute = vi.fn(callback => callback());
   const a = createPluginWorkerBridge(aPort, 'server', { terminate: async () => {} });
   const b = createPluginWorkerBridge(bPort, 'plugin', { commitSync: execute });
@@ -329,51 +346,120 @@ it.each(['cancelled', 'expired', 'async'] as const)('rejects %s worker callback 
 });
 
 it.each(['promise', 'thenable', 'callable thenable'])('rolls back a plain callback returning %s before stopping its async continuation', async kind => {
-  const state = new SharedArrayBuffer(16);
-  const worker = new Worker(`
-    const { workerData } = require('node:worker_threads');
-    require(workerData.tsx);
-    const { createPluginWorkerBridge } = require(workerData.bridge);
-    const state = new Int32Array(workerData.state);
-    let listener;
-    const port = {
-      on(_name, fn) { listener = fn; }, off() {},
-      postMessage(message) {
-        if (message.shared) {
-          Atomics.store(new Int32Array(message.gate || word), 0, 1);
-          const bytes = Buffer.from(JSON.stringify({ value: undefined }));
-          new Uint8Array(message.shared, 8, bytes.length).set(bytes);
-          const header = new Int32Array(message.shared);
-          Atomics.store(header, 1, bytes.length); Atomics.store(header, 0, 1);
-        }
-      }
-    };
-    const bridge = createPluginWorkerBridge(port, 'plugin', { commitSync(callback) {
-      Atomics.store(state, 0, 1);
-      try { const value = callback(); Atomics.store(state, 1, 1); return value; }
-      catch (error) { Atomics.store(state, 0, 0); Atomics.store(state, 2, 1); throw error; }
-    } });
-    const callback = function () {
-      Promise.resolve().then(() => Atomics.store(state, 3, 1));
-      if (workerData.kind === 'promise') return Promise.resolve(42);
-      if (workerData.kind === 'thenable') return { then(resolve) { resolve(42); } };
-      return Object.assign(function () {}, { then(resolve) { resolve(42); } });
-    };
-    if (callback.constructor.name !== 'Function') throw Error('wrong callback kind');
-    const wire = bridge.encode(callback);
-    const word = new SharedArrayBuffer(16);
-    Atomics.store(new BigInt64Array(word, 8), 0, BigInt(Date.now() + 1000));
-    listener({ kind: 'call', id: 1, fn: wire.id, args: [], gate: word,
-      preflight: { __zcc_plugin_wire: 'function', side: 'server', id: 2, async: false } });
-    setTimeout(() => process.exit(0), 50);
-  `, { eval: true, workerData: {
-    tsx: createRequire(import.meta.url).resolve('tsx/cjs'),
-    bridge: fileURLToPath(new URL('./plugin-worker-bridge.ts', import.meta.url)), state, kind
+  const posted: any[] = []; let listener!: (message: any) => void;
+  const events: string[] = []; let continued = false;
+  const port: any = { on(_name: string, fn: any) { listener = fn; }, off() {}, postMessage(message: any) { posted.push(message); } };
+  const exitProcess = vi.fn(() => { events.push(continued ? 'exited-after-continuation' : 'exited-before-continuation'); });
+  const bridge = createPluginWorkerBridge(port, 'plugin', { exitProcess, commitSync(callback) {
+    events.push('begin');
+    try { const value = callback(); events.push('committed'); return value; }
+    catch (error) { events.push('rolled-back'); throw error; }
   } });
-  closes.push(() => { void worker.terminate(); });
-  const exit = await new Promise<number>((resolve, reject) => { worker.once('exit', resolve); worker.once('error', reject); });
-  expect(Array.from(new Int32Array(state))).toEqual([0, 0, 1, 0]);
-  expect(exit).toBe(1);
+  closes.push(() => bridge.dispose());
+  const callback = function () {
+    void Promise.resolve().then(() => { continued = true; });
+    if (kind === 'promise') return Promise.resolve(42);
+    if (kind === 'thenable') return { then(resolve: (value: number) => void) { resolve(42); } };
+    return Object.assign(function () {}, { then(resolve: (value: number) => void) { resolve(42); } });
+  };
+  expect(callback.constructor.name).toBe('Function');
+  const wire = bridge.encode(callback);
+  listener({ kind: 'call', id: 1, fn: wire.id, args: [], commit: { id: 'c1', deadline: Date.now() + 1000 } });
+  expect(posted).toEqual([{ kind: 'admit', id: 1, commitId: 'c1' }]);
+  expect(events).toEqual([]); // nothing runs before the host's go
+  listener({ kind: 'admit-reply', id: 1, ok: true });
+  // Rollback and exit happen synchronously in the go handler, before the continuation gets a turn.
+  expect(events).toEqual(['begin', 'rolled-back', 'exited-before-continuation']);
+  expect(posted.at(-2)).toEqual({ kind: 'failure', message: 'peer commit fence requires synchronous callback' });
+  expect(posted.at(-1)).toMatchObject({ kind: 'reply', id: 1, error: { message: 'peer commit fence requires synchronous callback' } });
+  await Promise.resolve();
+  expect(continued).toBe(true);
+});
+
+describe('commit admission', () => {
+  function plugin(options: { commitSync?: (callback: () => any) => any } = { commitSync: callback => callback() }) {
+    const posted: any[] = []; let listener!: (message: any) => void;
+    const port: any = { on(_name: string, fn: any) { listener = fn; }, off() {}, postMessage(message: any) { posted.push(message); } };
+    const bridge = createPluginWorkerBridge(port, 'plugin', options); closes.push(() => bridge.dispose());
+    return { bridge, posted, send: (message: any) => listener(message) };
+  }
+  const call = (fn: number, extra: object = {}) => ({ kind: 'call', id: 5, fn, args: [], observe: true, ...extra });
+
+  it('runs the commit only after the host admits it, and replies with the observed result', () => {
+    const { bridge, posted, send } = plugin();
+    const wire = bridge.encode(() => 'applied');
+    send(call(wire.id, { commit: { id: 'c1', deadline: Date.now() + 1000 } }));
+    expect(posted).toEqual([{ kind: 'admit', id: 5, commitId: 'c1' }]);
+    send({ kind: 'admit-reply', id: 5, ok: true });
+    expect(posted.at(-1)).toEqual({ kind: 'reply', id: 5, value: { asynchronous: false, value: 'applied' } });
+    send({ kind: 'admit-reply', id: 5, ok: true }); // a second go for the same call is ignored
+    expect(posted).toHaveLength(2);
+  });
+
+  it('never runs a denied, expired, malformed or unconfigured commit', () => {
+    const run = vi.fn(() => 1);
+    const denied = plugin({ commitSync: run }); const deniedId = denied.bridge.encode(() => 1).id;
+    denied.send(call(deniedId, { commit: { id: 'c1', deadline: Date.now() + 1000 } }));
+    denied.send({ kind: 'admit-reply', id: 5, error: { message: 'peer grant lease no longer active' } });
+    expect(denied.posted.at(-1)).toMatchObject({ kind: 'reply', id: 5, error: { message: 'peer grant lease no longer active' } });
+    const late = plugin({ commitSync: run }); const lateId = late.bridge.encode(() => 1).id;
+    late.send(call(lateId, { commit: { id: 'c1', deadline: Date.now() + 5 } }));
+    return new Promise<void>(resolve => setTimeout(() => {
+      late.send({ kind: 'admit-reply', id: 5, ok: true });
+      expect(late.posted.at(-1)).toMatchObject({ error: { message: 'peer grant lease no longer active' } });
+      const malformed = plugin({ commitSync: run }); const malformedId = malformed.bridge.encode(() => 1).id;
+      malformed.send(call(malformedId, { commit: { id: 'c1', deadline: 'soon' } }));
+      expect(malformed.posted.at(-1)).toMatchObject({ error: { message: 'Invalid plugin commit fence' } });
+      const bare = plugin({}); const bareId = bare.bridge.encode(() => 1).id;
+      bare.send(call(bareId, { commit: { id: 'c1', deadline: Date.now() + 1000 } }));
+      expect(bare.posted.at(-1)).toMatchObject({ error: { message: 'Invalid plugin commit fence' } });
+      expect(run).not.toHaveBeenCalled();
+      resolve();
+    }, 20));
+  });
+
+  it('refuses admission requests with no live fence and ignores admission traffic on the wrong side', () => {
+    const endpoint = (side: 'server' | 'plugin') => {
+      const posted: any[] = []; let listener!: (message: any) => void;
+      const port: any = { on(_name: string, fn: any) { listener = fn; }, off() {}, postMessage(message: any) { posted.push(message); } };
+      const bridge = createPluginWorkerBridge(port, side, side === 'server' ? { terminate: async () => {} } : {}); closes.push(() => bridge.dispose());
+      return { bridge, posted, send: (message: any) => listener(message) };
+    };
+    const host = endpoint('server');
+    host.send({ kind: 'admit', id: 7, commitId: 'forged' });
+    expect(host.posted).toEqual([{ kind: 'admit-reply', id: 7, error: expect.objectContaining({ message: 'peer grant lease no longer active' }) }]);
+    host.send({ kind: 'admit', id: 8 }); // no commit id at all
+    expect(host.posted.at(-1)).toMatchObject({ kind: 'admit-reply', id: 8, error: { message: 'peer grant lease no longer active' } });
+    host.send({ kind: 'admit-reply', id: 7, ok: true }); // a go only means something on the plugin side
+    expect(host.posted).toHaveLength(2);
+    const worker = endpoint('plugin');
+    worker.send({ kind: 'admit', id: 7, commitId: 'forged' }); // the host admits, not the plugin
+    worker.send({ kind: 'admit-reply', id: 99, ok: true }); // no commit is waiting for this go
+    expect(worker.posted).toEqual([]);
+    host.bridge.dispose();
+    host.send({ kind: 'admit', id: 9, commitId: 'late' });
+    expect(host.posted).toHaveLength(2); // a stopped host answers nothing
+  });
+
+  it('bounds queued admissions and fails them on disposal', () => {
+    const { bridge, posted, send } = plugin();
+    const wire = bridge.encode(() => 1);
+    for (let id = 1; id <= 64; id++) send({ ...call(wire.id, { commit: { id: 'c1', deadline: Date.now() + 1000 } }), id });
+    send({ ...call(wire.id, { commit: { id: 'c1', deadline: Date.now() + 1000 } }), id: 65 });
+    expect(posted.at(-1)).toMatchObject({ kind: 'reply', id: 65, error: { message: 'Plugin runtime is busy' } });
+    bridge.dispose();
+    expect(posted.filter(message => message.kind === 'admit')).toHaveLength(64);
+  });
+
+  it('blocks host calls made from inside an admitted commit', () => {
+    let inside: unknown;
+    const { bridge, send } = plugin({ commitSync: callback => callback() });
+    const remote = bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 9, async: true });
+    const wire = bridge.encode(() => { try { remote(); } catch (error) { inside = error; } return 1; });
+    send(call(wire.id, { commit: { id: 'c1', deadline: Date.now() + 1000 } }));
+    send({ kind: 'admit-reply', id: 5, ok: true });
+    expect(inside).toMatchObject({ message: 'Plugin commit callback cannot call host APIs' });
+  });
 });
 
 it('rejects thenable results inside an injected transaction', async () => {
@@ -396,12 +482,13 @@ it('waits for worker termination before releasing a timed-out running fence', as
   let listener!: (message: any) => void, finish!: () => void;
   const terminated = new Promise<void>(resolve => { finish = resolve; });
   const terminate = vi.fn(() => terminated);
+  const word = gate();
   const port: any = { on(_name: string, fn: any) { listener = fn; }, off() {}, postMessage(message: any) {
-    if (message.gate) Atomics.compareExchange(new Int32Array(message.gate), 0, 0, 1);
+    if (message.commit) listener({ kind: 'admit', id: message.id, commitId: message.commit.id }); // host admits: gate is now RUNNING
   } };
   const a = createPluginWorkerBridge(port, 'server', { terminate }); closes.push(() => a.dispose());
   const remote = a.decode({ __zcc_plugin_wire: 'function', side: 'plugin', id: 1 });
-  const commit = createPluginPeerCommit({ commitWorkerSync: async observe => (await observe(gate())).value } as never, new AbortController().signal);
+  const commit = createPluginPeerCommit({ commitWorkerSync: async observe => (await observe(word, preflight(word))).value } as never, new AbortController().signal);
   let settled = false;
   const operation = commit(remote).finally(() => { settled = true; });
   const rejected = expect(operation).rejects.toThrow('timed out');
@@ -410,7 +497,7 @@ it('waits for worker termination before releasing a timed-out running fence', as
   finish(); await rejected;
   // Late result cannot resurrect timed-out operation.
   listener({ kind: 'reply', id: 1, value: 1 });
-});
+}, 20_000);
 
 it('cancels queued fenced calls on disposal without terminating worker', async () => {
   const terminate = vi.fn(async () => {});
@@ -424,34 +511,38 @@ it('cancels queued fenced calls on disposal without terminating worker', async (
   expect(Atomics.load(new Int32Array(word), 0)).toBe(2); expect(terminate).not.toHaveBeenCalled();
 });
 
-it.each(['reject', 'throw'])('faults fail-closed and settles running commits when termination fails by %s', async mode => {
+it.each(['reject', 'throw'])('faults fail-closed and holds running commits unsettled when termination fails by %s', async mode => {
   const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
   closes.push(() => logged.mockRestore());
   const terminate = vi.fn(() => { if (mode === 'throw') throw Error('cannot prove stopped'); return Promise.reject(Error('cannot prove stopped')); });
   let commitCall: any;
+  const word = gate();
   const port: any = { on() {}, off() {}, postMessage(message: any) {
-    if (message.gate) { commitCall = message; Atomics.compareExchange(new Int32Array(message.gate), 0, 0, 1); }
+    if (message.commit) { commitCall = message; Atomics.compareExchange(new Int32Array(word), 0, 0, 1); }
   } };
   const a = createPluginWorkerBridge(port, 'server', { terminate });
   closes.push(() => a.dispose());
   a.encode({ pluginId: 'fixture-plugin' });
   const remote = a.decode({ __zcc_plugin_wire: 'function', side: 'plugin', id: 1 });
-  const commit = createPluginPeerCommit({ commitWorkerSync: async observe => (await observe(gate(), () => {})).value } as never, new AbortController().signal);
+  const commit = createPluginPeerCommit({ commitWorkerSync: async observe => (await observe(word, () => {})).value } as never, new AbortController().signal);
   const unrelated = remote().catch((error: Error) => error);
   let failure: any;
   void commit(remote).catch(error => { failure = error; });
   expect(a.activeCommits).toBe(1);
   a.dispose(); await new Promise(resolve => setImmediate(resolve));
-  expect(failure).toMatchObject({ code: 'PLUGIN_TERMINATION_FAILED', message: expect.stringContaining('cannot prove stopped') });
-  expect(a.activeCommits).toBe(0);
-  expect(a.fault).toBe(failure);
+  // Quiescence is unproven: the commit is neither rejected nor resolved, so the pair-store transaction cannot unwind
+  // and release its mutex while the worker may still write.
+  expect(failure).toBeUndefined();
+  expect(a.activeCommits).toBe(1);
+  expect(a.fault).toMatchObject({ code: 'PLUGIN_TERMINATION_FAILED', message: expect.stringContaining('cannot prove stopped') });
   await expect(unrelated).resolves.toMatchObject({ message: 'Plugin runtime stopped' });
-  expect(Atomics.load(new Int32Array(commitCall.gate), 0)).toBe(2);
+  expect(Atomics.load(new Int32Array(word), 0)).toBe(2);
   expect(logged).toHaveBeenCalledWith('[plugin-worker-bridge] Worker termination failed', {
     pluginId: 'fixture-plugin', callId: commitCall.id, functionId: 1, cause: expect.any(Error)
   });
-  await expect(remote()).rejects.toBe(failure);
+  await expect(remote()).rejects.toBe(a.fault);
   expect(terminate).toHaveBeenCalledOnce();
+  expect(failure).toBeUndefined();
 });
 
 it.each(['success', 'error', 'cancel'])('releases request method and one-shot callback slots after %s', async outcome => {
@@ -521,10 +612,10 @@ describe('caller abort during a running peer commit', () => {
     let commit!: ReturnType<typeof createPluginPeerCommit>, remote: any, operation!: Promise<unknown>;
     let released = false;
     const port: any = { on(_name: string, fn: any) { listener = fn; }, off() {}, postMessage(message: any) {
-      if (message.gate) {
+      if (message.commit) {
         commitCall = message;
-        // Emulate trusted preflight admission, with worker still running and no reply.
-        a.decode(message.preflight)();
+        // Trusted host admission, with the worker still running and no reply.
+        listener({ kind: 'admit', id: message.id, commitId: message.commit.id });
       } else if (message.kind === 'call' && message.fn === 1) {
         operation = commit(remote);
         void operation.then(value => listener({ kind: 'reply', id: message.id, value }), error =>
@@ -553,7 +644,7 @@ describe('caller abort during a running peer commit', () => {
       expect(released).toBe(true); expect(a.activeCommits).toBe(0);
       expect(terminate).not.toHaveBeenCalled();
     } else {
-      const rejected = expect(operation).rejects.toThrow(outcome === 'termination failure' ? 'cannot prove stopped' : outcome === 'dispose' ? 'stopped' : 'timed out');
+      const rejected = outcome === 'termination failure' ? Promise.resolve() : expect(operation).rejects.toThrow(outcome === 'dispose' ? 'stopped' : 'timed out');
       if (outcome === 'dispose') a.dispose();
       else vi.advanceTimersByTime(PEER_WORKER_COMMIT_TIMEOUT_MS);
       expect(terminate).toHaveBeenCalledOnce();
@@ -566,14 +657,112 @@ describe('caller abort during a running peer commit', () => {
         finish(); await rejected;
         expect(released).toBe(true); expect(a.activeCommits).toBe(0);
       } else {
+        let settled = false; void operation.then(() => { settled = true; }, () => { settled = true; });
         fail(new Error('cannot prove stopped')); await rejected;
+        for (let turn = 0; turn < 5; turn++) await Promise.resolve();
         a.dispose();
         expect(a.fault).toMatchObject({ code: 'PLUGIN_TERMINATION_FAILED' });
         expect(Atomics.load(new Int32Array(word), 0)).toBe(2);
-        expect(released).toBe(true); expect(a.activeCommits).toBe(0);
+        // Held: the lease (and the pair-store mutex behind it) is never released on an unproven kill.
+        expect(settled).toBe(false); expect(released).toBe(false); expect(a.activeCommits).toBe(1);
         expect(terminate).toHaveBeenCalledOnce();
       }
     }
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('host commit fence protocol', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  function host(terminate: () => Promise<unknown> = async () => {}) {
+    const posted: any[] = []; let listener!: (message: any) => void;
+    const port: any = { on(_name: string, fn: any) { listener = fn; }, off() {}, postMessage(message: any) { posted.push(message); } };
+    const bridge = createPluginWorkerBridge(port, 'server', { terminate }); closes.push(() => bridge.dispose());
+    const remote = bridge.decode({ __zcc_plugin_wire: 'function', side: 'plugin', id: 1 });
+    const word = gate();
+    const commit = createPluginPeerCommit({ commitWorkerSync: async observe => (await observe(word, preflight(word))).value } as never, new AbortController().signal);
+    return { bridge, posted, remote, word, commit, send: (message: any) => listener(message), state: () => Atomics.load(new Int32Array(word), 0) };
+  }
+  const commitCall = (posted: any[]) => posted.find(message => message.commit);
+
+  it('issues a distinct host-chosen single-use commit id per call', () => {
+    const a = host(), b = host();
+    void a.commit(a.remote).catch(() => {}); void b.commit(b.remote).catch(() => {});
+    const first = commitCall(a.posted).commit.id, second = commitCall(b.posted).commit.id;
+    expect(first).toEqual(expect.any(String)); expect(first).not.toBe(second);
+  });
+
+  it('admits once: unknown, mismatched, missing and repeated ids are refused without taking the lease', () => {
+    const h = host();
+    void h.commit(h.remote).catch(() => {});
+    const call = commitCall(h.posted);
+    const admit = (extra: object) => { h.send({ kind: 'admit', id: call.id, ...extra }); return h.posted.at(-1); };
+    expect(admit({ commitId: 'forged' })).toMatchObject({ kind: 'admit-reply', error: { message: 'peer grant lease no longer active' } });
+    expect(admit({})).toMatchObject({ error: expect.anything() });
+    h.send({ kind: 'admit', id: call.id + 99, commitId: call.commit.id });
+    expect(h.posted.at(-1)).toMatchObject({ error: expect.anything() });
+    expect(h.state()).toBe(0);
+    // The mismatched-call attempt consumed the id, so even the right call id can no longer be admitted with it.
+    expect(admit({ commitId: call.commit.id })).toMatchObject({ error: expect.anything() });
+    expect(h.state()).toBe(0);
+  });
+
+  it('refuses a second admit for an already admitted id and refuses a cancelled call', async () => {
+    const h = host();
+    void h.commit(h.remote).catch(() => {});
+    const call = commitCall(h.posted);
+    h.send({ kind: 'admit', id: call.id, commitId: call.commit.id });
+    expect(h.posted.at(-1)).toMatchObject({ kind: 'admit-reply', ok: true }); expect(h.state()).toBe(1);
+    h.send({ kind: 'admit', id: call.id, commitId: call.commit.id });
+    expect(h.posted.at(-1)).toMatchObject({ error: expect.anything() });
+    const c = host(); const cancelled = c.commit(c.remote).catch((error: Error) => error);
+    const queued = commitCall(c.posted); c.bridge.dispose();
+    await cancelled;
+    c.send({ kind: 'admit', id: queued.id, commitId: queued.commit.id });
+    expect(c.state()).toBe(2); // cancelled stays cancelled; a late go is harmless
+  });
+
+  it('starts the execution deadline at admission, not at queueing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const terminate = vi.fn(async () => {});
+    const h = host(terminate);
+    const outcome = h.commit(h.remote).catch((error: Error) => error);
+    const call = commitCall(h.posted);
+    vi.advanceTimersByTime(PEER_WORKER_COMMIT_TIMEOUT_MS - 1_000); // queued behind the mutex almost to the limit
+    h.send({ kind: 'admit', id: call.id, commitId: call.commit.id });
+    vi.advanceTimersByTime(PEER_WORKER_COMMIT_TIMEOUT_MS - 1_000);
+    expect(terminate).not.toHaveBeenCalled(); expect(h.state()).toBe(1);
+    vi.advanceTimersByTime(1_000);
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(await outcome).toMatchObject({ code: 'PLUGIN_COMMIT_OUTCOME_UNKNOWN', message: expect.stringContaining('timed out') });
+  });
+
+  it('reports an outcome-unknown error, only after the process exit is confirmed, when the worker dies while RUNNING', async () => {
+    let confirm!: () => void;
+    const exited = new Promise<void>(resolve => { confirm = resolve; });
+    const h = host(() => exited);
+    let settled: unknown;
+    const outcome = h.commit(h.remote).catch((error: Error) => error).then(error => { settled = error; return error; });
+    const call = commitCall(h.posted);
+    h.send({ kind: 'admit', id: call.id, commitId: call.commit.id });
+    h.bridge.dispose(new Error('Plugin worker exited')); // exit with no failure message and no reply having arrived
+    await new Promise(resolve => setImmediate(resolve));
+    expect(settled).toBeUndefined(); expect(h.bridge.activeCommits).toBe(1);
+    confirm();
+    expect(await outcome).toMatchObject({ code: 'PLUGIN_COMMIT_OUTCOME_UNKNOWN', message: 'Plugin commit outcome unknown: Plugin worker exited' });
+    expect(h.bridge.activeCommits).toBe(0);
+  });
+
+  it('keeps every RUNNING commit held once termination has failed', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    closes.push(() => logged.mockRestore());
+    const h = host(() => Promise.reject(new Error('unkillable')));
+    let settled = false;
+    void h.commit(h.remote).then(() => { settled = true; }, () => { settled = true; });
+    const call = commitCall(h.posted);
+    h.send({ kind: 'admit', id: call.id, commitId: call.commit.id });
+    h.bridge.dispose();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(h.bridge.fault).toMatchObject({ code: 'PLUGIN_TERMINATION_FAILED' }); expect(settled).toBe(false);
   });
 });

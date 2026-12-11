@@ -121,6 +121,14 @@ export async function renderMermaid(
   }
 }
 
+/** First line of the error, absolute paths reduced to their last segment, capped. */
+export function sanitizeDiagramError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.split("\n")[0]
+    .replace(/(?:[A-Za-z]:)?[\\/](?:[^\s'"\\/]+[\\/])+([^\s'"\\/]*)/g, "<path>/$1")
+    .slice(0, 300);
+}
+
 export type DiagramRenderer = typeof renderMermaid;
 /** Upload each source once per answer, including after restart or answer revision. */
 export async function prepareDiagrams(
@@ -130,6 +138,7 @@ export async function prepareDiagrams(
   allowed: () => boolean,
   signal: AbortSignal,
   render: DiagramRenderer = renderMermaid,
+  warn?: (message: string) => void,
 ): Promise<Diagram[]> {
   const sources = diagramSources(d),
     entries = d.diagrams || [];
@@ -162,8 +171,9 @@ export async function prepareDiagrams(
         entry.permalink =
           typeof result.permalink === "string" ? result.permalink : undefined;
       } else entry.state = result.ok === false ? "failed" : "uncertain";
-    } catch {
+    } catch (error) {
       entry.state = uploading ? "uncertain" : "failed";
+      warn?.(`Diagram ${uploading ? "upload" : "render"} failed: ${sanitizeDiagramError(error)}`);
     }
     // Preserve a newer text revision, but never send its old image in that revision.
     const current = store.get("delivery", d.id);

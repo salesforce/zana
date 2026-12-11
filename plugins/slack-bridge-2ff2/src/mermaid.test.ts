@@ -6,6 +6,7 @@ import {
   renderMermaid,
   drawMermaid,
   prepareDiagrams,
+  sanitizeDiagramError,
   diagramSources,
   diagramHash,
   diagramImages,
@@ -551,4 +552,10 @@ it("keeps one formatting footer through rendering and image-processing waits, th
     .filter(([m]) => m === "chat.postMessage")
     .at(-1)![1];
   expect(JSON.stringify(accepted)).not.toContain("Formatting in process");
+});
+
+it("sanitizes diagram errors to one short line without absolute paths", () => {
+  expect(sanitizeDiagramError(new Error("Failed to launch /Users/me/.cache/chrome/chrome: boom\nstack line"))).toBe("Failed to launch <path>/chrome: boom");
+  expect(sanitizeDiagramError("x".repeat(500))).toHaveLength(300);
+  expect(sanitizeDiagramError(undefined)).toBe("undefined");
 });

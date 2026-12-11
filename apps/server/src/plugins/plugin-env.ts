@@ -5,7 +5,7 @@
  * main control is review before merge; this module only narrows what the server environment hands to them. It is
  * reduced exposure, not a boundary: same-user plugin code can still read files the user can read.
  *
- * - The plugin worker thread gets an explicit allowlist, never the server environment. The one exception is the
+ * - The plugin worker process gets an explicit allowlist, never the server environment. The one exception is the
  *   user's opt-in `pluginLegacyEnv` setting (Settings > Experimental): third-party workers then get the server
  *   environment minus the denylist, the behavior before the allowlist. It is a temporary escape hatch for plugins that
  *   read variables the allowlist withholds, and it never lifts the denylist.
@@ -62,7 +62,7 @@ export function legacyServerEnv(source: EnvSource): Record<string, string> {
   return env;
 }
 
-/** Explicit allowlisted environment for the plugin worker thread, or the legacy server-minus-denylist one on opt-in. */
+/** Explicit allowlisted environment for the plugin worker process, or the legacy server-minus-denylist one on opt-in. */
 export function pluginWorkerEnv(source: EnvSource = process.env, options: { legacy?: boolean } = {}): Record<string, string> {
   if (options.legacy) return legacyServerEnv(source);
   const env: Record<string, string> = {};

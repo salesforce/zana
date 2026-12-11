@@ -100,7 +100,7 @@ describe('memory plugin server', () => {
       summary: 'This must not leak into project A.'
     });
 
-    const instructions = harness.extraInstructionProviders[0]?.({
+    const instructions = await harness.extraInstructionProviders[0]?.({
       threadId: 'thread-a',
       projectId: 'project-a'
     });
@@ -124,7 +124,7 @@ describe('memory plugin server', () => {
       });
     }
 
-    const instructions = harness.extraInstructionProviders[0]?.({
+    const instructions = await harness.extraInstructionProviders[0]?.({
       threadId: 'thread-a',
       projectId: 'project-a'
     });
