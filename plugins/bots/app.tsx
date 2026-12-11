@@ -128,7 +128,7 @@ const CSS = `
 .bt-memory summary::after{content:"";width:6px;height:6px;flex:none;border-right:1.5px solid var(--text-muted);border-bottom:1.5px solid var(--text-muted);transform:rotate(-45deg);margin-right:3px}
 .bt-memory[open]>summary::after{transform:rotate(45deg)}
 .bt-memory p{white-space:pre-wrap;overflow-wrap:anywhere}
-.bt-library{display:grid;gap:10px;margin-top:16px}
+.bt-library{display:grid;gap:10px}
 .bt-library>.bt-sec{margin-top:0}
 .bt-library-disclosure{padding:0}
 .bt-library-disclosure>summary,.bt-library-jobs>header{padding:10px 16px}
@@ -1764,7 +1764,7 @@ function Library({ bot, visible, jobsState, memoryDraft, onDismissDraft }: {
   const jobPriority = (job: BotJobView) => !job.archived && ['starting', 'active', 'failed'].includes(job.status);
   const orderedJobs = jobs?.slice().sort((a, b) => Number(jobPriority(b)) - Number(jobPriority(a)));
   return (
-    <div className="bt-library">
+    <div className="bt-sec bt-library">
       {visible && <BotMemory key={'memory/' + bot.id + bot.createdAt} botId={bot.id} draft={memoryDraft} onDismissDraft={onDismissDraft} />}
       <section className="bt-card bt-library-jobs" aria-label="Background jobs">
         <header className="bt-row">
