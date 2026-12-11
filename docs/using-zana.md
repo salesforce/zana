@@ -384,9 +384,11 @@ enough permission for that routine.
 
 Open **Settings → Plugins → Bots → Vault** to manage saved items across bots. The **Vault** tab in a bot’s profile shows its shared items. In the item editor, switching off **All current and future bots** restores your individual selections for that edit.
 
-Open the bot’s **Library** to browse files from its conversations and background
-jobs or review saved memories. You can search, correct, or forget memories owned
-by that bot. The app and the local host need to be running for scheduled checks.
+Open the bot’s **Library** to see its memories and background jobs. Choose
+**Add memory** to write a note, or choose **Save to memory** on a bot reply to
+review and save that reply. You can search, correct, or forget memories owned by
+that bot. Expand **Files** to choose a conversation or job and browse its saved
+files. The app and the local host need to be running for scheduled checks.
 
 ---
 ## Zana Helper

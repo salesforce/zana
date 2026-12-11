@@ -69,6 +69,7 @@ interface TimelineRowsProps {
   onTitleLink?: TimelineTitleLinkHandler;
   onOpenDiff?: (path: string) => void;
   threadId?: string;
+  originPluginId?: string;
   compactActivityIntents?: boolean;
   nested?: boolean;
   streamingAssistantMessageId?: string | null;
@@ -203,6 +204,7 @@ function TimelineRowView({
   forceExpandedRowIds,
   projectId,
   parentThreadId,
+  originPluginId,
   threadIdle,
   onFork,
   messageActions,
@@ -241,6 +243,7 @@ function TimelineRowView({
     forceExpandedRowIds,
     projectId,
     parentThreadId,
+    originPluginId,
     threadIdle,
     onFork,
     messageActions,
@@ -262,6 +265,7 @@ function TimelineRowView({
         threadId={threadId}
         projectId={projectId}
         parentThreadId={parentThreadId}
+        originPluginId={originPluginId}
         threadIdle={threadIdle}
         streaming={streaming}
         onFork={onFork}
@@ -327,6 +331,7 @@ function TimelineRowView({
         forceExpandedRowIds={forceExpandedRowIds}
         projectId={projectId}
         parentThreadId={parentThreadId}
+        originPluginId={originPluginId}
         threadIdle={threadIdle}
         onFork={onFork}
         messageActions={messageActions}

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { definePluginApp } from '@zana-ai/zcc-plugin-sdk';
+import { clearPluginSlots, interpretPluginApp } from '../../../plugins/plugin-slots.js';
 import { WorkRowBody } from './WorkRowBody.js';
 import { ThreadGoalBanner, ThreadWorkingIndicator } from './ThreadBanners.js';
 import { ConversationRow } from './ConversationRow.js';
@@ -397,6 +399,29 @@ describe('WorkRowBody', () => {
 });
 
 describe('conversation and banners', () => {
+  it('shows reply actions only on a finished reply in the contributing plugin’s thread', () => {
+    const owner = 'reply-test';
+    interpretPluginApp(owner, definePluginApp(app => {
+      app.slots.messageAction({ id: 'save', title: 'Save reply', scope: 'owned-replies', run: () => {} });
+      app.slots.messageAction({ id: 'common', title: 'Common action', run: () => {} });
+    }));
+    const row = { ...workBase, id: 'reply', kind: 'conversation' as const, role: 'assistant' as const,
+      text: 'A reply', attachments: null, turnRequest: null };
+    const render = (originPluginId: string, streaming = false, reply = row) => renderToStaticMarkup(
+      <ConversationRow threadId="t1" originPluginId={originPluginId} streaming={streaming} row={reply} />
+    );
+    try {
+      expect(render(owner)).toContain('Save reply');
+      expect(render('another-plugin')).not.toContain('Save reply');
+      expect(render('another-plugin')).toContain('Common action');
+      expect(render(owner, true)).not.toContain('Save reply');
+      expect(render(owner, false, { ...row, text: '' })).not.toContain('Save reply');
+      expect(render(owner, false, { ...row, sourceSeqEnd: 0 })).not.toContain('Save reply');
+    } finally {
+      clearPluginSlots(owner);
+    }
+  });
+
   it('offers Preview without collapsing an assistant dump that starts with a file path', () => {
     const dump = `docs/architecture/high-level-architecture.md\n\n# Title\n${'x'.repeat(2100)}`;
     const html = renderToStaticMarkup(

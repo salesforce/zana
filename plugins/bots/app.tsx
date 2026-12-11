@@ -4,7 +4,7 @@ import { profileDirectory } from './src/profile-directory.js';
 import { botConversationThreads, profileBotId, profileTemplate, PROFILE_TEMPLATES, recordTypes, profileBot } from './src/profile-templates.js';
 import { VaultPanel } from './src/vault/VaultPanel.js';
 import { Section, botSectionCss } from './src/BotSection.js';
-import { BotMemory } from './src/BotMemory.js';
+import { BotMemory, type MemoryDraft } from './src/BotMemory.js';
 import { HelperLibrary } from './src/helper/HelperLibrary.js';
 import { BotFiles } from './src/BotFiles.js';
 import { useWebhooks, WebhookForm, WebhookRow } from './src/WebhooksPanel.js';
@@ -128,6 +128,11 @@ const CSS = `
 .bt-memory summary::after{content:"";width:6px;height:6px;flex:none;border-right:1.5px solid var(--text-muted);border-bottom:1.5px solid var(--text-muted);transform:rotate(-45deg);margin-right:3px}
 .bt-memory[open]>summary::after{transform:rotate(45deg)}
 .bt-memory p{white-space:pre-wrap;overflow-wrap:anywhere}
+.bt-library{display:grid;gap:10px;margin-top:16px}
+.bt-library>.bt-sec{margin-top:0}
+.bt-library-disclosure{padding:0}
+.bt-library-disclosure>summary,.bt-library-jobs>header{padding:10px 16px}
+.bt-library-jobs h3{margin:0;font-size:inherit;font-weight:500}
 .bt-grow,.bt-hero-text,.bt-memory{overflow-wrap:anywhere}
 .bt-root .settings-field{margin-bottom:0}
 @container (max-width:700px){.bt-layout{grid-template-columns:135px minmax(0,1fr)}.bt-list-head{flex-wrap:wrap}.bt-when{text-align:left}.bt-row.is-routine .bt-grow{flex-basis:55%}}
@@ -1109,24 +1114,28 @@ export function BotThreadTitle({ threadId, title, openPanel }: PluginOwnedThread
     </button></>;
 }
 
-export function BotThreadProfile({ threadId, active }: PluginThreadPanelProps) {
-  return <ThreadProfile key={threadId} threadId={threadId} active={active} />;
+export function BotThreadProfile({ threadId, active, params }: PluginThreadPanelProps) {
+  const draft = params && typeof params === 'object' && !Array.isArray(params) && params.kind === 'memory'
+    && typeof params.details === 'string' && typeof params.sourceSeq === 'number' && params.details.trim()
+    ? { details: params.details.slice(0, 16000), sourceThreadId: threadId, sourceSeq: params.sourceSeq } : undefined;
+  return <ThreadProfile key={threadId + (draft ? '/memory/' + draft.sourceSeq : '')} threadId={threadId} active={active} memoryDraft={draft} />;
 }
 
-function ThreadProfile({ threadId, active = true }: { threadId: string; active?: boolean }) {
+function ThreadProfile({ threadId, active = true, memoryDraft }: { threadId: string; active?: boolean; memoryDraft?: MemoryDraft }) {
   const { bot, error, refresh } = useThreadBot(threadId, true, active);
   return <div className="bt-root bt-profile"><style>{CSS + profileCss}</style><div className="bt-main">
     {error && <p role="alert" className="bt-empty-line">Couldn’t load the bot profile. <button type="button" className="bt-btn" onClick={() => void refresh()}>Retry</button></p>}
-    {bot ? <BotPage key={bot.id} bot={bot} profile topicThreadId={bot.topics?.some(t => t.threadId === threadId) ? threadId : undefined} active={active} onDeleted={() => void refresh()} />
+    {bot ? <BotPage key={bot.id} bot={bot} profile topicThreadId={bot.topics?.some(t => t.threadId === threadId) ? threadId : undefined} active={active} memoryDraft={memoryDraft} onDeleted={() => void refresh()} />
       : !error && <p role="status" className="bt-empty-line">{bot === undefined ? 'Loading profile…' : 'This conversation no longer belongs to a bot.'}</p>}
   </div></div>;
 }
 
-function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId }: {
-  bot: BotView; onDeleted(): void; profile?: boolean; active?: boolean; topicThreadId?: string;
+function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId, memoryDraft: initialMemoryDraft }: {
+  bot: BotView; onDeleted(): void; profile?: boolean; active?: boolean; topicThreadId?: string; memoryDraft?: MemoryDraft;
 }) {
   const tabsId = useId();
-  const [tab, setTab] = useState<Tab>('details');
+  const [tab, setTab] = useState<Tab>(initialMemoryDraft ? 'library' : 'details');
+  const [memoryDraft, setMemoryDraft] = useState(initialMemoryDraft);
   const openChat = useOpenChat();
   const rpc = useRpc();
   const [opening, setOpening] = useState(false);
@@ -1198,7 +1207,8 @@ function BotPage({ bot, onDeleted, profile = false, active = true, topicThreadId
         {profile && bot.personality && <Section label="Personality and role"><Markdown className="bt-inset bt-personality" content={bot.personality} /></Section>}
       </div>
       <div role="tabpanel" id={`${tabsId}-panel-library`} aria-labelledby={`${tabsId}-tab-library`} hidden={tab !== 'library'}>
-        <Library bot={bot} jobsState={jobs} visible={active && tab === 'library'} />
+        <Library bot={bot} jobsState={jobs} visible={active && tab === 'library'} memoryDraft={memoryDraft}
+          onDismissDraft={() => setMemoryDraft(undefined)} />
       </div>
       <div role="tabpanel" id={`${tabsId}-panel-vault`} aria-labelledby={`${tabsId}-tab-vault`} hidden={tab !== 'vault'}>
         {active && tab === 'vault' && <VaultPanel bot={bot} />}
@@ -1746,16 +1756,24 @@ function useJobs(botId: string, active = true) {
   return { jobs, error };
 }
 
-function Library({ bot, visible, jobsState }: { bot: BotView; visible: boolean; jobsState: ReturnType<typeof useJobs> }) {
+function Library({ bot, visible, jobsState, memoryDraft, onDismissDraft }: {
+  bot: BotView; visible: boolean; jobsState: ReturnType<typeof useJobs>; memoryDraft?: MemoryDraft; onDismissDraft(): void;
+}) {
   const openChat = useOpenChat();
   const { jobs, error } = jobsState;
+  const jobPriority = (job: BotJobView) => !job.archived && ['starting', 'active', 'failed'].includes(job.status);
+  const orderedJobs = jobs?.slice().sort((a, b) => Number(jobPriority(b)) - Number(jobPriority(a)));
   return (
-    <>
-      <Section label="Background jobs">
+    <div className="bt-library">
+      {visible && <BotMemory key={'memory/' + bot.id + bot.createdAt} botId={bot.id} draft={memoryDraft} onDismissDraft={onDismissDraft} />}
+      <section className="bt-card bt-library-jobs" aria-label="Background jobs">
+        <header className="bt-row">
+          <h3 className="bt-grow">Background jobs</h3>
+          {jobs === null && !error && <span role="status" className="bt-sub">Loading jobs…</span>}
+          {jobs?.length === 0 && !error && <span role="status" className="bt-sub">No jobs yet</span>}
+        </header>
         {error && <p role="alert" className="bt-empty-line bt-alert">{error}</p>}
-        {jobs === null && !error && <p role="status" className="bt-empty-line">Loading jobs…</p>}
-        {jobs?.length === 0 && <p role="status" className="bt-empty-line">No background jobs yet.</p>}
-        {jobs?.map((job) => (
+        {orderedJobs?.map((job) => (
           <button key={job.threadId} type="button" className="bt-row" onClick={() => openChat({ name: job.title }, job.threadId)}>
             <span className="bt-grow">
               <span className="bt-row-title">{job.title}</span>
@@ -1764,15 +1782,10 @@ function Library({ bot, visible, jobsState }: { bot: BotView; visible: boolean; 
             <span style={muted} aria-hidden="true">›</span>
           </button>
         ))}
-      </Section>
-      <Section label="Files">
-        {visible && <BotFiles key={bot.id + bot.createdAt} botId={bot.id} />}
-      </Section>
-      <Section label="Memory">
-        {visible && <BotMemory key={bot.id + bot.createdAt} botId={bot.id} />}
-      </Section>
+      </section>
+      {visible && <BotFiles key={'files/' + bot.id + bot.createdAt} botId={bot.id} />}
       {visible && bot.isHelper && <HelperLibrary />}
-    </>
+    </div>
   );
 }
 
@@ -1781,6 +1794,14 @@ export default definePluginApp((app) => {
   app.slots.threadPanelAction({
     id: 'profile', title: 'Bot profile', icon: 'Bot', layout: 'flush',
     experimental_ownedThreadTitle: BotThreadTitle, experimental_ownedThreadIcon: BotThreadIcon, component: BotThreadProfile
+  });
+  app.slots.messageAction({
+    id: 'save-reply-memory', title: 'Save to memory', icon: 'Bookmark', scope: 'owned-replies',
+    run: ({ message, openPanel }) => {
+      openPanel({ actionId: 'profile', title: 'Save to memory', params: {
+        kind: 'memory', details: message.text.slice(0, 16000), sourceSeq: message.sourceSeqEnd, draftId: crypto.randomUUID()
+      } });
+    }
   });
   app.slots.experimental_agentsBoardThreadToggle({ id: 'threads', title: 'Bots', icon: 'Bot' });
   app.slots.navPanel({ id: 'bots', title: 'Bots', icon: 'Bot', component: BotsPanel, experimental_basicSidebarSection: BasicBots, experimental_sidebarSection: AdvancedBots, experimental_activityPanel: BotActivityPanel, experimental_profileBots: profileDirectory });

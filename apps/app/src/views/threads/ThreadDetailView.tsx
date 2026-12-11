@@ -1244,6 +1244,7 @@ function ThreadDetailBody({
               onOpenDiff={(path) => openDiff(path)}
               projectId={projectId}
               parentThreadId={parentThreadId}
+              originPluginId={pluginOwner?.threadId === threadId ? pluginOwner.id : undefined}
               forceExpandedRowIds={forceExpandedRowIds}
               searchHitRowId={timelineTarget?.id ?? null}
               search={searchActive ? {

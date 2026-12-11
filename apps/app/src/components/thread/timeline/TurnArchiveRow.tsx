@@ -28,6 +28,7 @@ export function TurnArchiveRow({
   forceExpandedRowIds,
   projectId,
   parentThreadId,
+  originPluginId,
   threadIdle,
   onFork,
   messageActions,
@@ -47,6 +48,7 @@ export function TurnArchiveRow({
   onTitleLink?: TimelineTitleLinkHandler;
   onOpenDiff?: (path: string) => void;
   threadId?: string;
+  originPluginId?: string;
   streamingAssistantMessageId?: string | null;
   forceExpandedRowIds?: ReadonlySet<string>;
   projectId?: string | null;
@@ -150,6 +152,7 @@ export function TurnArchiveRow({
         forceExpandedRowIds={forceExpandedRowIds}
         projectId={projectId}
         parentThreadId={parentThreadId}
+        originPluginId={originPluginId}
         threadIdle={threadIdle}
         onFork={onFork}
         scopeActive={false}

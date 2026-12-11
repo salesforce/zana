@@ -572,6 +572,8 @@ export interface PluginMessageActionContext {
 export interface PluginMessageActionRegistration extends PluginSlotBase {
   title: string;
   icon?: string;
+  /** Only show on completed assistant replies in conversations owned by this plugin. */
+  scope?: 'owned-replies';
   run: (context: PluginMessageActionContext) => void | Promise<void>;
 }
 
@@ -2085,6 +2087,7 @@ export function collectPluginApp(
             ...(registration.icon !== undefined
               ? { icon: requireNonEmptyString(kind, 'icon', registration.icon) }
               : {}),
+            ...(registration.scope === 'owned-replies' ? { scope: registration.scope } : {}),
             run: registration.run
           })
         );

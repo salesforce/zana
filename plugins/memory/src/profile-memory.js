@@ -25,13 +25,16 @@ export function registerProfileMemory(zcc, store, db) {
       return { chats: scope.chats, hasMore: rows.length > 20, memories: rows.slice(0, 20).map(row => ({ ...row, editable: !!row.editable })) };
     }
     if (action === 'draft' || action === 'save') {
-      const chat = scope.chats.find(row => row.id === input.sourceThreadId);
-      if (!chat) throw new Error('Choose a conversation belonging to this bot.');
-      const thread = await zcc.sdk.threads.get({ threadId: chat.id });
-      if (!thread || thread.originPluginId !== 'bots' || thread.deletedAt) throw new Error('This conversation is unavailable.');
+      const sourceThreadId = input.sourceThreadId ?? null;
+      let thread;
+      if (sourceThreadId !== null || action === 'draft') {
+        if (!sourceThreadId || !scope.members.includes(sourceThreadId)) throw new Error('Choose a conversation belonging to this bot.');
+        thread = await zcc.sdk.threads.get({ threadId: sourceThreadId });
+        if (!thread || thread.originPluginId !== 'bots' || thread.deletedAt) throw new Error('This conversation is unavailable.');
+      }
       if (action === 'draft') {
         if (thread.status !== 'idle') throw new Error('Choose a conversation with a completed reply.');
-        const events = await zcc.sdk.threads.events.list({ threadId: chat.id, order: 'desc', limit: 500,
+        const events = await zcc.sdk.threads.events.list({ threadId: sourceThreadId, order: 'desc', limit: 500,
           types: ['turn.completed', 'turn/completed', 'item/completed'] });
         const end = events.find(row => row.type === 'turn.completed' || row.type === 'turn/completed');
         const turn = end?.payload?.scope?.turnId;
@@ -44,8 +47,8 @@ export function registerProfileMemory(zcc, store, db) {
       }
       // Re-resolve after asynchronous host calls so a deleted/recreated name cannot attach a note to the old identity.
       if ((await zcc.services.use('bots').memoryScopeForBot(botId)).key !== scope.key) throw new Error('The bot changed. Reopen its profile.');
-      const memory = store.add({ scope: 'project', projectId: thread.projectId, botOwnerKey: scope.key, tags: [scope.tag],
-        name: input.name, summary: input.summary, details: input.details, sourceThreadId: chat.id, writeReason: 'Reviewed in the bot profile' });
+      const memory = store.add({ scope: 'project', projectId: thread?.projectId ?? scope.projectId, botOwnerKey: scope.key, tags: [scope.tag],
+        name: input.name, summary: input.summary, details: input.details, sourceThreadId, writeReason: 'Reviewed in the bot profile' });
       return { id: memory.id };
     }
     if (action !== 'update' && action !== 'forget') throw new Error('Unknown memory action.');

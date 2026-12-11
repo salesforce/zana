@@ -11,7 +11,6 @@ const page = { chats: [{ id:'home',title:'Home' },{ id:'brief',title:'Weekly bri
 ] };
 beforeEach(() => { call.mockReset().mockImplementation(async (_plugin, _method, args) => {
   if (args.action === 'list') return page;
-  if (args.action === 'draft') return { details:'Source reply.' };
   return {};
 }); });
 afterEach(cleanup);
@@ -23,13 +22,9 @@ it('opens native Memory settings when the bot-scoped plugin API is unavailable',
   clickAfterEffects(screen.getByRole('button',{name:'Retry'}));
   expect(await screen.findByText('format')).toBeTruthy();
 });
-it('selects a source chat, reviews the reply, and saves edited text only after confirmation', async () => {
-  render(<BotMemory botId="scout" />);
-  // The picker renders before the list RPC resolves; wait for the chats to load.
+it('reviews the selected reply and saves edited text only after confirmation', async () => {
+  render(<BotMemory botId="scout" draft={{ details: 'Source reply.', sourceThreadId: 'brief' }} />);
   await screen.findByText('format');
-  clickAfterEffects(await screen.findByRole('button', { name: 'Source conversation' }));
-  clickAfterEffects(await screen.findByRole('option', { name: 'Weekly brief' }));
-  clickAfterEffects(screen.getByRole('button',{name:'Remember last reply'}));
   const details = await screen.findByLabelText('Details') as HTMLTextAreaElement;
   expect(details.value).toBe('Source reply.');
   expect(call.mock.calls.some(args => args[2].action==='save')).toBe(false);
@@ -41,9 +36,23 @@ it('selects a source chat, reviews the reply, and saves edited text only after c
     botId:'scout', action:'save', sourceThreadId:'brief', name:'standing-brief', summary:'Weekly brief',details:'Include recent milestones.'
   }));
 });
+it('keeps an empty library compact and adds a memory without a conversation', async () => {
+  call.mockResolvedValueOnce({ ...page, memories: [] });
+  render(<BotMemory botId="scout" />);
+  await screen.findByText('No memories yet.');
+  expect(screen.queryByLabelText('Search memories')).toBeNull();
+  clickAfterEffects(screen.getByRole('button', { name: 'Add memory' }));
+  fireEvent.change(screen.getByLabelText('Memory name'), { target: { value: 'weekends' } });
+  fireEvent.change(screen.getByLabelText('Summary'), { target: { value: 'Keep weekends free' } });
+  fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Schedule meetings on weekdays.' } });
+  clickAfterEffects(screen.getByRole('button', { name: 'Save memory' }));
+  await waitFor(() => expect(call).toHaveBeenCalledWith('memory', 'desktop.botMemory', {
+    botId: 'scout', action: 'save', name: 'weekends', summary: 'Keep weekends free', details: 'Schedule meetings on weekdays.'
+  }));
+});
 it('supports search, versioned correction, and forgetting only after confirmation', async () => {
   render(<BotMemory botId="scout" />);
-  fireEvent.change(screen.getByLabelText('Search memories'), {target:{value:'for'}});
+  fireEvent.change(await screen.findByLabelText('Search memories'), {target:{value:'for'}});
   clickAfterEffects(await screen.findByText('format'));
   expect(screen.getByText('From Home')).toBeTruthy();
   expect(call).toHaveBeenCalledWith('memory','desktop.botMemory',{botId:'scout',action:'list',query:'for',offset:0});

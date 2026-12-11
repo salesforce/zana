@@ -959,7 +959,7 @@ test('Bot Home opens a topic with its reminder while the profile leaves chat cre
   await expect(reminder).toHaveCount(1);
 });
 
-test('Library saves a reviewed reply and opens a file from the selected bot conversation', async ({ app, home }) => {
+test('a bot reply opens an editable memory and the Library opens files on demand', async ({ app, home }) => {
   const page = app.window;
   const endpoint = (path: string) => new URL('/api/v1/' + path, page.url()).href;
   const rpc = async (method: string, args: Record<string, unknown>) => {
@@ -973,7 +973,24 @@ test('Library saves a reviewed reply and opens a file from the selected bot conv
   const projectId = (await registration.json()).project.id;
   const bot = 'Library Bot';
   await rpc('create', { name: bot, projectId, providerId: 'fake' });
-  await rpc('openThread', { bot });
+  const { threadId: homeThreadId } = await rpc('openThread', { bot });
+  const homePrompt = 'Keep these notes from the design review';
+  const homeSend = await page.request.post(endpoint('threads/' + homeThreadId + '/send'), { data: { input: homePrompt } });
+  expect(homeSend.ok(), await homeSend.text()).toBe(true);
+  await expect.poll(async () => (await (await page.request.get(endpoint('threads/' + homeThreadId))).json()).thread.status).toBe('idle');
+  await route(page, '/threads/' + homeThreadId);
+  const homeReply = page.getByRole('article').filter({ has: page.getByText('Response to: ' + homePrompt, { exact: true }) });
+  await homeReply.hover();
+  await homeReply.getByRole('button', { name: 'Save to memory' }).click();
+  const homeLibrary = page.getByRole('tabpanel', { name: 'Library' });
+  await expect(homeLibrary.getByLabel('Details')).toHaveValue('Response to: ' + homePrompt);
+  await homeLibrary.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(homeLibrary.getByLabel('Details')).toHaveCount(0);
+  await homeReply.hover();
+  await homeReply.getByRole('button', { name: 'Save to memory' }).click();
+  await expect(homeLibrary.getByLabel('Details')).toHaveValue('Response to: ' + homePrompt);
+  await homeLibrary.getByRole('button', { name: 'Cancel', exact: true }).click();
+
   const { threadId } = await rpc('createTopic', { bot, title: 'Briefing', requestId: randomUUID() });
   const sent = await page.request.post(endpoint('threads/' + threadId + '/send'), { data: { input: 'Remember my meeting preference' } });
   expect(sent.ok(), await sent.text()).toBe(true);
@@ -984,17 +1001,23 @@ test('Library saves a reviewed reply and opens a file from the selected bot conv
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'briefing.md'), '# Meeting briefing\n\nPrepared by the bot for this conversation.');
 
-  await openBotsPanel(page);
-  await page.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Library Bot/ }).click();
-  await page.getByRole('tab', { name: 'Library' }).click();
+  await route(page, '/threads/' + threadId);
+  const reply = page.getByRole('article').filter({ has: page.getByText('Response to: Remember my meeting preference', { exact: true }) });
+  const prompt = page.getByRole('article').filter({ has: page.getByText('Remember my meeting preference', { exact: true }) });
+  await expect(prompt.getByRole('button', { name: 'Save to memory' })).toHaveCount(0);
+  await reply.hover();
+  await reply.getByRole('button', { name: 'Save to memory' }).click();
   const library = page.getByRole('tabpanel', { name: 'Library' });
-  await library.getByRole('button', { name: 'Source conversation', exact: true }).click();
-  await page.getByRole('option', { name: 'Briefing', exact: true }).click();
-  await library.getByRole('button', { name: 'Remember last reply' }).click();
+  await expect(library.getByRole('searchbox', { name: 'Search memories' })).toHaveCount(0);
   await expect(library.getByLabel('Details')).toHaveValue(/Remember my meeting preference/);
   await library.getByLabel('Memory name').fill('meeting-preference');
   await library.getByLabel('Summary').fill('Meeting preference');
   await library.getByRole('button', { name: 'Save memory' }).click();
+  await expect(library.getByRole('searchbox', { name: 'Search memories' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await page.getByRole('tab', { name: 'Library', exact: true }).click();
+  await expect(library.getByLabel('Memory name')).toHaveCount(0);
+  await expect(library.getByRole('region', { name: 'Memory', exact: true })).toHaveCount(1);
   const note = library.locator('details').filter({ hasText: 'meeting-preference' });
   await note.locator('summary').click();
   await expect(note).toContainText('From Briefing');
@@ -1007,6 +1030,16 @@ test('Library saves a reviewed reply and opens a file from the selected bot conv
   await note.getByRole('button', { name: 'Confirm forget' }).click();
   await expect(note).toHaveCount(0);
 
+  await library.getByRole('button', { name: 'Add memory' }).click();
+  await expect(library.getByLabel('Details')).toHaveValue('');
+  await library.getByLabel('Memory name').fill('manual-preference');
+  await library.getByLabel('Summary').fill('Weekdays');
+  await library.getByLabel('Details').fill('Schedule meetings on weekdays.');
+  await library.getByRole('button', { name: 'Save memory' }).click();
+  await expect(library.getByText('manual-preference', { exact: true })).toBeVisible();
+
+  await expect(library.getByRole('button', { name: 'Files from', exact: true })).toBeHidden();
+  await library.getByText('Files', { exact: true }).click();
   await library.getByRole('button', { name: 'Files from', exact: true }).click();
   await page.getByRole('option', { name: 'Briefing', exact: true }).click();
   await library.getByRole('button', { name: 'reports/briefing.md' }).click();
@@ -1337,6 +1370,7 @@ test('disables guide updates from Bots plugin settings and opens offline guide l
   const panel = await openBotsPanel(page);
   await panel.getByRole('navigation', { name: 'Bots' }).getByRole('button', { name: /^Zana Helper/ }).click();
   await panel.getByRole('tab', { name: 'Library' }).click();
+  await panel.getByText('Browse Zana guides', { exact: true }).click();
   await expect(panel.getByText('Zana guides are available offline.')).toBeVisible();
   await panel.getByRole('searchbox', { name: 'Search guides' }).fill('choose a bot provider');
   await panel.getByText('Bots · Choose a bot provider', { exact: true }).click();

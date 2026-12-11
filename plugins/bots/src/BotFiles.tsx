@@ -43,25 +43,32 @@ export function BotFiles({ botId }: { botId: string }) {
     } finally { if (active.current) setOpening(false); }
   }
   const displayed = !busy && page && (!selected || selected === page.threadId);
-  return <div>
-    <div className="bt-row">
-      {page && page.sources.length > 0 && <div className="bt-form-row bt-grow">
-        <span>Files from</span>
-        <PopoverPicklist ariaLabel="Files from" className="bt-picker" value={selected || page.threadId || ''}
-          options={page.sources.map(source => ({ value: source.threadId, label: source.kind === 'job' ? 'Job · ' + source.title : source.title }))}
-          disabled={opening} onChange={setSelected} />
-      </div>}
-      <button type="button" className="bt-btn is-sm" aria-label="Refresh files" disabled={busy || opening}
-        onClick={() => setRefresh(value => value + 1)}><RefreshCw size={14} aria-hidden="true" /></button>
+  const source = page?.sources.find(row => row.threadId === page.threadId);
+  return <details className="bt-card bt-sec bt-memory bt-library-disclosure">
+    <summary><span className="bt-row-title bt-grow">Files</span><span className="bt-sub">
+      {busy ? 'Loading…' : error ? 'Unavailable' : displayed
+        ? `${page.files.length}${page.truncated ? '+' : ''} ${page.files.length === 1 && !page.truncated ? 'file' : 'files'}${source ? ' in ' + source.title : ''}` : 'No files'}
+    </span></summary>
+    <div>
+      <div className="bt-row">
+        {page && page.sources.length > 0 && <div className="bt-form-row bt-grow">
+          <span>Files from</span>
+          <PopoverPicklist ariaLabel="Files from" className="bt-picker" value={selected || page.threadId || ''}
+            options={page.sources.map(source => ({ value: source.threadId, label: source.kind === 'job' ? 'Job · ' + source.title : source.title }))}
+            disabled={opening} onChange={setSelected} />
+        </div>}
+        <button type="button" className="bt-btn is-sm" aria-label="Refresh files" disabled={busy || opening}
+          onClick={() => setRefresh(value => value + 1)}><RefreshCw size={14} aria-hidden="true" /></button>
+      </div>
+      {busy && <p className="bt-empty-line" role="status">Loading files…</p>}
+      {error && <p className="bt-empty-line" role="alert">{error}</p>}
+      {displayed && <>
+        {page.files.map(file => <button type="button" key={file.path} className="bt-conversation" disabled={opening}
+          onClick={() => void open(file.path)}><FileText size={15} aria-hidden="true" /><span>{file.path}</span></button>)}
+        {!page.files.length && !error && <p className="bt-empty-line">{page.threadId ? 'No files saved in this conversation.' : 'No conversations with saved files yet.'}</p>}
+        {page.truncated && <p className="bt-sub">Showing a limited list of saved files.</p>}
+        {page.threadId && <button type="button" className="bt-btn is-ghost" onClick={() => navigate.toThread(page.threadId!)}>Open conversation</button>}
+      </>}
     </div>
-    {busy && <p className="bt-empty-line" role="status">Loading files…</p>}
-    {error && <p className="bt-empty-line" role="alert">{error}</p>}
-    {displayed && <>
-      {page.files.map(file => <button type="button" key={file.path} className="bt-conversation" disabled={opening}
-        onClick={() => void open(file.path)}><FileText size={15} aria-hidden="true" /><span>{file.path}</span></button>)}
-      {!page.files.length && !error && <p className="bt-empty-line">{page.threadId ? 'No files saved in this conversation.' : 'No conversations with saved files yet.'}</p>}
-      {page.truncated && <p className="bt-sub">Showing a limited list of saved files.</p>}
-      {page.threadId && <button type="button" className="bt-btn is-ghost" onClick={() => navigate.toThread(page.threadId!)}>Open conversation</button>}
-    </>}
-  </div>;
+  </details>;
 }
