@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
+import { bindPluginServices, createPluginServicesRegistry } from '@zana-ai/zcc-plugin-sdk/server';
 import { createPluginApi } from './plugin-api';
 import { createIsolatedPluginRuntime, PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, resolvePluginWorkerExecArgv } from './isolated-plugin-runtime';
 import { createPluginPeerCommit, PEER_WORKER_COMMIT_TIMEOUT_MS, PEER_WORKER_EXECUTION_TIMEOUT_MS } from './plugin-worker-bridge';
@@ -107,13 +108,16 @@ it('reaches trusted services asynchronously, preserving Promise returns and erro
     api.rpc.method('read', async () => {
       let rejected; try { await sdk.fail(); } catch (error) { rejected = error.message; }
       let invalid; try { await sdk.constructor(); } catch (error) { invalid = error.message; }
-      return { version: await sdk.version(), present: 'version' in sdk, sync: await sdk.sync(), lazy: await sdk.lazy(), rejected, invalid };
+      let missing; try { await sdk.nope(); } catch (error) { missing = error.message; }
+      return { version: await sdk.version(), present: 'version' in sdk, sync: await sdk.sync(), lazy: await sdk.lazy(), rejected, invalid, missing };
     });
   }`, {}, api => {
-    api.services.use = (() => ({ version: 1, sync: () => 'sync', lazy: () => Promise.resolve('lazy'), fail: () => Promise.reject(Error('failed')) })) as typeof api.services.use;
+    const registry = createPluginServicesRegistry();
+    registry.provide('trusted', { version: 1, sync: () => 'sync', lazy: () => Promise.resolve('lazy'), fail: () => Promise.reject(Error('failed')) });
+    api.services.use = bindPluginServices('consumer', registry, () => {}).use;
   });
   await f.runtime.started;
-  expect(await f.rpc.get('read')!({})).toEqual({ version: 1, present: true, sync: 'sync', lazy: 'lazy', rejected: 'failed', invalid: 'Invalid plugin service method' });
+  expect(await f.rpc.get('read')!({})).toEqual({ version: 1, present: true, sync: 'sync', lazy: 'lazy', rejected: 'failed', invalid: 'Invalid plugin service method', missing: 'Unknown plugin service method: nope' });
 });
 
 async function peerFixture(callback: string, queueDelayMs = 0) {

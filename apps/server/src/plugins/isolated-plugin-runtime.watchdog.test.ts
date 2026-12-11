@@ -161,6 +161,34 @@ it('treats a changing commit count as progress and restarts the grace', async ()
   f.runtime.dispose();
 });
 
+// Creates runtimes until capacity is exhausted, then lets every worker end so later tests see the same capacity.
+function fillCapacity() {
+  const children: EventEmitter[] = [];
+  for (;;) {
+    try { createIsolatedPluginRuntime({ api: {} as never, entry: 'x', generation: 1, databasePath: 'db', onFailure: vi.fn(), fork: fakeFork }); }
+    catch (error) { expect((error as Error).message).toBe('Plugin worker capacity exceeded'); break; }
+    children.push(state.workers.at(-1) as EventEmitter);
+  }
+  for (const child of children) child.emit('exit', 0, null);
+  return children.length;
+}
+
+it('releases the capacity slot of a spawn that fails (error then close, no exit) and never releases twice', async () => {
+  const baseline = fillCapacity();
+  for (let i = 0; i < baseline + 3; i++) {
+    const f = initialize();
+    (f.worker as unknown as { pid: undefined }).pid = undefined;
+    f.worker.emit('error', new Error('spawn ENOENT'));
+    f.worker.emit('close', null, null);
+    expect(f.onFailure).toHaveBeenCalledOnce();
+  }
+  expect(fillCapacity()).toBe(baseline);
+  // A normal end emits exit and close: still one release.
+  const f = initialize();
+  f.worker.emit('exit', 0, null); f.worker.emit('close', 0, null);
+  expect(fillCapacity()).toBe(baseline);
+});
+
 it('forks the worker with the allowlisted environment, a heap cap and the worker flag', () => {
   const calls: unknown[][] = [];
   const spy = ((...args: unknown[]) => { calls.push(args); return fakeFork(...args); }) as never;

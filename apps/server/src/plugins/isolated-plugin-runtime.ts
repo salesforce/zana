@@ -64,6 +64,10 @@ export function createIsolatedPluginRuntime(options: {
     execArgv, env: pluginWorkerProcessEnv(), serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true
   });
   active++;
+  // A failed spawn emits `error` then `close` and never `exit`, so the slot is released on whichever ends the process first.
+  let slotReleased = false;
+  const releaseSlot = () => { if (!slotReleased) { slotReleased = true; active--; } };
+  worker.once('close', releaseSlot);
   // One exit promise, created at spawn, observes the real end of the process for every later decision.
   const exited = new Promise<void>(resolve => {
     if (worker.exitCode !== null || worker.signalCode !== null) { resolve(); return; }
@@ -132,15 +136,15 @@ export function createIsolatedPluginRuntime(options: {
     if (message.kind === 'ready') { ready = true; lastHeartbeat = Date.now(); clearTimeout(startup); resolveReady(); if (message.legacy) dispose(); }
     if (message.kind === 'failure') fail(new Error(message.message));
   });
-  worker.once('error', error => fail(error instanceof Error ? error : new Error(String(error))));
-  worker.once('exit', () => { active--; fail(new Error('Plugin worker exited')); });
+  worker.once('error', error => { if (worker.pid === undefined) releaseSlot(); fail(error instanceof Error ? error : new Error(String(error))); });
+  worker.once('exit', () => { releaseSlot(); fail(new Error('Plugin worker exited')); });
   worker.unref(); worker.channel?.unref?.();
-  // Providers live in other plugin processes, so a call always settles asynchronously. A non-function member is returned as is.
+  // Providers live in other plugin processes, so a call always settles asynchronously. The services adapter calls a
+  // function member, reads a non-function member when called with no arguments, and rejects an unknown method.
   const serviceCall = async (id: string, method: string, args: unknown[]) => {
     if (['constructor', 'prototype', '__proto__'].includes(method)) throw new Error('Invalid plugin service method');
-    const service = options.api.services.use<Record<string, unknown>>(id);
-    const member = service[method];
-    return typeof member === 'function' ? await (member as (...args: unknown[]) => unknown)(...args) : member;
+    const service = options.api.services.use<Record<string, (...args: unknown[]) => Promise<unknown>>>(id);
+    return await service[method]!(...args);
   };
   // A first message supplies the API after the endpoint is listening.
   try { port.postMessage({ kind: 'initialize', data: {

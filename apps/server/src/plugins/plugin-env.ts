@@ -5,7 +5,7 @@
  * main control is review before merge; this module only narrows what the server environment hands to them. It is
  * reduced exposure, not a boundary: same-user plugin code can still read files the user can read.
  *
- * - The plugin worker thread gets an explicit allowlist, never the server environment.
+ * - The plugin worker process gets an explicit allowlist, never the server environment.
  * - Child processes started for plugins (`api.process.spawn`, plugin source commands) need many tool-specific vars
  *   (ssh agent, git, npm, credential helpers), so they get the server environment minus a denylist of Zana credentials.
  *
@@ -49,7 +49,7 @@ const DENY = new Set(PLUGIN_ENV_DENYLIST);
 
 type EnvSource = Readonly<Record<string, string | undefined>>;
 
-/** Explicit allowlisted environment for the plugin worker thread. */
+/** Explicit allowlisted environment for the plugin worker process. */
 export function pluginWorkerEnv(source: EnvSource = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {

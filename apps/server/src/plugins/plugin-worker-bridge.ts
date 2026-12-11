@@ -126,6 +126,9 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
   // Calls the plugin does not await (typed void in the SDK). Failures are collected so activation can report them.
   const deferred = new Set<Promise<unknown>>();
   const deferredFailures: Error[] = [];
+  // Until activation has drained them, failures are kept for it (a refused registration must fail activation).
+  // Afterwards nothing drains them, so they go to the plugin-side hook instead.
+  let activationDrained = false;
   const deferredIds = new Set<number>();
 
   function encode(value: any, path = '', depth = 0, seen = new Set<object>()): Wire {
@@ -279,7 +282,8 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
   function trackDeferred<T>(promise: Promise<T>): Promise<T> {
     const settled: Promise<unknown> = promise.then(() => undefined, (error: unknown) => {
       const failure = error instanceof Error ? error : new Error(String(error));
-      if (options?.onDeferredFailure) options.onDeferredFailure(failure); else deferredFailures.push(failure);
+      if (!activationDrained) { if (deferredFailures.length < 64) deferredFailures.push(failure); }
+      else options?.onDeferredFailure?.(failure);
     }).finally(() => deferred.delete(settled));
     deferred.add(settled);
     return promise;
@@ -287,6 +291,7 @@ export function createPluginWorkerBridge(port: Port, side: 'server' | 'plugin', 
   /** Waits for every unawaited call made so far and returns the first failure, if any (activation reports it). */
   async function drainDeferred(): Promise<Error | undefined> {
     while (deferred.size) await Promise.all([...deferred]);
+    activationDrained = true;
     return deferredFailures.splice(0)[0];
   }
 

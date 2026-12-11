@@ -44,6 +44,7 @@ it('sends calls the SDK types as synchronous without blocking and collects their
   const port: any = { on(_name: string, fn: Function) { listeners.add(fn); }, off(_name: string, fn: Function) { listeners.delete(fn); }, postMessage(message: any) { sent.push(message); } };
   const failures: Error[] = [];
   const bridge = createPluginWorkerBridge(port, 'plugin', { onDeferredFailure: error => failures.push(error) }); closes.push(() => bridge.dispose());
+  expect(await bridge.drainDeferred()).toBeUndefined(); // activation is over: later failures go to the hook
   const fn = bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 1, async: false });
   const result = fn('a');
   expect(result).toBeInstanceOf(Promise);
@@ -69,6 +70,23 @@ it('reports unawaited failures when draining, and bounds a burst of unawaited ca
   for (const [index, message] of sent.entries()) for (const listener of listeners) listener(index === 3 || message.fn === 2 ? { kind: 'reply', id: message.id, error: { message: 'duplicate command' } } : { kind: 'reply', id: message.id, value: null });
   await Promise.all(inFlight);
   expect(await drained).toMatchObject({ message: 'duplicate command' });
+  expect(await bridge.drainDeferred()).toBeUndefined();
+});
+
+it('keeps unawaited failures for activation even when a failure hook is installed, then reports later ones to the hook', async () => {
+  const sent: any[] = []; const listeners = new Set<Function>();
+  const port: any = { on(_name: string, fn: Function) { listeners.add(fn); }, off() {}, postMessage(message: any) { sent.push(message); } };
+  const hook = vi.fn();
+  const bridge = createPluginWorkerBridge(port, 'plugin', { onDeferredFailure: hook }); closes.push(() => bridge.dispose());
+  const quiet = bridge.decode({ __zcc_plugin_wire: 'function', side: 'server', id: 1, async: false });
+  const reply = (message: any, error: string) => { for (const listener of listeners) listener({ kind: 'reply', id: message.id, error: { message: error } }); };
+  void quiet(); reply(sent[0], 'refused registration');
+  expect(await bridge.drainDeferred()).toMatchObject({ message: 'refused registration' });
+  expect(hook).not.toHaveBeenCalled();
+  void quiet(); reply(sent[1], 'late failure');
+  await Promise.resolve(); await Promise.resolve();
+  expect(hook).toHaveBeenCalledOnce();
+  expect(hook.mock.calls[0]![0]).toMatchObject({ message: 'late failure' });
   expect(await bridge.drainDeferred()).toBeUndefined();
 });
 
@@ -401,12 +419,26 @@ describe('commit admission', () => {
   });
 
   it('refuses admission requests with no live fence and ignores admission traffic on the wrong side', () => {
-    const ports = new MessageChannel(); const posted: any[] = [];
-    const port: any = { on() {}, off() {}, postMessage(message: any) { posted.push(message); } };
-    const host = createPluginWorkerBridge(port, 'server', { terminate: async () => {} }); closes.push(() => host.dispose());
-    const onMessage = (name: string) => name;
-    expect(onMessage('x')).toBe('x'); ports.port1.close(); ports.port2.close();
-    expect(posted).toEqual([]);
+    const endpoint = (side: 'server' | 'plugin') => {
+      const posted: any[] = []; let listener!: (message: any) => void;
+      const port: any = { on(_name: string, fn: any) { listener = fn; }, off() {}, postMessage(message: any) { posted.push(message); } };
+      const bridge = createPluginWorkerBridge(port, side, side === 'server' ? { terminate: async () => {} } : {}); closes.push(() => bridge.dispose());
+      return { bridge, posted, send: (message: any) => listener(message) };
+    };
+    const host = endpoint('server');
+    host.send({ kind: 'admit', id: 7, commitId: 'forged' });
+    expect(host.posted).toEqual([{ kind: 'admit-reply', id: 7, error: expect.objectContaining({ message: 'peer grant lease no longer active' }) }]);
+    host.send({ kind: 'admit', id: 8 }); // no commit id at all
+    expect(host.posted.at(-1)).toMatchObject({ kind: 'admit-reply', id: 8, error: { message: 'peer grant lease no longer active' } });
+    host.send({ kind: 'admit-reply', id: 7, ok: true }); // a go only means something on the plugin side
+    expect(host.posted).toHaveLength(2);
+    const worker = endpoint('plugin');
+    worker.send({ kind: 'admit', id: 7, commitId: 'forged' }); // the host admits, not the plugin
+    worker.send({ kind: 'admit-reply', id: 99, ok: true }); // no commit is waiting for this go
+    expect(worker.posted).toEqual([]);
+    host.bridge.dispose();
+    host.send({ kind: 'admit', id: 9, commitId: 'late' });
+    expect(host.posted).toHaveLength(2); // a stopped host answers nothing
   });
 
   it('bounds queued admissions and fails them on disposal', () => {
