@@ -67,14 +67,37 @@ describe('pluginWorkerEnv', () => {
 });
 
 describe('pluginChildEnv', () => {
-  it('keeps tool-specific variables and drops every denied credential', () => {
-    const env = pluginChildEnv({ PATH: '/bin', SSH_AUTH_SOCK: '/agent', GIT_ASKPASS: 'x', npm_config_registry: 'r', ...secrets, undefinedOne: undefined });
-    expect(env).toEqual({ PATH: '/bin', SSH_AUTH_SOCK: '/agent', GIT_ASKPASS: 'x', npm_config_registry: 'r' });
+  const toolEnv = {
+    PATH: '/bin', HOME: '/h', SSH_AUTH_SOCK: '/agent', GIT_ASKPASS: 'x', GIT_SSH_COMMAND: 'ssh -F c', GCM_INTERACTIVE: 'never',
+    npm_config_registry: 'r', NPM_CONFIG_CACHE: '/c', PNPM_HOME: '/p', NODE_OPTIONS: '--max-old-space-size=1', NODE_PATH: '/n',
+    HTTPS_PROXY: 'p', LC_ALL: 'C', XDG_CACHE_HOME: '/x'
+  };
+  it('keeps tool variables and drops every denied credential', () => {
+    expect(pluginChildEnv({ ...toolEnv, ...secrets, undefinedOne: undefined })).toEqual(toolEnv);
   });
-  it('drops denied names case-insensitively', () => {
-    expect(pluginChildEnv({ zcc_session_token: 't', Path: 'p' })).toEqual({ Path: 'p' });
+  it('drops variables outside the allowlist, including credentials with unlisted names', () => {
+    const env = pluginChildEnv({ PATH: '/bin', AWS_SECRET_ACCESS_KEY: 'a', ANTHROPIC_API_KEY: 'k', SOME_VENDOR_PASSWORD: 'p', MY_CONFIG: 'v', GITHUB_TOKEN: 'gh', NPM_TOKEN: 'n' });
+    expect(env).toEqual({ PATH: '/bin' });
+  });
+  it('drops credential-looking names even under an allowed tool prefix', () => {
+    const env = pluginChildEnv({ 'npm_config_//registry.example/:_authToken': 't', NPM_CONFIG_PASSWORD: 'p', GIT_CONFIG_VALUE_0: 'v', GIT_HTTP_PASSWORD: 'x', PNPM_HOME: '/p' });
+    expect(env).toEqual({ GIT_CONFIG_VALUE_0: 'v', PNPM_HOME: '/p' });
+  });
+  it('passes registry and git tokens only to source commands', () => {
+    const source = { PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', GH_TOKEN: 'g', GITHUB_TOKEN: 'h', 'npm_config_//r/:_authToken': 't', AWS_SECRET_ACCESS_KEY: 'a', ...secrets };
+    expect(pluginChildEnv(source, { sourceCommand: true })).toEqual({ PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', GH_TOKEN: 'g', GITHUB_TOKEN: 'h' });
+    expect(pluginChildEnv(source)).toEqual({ PATH: '/bin' });
+  });
+  it('drops denied names case-insensitively and keeps Windows casing', () => {
+    expect(pluginChildEnv({ zcc_session_token: 't', Path: 'p', SystemRoot: 'C:\\Windows' }, { sourceCommand: true })).toEqual({ Path: 'p', SystemRoot: 'C:\\Windows' });
   });
   it('lists the enroll token in the denylist', () => {
     expect(PLUGIN_ENV_DENYLIST).toContain('ZCC_HOST_ENROLL_TOKEN');
+  });
+  it('defaults to the live process environment', () => {
+    const before = process.env.AWS_SECRET_ACCESS_KEY;
+    process.env.AWS_SECRET_ACCESS_KEY = 'x';
+    try { expect(Object.keys(pluginChildEnv())).not.toContain('AWS_SECRET_ACCESS_KEY'); }
+    finally { if (before === undefined) delete process.env.AWS_SECRET_ACCESS_KEY; else process.env.AWS_SECRET_ACCESS_KEY = before; }
   });
 });

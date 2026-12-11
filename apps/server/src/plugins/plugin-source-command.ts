@@ -22,7 +22,7 @@ export async function runPluginSourceCommand(command: string, args: string[], cw
         // windowsHide: the server runs under Electron (a GUI process), so on
         // Windows a console child such as git would otherwise open a window.
         cwd, shell: false, detached: process.platform !== 'win32', windowsHide: true,
-        env: { ...pluginChildEnv(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', npm_config_update_notifier: 'false', ...options.env },
+        env: { ...pluginChildEnv(process.env, { sourceCommand: true }), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', npm_config_update_notifier: 'false', ...options.env },
         stdio: ['ignore', stdoutFd, stderrFd]
       });
       let failure: Error | undefined;
