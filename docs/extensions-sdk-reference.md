@@ -29,7 +29,7 @@ Handed to `export default function plugin(zcc)`.
 | `sdk.system.defaultHost()` | Primary enrolled host ID, or `null` when none is configured |
 | `http.route` / `http.localUrl` | Loopback plugin routes and discovery of registered route URLs. Request `headers` and bounded `rawBody` preserve uploaded bytes. Plugins verify any credentials their route requires. |
 | `sdk.hosts.list({ signal? })` | Read enrolled machine IDs and names; credentials and connection metadata are excluded. Use an exact ID when machine names are ambiguous. |
-| `services.provide` / `services.use` / `services.has` | Experimental plugin-to-plugin SDK (live proxy; `has` after `provide`; `service_unavailable` until provided) |
+| `services.provide` / `services.use` / `services.has` | Experimental plugin-to-plugin SDK (live proxy; every call is async, so `await` it; `has` after `provide`; `service_unavailable` until provided) |
 | `onDispose` | LIFO teardown |
 
 Plugins do not get `ctx.exec` permission tokens. They are full-trust in the
@@ -37,7 +37,7 @@ server process and are not meant to receive host-daemon tokens. Review before
 merge is the main control until plugin code is sandboxed; same-user plugin code
 can still read files the user can read.
 
-Plugin server code runs in a worker thread whose `process.env` is an allowlist,
+Plugin server code runs in its own worker process (a separate forked child, not a thread in the server) whose `process.env` is an allowlist,
 not the server environment: identity and location variables (`HOME`, `PATH`,
 `TMPDIR`, `LANG`, `LC_*`, `XDG_*`, the Windows system variables), proxy and
 TLS variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`,
@@ -160,7 +160,10 @@ Plugin HTTP bodies are capped at 25 MiB; JSON routes also receive parsed
 `zcc.services.provide(impl)` is keyed by **this** plugin's id (another plugin
 cannot impersonate it). `zcc.services.use(id)` returns a **live proxy** that
 always dispatches to the current impl, so a provider reload does not drop
-consumers. `zcc.services.has(id)` is true after that plugin has called
+consumers. Each plugin runs in its own process, so **every call through the
+proxy is asynchronous**: `await zcc.services.use(id).method(...)`, even when the
+provider's method is synchronous, and `await zcc.services.has(id)`. A
+non-function member is read by awaiting a call with no arguments. `zcc.services.has(id)` is true after that plugin has called
 `provide`. Missing / disposed providers throw `PluginServiceUnavailableError`
 (`code: 'service_unavailable'`). Stay experimental until a second in-tree
 consumer exists — see `packages/plugin-sdk/docs/api_to_audit.md`.

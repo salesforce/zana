@@ -660,6 +660,8 @@ export interface PluginSdkProjectMachine {
       };
     };
     readonly http: {
+      /** Loopback URL for a route registered by this plugin, when the product server is listening. */
+      localUrl?(path: string): string | null;
       route(
         method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
         path: string,
@@ -991,10 +993,15 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   }
 
   export interface PluginProfileBot {
+    /** Home and reply threads already represented in this bot’s conversation. */
+    conversationThreadIds?: readonly string[];
     id: string;
     name: string;
     projectId: string;
     color?: string;
+    /** Offer this bot above New chat in the global Basic sidebar. */
+    primaryInBasic?: boolean;
+    mainThreadId?: string;
     /** Stable template identity within this contributor's namespace. */
     templateKey?: string;
     suggestedProfiles?: readonly string[];
@@ -1034,6 +1041,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     destinations?: readonly { id: string; label: string; icon?: string; visible?: boolean }[];
     destinationPath?(id: string, connectionId?: string): string;
     destinationForPath?(subPath: string): string | readonly string[] | undefined;
+    /** Destination to open in Basic by default. A saved View can override it. */
+    basicHome?: string;
     listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
   }
   export interface PluginNavPanelRegistration {
@@ -1051,9 +1060,11 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     experimental_sidebarSection?: import('react').ComponentType<PluginSidebarSectionProps>;
     experimental_activityPanel?: import('react').ComponentType<PluginActivityPanelProps>;
     experimental_workMode?: PluginWorkModeRegistration;
+    /** Offers this page as the Basic home for an existing View ID with no saved home. */
+    experimental_basicHomeFor?: string;
     experimental_profileBots?: PluginProfileBotDirectory;
   }
-  export interface BasicSidebarSectionProps {
+  export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'> {
     searchQuery: string;
     compact?: boolean;
     activeThreadId: string | null;
@@ -1062,6 +1073,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     registerThreads(threadIds: readonly string[]): () => void;
   }
   export interface PluginSidebarSectionProps {
+    /** Active view pins use the ids returned by the contributor’s profile directory. */
+    viewPins?: { ids: readonly string[]; canAdd: boolean; set(id: string, pinned: boolean): void; edit(): void };
     activeThreadId: string | null;
     openThread(threadId: string): void;
     panelLink: import('react').ReactNode;
@@ -1194,6 +1207,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     openPanelAgent(options: ZccPanelAgentOptions): boolean;
     /** Open one of this plugin's `threadPanelAction` tabs in this page's side panel. False when there is no side panel or the action does not match. */
     openPanelTool?(options: ZccPanelToolOptions): boolean;
+    /** Open an HTTP(S) URL in the owning page's desktop browser panel. False when no browser can handle it. */
+    openPanelBrowser?(url: string): boolean;
     /** Select the resource whose independent host side panel this page displays. Null restores the page default. */
     setPanelScope?(scope: ZccPanelScope | null): void;
     /** Pin an item of this page as a top-bar tab. Call only from a click or key handler (needs user activation). `itemKey` is also the route `subPath` and the `setPanelScope` id. False without a gesture, for invalid input, an unknown project, over the caps (20 total, 10 per plugin) or in a plugin view window. */

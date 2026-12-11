@@ -107,8 +107,8 @@ test('plugin service returns survive worker transport and a blocking callback ca
   writeFileSync(join(consumer, 'server.mjs'), `export default api => {
     const sdk = api.services.use('plugin-worker-regression');
     api.rpc.method('check', async () => {
-      const label = 'prefix ' + sdk.label(); const unsubscribe = sdk.subscribe(); const during = sdk.count(); await unsubscribe();
-      return { label, during, after: sdk.count(), lazy: await sdk.lazy().then(value => value), delayed: await sdk.delayed(), version: sdk.version, hasVersion: 'version' in sdk };
+      const label = 'prefix ' + await sdk.label(); const unsubscribe = await sdk.subscribe(); const during = await sdk.count(); await unsubscribe();
+      return { label, during, after: await sdk.count(), lazy: await sdk.lazy().then(value => value), delayed: await sdk.delayed(), version: await sdk.version(), hasVersion: 'version' in sdk };
     });
   }`);
   mkdirSync(join(home, '.zcc/plugins'), { recursive: true });

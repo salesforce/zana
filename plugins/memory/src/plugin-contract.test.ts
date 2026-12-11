@@ -31,7 +31,7 @@ describe('memory plugin contract', () => {
     expect(harness.cli?.name).toBe('memory');
     expect(harness.agentTools).toEqual([]);
     expect(harness.extraInstructionProviders).toHaveLength(1);
-    const instructions = harness.extraInstructionProviders[0]!({ threadId: 't1', projectId: 'p1' });
+    const instructions = await harness.extraInstructionProviders[0]!({ threadId: 't1', projectId: 'p1' });
     expect(instructions).toContain('Memory index');
     const help = await harness.runCli(['--help']);
     expect(help.stdout).toContain('zcc memory add');

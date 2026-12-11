@@ -37,9 +37,10 @@ The catalog includes connection, Project discovery/import, job launch/status, pl
 The bridge publishes `SlackCapabilityService` using `zcc.services.provide`. A consumer declares `zcc.requires: ["slack-bridge-2ff2"]` in its package manifest and registers a tool after the bridge starts. Type definitions are exported by the bridge’s `sdk.ts`.
 
 ```ts
-export default function plugin(zcc) {
+export default async function plugin(zcc) {
   const slack = zcc.services.use('slack-bridge-2ff2');
-  const unregister = slack.register(zcc.pluginId, {
+  // Plugins run in separate processes, so every service call is asynchronous: await it.
+  const unregister = await slack.register(zcc.pluginId, {
     id: 'project_summary',
     title: 'Project summary',
     description: 'Read this Project’s concise saved summary.',
@@ -68,7 +69,7 @@ The effective ID is `<pluginId>.<id>`. Slackbot sees it only after the local use
 
 This first extension contract supports **read-only** tools. Fields are bounded strings, finite numbers, or booleans, with optional scalar enums. There are at most 12 fields per capability, 50 live capabilities, four concurrent handlers, 8-second response deadlines, and 32 KB results. A handler ignoring cancellation keeps its concurrency slot until it settles. Exceptions are replaced by a generic error. Connection/consent/Project checks run again before returning a result. Existing built-in job/import mutations use their separate audited paths.
 
-Bump `version` whenever tool semantics or data scope changes. A changed version or schema invalidates the old enablement. Unloading a contributor must call its returned disposer. Bridge reload clears registrations: reload dependent contributor plugins afterward, or restart Zana to load the bridge before consumers. Registrations are intentionally not persisted as executable callbacks. Older hosts without plugin services show an explicit compatibility message.
+Bump `version` whenever tool semantics or data scope changes. A changed version or schema invalidates the old enablement. Unloading a contributor must call the disposer that the awaited `register` call returns. Bridge reload clears registrations: reload dependent contributor plugins afterward, or restart Zana to load the bridge before consumers. Registrations are intentionally not persisted as executable callbacks. Older hosts without plugin services show an explicit compatibility message.
 
 ## Verification
 

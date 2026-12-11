@@ -1,4 +1,3 @@
-import { isMainThread, parentPort } from 'node:worker_threads';
 import { runInNewContext } from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -7,9 +6,18 @@ import { applyPluginSqliteMigrations } from './plugin-database-migrations.js';
 import { serializeSshPreparation } from './ssh-connection-providers.js';
 import { backupCopyHandle, createPluginDatabaseBackup } from './plugin-database-backup.js';
 import { createPluginWorkerBridge, PEER_WORKER_EXECUTION_TIMEOUT_MS } from './plugin-worker-bridge.js';
+import { parentProcessPort, PLUGIN_WORKER_PROCESS_FLAG, type ProcessPort } from './plugin-process-port.js';
 import type { ZccPluginApi, PluginDatabase } from '@zana-ai/zcc-plugin-sdk';
 
-export async function runPluginWorker(port = parentPort) {
+export interface PluginWorkerOptions {
+  /**
+   * Ends this process. Explicit because `isMainThread` is true in a forked child, so a thread check cannot tell a
+   * worker process from the server. Absent in tests, which must never exit their runner.
+   */
+  exitProcess?: () => void;
+}
+
+export async function runPluginWorker(port: ProcessPort | undefined = parentProcessPort(), options: PluginWorkerOptions = {}) {
   if (!port) throw new Error('Plugin worker requires a parent port');
   const workerData = await new Promise<any>(resolve => port.once('message', message => resolve(message.data)));
   let database: any;
@@ -37,18 +45,18 @@ export async function runPluginWorker(port = parentPort) {
         // A rejected async continuation must never get another turn to write.
         port.postMessage({ kind: 'failure', message: error instanceof Error ? error.message : String(error) });
         database?.close();
-        if (!isMainThread) process.exit(1);
+        options.exitProcess?.();
       }
       throw error;
     } finally { commitState = undefined; }
-  } });
+  }, exitProcess: options.exitProcess,
+  onDeferredFailure: error => { console.error('[plugin-worker] host call failed', error.message); } });
   const api = bridge.decode(workerData.api) as ZccPluginApi;
   if (api.sshConnections) {
     const register = api.sshConnections.register;
     api.sshConnections.register = provider => register(serializeSshPreparation(provider));
   }
-  const callService = bridge.decode(workerData.callService) as (id: string, method: string, args: unknown[]) => { asynchronous: boolean; value: any };
-  const serviceMember = bridge.decode(workerData.serviceMember) as (id: string, method: string) => { method: boolean; present: boolean; value: unknown };
+  const serviceCall = bridge.decode(workerData.serviceCall) as (id: string, method: string, args: unknown[]) => Promise<unknown>;
   const require = createRequire(import.meta.url);
 
   api.storage.database = (): PluginDatabase => {
@@ -94,22 +102,21 @@ export async function runPluginWorker(port = parentPort) {
       return { pid: handle.pid, exited: Promise.resolve(handle.wait()).catch(() => null) };
     };
   }
+  // Another plugin lives in another process, so every cross-plugin call is asynchronous. A member that is not a function
+  // is read by calling it with no arguments; membership cannot be known without a round trip, so `in` is always true.
   api.services.use = <T extends object>(id: string): T => new Proxy({} as T, {
     get(_target, method) {
       if (method === 'then' || typeof method === 'symbol') return undefined;
-      const member = serviceMember(id, method);
-      if (!member.method) return member.value;
-      return (...args: unknown[]) => {
-        const result = callService(id, method, args);
-        return result.asynchronous ? result.value() : result.value;
-      };
+      return (...args: unknown[]) => serviceCall(id, method, args);
     },
-    has(_target, method) { return typeof method === 'string' && serviceMember(id, method).present; }
+    has(_target, method) { return typeof method === 'string'; }
   });
+  installLocalHandles(api, workerData.localHttpBase as string | undefined);
   // Contracts are advisory in core; validation wrappers and closures stay in the worker.
   api.rpc.register = (_contract, handlers) => { for (const [name, handler] of Object.entries(handlers)) api.rpc.method(name, handler as (args: unknown) => unknown); };
 
   const heartbeat = setInterval(() => port.postMessage({ kind: 'heartbeat' }), 100);
+  heartbeat.unref();
   port.on('close', () => { clearInterval(heartbeat); backupLifetime.abort(); bridge.dispose(); database?.close(); });
   try {
     const entry = workerData.entry as string;
@@ -122,6 +129,9 @@ export async function runPluginWorker(port = parentPort) {
     } else { mod = await import(`${pathToFileURL(entry).href}?v=${workerData.generation}`); }
     if (typeof mod.default === 'function') {
       await mod.default(api);
+      // Registration calls are not awaited by plugins; a refused one fails activation here instead of being lost.
+      const refused = await bridge.drainDeferred();
+      if (refused) throw refused;
       port.postMessage({ kind: 'ready' });
     } else if (mod.default && typeof mod.default === 'object' && typeof (mod.default as any).setup === 'function') {
       // Legacy MainModule setup still belongs to its existing desktop process host.
@@ -131,4 +141,61 @@ export async function runPluginWorker(port = parentPort) {
     port.postMessage({ kind: 'failure', message: error instanceof Error ? error.message : String(error) });
   }
 }
-void runPluginWorker().catch(error => parentPort?.postMessage({ kind: 'failure', message: error instanceof Error ? error.message : String(error) }));
+
+/**
+ * SDK members that return a value the plugin uses on the spot cannot wait for a reply. The worker answers them from
+ * state it owns and forwards the effect to the host; the host call still happens, only its result is not awaited.
+ */
+function installLocalHandles(api: ZccPluginApi, localHttpBase: string | undefined) {
+  const quiet = <T,>(promise: Promise<T>) => { promise.catch(() => undefined); return promise; };
+  if (api.settings?.define) {
+    const define = api.settings.define as unknown as (descriptors: unknown) => Promise<{ get(): Promise<unknown>; onChange(listener: unknown): void }>;
+    (api.settings as any).define = (descriptors: unknown) => {
+      const remote = define(descriptors);
+      quiet(remote);
+      return { get: () => remote.then(handle => handle.get()), onChange: (listener: unknown) => { void remote.then(handle => handle.onChange(listener)).catch(() => undefined); } };
+    };
+  }
+  const agents = api.agents as any;
+  for (const name of ['experimental_registerProvider', 'experimental_registerPtyHarness']) {
+    const register = agents?.[name] as ((declaration: unknown) => Promise<{ unregister(): void }>) | undefined;
+    if (!register) continue;
+    agents[name] = (declaration: unknown) => {
+      const remote = register(declaration);
+      quiet(remote);
+      return { unregister: () => { void remote.then(handle => handle.unregister()).catch(() => undefined); } };
+    };
+  }
+  const host = api.host as any;
+  if (host?.experimental_client) {
+    const client = host.experimental_client as (options?: unknown) => Promise<Record<string, (...args: any[]) => any>>;
+    // The SDK types this as returning the client itself; the host call it stands for is asynchronous here.
+    host.experimental_client = (options?: unknown) => {
+      const remote = client(options);
+      quiet(remote);
+      return {
+        call: (...args: unknown[]) => remote.then(handle => handle.call!(...args)),
+        experimental_onSignal: (...args: unknown[]) => { const off = remote.then(handle => handle.experimental_onSignal!(...args)); quiet(off); return () => { void off.then(stop => stop()).catch(() => undefined); }; },
+        experimental_onWorkerExit: (...args: unknown[]) => { const off = remote.then(handle => handle.experimental_onWorkerExit!(...args)); quiet(off); return () => { void off.then(stop => stop()).catch(() => undefined); }; }
+      };
+    };
+  }
+  if (api.http) {
+    const routes = new Set<string>();
+    const route = api.http.route as unknown as (method: string, path: string, handler: unknown) => Promise<void>;
+    (api.http as any).route = (method: string, path: string, handler: unknown) => {
+      // The host rejects a bad path asynchronously; mirror the cheap check so the plugin still throws at the call.
+      if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('http route path must start with /');
+      routes.add(path);
+      return route(method, path, handler);
+    };
+    (api.http as any).localUrl = (path: string) => localHttpBase && routes.has(path) ? `${localHttpBase}${path}` : null;
+  }
+}
+
+if (process.argv.includes(PLUGIN_WORKER_PROCESS_FLAG) && typeof process.send === 'function') {
+  const port = parentProcessPort();
+  // An orphaned worker (server gone) must not linger.
+  port.on('close', () => process.exit(0));
+  void runPluginWorker(port, { exitProcess: () => process.exit(1) }).catch(error => port.postMessage({ kind: 'failure', message: error instanceof Error ? error.message : String(error) }));
+}

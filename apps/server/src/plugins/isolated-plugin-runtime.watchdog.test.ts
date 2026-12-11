@@ -3,28 +3,30 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 vi.mock('@zana-ai/zcc-db', () => ({ sqliteWorkerConfiguration: () => ({}) }));
 
-const state = vi.hoisted(() => ({ activeCommits: 0, workers: [] as Array<import('node:events').EventEmitter> }));
-vi.mock('node:worker_threads', async () => {
-  const { EventEmitter: Emitter } = await import('node:events');
-  class Worker extends Emitter {
-    constructor() { super(); state.workers.push(this); }
-    postMessage() {}
-    unref() {}
-    terminate() { return Promise.resolve(0); }
+const state = vi.hoisted(() => ({ activeCommits: 0, workers: [] as Array<any>, exitOnKill: true }));
+class FakeChild extends EventEmitter {
+  exitCode: number | null = null; signalCode: string | null = null; pid: number | undefined = 4242; connected = true; channel = { unref() {} };
+  killed: string[] = [];
+  send() { return true; }
+  unref() {}
+  kill(signal: string) {
+    this.killed.push(signal);
+    if (state.exitOnKill) queueMicrotask(() => { this.signalCode = signal; this.emit('exit', null, signal); });
+    return true;
   }
-  return { Worker };
-});
+}
+const fakeFork = ((..._args: unknown[]) => { const child = new FakeChild(); state.workers.push(child); return child; }) as never;
 vi.mock('./plugin-worker-bridge.js', () => ({
   PEER_WORKER_COMMIT_TIMEOUT_MS: 10_000,
   createPluginWorkerBridge: () => ({ get activeCommits() { return state.activeCommits; }, dispose: vi.fn(), encode: vi.fn(() => ({})), retainedFunctions: 0 })
 }));
-const { createIsolatedPluginRuntime, PLUGIN_HEARTBEAT_TIMEOUT_MS, PLUGIN_STARTUP_TIMEOUT_MS } = await import('./isolated-plugin-runtime.js');
+const { createIsolatedPluginRuntime, PLUGIN_HEARTBEAT_TIMEOUT_MS, PLUGIN_STARTUP_TIMEOUT_MS, PLUGIN_WORKER_KILL_TIMEOUT_MS, pluginWorkerProcessEnv, resolvePluginWorkerExecArgv } = await import('./isolated-plugin-runtime.js');
 
-afterEach(() => { vi.useRealTimers(); state.activeCommits = 0; state.workers.length = 0; });
+afterEach(() => { vi.useRealTimers(); state.activeCommits = 0; state.exitOnKill = true; state.workers.length = 0; });
 
 function initialize(options: { entry?: string; heartbeatTimeoutMs?: number; startupTimeoutMs?: number } = {}) {
   const onFailure = vi.fn();
-  const runtime = createIsolatedPluginRuntime({ api: {} as never, entry: 'x', generation: 1, databasePath: 'db', onFailure, ...options });
+  const runtime = createIsolatedPluginRuntime({ api: {} as never, entry: 'x', generation: 1, databasePath: 'db', onFailure, fork: fakeFork, ...options });
   const worker = state.workers.at(-1) as EventEmitter;
   return { runtime, onFailure, worker };
 }
@@ -157,4 +159,81 @@ it('treats a changing commit count as progress and restarts the grace', async ()
   await vi.advanceTimersByTimeAsync(500);
   expect(f.onFailure).toHaveBeenCalledOnce();
   f.runtime.dispose();
+});
+
+it('forks the worker with the allowlisted environment, a heap cap and the worker flag', () => {
+  const calls: unknown[][] = [];
+  const spy = ((...args: unknown[]) => { calls.push(args); return fakeFork(...args); }) as never;
+  process.env.ZCC_TEST_UNLISTED_SECRET = 'secret-value-0123456789';
+  try {
+    const runtime = createIsolatedPluginRuntime({ api: {} as never, entry: 'x', generation: 1, databasePath: 'db', onFailure: vi.fn(), fork: spy });
+    const [, args, options] = calls[0] as [string, string[], any];
+    expect(args).toEqual(['--zcc-plugin-worker']);
+    expect(options.env.ZCC_TEST_UNLISTED_SECRET).toBeUndefined();
+    expect(options.execArgv).toContain('--max-old-space-size=384');
+    expect(options.serialization).toBe('advanced');
+    expect(options.stdio).toEqual(['ignore', 'inherit', 'inherit', 'ipc']);
+    void runtime.dispose();
+  } finally { delete process.env.ZCC_TEST_UNLISTED_SECRET; }
+});
+
+it('builds the process environment and exec argv', () => {
+  expect(pluginWorkerProcessEnv({ PATH: '/bin', ZCC_HOST_ENROLL_TOKEN: 'x' }, false)).not.toHaveProperty('ZCC_HOST_ENROLL_TOKEN');
+  expect(pluginWorkerProcessEnv({ PATH: '/bin' }, false)).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
+  expect(pluginWorkerProcessEnv({ PATH: '/bin' }, true).ELECTRON_RUN_AS_NODE).toBe('1');
+  expect(resolvePluginWorkerExecArgv('/w/worker.js')).toEqual(['--max-old-space-size=384']);
+  const ts = resolvePluginWorkerExecArgv('/w/worker.ts', { resolve: () => '/x/tsx/index.js' } as never);
+  expect(ts.slice(1)).toEqual(['--import', 'file:///x/tsx/index.js']);
+});
+
+it('terminates by killing the process and waiting for its exit, once', async () => {
+  const f = start();
+  const first = f.runtime.dispose();
+  expect(f.runtime.dispose()).toBe(first);
+  await first;
+  expect(f.worker.killed).toEqual(['SIGKILL']);
+});
+
+it('does not kill a process that already exited', async () => {
+  const f = start();
+  f.worker.exitCode = 0;
+  await f.runtime.dispose();
+  expect(f.worker.killed).toEqual([]);
+});
+
+it('treats a kill that throws on an already-dead process as terminated', async () => {
+  const f = start();
+  f.worker.kill = () => { f.worker.signalCode = 'SIGKILL'; throw new Error('ESRCH'); };
+  await expect(f.runtime.dispose()).resolves.toBeUndefined();
+});
+
+it('reports termination as unproven when the process never exits after SIGKILL', async () => {
+  vi.useFakeTimers();
+  state.exitOnKill = false;
+  const f = start();
+  const termination = f.runtime.dispose();
+  const assertion = expect(termination).rejects.toThrow('did not exit after SIGKILL');
+  await vi.advanceTimersByTimeAsync(PLUGIN_WORKER_KILL_TIMEOUT_MS);
+  await assertion;
+});
+
+it('fails the runtime when the worker process exits or errors, ignoring junk messages', async () => {
+  const exited = start();
+  exited.worker.emit('message', null); exited.worker.emit('message', 'junk');
+  exited.worker.exitCode = 1; exited.worker.emit('exit', 1, null);
+  expect(exited.onFailure).toHaveBeenCalledWith(expect.objectContaining({ message: 'Plugin worker exited' }));
+  const errored = start();
+  errored.worker.emit('error', new Error('spawn failed'));
+  expect(errored.onFailure).toHaveBeenCalledWith(expect.objectContaining({ message: 'spawn failed' }));
+  const reported = start();
+  reported.worker.emit('message', { kind: 'failure', message: 'factory broke' });
+  expect(reported.onFailure).toHaveBeenCalledWith(expect.objectContaining({ message: 'factory broke' }));
+});
+
+it('disposes a legacy-ready worker without failing', async () => {
+  const f = initialize();
+  f.worker.emit('message', { kind: 'ready', legacy: true });
+  await f.runtime.started;
+  expect(f.runtime.isAlive()).toBe(false);
+  expect(f.onFailure).not.toHaveBeenCalled();
 });

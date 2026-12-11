@@ -1922,6 +1922,8 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
             if (updatingPlugins.has(row.id)) throw new Error('Plugin update in progress; retry when it completes');
           },
           databasePath: join(kvRoot, row.id, 'data.db'),
+          // The worker answers http.localUrl itself; it only needs the origin the host would have used.
+          ...(opts.productContext?.origins?.serverPort ? { localHttpBase: `http://127.0.0.1:${opts.productContext.origins.serverPort}/api/v1/plugins/${encodeURIComponent(row.id)}/http` } : {}),
           onFailure: error => {
             const transaction = activating.get(row.id);
             if (transaction) { transaction.failure = error; return; }

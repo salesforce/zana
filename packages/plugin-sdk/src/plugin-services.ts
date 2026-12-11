@@ -31,14 +31,27 @@ export interface PluginServices {
    */
   provide(implementation: object): void;
   /**
-   * Live proxy for another plugin's provided SDK. Method calls throw
+   * Live proxy for another plugin's provided SDK. Plugins run in separate
+   * processes, so every call settles asynchronously: `await` it, even when the
+   * provider's method is synchronous. A member that is not a function is read
+   * by calling it with no arguments. Calls reject with
    * {@link PluginServiceUnavailableError} until that plugin is running and
    * has called `provide`.
    */
-  use<T extends object>(pluginId: string): T;
-  /** True when that plugin has called `provide` for the current generation. */
-  has(pluginId: string): boolean;
+  use<T extends object>(pluginId: string): PluginServiceProxy<T>;
+  /**
+   * True when that plugin has called `provide` for the current generation.
+   * Await it: in an isolated plugin it answers asynchronously.
+   */
+  has(pluginId: string): boolean | Promise<boolean>;
 }
+
+/** What a consumer sees of a provider's object: every member is an asynchronous call. */
+export type PluginServiceProxy<T extends object> = {
+  readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => Promise<Awaited<R>>
+    : () => Promise<T[K]>;
+};
 
 interface RegistryEntry {
   implementation: object;
@@ -114,7 +127,8 @@ export function bindPluginServices(
       onDispose(unregister);
     },
     use<T extends object>(id: string) {
-      return registry.use<T>(id);
+      // In-process registries answer synchronously; the contract is the awaited form, which both satisfy.
+      return registry.use<T>(id) as unknown as PluginServiceProxy<T>;
     },
     has(id) {
       return registry.has(id);

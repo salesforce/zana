@@ -62,7 +62,7 @@ Guard: `e2e/development-recovery.spec.ts` proves corrupt-provider recovery throu
 ## Plugin environment
 
 Invariants:
-- The plugin worker thread gets `pluginWorkerEnv()` (`apps/server/src/plugins/plugin-env.ts`): an explicit allowlist, matched case-insensitively (Windows), never the server env.
+- The plugin worker (a forked child process, not a thread; async IPC through `plugin-process-port.ts`, so `services.use` calls are async) gets `pluginWorkerEnv()` (`apps/server/src/plugins/plugin-env.ts`): an explicit allowlist, matched case-insensitively (Windows), never the server env.
 - `api.process.spawn` and `plugin-source-command.ts` children get `pluginChildEnv()`: the server env minus the Zana credential denylist.
 - `createProductHttpContext` and `http/listen.ts` delete `ZCC_HOST_ENROLL_TOKEN` from `process.env` once the token is persisted. Anything that reads it from env must run before that.
 - The allowlist stays generic; never name a plugin's variables in it (Rule 6). A plugin that needs a secret reads it through settings or secrets.

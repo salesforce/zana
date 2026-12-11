@@ -155,7 +155,7 @@ test('Slackbot selective imports and plugin capabilities work through the real C
       const slack = zcc.services.use('slack-bridge-2ff2');
       const dispose = slack.register(zcc.pluginId, { id: 'inspect', title: 'Inspect fixture', description: 'Read a fixture Project summary', version: 1, readOnly: true, fields: {},
         execute: async (_args, ctx) => { await new Promise(resolve => setTimeout(resolve, 2_100)); return { project_id: ctx.projectId, user: ctx.slackUserId, answer: 'Fixture capability works' }; } });
-      zcc.onDispose(dispose);
+      zcc.onDispose(async () => { (await dispose)(); });
     }`);
     const installedPath = join(pluginStore, 'installed.json'), installed = JSON.parse(readFileSync(installedPath, 'utf8'));
     installed.plugins.push({ id: 'slack-capability-fixture', version: '1.0.0', name: 'Slack capability fixture', enabled: true, status: 'running', provenance: 'direct', sourceKind: 'path', source: `path:${consumer}`, rootDir: consumer, serverEntry: './server.mjs', appEntry: null, installedAt: Date.now(), updatedAt: Date.now() });
