@@ -6,7 +6,16 @@ name: Org string scan (fork PRs)
 # refs/pull/N/head ref and read by git only: nothing from the fork is checked out,
 # built or executed. Output is discarded: the public log carries pass or fail only,
 # never a location or matched value. Rerun locally with `pnpm scan:org:push`.
-# The result is reported as the commit status "Org string scan (fork)".
+#
+# This workflow is the single reporter of the required check "Org string scan (required)".
+# A GitHub App posts it as a check run, and the main-checks ruleset pins the check to that
+# App, so no PR author can forge it, skip it, or pass it with a same-named job or status.
+# Fork PRs get the result of the scan below; same-repo PRs and Dependabot dispatches get
+# the conclusion of the "Org string scan" run. A PR with no result (for example a fork PR
+# awaiting approval) has no check and stays blocked. Missing App secrets fail closed.
+# Secrets needed: ORG_SCAN_APP_CLIENT_ID and ORG_SCAN_APP_PRIVATE_KEY (App with Checks:
+# write only), stored as Actions secrets and as Dependabot secrets. Guard:
+# scripts/org-string-scan-workflow.test.ts.
 
 on:
   workflow_run:
@@ -29,7 +38,6 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-      statuses: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -92,19 +100,51 @@ jobs:
         env:
           PATTERNS_TEXT: ${{ secrets.ZANA_ORG_SCAN_PATTERNS_TEXT }}
           RANGE: ${{ steps.pr.outputs.range }}
+      - name: Mint an App token that can only write checks
+        id: app
+        if: always() && steps.pr.outputs.skip != 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.ORG_SCAN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORG_SCAN_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-checks: write
       - name: Report the result
         if: always() && steps.pr.outputs.skip != 'true'
-        run: |
-          set -eu
-          state="${RESULT:-failure}"
-          case "${state}" in
-            success) description="No org strings found" ;;
-            *) state=failure; description="Org string scan failed; run pnpm scan:org:push locally" ;;
-          esac
-          gh api "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
-            -f state="${state}" -f context="Org string scan (fork)" -f description="${description}"
-          [ "${state}" = success ]
+        run: bash scripts/org-string-scan-report.sh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           RESULT: ${{ steps.scan.outputs.result }}
           HEAD_SHA: ${{ steps.pr.outputs.sha || github.event.workflow_run.head_sha }}
+
+  # Same-repo PRs and Dependabot dispatches: the "Org string scan" run already did the scan.
+  # Re-publish its conclusion as the App-posted required check.
+  report-same-repo:
+    name: Org string scan (report)
+    if: >-
+      contains(fromJSON('["pull_request","workflow_dispatch"]'), github.event.workflow_run.event) &&
+      contains(fromJSON('["success","failure","timed_out"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Mint an App token that can only write checks
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.ORG_SCAN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORG_SCAN_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-checks: write
+      - name: Report the result
+        run: bash scripts/org-string-scan-report.sh
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
