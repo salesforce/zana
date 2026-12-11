@@ -44,16 +44,29 @@ not the server environment: identity and location variables (`HOME`, `PATH`,
 TLS variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`,
 `SSL_CERT_FILE`) and a few non-secret Zana locations (`ZCC_DATA_DIR`,
 `ZCC_SERVER_URL`). Names match case-insensitively on every platform. Cloud
-credentials, API keys, `SSH_AUTH_SOCK` and other variables are not passed, so
-configure a plugin through its settings, not the environment. If an installed
-plugin stopped working after an update because it reads one of those variables,
-turn on **Settings > Experimental > Give plugins the full environment**. Installed
-(non-bundled) plugins restart with the server environment minus Zana's own
-credentials, which stay withheld. It is a temporary escape hatch: turn it off
-once the plugin no longer needs it. Child processes started with
-`process.spawn`, and the git and package commands Zana runs to install a plugin,
-inherit the server environment minus Zana credentials (`ZCC_HOST_ENROLL_TOKEN`,
-`ZCC_SESSION_*`, `ZCC_PRODUCT_SERVER_CREDENTIAL`, `ZCC_ASSET_TOKEN` and the peer storage key).
+credentials, API keys and other variables are not passed, so configure a plugin
+through its settings, not the environment. If an installed plugin stopped working
+after an update because it reads one of those variables, turn on **Settings >
+Experimental > Give plugins the full environment**. Installed (non-bundled)
+plugins restart with the server environment minus Zana's own credentials, which
+stay withheld. It is a temporary escape hatch: turn it off once the plugin no
+longer needs it. Child processes started with
+`process.spawn` get the same allowlist plus tool variables (`SSH_AUTH_SOCK`,
+`GIT_*`, `GCM_*`, `NPM_CONFIG_*`, `PNPM_*`, `NODE_OPTIONS`, `NODE_PATH`, proxy and
+locale settings). Names under those prefixes that look like credentials (for
+example `npm_config_//registry/:_authToken`) are dropped, as are `GIT_CONFIG_KEY_*`,
+`GIT_CONFIG_VALUE_*` and `GIT_CONFIG_PARAMETERS` (their values can carry auth
+headers) and the `user:password@` part of `HTTP_PROXY`, `HTTPS_PROXY` and
+`ALL_PROXY`. Registry or git
+tokens (`NPM_TOKEN`, `NODE_AUTH_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) are never
+passed: read them through settings or secrets and hand them in
+`spawnOptions.env`. The commands Zana itself runs to install a plugin are
+scoped: git commands receive only git tokens (`GH_TOKEN`, `GITHUB_TOKEN`,
+`GITLAB_TOKEN`), and Zana's pnpm commands receive only registry credentials
+(`NPM_TOKEN`, `NODE_AUTH_TOKEN`, credential `NPM_CONFIG_*` and `PNPM_*`), so
+private registries and repositories keep working. Zana credentials
+(`ZCC_HOST_ENROLL_TOKEN`, `ZCC_SESSION_*`, `ZCC_PRODUCT_SERVER_CREDENTIAL`,
+`ZCC_ASSET_TOKEN` and the peer storage key) are removed from every child.
 
 `sshConnections.register({ owns, prepare })` lets an integration prepare its
 managed SSH aliases without adding vendor logic to core. `owns(remote, signal)`

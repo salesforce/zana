@@ -1,6 +1,6 @@
 /**
  * Electron production-boundary: a plugin worker thread gets an allowlisted `process.env`, and children it
- * spawns get the server env minus Zana credentials. The host enroll token and an unlisted launch variable are
+ * spawns get the allowlist plus tool variables, with Zana credentials, tokens and unlisted variables removed. The host enroll token and an unlisted launch variable are
  * visible to neither, while HOME and PATH still reach the worker. Specs assert on variable NAMES only.
  */
 import { randomBytes } from 'node:crypto';
@@ -14,6 +14,9 @@ import { rpcOn, waitForRunning, writeHomeConfig } from './fixtures/aida-p2.js';
 const PLUGIN = 'plugin-env-probe';
 const TOKEN_KEY = 'ZCC_HOST_ENROLL_TOKEN';
 const UNLISTED_KEY = 'ZCC_E2E_UNLISTED_SECRET';
+const VENDOR_KEY = 'E2E_VENDOR_API_KEY';
+const GH_TOKEN_KEY = 'GH_TOKEN';
+const TOOL_KEY = 'GIT_E2E_TOOL_SETTING';
 const PROBE_DIR = fileURLToPath(new URL('./fixtures/plugins/plugin-env-probe', import.meta.url));
 const lower = (keys: string[]) => keys.map((key) => key.toLowerCase());
 
@@ -35,7 +38,8 @@ const test = base.extend<{ outDir: string }>({
       }]
     }));
     writeHomeConfig(home, {});
-    await use({ [TOKEN_KEY]: randomBytes(24).toString('hex'), [UNLISTED_KEY]: randomBytes(24).toString('hex') });
+    await use({ [TOKEN_KEY]: randomBytes(24).toString('hex'), [UNLISTED_KEY]: randomBytes(24).toString('hex'),
+      [VENDOR_KEY]: randomBytes(24).toString('hex'), [GH_TOKEN_KEY]: randomBytes(24).toString('hex'), [TOOL_KEY]: 'on' });
   }
 });
 test.setTimeout(120_000);
@@ -58,6 +62,9 @@ test('plugin worker env is allowlisted and children lose Zana credentials', asyn
   expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(childKeys).not.toContain(TOKEN_KEY.toLowerCase());
   expect(childKeys).toContain('path');
+  // Unlisted names and registry tokens are dropped; a tool-family variable passes.
+  for (const key of [UNLISTED_KEY, VENDOR_KEY, GH_TOKEN_KEY]) expect(childKeys).not.toContain(key.toLowerCase());
+  expect(childKeys).toContain(TOOL_KEY.toLowerCase());
 });
 
 test('the plugin legacy environment setting restarts the worker with the unlisted variable, never the credentials', async ({ app }) => {

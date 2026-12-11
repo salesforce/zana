@@ -36,19 +36,43 @@ describe('plugin source file capture', () => {
     await expect(pending).rejects.toThrow(/cancelled/);
     await expect(runPluginSourceCommand(process.execPath, ['--version'], tmpdir(), { signal: controller.signal })).rejects.toThrow(/cancelled/);
   });
-  it('does not pass Zana credentials from the server environment to the command', async () => {
+  it('passes git tokens but not Zana credentials or unlisted variables to the command', async () => {
     const keys = ['ZCC_HOST_ENROLL_TOKEN', 'ZCC_SESSION_TOKEN', 'ZCC_PRODUCT_SERVER_CREDENTIAL'];
     const saved = keys.map(key => process.env[key]);
     keys.forEach(key => { process.env[key] = 'secret-value-0123456789'; });
-    process.env.ZCC_TEST_PASSTHROUGH = 'kept';
+    process.env.GIT_TEST_PASSTHROUGH = 'kept';
+    process.env.TEST_VENDOR_API_KEY = 'vendor';
+    process.env.GH_TOKEN = 'git-token';
+    process.env.NPM_TOKEN = 'npm-token';
     try {
-      const result = await runPluginSourceCommand(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(process.env))'], tmpdir());
+      const dump = ['-e', 'process.stdout.write(JSON.stringify(process.env))'];
+      const result = await runPluginSourceCommand(process.execPath, dump, tmpdir(), { credentials: 'git' });
       const seen = JSON.parse(result.stdout) as Record<string, string>;
+      const none = JSON.parse((await runPluginSourceCommand(process.execPath, dump, tmpdir())).stdout) as Record<string, string>;
+      const registry = JSON.parse((await runPluginSourceCommand(process.execPath, dump, tmpdir(), { credentials: 'registry' })).stdout) as Record<string, string>;
+      expect(none.GH_TOKEN).toBeUndefined();
+      expect(none.NPM_TOKEN).toBeUndefined();
+      expect(seen.NPM_TOKEN).toBeUndefined();
+      expect(registry.NPM_TOKEN).toBe('npm-token');
+      expect(registry.GH_TOKEN).toBeUndefined();
       for (const key of keys) expect(seen[key]).toBeUndefined();
-      expect(seen.ZCC_TEST_PASSTHROUGH).toBe('kept');
+      expect(seen.GIT_TEST_PASSTHROUGH).toBe('kept');
+      expect(seen.GH_TOKEN).toBe('git-token');
+      expect(seen.TEST_VENDOR_API_KEY).toBeUndefined();
     } finally {
       keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
-      delete process.env.ZCC_TEST_PASSTHROUGH;
+      delete process.env.GIT_TEST_PASSTHROUGH; delete process.env.TEST_VENDOR_API_KEY; delete process.env.GH_TOKEN; delete process.env.NPM_TOKEN;
     }
+  });
+  it('defaults to git credentials for a git executable path or .exe name', async () => {
+    const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
+    const bin = mkdtempSync(join(tmpdir(), 'zcc-fake-git-'));
+    const fake = join(bin, process.platform === 'win32' ? 'git.cmd' : 'git');
+    process.env.GH_TOKEN = 'git-token';
+    try {
+      writeFileSync(fake, process.platform === 'win32' ? '@echo %GH_TOKEN%' : '#!/bin/sh\necho "$GH_TOKEN"');
+      chmodSync(fake, 0o755);
+      expect((await runPluginSourceCommand(fake, [], tmpdir())).stdout.trim()).toBe('git-token');
+    } finally { delete process.env.GH_TOKEN; rmSync(bin, { recursive: true, force: true }); }
   });
 });

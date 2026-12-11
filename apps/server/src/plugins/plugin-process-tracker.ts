@@ -66,6 +66,8 @@ function validate(command: unknown, args: unknown, options: PluginProcessSpawnOp
 export function createPluginProcessTracker(options: {
   pluginId: string;
   log?: (level: 'warn' | 'error', message: string) => void;
+  /** Opt-in legacy environment (Settings > Experimental): children get the server env minus the denylist. */
+  legacyEnv?: boolean;
   maxProcesses?: number;
   graceMs?: number;
   spawnFn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -103,7 +105,7 @@ export function createPluginProcessTracker(options: {
       let child: ChildProcess;
       try { child = spawnFn(command, args, {
         cwd: spawnOptions?.cwd,
-        env: { ...pluginChildEnv(), ...spawnOptions?.env },
+        env: { ...pluginChildEnv(process.env, { legacy: options.legacyEnv === true }), ...spawnOptions?.env },
         shell: false,
         // A new process group lets reaping reach grandchildren; Windows has no groups, so only the child is killed there.
         detached: process.platform !== 'win32',
