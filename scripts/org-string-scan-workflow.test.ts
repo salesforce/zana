@@ -182,7 +182,8 @@ describe('org-string-scan required check posted by a GitHub App (#1118)', () => 
   });
 });
 
-describe('org-string-scan-report.sh behaviour', () => {
+// The script is bash and the gh stub is a POSIX shell script; CI runs it on Linux.
+describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behaviour', () => {
   const sha = 'a'.repeat(40);
   const run = (env: Record<string, string>) => {
     const dir = mkdtempSync(join(tmpdir(), 'osr-'));
