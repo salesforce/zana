@@ -49,10 +49,6 @@ describe('org-string-scan PR workflow (#1118)', () => {
     expect(pr.jobs.scan.steps.findIndex((s) => s.uses?.startsWith('actions/checkout'))).toBeGreaterThan(0);
   });
 
-  it('is dispatched by the Dependabot lockfile sync on the new commit', () => {
-    expect(sync).toMatch(/gh workflow run org-string-scan\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$NEW_SHA"/);
-  });
-
   it('is read-only at workflow level', () => {
     expect(pr.permissions).toEqual({ contents: 'read' });
   });
@@ -107,7 +103,7 @@ describe('org-string-scan fork workflow (#1118)', () => {
   });
 
   it('grants only the permissions it needs', () => {
-    expect(fork.jobs['scan-fork'].permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'read' });
+    expect(fork.jobs['scan-fork'].permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'read', checks: 'write' });
     expect(JSON.stringify(fork)).not.toContain('statuses');
   });
 
@@ -130,22 +126,18 @@ describe('org-string-scan fork workflow (#1118)', () => {
   });
 });
 
-describe('org-string-scan required check posted by a GitHub App (#1118)', () => {
-  const appSteps = (job: Job) => job.steps.filter((s) => s.uses?.startsWith('actions/create-github-app-token'));
+describe('org-string-scan required check posted with the workflow token (#1118)', () => {
   const reporters = ['scan-fork', 'report-same-repo'] as const;
 
-  it('both reporting jobs mint a checks-only App token and run the report script with it', () => {
+  it('both reporting jobs post with the workflow token and ask only for checks: write plus reads', () => {
     for (const name of reporters) {
       const job = fork.jobs[name];
-      const [app] = appSteps(job);
-      expect(appSteps(job)).toHaveLength(1);
-      expect(app.with?.['permission-checks']).toBe('write');
-      expect(Object.keys(app.with ?? {}).filter((k) => k.startsWith('permission-'))).toEqual(['permission-checks']);
-      expect(app.with?.['client-id']).toBe('${{ secrets.ORG_SCAN_APP_CLIENT_ID }}');
-      expect(app.with?.['private-key']).toBe('${{ secrets.ORG_SCAN_APP_PRIVATE_KEY }}');
       const report = job.steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
-      expect(report?.env?.GH_TOKEN).toContain('steps.app.outputs.token');
+      expect(report?.env?.GH_TOKEN).toBe('${{ github.token }}');
+      expect(job.permissions?.checks).toBe('write');
+      expect(Object.keys(job.permissions ?? {}).filter((k) => job.permissions?.[k] === 'write')).toEqual(['checks']);
     }
+    expect(forkText).not.toMatch(/create-github-app-token|ORG_SCAN_APP/);
   });
 
   it('never checks out fork code in the reporting jobs', () => {
@@ -156,12 +148,13 @@ describe('org-string-scan required check posted by a GitHub App (#1118)', () => 
     expect(forkText).not.toContain('pull_request_target');
   });
 
-  it('republishes same-repo and dispatch conclusions only for this repository', () => {
+  it('republishes same-repo and dispatch conclusions, but not from a Dependabot-initiated PR run', () => {
     const cond = fork.jobs['report-same-repo'].if ?? '';
     expect(cond).toContain('"pull_request","workflow_dispatch"');
     expect(cond).toContain('"success","failure","timed_out"');
     expect(cond).toContain('head_repository.full_name == github.repository');
-    expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read' });
+    expect(cond).toContain("workflow_run.actor.login == 'dependabot[bot]'");
+    expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read' });
   });
 
   it('the report script fails closed and posts a check run for a full sha', () => {
@@ -178,7 +171,17 @@ describe('org-string-scan required check posted by a GitHub App (#1118)', () => 
     expect(pr.jobs.scan.name).toBe('Org string scan');
     expect(pr.jobs['fork-handoff'].name).toBe('Org string scan (fork handoff)');
     expect(fork.jobs['scan-fork'].name).toBe('Org string scan (fork)');
-    expect(fork.jobs['scan-fork']).toBeDefined();
+  });
+
+  it('the Dependabot sync dispatches the scan on every head, not only after a push, and skips scanned heads', () => {
+    const step = sync.slice(sync.indexOf('name: Scan the head commit for org strings'));
+    expect(step).toContain('NEW_SHA:-$HEAD_SHA');
+    expect(step).toContain("check_name='Org string scan (required)'");
+    expect(step).toContain("'.check_runs | length'");
+    expect(step).not.toContain('conclusion == "success"');
+    expect(step).toMatch(/gh workflow run org-string-scan\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$head"/);
+    expect(step.slice(0, step.indexOf('run:'))).not.toMatch(/\bif:/);
+    expect(sync).toContain('checks: read');
   });
 });
 
@@ -216,5 +219,59 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behavio
     expect(run({ GH_TOKEN: '', HEAD_SHA: sha, RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
     expect(run({ GH_TOKEN: 't', HEAD_SHA: 'abc', RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
     expect(run({ GH_TOKEN: 't', HEAD_SHA: `${sha};x`, RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
+  });
+});
+
+// Runs a workflow step's shell script with a stub `gh` that records its argv and prints `ghOut`.
+function runStep(script: string, env: Record<string, string>, ghOut: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'step-'));
+  const log = join(dir, 'gh.log');
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf '%s\\n' "${ghOut}"\n`);
+  chmodSync(join(dir, 'gh'), 0o755);
+  const r = spawnSync('bash', ['-c', script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_OUTPUT: join(dir, 'out'), ...env }, encoding: 'utf8' });
+  const read = (f: string) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
+  return { status: r.status, calls: read(log).split('\n').filter(Boolean), output: read(join(dir, 'out')) };
+}
+const stepScript = (steps: Step[] & { name?: string }[], name: string) =>
+  (steps as Array<Step & { name?: string }>).find((s) => s.name === name)?.run ?? '';
+
+describe.skipIf(process.platform === 'win32')('Dependabot sync scan step and the moved-head guard', () => {
+  const syncSteps = (load(sync) as { jobs: { sync: { steps: Step[] } } }).jobs.sync.steps;
+  const scan = stepScript(syncSteps, 'Scan the head commit for org strings');
+  const base = { REPO: 'o/r', BRANCH: 'dependabot/x', BASE_SHA: 'b'.repeat(40), HEAD_SHA: 'a'.repeat(40) };
+
+  it('dispatches the scan on the pushed commit when none has a result', () => {
+    const r = runStep(scan, { ...base, NEW_SHA: 'c'.repeat(40) }, '0');
+    expect(r.status).toBe(0);
+    expect(r.calls[0]).toContain(`repos/o/r/commits/${'c'.repeat(40)}/check-runs`);
+    expect(r.calls[1]).toContain('workflow run org-string-scan.yml');
+    expect(r.calls[1]).toContain(`head_sha=${'c'.repeat(40)}`);
+  });
+
+  it('falls back to the PR head when nothing was pushed', () => {
+    const r = runStep(scan, { ...base, NEW_SHA: '' }, '0');
+    expect(r.calls[0]).toContain(`commits/${'a'.repeat(40)}/check-runs`);
+    expect(r.calls[1]).toContain(`head_sha=${'a'.repeat(40)}`);
+  });
+
+  it.each(['1', '2'])('does not dispatch again when the head already has %s result(s), pass or fail', (count) => {
+    const r = runStep(scan, { ...base, NEW_SHA: '' }, count);
+    expect(r.status).toBe(0);
+    expect(r.calls).toHaveLength(1);
+  });
+
+  it('the reporter ignores a dispatch whose branch moved, and reports otherwise', () => {
+    const reportSteps = fork.jobs['report-same-repo'].steps as Array<Step & { name?: string; id?: string }>;
+    const moved = reportSteps.find((x) => x.id === 'moved');
+    expect(moved?.run).toContain(`.name == "Require the dispatched head to be the branch head"`);
+    // The step name it matches must be the guard step's name in org-string-scan.yml.
+    expect(prText).toContain('name: Require the dispatched head to be the branch head');
+    const yes = runStep(moved?.run ?? '', { GITHUB_REPOSITORY: 'o/r', RUN_ID: '9' }, '1');
+    expect(yes.output).toBe('moved=1\n');
+    const no = runStep(moved?.run ?? '', { GITHUB_REPOSITORY: 'o/r', RUN_ID: '9' }, '0');
+    expect(no.output).toBe('moved=0\n');
+    const report = reportSteps.find((x) => x.run?.includes('org-string-scan-report.sh'));
+    expect(report?.if).toBe("steps.moved.outputs.moved == '0'");
+    expect(fork.jobs['report-same-repo'].permissions).toMatchObject({ actions: 'read', checks: 'write' });
   });
 });

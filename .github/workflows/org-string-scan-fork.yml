@@ -7,14 +7,21 @@ name: Org string scan (fork PRs)
 # built or executed. Output is discarded: the public log carries pass or fail only,
 # never a location or matched value. Rerun locally with `pnpm scan:org:push`.
 #
-# This workflow is the single reporter of the required check "Org string scan (required)".
-# A GitHub App posts it as a check run, and the main-checks ruleset pins the check to that
-# App, so no PR author can forge it, skip it, or pass it with a same-named job or status.
-# Fork PRs get the result of the scan below; same-repo PRs and Dependabot dispatches get
-# the conclusion of the "Org string scan" run. A PR with no result (for example a fork PR
-# awaiting approval) has no check and stays blocked. Missing App secrets fail closed.
-# Secrets needed: ORG_SCAN_APP_CLIENT_ID and ORG_SCAN_APP_PRIVATE_KEY (App with Checks:
-# write only), stored as Actions secrets and as Dependabot secrets. Guard:
+# This workflow is the single reporter of the required check "Org string scan (required)",
+# posted as a check run with the workflow's own token (no GitHub App needed). Fork PRs get
+# the result of the scan below; same-repo PRs and the Dependabot sync's dispatched scans get
+# the conclusion of the "Org string scan" run. A PR with no result yet (a fork PR awaiting
+# approval, a Dependabot PR waiting for the next sync) has no check and stays blocked, so a
+# skipped job can no longer read as a pass. If the fork scan job breaks after the handoff it
+# posts a failing check.
+#
+# Dependabot-initiated runs get a read-only token, so the report is skipped for the
+# `pull_request` run of a Dependabot PR; dependabot-lockfile-sync.yml dispatches a scan on
+# every Dependabot PR head each hour, and that run (actor github-actions) reports.
+#
+# The check is pinned to GitHub Actions, not to a dedicated App, so a same-named job in a PR's
+# own workflow files would also satisfy it. The main-review ruleset requires a code-owner
+# review of every diff, which includes any such workflow change. Guard:
 # scripts/org-string-scan-workflow.test.ts.
 
 on:
@@ -38,6 +45,7 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
+      checks: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -100,51 +108,51 @@ jobs:
         env:
           PATTERNS_TEXT: ${{ secrets.ZANA_ORG_SCAN_PATTERNS_TEXT }}
           RANGE: ${{ steps.pr.outputs.range }}
-      - name: Mint an App token that can only write checks
-        id: app
-        if: always() && steps.pr.outputs.skip != 'true'
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ secrets.ORG_SCAN_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORG_SCAN_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
-          permission-checks: write
       - name: Report the result
         if: always() && steps.pr.outputs.skip != 'true'
         run: bash scripts/org-string-scan-report.sh
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.scan.outputs.result }}
           HEAD_SHA: ${{ steps.pr.outputs.sha || github.event.workflow_run.head_sha }}
 
   # Same-repo PRs and Dependabot dispatches: the "Org string scan" run already did the scan.
-  # Re-publish its conclusion as the App-posted required check.
+  # Re-publish its conclusion as the required check.
   report-same-repo:
     name: Org string scan (report)
     if: >-
       contains(fromJSON('["pull_request","workflow_dispatch"]'), github.event.workflow_run.event) &&
       contains(fromJSON('["success","failure","timed_out"]'), github.event.workflow_run.conclusion) &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      !(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.actor.login == 'dependabot[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      checks: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: Mint an App token that can only write checks
-        id: app
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ secrets.ORG_SCAN_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORG_SCAN_APP_PRIVATE_KEY }}
-          repositories: ${{ github.event.repository.name }}
-          permission-checks: write
+      # A dispatched scan fails closed when the branch moved after the sync chose its head
+      # (org-string-scan.yml). That failure says nothing about the new head, so report nothing
+      # and let the next sync dispatch a scan for it.
+      - name: Detect a dispatch that lost a race with a push
+        id: moved
+        run: |
+          set -eu
+          moved="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" \
+            --jq '[.jobs[].steps[] | select(.name == "Require the dispatched head to be the branch head" and .conclusion == "failure")] | length')"
+          echo "moved=${moved}" >> "${GITHUB_OUTPUT}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
       - name: Report the result
+        if: steps.moved.outputs.moved == '0'
         run: bash scripts/org-string-scan-report.sh
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ github.event.workflow_run.conclusion }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}

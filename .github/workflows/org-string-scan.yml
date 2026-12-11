@@ -9,9 +9,10 @@ name: Org string scan
 # job defined on the default branch) does the scan. Do NOT rename the jobs: a required
 # check is matched by name. Guard: scripts/org-string-scan-workflow.test.ts.
 #
-# Commits that dependabot-lockfile-sync.yml pushes with the workflow token do not fire
-# pull_request, so that workflow dispatches this one with the base and head SHAs. A dispatch
-# run on the PR branch reports under the same job name on the branch head commit.
+# Dependabot PRs get a read-only token, and commits that dependabot-lockfile-sync.yml pushes
+# with the workflow token do not fire pull_request, so that workflow dispatches this one with
+# the base and head SHAs on every Dependabot PR head. A dispatch run on the PR branch reports
+# under the same job name on the branch head commit.
 
 on:
   pull_request:

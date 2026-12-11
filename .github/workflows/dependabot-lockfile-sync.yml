@@ -74,7 +74,8 @@ jobs:
         include: ${{ fromJSON(needs.discover.outputs.prs) }}
     permissions:
       contents: write # push the lockfile commit to the Dependabot branch
-      actions: write # dispatch ci.yml and dependency-review.yml
+      actions: write # dispatch ci.yml, dependency-review.yml and org-string-scan.yml
+      checks: read # skip the org-string scan when the head already has a passing result
     env:
       BASE_SHA: ${{ github.sha }}
       HEAD_SHA: ${{ matrix.head_sha }}
@@ -135,4 +136,23 @@ jobs:
         run: |
           gh workflow run ci.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA"
           gh workflow run dependency-review.yml --repo "$REPO" --ref "$BRANCH" -f base_ref="$BASE_SHA" -f head_ref="$NEW_SHA"
-          gh workflow run org-string-scan.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA" -f head_sha="$NEW_SHA"
+
+      # Dependabot-initiated runs get a read-only token and cannot report the required check
+      # "Org string scan (required)", so this job (actor github-actions) dispatches the scan on
+      # every Dependabot PR head, whether or not it just pushed a lockfile commit.
+      - name: Scan the head commit for org strings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_SHA: ${{ steps.push.outputs.sha }}
+        run: |
+          set -eu
+          head="${NEW_SHA:-$HEAD_SHA}"
+          # Any result, pass or fail, means this head was scanned; the scan is deterministic for a
+          # fixed head, so do not re-dispatch it every hour. Re-run a failed one from the Actions tab.
+          reported="$(gh api -X GET "repos/$REPO/commits/$head/check-runs" -f check_name='Org string scan (required)' \
+            --jq '.check_runs | length')"
+          if [ "$reported" != 0 ]; then
+            echo "already scanned"
+            exit 0
+          fi
+          gh workflow run org-string-scan.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA" -f head_sha="$head"

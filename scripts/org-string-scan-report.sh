@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Posts the required check "Org string scan (required)" for a commit as a check run.
-# Run by .github/workflows/org-string-scan-fork.yml with a GitHub App token (GH_TOKEN), so the
-# ruleset can pin the check to that App. Reads RESULT (success, else failure), HEAD_SHA and
-# GITHUB_REPOSITORY from the environment. Never prints scanner output.
+# Run by .github/workflows/org-string-scan-fork.yml with the workflow token (GH_TOKEN, checks:
+# write). Reads RESULT (success, else failure), HEAD_SHA and GITHUB_REPOSITORY from the
+# environment. Never prints scanner output.
 set -eu
-: "${GH_TOKEN:?no App token; refusing to leave the PR without a result}"
+: "${GH_TOKEN:?no token; refusing to leave the PR without a result}"
 [[ "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "HEAD_SHA is not a full commit sha" >&2; exit 1; }
 case "${RESULT:-}" in
   success) conclusion=success; summary="No org strings found" ;;
