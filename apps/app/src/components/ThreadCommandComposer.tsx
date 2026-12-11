@@ -1359,10 +1359,10 @@ function ThreadComposerContent({
             </>
           )}
         </div>
-        <div className="thread-command-composer-meta-end" hidden={basic && !threadedSend} style={basic && !threadedSend ? { display: 'none' } : undefined}>
-          {!basic && <PluginComposerMeta
+        {!basic && <div className="thread-command-composer-meta-end">
+          <PluginComposerMeta
             scope={threadId ? { kind: 'thread', threadId } : { kind: 'new-thread', projectId: projectId ?? null }}
-          />}
+          />
           {threadedSend && <label className="thread-command-reply-toggle">
             <input className="sr-only" type="checkbox" checked={replyInThread} disabled={busy || voiceBusy || Boolean(terminalIntent)}
               onChange={event => setReplyInThread(event.target.checked)} />
@@ -1371,7 +1371,7 @@ function ThreadComposerContent({
               Reply in thread
             </span>
           </label>}
-        </div>
+        </div>}
       </div>
       {basicLaunchNeedsAdvanced || basicSetupNeeded ? <div className="basic-composer-setup" role="status">
         <p>{basicLaunchNeedsAdvanced ? 'This draft uses a custom working location. Continue in Advanced to keep its settings.' : 'This chat needs setup in Advanced before you can send.'}</p>
