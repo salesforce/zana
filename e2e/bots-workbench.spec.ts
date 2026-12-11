@@ -27,6 +27,13 @@ function botRail(page: Page) {
   return page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
 }
 
+async function revealAdvancedBot(section: Locator, row: Locator, limit: number) {
+  const more = section.getByRole('button', { name: /^Show more/ });
+  await expect(row.or(more).first()).toBeVisible();
+  for (let attempt = 0; attempt < limit && !await row.isVisible(); attempt++) await more.click();
+  await expect(row).toBeVisible();
+}
+
 function organizeBots(page: Page) {
   return page.getByRole('button', { name: 'Organize bots', exact: true });
 }
@@ -453,6 +460,7 @@ test('Salesforce record checkboxes align, wrap, and retain the selected records'
 
 test('Advanced bot row actions appear on hover and keyboard focus', async ({ app }) => {
   const page = app.window;
+  await page.setViewportSize({ width: 1100, height: 650 });
   const rpc = new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href;
   for (const name of ['First Bot', 'Menu Bot']) {
     const response = await page.request.post(rpc, { data: { method: 'create', args: { name } } });
@@ -461,7 +469,9 @@ test('Advanced bot row actions appear on hover and keyboard focus', async ({ app
   const section = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
   const row = section.locator('.project-terminal-row').filter({ hasText: 'Menu Bot' });
   const actions = section.getByRole('button', { name: 'Actions for Menu Bot' });
+  await revealAdvancedBot(section, row, 4);
   const away = page.getByRole('link', { name: 'New Chat', exact: true });
+  await away.focus();
   await away.hover();
   await expect(actions).toHaveCSS('opacity', '0');
   await row.hover();
@@ -918,11 +928,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const rail = page.locator('.sidebar--global');
   const advancedBots = botRail(page);
   const activeBot = advancedBots.locator('.project-terminal-row[aria-current="true"]').filter({ hasText: 'Interview Coach' });
-  const showMoreBots = advancedBots.getByRole('button', { name: /^Show more/ });
-  for (let step = 0; step < allBotCount && await activeBot.count() === 0 && await showMoreBots.isVisible(); step++) {
-    await showMoreBots.click();
-  }
-  await expect(activeBot).toHaveCount(1);
+  await revealAdvancedBot(advancedBots, activeBot, allBotCount);
   await expect(activeBot.locator('.bt-av')).toHaveAttribute('data-shape', shape!);
   expect(await activeBot.locator('.bt-body > g').first().evaluate(avatarColor)).toBe(color);
   const regular = await page.request.post(new URL('/api/v1/threads', chat).href, {
