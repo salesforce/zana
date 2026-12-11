@@ -430,6 +430,8 @@ export function createProductHttpContext(
     ?? randomBytes(32).toString('hex');
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dataDir, 'host-enroll.token'), enrollToken, { encoding: 'utf8', mode: 0o600 });
+  // Plugin workers and children are started after this point; keep the token out of the environment they derive from.
+  delete process.env.ZCC_HOST_ENROLL_TOKEN;
 
   inbox.onAppended((entry) => hub.emit('inbox:appended', entry));
   inbox.onRemoved((id) => hub.emit('inbox:removed', id));

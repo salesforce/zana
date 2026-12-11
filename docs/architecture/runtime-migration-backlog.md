@@ -30,8 +30,8 @@ flowchart LR
 - Electron owns OS integration only: windows, preload, permissions, native menu,
   updater, tray, notifications, and child supervision.
 - Plugins are full-trust TypeScript packages loaded **in-process on `apps/server`**
-  after an explicit install/enable. They call `ZccPluginApi`; they never receive
-  host-daemon tokens or signing keys. The server is the only signer of execution
+  after an explicit install/enable. They call `ZccPluginApi`; they are not meant
+  to receive host-daemon tokens or signing keys (known gap: same-user file reads). The server is the only signer of execution
   commands. Install uses path containment, `engines` gates, `npm --ignore-scripts`,
   and native-addon rejection — not capability tokens or a permission broker.
 - Every migration task has a compatibility adapter, focused tests, and an

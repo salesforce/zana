@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { isAbsolute } from 'node:path';
+import { pluginChildEnv } from './plugin-env.js';
 
 /** Live children one plugin may hold at a time. */
 export const PLUGIN_PROCESS_LIMIT = 8;
@@ -102,7 +103,7 @@ export function createPluginProcessTracker(options: {
       let child: ChildProcess;
       try { child = spawnFn(command, args, {
         cwd: spawnOptions?.cwd,
-        env: { ...process.env, ...spawnOptions?.env },
+        env: { ...pluginChildEnv(), ...spawnOptions?.env },
         shell: false,
         // A new process group lets reaping reach grandchildren; Windows has no groups, so only the child is killed there.
         detached: process.platform !== 'win32',

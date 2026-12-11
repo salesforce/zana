@@ -36,4 +36,19 @@ describe('plugin source file capture', () => {
     await expect(pending).rejects.toThrow(/cancelled/);
     await expect(runPluginSourceCommand(process.execPath, ['--version'], tmpdir(), { signal: controller.signal })).rejects.toThrow(/cancelled/);
   });
+  it('does not pass Zana credentials from the server environment to the command', async () => {
+    const keys = ['ZCC_HOST_ENROLL_TOKEN', 'ZCC_SESSION_TOKEN', 'ZCC_PRODUCT_SERVER_CREDENTIAL'];
+    const saved = keys.map(key => process.env[key]);
+    keys.forEach(key => { process.env[key] = 'secret-value-0123456789'; });
+    process.env.ZCC_TEST_PASSTHROUGH = 'kept';
+    try {
+      const result = await runPluginSourceCommand(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(process.env))'], tmpdir());
+      const seen = JSON.parse(result.stdout) as Record<string, string>;
+      for (const key of keys) expect(seen[key]).toBeUndefined();
+      expect(seen.ZCC_TEST_PASSTHROUGH).toBe('kept');
+    } finally {
+      keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
+      delete process.env.ZCC_TEST_PASSTHROUGH;
+    }
+  });
 });

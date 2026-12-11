@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { sqliteWorkerConfiguration } from '@zana-ai/zcc-db';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk';
 import { createPluginWorkerBridge, PEER_WORKER_COMMIT_TIMEOUT_MS } from './plugin-worker-bridge.js';
+import { pluginWorkerEnv } from './plugin-env.js';
 
 /**
  * Silence tolerated from a ready plugin worker before it is declared hung. The worker runs off the server thread, so
@@ -44,7 +45,7 @@ export function createIsolatedPluginRuntime(options: {
   // Encode without exposing filesystem access or authority from a caller's free text.
   // The proxy binds each function to this already authenticated API instance.
   let bridge!: ReturnType<typeof createPluginWorkerBridge>;
-  const worker = new Worker(entry, { execArgv, workerData: {}, resourceLimits: { maxOldGenerationSizeMb: PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, stackSizeMb: 4 } });
+  const worker = new Worker(entry, { execArgv, env: pluginWorkerEnv(), workerData: {}, resourceLimits: { maxOldGenerationSizeMb: PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, stackSizeMb: 4 } });
   active++;
   // One worker termination is shared by the bridge's commit fence and runtime disposal.
   let workerTermination: Promise<number> | undefined;
