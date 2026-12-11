@@ -375,7 +375,11 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     await page.mouse.up();
     await expect(rows).toHaveText(['Conversations', 'Scheduler', 'Bots']);
 
-    await editor.getByRole('button', { name: 'Save view', exact: true }).click();
+    const save = editor.getByRole('button', { name: 'Save view', exact: true });
+    await expect(async () => {
+      if (await save.isVisible()) await save.press('Enter');
+      await expect(editor).toBeHidden({ timeout: 1_000 });
+    }).toPass({ timeout: 5_000 });
     await expect.poll(() => page.evaluate(async knownIds => {
       const view = (await window.cc.config.get()).viewProfilePreferences?.entries.default;
       return {
