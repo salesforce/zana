@@ -192,4 +192,16 @@ describe('plugin api process wiring', () => {
       expect(seen.ZCC_SESSION_TOKEN).toBeUndefined();
     } finally { delete process.env.TEST_LEGACY_VENDOR_KEY; delete process.env.ZCC_SESSION_TOKEN; }
   });
+
+  it('threads the legacy environment option from createPluginApi to spawned children', async () => {
+    process.env.TEST_LEGACY_API_KEY = 'vendor';
+    try {
+      const out = join(dir, 'legacy-api.json');
+      const handle = createPluginApi('proc-legacy-env', dir, { legacyEnv: true });
+      const spawned = await handle.api.process.spawn(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`]) as unknown as { wait: () => Promise<number | null> };
+      expect(await spawned.wait()).toBe(0);
+      expect((JSON.parse(readFileSync(out, 'utf8')) as Record<string, string>).TEST_LEGACY_API_KEY).toBe('vendor');
+      await handle.dispose();
+    } finally { delete process.env.TEST_LEGACY_API_KEY; }
+  });
 });
