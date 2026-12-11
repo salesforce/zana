@@ -8,6 +8,8 @@ import { pluginChildEnv } from './plugin-env.js';
 /** File capture also works across Electron's child-process stdout boundary. */
 export async function runPluginSourceCommand(command: string, args: string[], cwd: string, options: {
   timeoutMs?: number; maxBytes?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal;
+  /** Which credentials this command may inherit. Defaults to git tokens for `git`, none otherwise. */
+  credentials?: 'git' | 'registry' | 'none';
 } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
   if (options.signal?.aborted) throw new Error('Plugin source command cancelled');
   const root = mkdtempSync(join(tmpdir(), 'zcc-plugin-source-'));
@@ -16,13 +18,14 @@ export async function runPluginSourceCommand(command: string, args: string[], cw
   const stdoutFd = openSync(stdoutPath, 'wx', 0o600);
   const stderrFd = openSync(stderrPath, 'wx', 0o600);
   const maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
+  const credentials = options.credentials ?? (command === 'git' ? 'git' : 'none');
   try {
     return await new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         // windowsHide: the server runs under Electron (a GUI process), so on
         // Windows a console child such as git would otherwise open a window.
         cwd, shell: false, detached: process.platform !== 'win32', windowsHide: true,
-        env: { ...pluginChildEnv(process.env, { sourceCommand: true }), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', npm_config_update_notifier: 'false', ...options.env },
+        env: { ...pluginChildEnv(process.env, { sourceCommand: credentials === 'git', registry: credentials === 'registry' }), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', npm_config_update_notifier: 'false', ...options.env },
         stdio: ['ignore', stdoutFd, stderrFd]
       });
       let failure: Error | undefined;

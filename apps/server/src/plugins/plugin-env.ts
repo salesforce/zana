@@ -10,8 +10,8 @@
  *   environment minus the denylist, the behavior before the allowlist. It is a temporary escape hatch for plugins that
  *   read variables the allowlist withholds, and it never lifts the denylist.
  * - Child processes started for plugins (`api.process.spawn`, plugin source commands) get the same allowlist plus
- *   tool variables (ssh agent, git, npm, proxy) and tool-family prefixes with credential-looking names removed. Source
- *   commands, which Zana chooses, may also receive registry and git tokens. A denylist of Zana credentials wins.
+ *   tool variables (ssh agent, git, npm, proxy) and tool-family prefixes with credential-looking names removed. Zana's own git
+ *   source command may also receive git tokens, and its pnpm commands registry credentials. A denylist of Zana credentials wins.
  *
  * Names match case-insensitively on every platform: Windows environment names are case-insensitive and the original
  * key casing is kept. Keep the allowlist generic; it must not name a specific plugin.
@@ -53,9 +53,18 @@ const DENY = new Set(PLUGIN_ENV_DENYLIST);
 
 type EnvSource = Readonly<Record<string, string | undefined>>;
 
+/** The pre-allowlist environment: the whole server environment minus the Zana credential denylist. Opt-in only. */
+function legacyServerEnv(source: EnvSource): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === 'string' && !DENY.has(key.toUpperCase())) env[key] = value;
+  }
+  return env;
+}
+
 /** Explicit allowlisted environment for the plugin worker thread, or the legacy server-minus-denylist one on opt-in. */
 export function pluginWorkerEnv(source: EnvSource = process.env, options: { legacy?: boolean } = {}): Record<string, string> {
-  if (options.legacy) return pluginChildEnv(source) as Record<string, string>;
+  if (options.legacy) return legacyServerEnv(source);
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
     if (typeof value !== 'string') continue;
@@ -81,16 +90,18 @@ const CHILD_ENV_PREFIXES = ['GIT_', 'GCM_', 'NPM_CONFIG_', 'PNPM_', 'COREPACK_',
 /** A prefix match that looks like a credential. Only Zana's own source commands may receive these. */
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|AUTH|PRIVATE_?KEY)/u;
 /**
- * Credential variables Zana's own git/npm source commands may need for private registries and https remotes.
+ * Git credentials Zana's own git source commands may need for https remotes (the only source command is git).
  * `api.process.spawn` never receives them: a plugin chooses that command, so it reads secrets through settings.
  */
-const SOURCE_COMMAND_SECRETS = new Set([
-  'NPM_TOKEN', 'NODE_AUTH_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'GITLAB_TOKEN'
-]);
+const SOURCE_COMMAND_SECRETS = new Set(['GH_TOKEN', 'GITHUB_TOKEN', 'GITLAB_TOKEN']);
+/** Registry credentials, for Zana's own package-manager commands so private registries keep working. */
+const REGISTRY_SECRETS = new Set(['NPM_TOKEN', 'NODE_AUTH_TOKEN']);
 
 export interface ChildEnvOptions {
-  /** Pass registry and git credentials. Only for commands Zana itself chooses (plugin source commands). */
+  /** Pass git tokens. Only for commands Zana itself chooses (the plugin git source command). */
   sourceCommand?: boolean;
+  /** Pass registry credentials, including credential-looking `npm_config_*`/`pnpm_*` names. Zana's pnpm commands only. */
+  registry?: boolean;
 }
 
 /**
@@ -103,13 +114,11 @@ export function pluginChildEnv(source: EnvSource = process.env, options: ChildEn
     if (typeof value !== 'string') continue;
     const upper = key.toUpperCase();
     if (DENY.has(upper)) continue;
+    const admitted = (options.sourceCommand && SOURCE_COMMAND_SECRETS.has(upper)) || (options.registry && REGISTRY_SECRETS.has(upper));
     const known = WORKER_ENV_ALLOWLIST.has(upper) || CHILD_ENV_EXTRA.has(upper) || WORKER_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
-    if (known) { env[key] = value; continue; }
-    if (!CHILD_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) {
-      if (options.sourceCommand && SOURCE_COMMAND_SECRETS.has(upper)) env[key] = value;
-      continue;
-    }
-    if (!SECRET_NAME.test(upper) || (options.sourceCommand && SOURCE_COMMAND_SECRETS.has(upper))) env[key] = value;
+    if (known || admitted) { env[key] = value; continue; }
+    if (!CHILD_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) continue;
+    if (!SECRET_NAME.test(upper) || (options.registry && /^(NPM_CONFIG|PNPM)_/u.test(upper))) env[key] = value;
   }
   return env;
 }

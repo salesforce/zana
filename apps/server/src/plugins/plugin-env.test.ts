@@ -83,10 +83,15 @@ describe('pluginChildEnv', () => {
     const env = pluginChildEnv({ 'npm_config_//registry.example/:_authToken': 't', NPM_CONFIG_PASSWORD: 'p', GIT_CONFIG_VALUE_0: 'v', GIT_HTTP_PASSWORD: 'x', PNPM_HOME: '/p' });
     expect(env).toEqual({ GIT_CONFIG_VALUE_0: 'v', PNPM_HOME: '/p' });
   });
-  it('passes registry and git tokens only to source commands', () => {
-    const source = { PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', GH_TOKEN: 'g', GITHUB_TOKEN: 'h', 'npm_config_//r/:_authToken': 't', AWS_SECRET_ACCESS_KEY: 'a', ...secrets };
-    expect(pluginChildEnv(source, { sourceCommand: true })).toEqual({ PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', GH_TOKEN: 'g', GITHUB_TOKEN: 'h' });
+  it('passes git tokens only to git source commands', () => {
+    const source = { PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', GH_TOKEN: 'g', GITHUB_TOKEN: 'h', GITLAB_TOKEN: 'l', 'npm_config_//r/:_authToken': 't', AWS_SECRET_ACCESS_KEY: 'a', ...secrets };
+    expect(pluginChildEnv(source, { sourceCommand: true })).toEqual({ PATH: '/bin', GH_TOKEN: 'g', GITHUB_TOKEN: 'h', GITLAB_TOKEN: 'l' });
     expect(pluginChildEnv(source)).toEqual({ PATH: '/bin' });
+  });
+  it('passes registry credentials only in registry mode', () => {
+    const source = { PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', GH_TOKEN: 'g', NPM_CONFIG_REGISTRY: 'r', NPM_CONFIG__AUTH: 'x', PNPM_HOME: '/p', PNPM_AUTH_TOKEN: 'y', ...secrets };
+    expect(pluginChildEnv(source, { registry: true })).toEqual({ PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', NPM_CONFIG_REGISTRY: 'r', NPM_CONFIG__AUTH: 'x', PNPM_HOME: '/p', PNPM_AUTH_TOKEN: 'y' });
+    expect(pluginChildEnv(source)).toEqual({ PATH: '/bin', NPM_CONFIG_REGISTRY: 'r', PNPM_HOME: '/p' });
   });
   it('drops denied names case-insensitively and keeps Windows casing', () => {
     expect(pluginChildEnv({ zcc_session_token: 't', Path: 'p', SystemRoot: 'C:\\Windows' }, { sourceCommand: true })).toEqual({ Path: 'p', SystemRoot: 'C:\\Windows' });

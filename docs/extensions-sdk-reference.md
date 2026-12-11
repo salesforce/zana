@@ -55,10 +55,13 @@ longer needs it. Child processes started with
 `GIT_*`, `GCM_*`, `NPM_CONFIG_*`, `PNPM_*`, `NODE_OPTIONS`, `NODE_PATH`, proxy and
 locale settings). Names under those prefixes that look like credentials (for
 example `npm_config_//registry/:_authToken`) are dropped, and registry or git
-tokens (`NPM_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) are never passed: read them
-through settings or secrets and hand them in `spawnOptions.env`. The git and
-package commands Zana itself runs to install a plugin also receive those
-registry and git tokens so private registries keep working. Zana credentials
+tokens (`NPM_TOKEN`, `NODE_AUTH_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) are never
+passed: read them through settings or secrets and hand them in
+`spawnOptions.env`. The commands Zana itself runs to install a plugin are
+scoped: git commands receive only git tokens (`GH_TOKEN`, `GITHUB_TOKEN`,
+`GITLAB_TOKEN`), and Zana's pnpm commands receive only registry credentials
+(`NPM_TOKEN`, `NODE_AUTH_TOKEN`, credential `NPM_CONFIG_*` and `PNPM_*`), so
+private registries and repositories keep working. Zana credentials
 (`ZCC_HOST_ENROLL_TOKEN`, `ZCC_SESSION_*`, `ZCC_PRODUCT_SERVER_CREDENTIAL`,
 `ZCC_ASSET_TOKEN` and the peer storage key) are removed from every child.
 
