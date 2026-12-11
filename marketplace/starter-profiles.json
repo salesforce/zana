@@ -33,6 +33,11 @@
           "visible": true
         },
         {
+          "id": "app:agents",
+          "label": "Agents",
+          "visible": true
+        },
+        {
           "id": "app:scheduler",
           "label": "Scheduler",
           "visible": false
@@ -82,6 +87,11 @@
           "visible": true
         },
         {
+          "id": "app:agents",
+          "label": "Agents",
+          "visible": true
+        },
+        {
           "id": "app:scheduler",
           "label": "Scheduler",
           "visible": false
@@ -99,6 +109,40 @@
           "name": "Salesforce"
         }
       ]
+    },
+    {
+      "id": "fde-cockpit",
+      "version": "1.0.0",
+      "name": "FDE",
+      "description": "Builder Console activity, upcoming agent go-lives, and engagement readiness.",
+      "provider": "salesforce-cockpits/fde",
+      "home": "overview",
+      "basicHome": "overview",
+      "destinations": [
+        { "id": "overview", "label": "Overview", "visible": true, "basic": true },
+        { "id": "app:inbox", "label": "Inbox", "visible": true },
+        { "id": "app:agents", "label": "Agents", "visible": true }
+      ],
+      "showContext": false,
+      "requires": [{ "pluginId": "salesforce-cockpits", "name": "Salesforce Cockpits" }]
+    },
+    {
+      "id": "operations",
+      "version": "1.0.0",
+      "name": "Operations",
+      "description": "Schedule health, upcoming runs, and Inbox review.",
+      "provider": "salesforce-cockpits/operations",
+      "home": "overview",
+      "basicHome": "overview",
+      "destinations": [
+        { "id": "overview", "label": "Overview", "visible": true, "basic": true },
+        { "id": "schedules", "label": "Schedules", "visible": true },
+        { "id": "review", "label": "Review queue", "visible": true },
+        { "id": "app:inbox", "label": "Inbox", "visible": true },
+        { "id": "app:agents", "label": "Agents", "visible": true }
+      ],
+      "showContext": false,
+      "requires": [{ "pluginId": "salesforce-cockpits", "name": "Salesforce Cockpits" }]
     },
     {
       "id": "fde",

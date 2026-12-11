@@ -10,6 +10,8 @@ The Sales View opens **Today** with your pipeline, opportunities that need atten
 
 Engineering, Sales, Support, and Operations share the same cockpit controls. Support opens **My queue** with your cases and escalations. Operations opens **Overview** with schedules, upcoming runs, and the Inbox review queue. Each home is available when its plugin is installed. A plugin’s Basic home uses the connection selected for the View, including when it opens beside a conversation.
 
+The default Advanced sidebars for Engineering, Sales, FDE, Support, and Operations include **Agents**. To add it to a customized View, choose **Customize view** and enable **Agents** in **Advanced**.
+
 Every cockpit shows your primary Google Calendar in **Today’s agenda**. Select a day in the week strip, use the arrows to browse weeks, or choose **Today** to return. All-day events sit above the hourly timeline. Timed meetings show their duration, with simultaneous meetings side by side. A line marks the current time on today’s timeline. Select a meeting to read its full title and time.
 
 **Authorize Google Calendar** opens the read-only consent for the direct Zana Google Connector. If Salesforce Workspace Calendar is installed, you can choose **Salesforce Workspace** under **Calendar source** to use your Google Workspace connection from Salesforce Internal Connectors. Your selected source is shared across Views.

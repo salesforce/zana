@@ -3,9 +3,11 @@ import { ArrowLeft, FileText, Maximize2, Minimize2, PanelRightClose, X } from 'l
 import { type ThreadSecondaryPanelState } from './threadSecondaryPanelState.js';
 
 /** Presentation only: an omitted tab remains owned and mounted by the native panel. */
-export function basicPanelTabSupported({ kind, botReplySourceSeq }: { kind: string; botReplySourceSeq?: number }): boolean {
+export function basicPanelTabSupported({ kind, botReplySourceSeq, botDiscussion }: {
+  kind: string; botReplySourceSeq?: number; botDiscussion?: true;
+}): boolean {
   return kind === 'file-preview' || kind === 'storage-preview' || kind === 'browser' || kind === 'plugin'
-    || (kind === 'agent' && botReplySourceSeq !== undefined && botReplySourceSeq > 0);
+    || (kind === 'agent' && (botDiscussion === true || (botReplySourceSeq ?? 0) > 0));
 }
 
 export function basicPanelActiveSupported(state: ThreadSecondaryPanelState): boolean {

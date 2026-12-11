@@ -29,12 +29,14 @@ function fixture(state: ThreadSecondaryPanelState, showInfo = true, showPlan = t
 }
 
 describe('Basic preview tabs', () => {
-  it('offers a bot reply tab in Basic without exposing ordinary agent tabs', () => {
+  it('offers bot reply and discussion tabs in Basic', () => {
     const state: ThreadSecondaryPanelState = { ...emptySecondaryPanelState(), activeId: 'reply', tabs: [
       { id: 'reply', kind: 'agent', title: 'Review follow-up', botReplySourceSeq: 12 },
+      { id: 'discussion', kind: 'agent', title: 'New discussion', botDiscussion: true },
       { id: 'agent', kind: 'agent', title: 'Another agent' }
     ] };
     expect(basicPanelActiveSupported(state)).toBe(true);
+    expect(basicPanelActiveSupported({ ...state, activeId: 'discussion' })).toBe(true);
     expect(basicPanelActiveSupported({ ...state, activeId: 'agent' })).toBe(false);
     const { callbacks } = fixture(state);
     expect(screen.queryByRole('button', { name: 'Another agent' })).toBeNull();
@@ -42,6 +44,8 @@ describe('Basic preview tabs', () => {
     expect(reply.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(reply);
     expect(callbacks.onActivateTab).toHaveBeenCalledWith('reply');
+    fireEvent.click(screen.getByRole('button', { name: 'New discussion', exact: true }));
+    expect(callbacks.onActivateTab).toHaveBeenCalledWith('discussion');
   });
   it('exposes results, maximize and hide without advanced launchers or closing hidden terminal tabs', () => {
     const state: ThreadSecondaryPanelState = { ...emptySecondaryPanelState(), activeId: 'report', tabs: [

@@ -409,7 +409,7 @@ it('opens the exact notification reply on Bot Home and consumes its URL paramete
   // The URL is consumed by a router update that can land a render after addTab; wait for it instead of racing it.
   await waitFor(() => expect(screen.getByTestId('current-location').textContent).toBe('/threads/a?view=home#latest'));
   act(() => h.openBotReply?.('another', 'Explicit reply'));
-  expect(h.addTab).toHaveBeenCalledWith({ kind: 'agent', threadId: 'another', title: 'Explicit reply' });
+  expect(h.addTab).toHaveBeenCalledWith({ kind: 'agent', threadId: 'another', title: 'Explicit reply', botDiscussion: true });
 });
 
 it('ignores a notification belonging to a different bot Home', async () => {

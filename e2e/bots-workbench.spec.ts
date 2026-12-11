@@ -1509,6 +1509,9 @@ test('Basic puts Zana first and keeps New chat with conversation history', async
   await expect(detail.locator('.thread-detail-header').getByText('Default Project', { exact: true })).toHaveCount(0);
   const composer = detail.getByTestId('thread-command-input');
   await expect(composer).toBeVisible();
+  const threadToggle = detail.getByRole('checkbox', { name: 'Reply in thread' });
+  await expect(threadToggle).toBeVisible();
+  await expect(threadToggle).not.toBeChecked();
   const threadUrl = page.url();
 
   const prompt = 'Draft a status update.';
@@ -1533,6 +1536,19 @@ test('Basic puts Zana first and keeps New chat with conversation history', async
   await page.getByTestId('thread-secondary-hide').click();
   await answer.getByRole('button', { name: '2 replies', exact: true }).click();
   await expect(replyChat.getByText(reply, { exact: true })).toBeVisible();
+  await page.getByTestId('thread-secondary-hide').click();
+
+  const discussion = 'Start a separate discussion for the launch.';
+  await composer.fill(discussion);
+  await threadToggle.press('Space');
+  await expect(threadToggle).toBeChecked();
+  await detail.getByRole('button', { name: 'Send to thread' }).click();
+  await expect(replyChat.getByText('Response to: ' + discussion, { exact: true })).toBeVisible();
+  await expect(threadToggle).not.toBeChecked();
+  await page.getByTestId('thread-secondary-hide').click();
+  const discussionPost = conversation.getByRole('article').filter({ hasText: discussion });
+  await discussionPost.getByRole('button', { name: '1 reply', exact: true }).click();
+  await expect(replyChat.getByText('Response to: ' + discussion, { exact: true })).toBeVisible();
   await page.getByTestId('thread-secondary-hide').click();
 
   const toggle = recent.getByRole('button', { name: 'Conversations', exact: true });
