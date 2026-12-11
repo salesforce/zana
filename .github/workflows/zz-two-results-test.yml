@@ -1,0 +1,29 @@
+# TEST ONLY, never merge. Posts a synthetic result under the required check
+# name so one head carries two same-named results.
+name: zz two results test
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      head_sha:
+        description: Commit to post on
+        required: true
+      conclusion:
+        description: success or failure
+        required: true
+permissions:
+  checks: write
+  contents: read
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
+          CONCLUSION: ${{ inputs.conclusion || 'failure' }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/check-runs" \
+            -f name='Org string scan (required)' -f head_sha="$SHA" \
+            -f status=completed -f conclusion="$CONCLUSION" \
+            -f 'output[title]=synthetic' -f 'output[summary]=two-results test'
