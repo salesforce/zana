@@ -1116,7 +1116,7 @@ test('Basic composer keeps a simple project context and restores Advanced contro
   });
   await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page).locator('.zana-brand-icon')).toHaveCount(0);
-  const viewPicker = page.locator('.titlebar').getByLabel('View: Engineering', { exact: true });
+  const viewPicker = page.locator('.titlebar').getByLabel('View: Default', { exact: true });
   await expect(viewPicker).toBeVisible();
   const viewPickerBox = (await viewPicker.boundingBox())!;
   const newChatBox = (await sidebar(page).getByRole('link', { name: 'New chat' }).boundingBox())!;

@@ -362,11 +362,15 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     await basic.getByRole('checkbox', { name: 'Show Scheduler in Basic' }).check();
     const table = basic.getByRole('table', { name: 'On sidebar' });
     const conversations = table.getByRole('button', { name: 'Reorder Conversations', exact: true });
+    const rows = table.getByRole('rowheader');
+    const initialOrder = await rows.allTextContents();
+    const conversationIndex = initialOrder.indexOf('Conversations');
+    expect(conversationIndex).toBeGreaterThan(0);
     await conversations.press('Space');
     await expect(conversations).toHaveAttribute('aria-pressed', 'true');
-    await conversations.press('ArrowUp');
-    await conversations.press('Space');
-    await expect(table.getByRole('rowheader').first()).toHaveText('Conversations');
+    for (let step = 0; step < conversationIndex; step++) await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Space');
+    await expect(rows).toHaveText(['Conversations', ...initialOrder.filter(label => label !== 'Conversations')]);
 
     await editor.getByRole('button', { name: 'Save view', exact: true }).click();
     await expect.poll(() => page.evaluate(async () => {
