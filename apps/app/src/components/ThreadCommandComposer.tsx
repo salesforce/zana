@@ -230,6 +230,8 @@ function ThreadComposerContent({
   const selectedProject = pinnedProject ?? projects.find((row) => row.id === projectId);
   // Beside a project's plugin page, the project and its run target are fixed.
   const fixedRunTarget = Boolean(draftReply || (pluginPanel && pinnedProject));
+  // Bot conversations belong to a global bot, not to a machine or project.
+  const showThreadLocation = !fixedRunTarget && !threadedSend;
   const defaultThreadProviderId = useData((s) => s.defaultThreadProviderId);
   const threadDefault = resolveThreadProviderDefault(selectedProject?.defaultThreadProviderId, defaultThreadProviderId);
   const hosts = useHosts();
@@ -1300,7 +1302,7 @@ function ThreadComposerContent({
         <div className="thread-command-composer-meta-start">
           {contextThreadId ? (
             <>
-              {!basic && !fixedRunTarget && !compact && <span data-testid="thread-env-label" className="thread-command-env"><ComposerProjectPicker
+              {!basic && showThreadLocation && !compact && <span data-testid="thread-env-label" className="thread-command-env"><ComposerProjectPicker
                 projects={projects}
                 value={currentThread?.projectId ?? projectId}
                 hostId={currentThread?.hostId ?? catalogHostId}
