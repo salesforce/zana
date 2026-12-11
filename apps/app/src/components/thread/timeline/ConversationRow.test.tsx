@@ -25,11 +25,15 @@ const editMessage = vi.fn(async (_threadId: string, _body: unknown) => ({ ok: tr
       }
     }));
 
+const openPluginPanel = vi.hoisted(() => vi.fn(() => true));
+vi.mock('../../../plugins/plugin-thread-panel.js', () => ({ openPluginThreadPanel: openPluginPanel }));
+
 const pluginMessageActions = vi.hoisted(() => ({
   current: [] as Array<{
     pluginId: string;
     id: string;
     title: string;
+    icon?: string;
     generation: number;
     run: (context: {
       threadId: string;
@@ -228,6 +232,19 @@ describe('ConversationRow plugin message actions', () => {
       selectedText: 'just this part',
       message: expect.objectContaining({ text: 'whole message text', sourceSeqEnd: 42 })
     }));
+  });
+
+  it('opens a plugin action panel with no selected text and no thread context', () => {
+    const run = vi.fn(({ openPanel }: Parameters<(typeof pluginMessageActions.current)[number]['run']>[0]) =>
+      openPanel({ actionId: 'notes' })
+    );
+    pluginMessageActions.current = [{ pluginId: 'demo', id: 'notes', title: 'Notes', icon: 'Notebook', generation: 1, run }];
+    vi.stubGlobal('getSelection', () => ({ toString: () => '  ' }));
+    render(<ConversationRow row={assistantRow} />);
+    fireEvent.click(screen.getByLabelText('Notes'));
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ threadId: '', message: { threadId: '' } });
+    expect(run.mock.calls[0]?.[0]).not.toHaveProperty('selectedText');
+    expect(openPluginPanel).toHaveBeenCalledWith(expect.objectContaining({ threadId: null, actionId: 'notes', params: null }));
   });
 
   it('hides plugin message actions when includePluginMessageActions is false', () => {

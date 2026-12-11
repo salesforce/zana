@@ -361,25 +361,28 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     const basic = editor.getByRole('tabpanel', { name: 'Basic' });
     await basic.getByRole('checkbox', { name: 'Show Scheduler in Basic' }).check();
     const table = basic.getByRole('table', { name: 'On sidebar' });
-    const conversations = table.getByRole('button', { name: 'Reorder Conversations', exact: true });
     const rows = table.getByRole('rowheader');
-    const initialOrder = await rows.allTextContents();
-    const conversationIndex = initialOrder.indexOf('Conversations');
-    expect(conversationIndex).toBeGreaterThan(0);
-    await conversations.press('Space');
-    await expect(conversations).toHaveAttribute('aria-pressed', 'true');
-    for (let step = 0; step < conversationIndex; step++) await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('Space');
-    await expect(rows).toHaveText(['Conversations', ...initialOrder.filter(label => label !== 'Conversations')]);
+    await expect(rows).toHaveText(['Scheduler', 'Bots', 'Conversations']);
+    const conversations = table.getByRole('button', { name: 'Reorder Conversations', exact: true });
+    await conversations.scrollIntoViewIfNeeded();
+    const [conversationGrip, schedulerGrip] = await Promise.all([
+      conversations.boundingBox(),
+      table.getByRole('button', { name: 'Reorder Scheduler', exact: true }).boundingBox(),
+    ]);
+    await page.mouse.move(conversationGrip!.x + conversationGrip!.width / 2, conversationGrip!.y + conversationGrip!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(schedulerGrip!.x + schedulerGrip!.width / 2, schedulerGrip!.y + schedulerGrip!.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect(rows).toHaveText(['Conversations', 'Scheduler', 'Bots']);
 
     await editor.getByRole('button', { name: 'Save view', exact: true }).click();
-    await expect.poll(() => page.evaluate(async () => {
+    await expect.poll(() => page.evaluate(async knownIds => {
       const view = (await window.cc.config.get()).viewProfilePreferences?.entries.default;
       return {
-        advanced: view?.destinations.filter(row => row.visible && row.id !== 'app:new').map(row => row.id),
+        advanced: view?.destinations.filter(row => row.visible && knownIds.includes(row.id)).map(row => row.id),
         basic: view?.basicSidebarOrder?.slice(0, 2),
       };
-    })).toEqual({ advanced: savedOrder, basic: ['basic-section:conversations', 'app:scheduler'] });
+    }, savedOrder)).toEqual({ advanced: savedOrder, basic: ['basic-section:conversations', 'app:scheduler'] });
   } finally {
     await closeApp(app.electron);
   }

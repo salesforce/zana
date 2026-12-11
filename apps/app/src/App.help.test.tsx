@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ComponentProps } from 'react';
+import { useContext, type ComponentProps } from 'react';
 import type { ApplicationTabs } from './components/ApplicationTabs.js';
+import { OpenPluginLauncher, type PluginLauncher } from './components/plugins/PluginLauncher.js';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { useHelp } from './components/help/HelpProvider.js';
@@ -65,9 +66,17 @@ vi.mock('./components/MobileShellChrome.js', () => ({
   MobileShellReporter: () => null,
   MobileNavDrawer: ({ children, shortcuts, headerStart, enabled }: any) => <>{children}{enabled && <>{headerStart}{shortcuts}</>}</>
 }));
+vi.mock('./components/plugins/PluginLauncher.js', async importOriginal => ({
+  ...await importOriginal<typeof import('./components/plugins/PluginLauncher.js')>(),
+  PluginLauncher: ({ onOpen, onClose }: ComponentProps<typeof PluginLauncher>) => <div role="dialog" aria-label="Open plugin">
+    <button onClick={() => onOpen({ title: 'Reports', pluginName: 'Example', description: '', icon: 'Blocks', href: '/plugins/example/reports' })}>Reports</button>
+    <button onClick={onClose}>Cancel</button>
+  </div>
+}));
 vi.mock('./components/Sidebar.js', () => ({ useSidebarItems: () => ({ items: [], collapsed: false }), Sidebar: () => {
   const help = useHelp(), navigate = useNavigate(), location = useLocation();
-  return <><button onClick={() => help.explore('sidebar')}>Explore project navigation</button>
+  const openPlugin = useContext(OpenPluginLauncher);
+  return <><button onClick={event => openPlugin?.(event.currentTarget, [])}>Open plugin</button><button onClick={() => help.explore('sidebar')}>Explore project navigation</button>
     <output data-testid="location">{location.pathname + location.search}</output>
     <output data-testid="active-hint">{help.activeSurface}</output>
     <button onClick={() => navigate('/?tab=next')}>Change page query</button></>;
@@ -571,6 +580,34 @@ it('switches the tab strip and sidebar to the selected view and opens setup for 
     expect(within(tabs).getByLabelText('View: Default')).toBeTruthy();
     ui.unmount();
   } finally { cleanup(); store.useData.setState(previous); }
+});
+
+it.each(['advanced', 'basic'] as const)('opens a plugin page in a temporary tab from %s', async mode => {
+  const { useApplicationTabs } = await import('./lib/application-tabs.js');
+  const previous = useApplicationTabs.getState();
+  useApplicationTabs.setState({ open: [] });
+  setBasicUiMode(mode);
+  function CurrentPath() { return <output aria-label="Current page">{useLocation().pathname}</output>; }
+  try {
+    render(<MemoryRouter><App /><CurrentPath /></MemoryRouter>);
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Open plugin', exact: true }));
+    open();
+    const dialog = () => within(screen.getByRole('dialog', { name: 'Open plugin' }));
+    fireEvent.click(dialog().getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Open plugin' })).toBeNull();
+    expect(screen.getByLabelText('Current page').textContent).toBe('/');
+    open();
+    fireEvent.click(dialog().getByRole('button', { name: 'Reports' }));
+    await waitFor(() => expect(screen.getByLabelText('Current page').textContent).toBe('/plugins/example/reports'));
+    open();
+    fireEvent.click(dialog().getByRole('button', { name: 'Reports' }));
+    expect(useApplicationTabs.getState().open).toEqual([expect.objectContaining({ kind: 'plugin-page', href: '/plugins/example/reports' })]);
+    expect(document.querySelector('.app-shell')?.getAttribute('data-ui-mode')).toBe(mode);
+    expect(fixtures.drawer).toHaveBeenCalledWith(false);
+  } finally {
+    cleanup();
+    useApplicationTabs.setState(previous);
+  }
 });
 
 it.each(['advanced', 'basic'] as const)('offers customization from the compact %s view picker and closes navigation while editing', async mode => {

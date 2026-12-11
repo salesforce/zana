@@ -54,7 +54,7 @@ function setup({ reverse = false, content = 320, space = 600, neighbor = true, b
   const body = nav.querySelector<HTMLElement>('#bots-body');
   const wrapper = body?.closest<HTMLElement>('.sidebar-section-sortable');
   const divider = nav.querySelector<HTMLElement>('.sidebar-collection-divider')!;
-  Object.defineProperty(nav, 'clientHeight', { value: space });
+  Object.defineProperty(nav, 'clientHeight', { value: space, configurable: true });
   Object.defineProperty(nav.firstElementChild, 'offsetHeight', { value: 30 });
   Object.defineProperty(projectsSection, 'offsetHeight', { value: 300 });
   Object.defineProperty(tree, 'offsetHeight', { value: 240 });
@@ -164,6 +164,20 @@ describe('sidebar collection divider', () => {
     refresh();
     flush();
     expect(nav.hasAttribute('data-sidebar-collection-split')).toBe(false);
+  });
+
+  it.each([false, true])('keeps keyboard endpoints at the new bounds after reflow (reversed: %s)', reverse => {
+    const { divider, nav } = setup({ reverse, content: 800 });
+    fireEvent.keyDown(divider, { key: 'Home' });
+    Object.defineProperty(nav, 'clientHeight', { value: 850 });
+    refresh();
+    flush();
+    expect(divider.getAttribute('aria-valuenow')).toBe(divider.getAttribute('aria-valuemin'));
+    fireEvent.keyDown(divider, { key: 'End' });
+    Object.defineProperty(nav, 'clientHeight', { value: 1000 });
+    refresh();
+    flush();
+    expect(divider.getAttribute('aria-valuenow')).toBe(divider.getAttribute('aria-valuemax'));
   });
 
   it('restores the committed size after a canceled drag', () => {
