@@ -60,7 +60,7 @@ export function nextMeetingSignal(items, now = Date.now()) {
 
 export default function plugin(zcc, deps = {}) {
   const calendar = deps.desktopCalendar ?? desktopCalendar;
-  zcc.ui.registerStarter({
+  zcc.ui?.registerStarter?.({
     id: 'next-meeting',
     title: 'Brief me for my next meeting',
     description: 'Your next Google Calendar event today',
