@@ -505,6 +505,17 @@ describe('openAgentDraft', () => {
     }]);
   });
 
+  it('recognizes an older bot discussion tab when reopened and persists its updated type', () => {
+    const discussion = { kind: 'agent', title: 'Scout · Release plan', threadId: 'topic' } as const;
+    const previous = addClosableTab(emptySecondaryPanelState(), discussion);
+    const reopened = addClosableTab(previous, { ...discussion, botDiscussion: true });
+    expect(reopened.activeId).toBe(previous.activeId);
+    persistSecondaryPanelState('bot-discussion', reopened);
+    expect(loadSecondaryPanelState('bot-discussion').tabs).toEqual([
+      { ...discussion, id: previous.activeId, botDiscussion: true }
+    ]);
+  });
+
   it('never touches a started conversation and never persists the draft', () => {
     const started = addClosableTab(emptySecondaryPanelState(), { kind: 'agent', title: 'Chat', threadId: 't1' });
     const selection = { version: 1 as const, path: 'README.md', text: 'Private snapshot' };

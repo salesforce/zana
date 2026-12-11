@@ -46,7 +46,13 @@ describe('portable profile manifests', () => {
     expect(bundled.profiles.map(p => p.id)).toEqual(['forecast-review', 'release-desk']);
     const starters = viewProfileCatalogSchema.parse(read('marketplace/starter-profiles.json')).profiles;
     const retired = new Set(read('marketplace/retired-starter-views.json'));
-    expect(starters.filter(p => !retired.has(p.provider)).map(p => p.id)).toEqual(['sales', 'support']);
+    const active = starters.filter(p => !retired.has(p.provider));
+    expect(active.map(p => p.id)).toEqual(['sales', 'support', 'fde-cockpit', 'operations']);
+    for (const profile of active) {
+      const agents = profile.destinations.find(row => row.id === 'app:agents');
+      expect(agents?.visible).toBe(true);
+      expect(agents?.basic).toBeUndefined();
+    }
     expect(starters.filter(p => retired.has(p.provider)).map(p => p.id)).toEqual(['fde']);
     expect(read('website/public/marketplace/v1/view-profiles.json')).toEqual(bundled);
   });

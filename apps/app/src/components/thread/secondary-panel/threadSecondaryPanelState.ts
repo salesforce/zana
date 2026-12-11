@@ -52,6 +52,8 @@ export interface ClosableSecondaryTab {
   draftBotReply?: BotReplyDraftSource;
   /** The original Home message of a started bot reply. */
   botReplySourceSeq?: number;
+  /** A Bot Home discussion that started without a specific source message. */
+  botDiscussion?: true;
   /** Agent tab: the view the draft is about, recorded on the thread it starts. */
   draftView?: string;
   /** Bumped whenever `draft` is replaced, so the composer re-seeds its text. */
@@ -165,6 +167,7 @@ function parseTab(value: unknown): ClosableSecondaryTab | null {
     ...(typeof value.threadId === 'string' && value.threadId.length > 0 ? { threadId: value.threadId } : {}),
     ...(typeof value.botReplySourceSeq === 'number' && Number.isSafeInteger(value.botReplySourceSeq) && value.botReplySourceSeq > 0
       ? { botReplySourceSeq: value.botReplySourceSeq } : {}),
+    ...(value.kind === 'agent' && value.botDiscussion === true ? { botDiscussion: true as const } : {}),
     ...(typeof value.moduleId === 'string' ? { moduleId: value.moduleId } : {}),
     ...(typeof value.actionId === 'string' ? { actionId: value.actionId } : {}),
     ...(typeof value.pluginId === 'string' ? { pluginId: value.pluginId } : {}),
@@ -367,7 +370,8 @@ export function addClosableTab(
   if (existing) {
     const nextLine = input.lineNumber !== undefined ? input.lineNumber : existing.lineNumber;
     const refreshPreview = input.kind === 'file-preview' || input.kind === 'storage-preview';
-    if (refreshPreview || nextLine !== existing.lineNumber) {
+    const markBotDiscussion = input.botDiscussion && !existing.botDiscussion;
+    if (refreshPreview || nextLine !== existing.lineNumber || markBotDiscussion) {
       return {
         ...state,
         isOpen: true,
@@ -375,6 +379,7 @@ export function addClosableTab(
         tabs: state.tabs.map((tab) => (tab.id === existing.id ? {
           ...tab,
           lineNumber: nextLine,
+          ...(markBotDiscussion ? { botDiscussion: true } : {}),
           ...(refreshPreview ? { previewRevision: (tab.previewRevision ?? 0) + 1 } : {})
         } : tab))
       };

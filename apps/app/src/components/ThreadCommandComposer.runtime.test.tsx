@@ -248,14 +248,23 @@ describe('Modern composer submission contracts', () => {
     await waitFor(() => expect(checkbox.checked).toBe(true));
   });
 
-  it('posts Basic bot messages inline because Basic hides the toggle', async () => {
+  it('posts Basic bot messages inline by default and allows a one-off threaded send', async () => {
     const prepare = vi.fn(async () => ({ threadId: 'topic' }));
+    const onSent = vi.fn();
     setBasicUiMode('basic');
-    render(composer({ threadedSend: { prepare, onSent: vi.fn() } }));
-    expect(screen.queryByRole('checkbox', { name: 'Reply in thread' })).toBeNull();
+    render(composer({ threadedSend: { prepare, onSent } }));
+    const checkbox = screen.getByRole('checkbox', { name: 'Reply in thread' }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1', expect.any(Array), expect.any(String), expect.any(Object)));
     expect(prepare).not.toHaveBeenCalled();
+    await waitFor(() => expect(checkbox.disabled).toBe(false));
+
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
+    await waitFor(() => expect(onSent).toHaveBeenCalledWith('topic', 'Draft'));
+    expect(h.send).toHaveBeenLastCalledWith('topic', expect.any(Array), 'start', expect.any(Object));
+    expect(checkbox.checked).toBe(false);
   });
 
   it('keeps the checked draft on failure and reuses its topic for a retry', async () => {

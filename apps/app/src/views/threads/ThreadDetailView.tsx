@@ -360,7 +360,7 @@ function ThreadDetailBody({
 
   const openBotReplyPanel = (id: string | undefined, name: string, source?: BotReplySource) => {
     if (!source) {
-      panel.addTab({ kind: 'agent', title: name, threadId: id });
+      panel.addTab({ kind: 'agent', title: name, threadId: id, botDiscussion: true });
       return;
     }
     const tabId = 'bot-reply:' + source.sourceSeq;

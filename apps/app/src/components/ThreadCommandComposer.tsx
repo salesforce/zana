@@ -306,10 +306,10 @@ function ThreadComposerContent({
   const promptHistoryDraftRef = useRef('');
   const promptHistoryHandlerRef = useRef<ComposerKeyInterceptor>(() => false);
   const publicAppUrl = usePublicAppUrl();
-  // Bot conversations start each message as its own discussion; unchecking applies to one message.
-  const [replyInThread, setReplyInThread] = useState(true);
-  // Basic hides the toggle, so its bot chats keep posting inline rather than threading unseen.
-  const threadDestination = replyInThread && !basic ? threadedSend : undefined;
+  // Basic defaults to inline replies and Advanced defaults to a separate discussion.
+  const [replyOverride, setReplyOverride] = useState<boolean>();
+  const replyInThread = replyOverride ?? !basic;
+  const threadDestination = replyInThread ? threadedSend : undefined;
   const topicRequest = useRef<{ revision: number; text: string; id: string } | null>(null);
   const blockedByInteraction = sendBlocked && !threadDestination;
   const displayStatus = draftReply ? 'idle' : currentThread?.runtime?.displayStatus ?? status ?? 'idle';
@@ -678,7 +678,7 @@ function ThreadComposerContent({
       acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
     });
     topicRequest.current = null;
-    if (field.clearIfRevision(revision)) setReplyInThread(true);
+    if (field.clearIfRevision(revision)) setReplyOverride(undefined);
     notifyThreadSubmitted(target.threadId);
     dispatchThreadMessageSent(target.threadId);
     if (currentVoiceOwner.current === voiceOwner) destination.onSent(target.threadId, text);
@@ -730,7 +730,7 @@ function ThreadComposerContent({
           }
         }
         if (field.clearIfRevision(revision)) {
-          setReplyInThread(true);
+          setReplyOverride(undefined);
           if (!targetId) options.resetForNewThread();
         }
         if (targetId) notifyThreadSubmitted(targetId);
@@ -853,8 +853,7 @@ function ThreadComposerContent({
             reasoningLevel: options.reasoningLevel,
             acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
           });
-          // An inline post is a one-off: the next bot message starts a topic again.
-          if (field.clearIfRevision(revision)) setReplyInThread(true);
+          if (field.clearIfRevision(revision)) setReplyOverride(undefined);
           notifyThreadSubmitted(targetId);
           dispatchThreadMessageSent(targetId);
           if (draftReply && currentVoiceOwner.current === voiceOwner) onCreated?.(targetId);
@@ -1359,13 +1358,13 @@ function ThreadComposerContent({
             </>
           )}
         </div>
-        {!basic && <div className="thread-command-composer-meta-end">
-          <PluginComposerMeta
+        {(!basic || threadedSend) && <div className="thread-command-composer-meta-end">
+          {!basic && <PluginComposerMeta
             scope={threadId ? { kind: 'thread', threadId } : { kind: 'new-thread', projectId: projectId ?? null }}
-          />
+          />}
           {threadedSend && <label className="thread-command-reply-toggle">
             <input className="sr-only" type="checkbox" checked={replyInThread} disabled={busy || voiceBusy || Boolean(terminalIntent)}
-              onChange={event => setReplyInThread(event.target.checked)} />
+              onChange={event => setReplyOverride(event.target.checked)} />
             <span className="thread-command-reply-pill">
               {replyInThread ? <Check size={14} aria-hidden="true" /> : <MessageSquare size={14} aria-hidden="true" />}
               Reply in thread

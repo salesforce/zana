@@ -2,7 +2,7 @@
 
 Open your bot from the sidebar. Messages sent from the main composer and the bot’s answers appear in the same conversation, so you can read a quick answer or ask a follow-up there.
 
-In Advanced, **Reply in thread** is on by default in the main composer. Your message appears in Bot Home with a link to the discussion, and the bot answers in the side panel. Turn the toggle off to send one message directly in Bot Home. It turns back on after you send. In Basic, messages post directly in the conversation.
+Use **Reply in thread** in the main composer to start a separate discussion. Your message appears in Bot Home with a link to the discussion, and the bot answers in the side panel. The toggle starts off in Basic and on in Advanced. Changing it applies to the current message. After you send, it returns to the default for your interface.
 
 To dig into a bot answer or a scheduled update, hover over it and choose **Reply in thread** beside the sender’s name. You can also tab to the toolbar. On touch screens, the toolbar is always visible. Use **Copy message** to copy the text, or open **More message actions** for options such as copying the message link, forking from the message, and actions provided by your installed plugins.
 
