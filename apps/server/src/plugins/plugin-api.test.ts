@@ -1033,6 +1033,24 @@ describe('plugin CLI, HTTP, events, and sdk', () => {
     }
   });
 
+  it('registers conversation starters, replacing a repeated id and rejecting invalid ones', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-api-starters-'));
+    try {
+      const handle = createPluginApi('demo', dir);
+      handle.api.ui.registerStarter({ id: 'reviews', title: 'Old', prompt: 'p' });
+      handle.api.ui.registerStarter({ id: 'reviews', title: 'Catch up on my reviews', prompt: 'p', order: 5 });
+      handle.api.ui.registerStarter({ id: 'meeting', title: 'Brief me', prompt: 'q' });
+      expect(handle.starters.map(row => [row.id, row.title, row.order])).toEqual([
+        ['reviews', 'Catch up on my reviews', 5],
+        ['meeting', 'Brief me', 100]
+      ]);
+      expect(() => handle.api.ui.registerStarter({ id: 'bad id', title: 't', prompt: 'p' })).toThrow(/invalid starter id/);
+      await handle.dispose();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('registers project tab availability with replace-by-tabId semantics', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'zcc-plugin-api-tabavail-'));
     try {

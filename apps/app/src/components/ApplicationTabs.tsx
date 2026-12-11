@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { usePersistedTabBucket } from '../hooks/usePersistedTabBucket.js';
+import { resolveIcon } from '../lib/resolveIcon.js';
+import { pluginPathMatches } from '../lib/plugin-tab-route.js';
 import type { Project } from '@zana-ai/zcc-domain/product';
 import {
   FolderPlus,
@@ -70,13 +72,15 @@ export function ApplicationTabs({
   project,
   leading,
   profileHome,
-  profileId
+  profileId,
+  pluginPagesOnly = false
 }: {
   includeThreads?: boolean;
   project?: Project | null;
   leading?: ReactNode;
   profileHome?: string;
   profileId?: string;
+  pluginPagesOnly?: boolean;
 }) {
   const route = useRouteState();
   const location = useLocation();
@@ -216,7 +220,7 @@ export function ApplicationTabs({
           )
         : tab.kind === 'setup'
           ? setupPath(tab.setupId)
-          : (pluginTabPath(tab) ?? currentPath.current);
+          : tab.kind === 'plugin-page' ? tab.href : (pluginTabPath(tab) ?? currentPath.current);
   // Opening a pinned item happens under the project it was pinned in.
   const selectPluginProject = (tab: PluginApplicationTab) => {
     resolve(tab);
@@ -225,13 +229,13 @@ export function ApplicationTabs({
   };
   const activate = (tab: ApplicationTab) => {
     if (tab.kind === 'plugin') selectPluginProject(tab);
-    void navigate(path(tab));
+    void navigate(path(tab), tab.kind === 'plugin-page' ? { state: { viewProfileId: profileId } } : undefined);
   };
   const beginPaneDrag = (id: string) => {
     const workspace = document.querySelector<HTMLElement>('.split-workspace');
     if (!workspace || isCompactViewport() || getBasicUiMode() === 'basic') return;
     const tab = open.find((row) => applicationTabId(row) === id);
-    if (!tab || tab.kind === 'setup') return;
+    if (!tab || tab.kind === 'setup' || tab.kind === 'plugin-page') return;
     // Use the destination's route scope, even if this tab was originally
     // opened via a project rail and is now being dragged onto a global view.
     const { scopeKey } = useSplitWorkspace.getState();
@@ -302,6 +306,7 @@ export function ApplicationTabs({
     );
   };
   const views = open.flatMap((tab): ApplicationTabView[] => {
+    if (pluginPagesOnly && tab.kind !== 'plugin-page') return [];
     const id = applicationTabId(tab);
     if (tab.kind === 'setup') {
       const page = setups.find((page) => page.id === tab.setupId);
@@ -328,6 +333,14 @@ export function ApplicationTabs({
           actions: []
         }
       ];
+    }
+    if (tab.kind === 'plugin-page') {
+      const Icon = resolveIcon(tab.icon);
+      return [{
+        id, kind: tab.kind, title: tab.title, label: tab.title, context: '',
+        active: pluginPathMatches(tab.href, location.pathname), busy: false,
+        closeHint: 'Close plugin tab', icon: <Icon size={13} aria-hidden="true" />, actions: []
+      }];
     }
     if (tab.kind === 'plugin') {
       if (!validPlugin(tab)) return [];
@@ -523,7 +536,7 @@ export function ApplicationTabs({
           `${busy === 1 ? '1 tab stays' : `${busy} tabs stay`} open while setup is in progress`
         );
   };
-  const projectButton = project ? <TitlebarProjectButton key={project.id} project={project} /> : undefined;
+  const projectButton = project && !pluginPagesOnly ? <TitlebarProjectButton key={project.id} project={project} /> : undefined;
   return (
     <ApplicationTabBar
       tabs={views}
@@ -535,7 +548,7 @@ export function ApplicationTabs({
       onMove={(id, to) => useApplicationTabs.getState().moveTab(id, to)}
       locationKey={location.pathname + location.search + location.hash}
       onNewThread={
-        includeThreads
+        includeThreads && !pluginPagesOnly
           ? () =>
               void navigate(
                 getNewThreadRoutePath(
@@ -545,7 +558,7 @@ export function ApplicationTabs({
           : undefined
       }
       onReopen={
-        lastClosed
+        lastClosed && !pluginPagesOnly
           ? () => {
               const refusal = useApplicationTabs.getState().openTab(lastClosed);
               if (refusal && refusal !== 'invalid')

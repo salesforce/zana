@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bot as BotIcon, UserRound, MessageSquare } from 'lucide-react';
 import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
 import type { TimelineRow } from '@zana-ai/zcc-server-contract';
@@ -7,11 +7,16 @@ import type { BotReplySource } from '../../components/thread/secondary-panel/Bot
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
 import { subscribeProductEvent } from '../../lib/product-ws.js';
 import { createCoalescedRunner } from '../../lib/coalesced-runner.js';
-import { product } from '../../lib/product-client.js';
 import { useThreads } from '../../thread-store.js';
 import { ZanaIcon } from '../../components/icons/ZanaIcon.js';
 
-interface Post {
+type ReplySummary = {
+  replies?: number;
+  partialCount?: boolean;
+  participants?: Array<'bot' | 'user'>;
+};
+
+interface Post extends ReplySummary {
   id: string;
   at?: number;
   author: 'bot' | 'user';
@@ -19,20 +24,16 @@ interface Post {
   threadId?: string;
   noticeSeq?: number;
   sourceSeq?: number;
-  replies?: number;
   lastAnswerSeq?: number;
-  partialCount?: boolean;
-  participants?: Array<'bot' | 'user'>;
   imagePaths?: string[];
 }
 type Identity = { id: string; name: string; color?: string; home?: boolean; isPrimaryAssistant?: true };
 type Feed = {
   posts: Post[];
   more: boolean;
-  threadsBySource?: Array<{ sourceSeq: number; threadId: string; lastAnswerSeq: number }>;
+  threadsBySource?: Array<ReplySummary & { sourceSeq: number; threadId: string; lastAnswerSeq: number }>;
 };
 type ConversationRow = Extract<ThreadTimelineViewRow, { kind: 'conversation' }>;
-const replyLabel = 'Continue in thread';
 const empty: Feed = { posts: [], more: false };
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -128,14 +129,27 @@ export function useBotConversation(
     } finally { opening.current = false; }
   }
 
-  async function sendReply(sourceSeq: number, text: string) {
+  async function prepareReply(sourceSeq: number) {
     if (!bot) throw new Error('The bot conversation is still loading.');
-    const { threadId: topicId } = await callPluginRpc('bots', 'replySource', {
+    const target = await callPluginRpc('bots', 'replySource', {
       bot: bot.id, threadId, sourceSeq, prepare: true
-    }) as { threadId: string };
-    await product.threads.send(topicId, text, 'queue-if-active');
-    return topicId;
+    }) as { threadId?: string } | null;
+    if (!target?.threadId) throw new Error('Could not open the reply thread.');
+    return target.threadId;
   }
+
+  const threadedSend = bot ? {
+    async prepare(requestId: string, text: string, imagePaths: string[]) {
+      const target = await callPluginRpc('bots', 'prepareConversationPost', {
+        threadId, requestId, text, imagePaths, threaded: true
+      }) as { threadId: string; submitted?: boolean } | null;
+      if (!target?.threadId || target.threadId === threadId) throw new Error('Could not open a reply thread.');
+      return target;
+    },
+    onSent(id: string, text: string) {
+      if (currentThread.current === threadId) open(id, bot.name + ' · ' + (text.trim().slice(0, 60) || 'Attachment'));
+    }
+  } : undefined;
 
   const byId = useMemo(() => new Map(feed.posts.map(post => ['bot-post/' + post.id, post])), [feed.posts]);
   const bySource = useMemo(() => new Map(feed.threadsBySource?.map(reply => [reply.sourceSeq, reply])), [feed.threadsBySource]);
@@ -149,13 +163,13 @@ export function useBotConversation(
     const post = byId.get(row.id);
     const sourceSeq = post?.noticeSeq ?? row.sourceSeqEnd;
     const link = bySource.get(sourceSeq);
-    return { post, sourceSeq, topicId: post?.threadId ?? link?.threadId,
+    return { post, link, sourceSeq, topicId: post?.threadId ?? link?.threadId,
       lastAnswerSeq: post?.lastAnswerSeq ?? link?.lastAnswerSeq ?? 0, text: post?.text ?? row.text };
   }
 
-  const header = (row: ConversationRow, firstOfDay: boolean, streaming: boolean) => {
+  const header = (row: ConversationRow, firstOfDay: boolean, toolbar?: ReactNode) => {
     if (!bot || (row.role === 'user' && (row.initiator !== 'user' || row.messageSource))) return null;
-    const { post, sourceSeq, topicId, text } = discussion(row);
+    const post = byId.get(row.id);
     const author = post?.author ?? (row.role === 'assistant' ? 'bot' : 'user');
     const at = row.createdAt;
     return <>
@@ -164,39 +178,40 @@ export function useBotConversation(
         <AuthorAvatar author={author} bot={bot}/>
         <strong>{author === 'user' ? 'You' : bot.name}</strong>
         {at > 0 && <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{timeFormat.format(at)}</time>}
-        {row.role === 'assistant' && !streaming && !topicId && sourceSeq > 0 && text.trim() &&
-          <button type="button" className="bot-start-reply thread-message-action" aria-label={replyLabel}
-            onClick={() => void show(text, sourceSeq)}>
-            <MessageSquare size={16} aria-hidden="true"/>
-            <span className="bot-reply-tooltip" aria-hidden="true">{replyLabel}</span>
-          </button>}
+        {toolbar}
       </div>
     </>;
   };
+  const reply = (row: ConversationRow) => {
+    if (!bot || row.role !== 'assistant') return undefined;
+    const { sourceSeq, topicId, text } = discussion(row);
+    if (!topicId && (sourceSeq <= 0 || !text.trim())) return undefined;
+    return () => { void show(text, sourceSeq, topicId); };
+  };
   const actions = (row: ConversationRow) => {
     if (!bot) return null;
-    const { post, sourceSeq, topicId, lastAnswerSeq, text } = discussion(row);
+    const { post, link, sourceSeq, topicId, lastAnswerSeq, text } = discussion(row);
     if (!topicId) return null;
     const topic = topics.get(topicId);
     const working = topic?.status === 'starting' || topic?.status === 'active';
     const unread = !!topic && lastAnswerSeq > (topic.lastReadSeq ?? 0);
-    const count = post?.replies ?? 0;
-    const legacy = post && post.sourceSeq === undefined;
-    const countLabel = count + (post?.partialCount ? '+' : '') + (count === 1 && !post?.partialCount ? ' reply' : ' replies');
+    const summary = post?.threadId ? post : link;
+    const { replies: count = 0, partialCount, participants = [] } = summary ?? {};
+    const countLabel = count + (partialCount ? '+' : '') + (count === 1 && !partialCount ? ' reply' : ' replies');
     const openThread = () => void show(text, sourceSeq, topicId);
     return <div className="bot-thread-replies">
-      <button type="button" onClick={openThread} aria-description={post?.participants?.length
-        ? 'Replies from ' + post.participants.map(author => author === 'bot' ? bot.name : 'you').join(' and ') : undefined}>
-        {legacy && post.participants?.length
-          ? <span className="bot-reply-participants">{post.participants.map(author => <AuthorAvatar key={author} author={author} bot={bot}/>)}</span>
+      <button type="button" onClick={openThread} aria-description={participants.length > 0
+        ? 'Replies from ' + participants.map(author => author === 'bot' ? bot.name : 'you').join(' and ') : undefined}>
+        {participants.length > 0
+          ? <span className="bot-reply-participants">{participants.map(author => <AuthorAvatar key={author} author={author} bot={bot}/>)}</span>
           : <MessageSquare size={14} />}
-        <span>{legacy && count > 0 ? countLabel : 'View thread'}</span>
+        <span>{count > 0 ? countLabel : 'View thread'}</span>
       </button>
       {working && <span className="bot-reply-working" role="status">{bot.name} is replying…</span>}
       {unread && <button type="button" className="bot-reply-unread" aria-label="Open unread replies" onClick={openThread}>Unread</button>}
     </div>;
   };
-  return { bot, isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, actions, sendReply, controls: <>
+  return { bot, isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, controls: <>
     {error && <p role="alert">{error} <button onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</button></p>}
     {feed.more && <button type="button" onClick={() => setLimit(value => value + 20)}>Show older posts</button>}
   </> };

@@ -42,9 +42,10 @@ vi.mock('../Sidebar.js', async importOriginal => ({ PluginSidebarSection: (await
   {kind:'row',id:'conversation-history',label:'History',to:'#',active:false,onClick:(e: {preventDefault():void}) => { e.preventDefault(); mocks.history(undefined); }}
 ] }) }));
 vi.mock('../listpane/ProjectsList.js', () => ({ ProjectsList: () => <section aria-label="Machines">Native project tree</section> }));
-vi.mock('../SidebarRail.js', async importOriginal => ({ ...await importOriginal<typeof import('../SidebarRail.js')>(), SidebarRail: ({items,profileNavigation, navAriaLabel}: {
-  items: import('../SidebarRail.js').SidebarRailItem[];profileNavigation:import('../SidebarRail.js').ProfileRailPreferences;navAriaLabel:string
+vi.mock('../SidebarRail.js', async importOriginal => ({ ...await importOriginal<typeof import('../SidebarRail.js')>(), SidebarRail: ({items,profileNavigation, navAriaLabel, header}: {
+  items: import('../SidebarRail.js').SidebarRailItem[];profileNavigation:import('../SidebarRail.js').ProfileRailPreferences;navAriaLabel:string;header?: React.ReactNode
 }) => <nav aria-label={navAriaLabel}>
+  {header}
   {items.filter(row => !profileNavigation.hidden.includes(row.id)).map(row => row.kind === 'section' ? <div key={row.id} data-sidebar-section-id={row.id}>{row.node}</div> :
     <a href={row.to} key={row.id} onClick={e=>row.onClick?.(e)}>{row.label}</a>)}
   <button onClick={profileNavigation.customize}>Rail editor</button>
@@ -59,8 +60,8 @@ const sales: PluginNavPanelRegistration = { pluginId:'salesforce',id:'sales',tit
   }
 };
 const mount = (href='/agents', enabled=true, ready=true) => render(<MemoryRouter initialEntries={[href]}><Harness enabled={enabled} ready={ready}/></MemoryRouter>);
-function Harness({enabled,ready}: {enabled:boolean;ready:boolean}) {
-  const shell=useWorkModes(enabled,ready); const location=useLocation(); const navigate=useNavigate();
+function Harness({enabled,ready,launchedPage}: {enabled:boolean;ready:boolean;launchedPage?:boolean}) {
+  const shell=useWorkModes(enabled,ready,false,launchedPage); const location=useLocation(); const navigate=useNavigate();
   return <><WorkModeMenu {...shell}/><WorkModeEditor {...shell}/>{shell.useProfileRail&&<WorkModeSidebar shell={shell} railVariant="expanded"/>}
     {shell.showSetup&&<ProfileSetup shell={shell}/>}
     <output data-testid="path">{location.pathname+location.search}</output><output data-testid="profile">{shell.profile.name}</output>
@@ -72,6 +73,43 @@ const click=(name:string)=>fireEvent.click(button(name));
 async function path(href:string) { await waitFor(()=> expect(screen.getByTestId('path').textContent).toBe(href)); }
 beforeEach(()=>{ localStorage.clear();sessionStorage.clear();mocks.collapsed=false;mocks.panels=[sales];mocks.connections.mockReset().mockResolvedValue([{id:'test-org',label:'Test org'}]); });
 afterEach(cleanup);
+
+it('opens the primary assistant from the top of a personal View and keeps that View selected', async () => {
+  const personal = { ...DEFAULT_VIEW, id: 'personal', name: 'Personal', home: 'app:agents' };
+  saveViewProfile(personal);
+  const open = vi.fn().mockResolvedValue('shared-conversation');
+  mocks.panels.push({
+    id: 'bots', pluginId: 'example', title: 'Bots', icon: 'Bot', generation: 1, component: () => null,
+    experimental_profileBots: { open, list: async () => [
+      { id: 'helper', name: 'Helper', projectId: 'p1' },
+      { id: 'primary', name: 'Zana', projectId: 'p1', primaryInBasic: true, mainThreadId: 'shared-conversation' }
+    ] }
+  });
+  render(<MemoryRouter initialEntries={[{ pathname: '/agents', state: { viewProfileId: personal.id } }]}>
+    <Harness enabled ready />
+  </MemoryRouter>);
+  const sidebar = await screen.findByRole('navigation', { name: 'Personal navigation' });
+  const assistant = await within(sidebar).findByRole('button', { name: 'Zana', description: 'Your super agent', exact: true });
+  expect(sidebar.firstElementChild).toBe(assistant);
+  fireEvent.click(assistant);
+  await path('/threads/shared-conversation');
+  expect(open).toHaveBeenCalledWith('example', 'primary');
+  expect(assistant.getAttribute('aria-current')).toBe('page');
+  expect(screen.getByTestId('profile').textContent).toBe('Personal');
+});
+
+it('keeps a foreign plugin page open in a personal View without saving it as the View location', async () => {
+  const personal = { ...DEFAULT_VIEW, id: 'personal', name: 'Personal', home: 'app:agents' };
+  saveViewProfile(personal);
+  rememberProfileLocation(personal.id, '/agents');
+  const pathname = '/plugins/salesforce/sales/pipeline';
+  render(<MemoryRouter initialEntries={[{ pathname, state: { viewProfileId: personal.id } }]}>
+    <Harness enabled ready launchedPage />
+  </MemoryRouter>);
+  await path(pathname);
+  expect(await screen.findByLabelText('View: Personal')).toBeTruthy();
+  expect(profileLocation(personal.id)).toBe('/agents');
+});
 
 it('keeps the page open in Default when a legacy window upgrades from a Salesforce View', async () => {
   sessionStorage.setItem('zcc.current-view-profile.v1', 'salesforce/sales');

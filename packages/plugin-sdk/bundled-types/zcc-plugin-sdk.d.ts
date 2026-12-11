@@ -14,6 +14,41 @@ declare module '@zana-ai/zcc-plugin-sdk' {
   export type { PluginViewProfileBinding, PluginWorkModeRegistration, PluginWorkModeSidebarProps, PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk/app';
   export type { PluginNotificationSoundProviderRegistration, PluginCliAgentTerminalProps, PluginCliAgentTerminalRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
 
+/** Live context for a conversation starter, e.g. `{ value: '5', label: 'reviews waiting on you' }`. */
+export interface PluginStarterSignal {
+  /** Short headline, such as a count or a time. Trimmed to 16 characters. */
+  value: string;
+  /** What the value means. Trimmed to 80 characters. */
+  label: string;
+  /** Something is waiting on the user. The app marks the card. */
+  attention?: boolean;
+}
+
+export interface PluginStarterContext {
+  projectId: string | null;
+  /** Aborted when the host stops waiting (about three seconds). */
+  signal: AbortSignal;
+}
+
+export interface PluginStarterRegistration {
+  /** Unique within this plugin: [a-zA-Z0-9_-]+. */
+  id: string;
+  title: string;
+  description?: string;
+  /** Text placed in the composer. The user can edit it before sending. */
+  prompt: string;
+  /** Lucide icon name, such as `GitPullRequest`. */
+  icon?: string;
+  /** Source names shown on the card, such as "GitHub". */
+  sources?: readonly string[];
+  /** Lower values appear first. Default 100. */
+  order?: number;
+  /** Return false to hide the starter, for example while a source is disconnected. */
+  available?(ctx: PluginStarterContext): boolean | Promise<boolean>;
+  /** Live context. Return null to show the starter without a signal. */
+  signal?(ctx: PluginStarterContext): PluginStarterSignal | null | undefined | Promise<PluginStarterSignal | null | undefined>;
+}
+
 /** A JSON-safe path segment reported by a Standard Schema validation issue. */
 export type PluginRpcIssuePathSegment = string | number;
 
@@ -831,6 +866,12 @@ export interface PluginSdkProjectMachine {
           | Promise<Array<{ id: string; label: string; insertText?: string }>>;
         resolve(itemId: string): { context: string } | Promise<{ context: string }>;
       }): void;
+      /**
+       * Suggest a way to start a conversation, shown under the composer of an empty conversation.
+       * Picking it fills the composer with `prompt`; it never sends. `signal` adds live context such as
+       * a count; it must answer within about three seconds and is cached for a minute.
+       */
+      registerStarter(registration: PluginStarterRegistration): void;
     };
     readonly status: { needsConfiguration(message: string): void; configured(): void };
     readonly sdk: {
@@ -999,7 +1040,7 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     name: string;
     projectId: string;
     color?: string;
-    /** Offer this bot above New chat in the global Basic sidebar. */
+    /** Offer this bot as the primary assistant at the top of the main sidebar in Basic and Advanced. */
     primaryInBasic?: boolean;
     mainThreadId?: string;
     /** Stable template identity within this contributor's namespace. */

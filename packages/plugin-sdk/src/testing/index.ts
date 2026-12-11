@@ -13,6 +13,7 @@ import { normalizePluginDatabaseBackupOptions, PluginDatabaseBackupError, type P
 import type { PluginServicesRegistry, PluginInvitationStatus, PluginPeerLink, PluginApprovalRequest } from '../server.js';
 import { enforcePluginCliOutputLimit } from '../server.js';
 import { normalizeRegisteredAgentTool } from '../internal/host-policy.js';
+import { normalizeStarterRegistration, type PluginStarterRegistration } from '../starter-contract.js';
 
 export { scanPublicSdkOnly as experimental_scanPublicSdkOnly } from './public-sdk-only.js';
 export type {
@@ -59,6 +60,8 @@ export interface FakePluginHarness {
     agentTools: import('../server.js').PluginAgentToolRecord[];
   };
   mentionProviders: import('../server.js').PluginMentionProviderRegistration[];
+  /** Normalized `zcc.ui.registerStarter` registrations; a repeated id replaces the earlier one. */
+  starters: PluginStarterRegistration[];
   projectTabAvailability: import('../server.js').PluginProjectTabAvailabilityRegistration[];
   agentConfigurers: Array<
     (
@@ -286,6 +289,7 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
   const providers: FakePluginHarness['providers'] = [];
   const ptyHarnesses: FakePluginHarness['ptyHarnesses'] = [];
   const mentionProviders: FakePluginHarness['mentionProviders'] = [];
+  const starters: PluginStarterRegistration[] = [];
   const projectTabAvailability: FakePluginHarness['projectTabAvailability'] = [];
   const agentConfigurers: FakePluginHarness['agentConfigurers'] = [];
   const agentTools: import('../server.js').PluginAgentToolRecord[] = [];
@@ -991,6 +995,13 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
         assertLive();
         mentionProviders.push(registration);
       },
+      registerStarter(registration) {
+        assertLive();
+        const starter = normalizeStarterRegistration(registration);
+        const index = starters.findIndex((row) => row.id === starter.id);
+        if (index >= 0) starters[index] = starter;
+        else starters.push(starter);
+      },
       registerProjectTabAvailability(registration) {
         assertLive();
         const index = projectTabAvailability.findIndex((row) => row.tabId === registration.tabId);
@@ -1080,6 +1091,7 @@ export function createFakePluginHost(options?: FakePluginHostOptions): FakePlugi
       return { providerRegistrations: providers, agentTools };
     },
     mentionProviders,
+    starters,
     projectTabAvailability,
     agentConfigurers,
     remoteEnvironment: {

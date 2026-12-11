@@ -851,11 +851,17 @@ test('Basic mobile navigation collapses conversations, filters projects and alig
       await page.getByRole('dialog', { name: 'Navigation' }).getByRole('button', { name: 'Close navigation' }).tap();
       await launcher.tap();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      const searchButton = chats.getByRole('button', { name: 'Search chats', exact: true });
       const search = page.getByRole('searchbox', { name: 'Search chats' });
+      await expect(search).toHaveCount(0);
+      await expect(searchButton).toHaveCSS('width', '44px');
+      await searchButton.tap();
+      await expect(search).toBeFocused();
       await search.fill('responsive');
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(row).toBeVisible();
-      await search.clear();
+      await chats.getByRole('button', { name: 'Close chat search' }).tap();
+      await expect(search).toHaveCount(0);
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await toggle.tap();
       await filters.click();

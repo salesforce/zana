@@ -14,6 +14,41 @@ declare module '@zana-ai/zcc-plugin-sdk' {
   export type { PluginViewProfileBinding, PluginWorkModeRegistration, PluginWorkModeSidebarProps, PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk/app';
   export type { PluginNotificationSoundProviderRegistration, PluginCliAgentTerminalProps, PluginCliAgentTerminalRegistration, PluginAgentsViewProps, PluginFleetMember, PluginFleetSchedule, PluginFleetExecution } from '@zana-ai/zcc-plugin-sdk/app';
 
+/** Live context for a conversation starter, e.g. `{ value: '5', label: 'reviews waiting on you' }`. */
+export interface PluginStarterSignal {
+  /** Short headline, such as a count or a time. Trimmed to 16 characters. */
+  value: string;
+  /** What the value means. Trimmed to 80 characters. */
+  label: string;
+  /** Something is waiting on the user. The app marks the card. */
+  attention?: boolean;
+}
+
+export interface PluginStarterContext {
+  projectId: string | null;
+  /** Aborted when the host stops waiting (about three seconds). */
+  signal: AbortSignal;
+}
+
+export interface PluginStarterRegistration {
+  /** Unique within this plugin: [a-zA-Z0-9_-]+. */
+  id: string;
+  title: string;
+  description?: string;
+  /** Text placed in the composer. The user can edit it before sending. */
+  prompt: string;
+  /** Lucide icon name, such as `GitPullRequest`. */
+  icon?: string;
+  /** Source names shown on the card, such as "GitHub". */
+  sources?: readonly string[];
+  /** Lower values appear first. Default 100. */
+  order?: number;
+  /** Return false to hide the starter, for example while a source is disconnected. */
+  available?(ctx: PluginStarterContext): boolean | Promise<boolean>;
+  /** Live context. Return null to show the starter without a signal. */
+  signal?(ctx: PluginStarterContext): PluginStarterSignal | null | undefined | Promise<PluginStarterSignal | null | undefined>;
+}
+
 /** A JSON-safe path segment reported by a Standard Schema validation issue. */
 export type PluginRpcIssuePathSegment = string | number;
 
@@ -660,6 +695,8 @@ export interface PluginSdkProjectMachine {
       };
     };
     readonly http: {
+      /** Loopback URL for a route registered by this plugin, when the product server is listening. */
+      localUrl?(path: string): string | null;
       route(
         method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
         path: string,
@@ -829,6 +866,12 @@ export interface PluginSdkProjectMachine {
           | Promise<Array<{ id: string; label: string; insertText?: string }>>;
         resolve(itemId: string): { context: string } | Promise<{ context: string }>;
       }): void;
+      /**
+       * Suggest a way to start a conversation, shown under the composer of an empty conversation.
+       * Picking it fills the composer with `prompt`; it never sends. `signal` adds live context such as
+       * a count; it must answer within about three seconds and is cached for a minute.
+       */
+      registerStarter(registration: PluginStarterRegistration): void;
     };
     readonly status: { needsConfiguration(message: string): void; configured(): void };
     readonly sdk: {
@@ -991,10 +1034,15 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
   }
 
   export interface PluginProfileBot {
+    /** Home and reply threads already represented in this bot’s conversation. */
+    conversationThreadIds?: readonly string[];
     id: string;
     name: string;
     projectId: string;
     color?: string;
+    /** Offer this bot as the primary assistant at the top of the main sidebar in Basic and Advanced. */
+    primaryInBasic?: boolean;
+    mainThreadId?: string;
     /** Stable template identity within this contributor's namespace. */
     templateKey?: string;
     suggestedProfiles?: readonly string[];
@@ -1034,6 +1082,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     destinations?: readonly { id: string; label: string; icon?: string; visible?: boolean }[];
     destinationPath?(id: string, connectionId?: string): string;
     destinationForPath?(subPath: string): string | readonly string[] | undefined;
+    /** Destination to open in Basic by default. A saved View can override it. */
+    basicHome?: string;
     listConnections?(pluginId: string): Promise<readonly { id: string; label: string }[]>;
   }
   export interface PluginNavPanelRegistration {
@@ -1051,9 +1101,11 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     experimental_sidebarSection?: import('react').ComponentType<PluginSidebarSectionProps>;
     experimental_activityPanel?: import('react').ComponentType<PluginActivityPanelProps>;
     experimental_workMode?: PluginWorkModeRegistration;
+    /** Offers this page as the Basic home for an existing View ID with no saved home. */
+    experimental_basicHomeFor?: string;
     experimental_profileBots?: PluginProfileBotDirectory;
   }
-  export interface BasicSidebarSectionProps {
+  export interface BasicSidebarSectionProps extends Pick<PluginSidebarSectionProps, 'dragHandle' | 'onNavigate' | 'viewPins'> {
     searchQuery: string;
     compact?: boolean;
     activeThreadId: string | null;
@@ -1062,6 +1114,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     registerThreads(threadIds: readonly string[]): () => void;
   }
   export interface PluginSidebarSectionProps {
+    /** Active view pins use the ids returned by the contributor’s profile directory. */
+    viewPins?: { ids: readonly string[]; canAdd: boolean; set(id: string, pinned: boolean): void; edit(): void };
     activeThreadId: string | null;
     openThread(threadId: string): void;
     panelLink: import('react').ReactNode;
@@ -1194,6 +1248,8 @@ declare module '@zana-ai/zcc-plugin-sdk/app' {
     openPanelAgent(options: ZccPanelAgentOptions): boolean;
     /** Open one of this plugin's `threadPanelAction` tabs in this page's side panel. False when there is no side panel or the action does not match. */
     openPanelTool?(options: ZccPanelToolOptions): boolean;
+    /** Open an HTTP(S) URL in the owning page's desktop browser panel. False when no browser can handle it. */
+    openPanelBrowser?(url: string): boolean;
     /** Select the resource whose independent host side panel this page displays. Null restores the page default. */
     setPanelScope?(scope: ZccPanelScope | null): void;
     /** Pin an item of this page as a top-bar tab. Call only from a click or key handler (needs user activation). `itemKey` is also the route `subPath` and the `setPanelScope` id. False without a gesture, for invalid input, an unknown project, over the caps (20 total, 10 per plugin) or in a plugin view window. */

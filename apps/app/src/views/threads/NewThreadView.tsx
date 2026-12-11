@@ -53,6 +53,7 @@ export function NewThreadView({ project: projectProp }: { project?: Project } = 
               autoFocus={seed.focusPrompt}
               onCreated={onCreated}
               onAgentCreated={onAgentCreated}
+              starters
             />
             <div className="basic-new-thread-actions" hidden={basic} inert={basic || undefined}><PluginNewThreadActions projectId={project?.id ?? null} /></div>
           </div>

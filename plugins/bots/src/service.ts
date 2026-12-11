@@ -408,22 +408,25 @@ export class BotService {
     });
   }
 
-  async prepareConversationPost(threadId: string, requestId: unknown, text: unknown, imagePaths: unknown) {
+  async prepareConversationPost(threadId: string, requestId: unknown, text: unknown, imagePaths: unknown, threaded = false) {
     const bot = this.botForMainThread(threadId);
     if (!bot) throw new BotValidationError('Open the bot Home conversation to start a post.');
-    const projects = await this.zcc.sdk.projects.list();
-    const project = projects.find(row => row.id === bot.projectId);
-    const local = project?.executionMachines?.find(machine => machine.isDefault);
-    // Older and remote hosts still accept the original Home composer input.
-    if (!project?.local || !local || (bot.hostId && bot.hostId !== local.id)) return { threadId };
+    if (!threaded) {
+      const projects = await this.zcc.sdk.projects.list();
+      const project = projects.find(row => row.id === bot.projectId);
+      const local = project?.executionMachines?.find(machine => machine.isDefault);
+      if (!project?.local || !local || (bot.hostId && bot.hostId !== local.id)) return { threadId };
+    }
     const images = Array.isArray(imagePaths) ? imagePaths.filter((path): path is string => typeof path === 'string').slice(0, 32) : undefined;
-    return this.openConversationPost(bot.id, requestId, text, undefined, false, {imagePaths: images});
+    return this.openConversationPost(bot.id, requestId, text, undefined, false, { imagePaths: images, threaded, home: threadId });
   }
 
-  async openConversationPost(ref: string, requestId: unknown, text?: unknown, noticeSeq?: unknown, noticeRequest = false, nativePost?: { imagePaths?: string[] }) {
+  async openConversationPost(ref: string, requestId: unknown, text?: unknown, noticeSeq?: unknown, noticeRequest = false,
+    nativePost?: { imagePaths?: string[]; threaded: boolean; home: string }) {
     const target = await this.requireBot(ref);
     return this.serialize(target.id, async () => {
       const bot = await this.requireBot(target.id);
+      if (nativePost && bot.mainThreadId !== nativePost.home) throw new BotValidationError('Open the current bot Home conversation to start a post.');
       let root: FeedRoot;
       let at = this.now();
       if (noticeRequest) {
@@ -440,10 +443,12 @@ export class BotService {
           at = notice.at ?? at;
         }
       } else {
-        root = { author: 'user', text: validatePrompt(text, 'message'), ...(nativePost?.imagePaths?.length && { imagePaths: nativePost.imagePaths }) };
+        const message = nativePost?.threaded && typeof text === 'string' && !text.trim() ? 'Attachment' : text;
+        root = { author: 'user', text: validatePrompt(message, 'message'), ...(nativePost?.imagePaths?.length && { imagePaths: nativePost.imagePaths }) };
       }
       const title = replyTitle(root.text);
-      const result = await createTopic(this.zcc.sdk, this.zcc.pluginId, this.store, bot, requestId, title, at, root, !!nativePost);
+      const execution = nativePost?.threaded ? await this.executionTarget(bot) : undefined;
+      const result = await createTopic(this.zcc.sdk, this.zcc.pluginId, this.store, bot, requestId, title, at, root, !!nativePost, execution);
       if (nativePost && bot.topics?.some(topic => topic.threadId === result.threadId)) {
         const events = await this.zcc.sdk.threads.events.list({ threadId: result.threadId, types: ['turn/input/accepted', 'client/turn/requested'], limit: 1 });
         if (events.length) return { ...result, submitted: true };

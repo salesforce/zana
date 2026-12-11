@@ -468,6 +468,29 @@ describe('PluginService', () => {
     ).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/not running/) });
   });
 
+  it('lists conversation starters from running plugins and drops them when disabled', async () => {
+    const dataDir = root();
+    const pluginDir = writePlugin(
+      join(root(), 'starters'),
+      'starters',
+      `export default function plugin(zcc) {
+        zcc.ui.registerStarter({ id: 'reviews', title: 'Catch up on my reviews', prompt: 'Review', order: 1,
+          signal: ({ projectId }) => ({ value: '2', label: 'for ' + projectId }) });
+        zcc.ui.registerStarter({ id: 'hidden', title: 'Hidden', prompt: 'x', available: () => false });
+        zcc.ui.registerStarter({ id: 'broken', title: 'Broken', prompt: 'y', order: 2, signal: () => { throw new Error('offline'); } });
+      }\n`
+    );
+    const service = createPluginService({ dataDir, bundledRoot: root() });
+    await service.install(pluginDir);
+    const rows = await service.conversationStarters({ projectId: 'p1' });
+    expect(rows.map(row => [row.key, row.signal])).toEqual([
+      ['starters:reviews', { value: '2', label: 'for p1' }],
+      ['starters:broken', null]
+    ]);
+    await service.disable('starters');
+    await expect(service.conversationStarters({ projectId: 'p1', refresh: true })).resolves.toEqual([]);
+  });
+
   it('evaluates project tab availability: fail-open when unregistered, fail-closed with reason on error', async () => {
     const dataDir = root();
     const pluginDir = writePlugin(

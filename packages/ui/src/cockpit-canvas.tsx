@@ -26,6 +26,8 @@ export interface CockpitCanvasProps {
   cards: readonly CockpitCard[];
   /** Fixed content above the canvas, outside the movable cards. */
   header?: ReactNode;
+  /** Additional cockpit actions shown when the Canvas controls gear is open. */
+  toolbarActions?: ReactNode;
   /** Card IDs to hide until the user saves a visibility preference for this View. */
   defaultHiddenCardIds?: readonly string[];
   /** Supply a rectangle for each card at both sizes, including temporarily hidden cards. */
@@ -90,7 +92,7 @@ export function CockpitCanvas(props: CockpitCanvasProps) {
   return <Canvas key={props.storageKey} {...props} />;
 }
 
-function Canvas({ label, storageKey, cards, header, defaultHiddenCardIds, defaultLayout, initialLayout, stackBelow, className }: CockpitCanvasProps) {
+function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHiddenCardIds, defaultLayout, initialLayout, stackBelow, className }: CockpitCanvasProps) {
   const [hiddenCards, setHiddenCards] = useState(() => readHiddenCanvasCards(storageKey, defaultHiddenCardIds));
   const definitions = new Map(cards.map(card => [card.id, { ...card, hidden: card.hidden || hiddenCards.has(card.id) }]));
   const canvas = useCockpitCanvas(storageKey, definitions, defaultLayout, initialLayout, stackBelow);
@@ -142,6 +144,7 @@ function Canvas({ label, storageKey, cards, header, defaultHiddenCardIds, defaul
   }
 
   function openCards(trigger: HTMLButtonElement) {
+    setControlsOpen(true);
     cardsOpener.current = trigger;
     setCardsOpen(true);
   }
@@ -162,8 +165,8 @@ function Canvas({ label, storageKey, cards, header, defaultHiddenCardIds, defaul
   }
 
   function closeControls() {
+    setCardsOpen(false);
     setControlsOpen(false);
-    canvas.setTool('select');
     controlsToggle.current?.focus();
   }
 
@@ -178,6 +181,30 @@ function Canvas({ label, storageKey, cards, header, defaultHiddenCardIds, defaul
       else closeControls();
     }}>
       <div className="zcc-canvas-quick-actions">
+        <div className="zcc-canvas-tools" role="group" aria-label="Canvas tool">
+          <button type="button" className="zcc-canvas-button" aria-label="Select tool" title="Interact with cards. Cmd/Ctrl + drag to pan."
+            aria-pressed={canvas.tool === 'select'} onClick={() => canvas.setTool('select')}><MousePointer2 size={14} aria-hidden="true" /></button>
+          <button type="button" className="zcc-canvas-button" aria-label="Hand tool" title="Move and resize cards. Cmd/Ctrl + drag to pan."
+            aria-pressed={canArrange} onClick={() => canvas.setTool('hand')}><Hand size={14} aria-hidden="true" /></button>
+        </div>
+        <button type="button" className="zcc-canvas-button" ref={controlsToggle}
+          aria-label="Canvas controls" title={controlsOpen ? 'Hide canvas controls' : 'Show canvas controls'}
+          aria-expanded={controlsOpen} aria-controls={controlsId}
+          onClick={() => controlsOpen ? closeControls() : setControlsOpen(true)}>
+          <Settings size={14} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="zcc-canvas-actions" id={controlsId} hidden={!controlsOpen} role="group" aria-label="Canvas controls">
+        <button type="button" className="zcc-canvas-button" onClick={canvas.undo} disabled={!canvas.canUndo} title="Undo layout change">
+          <Undo2 size={14} aria-hidden="true" /> Undo
+        </button>
+        <div className="zcc-canvas-zoom" role="group" aria-label="Canvas zoom">
+          <button type="button" className="zcc-canvas-button" aria-label="Zoom out"
+            disabled={view.scale <= zoomBounds.min} onClick={() => zoom(1 / 1.2)}><Minus size={14} /></button>
+          <output>{Math.round(view.scale * 100)}%</output>
+          <button type="button" className="zcc-canvas-button" aria-label="Zoom in"
+            disabled={view.scale >= zoomBounds.max} onClick={() => zoom(1.2)}><Plus size={14} /></button>
+        </div>
         <button type="button" className="zcc-canvas-button" aria-pressed={canvas.fit} disabled={!visibleCount}
           onClick={canvas.toggleFit} aria-label="Fit visible cards"><Scan size={14} aria-hidden="true" /> Fit</button>
         {availableCards.length > 0 && <button type="button" className="zcc-canvas-button" ref={cardsToggle}
@@ -204,37 +231,14 @@ function Canvas({ label, storageKey, cards, header, defaultHiddenCardIds, defaul
               onClick={() => { cardsPanel.current?.querySelector('input')?.focus(); saveVisibility(new Set()); }}>Show all cards</button>
           </footer>
         </section>}
-        <button type="button" className="zcc-canvas-button" ref={controlsToggle}
-          aria-label="Canvas controls" title={controlsOpen ? 'Hide canvas controls' : 'Show canvas controls'}
-          aria-expanded={controlsOpen} aria-controls={controlsId}
-          onClick={() => controlsOpen ? closeControls() : setControlsOpen(true)}>
-          <Settings size={14} aria-hidden="true" />
-        </button>
-      </div>
-      <div className="zcc-canvas-actions" id={controlsId} hidden={!controlsOpen} role="group" aria-label="Canvas controls">
-        <div className="zcc-canvas-tools" role="group" aria-label="Canvas tool">
-          <button type="button" className="zcc-canvas-button" aria-label="Select tool" title="Interact with cards. Cmd/Ctrl + drag to pan."
-            aria-pressed={canvas.tool === 'select'} onClick={() => canvas.setTool('select')}><MousePointer2 size={14} /></button>
-          <button type="button" className="zcc-canvas-button" aria-label="Hand tool" title="Move and resize cards. Cmd/Ctrl + drag to pan."
-            aria-pressed={canArrange} onClick={() => canvas.setTool('hand')}><Hand size={14} /></button>
-        </div>
-        <button type="button" className="zcc-canvas-button" onClick={canvas.undo} disabled={!canvas.canUndo} title="Undo layout change">
-          <Undo2 size={14} aria-hidden="true" /> Undo
-        </button>
-        <div className="zcc-canvas-zoom" role="group" aria-label="Canvas zoom">
-          <button type="button" className="zcc-canvas-button" aria-label="Zoom out"
-            disabled={view.scale <= zoomBounds.min} onClick={() => zoom(1 / 1.2)}><Minus size={14} /></button>
-          <output>{Math.round(view.scale * 100)}%</output>
-          <button type="button" className="zcc-canvas-button" aria-label="Zoom in"
-            disabled={view.scale >= zoomBounds.max} onClick={() => zoom(1.2)}><Plus size={14} /></button>
-        </div>
+        {toolbarActions}
         <button type="button" className="zcc-canvas-button" onClick={() => canvas.commitCards(undefined, initialCamera)}>
           <RotateCcw size={13} aria-hidden="true" /> Reset layout
         </button>
       </div>
     </div>
     {header && <div className="zcc-canvas-header">{header}</div>}
-    <span className="zcc-canvas-screen-reader" id={hintId}>Use Cards to choose which cards are visible. Open Canvas controls and switch to Hand to move or resize cards. Hold Command or Control while dragging to pan the canvas. Open a card’s move or resize control to arrange it by keyboard.</span>
+    <span className="zcc-canvas-screen-reader" id={hintId}>Switch to Hand to move or resize cards. Open Canvas controls to choose visible cards. Hold Command or Control while dragging to pan the canvas. Open a card’s move or resize control to arrange it by keyboard.</span>
     <div className="zcc-canvas" role="region" aria-label={label} aria-describedby={hintId} tabIndex={0}
       ref={canvas.viewport} data-panning={Boolean(canvas.preview?.panning)}
       data-dragging={Boolean(active)} onFocusCapture={ensureFocusedControlVisible}

@@ -218,6 +218,23 @@ describe('bots plugin', () => {
     await expect(harness.callRpc('conversationFeed', {bot:'scout'})).resolves.toMatchObject({posts:[{imagePaths:['/image.png']}]});
   });
 
+  it('uses the bot machine for an explicitly threaded Home post', async () => {
+    const machine = { id: 'remote', name: 'Build machine', connected: true, isDefault: false };
+    const { harness, spawns } = await load({ listThreadEvents: async () => [], listProjects: async () => [{
+      ...local, executionMachines: [...local.executionMachines, machine]
+    }] });
+    await harness.callRpc('create', { name: 'Scout', projectId: local.id, hostId: machine.id });
+    const home = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
+    const args = { ...home, requestId: topicRequest, text: '', imagePaths: ['/build.png'] };
+    expect(await harness.callRpc('prepareConversationPost', args)).toEqual(home);
+    const topic = await harness.callRpc('prepareConversationPost', { ...args, threaded: true }) as { threadId: string };
+    expect(topic).not.toEqual(home);
+    expect(spawns.at(-1)).toMatchObject({ projectId: local.id, hostId: machine.id, title: 'Attachment', deferFirstTurn: true });
+    expect(await harness.callRpc('conversationFeed', { bot: 'scout' })).toMatchObject({ posts: [
+      { threadId: topic.threadId, imagePaths: ['/build.png'] }
+    ] });
+  });
+
   it('starts one native conversation per request and preserves independent updates and their replies', async () => {
     const post = vi.fn(async () => {});
     const notice = {seq: 47, type: 'system/plugin/message', payload: {pluginId:'bots', text:'Nightly build finished.'}};
@@ -295,12 +312,18 @@ describe('bots plugin', () => {
       { seq: 32, type: 'system/plugin/message', payload: { pluginId: 'bots', text: 'New release.' } },
       { seq: 33, type: 'system/plugin/message', payload: { pluginId: 'other', text: 'Other plugin.' } }
     ];
+    const replyRows = [
+      { seq: 1, type: 'system/plugin/message', payload: { pluginId: 'bots', text: 'The build passed.' } },
+      { seq: 2, type: 'turn/input/accepted', payload: {} },
+      { seq: 3, type: 'item/completed', payload: { item: { type: 'agentMessage', phase: 'commentary', text: 'Checking.' } } },
+      { seq: 4, type: 'item/completed', payload: { item: { type: 'agentMessage', text: 'The lint job passed too.' } } }
+    ];
     const post = vi.fn(async () => {});
     const { harness, spawns, threads, instructions } = await load({
       listProjects: async () => [local], postThreadMessageOnce: post,
-      listThreadEvents: async ({ threadId, beforeSeq, types, limit }) => threadId === 't1' ? rows
+      listThreadEvents: async ({ threadId, beforeSeq, types, limit }) => (threadId === 't1' ? rows : replyRows)
         .filter(row => (beforeSeq === undefined || row.seq < beforeSeq) && (!types || types.includes(row.type)))
-        .reverse().slice(0, limit) : []
+        .reverse().slice(0, limit)
     });
     await harness.callRpc('create', { name: 'Scout', projectId: 'proj-a' });
     const { threadId } = await harness.callRpc('openThread', { bot: 'scout' }) as { threadId: string };
@@ -327,7 +350,7 @@ describe('bots plugin', () => {
     });
     expect(await harness.callRpc('conversationFeed', { bot: 'scout' })).toMatchObject({
       posts: [{ text: 'New release.' }],
-      threadsBySource: [{ sourceSeq: 31, threadId: one.threadId }]
+      threadsBySource: [{ sourceSeq: 31, threadId: one.threadId, replies: 2, lastAnswerSeq: 4, participants: ['user', 'bot'] }]
     });
     threads.get(one.threadId)!.archivedAt = 10;
     await prepare();

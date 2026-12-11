@@ -23,8 +23,12 @@ vi.mock('../../components/thread/secondary-panel/useThreadOpenFileSignal.js',() 
 vi.mock('../../components/thread/secondary-panel/useThreadOpenTerminalSignal.js',() => ({useThreadOpenTerminalSignal:() => {}}));
 vi.mock('../thread-detail/PaneContext.js',() => ({useOptionalPaneContext:() => null,usePaneSecondaryPanelRegistration:() => {}}));
 vi.mock('../../components/thread/pending-interactions/useOpenPendingInteractions.js',async original => ({...await original<any>(),useOpenPendingInteractions:() => []}));
-vi.mock('../../components/ThreadCommandComposer.js',() => ({ThreadCommandComposer:({serviceTier}:any) => <div data-testid="composer-tier">{serviceTier ?? 'default'}</div>}));
-vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError,onOpenDiff}:any) => <div><button onClick={() => onOpenDiff?.('a.ts')}>Open changed file</button>{rows.length} rows{rows.filter((row: any) => row.id === 'reply-source').map((row: any) => <article key={row.id} data-row-id={row.id}><button aria-label="Continue in thread" /></article>)}<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
+vi.mock('../../components/ThreadCommandComposer.js', () => ({
+  ThreadCommandComposer: ({ serviceTier, draftReply, onCreated, starters }: import('../../components/ThreadCommandComposer.js').ThreadCommandComposerProps) =>
+    draftReply ? <button onClick={() => void draftReply.prepare().then(id => onCreated?.(id))}>Send to thread</button>
+      : <div data-testid="composer-tier" data-starters={String(Boolean(starters))}>{serviceTier ?? 'default'}</div>
+}));
+vi.mock('../../components/thread/ThreadTimeline.js',() => ({ThreadTimeline:({rows,hasOlder,loadingOlder,onLoadOlder,searchHitRowId,forceExpandedRowIds,loadError,onOpenDiff,onWelcomeChange}:any) => <div><button onClick={() => onOpenDiff?.('a.ts')}>Open changed file</button><button onClick={() => onWelcomeChange?.(true)}>Show welcome</button>{rows.length} rows{rows.filter((row: any) => row.id === 'reply-source').map((row: any) => <article key={row.id} data-row-id={row.id}><button aria-label="Reply in thread" data-testid="bot-reply-in-thread" /></article>)}<div data-testid="selected-message">{searchHitRowId}</div><div data-testid="expanded-messages">{[...(forceExpandedRowIds ?? [])].join(',')}</div>{loadError && <div role="alert">{loadError}</div>}{hasOlder && <button disabled={loadingOlder} onClick={onLoadOlder}>Load older</button>}</div>}));
 vi.mock('../../components/thread/ThreadWorkspaceBanner.js',() => ({ThreadWorkspaceBanner:() => null}));
 vi.mock('../../components/thread/ThreadDetailOverflow.js',() => ({ThreadDetailOverflow:({onOpenTools}: { onOpenTools?: () => void }) => onOpenTools ? <button onClick={onOpenTools}>Open tools from agent actions</button> : null}));
 vi.mock('../../components/thread/ThreadDetailSearch.js',() => ({ThreadDetailSearch:() => null}));
@@ -46,7 +50,7 @@ vi.mock('./useBotConversation.js', async original => ({
   ...await original<typeof import('./useBotConversation.js')>(),
   useBotConversation: (_threadId: string, _owner: string, open: NonNullable<typeof h.openBotReply>) => {
     h.openBotReply = open;
-    return { bot: h.botHome ? { home: true } : null, isPrimaryAssistant: h.primaryAssistant, feed: { posts: [] }, sendReply: h.botSend };
+    return { bot: h.botHome ? { home: true } : null, isPrimaryAssistant: h.primaryAssistant, feed: { posts: [] }, prepareReply: h.botSend };
   }
 }));
 vi.mock('../../components/thread/secondary-panel/PanelAgentTab.js', () => ({
@@ -115,6 +119,20 @@ it('omits project metadata for the built-in Zana conversation', async () => {
   h.primaryAssistant = true;
   view.rerender(content());
   expect(view.container.querySelector('.basic-thread-project')).toBeNull();
+});
+
+it('offers conversation starters in the Zana assistant welcome but not in other bot chats', async () => {
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Bot chat', status: 'idle', createdAt: 1 } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  h.botHome = true;
+  const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
+  const view = render(content());
+  await screen.findByRole('heading', { name: 'Bot chat' });
+  fireEvent.click(screen.getByRole('button', { name: 'Show welcome' }));
+  expect(screen.getByTestId('composer-tier').dataset.starters).toBe('false');
+  h.primaryAssistant = true;
+  view.rerender(content());
+  expect(screen.getByTestId('composer-tier').dataset.starters).toBe('true');
 });
 
 it('quick-add appends tools to the chosen dock and reports terminal creation failures', async () => {
@@ -418,7 +436,7 @@ it('opens a local draft, submits to its source, and returns focus to the Home me
   h.state = { ...h.state, tabs: [], activeId: 'info' };
   const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
   const view = render(content());
-  await screen.findByRole('button', { name: 'Continue in thread' });
+  await screen.findByRole('button', { name: 'Reply in thread' });
   act(() => h.openBotReply?.(undefined, 'Daily update', source));
   expect(h.addTab).toHaveBeenCalledWith({
     kind: 'agent', id: 'bot-reply:27', title: 'Daily update', botReplySourceSeq: 27, draftBotReply: source
@@ -426,20 +444,18 @@ it('opens a local draft, submits to its source, and returns focus to the Home me
   const draftTab = { ...h.addTab.mock.lastCall?.[0], draft: 'Follow up' };
   h.state = { ...h.state, tabs: [draftTab], activeId: draftTab.id };
   view.rerender(content());
-  fireEvent.change(screen.getByRole('textbox', { name: 'Reply in thread' }), { target: { value: 'Edited' } });
-  expect(h.patchTab).toHaveBeenCalledWith(draftTab.id, { draft: 'Edited' });
   fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
   await waitFor(() => expect(h.patchTab).toHaveBeenCalledWith(draftTab.id, {
     threadId: 'reply', draft: undefined, draftBotReply: undefined
   }));
-  expect(h.botSend).toHaveBeenCalledWith(27, 'Follow up');
+  expect(h.botSend).toHaveBeenCalledWith(27);
   h.state = { ...h.state, tabs: [{ ...draftTab, threadId: 'reply', draftBotReply: undefined }] };
   view.rerender(content());
   fireEvent.click(screen.getByRole('button', { name: 'Jump to source message' }));
   expect(h.close).toHaveBeenCalled();
   h.state = { ...h.state, isOpen: false };
   view.rerender(content());
-  const shortcut = screen.getByRole('button', { name: 'Continue in thread' });
+  const shortcut = screen.getByRole('button', { name: 'Reply in thread' });
   await waitFor(() => expect(document.activeElement).toBe(shortcut));
   act(() => h.panelProps.onHide());
   await act(async () => h.panelProps.onCloseTab(draftTab.id));

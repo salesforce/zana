@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode
 import { createPortal } from 'react-dom';
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { Bug, EyeOff, GripVertical, SlidersHorizontal, X } from 'lucide-react';
+import { Blocks, Bug, EyeOff, GripVertical, SlidersHorizontal, X } from 'lucide-react';
 import type { SidebarCollapseBehavior } from '../../store.js';
 import type { SidebarRailRow } from '../SidebarRail.js';
 import { SortableNavItem, type useSortableSidebarNav } from '../sidebarSortable.js';
+import { OPEN_PLUGIN_LABEL } from '../plugins/PluginLauncher.js';
 
 export interface SidebarNavigationPopupState {
   kind: 'context' | 'more' | 'customize';
@@ -18,7 +19,7 @@ export interface SidebarNavigationPopupState {
 
 /** Portal keeps the menu clear of the rail's scrolling and clipping containers. */
 export function SidebarNavigationPopup({
-  popup, rows, hidden, hiddenRows, pinnedIds, drag, viewHomeId, returnFocus, onClose, onCustomize, onReportBug,
+  popup, rows, hidden, hiddenRows, pinnedIds, drag, viewHomeId, returnFocus, onClose, onCustomize, onReportBug, onOpenPlugin,
   onVisibleChange, onReset, renderHiddenItem, collapseBehavior, onCollapseBehaviorChange
 }: {
   popup: SidebarNavigationPopupState;
@@ -33,6 +34,7 @@ export function SidebarNavigationPopup({
   onCustomize(): void;
   /** Shown in the More menu; undefined hides the action. */
   onReportBug?(): void;
+  onOpenPlugin?(): void;
   onVisibleChange(id: string, visible: boolean): void;
   onReset(): void;
   renderHiddenItem(id: string): ReactNode;
@@ -151,6 +153,12 @@ export function SidebarNavigationPopup({
             onVisibleChange(item.id, false);
             onClose();
           }}><RemoveIcon size={16} aria-hidden="true" />{inView ? 'Remove from View' : 'Hide from sidebar'}</button>
+        )}
+        {popup.kind === 'more' && onOpenPlugin && (
+          <button type="button" role="menuitem" className="sidebar-navigation-menu-action" onClick={() => {
+            onClose();
+            onOpenPlugin();
+          }}><Blocks size={16} aria-hidden="true" />{OPEN_PLUGIN_LABEL}</button>
         )}
         {popup.kind === 'more' && hiddenRows.map((row) => (
           <div key={row.id} role="none" onClick={() => { if (!row.disabled) onClose(); }}>

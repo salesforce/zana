@@ -10,9 +10,22 @@ import { createCredentialSource, createGhRunner, loadGithubCredentials } from '.
 
 const execFileAsync = promisify(execFile);
 
-async function defaultGhJson(args, timeoutMs = 8_000) {
-  const { stdout } = await execFileAsync('gh', args, { timeout: timeoutMs, maxBuffer: 256 * 1024, windowsHide: true });
+async function defaultGhJson(args, timeoutMs = 8_000, signal) {
+  const { stdout } = await execFileAsync('gh', args, { timeout: timeoutMs, maxBuffer: 256 * 1024, windowsHide: true, signal });
   return JSON.parse(String(stdout));
+}
+
+const REVIEW_LIMIT = 100;
+
+/** Starter signal for the review queue returned by `gh search prs`. */
+export function reviewSignal(entries) {
+  if (!Array.isArray(entries)) return null;
+  const count = entries.length;
+  return {
+    value: count >= REVIEW_LIMIT ? `${REVIEW_LIMIT}+` : String(count),
+    label: count === 1 ? 'review waiting on you' : 'reviews waiting on you',
+    ...(count > 0 ? { attention: true } : {})
+  };
 }
 
 export default function plugin(zcc, deps = {}) {
@@ -124,6 +137,24 @@ export default function plugin(zcc, deps = {}) {
 
   registerKind('issue');
   registerKind('pr');
+
+  zcc.ui.registerStarter({
+    id: 'reviews',
+    title: 'Catch up on my reviews',
+    description: 'Open pull requests that request your review',
+    prompt: 'Find the open GitHub pull requests that request my review. For each one, summarize the change, flag risks, and suggest which to review first.',
+    icon: 'GitPullRequest',
+    sources: ['GitHub'],
+    order: 10,
+    async signal({ signal }) {
+      const entries = await ghJson(
+        ['search', 'prs', '--review-requested=@me', '--state=open', '--json', 'number', '--limit', String(REVIEW_LIMIT)],
+        3_000,
+        signal
+      );
+      return reviewSignal(entries);
+    }
+  });
   registerRemoteCredentials(zcc, settings, deps.runGh ?? createGhRunner());
 }
 

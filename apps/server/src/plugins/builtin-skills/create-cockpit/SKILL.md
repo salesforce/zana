@@ -24,7 +24,7 @@ The demo runs with sample data. Edit `Cockpit.tsx` to replace the summary, work 
 
 The shared canvas owns move and resize grips in Hand mode, layering, Cmd/Ctrl-drag panning, zoom, Fit, Undo, Reset, and per-View wide/narrow persistence. Use one responsive root element per card and keep its normal clicks and scrolling available.
 
-Use the shared **Cards** menu for user-controlled visibility. It saves choices per View across both widths, keeps hidden cards in the layout, and lets **Fit** frame the visible cards. Reserve a definition's `hidden` property for cards the plugin makes unavailable.
+Keep **Select** and **Hand** visible beside the **Canvas controls** gear. The gear opens **Cards**, **Fit**, and the remaining layout tools. **Cards** saves visibility choices per View across both widths and keeps hidden cards in the layout. **Fit** frames the visible cards. Use `toolbarActions` for cockpit-wide shortcuts that belong under the gear. Reserve a definition's `hidden` property for cards the plugin makes unavailable.
 
 Keep the initial canvas focused on daily work. Use `defaultHiddenCardIds` for optional cards, and give them default positions for when users enable them. Saved visibility choices take precedence. Use the canvas `header` for compact totals and primary shortcuts that should stay visible while users pan or zoom.
 
@@ -44,4 +44,4 @@ Give the stencil a short status label such as “Loading sprint tickets”. The 
 
 ## Verify the cockpit
 
-Open the generated cockpit in a browser or Zana panel. Move and resize a card, then hide it using **Cards**. Check that **Fit** frames the visible cards, resize the pane, and reload to verify that visibility persists. Restore the card and confirm its saved position and size. Resize the agenda until the list appears and open the same event in both presentations. Fill a list past the card’s minimum height and verify the rows scroll while controls stay in place. Test wheel or trackpad, keyboard access, and a narrow card in both themes. Use sample data in previews and tests.
+Open the generated cockpit in a browser or Zana panel. Select **Hand**, move and resize a card, then open the gear and hide it using **Cards**. Check that **Fit** frames the visible cards, resize the pane, and reload to verify that visibility persists. Restore the card and confirm its saved position and size. Resize the agenda until the list appears and open the same event in both presentations. Fill a list past the card’s minimum height and verify the rows scroll while controls stay in place. Test wheel or trackpad, keyboard access, and a narrow card in both themes. Use sample data in previews and tests.

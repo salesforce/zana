@@ -31,11 +31,19 @@ export type AgentApplicationTab = {
   projectId: string;
   projectScoped: boolean;
 };
+/** An installed plugin destination opened from the launcher for the current View. */
+export type PluginPageTab = {
+  kind: 'plugin-page';
+  href: string;
+  title: string;
+  icon: string;
+};
 export type ApplicationTab =
   | ({ kind: 'thread' } & ThreadTab)
   | AgentApplicationTab
   | { kind: 'setup'; setupId: string }
-  | PluginApplicationTab;
+  | PluginApplicationTab
+  | PluginPageTab;
 export type ThreadApplicationTab = Extract<ApplicationTab, { kind: 'thread' }>;
 /** Tabs remembered after closing; setup drafts are never restorable. */
 export type ClosedApplicationTab =
@@ -63,7 +71,9 @@ export const applicationTabId = (tab: ApplicationTab) =>
       ? `agent:${tab.sessionId}`
       : tab.kind === 'setup'
         ? `setup:${tab.setupId}`
-        : `plugin:${JSON.stringify([tab.projectId, tab.pluginId, tab.pageId, tab.itemKey])}`;
+        : tab.kind === 'plugin-page'
+          ? `plugin-page:${tab.href}`
+          : `plugin:${JSON.stringify([tab.projectId, tab.pluginId, tab.pageId, tab.itemKey])}`;
 /** Conversations (threads and agents) share the strip with plugin pins. */
 const isConversation = (
   tab: ApplicationTab
@@ -74,6 +84,7 @@ const WINDOW_TABS_KEY = 'zcc.application-tabs.v2';
 const profileTabsKey = (profile: string) => 'zcc.application-tabs.v1:main:profile:' + profile;
 // Hard bound on what restore will parse: thread rows plus the plugin row budget.
 const MAX_SAVED_CHARS = 128_000 + MAX_PLUGIN_ROWS_CHARS;
+const MAX_PLUGIN_PAGE_TABS = 20;
 const MAX_ID_CHARS = 128;
 const MAX_PROJECT_ID_CHARS = 512;
 // eslint-disable-next-line no-control-regex
@@ -312,6 +323,11 @@ export function tryOpenApplicationTab(
 ): OpenApplicationTabResult {
   const id = applicationTabId(tab);
   const existing = state.open.find((row) => applicationTabId(row) === id);
+  if (tab.kind === 'plugin-page') {
+    if (existing) return { state };
+    const evicted = new Set<ApplicationTab>(state.open.filter(row => row.kind === 'plugin-page').slice(0, 1 - MAX_PLUGIN_PAGE_TABS));
+    return { state: { ...state, open: [...state.open.filter(row => !evicted.has(row)), tab] } };
+  }
   if (tab.kind === 'plugin') {
     const valid = parsePluginApplicationTab(tab);
     if (!valid) return { state, refusal: 'invalid' };

@@ -2,9 +2,9 @@
 
 Run `npm install` and `npm run dev` to preview the sample cockpit. Use `npm run build` for a static preview build.
 
-Use **Cards** to hide or restore cards. Choices are saved for the View across wide and narrow layouts. Restored cards retain their position and size. **Show all cards** restores every available card. **Fit** frames the visible cards.
+Open the **Canvas controls** gear to find **Cards**, **Fit**, and the layout tools. Choose **Cards** to hide or restore cards. Choices are saved for the View across wide and narrow layouts. Restored cards retain their position and size. **Show all cards** restores every available card. **Fit** frames the visible cards.
 
-Open **Canvas controls** and select **Hand** to reveal move and resize grips. Hold **Cmd** on Mac or **Ctrl** while dragging to pan. Card positions and sizes are saved separately for wide and narrow panes.
+Use **Hand** beside the gear to reveal move and resize grips, or choose **Select** to interact with cards. Hold **Cmd** on Mac or **Ctrl** while dragging to pan. Card positions and sizes are saved separately for wide and narrow panes.
 
 The work queue keeps its heading and filters in view while its named item list scrolls. Use `zcc-cockpit-panel` on the card root and `zcc-cockpit-scroll` on the focusable list. Scrollbars are hidden. Try the wheel or trackpad, or tab to the list and press **End**.
 

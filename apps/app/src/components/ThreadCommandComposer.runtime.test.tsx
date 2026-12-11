@@ -225,6 +225,55 @@ describe('thread catalogue scope while switching threads', () => {
 });
 
 describe('Modern composer submission contracts', () => {
+  it('sends a checked draft and its image into a topic, then sends inline again', async () => {
+    const prepare = vi.fn(async () => ({ threadId: 'topic' }));
+    const onSent = vi.fn();
+    h.images = [{ id: 'image', name: 'build.png' }];
+    render(composer({ threadedSend: { prepare, onSent } }));
+    const checkbox = screen.getByRole('checkbox', { name: 'Reply in thread' }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
+    await waitFor(() => expect(onSent).toHaveBeenCalledWith('topic', 'Draft'));
+    expect(prepare).toHaveBeenCalledWith(expect.any(String), 'Draft', ['/tmp/uploaded.png']);
+    expect(h.send).toHaveBeenCalledWith('topic', [
+      expect.objectContaining({ type: 'text', text: 'Draft' }), { type: 'localImage', path: '/tmp/uploaded.png' }
+    ], 'start', expect.objectContaining({ model: 'model-a', permissionMode: 'full' }));
+    expect(h.clear).toHaveBeenCalledTimes(1);
+    expect(checkbox.checked).toBe(true);
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
+    await waitFor(() => expect(h.send).toHaveBeenLastCalledWith('t1', expect.any(Array), expect.any(String), expect.any(Object)));
+    expect(prepare).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(checkbox.checked).toBe(true));
+  });
+
+  it('posts Basic bot messages inline because Basic hides the toggle', async () => {
+    const prepare = vi.fn(async () => ({ threadId: 'topic' }));
+    setBasicUiMode('basic');
+    render(composer({ threadedSend: { prepare, onSent: vi.fn() } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1', expect.any(Array), expect.any(String), expect.any(Object)));
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('keeps the checked draft on failure and reuses its topic for a retry', async () => {
+    const prepare = vi.fn(async (): Promise<{ threadId: string; submitted?: boolean }> => ({ threadId: 'topic' }));
+    prepare.mockRejectedValueOnce(new Error('Machine disconnected'));
+    prepare.mockResolvedValueOnce({ threadId: 'topic', submitted: true });
+    const onSent = vi.fn();
+    render(composer({ threadedSend: { prepare, onSent } }));
+    const checkbox = screen.getByRole('checkbox', { name: 'Reply in thread' }) as HTMLInputElement;
+    fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
+    await screen.findByText('Machine disconnected');
+    expect(checkbox.checked).toBe(true);
+    expect(h.clear).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
+    await waitFor(() => expect(onSent).toHaveBeenCalledWith('topic', 'Draft'));
+    expect(prepare.mock.calls[1]).toEqual(prepare.mock.calls[0]);
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
   it('keeps an unavailable custom provider catalogue stable until discovery recovers', () => {
     h.options.providerId = 'acp-custom';
     h.options.provider = undefined;
@@ -248,6 +297,41 @@ describe('Modern composer submission contracts', () => {
     await waitFor(() => expect(screen.getByTestId('thread-command-error').textContent).toBe('Send rejected'));
     expect(h.clear).not.toHaveBeenCalled();
     expect(h.text).toBe('Draft');
+  });
+  it('prepares a reply target on send and retries a failed reply with its attachments', async () => {
+    const prepare = vi.fn(async () => 'topic');
+    const onCreated = vi.fn();
+    h.images = [{ id: 'image', name: 'pasted.png' }];
+    h.send.mockRejectedValueOnce(new Error('Offline'));
+    render(composer({ threadId: undefined, draftReply: { sourceThreadId: 't1', sourceSeq: 31, prepare }, onCreated }));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(h.optionsArgs).toMatchObject({ hostId: 'host1', projectId: 'p1' });
+    const send = screen.getByRole('button', { name: 'Send to thread' });
+    fireEvent.click(send);
+    await waitFor(() => expect(screen.getByTestId('thread-command-error').textContent).toBe('Offline'));
+    expect(h.clear).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+    fireEvent.click(send);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('topic'));
+    expect(h.clear).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.send).toHaveBeenLastCalledWith('topic', [
+      { type: 'text', text: 'Draft', mentions: [] },
+      { type: 'localImage', path: '/tmp/uploaded.png' }
+    ], 'queue-if-active', expect.objectContaining({ permissionMode: 'full' }));
+  });
+  it('sends a transcribed first reply to the prepared topic', async () => {
+    h.voice.state = 'recording';
+    const prepare = vi.fn(async () => 'topic');
+    const onCreated = vi.fn();
+    render(composer({ threadId: undefined, draftReply: { sourceThreadId: 't1', sourceSeq: 31, prepare }, onCreated }));
+    await transcribeAndSend('What happened next?');
+    expect(h.send).toHaveBeenCalledWith('topic', [
+      { type: 'text', text: 'Draft\nWhat happened next?', mentions: [] }
+    ], 'queue-if-active', expect.anything());
+    expect(onCreated).toHaveBeenCalledWith('topic');
+    expect(h.create).not.toHaveBeenCalled();
   });
   it('announces why a keyboard send is blocked by an open question, and clears it once answered', async () => {
     const view = render(composer({ sendBlocked: true, sendBlockedHint: 'Answer the question above first' }));

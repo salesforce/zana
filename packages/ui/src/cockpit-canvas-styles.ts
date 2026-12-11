@@ -19,7 +19,6 @@ export const cockpitCanvasStyles = `
 }
 .zcc-canvas-toolbar > .zcc-canvas-actions[hidden] { display: none; }
 .zcc-canvas-zoom, .zcc-canvas-tools { display: inline-flex; align-items: center; gap: 3px; }
-.zcc-canvas-tools { margin-inline-end: auto; }
 .zcc-canvas-zoom output { min-width: 39px; text-align: center; font-variant-numeric: tabular-nums; font-size: 12px; }
 .zcc-canvas-button, .zcc-canvas-arrange button {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 28px; padding: 4px 7px;

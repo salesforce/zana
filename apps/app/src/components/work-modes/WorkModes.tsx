@@ -17,6 +17,7 @@ import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { SidebarNavRow, SidebarRail, type SidebarRailItem } from '../SidebarRail.js';
 import { SortableNavItem, SortableSidebarSection, useSortableSidebarNav } from '../sidebarSortable.js';
 import { SidebarCollectionDivider } from '../sidebar/SidebarCollectionDivider.js';
+import { PrimaryAssistantRailHeader } from '../sidebar/PrimaryAssistantShortcut.js';
 import { ViewManager } from './ViewManager.js';
 import { ProfileBotsSection } from './ProfileBots.js';
 import { createAuthoredViewPage, getAuthoredViewPage, launchViewPageBuild, listAuthoredViewPages } from '../../lib/view-page-authoring.js';
@@ -215,6 +216,7 @@ export function WorkModeSidebar({ shell, railVariant }: { shell: ProfileShell; r
   if (collapsed) return null;
   return <SidebarRail className="sidebar sidebar--global work-mode-sidebar" navAriaLabel={profile.name + ' navigation'}
     storageKey={'view-profile/' + profile.id} pinnedIds={[]}
+    header={<PrimaryAssistantRailHeader viewId={profile.id} />}
     railVariant={railVariant} items={items} profileNavigation={{
       homeId: profile.home, order: destinations.map(row => row.id), hidden: destinations.filter(row => !row.visible).map(row => row.id),
       customize: () => shell.setEditor('customize'), save: saveNavigation

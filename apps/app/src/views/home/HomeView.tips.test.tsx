@@ -55,7 +55,7 @@ it('presents Basic welcome without remounting its native draft or plugin surface
 it('offers tips around the launcher and plugin shortcuts while preserving prompt seeding', () => {
   render(<MemoryRouter initialEntries={['/?prompt=Explain%20this%20project&focus=1']}><HelpProvider><HomeView /></HelpProvider></MemoryRouter>);
   expect(screen.getByRole('button', { name: /Need a few tips/ })).toBeTruthy();
-  expect(mocks.composer).toHaveBeenCalledWith({ allowLegacyAgent: true, initialText: 'Explain this project', autoFocus: true });
+  expect(mocks.composer).toHaveBeenCalledWith({ allowLegacyAgent: true, initialText: 'Explain this project', autoFocus: true, starters: true });
   expect(screen.getByRole('button', { name: 'Plugin action' }).closest('.contextual-help-surface'))
     .toBe(screen.getByLabelText('Launcher draft').closest('.contextual-help-surface'));
   expect(document.querySelector('.home-plugin-sections')).toBeNull();
@@ -68,7 +68,7 @@ it('keeps plugin homepage sections outside the launcher guide', () => {
   expect(screen.getByRole('button', { name: 'Homepage tool' }).closest('.home-launcher-tips')).toBeNull();
 });
 
-it('mounts a pinned plugin section once when switching between Basic and Advanced', () => {
+it('hides the Basic widget launcher and keeps previously enabled widgets available', () => {
   mocks.sections = [{ id: 'links', pluginId: 'example', generation: 1, title: 'Useful links', component: () => <button>Homepage tool</button> }];
   localStorage.setItem(HOME_WIDGETS_KEY, JSON.stringify([
     newWidget('links', { source: 'plugin:example:links', title: 'Useful links', display: 'list', content: '' })
@@ -76,13 +76,24 @@ it('mounts a pinned plugin section once when switching between Basic and Advance
   setBasicUiMode('basic');
   render(<MemoryRouter><HelpProvider><HomeView /></HelpProvider></MemoryRouter>);
   expect(screen.queryByRole('article', { name: 'Useful links' })).toBeNull();
-  const toggle = screen.getByRole('button', { name: 'Show widgets' });
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  fireEvent.click(toggle);
-  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.queryByRole('button', { name: 'Show widgets' })).toBeNull();
+  act(() => window.dispatchEvent(new StorageEvent('storage', { key: HOME_WIDGETS_VISIBLE_KEY, newValue: 'true' })));
   expect(screen.getByRole('article', { name: 'Useful links' }).querySelector('button')?.textContent).toBe('Homepage tool');
   expect(screen.getAllByText('Homepage tool')).toHaveLength(1);
   act(() => setBasicUiMode('advanced'));
   expect(screen.queryByRole('article', { name: 'Useful links' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Homepage tool' }).closest('.home-plugin-section')).toBeTruthy();
+});
+
+it('keeps saved widgets when hiding a previously enabled board', () => {
+  const saved = JSON.stringify([newWidget('note', { source: 'personal', title: 'Launch', display: 'text', content: 'Review' })]);
+  localStorage.setItem(HOME_WIDGETS_KEY, saved);
+  localStorage.setItem(HOME_WIDGETS_VISIBLE_KEY, 'true');
+  setBasicUiMode('basic');
+  render(<MemoryRouter><HelpProvider><HomeView /></HelpProvider></MemoryRouter>);
+  expect(screen.getByRole('article', { name: 'Launch' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Hide widgets' }));
+  expect(screen.queryByRole('region', { name: 'My widgets' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Show widgets' })).toBeNull();
+  expect(localStorage.getItem(HOME_WIDGETS_KEY)).toBe(saved);
 });

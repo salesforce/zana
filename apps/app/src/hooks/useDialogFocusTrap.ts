@@ -41,14 +41,15 @@ function escapeHandledElsewhere(e: KeyboardEvent): boolean {
 export function useDialogFocusTrap(
   dialogRef: RefObject<HTMLElement | null>,
   onClose: (() => void) | undefined,
-  enabled = true
+  enabled = true,
+  returnFocusTo?: HTMLElement
 ) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!enabled) return;
-    const opener = document.activeElement as HTMLElement | null;
+    const opener = returnFocusTo ?? document.activeElement as HTMLElement | null;
     const dialog = dialogRef.current;
     const originalTabIndex = dialog?.getAttribute('tabindex');
     // Mobile composers deliberately avoid focusing an editor on mount. Give
@@ -89,5 +90,5 @@ export function useDialogFocusTrap(
       // Restore focus to the opener if it's still in the document.
       if (opener && document.contains(opener)) opener.focus();
     };
-  }, [dialogRef, enabled]);
+  }, [dialogRef, enabled, returnFocusTo]);
 }

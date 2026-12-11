@@ -32,3 +32,51 @@ it('labels each 16px message action for its hover and keyboard tooltip', () => {
   }
   expect(within(group).queryByRole('button', { name: 'Reply in thread' })).toBeNull();
 });
+
+it('keeps reply and copy visible while keyboard and pointer access the Bot Home menu', () => {
+  const onReply = vi.fn();
+  const onCopy = vi.fn();
+  const onFork = vi.fn();
+  const save = vi.fn();
+  render(<MessageActionBar text="Build passed" threadId="home" sourceSeqEnd={7} grouped showFork
+    onReply={onReply} onCopy={onCopy} onFork={onFork} extraActions={[
+      { id: 'save', label: 'Save to memory', icon: null, run: save }
+    ]} />);
+  const group = screen.getByRole('group', { name: 'Message actions' });
+  fireEvent.click(within(group).getByRole('button', { name: 'Reply in thread' }));
+  expect(onReply).toHaveBeenCalledOnce();
+  fireEvent.click(within(group).getByRole('button', { name: 'Copy message', exact: true }));
+  expect(onCopy).toHaveBeenCalledWith('Build passed');
+  expect(screen.queryByText('Save to memory')).toBeNull();
+
+  const more = within(group).getByRole('button', { name: 'More message actions' });
+  fireEvent.keyDown(more, { key: 'ArrowDown' });
+  expect(more.getAttribute('aria-expanded')).toBe('true');
+  const menu = screen.getByRole('menu', { name: 'More message actions' });
+  const link = within(menu).getByRole('menuitem', { name: 'Copy message link' });
+  const fork = within(menu).getByRole('menuitem', { name: 'Fork from this message' });
+  expect(document.activeElement).toBe(link);
+  fireEvent.keyDown(link, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(fork);
+  fireEvent.keyDown(fork, { key: 'Escape' });
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(more);
+
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Copy message link' }));
+  expect(onCopy).toHaveBeenLastCalledWith(new URL('/threads/home?message=7', window.location.origin).href);
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Fork from this message' }));
+  expect(onFork).toHaveBeenCalledWith(7);
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Save to memory' }));
+  expect(save).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(more);
+});
+
+it('omits More for bot updates with just copy and reply', () => {
+  render(<MessageActionBar text="Build finished" grouped onCopy={vi.fn()} onReply={vi.fn()} />);
+  expect(screen.getByRole('button', { name: 'Reply in thread' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Copy message' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'More message actions' })).toBeNull();
+});

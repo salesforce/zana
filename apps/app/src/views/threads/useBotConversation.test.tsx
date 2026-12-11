@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, renderHook, screen, waitFor, cleanup } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { callPluginRpc } from '@zana-ai/zcc-plugin-sdk/app';
-import { product } from '../../lib/product-client.js';
 import { buildTimelineViewRows } from '@zana-ai/zcc-thread-view';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
+import { MessageActionBar } from '../../components/thread/timeline/MessageActionBar.js';
 import { useThreads } from '../../thread-store.js';
 import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
 
 vi.mock('@zana-ai/zcc-plugin-sdk/app', () => ({ callPluginRpc: vi.fn() }));
-vi.mock('../../lib/product-client.js', () => ({ product: { threads: { send: vi.fn() } } }));
 type PluginSignal = {pluginId: string; channel: string; payload?: {botId?: string}};
 const signals = vi.hoisted(() => ({listener: undefined as ((signal: PluginSignal) => void) | undefined}));
 vi.mock('../../lib/product-ws.js', () => ({subscribeProductEvent: (_event: string, listener: (signal: PluginSignal) => void) => {
@@ -27,10 +26,11 @@ const rpc = vi.mocked(callPluginRpc);
 function Chat({ owner = 'bots', streaming = false }: { owner?: string; streaming?: boolean }) {
   const state = useBotConversation('home', owner, open);
   const rows = buildTimelineViewRows(mergeBotPosts([answer], state.feed.posts, 'home'));
-  return <>{state.bot && <button onClick={() => void state.sendReply(31, 'What next?')}>Send draft</button>}{rows.map(row => {
+  return <>{rows.map(row => {
     if (row.kind !== 'conversation') return null;
+    const onReply = row.id === answer.id && streaming ? undefined : state.reply(row);
     return <article key={row.id} aria-label={row.text}>
-      {state.header(row, row.id === answer.id, row.id === answer.id && streaming)}
+      {state.header(row, row.id === answer.id, <MessageActionBar text={row.text} onReply={onReply} grouped />)}
       {state.actions(row)}
     </article>;
   })}{state.controls}</>;
@@ -60,8 +60,7 @@ it('opens a draft from an answer without preparing a topic', async () => {
   await screen.findByRole('article', { name: update.text });
   expect(container.querySelector('time')?.dateTime).toBe('2026-06-10T12:00:00.000Z');
   expect(container.querySelector('.bot-post-day')?.textContent).toContain('2026');
-  const reply = screen.getByRole('article', { name: answer.text }).querySelector('button')!;
-  expect(reply.querySelector('.bot-reply-tooltip')?.textContent).toBe('Continue in thread');
+  const reply = within(screen.getByRole('article', { name: answer.text })).getByRole('button', { name: 'Reply in thread' });
   fireEvent.click(reply);
   await waitFor(() => expect(open).toHaveBeenCalledWith(undefined, 'Scout · The build passed.',
     { sourceSeq: 31, text: answer.text, question: 'How did it go?' }));
@@ -69,33 +68,69 @@ it('opens a draft from an answer without preparing a topic', async () => {
   expect(rpc).not.toHaveBeenCalledWith('bots', 'replySource', expect.objectContaining({ prepare: true }));
 });
 
-it('prepares the source on submission and sends only to the returned topic', async () => {
+it('prepares the source on submission and returns the topic as the send target', async () => {
   rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? { home: true, id: 'b', name: 'Scout' } :
     method === 'conversationFeed' ? { posts: [], more: false } : { threadId: 'topic' });
-  render(<Chat />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Send draft' }));
-  await waitFor(() => expect(product.threads.send).toHaveBeenCalledWith('topic', 'What next?', 'queue-if-active'));
+  const { result } = renderHook(() => useBotConversation('home', 'bots', open));
+  await expect(result.current.prepareReply(31)).rejects.toThrow('still loading');
+  await waitFor(() => expect(result.current.bot?.id).toBe('b'));
+  await expect(result.current.prepareReply(31)).resolves.toBe('topic');
   expect(rpc).toHaveBeenCalledWith('bots', 'replySource', { bot: 'b', threadId: 'home', sourceSeq: 31, prepare: true });
+  rpc.mockResolvedValueOnce({});
+  await expect(result.current.prepareReply(31)).rejects.toThrow('Could not open the reply thread');
+});
+
+it('opens a composer-created topic only for its original Home conversation', async () => {
+  const { result, rerender } = renderHook(({ id }) => useBotConversation(id, 'bots', open), { initialProps: { id: 'home' } });
+  await waitFor(() => expect(result.current.threadedSend).toBeDefined());
+  const send = result.current.threadedSend!;
+  rpc.mockResolvedValueOnce({ threadId: 'topic', submitted: true });
+  await expect(send.prepare('request', 'Hello', [])).resolves.toEqual({ threadId: 'topic', submitted: true });
+  expect(rpc).toHaveBeenCalledWith('bots', 'prepareConversationPost', {
+    threadId: 'home', requestId: 'request', text: 'Hello', imagePaths: [], threaded: true
+  });
+  rpc.mockResolvedValueOnce({ threadId: 'home' });
+  await expect(send.prepare('request', 'Hello', [])).rejects.toThrow('Could not open a reply thread');
+  send.onSent('topic', '');
+  expect(open).toHaveBeenCalledWith('topic', 'Scout · Attachment');
+  rerender({ id: 'different' });
+  send.onSent('topic', 'Hello');
+  expect(open).toHaveBeenCalledTimes(1);
 });
 
 it('offers a draft from the scheduled update but waits for a streaming answer', async () => {
   render(<Chat streaming />);
-  const reply = await screen.findByRole('button', { name: 'Continue in thread' });
+  const reply = await screen.findByRole('button', { name: 'Reply in thread' });
   fireEvent.click(reply);
   await waitFor(() => expect(rpc).toHaveBeenCalledWith('bots', 'replySource',
     { bot: 'b', threadId: 'home', sourceSeq: 42 }));
 });
 
-it('reopens a linked native thread and keeps existing topic reply counts', async () => {
+it('shows reply counts on native answers, updates, and existing topic posts', async () => {
   rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? { home: true, id: 'b', name: 'Scout' } :
-    method === 'conversationFeed' ? { posts: [update, {
-      author: 'user', id: 'old', text: 'Old topic', threadId: 'old-child', replies: 3, participants: ['bot', 'user']
-    }], more: false, threadsBySource: [{ sourceSeq: 31, threadId: 'child', lastAnswerSeq: 0 }] } : { threadId: 'child' });
+    method === 'conversationFeed' ? { posts: [
+      { ...update, threadId: 'update-child', replies: 1, participants: ['user'] },
+      { author: 'user', id: 'old', text: 'Old topic', threadId: 'old-child', replies: 499, partialCount: true }
+    ], more: false, threadsBySource: [{ sourceSeq: 31, threadId: 'child', replies: 2, participants: ['bot', 'user'] }] } : { threadId: 'child' });
   render(<Chat />);
-  const legacy = await screen.findByRole('button', { name: '3 replies' });
-  expect(Array.from(legacy.querySelectorAll('[title]'), el => el.getAttribute('title'))).toEqual(['Scout', 'You']);
-  fireEvent.click(screen.getByRole('button', { name: 'View thread' }));
+  const native = await screen.findByRole('button', { name: '2 replies' });
+  expect(Array.from(native.querySelectorAll('[title]'), el => el.getAttribute('title'))).toEqual(['Scout', 'You']);
+  const notice = screen.getByRole('article', { name: update.text });
+  expect(within(notice).getByRole('button', { name: '1 reply' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '499+ replies' })).toBeTruthy();
+  fireEvent.click(native);
   await waitFor(() => expect(open).toHaveBeenCalledWith('child', 'Scout · The build passed.', { sourceSeq: 31 }));
+  open.mockClear();
+  fireEvent.click(within(screen.getByRole('article', { name: answer.text })).getByRole('button', { name: 'Reply in thread' }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith('child', 'Scout · The build passed.', { sourceSeq: 31 }));
+});
+
+it('keeps the thread link available before its first reply', async () => {
+  rpc.mockImplementation(async (_plugin, method) => method === 'threadBot' ? { home: true, id: 'b', name: 'Scout' } : {
+    posts: [], more: false, threadsBySource: [{ sourceSeq: 31, threadId: 'child', replies: 0 }]
+  });
+  render(<Chat />);
+  expect(await screen.findByRole('button', { name: 'View thread' })).toBeTruthy();
 });
 
 it('reports a source lookup failure without opening a tab', async () => {
@@ -105,7 +140,7 @@ it('reports a source lookup failure without opening a tab', async () => {
     throw new Error('Offline');
   });
   render(<Chat />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue in thread' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Reply in thread' }));
   await screen.findByRole('alert');
   expect(open).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));

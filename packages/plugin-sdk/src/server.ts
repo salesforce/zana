@@ -1366,6 +1366,8 @@ import type { JsonObject, JsonValue, ProviderFork } from '@zana-ai/zcc-domain/th
 import type { PluginApprovalBinding, PluginApprovalRequest, PluginToolApprovalRequest, PluginApprovalResult } from './approval-contract.js';
 export type { PluginApprovalBinding, PluginApprovalRequest, PluginToolApprovalRequest, PluginApprovalResult } from './approval-contract.js';
 import type { PluginServices } from './plugin-services.js';
+import type { PluginStarterRegistration } from './starter-contract.js';
+export type { PluginStarterContext, PluginStarterRegistration, PluginStarterSignal } from './starter-contract.js';
 import type {
   PluginProviderExtensionKindDeclaration,
   PluginProviderFallbackModel,
@@ -1488,6 +1490,13 @@ export interface PluginUi {
   experimental_consumeApproval(request: { token: string; binding: PluginApprovalBinding }): Promise<boolean>;
   registerMentionProvider(registration: PluginMentionProviderRegistration): void;
   registerProjectTabAvailability(registration: PluginProjectTabAvailabilityRegistration): void;
+  /**
+   * Suggest a way to start a conversation, shown under the composer of an empty
+   * conversation. Picking it fills the composer with `prompt`; it never sends.
+   * `signal` adds live context such as a count; it runs when the conversation
+   * opens, must answer within about three seconds, and is cached for a minute.
+   */
+  registerStarter(registration: PluginStarterRegistration): void;
   readonly interactions: PluginInteractions;
 }
 

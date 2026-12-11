@@ -6,7 +6,7 @@ import { collectTestPluginApp } from "@zana-ai/zcc-plugin-sdk/testing/app";
 import { createFakePluginHost } from "@zana-ai/zcc-plugin-sdk/testing";
 import { derivePluginId } from "@zana-ai/zcc-domain";
 import app from "../app.js";
-import plugin from "../server.mjs";
+import plugin, { reviewSignal } from "../server.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 describe("github plugin", () => {
   it("derives a stable id and registers a nav panel", () => {
@@ -33,5 +33,33 @@ describe("github plugin", () => {
     await expect(harness.mentionProviders[0]!.resolve("acme/app#12")).resolves.toMatchObject({
       context: expect.stringContaining("acme/app#12")
     });
+  });
+});
+
+describe("github review starter", () => {
+  it("counts review requests and marks them as needing attention", async () => {
+    const { zcc, harness } = createFakePluginHost({ pluginId: "github" });
+    const calls: unknown[][] = [];
+    await plugin(zcc, {
+      ghJson: async (...args: unknown[]) => {
+        calls.push(args);
+        return [{ number: 1 }, { number: 2 }];
+      }
+    });
+    const starter = harness.starters.find((row) => row.id === "reviews")!;
+    expect(starter).toMatchObject({ title: "Catch up on my reviews", sources: ["GitHub"], icon: "GitPullRequest" });
+    const abort = new AbortController();
+    await expect(starter.signal!({ projectId: null, signal: abort.signal })).resolves.toEqual({
+      value: "2", label: "reviews waiting on you", attention: true
+    });
+    expect(calls[0]![0]).toEqual(expect.arrayContaining(["search", "prs", "--review-requested=@me", "--state=open"]));
+    expect(calls[0]![2]).toBe(abort.signal);
+  });
+
+  it("formats empty, single and capped queues", () => {
+    expect(reviewSignal([])).toEqual({ value: "0", label: "reviews waiting on you" });
+    expect(reviewSignal([{}])).toEqual({ value: "1", label: "review waiting on you", attention: true });
+    expect(reviewSignal(Array.from({ length: 100 }, () => ({})))?.value).toBe("100+");
+    expect(reviewSignal({ error: "x" })).toBeNull();
   });
 });

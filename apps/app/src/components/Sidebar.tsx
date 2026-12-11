@@ -31,6 +31,7 @@ import { useAppSettingsRouteMemory } from '../hooks/useAppSettingsRouteMemory.js
 import { useRouteState } from '../hooks/useRouteState.js';
 import { ProjectsList } from './listpane/ProjectsList.js';
 import { useMobileNavDismiss } from './mobile-nav-context.js';
+import { PrimaryAssistantRailHeader } from './sidebar/PrimaryAssistantShortcut.js';
 import { defaultGlobalSidebarOrder, NATIVE_PINNED_BOTS_ID, PINNED_SIDEBAR_NAV_IDS, PROJECTS_SECTION_SORT_ID } from './sidebarNavOrder.js';
 import {
   GLOBAL_NAV_ORDER_KEY
@@ -294,7 +295,12 @@ export function useSidebarItems(railVariant: 'expanded' | 'rail', pinnedBotsVisi
   return { items: order.flatMap(id => byId.get(id) ?? []), collapsed, pluginPanels };
 }
 
-export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBots }: { profileBots?: ReactElement; railVariant?: 'expanded' | 'rail'; profileNavigation?: ProfileRailPreferences } = {}) {
+export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBots, viewProfileId }: {
+  profileBots?: ReactElement;
+  railVariant?: 'expanded' | 'rail';
+  profileNavigation?: ProfileRailPreferences;
+  viewProfileId?: string;
+} = {}) {
   const { items, collapsed, pluginPanels } = useSidebarItems(railVariant, !!profileBots);
   if (profileBots) {
     const directories = new Set(pluginPanels.filter(panel => panel.experimental_profileBots).map(panel => panel.pluginId + '/' + (panel.path ?? panel.id)));
@@ -314,6 +320,7 @@ export function Sidebar({ railVariant = 'expanded', profileNavigation, profileBo
       className="sidebar sidebar--global"
       data-sidebar="sidebar"
       navAriaLabel="Main navigation"
+      header={<PrimaryAssistantRailHeader viewId={viewProfileId} />}
       storageKey={GLOBAL_NAV_ORDER_KEY}
       pinnedIds={profileNavigation ? [] : PINNED_SIDEBAR_NAV_IDS}
       profileNavigation={profileNavigation}

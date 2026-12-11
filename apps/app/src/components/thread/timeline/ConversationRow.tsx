@@ -22,6 +22,7 @@ import {
   canEditConversationMessage,
   MessageActionBar,
   USER_MESSAGE_CHAR_CAP,
+  type MessageAction,
   visibleMessageText
 } from './MessageActionBar.js';
 import { useMessageOverflow } from './useMessageOverflow.js';
@@ -53,6 +54,7 @@ function userRequestLabel(row: Extract<ThreadTimelineViewRow, { kind: 'conversat
 export const ConversationRow = memo(function ConversationRow({
   replies,
   postHeader,
+  onPostReply,
   row,
   onCopy,
   threadId,
@@ -70,7 +72,8 @@ export const ConversationRow = memo(function ConversationRow({
   onMessageExpand
 }: {
   replies?: React.ReactNode;
-  postHeader?: React.ReactNode;
+  postHeader?: (toolbar?: React.ReactNode) => React.ReactNode;
+  onPostReply?: () => void;
   row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>;
   onCopy?: (text: string) => void;
   threadId?: string;
@@ -166,86 +169,92 @@ export const ConversationRow = memo(function ConversationRow({
     setDraft(row.text ?? '');
   };
   const isCompletedReply = !!threadId && row.role === 'assistant' && !streaming && !!text && row.sourceSeqEnd > 0;
-  const pluginActions = includePluginMessageActions
-    ? actions.filter(action => action.scope !== 'owned-replies' || (action.pluginId === originPluginId && isCompletedReply)).map((action) => {
-    const Icon = action.icon ? resolveIcon(action.icon) : null;
-    return (
-      <PluginSlotBoundary
-        key={`${action.pluginId}/${action.id}:${action.generation}`}
-        pluginId={action.pluginId}
-        generation={action.generation}
-      >
-        <button
-          type="button"
-          className="thread-message-action"
-          aria-label={action.title}
-          data-tooltip={action.title}
-          onClick={() => {
-            const selectedText = readTrimmedSelection() ?? undefined;
-            void action.run({
-              threadId: threadId ?? '',
-              message: {
-                id: row.id,
-                threadId: threadId ?? '',
-                role: row.role,
-                text,
-                sourceSeqEnd: row.sourceSeqEnd ?? 0
-              },
-              ...(selectedText ? { selectedText } : {}),
-              openPanel(options) {
-                return openPluginThreadPanel({
-                  pluginId: action.pluginId,
-                  threadId: threadId ?? null,
-                  actionId: options.actionId,
-                  title: options.title,
-                  params: options.params ?? null
-                });
-              }
-            });
-          }}
-        >
-          {Icon ? <Icon size={16} /> : action.title}
-        </button>
-      </PluginSlotBoundary>
-    );
-  })
-    : [];
-  const localActions = (messageActions ?? [])
-    .filter((action) => !action.roles || action.roles.includes(row.role))
-    .map((action) => {
+  const pluginActions: MessageAction[] = includePluginMessageActions
+    ? actions.filter(action => action.scope !== 'owned-replies'
+      || (action.pluginId === originPluginId && isCompletedReply)).map(action => {
       const Icon = action.icon ? resolveIcon(action.icon) : null;
-      return (
-        <button
-          key={action.id}
-          type="button"
-          className="thread-message-action"
-          data-testid={`thread-chat-message-action-${action.id}`}
-          aria-label={action.title}
-          data-tooltip={action.title}
-          onClick={() => {
-            void action.run({
+      return {
+        id: `plugin:${action.pluginId}/${action.id}:${action.generation}`,
+        label: action.title,
+        icon: Icon ? <PluginSlotBoundary pluginId={action.pluginId} generation={action.generation} fallback={null}>
+          <Icon size={16} aria-hidden="true" />
+        </PluginSlotBoundary> : null,
+        run: () => {
+          const selectedText = readTrimmedSelection() ?? undefined;
+          void action.run({
+            threadId: threadId ?? '',
+            message: {
               id: row.id,
               threadId: threadId ?? '',
               role: row.role,
               text,
               sourceSeqEnd: row.sourceSeqEnd ?? 0
-            });
-          }}
-        >
-          {Icon ? <Icon size={16} /> : action.title}
-        </button>
-      );
+            },
+            ...(selectedText ? { selectedText } : {}),
+            openPanel(options) {
+              return openPluginThreadPanel({
+                pluginId: action.pluginId,
+                threadId: threadId ?? null,
+                actionId: options.actionId,
+                title: options.title,
+                params: options.params ?? null
+              });
+            }
+          });
+        }
+      };
+    }) : [];
+  const localActions: MessageAction[] = (messageActions ?? [])
+    .filter(action => !action.roles || action.roles.includes(row.role))
+    .map(action => {
+      const Icon = action.icon ? resolveIcon(action.icon) : null;
+      return {
+        id: `local:${action.id}`,
+        label: action.title,
+        icon: Icon ? <Icon size={16} aria-hidden="true" /> : null,
+        testId: `thread-chat-message-action-${action.id}`,
+        run: () => {
+          void action.run({
+            id: row.id,
+            threadId: threadId ?? '',
+            role: row.role,
+            text,
+            sourceSeqEnd: row.sourceSeqEnd ?? 0
+          });
+        }
+      };
     });
+  const isUserPrompt = row.role === 'user' && row.initiator === 'user' && !source;
+  const inBotByline = Boolean(postHeader) && (row.role === 'assistant' || isUserPrompt);
+  const actionBar = editing ? null : <MessageActionBar
+    text={text}
+    threadId={threadId}
+    sourceSeqEnd={row.sourceSeqEnd}
+    onCopy={onCopy}
+    onEdit={!source && canEditConversationMessage(row, threadIdle) ? () => {
+      setDraft(row.text ?? '');
+      setEditing(true);
+    } : undefined}
+    onSendToMain={row.role === 'assistant' && parentThreadId && includePluginMessageActions ? () => {
+      void product.threads.createQueuedMessage(parentThreadId, { text });
+    } : undefined}
+    onFork={onFork}
+    showFork={row.role === 'assistant'}
+    extraActions={[...localActions, ...pluginActions]}
+    onReply={onPostReply}
+    grouped={inBotByline || isUserPrompt}
+  />;
+  const header = postHeader?.(inBotByline ? actionBar : undefined);
   return (
     <article
-      className={`thread-timeline-row is-${row.role}${postHeader ? ' is-bot-post' : ''}${source ? ' is-sourced' : ''}${editing ? ' is-editing' : ''}`}
+      className={`thread-timeline-row is-${row.role}${header ? ' is-bot-post' : ''}${source ? ' is-sourced' : ''}${editing ? ' is-editing' : ''}`}
       style={source ? messageSourceStyle(source) : undefined}
       data-testid={testId}
       data-row-id={row.id}
       data-thread-search-markdown=""
       data-streaming={streaming ? 'true' : undefined}
     >
-      {postHeader}
+      {header}
       {requestLabel ? (
         <span className="thread-message-request-label" data-testid="thread-message-request-label">
           {requestLabel}
@@ -419,24 +428,7 @@ export const ConversationRow = memo(function ConversationRow({
           ) : null}
         </MobileMessagePreview>
       </div>
-      {editing ? null : (
-        <MessageActionBar
-          text={text}
-          threadId={threadId}
-          sourceSeqEnd={row.sourceSeqEnd}
-          onCopy={onCopy}
-          onEdit={!source && canEditConversationMessage(row, threadIdle) ? () => {
-            setDraft(row.text ?? '');
-            setEditing(true);
-          } : undefined}
-          onSendToMain={row.role === 'assistant' && parentThreadId && includePluginMessageActions ? () => {
-            void product.threads.createQueuedMessage(parentThreadId, { text });
-          } : undefined}
-          onFork={onFork}
-          showFork={row.role === 'assistant'}
-          pluginActions={[...localActions, ...pluginActions]}
-        />
-      )}
+      {!inBotByline && actionBar}
       {lightbox ? (
         <ThreadImageLightbox
           src={lightbox.src}

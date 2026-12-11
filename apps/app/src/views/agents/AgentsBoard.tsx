@@ -308,9 +308,11 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     const togglePluginIds = new Set(threadToggles.map((slot) => slot.pluginId));
     for (const thread of threads) {
       if (!isVisibleThread(thread)) continue;
-      if (isThreadHiddenByPluginToggle(thread, togglePluginIds, shownPluginThreads)) continue;
       if (scopedProject && thread.projectId !== scopedProject.id) continue;
-      items.push(threadFleetItem(thread, byProjectId.get(thread.projectId)));
+      const item = threadFleetItem(thread, byProjectId.get(thread.projectId));
+      // The Agents badge counts blocked threads even when their plugin toggle is off.
+      if (item.state !== 'blocked' && isThreadHiddenByPluginToggle(thread, togglePluginIds, shownPluginThreads)) continue;
+      items.push(item);
     }
     items.push(
       ...schedulesForAgentView(

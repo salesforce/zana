@@ -15,6 +15,7 @@ import type { ActiveThinking, ThreadTimelineGoal, ThreadTimelineModelFallback, T
 import { mergeTimelinePages, type ThreadContextWindowUsage, type TimelineRow } from '@zana-ai/zcc-server-contract';
 import { type TimelineViewWorkflowWorkRow } from '@zana-ai/zcc-thread-view';
 import { product } from '../../lib/product-client.js';
+import { AuroraGrid } from '../../components/AuroraGrid.js';
 import { ThreadCommandComposer, type ThreadCommandComposerProps } from '../../components/ThreadCommandComposer.js';
 import { useMobileThreadControlsTarget, useMobileThreadTitleTarget } from '../../components/useMobileThreadTitleTarget.js';
 import { resolveBotReply } from '../../lib/bot-reply-notifications.js';
@@ -294,6 +295,7 @@ function ThreadDetailBody({
   const [backgroundCommands, setBackgroundCommands] = useState<TimelineViewWorkflowWorkRow[]>([]);
   const [modelFallback, setModelFallback] = useState<ThreadTimelineModelFallback | null>(null);
   const [parentThreadId, setParentThreadId] = useState<string | null>(null);
+  const [welcoming, setWelcoming] = useState(false);
   const [launchParent, setLaunchParent] = useState<ThreadLaunchParent | null>(null);
   const [pluginOwner, setPluginOwner] = useState<{ threadId: string; id: string } | null>(null);
   const [originKind, setOriginKind] = useState<string | null>(null);
@@ -765,7 +767,9 @@ function ThreadDetailBody({
           return params;
         }, { replace: true });
       }
-      source?.querySelector<HTMLElement>('.bot-thread-replies button, [aria-label="Continue in thread"]')?.focus({ preventScroll: true });
+      const replyControl = source?.querySelector<HTMLElement>('.bot-thread-replies button')
+        ?? source?.querySelector<HTMLElement>('[data-testid="bot-reply-in-thread"]');
+      replyControl?.focus({ preventScroll: true });
     });
   };
   const hidePanel = (state: ThreadSecondaryPanelState) => {
@@ -787,9 +791,9 @@ function ThreadDetailBody({
       focusBotReplySource(sequence, true);
     };
     panelBody = draftSource && !closable.threadId
-      ? <BotReplyDraft key={closable.id} source={draftSource} text={closable.draft ?? ''}
-          onSend={text => botChat.sendReply(draftSource.sourceSeq, text)}
-          onChange={draft => panel.patchTab(closable.id, { draft })}
+      ? <BotReplyDraft key={closable.id} source={draftSource} homeThreadId={threadId}
+          project={project ?? undefined} initialText={closable.draft}
+          prepare={() => botChat.prepareReply(draftSource.sourceSeq)}
           onCreated={id => panel.patchTab(closable.id, { threadId: id, draftBotReply: undefined, draft: undefined })}
           onSource={jump} />
       : <PanelAgentTab key={closable.id} threadId={closable.threadId} projectId={projectId ?? undefined}
@@ -1117,9 +1121,10 @@ function ThreadDetailBody({
     >
       <div className="thread-detail-split">
       <div className={dockEnabled ? "thread-tool-main" : "thread-tool-main--legacy"}>
-      <div ref={mainRef} className="thread-detail-main"
+      <div ref={mainRef} className={welcoming ? 'thread-detail-main aurora-host' : 'thread-detail-main'}
         hidden={!compact && hideBasicChat}
         inert={hideBasicChat || (compact && panelOpen) || undefined}>
+        {welcoming && <AuroraGrid />}
         <header className="thread-detail-header thread-detail-header--balanced" data-title-in-shell={Boolean(mobileTitleTarget) || undefined} data-controls-in-shell={Boolean(mobileControlsTarget) || undefined}>
           <ThreadDetailHeading
             title={title}
@@ -1206,6 +1211,7 @@ function ThreadDetailBody({
               </div>
             ) : null}
             <ThreadTimeline
+              onWelcomeChange={setWelcoming}
               botConversation={botChat.bot ? botChat : undefined}
               threadId={threadId}
               rows={displayRows}
@@ -1304,6 +1310,7 @@ function ThreadDetailBody({
               />}
               {archivedAt ? <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} /> : <ThreadCommandComposer
                 threadId={threadId}
+                threadedSend={embedded ? undefined : botChat.threadedSend}
                 prepareInput={prepareInput}
                 onRunTerminal={startPanelTerminal}
                 project={project ?? undefined}
@@ -1324,6 +1331,7 @@ function ThreadDetailBody({
                 planAction={planAction}
                 onPlanActionPending={setPlanActionPending}
                 onPlanActionHandled={() => setPlanAction(null)}
+                starters={welcoming && !embedded && !compact && (!botChat.bot || botChat.isPrimaryAssistant)}
               />}
             </div>}
           </div>}

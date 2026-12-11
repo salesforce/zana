@@ -109,37 +109,33 @@ export function countReplies(rows: PluginSdkThreadEventRow[]) {
 export async function conversationFeed(threads: Threads, bot: Bot, pluginId: string, limit: number) {
   const notices = await homeNotices(threads, bot, pluginId);
   const roots = new Map(notices.map(row => [row.id, row]));
-  const threadsBySource: Array<{ sourceSeq: number; threadId: string; lastAnswerSeq: number }> = [];
+  const threadsBySource: Array<{ sourceSeq: number; threadId: string }> = [];
   for (const topic of bot.topics ?? []) {
     if (!topic.root || !topic.threadId) continue;
     const existing = roots.get(topic.requestId);
-    if (topic.root.sourceSeq !== undefined && !existing) {
+    if (topic.root.sourceSeq !== undefined) {
       if (bot.mainThreadId && noticeKey(bot.mainThreadId, topic.root.sourceSeq) === topic.requestId) {
-        threadsBySource.push({ sourceSeq: topic.root.sourceSeq, threadId: topic.threadId, lastAnswerSeq: 0 });
+        threadsBySource.push({ sourceSeq: topic.root.sourceSeq, threadId: topic.threadId });
       }
-      continue;
+      if (!existing) continue;
     }
     roots.set(topic.requestId, { ...existing, ...topic.root, id: topic.requestId, threadId: topic.threadId,
       at: existing?.at ?? topic.createdAt });
   }
   const ordered = [...roots.values()].sort((a,b) => (b.at ?? 0) - (a.at ?? 0) || (b.noticeSeq ?? 0) - (a.noticeSeq ?? 0));
   const posts = ordered.slice(0, limit);
-  // Bound concurrent reads when a user pages through older messages.
-  for (let i = 0; i < posts.length; i += 4) {
-    await Promise.all(posts.slice(i, i + 4).map(async post => {
-      if (!post.threadId) return;
-      const events = await threads.events.list({ threadId: post.threadId, types: ['turn/input/accepted','item/completed','system/plugin/message'], limit: 500, order:'desc' });
-      Object.assign(post, countReplies(events));
-    }));
-  }
-  for (let i = 0; i < threadsBySource.length; i += 4) {
-    await Promise.all(threadsBySource.slice(i, i + 4).map(async reply => {
-      const events = await threads.events.list({ threadId: reply.threadId, types: ['item/completed'], limit: 500, order: 'desc' });
-      reply.lastAnswerSeq = countReplies(events).lastAnswerSeq;
+  // Topics can appear both as a feed post and as a link from a native timeline row.
+  const threadIds = [...new Set([...posts, ...threadsBySource].flatMap(row => row.threadId ? [row.threadId] : []))];
+  const counts = new Map<string, ReturnType<typeof countReplies>>();
+  for (let i = 0; i < threadIds.length; i += 4) {
+    await Promise.all(threadIds.slice(i, i + 4).map(async threadId => {
+      const events = await threads.events.list({ threadId, types: ['turn/input/accepted','item/completed','system/plugin/message'], limit: 500, order:'desc' });
+      counts.set(threadId, countReplies(events));
     }));
   }
   return {
-    posts: posts.reverse(), more: posts.length < ordered.length,
-    ...(threadsBySource.length > 0 && { threadsBySource })
+    posts: posts.reverse().map(post => post.threadId ? { ...post, ...counts.get(post.threadId) } : post),
+    more: posts.length < ordered.length,
+    ...(threadsBySource.length > 0 && { threadsBySource: threadsBySource.map(topic => ({ ...topic, ...counts.get(topic.threadId) })) })
   };
 }

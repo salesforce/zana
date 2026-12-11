@@ -71,6 +71,11 @@ const userRow = {
   mentions: []
 };
 
+function openMessageEditor() {
+  fireEvent.click(screen.getByRole('button', { name: 'More message actions' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit message' }));
+}
+
 describe('ConversationRow message edit', () => {
   afterEach(() => {
     cleanup();
@@ -87,7 +92,7 @@ describe('ConversationRow message edit', () => {
       />
     );
     expect(screen.queryByTestId('thread-message-edit')).toBeNull();
-    fireEvent.click(screen.getByTestId('thread-edit-message'));
+    openMessageEditor();
     const form = screen.getByTestId('thread-message-edit');
     expect(form.className).toBe('thread-message-edit');
     expect(form.querySelector('.thread-message-edit-actions')).not.toBeNull();
@@ -108,13 +113,13 @@ describe('ConversationRow message edit', () => {
         row={userRow}
       />
     );
-    fireEvent.click(screen.getByTestId('thread-edit-message'));
+    openMessageEditor();
     const textarea = screen.getByLabelText('Edit message') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'changed' } });
     fireEvent.keyDown(textarea, { key: 'Escape' });
     expect(screen.queryByTestId('thread-message-edit')).toBeNull();
-    expect(screen.getByTestId('thread-edit-message')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('thread-edit-message'));
+    expect(screen.getByRole('button', { name: 'More message actions' })).toBeTruthy();
+    openMessageEditor();
     expect((screen.getByLabelText('Edit message') as HTMLTextAreaElement).value).toBe('hello');
   });
 
@@ -127,10 +132,10 @@ describe('ConversationRow message edit', () => {
         row={userRow}
       />
     );
-    fireEvent.click(screen.getByTestId('thread-edit-message'));
+    openMessageEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByTestId('thread-message-edit')).toBeNull();
-    expect(screen.getByTestId('thread-edit-message')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'More message actions' })).toBeTruthy();
   });
 
   it('saves with Cmd+Enter', async () => {
@@ -142,7 +147,7 @@ describe('ConversationRow message edit', () => {
         row={userRow}
       />
     );
-    fireEvent.click(screen.getByTestId('thread-edit-message'));
+    openMessageEditor();
     fireEvent.change(screen.getByLabelText('Edit message'), { target: { value: 'from keyboard' } });
     fireEvent.keyDown(screen.getByLabelText('Edit message'), { key: 'Enter', metaKey: true });
     await waitFor(() => {
@@ -161,7 +166,7 @@ describe('ConversationRow message edit', () => {
         row={userRow}
       />
     );
-    fireEvent.click(screen.getByTestId('thread-edit-message'));
+    openMessageEditor();
     fireEvent.change(screen.getByLabelText('Edit message'), { target: { value: 'updated hello' } });
     fireEvent.submit(screen.getByTestId('thread-message-edit'));
     await waitFor(() => {
@@ -194,7 +199,7 @@ describe('ConversationRow plugin message actions', () => {
     vi.unstubAllGlobals();
   });
 
-  it('passes selectedText when the host has a selection', () => {
+  it.each(['inline', 'overflow'])('passes selectedText from a plugin action in the %s layout', (layout) => {
     const run = vi.fn();
     pluginMessageActions.current = [{
       pluginId: 'demo',
@@ -210,9 +215,15 @@ describe('ConversationRow plugin message actions', () => {
         threadIdle
         onCopy={() => undefined}
         row={assistantRow}
+        postHeader={layout === 'overflow' ? (toolbar => <header>{toolbar}</header>) : undefined}
       />
     );
-    fireEvent.click(screen.getByLabelText('Reply in side chat'));
+    if (layout === 'overflow') {
+      fireEvent.click(screen.getByRole('button', { name: 'More message actions' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Reply in side chat' }));
+    } else {
+      fireEvent.click(screen.getByLabelText('Reply in side chat'));
+    }
     expect(run).toHaveBeenCalledWith(expect.objectContaining({
       selectedText: 'just this part',
       message: expect.objectContaining({ text: 'whole message text', sourceSeqEnd: 42 })
@@ -394,7 +405,7 @@ describe('ConversationRow mobile previews', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
     expect(onMessageExpand).toHaveBeenCalledOnce();
     expect(screen.getByText(/Last instruction/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit message' }));
+    openMessageEditor();
     expect(screen.getByLabelText('Edit message').closest('.mobile-message-preview')).toBeNull();
     expect((screen.getByLabelText('Edit message') as HTMLTextAreaElement).value).toBe(text);
   });
@@ -473,7 +484,7 @@ it('retains unchanged snapshots when editing surrounding text and when expanding
   const view = render(<ConversationRow threadId="t1" threadIdle row={{...userRow, text, references}} />);
   fireEvent.click(screen.getAllByRole('button', {name: 'Show more'}).at(-1)!);
   expect(screen.getByRole('button', {name: 'Inspect Saved passage'})).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', {name: 'Edit message'}));
+  openMessageEditor();
   fireEvent.change(screen.getByLabelText('Edit message'), {target: {value: 'Prefix '+text}});
   fireEvent.submit(screen.getByTestId('thread-message-edit'));
   await waitFor(() => expect(editMessage).toHaveBeenCalledWith('t1', expect.objectContaining({input: [expect.objectContaining({references: [{start: 14, end: text.length+7, reference}]})]})));

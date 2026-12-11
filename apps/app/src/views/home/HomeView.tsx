@@ -43,13 +43,14 @@ export function HomeView() {
             allowLegacyAgent
             initialText={seed.initialText}
             autoFocus={seed.focusPrompt}
+            starters
           />
           <div hidden={basic} inert={basic || undefined}>
             <PluginNewThreadActions projectId={null} />
           </div>
         </HomeLauncherTips>
         {basic && <HomeWidgets plugins={pluginHomepage} widgets={widgets} onChange={setWidgets}
-          visible={widgetsVisible} onVisibilityChange={setWidgetsVisible} />}
+          visible={widgetsVisible} onVisibilityChange={setWidgetsVisible} hideLauncher />}
         {pluginHomepage.length > 0 && (
           <div className="home-plugin-sections" hidden={basic} inert={basic || undefined}>
             {pluginHomepage.map((section) => {

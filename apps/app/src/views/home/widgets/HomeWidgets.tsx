@@ -17,12 +17,13 @@ export function loadHomeWidgetsVisibility() {
   catch { return false; }
 }
 
-export function HomeWidgets({ plugins, widgets, onChange, visible, onVisibilityChange }: {
+export function HomeWidgets({ plugins, widgets, onChange, visible, onVisibilityChange, hideLauncher }: {
   plugins: readonly PluginHomepageSectionRegistration[];
   widgets: HomeWidget[];
   onChange: (widgets: HomeWidget[]) => void;
   visible: boolean;
   onVisibilityChange: (visible: boolean) => void;
+  hideLauncher?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<'add' | HomeWidget | null>(null);
@@ -125,8 +126,11 @@ export function HomeWidgets({ plugins, widgets, onChange, visible, onVisibilityC
     setDialog(null);
   }
 
+  const showControls = visible || !hideLauncher;
+  if (!showControls && !visibilityError) return null;
+
   return <section className="home-widgets" aria-labelledby={visible ? `${id}-heading` : undefined}>
-    <div className="home-widgets-head">
+    {showControls && <div className="home-widgets-head">
       {visible && <h2 id={`${id}-heading`}>My widgets</h2>}
       <div>
         <button type="button" className="home-widget-btn" aria-expanded={visible} aria-controls={`${id}-widgets`}
@@ -135,7 +139,7 @@ export function HomeWidgets({ plugins, widgets, onChange, visible, onVisibilityC
           onClick={() => setEditing(value => !value)}>{editing ? 'Done' : 'Edit layout'}</button>}
         {visible && <button type="button" className="home-widget-btn" onClick={() => setDialog('add')} disabled={widgets.length >= MAX_WIDGETS}><Plus size={15} /> Add widget</button>}
       </div>
-    </div>
+    </div>}
     {visibilityError && <p role="alert" className="home-widget-message">This window couldn’t save whether widgets are shown.</p>}
     <div id={`${id}-widgets`} hidden={!visible}>
       {visible && <>

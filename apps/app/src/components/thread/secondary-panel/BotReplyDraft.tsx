@@ -1,61 +1,43 @@
-import { ArrowUp } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { Project } from '@zana-ai/zcc-domain/product';
+import { useLayoutEffect, useRef } from 'react';
+import { ThreadCommandComposer } from '../../ThreadCommandComposer.js';
+import { ComposerDraftProvider } from '../../composer/ComposerDraft.js';
 
 export type BotReplySource = { sourceSeq: number; text?: string; question?: string };
 export type BotReplyDraftSource = BotReplySource & { text: string };
 
-export function BotReplyDraft({ source, text, onChange, onSend, onCreated, onSource }: {
+const SOURCE_PREVIEW_LIMIT = 160;
+
+function botReplySourcePreview(text: string) {
+  const singleLine = text.trim().replace(/\s+/gu, ' ');
+  if (singleLine.length <= SOURCE_PREVIEW_LIMIT) return singleLine;
+  const excerpt = Array.from(singleLine).slice(0, SOURCE_PREVIEW_LIMIT - 1).join('');
+  return excerpt.trimEnd() + '…';
+}
+
+export function BotReplyDraft({ source, homeThreadId, project, initialText, prepare, onCreated, onSource }: {
   source: BotReplyDraftSource;
-  text: string;
-  onChange: (text: string) => void;
-  onSend: (text: string) => Promise<string>;
+  homeThreadId: string;
+  project?: Project;
+  initialText?: string;
+  prepare: () => Promise<string>;
   onCreated: (id: string) => void;
   onSource: () => void;
 }) {
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const pending = useRef(false);
-  useEffect(() => { input.current?.focus(); }, []);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const message = text.trim();
-    if (!message || pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      onCreated(await onSend(message));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
-  }
-
-  return <section className="bot-reply-draft" aria-label="Thread draft">
+  const panel = useRef<HTMLElement>(null);
+  // Opening this draft is an explicit focus transfer from the source message.
+  // The editor takes focus once it mounts inside this region.
+  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
+  return <section ref={panel} className="bot-reply-draft" aria-label="Thread draft" tabIndex={-1}>
     <div className="bot-reply-source">
       <button type="button" onClick={onSource}>Jump to source message</button>
-      {source.question && <p className="bot-reply-question">You asked “{source.question}”</p>}
-      <blockquote>{source.text}</blockquote>
+      <blockquote>{botReplySourcePreview(source.text)}</blockquote>
     </div>
-    <form onSubmit={event => void submit(event)} className="bot-reply-composer">
-      {error && <p role="alert">{error}</p>}
-      <div className="bot-reply-field">
-        <textarea ref={input} aria-label="Reply in thread" placeholder="Reply in thread" rows={2}
-          value={text} disabled={busy} onChange={event => onChange(event.currentTarget.value)}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }} />
-        <button type="submit" aria-label="Send to thread" disabled={busy || !text.trim()}>
-          <ArrowUp size={17} aria-hidden="true" />
-        </button>
-      </div>
-    </form>
+    <div className="bot-reply-composer">
+      <ComposerDraftProvider sessionKey={JSON.stringify(['bot-reply', homeThreadId, source.sourceSeq])}>
+        <ThreadCommandComposer autoFocus project={project} initialText={initialText}
+          draftReply={{ sourceThreadId: homeThreadId, sourceSeq: source.sourceSeq, prepare }} onCreated={onCreated} />
+      </ComposerDraftProvider>
+    </div>
   </section>;
 }

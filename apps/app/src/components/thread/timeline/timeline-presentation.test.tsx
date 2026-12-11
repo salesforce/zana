@@ -590,7 +590,7 @@ describe('conversation and banners', () => {
     expect(html).not.toContain('>data:image/png;base64,iVBORw0KGgo=</');
   });
 
-  it('offers edit on idle user messages and fork/send-to-main on assistant child threads', () => {
+  it('groups actions on user messages and keeps inline actions on assistant child threads', () => {
     const user = renderToStaticMarkup(
       <ConversationRow
         threadId="t1"
@@ -612,7 +612,9 @@ describe('conversation and banners', () => {
         }}
       />
     );
-    expect(user).toContain('thread-edit-message');
+    expect(user).toContain('aria-label="More message actions"');
+    expect(user).toContain('aria-label="Copy message"');
+    expect(user).not.toContain('aria-label="Reply in thread"');
     expect(user).not.toContain('thread-fork-message');
     const assistant = renderToStaticMarkup(
       <ConversationRow

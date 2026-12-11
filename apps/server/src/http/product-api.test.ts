@@ -2559,6 +2559,28 @@ describe('product HTTP plugins', () => {
     await expect(http.json()).resolves.toEqual({ path: '/ping' });
   });
 
+  it('lists conversation starters and passes only a registered project id to plugins', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-product-starters-'));
+    server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
+    const project = await server.ctx.projects.add(dataDir);
+    const row = { key: 'github:reviews', pluginId: 'github', id: 'reviews', title: 'Catch up on my reviews', prompt: 'p', sources: ['GitHub'], order: 10, signal: { value: '3', label: 'waiting on you' } };
+    const conversationStarters = vi.fn(async () => [row]);
+    server.ctx.plugins = { conversationStarters } as never;
+
+    const listed = await fetch(`${server.url}api/v1/starters?projectId=${encodeURIComponent(project.id)}&refresh=1`);
+    const body = await listed.json() as { starters: unknown[]; updatedAt: number };
+    expect(body.starters).toEqual([row]);
+    expect(typeof body.updatedAt).toBe('number');
+    expect(conversationStarters).toHaveBeenLastCalledWith({ projectId: project.id, refresh: true });
+
+    await fetch(`${server.url}api/v1/starters?projectId=not-a-project`);
+    expect(conversationStarters).toHaveBeenLastCalledWith({ projectId: null, refresh: false });
+
+    server.ctx.plugins = undefined as never;
+    const none = await fetch(`${server.url}api/v1/starters`);
+    await expect(none.json()).resolves.toMatchObject({ starters: [] });
+  });
+
   it('evaluates project-tab availability through the real HTTP route (OBL-006)', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-product-plugin-tab-availability-'));
     server = await startTestProductServer({

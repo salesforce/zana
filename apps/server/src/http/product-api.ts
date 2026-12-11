@@ -3585,6 +3585,17 @@ export async function handleProductHttp(
       return true;
     }
 
+    if (path === '/api/v1/starters' && method === 'GET') {
+      // Only a registered project id reaches plugin callbacks; anything else is treated as none.
+      const requested = requestUrl.searchParams.get('projectId');
+      const projectId = requested && ctx.projects.list().some((project) => project.id === requested) ? requested : null;
+      const starters = typeof ctx.plugins?.conversationStarters === 'function'
+        ? await ctx.plugins.conversationStarters({ projectId, refresh: requestUrl.searchParams.get('refresh') === '1' })
+        : [];
+      sendJson(response, 200, { starters, updatedAt: Date.now() });
+      return true;
+    }
+
     if (path === '/api/v1/plugins/contributions' && method === 'GET') {
       sendJson(response, 200, {
         cliCommands: typeof ctx.plugins?.cliContributions === 'function'
