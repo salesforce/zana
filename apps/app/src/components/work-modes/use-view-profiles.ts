@@ -20,7 +20,7 @@ import {
   rememberWindowProfile, saveViewProfile, subscribeViewProfiles, type ViewProfile
 } from '../../lib/view-profiles.js';
 
-export function useWorkModes(displayProfiles: boolean, providersReady: boolean, basic = false) {
+export function useWorkModes(displayProfiles: boolean, providersReady: boolean, basic = false, launchedPage = false) {
   const host = desktopProfileHost();
   const [hydrated, setHydrated] = useState(!host);
   const enabled = displayProfiles && hydrated;
@@ -60,7 +60,7 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const historical = profiles.find(row => row.id === historyId);
   const desired = historical ?? profiles.find(row => row.id === requested);
   const activeProfile = upgradingWindow.current ? profiles.find(row => row.id === DEFAULT_VIEW.id)! :
-    (owner && !historical && (!desired || !includesViewProvider(desired, owner.key))
+    (owner && !launchedPage && !historical && (!desired || !includesViewProvider(desired, owner.key))
     ? profiles.find(row => row.id === owner.key) : desired) ?? profiles[0]!;
   const session = editSession?.locationKey === location.key && editSession.activeId === activeProfile.id
     ? editSession : undefined;
@@ -200,11 +200,11 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
           void navigate(first.href, { replace: true, state: { viewProfileId: activeProfile.id } });
           return;
         }
-      } else if (isBasicUiRouteSupported(location.pathname) || isBasicViewPage(location.pathname, location.search, { enabled, destinations })) {
+      } else if (launchedPage || isBasicUiRouteSupported(location.pathname) || isBasicViewPage(location.pathname, location.search, { enabled, destinations })) {
         enteredBasic.current = true;
       }
     }
-    if (historical && historical.id !== DEFAULT_VIEW.id && owner && !includesViewProvider(historical, owner.key)) {
+    if (!launchedPage && historical && historical.id !== DEFAULT_VIEW.id && owner && !includesViewProvider(historical, owner.key)) {
       void navigate(homeOf(historical), { replace: true, state: { viewProfileId: historical.id } });
       return;
     }
@@ -247,8 +247,8 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
     }
     if (requested !== activeProfile.id) setRequested(activeProfile.id);
     rememberWindowProfile(activeProfile.id);
-    if (!basic && href !== PROFILE_SETUP && !missingDestination) rememberProfileLocation(activeProfile.id, href);
-  }, [basic, activeProfile, destinations, historical, mode, owner, missingContributor, missingDestination, enabled, providersReady, location, href, historyId, homeOf, navigate, requested]);
+    if (!basic && !launchedPage && href !== PROFILE_SETUP && !missingDestination) rememberProfileLocation(activeProfile.id, href);
+  }, [basic, activeProfile, destinations, historical, mode, owner, missingContributor, missingDestination, enabled, providersReady, launchedPage, location, href, historyId, homeOf, navigate, requested]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -292,8 +292,8 @@ export function useWorkModes(displayProfiles: boolean, providersReady: boolean, 
   const binding = useMemo(() => ({
     provider: activeProfile.provider, binding: bindings.get(activeProfile.provider)!,
     destinationsFor: rowsFor,
-    contributors: new Map([...bindings].filter(([key]) => includesViewProvider(activeProfile, key))),
-  }), [activeProfile, bindings, rowsFor]);
+    contributors: new Map([...bindings].filter(([key]) => includesViewProvider(activeProfile, key) || (launchedPage && key === owner?.key))),
+  }), [activeProfile, bindings, launchedPage, owner, rowsFor]);
   const layoutSources = profiles.filter(profile => profile.id !== editorProfile.id);
   function copyLayout(sourceId: string) {
     const source = profiles.find(profile => profile.id === sourceId);

@@ -66,6 +66,7 @@ import {
   splitPluginMentionItemId,
   withDeadline
 } from './plugin-mentions.js';
+import { createStarterEvaluator, type ConversationStarterRow } from './plugin-starters.js';
 import { callPluginHostRpc, disposePluginHostWorkers } from './plugin-host-rpc.js';
 import { parseRemoteEnvironmentNames } from '../services/hosts/remote-environment.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
@@ -278,6 +279,8 @@ export interface PluginService {
     tabId: string;
     projectId: string;
   }): Promise<import('@zana-ai/zcc-domain').ProjectTabAvailabilityContract>;
+  /** Conversation starters of the running plugins, with live signals. Never rejects. */
+  conversationStarters(args: { projectId: string | null; refresh?: boolean }): Promise<ConversationStarterRow[]>;
   runCliCommand(id: string, argv: string[], context?: { projectId?: string; threadId?: string; cwd?: string }): Promise<PluginCliExecutionResult>;
   dispatchHttp(pluginId: string, request: PluginHttpRequest): Promise<PluginHttpResponse>;
   dispatchPeer(pluginId: string, method: string, request: import('@zana-ai/zcc-plugin-sdk/server').PluginPeerRequest): Promise<unknown>;
@@ -1396,6 +1399,22 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       return { ok: true, context };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  const starterEvaluator = createStarterEvaluator({
+    onError: (pluginId, starterId, error) => {
+      appendPluginLogLine(opts.dataDir, pluginId, 'warn', `starter ${starterId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  });
+
+  async function conversationStarters(args: { projectId: string | null; refresh?: boolean }) {
+    const sources = [...live.entries()].flatMap(([pluginId, current]) =>
+      current.handle?.starters.length ? [{ pluginId, starters: current.handle.starters }] : []);
+    try {
+      return await starterEvaluator.list({ sources, projectId: args.projectId, refresh: args.refresh });
+    } catch {
+      return [];
     }
   }
 
@@ -3334,6 +3353,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     mentionProviders,
     resolveMention,
     evaluateProjectTabAvailability,
+    conversationStarters,
     async runCliCommand(id, argv, context) {
       const byId = live.get(id)?.handle;
       if (byId) return runPluginCli(byId, argv, context);

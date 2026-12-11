@@ -25,6 +25,9 @@
   text-wrap: balance;
 }
 
+/* Keep the background behind every control within the isolated chat surface. */
+.thread-detail-main.aurora-host > .aurora-grid { z-index: -1; }
+
 /* Center the welcome and the existing composer together until the first message. */
 .thread-detail-column > .thread-detail-timeline-shell.is-welcoming {
   flex: 0 1 auto;

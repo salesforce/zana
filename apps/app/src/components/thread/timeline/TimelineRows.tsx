@@ -57,7 +57,8 @@ function shouldRenderCompactActivityIntentRows(
 }
 
 interface TimelineRowsProps {
-  botPostHeader?(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>, streaming: boolean): ReactNode;
+  botPostHeader?(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>, toolbar?: ReactNode): ReactNode;
+  botPostReply?(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>): (() => void) | undefined;
   botPostActions?(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>): ReactNode;
   rows: ThreadTimelineViewRow[];
   now?: number;
@@ -187,6 +188,7 @@ export function TimelineRows(props: TimelineRowsProps) {
 function TimelineRowView({
   botPostActions,
   botPostHeader,
+  botPostReply,
   row,
   title,
   now,
@@ -256,7 +258,8 @@ function TimelineRowView({
     const streaming = row.role === 'assistant' && row.id === streamingAssistantMessageId;
     return (
       <ConversationRow
-        postHeader={botPostHeader?.(row, streaming)}
+        postHeader={botPostHeader && (toolbar => botPostHeader(row, toolbar))}
+        onPostReply={streaming ? undefined : botPostReply?.(row)}
         replies={botPostActions?.(row)}
         row={row}
         onCopy={onCopy}

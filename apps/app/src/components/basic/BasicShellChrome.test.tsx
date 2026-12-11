@@ -48,6 +48,10 @@ function thread(id: string, patch: Partial<ThreadListItem> = {}): ThreadListItem
 }
 function RouteProbe() { const location = useLocation(); return <output data-testid="route">{location.pathname + location.search + location.hash}</output>; }
 function LinkToThread() { return <Link to="/threads/two">Open thread directly</Link>; }
+function openChatSearch() {
+  fireEvent.click(screen.getByRole('button', { name: 'Search chats' }));
+  return screen.getByRole('searchbox', { name: 'Search chats' }) as HTMLInputElement;
+}
 function sidebar(path = '/') {
   const onNavigate = vi.fn();
   render(<MemoryRouter initialEntries={[path]}><BasicConversationSidebar onNavigate={onNavigate} /><RouteProbe /></MemoryRouter>);
@@ -86,7 +90,15 @@ describe('Basic conversation navigation', () => {
     data.threads = [thread('one')];
     const onNavigate = sidebar();
     const assistant = await screen.findByRole('button', { name: 'Zana', exact: true });
-    const newChat = screen.getByRole('link', { name: 'New chat' });
+    const rail = screen.getByRole('complementary', { name: 'Conversations' });
+    const recent = within(rail).getByRole('navigation', { name: 'Recent conversations' });
+    const newChat = within(recent).getByRole('link', { name: 'New chat' });
+    const toggle = within(recent).getByRole('button', { name: 'Conversations' });
+    expect(rail.firstElementChild).toBe(assistant);
+    expect(recent.firstElementChild).toBe(newChat);
+    expect(newChat.nextElementSibling?.contains(toggle)).toBe(true);
+    expect(within(recent).queryByRole('searchbox', { name: 'Search chats' })).toBeNull();
+    expect(assistant.getAttribute('aria-describedby')).toBe(within(assistant).getByText('Your super agent').id);
     expect(screen.queryByRole('link', { name: /Chat one/ })).toBeNull();
     fireEvent.click(assistant);
     await waitFor(() => expect(screen.getByTestId('route').textContent).toBe('/threads/one'));
@@ -95,7 +107,10 @@ describe('Basic conversation navigation', () => {
     expect(onNavigate).toHaveBeenCalledOnce();
     fireEvent.click(assistant);
     expect(open).toHaveBeenCalledOnce();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(newChat);
+    expect(screen.getByTestId('route').textContent).toBe('/');
     open.mockRejectedValueOnce(new Error('Assistant is offline'));
     fireEvent.click(assistant);
     expect((await screen.findByRole('alert')).textContent).toBe('Assistant is offline');
@@ -141,7 +156,8 @@ describe('Basic conversation navigation', () => {
     view.rerender(drawer(true));
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
 
-    const search = screen.getByRole('searchbox', { name: 'Search chats' });
+    const search = openChatSearch();
+    expect(search.closest('.basic-ui-chat-search')?.nextElementSibling?.contains(toggle())).toBe(true);
     fireEvent.change(search, { target: { value: 'website' } });
     expect(list().hidden).toBe(false);
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
@@ -184,6 +200,7 @@ describe('Basic conversation navigation', () => {
     expect(handle.getAttribute('title')).toBe('Drag to resize · double-click to reset');
     view.rerender(<MemoryRouter><MobileNavDismiss.Provider value={() => {}}><BasicConversationSidebar onNavigate={() => {}} /></MobileNavDismiss.Provider></MemoryRouter>);
     expect(screen.queryByRole('separator')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Projects', exact: true })).toBeNull();
   });
 
   it('shows native conversations and project context, excludes archived/hidden rows and searches', () => {
@@ -194,7 +211,7 @@ describe('Basic conversation navigation', () => {
     expect(screen.getByText('Error')).toBeTruthy();
     expect(screen.queryByText('Chat hidden')).toBeNull();
     expect(screen.queryByText('Chat archived')).toBeNull();
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search chats' }), { target: { value: 'WEBSITE' } });
+    fireEvent.change(openChatSearch(), { target: { value: 'WEBSITE' } });
     expect(screen.queryByText('Chat one')).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: /Website outline/ }));
     expect(screen.getByTestId('route').textContent).toBe('/threads/two');
@@ -202,10 +219,15 @@ describe('Basic conversation navigation', () => {
     expect(data.ensure).toHaveBeenCalled();
   });
 
-  it('clears filtering with the clear button or Escape and keeps typing focus', () => {
+  it('opens chat search on demand and restores focus and results when it closes', () => {
     data.threads = [thread('one'), thread('two', { projectId: 'p2', title: 'Website outline' })];
     sidebar();
-    const input = screen.getByRole('searchbox') as HTMLInputElement;
+    const trigger = screen.getByRole('button', { name: 'Search chats' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    const input = openChatSearch();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(input);
     expect(screen.queryByRole('button', { name: 'Clear chat search' })).toBeNull();
     fireEvent.change(input, { target: { value: 'Website' } });
     expect(screen.queryByText('Chat one')).toBeNull();
@@ -217,10 +239,13 @@ describe('Basic conversation navigation', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(input.value).toBe('absent');
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(input.value).toBe('');
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
     expect(screen.getByText('Chat one')).toBeTruthy();
-    fireEvent.keyDown(input, { key: 'Escape' });
-    expect(input.value).toBe('');
+    expect(openChatSearch().value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Close chat search' }));
+    expect(screen.queryByRole('searchbox')).toBeNull();
   });
 
   it('keeps a dedicated project window scoped for rows and new chats', () => {
@@ -230,6 +255,7 @@ describe('Basic conversation navigation', () => {
     expect(screen.queryByText('Chat one')).toBeNull();
     expect(screen.getByRole('link', { name: /Chat two/ }).getAttribute('href')).toBe('/projects/p2/threads/two');
     expect(screen.getByRole('link', { name: 'New chat' }).getAttribute('href')).toBe('/projects/p2/threads/new');
+    expect(within(screen.getByRole('navigation', { name: 'Recent conversations' })).getByRole('button', { name: 'Search chats' })).toBeTruthy();
   });
 
   it('provides loading, empty, search-empty and unknown-project fallbacks', () => {
@@ -245,7 +271,7 @@ describe('Basic conversation navigation', () => {
     expect(screen.getByText('Project unavailable')).toBeTruthy();
     expect(screen.getByText('Needs review')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'New conversation, Project unavailable, Needs review' })).toBeTruthy();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'absent' } });
+    fireEvent.change(openChatSearch(), { target: { value: 'absent' } });
     expect(screen.getByRole('status').textContent).toBe('No matching conversations.');
   });
 
@@ -308,7 +334,7 @@ describe('Basic conversation navigation', () => {
     expect(website.className).toBe('basic-ui-chat-project');
     expect(website.getAttribute('style')).toBeNull();
     expect(within(rows[1]!).getByText('Working')).toBeTruthy();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '  WEBSITE  ' } });
+    fireEvent.change(openChatSearch(), { target: { value: '  WEBSITE  ' } });
     expect(screen.getAllByRole('link').filter(link => link.dataset.testid?.startsWith('basic-chat-row-'))).toHaveLength(2);
   });
 
@@ -342,11 +368,11 @@ describe('Basic shell controls', () => {
     expect(basic.getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('puts New chat first, keeps project access in Basic and shows the brand in the Advanced handoff', () => {
+  it('puts New chat first when no assistant is available and shows the brand in the Advanced handoff', () => {
     render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /><BasicUnsupportedDestination /></MemoryRouter>);
     const sidebar = screen.getByRole('complementary', { name: 'Conversations' });
     expect(sidebar.firstElementChild).toBe(within(sidebar).getByRole('link', { name: 'New chat' }));
-    expect(within(sidebar).getByRole('button', { name: 'Projects' })).toBeTruthy();
+    expect(within(sidebar).queryByRole('button', { name: 'Projects', exact: true })).toBeNull();
     expect(sidebar.querySelector('.zana-brand-icon')).toBeNull();
     const mark = document.querySelector('.basic-ui-unsupported > .zana-brand-icon') as HTMLElement;
     expect(mark.style.mask).toContain(zanaGlyph);
@@ -413,7 +439,7 @@ describe('Basic shell controls', () => {
   it('retains search state while its sidebar is hidden', () => {
     data.threads = [thread('one'), thread('two', { projectId: 'p2' })];
     const view = render(<MemoryRouter><BasicConversationSidebar onNavigate={() => {}} /></MemoryRouter>);
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Website' } });
+    fireEvent.change(openChatSearch(), { target: { value: 'Website' } });
     view.rerender(<MemoryRouter><BasicConversationSidebar hidden onNavigate={() => {}} /></MemoryRouter>);
     expect(screen.queryByRole('complementary')).toBeNull();
     expect(document.getElementById('basic-conversation-sidebar')?.hidden).toBe(true);
@@ -441,7 +467,7 @@ it('mounts Basic sections above history, deduplicates their threads and closes t
   fireEvent.click(shortcut);
   expect(onNavigate).toHaveBeenCalledOnce();
   expect(screen.getByTestId('route').textContent).toBe('/threads/one');
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Scout' } });
+  fireEvent.change(openChatSearch(), { target: { value: 'Scout' } });
   expect(screen.getByRole('button', { name: /Scout shortcut/ })).toBeTruthy();
 });
 
@@ -457,7 +483,7 @@ describe('Basic conversation view menu', () => {
       thread('recent', { updatedAt: 3 })];
     sidebar('/threads/web');
     const trigger = screen.getByRole('button', { name: 'Conversation view options' });
-    const search = screen.getByRole('searchbox', { name: 'Search chats' });
+    const search = openChatSearch();
     const web = () => screen.getByRole('link', { name: 'Chat web, Website' });
     const chatOrder = () => within(screen.getByRole('navigation')).getAllByRole('link').map(link => link.textContent);
     expect(chatOrder()).toEqual(['Chat recentPersonal', 'Chat webWebsite', 'Chat oldPersonal']);

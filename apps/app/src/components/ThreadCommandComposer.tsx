@@ -1,11 +1,11 @@
 import { registerThreadContextControls, notifyThreadSubmitted } from '../plugins/thread-context-target.js';
 import { usePluginAssistantPageContext } from '../plugins/plugin-assistant-context.js';
-import { PLUGIN_CREATE_UI_ENABLED } from '../lib/plugin-create-ui.js';
 import { z } from 'zod';
 import { promptInputSchema, type PluginPageContext, type PromptInput } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
+import { PLUGIN_CREATE_UI_ENABLED } from '../lib/plugin-create-ui.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowUp, Laptop, Minimize2, Paperclip, Square } from 'lucide-react';
+import { ArrowUp, Check, Laptop, MessageSquare, Minimize2, Paperclip, Square } from 'lucide-react';
 import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 import { useNavigate } from 'react-router-dom';
 import type { Project } from '@zana-ai/zcc-domain/product';
@@ -71,6 +71,7 @@ import { ComposerProjectPicker } from './ComposerProjectPicker.js';
 import { preferredComposerProjectId, resolveComposerProjectId, type ComposerProjectSelectionProps } from './composer-project-default.js';
 import { useBooleanPreference } from '../lib/use-boolean-preference.js';
 import { PluginComposerChrome } from '../plugins/PluginComposerChrome.js';
+import { ConversationStarters } from './composer/ConversationStarters.js';
 import { PluginComposerAdvanced, PluginComposerMeta } from '../plugins/PluginComposerSlots.js';
 import {
   NAVIGATE_TO_THREAD_ON_CREATE_DEFAULT,
@@ -104,6 +105,12 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
   /** Explicit target for a new draft, including a machine-specific Default Project. */
   initialHostId?: string;
   threadId?: string;
+  /** Use the source thread's execution context while drafting a reply in a new thread. */
+  draftReply?: { sourceThreadId: string; sourceSeq: number; prepare: () => Promise<string> };
+  threadedSend?: {
+    prepare: (requestId: string, text: string, imagePaths: string[]) => Promise<{ threadId: string; submitted?: boolean }>;
+    onSent: (threadId: string, text: string) => void;
+  };
   status?: string;
   /** Provider is retrying a transient error; keep Stop available even if status is `error`. */
   inFlightRetry?: boolean;
@@ -141,6 +148,8 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
   planAction?: { id: number; threadId: string; kind: 'revise' | 'implement'; revision: number } | null;
   onPlanActionPending?: (pending: boolean) => void;
   onPlanActionHandled?: () => void;
+  /** Show conversation starters under an empty draft (empty conversations only). */
+  starters?: boolean;
 }
 
 export function ThreadCommandComposer(props: ThreadCommandComposerProps) {
@@ -164,6 +173,8 @@ function ThreadComposerContent({
   composerProjectId,
   onComposerProjectIdChange,
   threadId,
+  draftReply,
+  threadedSend,
   status,
   inFlightRetry = false,
   environmentLabel,
@@ -187,7 +198,8 @@ function ThreadComposerContent({
   serviceTier: initialServiceTier,
   planAction,
   onPlanActionPending,
-  onPlanActionHandled
+  onPlanActionHandled,
+  starters = false
 }: ThreadCommandComposerProps) {
   const basic = useBasicUi();
   const capturePageContext = usePluginAssistantPageContext();
@@ -217,12 +229,13 @@ function ThreadComposerContent({
   const ensureScratchRef = useRef(false);
   const selectedProject = pinnedProject ?? projects.find((row) => row.id === projectId);
   // Beside a project's plugin page, the project and its run target are fixed.
-  const fixedRunTarget = Boolean(pluginPanel && pinnedProject);
+  const fixedRunTarget = Boolean(draftReply || (pluginPanel && pinnedProject));
   const defaultThreadProviderId = useData((s) => s.defaultThreadProviderId);
   const threadDefault = resolveThreadProviderDefault(selectedProject?.defaultThreadProviderId, defaultThreadProviderId);
   const hosts = useHosts();
   const threads = useThreads((s) => s.threads);
-  const currentThread = threadId ? threads.find((row) => row.id === threadId) : undefined;
+  const contextThreadId = threadId ?? draftReply?.sourceThreadId;
+  const currentThread = contextThreadId ? threads.find((row) => row.id === contextThreadId) : undefined;
   const [hostId, setHostId] = useComposerSetting(session, 'modern.hostId', () => initialHostId ?? defaultHostId(hosts, selectedProject));
   // A thread's catalogue scope (project + host + environment) must come from one record;
   // the composer project can still be the preferred fallback while the thread view loads.
@@ -233,18 +246,18 @@ function ThreadComposerContent({
   const catalogHostConnected = hosts.find((row) => row.id === catalogHostId)?.status === 'connected';
   const options = useThreadComposerOptions({
     session,
-    threadId,
+    threadId: contextThreadId,
     // The thread row already knows its provider, so the composer need not wait for the detail load.
     lockedProviderId: lockedProviderId ?? currentThread?.providerId,
     initialModel,
     initialReasoningLevel,
     initialAcpMode: executionModeRequested ?? initialAcpMode,
-    preferredProviderId: threadId || lockedProviderId
+    preferredProviderId: contextThreadId || lockedProviderId
       ? undefined
       : threadDefault.providerId,
     hostId: catalogHostId,
     projectId: currentThread?.projectId ?? selectedProject?.id,
-    scopePending: Boolean(threadId && !currentThread),
+    scopePending: Boolean(contextThreadId && !currentThread),
     hostPending: !catalogHostId && hosts.length === 0
   });
   // The tier is inherited from the thread, never picked here, so an unoffered
@@ -293,10 +306,16 @@ function ThreadComposerContent({
   const promptHistoryDraftRef = useRef('');
   const promptHistoryHandlerRef = useRef<ComposerKeyInterceptor>(() => false);
   const publicAppUrl = usePublicAppUrl();
-  const displayStatus = currentThread?.runtime?.displayStatus ?? status ?? 'idle';
+  // Bot conversations start each message as its own discussion; unchecking applies to one message.
+  const [replyInThread, setReplyInThread] = useState(true);
+  // Basic hides the toggle, so its bot chats keep posting inline rather than threading unseen.
+  const threadDestination = replyInThread && !basic ? threadedSend : undefined;
+  const topicRequest = useRef<{ revision: number; text: string; id: string } | null>(null);
+  const blockedByInteraction = sendBlocked && !threadDestination;
+  const displayStatus = draftReply ? 'idle' : currentThread?.runtime?.displayStatus ?? status ?? 'idle';
   const submitMode = resolveThreadSubmitMode({
-    displayStatus,
-    waitingOnUser: sendBlocked
+    displayStatus: threadDestination ? 'idle' : displayStatus,
+    waitingOnUser: blockedByInteraction
   });
   const followUpSubmitBlocked = Boolean(threadId) && (submitMode.kind === 'blocked' || submitMode.kind === 'stop-only');
   const [hostBusy, setHostBusy] = useState<string | null>(null);
@@ -306,8 +325,8 @@ function ThreadComposerContent({
   const pickedLocationProjectRef = useRef(initialHostId ? projectId : null);
 
   useEffect(() => {
-    if (!sendBlocked) setBlockedHint(null);
-  }, [sendBlocked]);
+    if (!blockedByInteraction) setBlockedHint(null);
+  }, [blockedByInteraction]);
 
   useEffect(() => {
     if (hostProjectRef.current !== selectedProject?.id) {
@@ -374,18 +393,18 @@ function ThreadComposerContent({
   const resolvedProviderId = options.providerId;
   const providerCliHostId = currentThread?.hostId ?? (selectedProject?.remote ? selectedProject.hostId : hostId ?? selectedProject?.hostId);
   const providerCli = useComposerProviderCli({
-    enabled: !threadId,
+    enabled: !contextThreadId,
     hostId: providerCliHostId,
     providerId: resolvedProviderId,
     hostConnected: hosts.find((row) => row.id === providerCliHostId)?.status === 'connected'
   });
-  const providerCliBlocked = !threadId && providerCli.blocked;
+  const providerCliBlocked = !contextThreadId && providerCli.blocked;
   // Keep advanced draft settings intact. A Basic project picker cannot express
   // an alternate scratch machine or a managed working folder, so require an
   // explicit return to Advanced before launching that saved configuration.
-  const basicLaunchNeedsAdvanced = basic && !threadId && (workspace.kind !== 'unmanaged' || foreignHost);
+  const basicLaunchNeedsAdvanced = basic && !contextThreadId && (workspace.kind !== 'unmanaged' || foreignHost);
   const canSend = Boolean(
-    threadId
+    contextThreadId
     || ((pinnedProject || projectId) && resolvedProviderId && options.rosterReady)
   );
 
@@ -443,8 +462,8 @@ function ThreadComposerContent({
   const provider = useMemo(() => options.provider ?? fallbackProviderOption(options.providerId), [options.provider, options.providerId]);
   const localCommands = useMemo(() => onRunTerminal ? [COMPOSER_TERMINAL_COMMAND] : [], [onRunTerminal]);
   const field = useComposerPromptField({
-    ariaLabel: 'Message',
-    placeholder: threadId
+    ariaLabel: draftReply ? 'Reply in thread' : 'Message',
+    placeholder: draftReply ? 'Reply in thread' : threadId
       ? 'Ask for a follow-up. @ to mention files, folders, or threads'
       : 'Ask anything. @ to mention files, folders, or threads',
     testId: 'thread-command-input',
@@ -561,7 +580,9 @@ function ThreadComposerContent({
     return () => { cancelled = true; };
   }, [threadId]);
 
-  const voiceOwner = JSON.stringify([threadId ?? null, projectId, hostId ?? null]);
+  const voiceOwner = JSON.stringify(draftReply
+    ? ['reply', draftReply.sourceThreadId, draftReply.sourceSeq, projectId, catalogHostId ?? null]
+    : [threadId ?? null, projectId, hostId ?? null]);
   const receiveTranscript = useCallback((text: string) => appendVoiceDraft(voiceOwner, text), [voiceOwner]);
   const voice = useVoiceInput({ onTranscript: receiveTranscript, ownerKey: voiceOwner });
   useEffect(() => {
@@ -645,6 +666,25 @@ function ThreadComposerContent({
     currentVoiceOwner.current = voiceOwner;
     return () => { currentVoiceOwner.current = null; };
   }, [voiceOwner]);
+  const sendToDestination = useCallback(async (destination: NonNullable<ThreadCommandComposerProps['threadedSend']>,
+    input: PromptInput[], text: string, imagePaths: string[], revision: number, pageContext?: PluginPageContext) => {
+    if (topicRequest.current?.revision !== revision || topicRequest.current.text !== text) {
+      topicRequest.current = { revision, text, id: crypto.randomUUID() };
+    }
+    const target = await destination.prepare(topicRequest.current.id, text, imagePaths);
+    if (!target.submitted) await sendMessage(target.threadId, input, 'start', {
+      ...(pageContext ? { pageContext } : {}),
+      permissionMode: sendPermissionMode, serviceTier, model: options.model, reasoningLevel: options.reasoningLevel,
+      acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
+    });
+    topicRequest.current = null;
+    if (field.clearIfRevision(revision)) setReplyInThread(true);
+    notifyThreadSubmitted(target.threadId);
+    dispatchThreadMessageSent(target.threadId);
+    if (currentVoiceOwner.current === voiceOwner) destination.onSent(target.threadId, text);
+  }, [sendMessage, sendPermissionMode, serviceTier, options.model, options.reasoningLevel,
+    selectedComposerMode, field.clearIfRevision, voiceOwner]);
+
   const sendRecording = () => {
     if (basicLaunchNeedsAdvanced) return;
     if (composerModeError) { setError(composerModeError); return; }
@@ -656,8 +696,8 @@ function ThreadComposerContent({
     const images = [...field.images];
     const attachments = [...field.restoredAttachments];
     const selected = pinnedProject ?? projects.find(row => row.id === projectId);
-    if (busy || sendBlocked || hostSendBlocked || providerCliBlocked || followUpSubmitBlocked) return;
-    if (!threadId && (!selected || !resolvedProviderId || !options.rosterReady || !isOfferedModernProvider(options.registeredProviderIds, resolvedProviderId))) return;
+    if (busy || blockedByInteraction || hostSendBlocked || providerCliBlocked || followUpSubmitBlocked) return;
+    if (!contextThreadId && (!selected || !resolvedProviderId || !options.rosterReady || !isOfferedModernProvider(options.registeredProviderIds, resolvedProviderId))) return;
     voice.stop(async transcript => {
       const applied = applyComposerWorkMode({ ...snapshot, text: [snapshot.text, transcript].filter(Boolean).join('\n') }, selectedComposerMode?.usesSlashPlan ? 'plan' : 'agent');
       const text = applied.text;
@@ -665,13 +705,18 @@ function ThreadComposerContent({
         const paths = images.length ? await persistComposerImages(selected?.id ?? projectId!, images) : [];
         const parts = [{type:'text' as const, text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
         const input = prepareInput ? prepareInput(parts) : parts;
-        if (threadId) {
-          await sendMessage(threadId, input, resolveThreadSendMode({pickerMode:composerSendMode, modifierEnter:false}), {
+        if (threadDestination) {
+          await sendToDestination(threadDestination, input, text, paths, revision, pageContext);
+          return;
+        }
+        const targetId = threadId ?? await draftReply?.prepare();
+        if (targetId) {
+          await sendMessage(targetId, input, resolveThreadSendMode({pickerMode:composerSendMode, modifierEnter:false}), {
             ...(pageContext ? { pageContext } : {}),
             permissionMode, serviceTier, model:options.model, reasoningLevel:options.reasoningLevel,
             acpMode:selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
           });
-          dispatchThreadMessageSent(threadId);
+          dispatchThreadMessageSent(targetId);
         } else {
           const created = await product.threads.create({projectId:selected!.id, providerId:resolvedProviderId!, input,
             hostId, environment:selected!.quickAgent && foreignHost ? {kind:'personal'} : workspace,
@@ -684,8 +729,12 @@ function ThreadComposerContent({
             if (navigateOnCreate) navigate(getThreadRoutePath(created.value.id, route.isProjectFocused ? route.focusedProjectId : undefined));
           }
         }
-        if (field.clearIfRevision(revision) && !threadId) options.resetForNewThread();
-      if (threadId) notifyThreadSubmitted(threadId);
+        if (field.clearIfRevision(revision)) {
+          setReplyInThread(true);
+          if (!targetId) options.resetForNewThread();
+        }
+        if (targetId) notifyThreadSubmitted(targetId);
+        if (draftReply && targetId && currentVoiceOwner.current === voiceOwner) onCreated?.(targetId);
       } catch (error) {
         // The capture retains audio and the frozen submission for Retry.
         // Inserting text here would send the transcript twice on retry.
@@ -719,7 +768,7 @@ function ThreadComposerContent({
       }
       return;
     }
-    if (sendBlocked) {
+    if (blockedByInteraction) {
       // Say why the send did nothing; the draft and focus stay put.
       setBlockedHint(sendBlockedHint);
       return;
@@ -731,22 +780,22 @@ function ThreadComposerContent({
       return;
     }
     const selected = pinnedProject ?? projects.find((row) => row.id === projectId);
-    if (!threadId && !selected) {
+    if (!contextThreadId && !selected) {
       setError('Select a project first');
       field.focus();
       return;
     }
-    if (!threadId && !resolvedProviderId) {
+    if (!contextThreadId && !resolvedProviderId) {
       setError('No agent provider is available');
       field.focus();
       return;
     }
-    if (!threadId && !options.rosterReady) {
+    if (!contextThreadId && !options.rosterReady) {
       setError('Still loading providers');
       field.focus();
       return;
     }
-    if (!threadId && !isOfferedModernProvider(options.registeredProviderIds, resolvedProviderId)) {
+    if (!contextThreadId && !isOfferedModernProvider(options.registeredProviderIds, resolvedProviderId)) {
       setError('That harness is not available for Modern threads.');
       field.focus();
       return;
@@ -787,11 +836,16 @@ function ThreadComposerContent({
         return;
       }
       const input = prepareInput ? prepareInput(parts) : parts;
-      if (threadId) {
+      if (threadDestination) {
+        await sendToDestination(threadDestination, input, text, imagePaths, revision, pageContext);
+        return;
+      }
+      const targetId = threadId ?? await draftReply?.prepare();
+      if (targetId) {
         // Queued messages belong in the queue card until the server starts them.
-        if (sendMessage === product.threads.send && sendMode !== 'queue-if-active') dispatchOptimisticUserMessage(threadId, text, imagePaths);
+        if (threadId && sendMessage === product.threads.send && sendMode !== 'queue-if-active') dispatchOptimisticUserMessage(threadId, text, imagePaths);
         try {
-          await sendMessage(threadId, input, sendMode, {
+          await sendMessage(targetId, input, sendMode, {
             ...(pageContext ? { pageContext } : {}),
             permissionMode: sendPermissionMode,
             serviceTier,
@@ -799,11 +853,13 @@ function ThreadComposerContent({
             reasoningLevel: options.reasoningLevel,
             acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
           });
-          field.clearIfRevision(revision);
-          notifyThreadSubmitted(threadId);
-          dispatchThreadMessageSent(threadId);
+          // An inline post is a one-off: the next bot message starts a topic again.
+          if (field.clearIfRevision(revision)) setReplyInThread(true);
+          notifyThreadSubmitted(targetId);
+          dispatchThreadMessageSent(targetId);
+          if (draftReply && currentVoiceOwner.current === voiceOwner) onCreated?.(targetId);
         } catch (error) {
-          dispatchOptimisticUserMessage(threadId, null);
+          if (threadId) dispatchOptimisticUserMessage(threadId, null);
           throw error;
         }
         return;
@@ -852,7 +908,7 @@ function ThreadComposerContent({
     busy,
     basic,
     basicLaunchNeedsAdvanced,
-    sendBlocked,
+    blockedByInteraction,
     sendBlockedHint,
     hostSendBlocked,
     providerCliBlocked,
@@ -883,6 +939,10 @@ function ThreadComposerContent({
     composerSendMode,
     followUpSubmitBlocked,
     threadId,
+    contextThreadId,
+    draftReply,
+    threadDestination,
+    sendToDestination,
     upsertThread,
     workspace,
     hostId,
@@ -901,7 +961,7 @@ function ThreadComposerContent({
   const terminalIntent = !basic && onRunTerminal ? parseComposerTerminalCommand(field.text) : null;
   const sendLabel = busy ? 'Sending' : terminalIntent ? 'Run terminal' : submitMode.kind === 'queue'
     ? composerSendMode === 'steer' ? 'Steer' : 'Queue'
-    : 'Send';
+    : draftReply || threadDestination ? 'Send to thread' : 'Send';
   const sendButton = (
     <ComposerIconButton
       className={`thread-command-send${busy ? ' is-sending' : ''}`}
@@ -917,7 +977,7 @@ function ThreadComposerContent({
       }
       aria-busy={busy}
       data-testid="thread-command-send"
-      disabled={busy || basicLaunchNeedsAdvanced || basicSetupNeeded || (!terminalIntent && (sendBlocked || hostSendBlocked || providerCliBlocked || followUpSubmitBlocked || Boolean(options.selectionError) || Boolean(permissionSelectionError) || !canSend))}
+      disabled={busy || basicLaunchNeedsAdvanced || basicSetupNeeded || (!terminalIntent && (blockedByInteraction || hostSendBlocked || providerCliBlocked || followUpSubmitBlocked || Boolean(options.selectionError) || Boolean(permissionSelectionError) || !canSend))}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => void submit()}
     >
@@ -1012,8 +1072,8 @@ function ThreadComposerContent({
     <ModelReasoningPicker
       providerOptions={options.providerOptions}
       selectedProviderId={resolvedProviderId ?? options.providerId}
-      onSelectedProviderChange={threadId ? undefined : options.setProviderId}
-      onUseDefaultProvider={!basic && !threadId && !lockedProviderId && threadDefault.providerId && options.providerSelectionSource !== 'default'
+      onSelectedProviderChange={contextThreadId ? undefined : options.setProviderId}
+      onUseDefaultProvider={!basic && !contextThreadId && !lockedProviderId && threadDefault.providerId && options.providerSelectionSource !== 'default'
         ? options.useDefaultProvider
         : undefined}
       modelValue={options.model}
@@ -1055,7 +1115,7 @@ function ThreadComposerContent({
       insertContextReference={field.insertContextReference}
       focus={field.focus}
       providerId={resolvedProviderId}
-      allowCreatePlugin={PLUGIN_CREATE_UI_ENABLED && !basic && !pluginPanel}
+      allowCreatePlugin={PLUGIN_CREATE_UI_ENABLED && !basic && !pluginPanel && !draftReply}
     >
     <div
       ref={composerRoot}
@@ -1090,7 +1150,7 @@ function ThreadComposerContent({
       ) : null}
       {/* Mounted for as long as sends are blocked, before any hint, so screen
           readers announce the hint when it appears. */}
-      {sendBlocked ? (
+      {blockedByInteraction ? (
         <div role="status" data-testid="thread-command-blocked-status">
           {blockedHint ? <p className="thread-command-hint">{blockedHint}</p> : null}
         </div>
@@ -1140,14 +1200,14 @@ function ThreadComposerContent({
               stream={voice.stream}
               onConfirm={() => voice.stop()}
               onSend={sendRecording}
-              sendDisabled={busy || basicLaunchNeedsAdvanced || sendBlocked || hostSendBlocked || providerCliBlocked}
+              sendDisabled={busy || basicLaunchNeedsAdvanced || blockedByInteraction || hostSendBlocked || providerCliBlocked}
               onCancel={voice.cancel}
             />
           </ComposerToolbar>
         ) : (
           <ThreadComposerToolbar
             permission={compact ? permissionPicker : undefined}
-            location={compact ? (threadId ? <span className="thread-command-location">
+            location={compact ? (contextThreadId ? <span className="thread-command-location">
               <Laptop size={14} aria-hidden="true" />
               {runMachine?.name ?? environmentLabel ?? 'Machine unavailable'}
             </span> : runSettings) : undefined}
@@ -1239,7 +1299,7 @@ function ThreadComposerContent({
       </CommandComposer>
       <div className="thread-command-composer-meta">
         <div className="thread-command-composer-meta-start">
-          {threadId ? (
+          {contextThreadId ? (
             <>
               {!basic && !fixedRunTarget && !compact && <span data-testid="thread-env-label" className="thread-command-env"><ComposerProjectPicker
                 projects={projects}
@@ -1299,10 +1359,18 @@ function ThreadComposerContent({
             </>
           )}
         </div>
-        <div className="thread-command-composer-meta-end" hidden={basic} inert={basic || undefined} style={basic ? { display: 'none' } : undefined}>
-          <PluginComposerMeta
+        <div className="thread-command-composer-meta-end" hidden={basic && !threadedSend} style={basic && !threadedSend ? { display: 'none' } : undefined}>
+          {!basic && <PluginComposerMeta
             scope={threadId ? { kind: 'thread', threadId } : { kind: 'new-thread', projectId: projectId ?? null }}
-          />
+          />}
+          {threadedSend && <label className="thread-command-reply-toggle">
+            <input className="sr-only" type="checkbox" checked={replyInThread} disabled={busy || voiceBusy || Boolean(terminalIntent)}
+              onChange={event => setReplyInThread(event.target.checked)} />
+            <span className="thread-command-reply-pill">
+              {replyInThread ? <Check size={14} aria-hidden="true" /> : <MessageSquare size={14} aria-hidden="true" />}
+              Reply in thread
+            </span>
+          </label>}
         </div>
       </div>
       {basicLaunchNeedsAdvanced || basicSetupNeeded ? <div className="basic-composer-setup" role="status">
@@ -1313,6 +1381,10 @@ function ThreadComposerContent({
         scope={threadId ? { kind: 'thread', threadId } : { kind: 'new-thread', projectId: projectId ?? null }}
       /></div>
     </div>
+    {starters && !field.text.trim() && <ConversationStarters
+      projectId={currentThread?.projectId ?? selectedProject?.id ?? null}
+      onPick={(prompt) => { field.replacePrompt([{ type: 'text', text: prompt, mentions: [] }]); field.focus(); }}
+    />}
     </PluginComposerChrome>
     {sshPick && (
       <HostSshIdentityDialog

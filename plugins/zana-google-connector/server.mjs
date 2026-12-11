@@ -34,7 +34,52 @@ export async function desktopCalendar(action, args = {}, signal) {
   return { state: 'unavailable' };
 }
 
-export default function plugin(zcc) {
+function clip(text, max) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** Starter signal for the next timed meeting still ahead (or under way) today. */
+export function nextMeetingSignal(items, now = Date.now()) {
+  if (!Array.isArray(items)) return null;
+  const upcoming = items
+    .filter((item) => item && !item.allDay && typeof item.when === 'string')
+    .map((item) => ({ ...item, start: Date.parse(item.when), stop: Date.parse(item.until ?? item.when) }))
+    .filter((item) => Number.isFinite(item.start) && (item.stop > now || item.start >= now))
+    .sort((left, right) => left.start - right.start);
+  const next = upcoming[0];
+  if (!next) return { value: 'Free', label: 'No more meetings today' };
+  const minutes = Math.round((next.start - now) / 60_000);
+  const when = minutes <= 0 ? 'now' : minutes < 60 ? `in ${minutes} min` : `in ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  const time = new Date(next.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return {
+    value: time,
+    label: `${clip(String(next.title || 'Busy'), 56)} · ${when}`,
+    ...(minutes <= 15 ? { attention: true } : {}),
+  };
+}
+
+export default function plugin(zcc, deps = {}) {
+  const calendar = deps.desktopCalendar ?? desktopCalendar;
+  zcc.ui.registerStarter({
+    id: 'next-meeting',
+    title: 'Brief me for my next meeting',
+    description: 'Your next Google Calendar event today',
+    prompt: 'Look at my next Google Calendar meeting today. Tell me who is attending, what it is about, and what I should prepare.',
+    icon: 'CalendarClock',
+    sources: ['Calendar'],
+    order: 20,
+    async available({ signal }) {
+      return (await calendar('status', {}, signal))?.state === 'connected';
+    },
+    async signal({ signal }) {
+      const now = Date.now();
+      const endOfDay = new Date(now);
+      endOfDay.setHours(23, 59, 59, 999);
+      // Include meetings already under way: they started up to a few hours ago.
+      const result = await calendar('events', { start: now - 4 * 3_600_000, end: Math.max(endOfDay.getTime(), now + 60_000) }, signal);
+      return result?.state === 'connected' ? nextMeetingSignal(result.items, now) : null;
+    },
+  });
   zcc.rpc.method('desktop.calendarAgenda', (args) => desktopCalendar('events', args));
   zcc.rpc.method('desktop.status', () => desktopCalendar('status'));
   zcc.rpc.method('desktop.disconnect', () => desktopCalendar('disconnect'));

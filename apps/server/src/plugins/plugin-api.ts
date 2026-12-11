@@ -98,7 +98,8 @@ import {
   isPluginHostEntryDefinition,
   type PluginProjectTabAvailabilityRegistration
 } from '@zana-ai/zcc-plugin-sdk/server';
-import { normalizeRegisteredAgentTool } from '@zana-ai/zcc-plugin-sdk/internal/host-policy';
+import { normalizeRegisteredAgentTool, normalizeStarterRegistration } from '@zana-ai/zcc-plugin-sdk/internal/host-policy';
+import type { PluginStarterRegistration } from '@zana-ai/zcc-plugin-sdk/server';
 import {
   PLUGIN_INTERACTION_MAX_PAYLOAD_BYTES,
   PLUGIN_INTERACTION_MAX_TIMEOUT_MS,
@@ -210,6 +211,7 @@ export interface PluginHandle {
   >;
   mentionProviders: Array<PluginMentionProviderRegistration & { pluginId: string }>;
   projectTabAvailability: Array<PluginProjectTabAvailabilityRegistration & { pluginId: string }>;
+  starters: PluginStarterRegistration[];
   cli: { registration: PluginCliRegistration | null };
   httpRoutes: PluginHttpRouteRecord[];
   peerHandlers: Map<string, (request: PluginPeerRequest) => unknown | Promise<unknown>>;
@@ -420,6 +422,7 @@ export function createPluginApi(
   const agentConfigurers: PluginHandle['agentConfigurers'] = [];
   const mentionProviders: PluginHandle['mentionProviders'] = [];
   const projectTabAvailability: PluginHandle['projectTabAvailability'] = [];
+  const starters: PluginStarterRegistration[] = [];
   const hostMethods = new Map<string, (input: unknown) => unknown | Promise<unknown>>();
   const hostSignalHandlers = new Map<string, Set<(event: { hostId: string; payload: unknown }) => void | Promise<void>>>();
   const hostWorkerExitHandlers: Array<(event: { readonly hostId: string }) => void | Promise<void>> = [];
@@ -2206,6 +2209,13 @@ export function createPluginApi(
           }
         });
       },
+      registerStarter: (registration) => {
+        assertLive();
+        const starter = normalizeStarterRegistration(registration);
+        const index = starters.findIndex((row) => row.id === starter.id);
+        if (index >= 0) starters[index] = starter;
+        else starters.push(starter);
+      },
       registerProjectTabAvailability: (registration) => {
         assertLive();
         if (
@@ -2315,6 +2325,7 @@ export function createPluginApi(
     agentConfigurers,
     mentionProviders,
     projectTabAvailability,
+    starters,
     cli: cliRecord,
     httpRoutes,
     peerHandlers,

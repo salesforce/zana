@@ -2423,3 +2423,5 @@ export function pluginHookAlreadyRegisteredMessage(
 ): string {
   return `a "${hook}" hook handler is already registered by this plugin`;
 }
+
+export { normalizeStarterRegistration, normalizeStarterSignal } from "../starter-contract.js";

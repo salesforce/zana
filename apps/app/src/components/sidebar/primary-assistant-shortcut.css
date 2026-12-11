@@ -1,0 +1,56 @@
+.primary-assistant-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px;
+  min-height: 52px;
+  flex-shrink: 0;
+  margin-block-end: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-blue) 18%, var(--border));
+  border-radius: 9px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent-blue) 6%, var(--bg-panel));
+  font: inherit;
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+}
+.primary-assistant-shortcut-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--accent-blue);
+  background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+}
+.primary-assistant-shortcut-label { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.primary-assistant-shortcut-label strong { font-size: 13px; font-weight: 650; }
+.primary-assistant-shortcut-label > span { font-size: 11px; color: var(--text-muted); }
+.primary-assistant-shortcut-chevron { margin-inline-start: auto; flex: none; color: var(--text-muted); }
+.primary-assistant-shortcut:hover:enabled { background: color-mix(in srgb, var(--accent-blue) 10%, var(--bg-hover)); }
+.primary-assistant-shortcut[aria-current='page'] { background: color-mix(in srgb, var(--accent-blue) 14%, var(--bg-panel)); border-color: color-mix(in srgb, var(--accent-blue) 35%, var(--border)); }
+.primary-assistant-shortcut:disabled { cursor: progress; }
+.mobile-nav-dialog .primary-assistant-shortcut-label strong { font-size: 14px; }
+.mobile-nav-dialog .primary-assistant-shortcut-label > span { font-size: 12px; }
+
+.primary-assistant-shortcut:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 3px; }
+.primary-assistant-shortcut-error { margin: 10px; color: var(--text-muted); font-size: 11px; line-height: 1.8; overflow-wrap: anywhere; }
+.sidebar--global:not(.sidebar--rail) > .primary-assistant-shortcut { margin-inline: 8px; }
+.sidebar--rail > .primary-assistant-shortcut {
+  position: relative;
+  justify-content: center;
+  width: 40px;
+  min-height: 40px;
+  padding: 3px;
+}
+.sidebar--rail .primary-assistant-shortcut-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sidebar--rail .primary-assistant-shortcut-chevron { display: none; }

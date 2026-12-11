@@ -36,6 +36,14 @@ async function showPinnedBots(page: Page) {
   await page.getByRole('dialog', { name: 'Organize bots' }).getByRole('button', { name: 'Pinned only', exact: true }).click();
 }
 
+/** Bot Home sends start a topic by default; turn that off to post one message inline. */
+async function postInline(scope: Page | Locator) {
+  const toggle = scope.locator('.thread-command-composer').first().getByRole('checkbox', { name: 'Reply in thread' });
+  await expect(toggle).toBeChecked();
+  await toggle.press('Space');
+  await expect(toggle).not.toBeChecked();
+}
+
 async function openBotsPanel(page: Page) {
   await organizeBots(page).click();
   await page.getByRole('dialog', { name: 'Organize bots' }).getByRole('link', { name: 'All bots', exact: true }).click();
@@ -666,6 +674,33 @@ test('Basic shares the resize grip between Bots and Conversations', async ({ app
   await expect(divider).toBeVisible();
 });
 
+test('keeps the grid in an empty bot conversation until the first message', async ({ app, home }) => {
+  const page = app.window;
+  const path = join(home, 'background-bot-project');
+  mkdirSync(path);
+  const project = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(project.ok()).toBe(true);
+  const projectId = (await project.json()).project.id;
+  const create = await page.request.post(new URL('/api/v1/plugin-apps/bots/rpc', page.url()).href, {
+    data: { method: 'create', args: { name: 'Background Coach', projectId, providerId: 'fake' } }
+  });
+  expect(create.ok()).toBe(true);
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
+  await page.getByTestId('basic-ui-sidebar').getByRole('button', { name: 'Background Coach', exact: true }).click();
+
+  const background = page.locator('.thread-detail-main > .aurora-grid');
+  await expect(page.getByRole('heading', { name: 'What shall we work on today?', level: 2 })).toBeVisible();
+  await expect(background).toBeVisible();
+  await expect(background).toHaveCSS('background-image', /linear-gradient/);
+  const composer = page.getByTestId('thread-command-input');
+  await composer.fill('My first message.');
+  await expect(background).toBeVisible();
+  await page.getByTestId('thread-command-send').click();
+  await expect(page.getByRole('region', { name: 'Bot conversation' })
+    .getByText('My first message.', { exact: true })).toBeVisible();
+  await expect(background).toHaveCount(0);
+});
+
 test('Basic sidebar opens bot conversations and leaves Advanced navigation intact', async ({ app, home }) => {
   const page = app.window;
   const path = join(home, 'sidebar-bot-project');
@@ -782,7 +817,6 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   const selectedRow = row.locator('xpath=..');
   await expect(selectedRow).toHaveCSS('box-shadow', 'none');
   await expect(selectedRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(page.locator('.thread-detail-main > .aurora-grid')).toHaveCount(0);
   const chat = page.url();
   const api = new URL('/api/v1' + new URL(chat).pathname, chat).href;
   const readThread = async () => (await (await page.request.get(api)).json()).thread;
@@ -891,7 +925,7 @@ test('Basic sidebar opens bot conversations and leaves Advanced navigation intac
   await page.getByTestId('nav-agents').click();
   const cards = page.locator('.agent-card.is-thread');
   const botCard = cards.filter({ hasText: (await readThread()).title });
-  // Bot threads stay off the Agents board until the Bots toggle shows them.
+  // Idle bot threads stay off the Agents board until the Bots toggle shows them.
   await expect(botCard).toHaveCount(0);
   const showBots = page.getByTestId('agents-board-thread-toggle-bots-threads');
   await expect(showBots).toHaveAttribute('aria-pressed', 'false');
@@ -927,15 +961,16 @@ test('Bot Home opens a topic with its reminder while the profile leaves chat cre
   const input = page.getByTestId('thread-command-input');
   await expect(input).toBeVisible();
   await input.fill('December meetings');
+  await postInline(page.getByTestId('thread-detail'));
   await page.getByTestId('thread-command-send').click();
   const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
   const post = feed.getByTestId('thread-assistant-text').filter({
     has: page.getByText('Response to: December meetings', { exact: true })
   });
   await post.hover();
-  await post.getByRole('button', { name: 'Continue in thread', exact: true }).click();
+  await post.getByRole('button', { name: 'Reply in thread', exact: true }).click();
   const draft = page.getByRole('region', { name: 'Thread draft' });
-  await draft.getByRole('textbox', { name: 'Reply in thread' }).fill('Summarize the decisions.');
+  await draft.getByTestId('thread-command-input').fill('Summarize the decisions.');
   await draft.getByRole('button', { name: 'Send to thread', exact: true }).click();
   const nativeChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
   await expect(nativeChat.getByText('Response to: Summarize the decisions.', { exact: true })).toBeVisible();
@@ -948,7 +983,7 @@ test('Bot Home opens a topic with its reminder while the profile leaves chat cre
   } });
   expect(await botsRpc(page, 'runRoutine', { bot, routineId: 'check-notes' })).toMatchObject({ threadId });
   await expect(feed.getByText('Bring the December notes.', { exact: true })).toHaveCount(0);
-  const replies = post.getByRole('button', { name: 'View thread', exact: true });
+  const replies = post.getByRole('button', { name: '3 replies', exact: true });
   await replies.click();
   const reminder = nativeChat.getByText('Bring the December notes.', { exact: true });
   await expect(reminder).toBeVisible();
@@ -981,13 +1016,15 @@ test('a bot reply opens an editable memory and the Library opens files on demand
   await route(page, '/threads/' + homeThreadId);
   const homeReply = page.getByRole('article').filter({ has: page.getByText('Response to: ' + homePrompt, { exact: true }) });
   await homeReply.hover();
-  await homeReply.getByRole('button', { name: 'Save to memory' }).click();
+  await homeReply.getByRole('button', { name: 'More message actions' }).click();
+  await page.getByRole('menuitem', { name: 'Save to memory' }).click();
   const homeLibrary = page.getByRole('tabpanel', { name: 'Library' });
   await expect(homeLibrary.getByLabel('Details')).toHaveValue('Response to: ' + homePrompt);
   await homeLibrary.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(homeLibrary.getByLabel('Details')).toHaveCount(0);
   await homeReply.hover();
-  await homeReply.getByRole('button', { name: 'Save to memory' }).click();
+  await homeReply.getByRole('button', { name: 'More message actions' }).click();
+  await page.getByRole('menuitem', { name: 'Save to memory' }).click();
   await expect(homeLibrary.getByLabel('Details')).toHaveValue('Response to: ' + homePrompt);
   await homeLibrary.getByRole('button', { name: 'Cancel', exact: true }).click();
 
@@ -1083,6 +1120,40 @@ async function botsRpc(page: Page, method: string, args?: Record<string, unknown
   return (await response.json()).value;
 }
 
+test('Agents shows a bot waiting for an answer with the Bots toggle off', async ({ app, home }) => {
+  const page = app.window;
+  const path = join(home, 'bot-attention-project');
+  mkdirSync(path);
+  const project = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(project.ok()).toBe(true);
+  const projectId = (await project.json()).project.id;
+  const bot = 'Review assistant';
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+
+  const question = 'Which option should I use?';
+  const args = Buffer.from(JSON.stringify({ questions: [{ question, options: ['Continue', 'Review'] }] })).toString('base64url');
+  await botsRpc(page, 'send', { bot, message: `call_tool:ask_user_question tool_args:${args}` });
+
+  const agents = page.getByTestId('nav-agents');
+  const badge = agents.locator('.nav-badge--blocked');
+  await expect(badge).toHaveAttribute('aria-label', '1 active · 1 need you');
+  await agents.click();
+  await page.getByRole('button', { name: 'Board view', exact: true }).click();
+  await expect(page.getByTestId('agents-board-thread-toggle-bots-threads')).toHaveAttribute('aria-pressed', 'false');
+  const card = page.locator('.agent-card.is-thread').filter({ hasText: bot });
+  await expect(page.locator('[data-board-column="blocked"]').locator(card)).toBeVisible();
+  await card.click();
+
+  const banner = page.getByTestId('thread-pending-banner');
+  await expect(banner).toContainText(question);
+  await banner.getByText('Continue', { exact: true }).click();
+  await banner.getByTestId('thread-pending-question-submit').click();
+  await expect(banner).toHaveCount(0);
+  await expect(badge).toHaveCount(0);
+  await agents.click();
+  await expect(card).toHaveCount(0);
+});
+
 test('Bot Home answers inline and opens a thread only when the user sends a focused reply', async ({ app, home }, testInfo) => {
   const page = app.window;
   const path = join(home, 'conversation-feed');
@@ -1107,6 +1178,7 @@ test('Bot Home answers inline and opens a thread only when the user sends a focu
   await composer.fill(rootMessage);
   await pasteScreenshot(composer);
   await expect(page.getByRole('button', { name: 'Remove pasted.png' })).toBeVisible();
+  await postInline(page.getByTestId('thread-detail'));
   await page.getByTestId('thread-command-send').click();
   const article = (text: string) => feed.getByRole('article').filter({ has: page.getByText(text, { exact: true }) });
   const question = article(rootMessage);
@@ -1120,7 +1192,17 @@ test('Bot Home answers inline and opens a thread only when the user sends a focu
   await expect(feed.locator('.bot-post-day').first()).toBeVisible();
   const firstAnswer = 'Response to: ' + rootMessage;
   await expect(article(firstAnswer).getByText(bot, { exact: true })).toBeVisible();
+  const questionActions = question.getByRole('group', { name: 'Message actions' });
+  await question.hover();
+  await expect(questionActions.getByRole('button', { name: 'Reply in thread' })).toHaveCount(0);
+  await questionActions.getByRole('button', { name: 'More message actions' }).click();
+  const questionMenu = page.getByRole('menu', { name: 'More message actions' });
+  await expect(questionMenu.getByRole('menuitem', { name: 'Copy message link' })).toBeVisible();
+  await questionMenu.getByRole('menuitem', { name: 'Edit message' }).click();
+  await expect(question.getByRole('textbox', { name: 'Edit message' })).toHaveValue(rootMessage);
+  await question.getByRole('button', { name: 'Cancel' }).click();
   await composer.fill(inlineFollowUp);
+  await postInline(page.getByTestId('thread-detail'));
   await page.getByTestId('thread-command-send').click();
   await expect(article('Response to: ' + inlineFollowUp)).toBeVisible();
   expect(await botsRpc(page, 'topics', { bot })).toHaveLength(0);
@@ -1129,31 +1211,51 @@ test('Bot Home answers inline and opens a thread only when the user sends a focu
   await expect(nativeChat).toHaveCount(0);
 
   const answer = article(firstAnswer);
-  const shortcut = answer.getByRole('button', { name: 'Continue in thread' });
+  const shortcut = answer.getByRole('button', { name: 'Reply in thread' });
   await page.locator('.thread-detail-heading').hover();
-  await expect(shortcut).toHaveCSS('opacity', '0');
+  const toolbar = answer.getByRole('group', { name: 'Message actions' });
+  await expect(toolbar).toHaveCSS('opacity', '0');
   await answer.hover();
-  await expect(shortcut).toHaveCSS('opacity', '1');
-  await shortcut.hover();
-  await expect(shortcut.getByText('Continue in thread', { exact: true })).toBeVisible();
-  await expect(answer.getByRole('button', { name: 'Continue in thread' })).toHaveCount(1);
+  await expect(toolbar).toHaveCSS('opacity', '1');
+  await expect(toolbar.getByRole('button', { name: 'Copy message', exact: true })).toBeVisible();
+  const more = toolbar.getByRole('button', { name: 'More message actions' });
+  await more.focus();
+  await more.press('ArrowDown');
+  const menu = page.getByRole('menu', { name: 'More message actions' });
+  const link = menu.getByRole('menuitem', { name: 'Copy message link' });
+  const fork = menu.getByRole('menuitem', { name: 'Fork from this message' });
+  await expect(link).toBeFocused();
+  await link.press('ArrowDown');
+  await expect(fork).toBeFocused();
+  await fork.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(toolbar.getByRole('button', { name: 'Reply in thread', exact: true })).toHaveCount(1);
   await shortcut.click();
-  const draftInput = draft.getByRole('textbox', { name: 'Reply in thread', exact: true });
+  const draftInput = draft.getByTestId('thread-command-input');
   await expect(draftInput).toBeFocused();
   await expect(draft.getByText(firstAnswer, { exact: true })).toBeVisible();
-  await expect(draft.getByText('You asked “' + rootMessage + '”', { exact: true })).toBeVisible();
   expect(await botsRpc(page, 'topics', { bot })).toHaveLength(0);
 
   await draftInput.fill(focusedFollowUp);
+  await pasteScreenshot(draftInput);
   await page.getByTestId('thread-secondary-hide').click();
   await expect(shortcut).toBeFocused();
   await shortcut.press('Enter');
-  await expect(draftInput).toHaveValue(focusedFollowUp);
+  await expect(draftInput).toHaveText(focusedFollowUp);
+  await expect(draft.getByRole('button', { name: 'Remove pasted.png' })).toBeVisible();
   await draft.getByRole('button', { name: 'Send to thread', exact: true }).click();
   await expect(nativeChat.getByText(focusedFollowUp, { exact: true })).toBeVisible();
   await expect(nativeChat.getByText('Response to: ' + focusedFollowUp, { exact: true })).toBeVisible();
   await expect(feed.getByText(focusedFollowUp, { exact: true })).toHaveCount(0);
-  const viewThread = answer.getByRole('button', { name: 'View thread', exact: true });
+  const firstReplies = answer.getByRole('button', { name: '2 replies', exact: true });
+  await expect(firstReplies).toBeVisible();
+  await expect(firstReplies.locator('.bot-reply-participants [title]')).toHaveCount(2);
+  const secondReply = 'Confirm the attendees.';
+  await nativeChat.getByTestId('thread-command-input').fill(secondReply);
+  await nativeChat.getByTestId('thread-command-send').click();
+  await expect(nativeChat.getByText('Response to: ' + secondReply, { exact: true })).toBeVisible();
+  const viewThread = answer.getByRole('button', { name: '4 replies', exact: true });
   await expect(viewThread).toBeVisible();
   expect(await botsRpc(page, 'topics', { bot })).toHaveLength(1);
   await page.getByTestId('thread-secondary-hide').click();
@@ -1170,11 +1272,48 @@ test('Bot Home answers inline and opens a thread only when the user sends a focu
   const notice = article(update);
   await expect(notice.getByText(bot, { exact: true })).toBeVisible();
   await notice.hover();
-  await notice.getByRole('button', { name: 'Continue in thread' }).click();
+  await notice.getByRole('button', { name: 'Reply in thread' }).click();
   await expect(draft.getByText(update, { exact: true })).toBeVisible();
   await expect(draft.getByText(focusedFollowUp, { exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(homeUrl);
   await page.screenshot({ path: testInfo.outputPath('bot-conversation-and-replies.png') });
+});
+
+test('Bot Home composer can send its first message in a thread', async ({ app, home }) => {
+  const page = app.window;
+  const path = join(home, 'composer-topic');
+  mkdirSync(path);
+  const registration = await page.request.post(new URL('/api/v1/projects', page.url()).href, { data: { path } });
+  expect(registration.ok()).toBe(true);
+  const projectId = (await registration.json()).project.id;
+  const bot = 'Composer bot';
+  await botsRpc(page, 'create', { name: bot, projectId, providerId: 'fake' });
+  const { threadId } = await botsRpc(page, 'openThread', { bot });
+  await page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true })
+    .getByRole('button', { name: /^Composer bot/ }).click();
+  await expect(page).toHaveURL(new RegExp('/threads/' + threadId + '$'));
+  const homeComposer = page.getByTestId('thread-detail').locator('.thread-command-composer').first();
+  const checkbox = homeComposer.getByRole('checkbox', { name: 'Reply in thread' });
+  const message = 'Track the Windows build';
+  await expect(checkbox).toBeVisible();
+  await expect(checkbox).toBeChecked();
+  await homeComposer.getByTestId('thread-command-input').fill(message);
+  await homeComposer.getByText('Reply in thread', { exact: true }).click();
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.press('Space');
+  await expect(checkbox).toBeChecked();
+  await homeComposer.getByRole('button', { name: 'Send to thread' }).click();
+  const reply = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
+  await expect(reply.getByText('Response to: ' + message, { exact: true })).toBeVisible();
+  await expect(reply.getByRole('checkbox', { name: 'Reply in thread' })).toHaveCount(0);
+  await expect(checkbox).toBeChecked();
+  const feed = page.getByRole('region', { name: 'Bot conversation', exact: true });
+  const post = feed.getByRole('article').filter({ hasText: message });
+  await expect(feed.getByText('Response to: ' + message, { exact: true })).toHaveCount(0);
+  await page.getByTestId('thread-secondary-hide').click();
+  await post.getByRole('button', { name: '1 reply' }).click();
+  await expect(reply.getByText('Response to: ' + message, { exact: true })).toBeVisible();
+  expect(await botsRpc(page, 'topics', { bot })).toHaveLength(1);
 });
 
 test('Bot Home tracks unread replies and opens the exact topic from Notifications', async ({ app, home }) => {
@@ -1195,13 +1334,14 @@ test('Bot Home tracks unread replies and opens the exact topic from Notification
   const follow = async (source: string, message: string) => {
     const input = page.getByTestId('thread-command-input');
     await input.fill(source);
+    await postInline(page.getByTestId('thread-detail'));
     await page.getByTestId('thread-command-send').click();
     const post = feed.getByRole('article').filter({ has: page.getByText('Response to: ' + source, { exact: true }) });
     await expect(post).toBeVisible();
     await post.hover();
-    await post.getByRole('button', { name: 'Continue in thread', exact: true }).click();
+    await post.getByRole('button', { name: 'Reply in thread', exact: true }).click();
     const draft = page.getByRole('region', { name: 'Thread draft' });
-    await draft.getByRole('textbox', { name: 'Reply in thread' }).fill(message);
+    await draft.getByTestId('thread-command-input').fill(message);
     await draft.getByRole('button', { name: 'Send to thread' }).click();
     await expect(nativeChat.getByText(message, { exact: true })).toBeVisible();
     await page.getByTestId('thread-secondary-hide').click();
@@ -1293,16 +1433,41 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
   }
 });
 
-test('Basic opens the built-in Zana bot from below New chat', async ({ app }) => {
+test('Advanced puts Zana first and opens the same conversation as Basic', async ({ app }) => {
+  const page = app.window;
+  await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });
+  const sidebar = page.locator('.sidebar--global');
+  const shortcut = sidebar.locator(':scope > :first-child');
+  await expect(shortcut).toHaveAccessibleName('Zana');
+  await expect(shortcut).toHaveAccessibleDescription('Your super agent');
+  await expect(sidebar.getByTestId('nav-home')).toBeVisible();
+  await shortcut.click();
+  await expect(page).toHaveURL(botHomeRoute);
+  await expect(shortcut).toHaveAttribute('aria-current', 'page');
+  const conversationUrl = page.url();
+
+  await sidebar.getByTestId('nav-home').click();
+  await expect(shortcut).not.toHaveAttribute('aria-current', 'page');
+  await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
+  const basicShortcut = page.getByTestId('basic-ui-sidebar').getByRole('button', { name: 'Zana', exact: true });
+  await basicShortcut.click();
+  await expect(page).toHaveURL(conversationUrl);
+  await expect(basicShortcut).toHaveAttribute('aria-current', 'page');
+});
+
+test('Basic puts Zana first and keeps New chat with conversation history', async ({ app }) => {
   const page = app.window;
   await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
 
   const sidebar = page.getByTestId('basic-ui-sidebar');
   const shortcut = sidebar.getByRole('button', { name: 'Zana', exact: true });
-  const newChat = sidebar.getByRole('link', { name: 'New chat', exact: true });
+  const recent = sidebar.getByRole('navigation', { name: 'Recent conversations' });
+  const newChat = recent.getByRole('link', { name: 'New chat', exact: true });
   await expect(shortcut).toBeVisible();
-  await expect(shortcut.locator('xpath=preceding-sibling::*[1]')).toHaveText('New chat');
+  await expect(sidebar.locator(':scope > :first-child')).toHaveAccessibleName('Zana');
+  await expect(shortcut).toHaveAccessibleDescription('Your super agent');
+  await expect(sidebar.getByRole('region', { name: 'Bots' }).getByText('Help using the app')).toBeVisible();
   const light = await page.locator('html').getAttribute('data-theme') === 'light';
   const buttonBackground = light ? 'rgb(255, 255, 255)' : 'rgb(30, 30, 30)';
   await page.mouse.move(0, 0);
@@ -1334,20 +1499,24 @@ test('Basic opens the built-in Zana bot from below New chat', async ({ app }) =>
   const copyIcon = question.getByRole('button', { name: 'Copy message', exact: true }).locator('svg');
   await expect.poll(() => copyIcon.evaluate(icon => Number.parseFloat(getComputedStyle(icon).width))).toBeCloseTo(13, 1);
   await answer.hover();
-  await answer.getByRole('button', { name: 'Continue in thread' }).click();
+  await answer.getByRole('button', { name: 'Reply in thread' }).click();
   const draft = page.getByRole('region', { name: 'Thread draft' });
   await expect(draft).toBeVisible();
-  await draft.getByRole('textbox', { name: 'Reply in thread' }).fill(reply);
+  await draft.getByTestId('thread-command-input').fill(reply);
   await draft.getByRole('button', { name: 'Send to thread' }).click();
   const replyChat = page.getByTestId('panel-agent-tab-chat').filter({ visible: true });
   await expect(replyChat.getByText('Response to: ' + reply, { exact: true })).toBeVisible();
   await expect(replyChat.locator('.thread-detail-header').getByText('Default Project', { exact: true })).toHaveCount(0);
   await page.getByTestId('thread-secondary-hide').click();
-  await answer.getByRole('button', { name: 'View thread' }).click();
+  await answer.getByRole('button', { name: '2 replies', exact: true }).click();
   await expect(replyChat.getByText(reply, { exact: true })).toBeVisible();
   await page.getByTestId('thread-secondary-hide').click();
 
-  await sidebar.getByRole('link', { name: 'New chat' }).click();
+  const toggle = recent.getByRole('button', { name: 'Conversations', exact: true });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await newChat.click();
+  await expect(shortcut).not.toHaveAttribute('aria-current', 'page');
   await shortcut.click();
   await expect(page).toHaveURL(threadUrl);
   await expect(shortcut).toHaveAttribute('aria-current', 'page');

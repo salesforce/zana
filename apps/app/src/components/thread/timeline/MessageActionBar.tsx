@@ -1,6 +1,52 @@
-import { Link, Copy, CornerUpLeft, GitFork, Pencil } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Copy, CornerUpLeft, Ellipsis, GitFork, Link, MessageSquare, Pencil } from 'lucide-react';
+import { useCallback, useState } from 'react';
 import { product } from '../../../lib/product-client.js';
+import { ThreadToolMenu, type ThreadToolMenuItem } from '../secondary-panel/ThreadToolMenu.js';
+
+export interface MessageAction extends ThreadToolMenuItem {
+  testId?: string;
+}
+
+function MessageActionButton({ action }: { action: MessageAction }) {
+  return <button type="button" className="thread-message-action" aria-label={action.label} data-tooltip={action.label}
+    data-testid={action.testId} onClick={action.run}>
+    {action.icon ?? action.label}
+  </button>;
+}
+
+function GroupedMessageActions({ copy, onReply, items }: {
+  copy?: MessageAction;
+  onReply?: () => void;
+  items: MessageAction[];
+}) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const close = useCallback((restoreFocus: boolean) => {
+    if (restoreFocus) anchor?.focus();
+    setAnchor(null);
+  }, [anchor]);
+  const menuLabel = 'More message actions';
+
+  return <>
+    {onReply && <button type="button" className="thread-message-action bot-message-reply"
+      aria-label="Reply in thread" data-testid="bot-reply-in-thread" onClick={onReply}>
+      <MessageSquare size={16} aria-hidden="true" />
+      <span>Reply in thread</span>
+    </button>}
+    {copy && <MessageActionButton action={copy} />}
+    {items.length > 0 && <button type="button" className="thread-message-action"
+      aria-label={menuLabel} aria-haspopup="menu" aria-expanded={Boolean(anchor)} data-tooltip="More"
+      onClick={event => setAnchor(anchor ? null : event.currentTarget)}
+      onKeyDown={event => {
+        if (event.key === 'ArrowDown' && !anchor) {
+          event.preventDefault();
+          setAnchor(event.currentTarget);
+        }
+      }}>
+      <Ellipsis size={16} aria-hidden="true" />
+    </button>}
+    {anchor && items.length > 0 && <ThreadToolMenu anchor={anchor} label={menuLabel} items={items} onClose={close} hideTitle />}
+  </>;
+}
 
 export function MessageActionBar({
   text,
@@ -11,7 +57,9 @@ export function MessageActionBar({
   onSendToMain,
   onFork,
   showFork = false,
-  pluginActions
+  extraActions = [],
+  onReply,
+  grouped = false
 }: {
   text: string;
   threadId?: string;
@@ -21,70 +69,47 @@ export function MessageActionBar({
   onSendToMain?: () => void;
   onFork?: (sourceSeqEnd?: number) => void;
   showFork?: boolean;
-  pluginActions?: ReactNode;
+  extraActions?: MessageAction[];
+  onReply?: () => void;
+  grouped?: boolean;
 }) {
-  if (!text && !pluginActions && !onEdit && !onSendToMain && !showFork) return null;
-  return (
-    <div className="thread-message-actions" role="group" aria-label="Message actions" data-testid="thread-message-action-bar">
-      {onCopy && text ? (
-        <button
-          type="button"
-          className="thread-message-action"
-          aria-label="Copy message"
-          data-tooltip="Copy message"
-          data-testid="thread-copy-message"
-          onClick={() => onCopy(text)}
-        >
-          <Copy size={16} />
-        </button>
-      ) : null}
-      {onCopy && threadId && sourceSeqEnd != null && <button type="button" className="thread-message-action" aria-label="Copy message link" data-tooltip="Copy message link"
-        onClick={() => onCopy(new URL(`/threads/${encodeURIComponent(threadId)}?message=${sourceSeqEnd}`, window.location.origin).href)}><Link size={16} /></button>}
-      {onEdit ? (
-        <button
-          type="button"
-          className="thread-message-action"
-          aria-label="Edit message"
-          data-tooltip="Edit message"
-          data-testid="thread-edit-message"
-          onClick={onEdit}
-        >
-          <Pencil size={16} />
-        </button>
-      ) : null}
-      {onSendToMain && text ? (
-        <button
-          type="button"
-          className="thread-message-action"
-          aria-label="Send to main thread"
-          data-tooltip="Send to main thread"
-          data-testid="thread-send-to-main"
-          onClick={onSendToMain}
-        >
-          <CornerUpLeft size={16} />
-        </button>
-      ) : null}
-      {showFork && threadId ? (
-        <button
-          type="button"
-          className="thread-message-action"
-          aria-label="Fork from this message"
-          data-tooltip="Fork from this message"
-          data-testid="thread-fork-message"
-          onClick={() => {
-            if (onFork) {
-              onFork(sourceSeqEnd);
-              return;
-            }
-            void product.threads.fork(threadId, sourceSeqEnd != null ? { sourceSeqEnd } : undefined);
-          }}
-        >
-          <GitFork size={16} />
-        </button>
-      ) : null}
-      {pluginActions}
-    </div>
-  );
+  const copy: MessageAction | undefined = onCopy && text ? {
+    id: 'copy', label: 'Copy message', icon: <Copy size={16} aria-hidden="true" />, testId: 'thread-copy-message',
+    run: () => onCopy(text)
+  } : undefined;
+  const actions: MessageAction[] = [];
+  if (onCopy && threadId && sourceSeqEnd != null) actions.push({
+    id: 'link', label: 'Copy message link', icon: <Link size={16} aria-hidden="true" />,
+    run: () => onCopy(new URL(`/threads/${encodeURIComponent(threadId)}?message=${sourceSeqEnd}`, window.location.origin).href)
+  });
+  if (onEdit) actions.push({
+    id: 'edit', label: 'Edit message', icon: <Pencil size={16} aria-hidden="true" />, testId: 'thread-edit-message', run: onEdit
+  });
+  if (onSendToMain && text) actions.push({
+    id: 'send-to-main', label: 'Send to main thread', icon: <CornerUpLeft size={16} aria-hidden="true" />,
+    testId: 'thread-send-to-main', run: onSendToMain
+  });
+  if (showFork && threadId) actions.push({
+    id: 'fork', label: 'Fork from this message', icon: <GitFork size={16} aria-hidden="true" />, testId: 'thread-fork-message',
+    run: () => {
+      if (onFork) onFork(sourceSeqEnd);
+      else void product.threads.fork(threadId, sourceSeqEnd != null ? { sourceSeqEnd } : undefined);
+    }
+  });
+  const overflow = [...actions, ...extraActions.map((action, index) => (
+    index === 0 && actions.length > 0 ? { ...action, separatorBefore: true } : action
+  ))];
+  if (!copy && !onReply && overflow.length === 0) return null;
+
+  return <div className={grouped ? 'thread-message-actions is-grouped' : 'thread-message-actions'}
+    role="group" aria-label="Message actions" data-testid="thread-message-action-bar">
+    {grouped
+      ? <GroupedMessageActions copy={copy} onReply={onReply} items={overflow} />
+      : <>
+        {copy && <MessageActionButton action={copy} />}
+        {overflow.map(action => <MessageActionButton key={action.id} action={action} />)}
+      </>}
+  </div>;
 }
 
 /** Render cap for a collapsed user message. The visible collapse is height-based;

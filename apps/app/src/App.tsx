@@ -2,6 +2,9 @@ import { SetupPagesHost } from './components/setup/SetupPagesHost.js';
 import { SETUP_ROUTE_PATH, useSetupPages } from './components/setup/setup-pages.js';
 import { usePersistedTabBucket } from './hooks/usePersistedTabBucket.js';
 import { useApplicationTabs } from './lib/application-tabs.js';
+import { DEFAULT_VIEW_ID } from '@zana-ai/zcc-domain';
+import { pluginPathMatches } from './lib/plugin-tab-route.js';
+import { OpenPluginLauncher, PluginLauncher } from './components/plugins/PluginLauncher.js';
 import {
   recoverModelCatalogsAfterWake,
   recoverStaleModelCatalogs,
@@ -23,7 +26,7 @@ import { HelpProvider } from './components/help/HelpProvider.js';
 import { HelpToggle } from './components/help/HelpToggle.js';
 import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
-import { isBasicViewPage } from './lib/basic-view-page.js';
+import { isBasicShortcut, isBasicViewPage, resolveBasicHome } from './lib/basic-view-page.js';
 import { Sidebar } from './components/Sidebar.js';
 import { profileBotSection, ProfileSetup, WorkModeSidebar, WorkModeMenu, WorkModeEditor, useWorkModes } from './components/work-modes/WorkModes.js';
 import { ProfileBinding } from './components/work-modes/profile-binding.js';
@@ -265,8 +268,10 @@ function AppShell() {
   useAssetUpdates();
   const basicUi = useBasicUi();
   const [basicSidebarCollapsed, setBasicSidebarCollapsed] = useState(false);
+  const [pluginLauncher, setPluginLauncher] = useState<{ opener: HTMLElement; visibleHrefs: string[] }>();
   const hasSetupPages = useSetupPages(s => s.pages.length > 0);
-  const hasPluginTabs = useApplicationTabs(s => s.open.some(tab => tab.kind === 'plugin' && (!getScopedProjectId() || tab.projectId === getScopedProjectId())));
+  const hasPluginTabs = useApplicationTabs(s => s.open.some(tab => tab.kind === 'plugin-page'
+    || (tab.kind === 'plugin' && (!getScopedProjectId() || tab.projectId === getScopedProjectId()))));
   const onboardingActive = useOnboarding(s => !s.loaded || s.open);
   const threadTabsEnabled = useData((s) => s.threadTabsEnabled);
   const glassModeEnabled = useData((s) => s.glassModeEnabled);
@@ -319,8 +324,13 @@ function AppShell() {
   const modules = useMergedModules();
   const pluginAppsReconciled = usePluginAppModules(state => state.reconciled);
   const scopedProjectId = getScopedProjectId();
-  const workModes = useWorkModes(!scopedProjectId, pluginAppsReconciled, basicUi);
-  const basicPageAvailable = isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
+  const launchedPluginPage = useApplicationTabs(s => {
+    const viewId = location.state?.viewProfileId;
+    if (viewId && viewId !== (s.initializedProfile ?? DEFAULT_VIEW_ID)) return false;
+    return s.open.some(tab => tab.kind === 'plugin-page' && pluginPathMatches(tab.href, location.pathname));
+  });
+  const workModes = useWorkModes(!scopedProjectId, pluginAppsReconciled, basicUi, launchedPluginPage);
+  const basicPageAvailable = launchedPluginPage || isBasicUiRouteSupported(location.pathname) || (!scopedProjectId && isBasicViewPage(location.pathname, location.search, workModes));
   const editingView = workModes.enabled && !!workModes.editor;
   const basicUnsupported = basicUi && !basicPageAvailable && !editingView;
   const { isCompact, setDrawerOpen } = mobileNavigation;
@@ -846,8 +856,10 @@ function AppShell() {
         {showTabs ? (
           <ApplicationTabs
             includeThreads={threadTabsEnabled}
+            pluginPagesOnly={basicUi}
             project={titlebarProject}
-            profileHome={profilesEnabled ? workModes.home : undefined}
+            profileHome={basicUi ? resolveBasicHome(workModes.destinations, workModes.profile.basicHome)?.href ?? APP_ROOT_ROUTE_PATH
+              : profilesEnabled ? workModes.home : undefined}
             profileId={profilesEnabled ? workModes.profile.id : undefined}
             leading={basicUi ? undefined : desktopViewMenu}
           />
@@ -873,6 +885,10 @@ function AppShell() {
           main window swaps the global rail for ProjectScopedNav so Agents /
           Terminals / Scheduler / … live in the side panel, with Back returning
           to the cross-project home. */}
+      <OpenPluginLauncher.Provider value={(opener, visibleHrefs) => {
+        mobileNavigation.setDrawerOpen(false);
+        setPluginLauncher({ opener, visibleHrefs });
+      }}>
       <MobileNavDrawer
         enabled={mobileNavigation.isCompact}
         open={!sidebarCollapsed}
@@ -919,11 +935,31 @@ function AppShell() {
       ) : shellLayout.rail === 'extensions' ? (
         <ExtensionsPane />
       ) : (
-        <Sidebar railVariant={railVariant} profileBots={profileBotSection(workModes)} />
+        <Sidebar railVariant={railVariant} profileBots={profileBotSection(workModes)}
+          viewProfileId={profilesEnabled ? workModes.profile.id : undefined} />
       )}
       </MobileAgentNavigation>
       </>}
       </MobileNavDrawer>
+      </OpenPluginLauncher.Provider>
+      {pluginLauncher && <PluginLauncher {...pluginLauncher}
+        visibleHrefs={profilesEnabled && (basicUi || !projectRailLocked)
+          ? workModes.destinations.flatMap(row => (
+            (basicUi ? isBasicShortcut(row) : row.available && row.visible) && row.href ? [row.href] : []
+          ))
+          : pluginLauncher.visibleHrefs}
+        projectId={(scopedProject ?? focusedProject ?? projects.find(project => project.id === selectedProjectId))?.id}
+        onClose={() => setPluginLauncher(undefined)}
+        onOpen={entry => {
+          setPluginLauncher(undefined);
+          const tabs = useApplicationTabs.getState();
+          if (launchedPluginPage && pluginPathMatches(entry.href, location.pathname)
+            && tabs.open.some(tab => tab.kind === 'plugin-page' && tab.href === entry.href)) return;
+          tabs.openTab({
+            kind: 'plugin-page', href: entry.href, title: entry.title, icon: entry.icon,
+          });
+          void navigate(entry.href, { state: { viewProfileId: profilesEnabled ? workModes.profile.id : undefined } });
+        }} />}
       <MobileShellReporter unread={unreadInbox} />
       {/* Panels remain direct children so the collapsed grid and sheet styles still apply.
           Keep them mounted while editing to preserve their content and native browser tabs. */}

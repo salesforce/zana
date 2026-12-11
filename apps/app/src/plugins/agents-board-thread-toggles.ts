@@ -2,8 +2,8 @@ import { create } from 'zustand';
 
 /**
  * Agents board toggles that show or hide the threads a plugin created. A
- * plugin's owned threads stay off the board until its toggle is on. The
- * choice is stored per plugin in localStorage (shared by every window).
+ * plugin's owned threads that need attention are always visible. Its toggle
+ * controls the other threads, with the choice stored per plugin in localStorage.
  */
 export const AGENTS_BOARD_THREAD_TOGGLES_KEY = 'zana.agentsBoard.shownPluginThreads';
 
@@ -46,8 +46,8 @@ export const useAgentsBoardThreadToggles = create<AgentsBoardThreadToggleState>(
 }));
 
 /**
- * True when the thread belongs to a plugin that registered a board toggle and
- * the user has not turned that toggle on.
+ * Whether the plugin's toggle hides its threads. The board handles the
+ * Needs you exception using each thread's current state.
  */
 export function isThreadHiddenByPluginToggle(
   thread: { originPluginId?: string | null },

@@ -97,7 +97,7 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
   });
   zcc.rpc.method('prepareConversationPost', async raw => {
     const args = record(raw);
-    return service.prepareConversationPost(ref(args, 'threadId'), args.requestId, args.text, args.imagePaths);
+    return service.prepareConversationPost(ref(args, 'threadId'), args.requestId, args.text, args.imagePaths, args.threaded === true);
   });
   zcc.rpc.method('openConversationPost', raw => {
     const args = record(raw);

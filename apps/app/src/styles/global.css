@@ -35106,6 +35106,49 @@ textarea.ui-command-composer-input {
   gap: 8px;
 }
 
+.thread-command-reply-toggle {
+  position: relative;
+  cursor: pointer;
+}
+
+.thread-command-reply-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.thread-command-reply-toggle:hover:has(input:enabled) .thread-command-reply-pill {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.thread-command-reply-toggle input:checked + .thread-command-reply-pill {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-base));
+  color: var(--text-primary);
+}
+
+.thread-command-reply-toggle input:checked + .thread-command-reply-pill svg {
+  color: var(--accent);
+}
+
+.thread-command-reply-toggle input:focus-visible + .thread-command-reply-pill {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.thread-command-reply-toggle:has(input:disabled) {
+  cursor: default;
+  opacity: .55;
+}
+
 .thread-command-chip {
   gap: 4px;
   color: var(--text-muted);
@@ -43769,37 +43812,36 @@ body.resizing-col .thread-secondary-resizer:active::after {
 .bot-reply-participants { --bot-author-size: 19px; display: inline-flex; align-items: center; gap: 2px; }
 .bot-reply-participants .bot-post-avatar { border-radius: 5px; }
 
-.bot-post-byline .bot-start-reply {
-  position: absolute;
-  inset-inline-end: 0;
-  bottom: 0;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
+.bot-post-byline:has(.thread-message-actions.is-grouped) {
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.thread-timeline-row .thread-message-actions.is-grouped {
+  flex-shrink: 0;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
   background: var(--bg-elevated);
 }
-@media (hover: hover) and (pointer: fine) {
-  .is-bot-post:not(:hover):not(:focus-within) .bot-start-reply { opacity: 0; pointer-events: none; }
+.bot-post-byline .thread-message-actions.is-grouped {
+  position: relative;
+  inset: auto;
+  margin-inline-start: auto;
 }
-
-.bot-reply-tooltip {
-  display: none;
-  position: absolute;
-  inset-inline-end: 0;
-  inset-block-end: calc(100% + 4px);
-  z-index: 5;
-  padding: 5px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  background: var(--bg-base);
+.thread-message-actions.is-grouped:has([aria-expanded='true']) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.thread-message-actions.is-grouped .bot-message-reply {
+  gap: 5px;
+  padding-inline: 7px;
   color: var(--text-primary);
   font-size: 12px;
-  line-height: 1.3;
   white-space: nowrap;
-  pointer-events: none;
 }
-.bot-start-reply:is(:hover, :focus-visible) .bot-reply-tooltip { display: block; }
 
 .bot-reply-working { color: var(--text-muted); font-size: 12px; }
 .bot-thread-replies .bot-reply-unread { color: var(--accent-blue); font-size: 12px; font-weight: 600; }
@@ -43809,19 +43851,16 @@ body.resizing-col .thread-secondary-resizer:active::after {
   display: flex;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
+  padding: 12px;
 }
 .bot-reply-source {
-  min-height: 0;
-  max-height: 65%;
-  overflow: auto;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-inline-start: 3px solid var(--accent-blue);
-  border-radius: 8px;
+  border-inline-start: 2px solid var(--accent-blue);
+  border-radius: 6px;
   background: var(--bg-elevated);
+  padding: 6px 9px;
 }
 .bot-reply-source-bar { padding: 0 4px; }
 .bot-reply-source button, .bot-reply-source-bar button {
@@ -43834,43 +43873,14 @@ body.resizing-col .thread-secondary-resizer:active::after {
   cursor: pointer;
 }
 .bot-reply-source button:hover, .bot-reply-source-bar button:hover { text-decoration: underline; }
-.bot-reply-source blockquote, .bot-reply-question {
-  margin: 6px 0 0;
-  white-space: pre-wrap;
+.bot-reply-source blockquote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   overflow-wrap: anywhere;
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
 }
-.bot-reply-question { font-size: 12px; color: var(--text-muted); }
-.bot-reply-composer { margin-block-start: auto; }
-.bot-reply-field {
-  display: flex;
-  gap: 6px;
-  align-items: flex-end;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--bg-elevated);
-}
-.bot-reply-field:focus-within { border-color: var(--accent-blue); }
-.bot-reply-field textarea {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  resize: vertical;
-  background: transparent;
-  color: var(--text-primary);
-  padding: 5px;
-  font: inherit;
-}
-.bot-reply-field textarea:focus { outline: none; }
-.bot-reply-field button {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border: 0;
-  border-radius: 7px;
-  color: white;
-  background: var(--accent-blue);
-  cursor: pointer;
-}
-.bot-reply-field button:disabled { opacity: .5; cursor: default; }
+.bot-reply-composer { margin-block-start: auto; min-width: 0; }
