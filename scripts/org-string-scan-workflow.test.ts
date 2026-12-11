@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -7,13 +10,15 @@ const { load } = createRequire(import.meta.url)('js-yaml');
 const read = (name: string) => readFileSync(fileURLToPath(new URL(`../.github/workflows/${name}`, import.meta.url)), 'utf8');
 
 type Step = { uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string>; if?: string };
-type Job = { if?: string; permissions?: Record<string, string>; steps: Step[] };
+type Job = { name?: string; if?: string; permissions?: Record<string, string>; steps: Step[] };
 type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
 
 const prText = read('org-string-scan.yml');
 const pr = load(prText) as Workflow;
 const fork = load(read('org-string-scan-fork.yml')) as Workflow;
 const sync = read('dependabot-lockfile-sync.yml');
+const forkText = read('org-string-scan-fork.yml');
+const reportScript = readFileSync(fileURLToPath(new URL('./org-string-scan-report.sh', import.meta.url)), 'utf8');
 const runs = (job: Job) => job.steps.map((s) => s.run ?? '').join('\n');
 
 describe('org-string-scan PR workflow (#1118)', () => {
@@ -102,7 +107,8 @@ describe('org-string-scan fork workflow (#1118)', () => {
   });
 
   it('grants only the permissions it needs', () => {
-    expect(fork.jobs['scan-fork'].permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'read', statuses: 'write' });
+    expect(fork.jobs['scan-fork'].permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'read' });
+    expect(JSON.stringify(fork)).not.toContain('statuses');
   });
 
   it('discards scanner output and validates the handoff', () => {
@@ -121,5 +127,94 @@ describe('org-string-scan fork workflow (#1118)', () => {
     const withSecret = fork.jobs['scan-fork'].steps.filter((s) => JSON.stringify(s.env ?? {}).includes('secrets.'));
     expect(withSecret).toHaveLength(1);
     expect(withSecret[0].run).toContain('umask 077');
+  });
+});
+
+describe('org-string-scan required check posted by a GitHub App (#1118)', () => {
+  const appSteps = (job: Job) => job.steps.filter((s) => s.uses?.startsWith('actions/create-github-app-token'));
+  const reporters = ['scan-fork', 'report-same-repo'] as const;
+
+  it('both reporting jobs mint a checks-only App token and run the report script with it', () => {
+    for (const name of reporters) {
+      const job = fork.jobs[name];
+      const [app] = appSteps(job);
+      expect(appSteps(job)).toHaveLength(1);
+      expect(app.with?.['permission-checks']).toBe('write');
+      expect(Object.keys(app.with ?? {}).filter((k) => k.startsWith('permission-'))).toEqual(['permission-checks']);
+      expect(app.with?.['client-id']).toBe('${{ secrets.ORG_SCAN_APP_CLIENT_ID }}');
+      expect(app.with?.['private-key']).toBe('${{ secrets.ORG_SCAN_APP_PRIVATE_KEY }}');
+      const report = job.steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
+      expect(report?.env?.GH_TOKEN).toContain('steps.app.outputs.token');
+    }
+  });
+
+  it('never checks out fork code in the reporting jobs', () => {
+    for (const name of reporters) {
+      const checkouts = fork.jobs[name].steps.filter((s) => s.uses?.startsWith('actions/checkout'));
+      for (const c of checkouts) expect(c.with?.ref).toBe('${{ github.event.repository.default_branch }}');
+    }
+    expect(forkText).not.toContain('pull_request_target');
+  });
+
+  it('republishes same-repo and dispatch conclusions only for this repository', () => {
+    const cond = fork.jobs['report-same-repo'].if ?? '';
+    expect(cond).toContain('"pull_request","workflow_dispatch"');
+    expect(cond).toContain('"success","failure","timed_out"');
+    expect(cond).toContain('head_repository.full_name == github.repository');
+    expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read' });
+  });
+
+  it('the report script fails closed and posts a check run for a full sha', () => {
+    expect(reportScript).toContain('${GH_TOKEN:?');
+    expect(reportScript).toContain('^[0-9a-f]{40}$');
+    expect(reportScript).toContain('name="Org string scan (required)"');
+    expect(reportScript).toContain('repos/${GITHUB_REPOSITORY}/check-runs');
+    expect(reportScript).toMatch(/success\) conclusion=success/);
+    expect(reportScript).toMatch(/\*\) conclusion=failure/);
+    expect(reportScript).not.toMatch(/org-string-scan\.mjs|PATTERNS/);
+  });
+
+  it('keeps the existing job names that required checks match by name', () => {
+    expect(pr.jobs.scan.name).toBe('Org string scan');
+    expect(pr.jobs['fork-handoff'].name).toBe('Org string scan (fork handoff)');
+    expect(fork.jobs['scan-fork'].name).toBe('Org string scan (fork)');
+    expect(fork.jobs['scan-fork']).toBeDefined();
+  });
+});
+
+// The script is bash and the gh stub is a POSIX shell script; CI runs it on Linux.
+describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behaviour', () => {
+  const sha = 'a'.repeat(40);
+  const run = (env: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'osr-'));
+    const log = join(dir, 'gh.log');
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    const script = fileURLToPath(new URL('./org-string-scan-report.sh', import.meta.url));
+    const r = spawnSync('bash', [script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: 'o/r', ...env }, encoding: 'utf8' });
+    let calls = '';
+    try { calls = readFileSync(log, 'utf8'); } catch { /* gh never ran */ }
+    return { status: r.status, calls, stderr: r.stderr };
+  };
+
+  it('posts a successful check run and exits 0', () => {
+    const r = run({ GH_TOKEN: 't', HEAD_SHA: sha, RESULT: 'success' });
+    expect(r.status).toBe(0);
+    expect(r.calls).toContain('repos/o/r/check-runs');
+    expect(r.calls).toContain('name=Org string scan (required)');
+    expect(r.calls).toContain(`head_sha=${sha}`);
+    expect(r.calls).toContain('conclusion=success');
+  });
+
+  it.each(['failure', '', 'cancelled'])('posts a failing check run and exits 1 for result %j', (result) => {
+    const r = run({ GH_TOKEN: 't', HEAD_SHA: sha, RESULT: result });
+    expect(r.status).toBe(1);
+    expect(r.calls).toContain('conclusion=failure');
+  });
+
+  it('fails closed without a token or with a bad sha, and posts nothing', () => {
+    expect(run({ GH_TOKEN: '', HEAD_SHA: sha, RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
+    expect(run({ GH_TOKEN: 't', HEAD_SHA: 'abc', RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
+    expect(run({ GH_TOKEN: 't', HEAD_SHA: `${sha};x`, RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
   });
 });
