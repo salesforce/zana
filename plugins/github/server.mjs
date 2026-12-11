@@ -138,7 +138,7 @@ export default function plugin(zcc, deps = {}) {
   registerKind('issue');
   registerKind('pr');
 
-  zcc.ui.registerStarter({
+  zcc.ui?.registerStarter?.({
     id: 'reviews',
     title: 'Catch up on my reviews',
     description: 'Open pull requests that request your review',
