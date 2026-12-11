@@ -30,6 +30,18 @@ describe('definePluginApp', () => {
     expect(() => collectPluginAppRegistrations(invalid)).toThrow(/experimental_activityPanel/);
   });
 
+  it('preserves the own-reply scope and leaves existing message actions unscoped', () => {
+    const run = vi.fn();
+    const definition = definePluginApp(app => {
+      app.slots.messageAction({ id: 'save', title: 'Save reply', scope: 'owned-replies', run });
+      app.slots.messageAction({ id: 'copy', title: 'Copy message', run });
+    });
+    expect(collectPluginAppRegistrations(definition).messageActions).toEqual([
+      { id: 'save', title: 'Save reply', scope: 'owned-replies', run },
+      { id: 'copy', title: 'Copy message', run }
+    ]);
+  });
+
   it('preserves per-tab footer ownership without changing the default', () => {
     const slots = collectPluginApp('example', 1, definePluginApp(app => {
       app.slots.projectTab({ id: 'workbench', label: 'Workbench', statusbar: 'hidden', component: () => null });

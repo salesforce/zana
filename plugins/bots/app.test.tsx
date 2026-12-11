@@ -725,7 +725,8 @@ it('lists jobs and memory in the library tab', async () => {
   let jobsError = false;
   let jobs: unknown[] = [
     { threadId: 'j1', botId: 'scout', title: 'Sweep', startedAt: 1, status: 'active', archived: false },
-    { threadId: 'j2', botId: 'scout', title: 'Old', startedAt: 0, status: 'idle', archived: true }
+    { threadId: 'j2', botId: 'scout', title: 'Old', startedAt: 0, status: 'idle', archived: true },
+    { threadId: 'j3', botId: 'scout', title: 'Idle', startedAt: 2, status: 'idle', archived: false }
   ];
   route({ list: () => [scout], jobs: () => { if (jobsError) throw new Error('jobs down'); return jobs; } });
   render(<BotsPanel />);
@@ -1213,6 +1214,35 @@ it('keeps the thread title accessible when its bot identity cannot be read', asy
   route({ threadBot: () => { throw Error('Offline'); } });
   render(<BotThreadTitle threadId="t1" title="Stored title" openPanel={vi.fn()} />);
   await screen.findByText('Stored title');
+});
+
+it('opens a fresh editable Library draft each time a reply is saved to memory', async () => {
+  const action = (state.registered as import('@zana-ai/zcc-plugin-sdk/app').PluginMessageActionRegistration[])
+    .find(row => row.id === 'save-reply-memory')!;
+  expect(action.scope).toBe('owned-replies');
+  const openPanel = vi.fn<Parameters<typeof action.run>[0]['openPanel']>(() => true);
+  const text = 'Bring the updated notes.';
+  const context = {
+    threadId: 't1', message: { id: 'm1', threadId: 't1', role: 'assistant' as const, text, sourceSeqEnd: 7 }, openPanel
+  };
+  action.run(context);
+  action.run(context);
+  const [first, second] = openPanel.mock.calls.map(([options]) => options);
+  expect(first).toMatchObject({ actionId: 'profile', title: 'Save to memory', params: { kind: 'memory', details: text, sourceSeq: 7 } });
+  expect(first.params).not.toEqual(second.params);
+
+  route({ threadBot: () => scout });
+  const props = { threadId: 't1', pluginId: 'bots' };
+  const view = render(<BotThreadProfile {...props} params={first.params ?? null} />);
+  const editor = await screen.findByRole('textbox', { name: 'Details' }) as HTMLTextAreaElement;
+  expect(editor.value).toBe(text);
+  expect(screen.getByRole('tab', { name: 'Library' }).getAttribute('aria-selected')).toBe('true');
+  clickAfterEffects(screen.getByRole('button', { name: 'Cancel', exact: true }));
+  clickAfterEffects(screen.getByRole('tab', { name: 'Overview' }));
+  clickAfterEffects(screen.getByRole('tab', { name: 'Library' }));
+  expect(screen.queryByRole('textbox', { name: 'Details' })).toBeNull();
+  view.rerender(<BotThreadProfile {...props} params={{ kind: 'memory', details: '  ', sourceSeq: 9 }} />);
+  expect((await screen.findByRole('tab', { name: 'Overview' })).getAttribute('aria-selected')).toBe('true');
 });
 
 it('recovers a failed profile lookup and never shows another thread’s profile', async () => {

@@ -406,15 +406,20 @@ describe('conversation and banners', () => {
       app.slots.messageAction({ id: 'common', title: 'Common action', run: () => {} });
     }));
     const row = { ...workBase, id: 'reply', kind: 'conversation' as const, role: 'assistant' as const,
-      text: 'A reply', attachments: null, turnRequest: null };
-    const render = (originPluginId: string, streaming = false, reply = row) => renderToStaticMarkup(
-      <ConversationRow threadId="t1" originPluginId={originPluginId} streaming={streaming} row={reply} />
+      text: 'A reply', attachments: null, turnRequest: null, systemMessageKind: 'unlabeled' as const };
+    const render = (originPluginId: string, streaming = false, reply: React.ComponentProps<typeof ConversationRow>['row'] = row, threadId = 't1') => renderToStaticMarkup(
+      <ConversationRow threadId={threadId || undefined} originPluginId={originPluginId} streaming={streaming} row={reply} />
     );
     try {
       expect(render(owner)).toContain('Save reply');
       expect(render('another-plugin')).not.toContain('Save reply');
       expect(render('another-plugin')).toContain('Common action');
       expect(render(owner, true)).not.toContain('Save reply');
+      expect(render(owner, false, {
+        ...row, role: 'user', initiator: 'user', mentions: [], senderThreadId: null, systemMessageSubject: null,
+        turnRequest: { kind: 'message', status: 'accepted', isGrouped: false }
+      })).not.toContain('Save reply');
+      expect(render(owner, false, row, '')).not.toContain('Save reply');
       expect(render(owner, false, { ...row, text: '' })).not.toContain('Save reply');
       expect(render(owner, false, { ...row, sourceSeqEnd: 0 })).not.toContain('Save reply');
     } finally {
