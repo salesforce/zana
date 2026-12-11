@@ -28,7 +28,7 @@ export interface PluginProfileBot {
   name: string;
   projectId: string;
   color?: string;
-  /** Offer this bot above New chat in the global Basic sidebar. */
+  /** Offer this bot as the primary assistant at the top of the main sidebar in Basic and Advanced. */
   primaryInBasic?: boolean;
   mainThreadId?: string;
   /** Stable template identity within this contributor's namespace. */
@@ -618,8 +618,8 @@ export interface PluginAgentsBoardActionRegistration extends PluginSlotBase {
 
 /**
  * Toolbar toggle on the Agents board that shows or hides the threads this
- * plugin created (`originPluginId` = the plugin). Owned threads stay off the
- * board until the user turns the toggle on; the choice is remembered.
+ * plugin created (`originPluginId` = the plugin). Threads that need user input
+ * stay visible. The toggle controls the other threads and remembers the choice.
  */
 export interface PluginAgentsBoardThreadToggleRegistration extends PluginSlotBase {
   title: string;

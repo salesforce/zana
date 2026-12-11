@@ -60,7 +60,7 @@ describe('install policy', () => {
   });
 
   it('allows only the named entries from the internal catalog', () => {
-    expect(INTERNAL_CATALOG_ALLOWLIST).toEqual(['enterprise-integrations', 'gus', 'page-host', 'salesforce', 'salesforce-workspaces', 'work']);
+    expect(INTERNAL_CATALOG_ALLOWLIST).toEqual(['enterprise-integrations', 'gus', 'page-host', 'salesforce', 'salesforce-cockpits', 'salesforce-workspaces', 'work']);
     for (const id of INTERNAL_CATALOG_ALLOWLIST) {
       expect(() => assertInstallAllowed({ kind: 'catalog', marketplaceSource: DEFAULT_INTERNAL_MARKETPLACE_SOURCE, entryId: id }, locked)).not.toThrow();
     }
@@ -72,6 +72,7 @@ describe('install policy', () => {
 
   it('refuses an allowlisted id from a user catalog and unparseable or unknown sources', () => {
     expect(catalogEntryAllowed('https://evil.example/marketplace.json', 'gus', locked)).toBe(false);
+    expect(catalogEntryAllowed('https://evil.example/marketplace.json', 'salesforce-cockpits', locked)).toBe(false);
     expect(catalogEntryAllowed('not a source', 'gus', locked)).toBe(false);
     expect(catalogEntryAllowed('', 'gus', locked)).toBe(false);
   });
@@ -115,6 +116,7 @@ describe('install policy git source equivalence', () => {
 
   it.each(forms)('treats %s as the seeded internal catalog', source => {
     expect(catalogEntryAllowed(source, 'salesforce-workspaces', locked)).toBe(true);
+    expect(catalogEntryAllowed(source, 'salesforce-cockpits', locked)).toBe(true);
     expect(catalogEntryAllowed(source, 'not-allowlisted', locked)).toBe(false);
     expect(catalogEntryAllowed(https, 'salesforce-workspaces', locked)).toBe(true);
   });

@@ -191,7 +191,7 @@
 .profile-sidebar-table th[scope='col'] { padding-block: 8px; }
 .profile-sidebar-table th:first-child { text-align: start; padding-inline-start: 10px; }
 .profile-sidebar-table th:nth-child(2) { width: clamp(58px, 18cqw, 94px); }
-.profile-sidebar-table th:last-child { width: 72px; }
+.profile-sidebar-table th:last-child { width: 98px; }
 .profile-sidebar-table th[scope='row'] { font-weight: 500; overflow-wrap: anywhere; }
 .profile-sidebar-table tbody tr:last-child > * { border-bottom: 0; }
 .profile-sidebar-table label { cursor: pointer; }
@@ -199,6 +199,9 @@
 .profile-sidebar-check input { margin: 0; }
 .profile-sidebar-order { display: flex; justify-content: center; }
 .profile-sidebar-order button:disabled { opacity: .35; }
+.profile-sidebar-grip { cursor: grab; touch-action: none; }
+.profile-sidebar-table tr.is-dragging { position: relative; z-index: 1; background: var(--bg-elevated); }
+.profile-sidebar-table tr.is-dragging .profile-sidebar-grip { cursor: grabbing; }
 .profile-sidebar-table small, .profile-sidebar-catalog small { display: block; font-size: 10px; color: var(--text-muted); }
 .profile-basic-home { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; font-size: 12px; }
 .profile-sidebar-catalog { margin-top: 12px; }

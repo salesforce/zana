@@ -37,6 +37,8 @@ interface ModalProps {
    * you also handle that upstream. Default true.
    */
   closeOnBackdrop?: boolean;
+  /** Restore focus to the original trigger when a menu item opened the dialog. */
+  returnFocusTo?: HTMLElement;
   /** Optional id for the shell (rare — e.g. a test hook). */
   id?: string;
 }
@@ -67,10 +69,11 @@ export function Modal({
   bodyClassName,
   hideClose = false,
   closeOnBackdrop = true,
+  returnFocusTo,
   id
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogFocusTrap(dialogRef, onClose);
+  useDialogFocusTrap(dialogRef, onClose, true, returnFocusTo);
 
   const node = (
     <div

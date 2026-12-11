@@ -64,16 +64,17 @@ links. In Basic, project names appear below conversation titles. Hover between
 and press **Up** or **Down**, to give either list more room. Double-click the
 divider to reset the saved split.
 
-Choose **Zana** below **New chat** in the Basic sidebar to open your built-in
-assistant’s latest conversation. The Zana shortcut is highlighted while that
-conversation is open. The header shows Zana’s name and logo.
+Choose **Zana** at the top of the Basic sidebar to return to your built-in super
+agent’s conversation. The card is highlighted while that conversation is open.
+Choose **New chat** above **Conversations** to start a separate conversation.
+For help using the app, choose **Zana Helper** under **Bots**.
+
+The conversation header shows Zana’s name and logo.
 Hover over a message or focus its action buttons to see the compact toolbar.
-The toolbar stays visible on touch screens. Choose **Continue in thread** on
-an answer to draft a reply in the side panel. After you send it, **View thread**
-reopens the reply. Choose **New chat** at the top of the sidebar to start a
-separate conversation. In Advanced, open projects from the **Machines** tree.
-In the main Basic sidebar, the **Projects** picker opens the selected project's
-Agents board in Advanced.
+The toolbar stays visible on touch screens. Choose **Reply in thread** on
+an answer to draft a reply in the side panel. Select the reply count or
+**View thread** to reopen the discussion. In Advanced, open projects from the
+**Machines** tree.
 
 ## Custom views
 
@@ -97,9 +98,9 @@ Deleting a personal View removes its layout. Your threads and records remain
 available. Use **Browse templates** to discover additional Views.
 
 In Basic on desktop, drag a page row or
-section heading to save the sidebar order for the current View. The **Basic**
-and **Advanced** tabs in the editor also offer move buttons for their
-respective sidebars. In **Basic**, add pages from **Available to add** or
+section heading to save the sidebar order for the current View. In the editor,
+drag a row by its handle in the **Order** column or use the move buttons in
+either **Basic** or **Advanced**. In **Basic**, add pages from **Available to add** or
 choose a **Basic home**. **Save view** applies changes from both tabs.
 
 In an Advanced View, open **More → Customize view** and use **Available to add**
@@ -145,6 +146,8 @@ It shows up to four locations where you last started a thread, newest first.
 Search to find any available project, or on desktop select a machine to browse
 its projects.
 
+Hover over your message or tab to its toolbar to copy the text. Open **More message actions** to copy a link to the message, use an installed plugin action, or edit the message when the thread is idle.
+
 Thread messages automatically align each Markdown block with its text
 direction. Hebrew and English can appear in the same message, with list
 markers and quote borders on the corresponding side. Code blocks stay
@@ -158,6 +161,10 @@ The **Agents board** is the home base for orchestration: every running session
 across every project, grouped by status — *needs you*, *working*, *idle*,
 *done*. It's the answer to "which of my agents is stuck?" without tabbing
 through terminals.
+
+When a bot is waiting for your input, its conversation appears in **Needs you**
+even with the **Bots** toggle off. Open the card to respond directly in the
+conversation.
 
 On macOS or Linux with Herdr and Python 3 installed, add **Herdr** from Plugins
 or run `zcc plugin install builtin:herdr-preview`. Click **Herdr view** (the

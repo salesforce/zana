@@ -28,6 +28,12 @@ const basic = (page: Page) => page.getByTestId('basic-ui-mode-basic');
 const advanced = (page: Page) => page.getByTestId('basic-ui-mode-advanced');
 const sidebar = (page: Page) => page.getByTestId('basic-ui-sidebar');
 
+async function openChatSearch(rail: Locator) {
+  const search = rail.getByRole('searchbox', { name: 'Search chats' });
+  if (!(await search.isVisible())) await rail.getByRole('button', { name: 'Search chats', exact: true }).click();
+  return search;
+}
+
 async function navigate(page: Page, path: string) {
   await page.evaluate(path => {
     history.pushState({}, '', path);
@@ -233,7 +239,11 @@ test('theme shortcut persists across both views and search focus surrounds the r
   await resize(app, 1440, 900);
   await selectTitlebarControl(page, basic(page));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  const search = page.getByRole('searchbox', { name: 'Search chats' });
+  const searchButton = sidebar(page).getByRole('button', { name: 'Search chats', exact: true });
+  await expect(searchButton).toBeVisible();
+  await expect(sidebar(page).getByRole('searchbox', { name: 'Search chats' })).toHaveCount(0);
+  const search = await openChatSearch(sidebar(page));
+  await expect(search).toBeFocused();
   await search.fill('no matching conversations');
   const field = page.locator('.basic-ui-chat-search');
   const geometry = await field.evaluate(node => {
@@ -256,8 +266,8 @@ test('theme shortcut persists across both views and search focus surrounds the r
   await expect(search).toBeFocused();
   await search.fill('clear with Escape');
   await page.keyboard.press('Escape');
-  await expect(search).toHaveValue('');
-  await expect(search).toBeFocused();
+  await expect(search).toHaveCount(0);
+  await expect(searchButton).toBeFocused();
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Switch to dark mode' }));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).theme)).toBe('dark');
@@ -316,7 +326,7 @@ test('Basic sidebar collapses beside the window controls and restores its state 
   await expect(sidebar(page)).toBeVisible();
   const draft = page.getByTestId('thread-command-input');
   await draft.fill('Keep this draft while collapsing');
-  const search = sidebar(page).getByRole('searchbox', { name: 'Search chats' });
+  const search = await openChatSearch(sidebar(page));
   await search.fill('Keep the project');
   const toggle = page.locator('.basic-ui-shell-heading button');
   await expect(toggle).toHaveAccessibleName('Collapse sidebar');
@@ -439,7 +449,7 @@ test('Basic lists conversations in one list, labelled by project, with search an
   }, { releaseId: release.projectId, websiteId: website.projectId });
   await selectTitlebarControl(page, basic(page));
   const rows = sidebar(page).locator('.basic-ui-chat-row');
-  const search = sidebar(page).getByRole('searchbox', { name: 'Search chats' });
+  const search = await openChatSearch(sidebar(page));
   await expect(sidebar(page).getByRole('link', { name: 'New chat', exact: true })).toHaveCSS('height', '30px');
   await expect(sidebar(page).locator('.basic-ui-chat-search')).toHaveCSS('height', '30px');
   await expect(sidebar(page).getByRole('button', { name: 'Website', exact: true })).toHaveCount(0);
@@ -644,7 +654,7 @@ test('Basic chooses a conversation layout from the three dots and remembers it a
   await expect(build).toHaveCSS('height', '36px');
   await toggle.press('Enter');
   await expect(build).toBeHidden();
-  const search = rail.getByRole('searchbox', { name: 'Search chats' });
+  const search = await openChatSearch(rail);
   await search.fill('build');
   await expect(build).toBeVisible();
   await expect(websiteGroup).toHaveCount(0);
@@ -697,7 +707,7 @@ test('Basic is opt-in, keeps a full searchable conversation list, and restores A
   await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page).getByRole('link', { name: /Weekly update to find/ })).toBeVisible();
   await expect(sidebar(page).getByRole('link', { name: /A second conversation/ })).toBeVisible();
-  const search = sidebar(page).getByRole('searchbox', { name: 'Search chats' });
+  const search = await openChatSearch(sidebar(page));
   await search.fill('Weekly update to find');
   await expect(sidebar(page).getByRole('link', { name: /A second conversation/ })).toHaveCount(0);
   await sidebar(page).getByRole('link', { name: /Weekly update to find/ }).click();
@@ -725,8 +735,9 @@ test('Basic is opt-in, keeps a full searchable conversation list, and restores A
   // belongs to the separate browser/native-mobile surface contract.
   await resize(app, 640, 740);
   await expect(sidebar(page)).toBeVisible();
-  await expect(sidebar(page).getByRole('searchbox', { name: 'Search chats' })).toBeInViewport();
-  await sidebar(page).getByRole('searchbox', { name: 'Search chats' }).fill('Weekly update to find');
+  const narrowSearch = await openChatSearch(sidebar(page));
+  await expect(narrowSearch).toBeInViewport();
+  await narrowSearch.fill('Weekly update to find');
   await sidebar(page).getByRole('link', { name: /Weekly update to find/ }).click();
   await expect(page).toHaveURL(new RegExp(`/threads/${ids[0]}$`));
   await expect(sidebar(page)).toBeVisible();
@@ -972,7 +983,7 @@ test('Basic hands unsupported routes and an existing CLI launch draft back to Ad
   await expect(page.getByTestId('basic-ui-unsupported')).toBeVisible();
   await resize(app, 640, 740);
   await expect(page.getByRole('button', { name: 'Open in Advanced', exact: true })).toBeInViewport();
-  await expect(sidebar(page).getByRole('searchbox', { name: 'Search chats' })).toBeInViewport();
+  await expect(sidebar(page).getByRole('button', { name: 'Search chats', exact: true })).toBeInViewport();
   await page.getByRole('button', { name: 'Open in Advanced', exact: true }).click();
   await expect(page).toHaveURL(/\/scheduler$/);
   await expect(advanced(page)).toHaveAttribute('aria-pressed', 'true');
@@ -1105,7 +1116,7 @@ test('Basic composer keeps a simple project context and restores Advanced contro
   });
   await selectTitlebarControl(page, basic(page));
   await expect(sidebar(page).locator('.zana-brand-icon')).toHaveCount(0);
-  const viewPicker = page.locator('.titlebar').getByLabel('View: Engineering', { exact: true });
+  const viewPicker = page.locator('.titlebar').getByLabel('View: Default', { exact: true });
   await expect(viewPicker).toBeVisible();
   const viewPickerBox = (await viewPicker.boundingBox())!;
   const newChatBox = (await sidebar(page).getByRole('link', { name: 'New chat' }).boundingBox())!;

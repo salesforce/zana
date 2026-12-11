@@ -2610,6 +2610,11 @@ export interface AppConfig {
   feedNoiseClassifierEnabled?: boolean;
   /** Suspend installed non-bundled plugins without changing their enabled preference. */
   pluginSafeMode?: boolean;
+  /**
+   * Temporary escape hatch: third-party plugin workers receive the server environment minus Zana credentials instead
+   * of the allowlist. For plugins that read variables the allowlist withholds. Default OFF.
+   */
+  pluginLegacyEnv?: boolean;
   /** Allow local bundled-plugin overrides and source watching. Saved choices override the startup flag. */
   pluginDevelopmentEnabled?: boolean;
   /** Experimental: allow installing a plugin from a local folder. Default off (issue #1053). */

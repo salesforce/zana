@@ -103,6 +103,10 @@ import type {
   JsonValue,
 } from "@zana-ai/zcc-plugin-sdk";
 import {
+  normalizeStarterRegistration,
+  type PluginStarterRegistration,
+} from "../starter-contract.js";
+import {
   createFakeSdk,
   type FakeSdkHarness,
   type FakeSdkOverrides,
@@ -276,6 +280,8 @@ export interface FakePluginRegistrations {
     [K in PluginHookName]: PluginHookHandler<K> | null;
   };
   mentionProviders: FakeMentionProviderRecord[];
+  /** Normalized `zcc.ui.registerStarter` registrations, in registration order. */
+  starters: PluginStarterRegistration[];
   /** Live provider registrations from `zcc.providers.register`
    * (normalized declarations, registration order; dispose removes). */
   providerRegistrations: NormalizedPluginProviderDeclaration[];
@@ -1599,6 +1605,7 @@ function createFakePluginHostInternal(
   const approvals = new Map<string, string>();
   let approvalSequence = 0;
   const mentionProviders: FakeMentionProviderRecord[] = [];
+  const starters: PluginStarterRegistration[] = [];
   const requestToolApproval: PluginUi['requestToolApproval'] = async request => {
     assertLive();
     return options.requestToolApproval?.(request) ?? { approved: false, reason: 'unavailable' };
@@ -1652,6 +1659,14 @@ function createFakePluginHostInternal(
         search: provider.search.bind(provider),
         resolve: provider.resolve.bind(provider),
       });
+    },
+    registerStarter(registration) {
+      assertLive();
+      const starter = normalizeStarterRegistration(registration);
+      if (starters.some((record) => record.id === starter.id)) {
+        throw new Error(`starter "${starter.id}" is already registered`);
+      }
+      starters.push(starter);
     },
   };
 
@@ -2169,6 +2184,7 @@ function createFakePluginHostInternal(
         return { ...hooks };
       },
       mentionProviders,
+      starters,
       providerRegistrations,
       providerEnvResolvers,
       providerEnvHealthResolvers,

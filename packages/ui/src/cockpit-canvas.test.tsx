@@ -30,32 +30,48 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
-it('reveals canvas controls on demand and returns to Select when closed', () => {
-  const { container } = render(<CockpitCanvas {...props} />);
+it('keeps Select and Hand available and preserves the tool when closing the gear', () => {
+  const shortcut = vi.fn();
+  const { container } = render(<CockpitCanvas {...props} toolbarActions={
+    <button type="button" onClick={shortcut}>Open work tracker</button>
+  } />);
   const cockpit = container.firstElementChild!;
   const hasGrid = () => getComputedStyle(cockpit).backgroundImage.includes('radial-gradient(');
   const gear = button('Canvas controls');
 
   expect(gear.getAttribute('aria-expanded')).toBe('false');
-  expect(screen.queryByRole('button', { name: 'Hand tool' })).toBeNull();
+  expect(button('Select tool').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Hand tool').getAttribute('aria-pressed')).toBe('false');
+  expect(screen.queryByRole('button', { name: 'Fit visible cards' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Cards' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open work tracker' })).toBeNull();
   expect(hasGrid()).toBe(false);
-  openControls();
-  expect(gear.getAttribute('aria-expanded')).toBe('true');
   fireEvent.click(button('Hand tool'));
   expect(hasGrid()).toBe(true);
+  openControls();
+  expect(gear.getAttribute('aria-expanded')).toBe('true');
+  expect(button('Fit visible cards')).toBeTruthy();
+  fireEvent.click(button('Open work tracker'));
+  expect(shortcut).toHaveBeenCalledOnce();
   fireEvent.click(button('Zoom in'));
   const zoomed = camera();
   fireEvent.keyDown(button('Zoom in'), { key: 'Escape' });
   expect(gear.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).toBe(gear);
   expect(screen.queryByRole('button', { name: 'Reset layout' })).toBeNull();
-  expect(hasGrid()).toBe(false);
+  expect(button('Hand tool').getAttribute('aria-pressed')).toBe('true');
+  expect(hasGrid()).toBe(true);
   expect(camera()).toBe(zoomed);
+  fireEvent.click(button('Select tool'));
+  expect(hasGrid()).toBe(false);
 
   openControls();
   expect(button('Select tool').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Cards'));
   fireEvent.click(gear);
-  expect(button('Fit visible cards')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Cards' })).toBeNull();
+  openControls();
+  expect(button('Cards').getAttribute('aria-expanded')).toBe('false');
 });
 
 it('moves and resizes by exact deltas, preserves neighbors and lets a card overlap', () => {
@@ -258,6 +274,7 @@ it('saves visibility per View across layouts and restores the moved card in plac
   localStorage.setItem(key, JSON.stringify(wideLayout));
   const wide = render(<CockpitCanvas {...props} />);
   const before = card('queue').style.transform;
+  openControls();
   fireEvent.click(button('Cards'));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Agenda' }));
   expect(screen.getByText('2 of 3 visible')).toBeTruthy();
@@ -276,6 +293,7 @@ it('saves visibility per View across layouts and restores the moved card in plac
   width = 1060;
   render(<CockpitCanvas {...props} />);
   expect(card('meeting-list')).toBeNull();
+  openControls();
   fireEvent.click(button('Cards'));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Agenda' }));
   expect(card('meeting-list').style.transform).toBe('translate(562px, 196px)');
@@ -285,6 +303,7 @@ it('saves visibility per View across layouts and restores the moved card in plac
 
 it('fits the visible bounds, restores the previous camera and recovers an empty canvas', () => {
   render(<CockpitCanvas {...props} />);
+  openControls();
   const fit = button('Fit visible cards');
   const toggle = button('Cards');
   const manualCamera = camera();
@@ -305,7 +324,9 @@ it('fits the visible bounds, restores the previous camera and recovers an empty 
   fireEvent.keyDown(queue, { key: 'Escape' });
   expect(document.activeElement).toBe(toggle);
 
+  fireEvent.click(button('Canvas controls'));
   fireEvent.click(button('Choose cards'));
+  expect(button('Canvas controls').getAttribute('aria-expanded')).toBe('true');
   fireEvent.keyDown(screen.getByRole('checkbox', { name: 'Summary' }), { key: 'Escape' });
   expect(document.activeElement).toBe(button('Choose cards'));
   fireEvent.click(button('Choose cards'));
@@ -320,12 +341,12 @@ it('fits the visible bounds, restores the previous camera and recovers an empty 
 
 it('only lists available cards and keeps their visibility separate from layout reset', () => {
   render(<CockpitCanvas {...props} cards={[...cards.slice(0, 2), { ...cards[2], hidden: true }]} />);
+  openControls();
   fireEvent.click(button('Cards'));
   const menu = screen.getByRole('region', { name: 'Cards' });
   expect(within(menu).queryByRole('checkbox', { name: 'Agenda' })).toBeNull();
   fireEvent.click(within(menu).getByRole('checkbox', { name: 'Work queue' }));
   fireEvent.pointerDown(button('Canvas controls'));
-  openControls();
   fireEvent.click(button('Reset layout'));
   expect(card('queue')).toBeNull();
   fireEvent.click(button('Cards'));
@@ -339,6 +360,7 @@ it('keeps the fixed header outside card choices and respects saved visibility ov
   const first = render(<CockpitCanvas {...focused} />);
   expect(card('queue')).toBeNull();
   expect(region().contains(screen.getByRole('heading', { name: 'Delivery shortcuts' }))).toBe(false);
+  openControls();
   fireEvent.click(button('Cards'));
   const choices = within(screen.getByRole('region', { name: 'Cards' }));
   expect(choices.queryByRole('checkbox', { name: 'Delivery shortcuts' })).toBeNull();

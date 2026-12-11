@@ -34,19 +34,21 @@ export interface PluginAppModule extends AppModule {
 }
 
 interface PluginAppModulesState {
+  entries: readonly PluginAppEntry[];
   modules: PluginAppModule[];
   runtimeLoadedIds: ReadonlySet<string>;
   /** False until the first reconcile has finished; the module lists are empty-by-default before that. */
   reconciled: boolean;
-  setSnapshot: (modules: PluginAppModule[], runtimeLoadedIds: ReadonlySet<string>) => void;
+  setSnapshot: (modules: PluginAppModule[], runtimeLoadedIds: ReadonlySet<string>, entries?: readonly PluginAppEntry[]) => void;
 }
 
 /** Live server-plugin app modules, merged with built-ins and legacy extensions. */
 export const usePluginAppModules = create<PluginAppModulesState>((set) => ({
+  entries: [],
   modules: [],
   runtimeLoadedIds: new Set(),
   reconciled: false,
-  setSnapshot: (modules, runtimeLoadedIds) => set({ modules, runtimeLoadedIds, reconciled: true })
+  setSnapshot: (modules, runtimeLoadedIds, entries = []) => set({ modules, runtimeLoadedIds, entries, reconciled: true })
 }));
 
 interface PluginAppLoadOutcome {
@@ -265,7 +267,7 @@ export async function reconcilePluginApps(
   }
 
   if (sequence !== reconcileSequence) return;
-  usePluginAppModules.getState().setSnapshot(modules, runtimeLoadedIds);
+  usePluginAppModules.getState().setSnapshot(modules, runtimeLoadedIds, entries);
 }
 
 /** Rebuild/reload through the authorized host, then verify the browser import. */

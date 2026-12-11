@@ -1033,6 +1033,16 @@ it('opens an empty chat on click and lets the user retry a failed open', async (
   expect(state.rpc.call.mock.calls.some(([method]) => method === 'send')).toBe(false);
 });
 
+it('identifies the built-in Helper in the Basic sidebar', async () => {
+  const helper = { ...fresh, id: HELPER_ID, name: 'Zana Helper', isHelper: true };
+  route({ list: () => [helper, scout] });
+  render(<BasicBots searchQuery="" activeThreadId={null} projectIds={['p1']} openThread={vi.fn()} registerThreads={vi.fn()} />);
+  const row = await screen.findByRole('button', { name: 'Zana Helper', exact: true });
+  const caption = within(row).getByText('Help using the app');
+  expect(row.getAttribute('aria-describedby')?.split(' ')).toContain(caption.id);
+  expect(within(screen.getByRole('button', { name: 'Scout', exact: true })).queryByText('Help using the app')).toBeNull();
+});
+
 it('follows the most recent bot click when an earlier open finishes late', async () => {
   let finish!: (result: { threadId: string }) => void;
   route({ list: () => [fresh, scout], openThread: ({bot}) => bot === 'fresh'

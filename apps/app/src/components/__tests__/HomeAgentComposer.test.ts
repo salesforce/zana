@@ -216,7 +216,7 @@ describe('ThreadCommandComposer submit path', () => {
     expect(source).toContain('thread-env-label');
     expect(source).toContain('thread-command-composer-meta');
     expect(source).toContain("<Laptop size={14}");
-    expect(source).toContain("{threadId ? (");
+    expect(source).toContain("{contextThreadId ? (");
     expect(source).toContain('className="thread-command-env"');
     expect(source).not.toContain('onOpenExplorer');
     expect(source).toContain('shouldShowThreadStop(threadId, status, inFlightRetry)');
@@ -246,7 +246,7 @@ describe('ThreadCommandComposer submit path', () => {
     expect(source.indexOf('<ComposerModePicker')).toBeLessThan(source.indexOf('model={modelPicker}'));
     expect(source.indexOf('model={modelPicker}')).toBeLessThan(source.indexOf('<ReasoningEffortPicker'));
     expect(source.indexOf('<ReasoningEffortPicker')).toBeLessThan(metaIdx);
-    expect(source).toContain('onSelectedProviderChange={threadId ? undefined : options.setProviderId}');
+    expect(source).toContain('onSelectedProviderChange={contextThreadId ? undefined : options.setProviderId}');
     expect(source).not.toContain('showLegacyAgent');
     expect(source).not.toContain('onSelectLegacyAgent');
     expect(source).toContain('reasoningLevel: options.reasoningLevel');

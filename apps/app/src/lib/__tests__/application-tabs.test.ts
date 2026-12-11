@@ -14,6 +14,7 @@ import {
   type AgentApplicationTab,
   type ApplicationTabsState,
   type PluginApplicationTab,
+  type PluginPageTab,
   type ThreadApplicationTab
 } from '../application-tabs.js';
 import {
@@ -35,6 +36,25 @@ const empty = (): ApplicationTabsState => ({ open: [], closed: [] });
 beforeEach(() =>
   useApplicationTabs.setState({ ...empty(), initializedScope: undefined })
 );
+
+it('reuses a plugin page tab, caps temporary tabs and leaves them out of saved history', () => {
+  const page = (number: number): PluginPageTab => ({
+    kind: 'plugin-page', href: `/plugins/sample/page-${number}`, title: 'Sample', icon: 'Blocks'
+  });
+  let state = openApplicationTab(empty(), thread('keep'));
+  for (let number = 0; number < 21; number++) state = openApplicationTab(state, page(number));
+  expect(state.open).toHaveLength(21);
+  expect(state.open[0]).toEqual(thread('keep'));
+  expect(state.open[1]).toEqual(page(1));
+  expect(openApplicationTab(state, page(20))).toBe(state);
+  state = closeApplicationTab(state, applicationTabId(page(20)));
+  expect(state.closed).toEqual([]);
+  const storage = new Map<string, string>();
+  saveApplicationTabs({ setItem: (key, value) => storage.set(key, value) }, state);
+  expect(readApplicationTabs({ getItem: key => storage.get(key) ?? null }, null)).toEqual({
+    open: [thread('keep')], closed: [],
+  });
+});
 
 it('orders all tab kinds together, deduplicates identity and updates thread scope without moving the tab', () => {
   let state = openApplicationTab(empty(), thread('clone'));

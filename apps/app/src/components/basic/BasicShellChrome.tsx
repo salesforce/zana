@@ -1,15 +1,16 @@
-import { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useContext, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { BasicSidebarSectionRow, BasicViewSidebarItems, type BasicSidebarSection, viewBotPins } from '../work-modes/WorkModes.js';
 import type { ProfileShell } from '../work-modes/use-view-profiles.js';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, Settings, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Blocks, Check, ChevronRight, Menu, PanelLeft, PanelLeftClose, PanelsTopLeft, Pin, Plus, Search, Settings, X } from 'lucide-react';
+import { OPEN_PLUGIN_LABEL, OpenPluginLauncher } from '../plugins/PluginLauncher.js';
+import { isBasicShortcut } from '../../lib/basic-view-page.js';
 import { ZanaIcon } from '../icons/ZanaIcon.js';
 import { SidebarResizer } from '../SidebarResizer.js';
 import { SidebarFooterSlot } from '../sidebar/SidebarFooterSlot.js';
 import { SidebarAccountButton } from '../sidebar/SidebarAccountButton.js';
 import { NewWindowButton } from '../sidebar/NewWindowButton.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
-import { BasicProjectShortcut } from '../sidebar/BasicProjectShortcut.js';
 import { useMobileNavDismiss } from '../mobile-nav-context.js';
 import { MobileActionSheet } from '../MobilePageHeader.js';
 import { useData } from '../../store.js';
@@ -31,8 +32,8 @@ import { useBasicConversationView } from './basic-conversation-view.js';
 import { useArchivedConversations } from './useArchivedConversations.js';
 import { listNavPanels, subscribePluginSlots } from '../../plugins/plugin-slots.js';
 import { PluginSlotBoundary } from '../../plugins/PluginSlotBoundary.js';
-import { BasicAssistantShortcut } from './BasicAssistantShortcut.js';
-import { useProfileBotDirectory } from '../../lib/profile-bots.js';
+import { PrimaryAssistantShortcut, usePrimaryAssistant } from '../sidebar/PrimaryAssistantShortcut.js';
+import { botRef, botRefKey } from '../../lib/profile-bots.js';
 import './basic-ui.css';
 
 /** Conversations shown per page in the Basic sidebar. */
@@ -123,6 +124,7 @@ function BasicConversationProjectGroup({ name, expanded, searching, onToggle, ch
 /** Reuses the existing live roster; no second history or execution source. */
 export function BasicConversationSidebar({ hidden = false, compact = false, views, onNavigate }: { hidden?: boolean; compact?: boolean; views?: ProfileShell; onNavigate(): void }) {
   const dismissMobileNav = useMobileNavDismiss();
+  const openPluginLauncher = useContext(OpenPluginLauncher);
   const threads = useThreads(s => s.threads);
   const loading = useThreads(s => s.loading);
   const projects = useData(s => s.projects);
@@ -133,10 +135,15 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   pathname.current = location.pathname;
   const activeId = threadIdFromPath(location.pathname) ?? null;
   const scopedProjectId = getScopedProjectId();
-  const botDirectory = useProfileBotDirectory(!scopedProjectId);
-  const assistant = botDirectory.bots.find(bot => bot.primaryInBasic === true);
-  const assistantProvider = botDirectory.providers.find(panel => panel.pluginId === assistant?.contributorId)?.experimental_profileBots;
+  const assistant = usePrimaryAssistant(!scopedProjectId);
+  const assistantShortcut = assistant && <PrimaryAssistantShortcut key={botRefKey(botRef(assistant.bot))} {...assistant}
+    viewId={views?.profile.id} onNavigate={onNavigate} />;
+  const newChat = <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)}
+    state={views ? { viewProfileId: views.profile.id } : undefined} onClick={onNavigate}>
+    <Plus size={17} aria-hidden="true" />New chat
+  </Link>;
   const showDesktopWindowControls = !compact && !dismissMobileNav && hasDesktopBridge();
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const panels = useSyncExternalStore(subscribePluginSlots, listNavPanels, listNavPanels);
@@ -158,6 +165,8 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     onNavigate();
   };
   const searchRef = useRef<HTMLInputElement>(null);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const searchId = useId();
   const conversationsId = useId();
   const conversationsCollapsed = useBasicConversationView(s => s.conversationsCollapsed);
   const toggleConversations = useBasicConversationView(s => s.toggleConversations);
@@ -166,6 +175,11 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   const updateQuery = (value: string) => {
     setQuery(value);
     setLimit(PAGE);
+  };
+  const closeSearch = () => {
+    setSearchOpen(false);
+    if (query) updateQuery('');
+    searchButtonRef.current?.focus();
   };
   useEnsureThreads();
   const view = useBasicConversationView(s => s.view);
@@ -184,12 +198,12 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
   }, newChatPath(scopedProjectId));
   const conversations = useMemo(() => {
     const represented = new Set([...sectionThreads].flat());
-    if (assistant?.mainThreadId) represented.add(assistant.mainThreadId);
+    if (assistant?.bot.mainThreadId) represented.add(assistant.bot.mainThreadId);
     const live = new Set(threads.map(thread => thread.id));
     // The live roster wins over a stale archived history row for the same thread.
     const rows = view.status === 'active' ? threads : [...threads, ...archived.rows.filter(row => !live.has(row.id))];
     return basicConversationRows(rows.filter(thread => !represented.has(thread.id)), projects, primaryHostId, query, scopedProjectId, view);
-  }, [threads, archived.rows, projects, primaryHostId, query, scopedProjectId, sectionThreads, assistant?.mainThreadId, view]);
+  }, [threads, archived.rows, projects, primaryHostId, query, scopedProjectId, sectionThreads, assistant?.bot.mainThreadId, view]);
   const viewSummary = basicConversationViewSummary(view);
   const listLoading = loading || archived.loading;
   const visible = conversations.slice(0, limit);
@@ -245,6 +259,19 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
     id: basicConversationsSection.id,
     render: ({ dragHandle, onNavigate } = {}) => <nav aria-label="Recent conversations" aria-busy={listLoading}
         data-sidebar-collection-fill={basicConversationsSection.label}>
+        {assistantShortcut && newChat}
+        {searchOpen && <div id={searchId} className="basic-ui-chat-search list-filter" onKeyDown={event => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          closeSearch();
+        }}>
+          <Search size={14} className="list-filter-icon" aria-hidden="true" />
+          <input ref={searchRef} autoFocus type="search" aria-label="Search chats" placeholder="Search chats" value={query}
+            onChange={event => updateQuery(event.target.value)} />
+          {query && <button type="button" className="list-filter-clear" aria-label="Clear chat search"
+            onClick={() => { updateQuery(''); searchRef.current?.focus(); }}><X size={12} aria-hidden="true" /></button>}
+        </div>}
         <div className="basic-ui-conversations-heading">
           <h2><button {...dragHandle} type="button" className="basic-ui-conversations-toggle" aria-expanded={conversationsExpanded}
             aria-controls={conversationsId} disabled={searching} onClick={event => {
@@ -254,7 +281,14 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
             <ChevronRight size={14} aria-hidden="true" />Conversations
           </button></h2>
           {viewSummary && <span className="basic-ui-conversations-filter" data-testid="basic-conversation-filter">{viewSummary}</span>}
-          {!dismissMobileNav && <BasicConversationMenu />}
+          <button ref={searchButtonRef} type="button" className="basic-ui-chat-search-button"
+            aria-label={searchOpen ? 'Close chat search' : 'Search chats'}
+            title={searchOpen ? 'Close chat search' : 'Search chats'}
+            aria-expanded={searchOpen} aria-controls={searchOpen ? searchId : undefined}
+            onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}>
+            <Search size={15} aria-hidden="true" />
+          </button>
+          <BasicConversationMenu compact={Boolean(dismissMobileNav)} />
         </div>
         <div id={conversationsId} className="basic-ui-conversation-list" data-sidebar-collection-body hidden={!conversationsExpanded}>
           {conversationsExpanded && <>
@@ -277,32 +311,14 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
       onClick={() => void product.windows.leaveProject('home')}>
       <ArrowLeft size={17} aria-hidden="true" />Back
     </button>}
-    <Link className="basic-ui-new-chat" to={newChatPath(scopedProjectId)}
-      state={views ? { viewProfileId: views.profile.id } : undefined} onClick={onNavigate}>
-      <Plus size={17} aria-hidden="true" />New chat
-    </Link>
-    {assistant && assistantProvider && <BasicAssistantShortcut
-      key={JSON.stringify([assistant.contributorId, assistant.id])}
-      bot={assistant} open={assistantProvider.open} viewId={views?.profile.id} onNavigate={onNavigate} />}
-    <div className="basic-ui-chat-controls">
-      <div className="basic-ui-chat-search list-filter">
-        <Search size={14} className="list-filter-icon" aria-hidden="true" />
-        <input ref={searchRef} type="search" aria-label="Search chats" placeholder="Search chats" value={query}
-          onChange={event => updateQuery(event.target.value)}
-          onKeyDown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); updateQuery(''); } }} />
-        {query && <button type="button" className="list-filter-clear" aria-label="Clear chat search"
-          onClick={() => { updateQuery(''); searchRef.current?.focus(); }}><X size={12} aria-hidden="true" /></button>}
-      </div>
-      {dismissMobileNav && <BasicConversationMenu compact />}
-    </div>
+    {assistantShortcut ?? newChat}
     <div className="basic-ui-conversations">
       {views ? <BasicViewSidebarItems shell={views} searching={searching} sections={sections} />
         : sections.map(section => <BasicSidebarSectionRow key={section.id} section={section}
           resizeKey={!searching && !dismissMobileNav ? 'basic/default/' + (scopedProjectId ?? 'global') : undefined} />)}
     </div>
     <SidebarFooterSlot />
-    {!scopedProjectId && <BasicProjectShortcut />}
-    {(!scopedProjectId || showDesktopWindowControls) && <div className="basic-ui-account-actions">
+    {(!scopedProjectId || showDesktopWindowControls || openPluginLauncher) && <div className="basic-ui-account-actions">
       {!scopedProjectId && <>
         <SidebarAccountButton />
         <Link className="sidebar-utility-button sidebar-utility-button--settings" to={getSettingsRoutePath()}
@@ -314,6 +330,11 @@ export function BasicConversationSidebar({ hidden = false, compact = false, view
           <Settings size={16} strokeWidth={1.7} aria-hidden="true" />
         </Link>
       </>}
+      {openPluginLauncher && <button className="sidebar-utility-button" type="button" aria-label={OPEN_PLUGIN_LABEL} title={OPEN_PLUGIN_LABEL}
+        onClick={event => openPluginLauncher(event.currentTarget,
+          views?.destinations.filter(isBasicShortcut).flatMap(row => row.href ? [row.href] : []) ?? [])}>
+        <Blocks size={16} strokeWidth={1.7} aria-hidden="true" />
+      </button>}
       {showDesktopWindowControls && <NewWindowButton projectId={scopedProjectId ?? undefined} />}
     </div>}
     {!views && <p className="basic-ui-sidebar-note">More tools are available in Advanced.</p>}

@@ -47,7 +47,7 @@
 .basic-ui .thread-detail-heading { min-width: 0; }
 .basic-ui .thread-detail-title { font-size: 14px; font-weight: 500; }
 .basic-ui .thread-command-card { border-radius: 18px; }
-.basic-ui .thread-command-composer-meta-end { display: none; }
+.basic-ui .thread-command-composer-meta-end:not(:has(> .thread-command-reply-toggle)) { display: none; }
 .basic-ui .thread-command-composer-meta { font-size: 11px; }
 
 .basic-ui .thread-detail-header .basic-thread-advanced-chrome[hidden] { display: none; }

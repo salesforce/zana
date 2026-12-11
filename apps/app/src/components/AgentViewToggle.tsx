@@ -108,7 +108,7 @@ export function pluginThreadToggleLabel(title: string, shown: boolean): string {
 
 /**
  * One toggle per plugin that registered `experimental_agentsBoardThreadToggle`.
- * Each shows or hides the threads that plugin created; they start hidden.
+ * Each shows or hides the plugin's threads outside Needs you. Defaults to off.
  */
 export function PluginThreadToggles() {
   const compact = useCompactLayout();

@@ -66,6 +66,7 @@ import {
   splitPluginMentionItemId,
   withDeadline
 } from './plugin-mentions.js';
+import { createStarterEvaluator, type ConversationStarterRow } from './plugin-starters.js';
 import { callPluginHostRpc, disposePluginHostWorkers } from './plugin-host-rpc.js';
 import { parseRemoteEnvironmentNames } from '../services/hosts/remote-environment.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
@@ -217,6 +218,7 @@ export interface PluginService {
   hardReload(): Promise<PluginRecoveryState>;
   recoveryStatus(): PluginRecoveryState;
   refreshSafeMode(): Promise<void>;
+  refreshLegacyEnv(): Promise<void>;
   refreshDevelopmentMode(): Promise<void>;
   reconcileBuiltins(): Promise<InstalledPluginRow[]>;
   start(): Promise<void>;
@@ -278,6 +280,8 @@ export interface PluginService {
     tabId: string;
     projectId: string;
   }): Promise<import('@zana-ai/zcc-domain').ProjectTabAvailabilityContract>;
+  /** Conversation starters of the running plugins, with live signals. Never rejects. */
+  conversationStarters(args: { projectId: string | null; refresh?: boolean }): Promise<ConversationStarterRow[]>;
   runCliCommand(id: string, argv: string[], context?: { projectId?: string; threadId?: string; cwd?: string }): Promise<PluginCliExecutionResult>;
   dispatchHttp(pluginId: string, request: PluginHttpRequest): Promise<PluginHttpResponse>;
   dispatchPeer(pluginId: string, method: string, request: import('@zana-ai/zcc-plugin-sdk/server').PluginPeerRequest): Promise<unknown>;
@@ -571,6 +575,7 @@ export interface PluginServiceOptions {
     disabledBundledSkills?: string[];
     inAppAgentTerminalsEnabled?: boolean;
     pluginSafeMode?: boolean;
+    pluginLegacyEnv?: boolean;
     pluginDevelopmentEnabled?: boolean;
     pluginFolderInstallEnabled?: boolean;
   };
@@ -1399,6 +1404,22 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     }
   }
 
+  const starterEvaluator = createStarterEvaluator({
+    onError: (pluginId, starterId, error) => {
+      appendPluginLogLine(opts.dataDir, pluginId, 'warn', `starter ${starterId}: ${String(error)}`);
+    }
+  });
+
+  async function conversationStarters(args: { projectId: string | null; refresh?: boolean }) {
+    const sources = [...live.entries()].flatMap(([pluginId, current]) =>
+      current.handle?.starters.length ? [{ pluginId, starters: current.handle.starters }] : []);
+    try {
+      return await starterEvaluator.list({ sources, projectId: args.projectId, refresh: args.refresh });
+    } catch {
+      return [];
+    }
+  }
+
   async function evaluateProjectTabAvailability(args: {
     pluginId: string;
     tabId: string;
@@ -1924,6 +1945,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
           databasePath: join(kvRoot, row.id, 'data.db'),
           // The worker answers http.localUrl itself; it only needs the origin the host would have used.
           ...(opts.productContext?.origins?.serverPort ? { localHttpBase: `http://127.0.0.1:${opts.productContext.origins.serverPort}/api/v1/plugins/${encodeURIComponent(row.id)}/http` } : {}),
+          legacyEnv: legacyEnvFor(row),
           onFailure: error => {
             const transaction = activating.get(row.id);
             if (transaction) { transaction.failure = error; return; }
@@ -2854,6 +2876,11 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     }
   }
 
+  // Opt-in escape hatch (Settings > Experimental): third-party plugin workers keep the server environment (minus the
+  // credential denylist) instead of the allowlist. Bundled plugins always get the allowlist.
+  const legacyEnvFor = (row: { sourceKind?: string }) => opts.getAppConfig?.().pluginLegacyEnv === true && row.sourceKind !== 'builtin';
+  let legacyEnvRefresh: Promise<void> = Promise.resolve();
+  let appliedLegacyEnv = opts.getAppConfig?.().pluginLegacyEnv === true;
   let safeModeRefresh: Promise<void> = Promise.resolve();
   let appliedSafeMode = opts.getAppConfig?.().pluginSafeMode === true;
   let developmentModeRefresh: Promise<void> = Promise.resolve();
@@ -2988,6 +3015,25 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         await emitAppsChanged();
       });
       developmentModeRefresh = refresh.catch(() => {});
+      return refresh;
+    },
+    refreshLegacyEnv() {
+      const refresh = legacyEnvRefresh.then(async () => {
+        const legacy = opts.getAppConfig?.().pluginLegacyEnv === true;
+        if (legacy === appliedLegacyEnv) return;
+        appliedLegacyEnv = legacy;
+        // Workers read their environment at start, so every third-party plugin restarts to pick the change up.
+        const { ordered } = sortPluginsByRequires(store.list().map(row => ({ id: row.id, requires: requiresOf(row), row })));
+        for (const node of ordered) {
+          const row = store.get(node.id);
+          if (row?.sourceKind !== 'builtin') await withLifecycle(node.id, async () => { const current = store.get(node.id); if (current) await loadOne(current); });
+        }
+        await applyMissingRequiredPluginStatus();
+        await emitCapabilities();
+        await emitAppsChanged();
+        await syncCliSkill();
+      });
+      legacyEnvRefresh = refresh.catch(() => {});
       return refresh;
     },
     refreshSafeMode() {
@@ -3336,6 +3382,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     mentionProviders,
     resolveMention,
     evaluateProjectTabAvailability,
+    conversationStarters,
     async runCliCommand(id, argv, context) {
       const byId = live.get(id)?.handle;
       if (byId) return runPluginCli(byId, argv, context);

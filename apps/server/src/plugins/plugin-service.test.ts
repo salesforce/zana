@@ -468,6 +468,30 @@ describe('PluginService', () => {
     ).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/not running/) });
   });
 
+  it('lists conversation starters from running plugins and drops them when disabled', async () => {
+    const dataDir = root();
+    const pluginDir = writePlugin(
+      join(root(), 'starters'),
+      'starters',
+      `export default function plugin(zcc) {
+        zcc.ui.registerStarter({ id: 'reviews', title: 'Catch up on my reviews', prompt: 'Review', order: 1,
+          signal: ({ projectId }) => ({ value: '2', label: 'for ' + projectId }) });
+        zcc.ui.registerStarter({ id: 'hidden', title: 'Hidden', prompt: 'x', available: () => false });
+        zcc.ui.registerStarter({ id: 'broken', title: 'Broken', prompt: 'y', order: 2, signal: () => { throw new Error('offline'); } });
+      }\n`
+    );
+    const service = createPluginService({ dataDir, bundledRoot: root() });
+    await service.install(pluginDir);
+    await service.install(writePlugin(join(root(), 'passive'), 'passive', 'export default function plugin() {}\n'));
+    const rows = await service.conversationStarters({ projectId: 'p1' });
+    expect(rows.map(row => [row.key, row.signal])).toEqual([
+      ['starters:reviews', { value: '2', label: 'for p1' }],
+      ['starters:broken', null]
+    ]);
+    await service.disable('starters');
+    await expect(service.conversationStarters({ projectId: 'p1', refresh: true })).resolves.toEqual([]);
+  });
+
   it('evaluates project tab availability: fail-open when unregistered, fail-closed with reason on error', async () => {
     const dataDir = root();
     const pluginDir = writePlugin(
@@ -2590,6 +2614,20 @@ describe('isolated plugin service return semantics', () => {
     const service = createPluginService({ dataDir: root(), bundledRoot: root() }); await service.install(provider); await service.install(consumer);
     expect(await service.callRpc('sync-consumer', 'check', {})).toEqual({ label: 'prefix ready', during: 1, after: 0, delayed: 'async', lazy: 'lazy', version: 1, hasVersion: true });
   });
+});
+
+it('legacy env opt-in restarts third-party plugins so the worker sees the unlisted variable, and only on change', async () => {
+ const key='ZCC_TEST_LEGACY_ENV_SVC';const saved=process.env[key];process.env[key]='visible';
+ try {
+  let legacy=false;
+  const dir=writePlugin(join(root(),'legacy-env'),'legacy-env',`export default function plugin(zcc) { zcc.rpc.method('env', () => ({ value: process.env.${key} ?? null })); }\n`);
+  const service=createPluginService({dataDir:root(),bundledRoot:root(),getAppConfig:()=>({pluginLegacyEnv:legacy})});
+  await service.install(dir);
+  expect(await service.callRpc('legacy-env','env',{})).toEqual({value:null});
+  await service.refreshLegacyEnv();expect(await service.callRpc('legacy-env','env',{})).toEqual({value:null});
+  legacy=true;await service.refreshLegacyEnv();expect(await service.callRpc('legacy-env','env',{})).toEqual({value:'visible'});
+  legacy=false;await service.refreshLegacyEnv();expect(await service.callRpc('legacy-env','env',{})).toEqual({value:null});
+ } finally { if(saved===undefined) delete process.env[key]; else process.env[key]=saved; }
 });
 
 it('safe mode suspends non-bundled RPC and preserves enabled preferences across reload and restore', async () => {

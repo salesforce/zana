@@ -191,12 +191,15 @@ export function BotAvatar({ bot, size = 40, live = false }: { bot: BotIdentity |
   );
 }
 
-function BotListIdentity({ bot, live, statusId, children }: { bot: BotView; live: boolean; statusId?: string; children?: ReactNode }) {
+function BotListIdentity({ bot, live, statusId, caption, children }: {
+  bot: BotView; live: boolean; statusId?: string; caption?: ReactNode; children?: ReactNode;
+}) {
   const state = botState(bot);
   return <>
     <BotAvatar bot={bot} size={30} live={live} />
     <span style={{ minWidth: 0 }}>
       <span className="bt-name">{bot.name}</span>
+      {caption}
       <small id={statusId}><span className="bt-dot" data-state={state} />{STATE_LABEL[state]}{children}</small>
     </span>
   </>;
@@ -420,6 +423,10 @@ const basicListCss = `
 .bt-basic-item:is(:hover, :has(:focus-visible, [aria-expanded="true"])) { background: var(--sidebar-hover); }
 .bt-basic-item:has([aria-current="page"]) { background: var(--sidebar-active); }
 .bt-basic-row[aria-current="page"] .bt-name { font-weight: 650; }
+.bt-basic-caption { display: block; color: var(--text-muted); font-size: 11px; line-height: 14px; }
+.bt-basic-row .bt-basic-caption + small:has(.bt-dot:is([data-state="new"], [data-state="asleep"])) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 .bt-basic-pinned { flex: none; color: var(--text-muted); transform: rotate(35deg); }
 .bt-basic-actions { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 5px;
   padding: 0; margin-right: 4px; background: transparent; border: 0; color: var(--text-muted); cursor: pointer; }
@@ -460,6 +467,7 @@ const basicListCss = `
 [data-mobile='true'] .bt-basic .bt-basic-row { padding: 4px 8px; gap: 8px; }
 [data-mobile='true'] .bt-basic-row .bt-av svg { width: 24px; height: 24px; }
 [data-mobile='true'] .bt-basic-row .bt-av + span { display: flex; align-items: baseline; gap: 8px; }
+[data-mobile='true'] .bt-basic-row .bt-av + span:has(.bt-basic-caption) { display: block; }
 [data-mobile='true'] .bt-basic-row small { flex: none; }
 [data-mobile='true'] .bt-basic-actions { width: 44px; height: 44px; opacity: 1; pointer-events: auto; }
 [data-mobile='true'] .bt-basic-more { padding: 0 8px; color: var(--accent-blue); }
@@ -481,6 +489,7 @@ function BasicBotRow({ bot, viewPins, pinned, activeThreadId, opening, onOpen, o
 }) {
   const current = Boolean(activeThreadId && bot.mainThreadId === activeThreadId);
   const statusId = useId();
+  const captionId = bot.isHelper ? statusId + '-caption' : undefined;
   const { busy, feedback, run } = useAction(bot.id);
   const { open, setOpen, close, menuId, trigger, menu } = useBotSidebarMenu();
   const label = `Actions for ${bot.name}`;
@@ -497,10 +506,12 @@ function BasicBotRow({ bot, viewPins, pinned, activeThreadId, opening, onOpen, o
       event.stopPropagation();
       setOpen(true);
     }}>
-      <button type="button" className="bt-item bt-basic-row" title={bot.name} aria-label={bot.name} aria-describedby={statusId}
+      <button type="button" className="bt-item bt-basic-row" title={bot.name} aria-label={bot.name}
+        aria-describedby={captionId ? `${captionId} ${statusId}` : statusId}
         aria-current={current ? 'page' : undefined}
         aria-busy={opening} disabled={opening} onClick={onOpen}>
-        <BotListIdentity bot={bot} live={current} statusId={statusId} />
+        <BotListIdentity bot={bot} live={current} statusId={statusId}
+          caption={captionId && <span className="bt-basic-caption" id={captionId}>Help using the app</span>} />
         {pinned && <Pin className="bt-basic-pinned" size={12} aria-hidden="true" />}
       </button>
       <button ref={trigger} type="button" className="bt-basic-actions" aria-label={label} title={label}

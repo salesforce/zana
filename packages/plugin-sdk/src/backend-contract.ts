@@ -1529,6 +1529,11 @@ export interface PluginUi {
    * unique within the plugin.
    */
   registerMentionProvider(provider: PluginMentionProviderRegistration): void;
+  /**
+   * Suggest a way to start a conversation, shown under the composer of an empty
+   * conversation. Picking it fills the composer with `prompt`; it never sends.
+   */
+  registerStarter(registration: import('./starter-contract.js').PluginStarterRegistration): void;
 }
 
 export interface PluginEvents {

@@ -26,6 +26,7 @@ export const INTERNAL_CATALOG_ALLOWLIST: readonly string[] = [
   'gus',
   'page-host',
   'salesforce',
+  'salesforce-cockpits',
   'salesforce-workspaces',
   'work'
 ];

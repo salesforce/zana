@@ -746,9 +746,11 @@ export async function handleProductHttp(
       const patch = (await readJsonBody(request)) as Partial<AppConfig>;
       const previousSafeMode = ctx.config.getConfig().pluginSafeMode === true;
       const previousDevelopmentMode = ctx.config.getConfig().pluginDevelopmentEnabled;
+      const previousLegacyEnv = ctx.config.getConfig().pluginLegacyEnv === true;
       const config = presentAppConfig(await setProductConfig(ctx, patch));
       if (previousSafeMode !== (config.pluginSafeMode === true)) await ctx.plugins?.refreshSafeMode();
       if (previousDevelopmentMode !== config.pluginDevelopmentEnabled) await ctx.plugins?.refreshDevelopmentMode();
+      if (previousLegacyEnv !== (config.pluginLegacyEnv === true)) await ctx.plugins?.refreshLegacyEnv();
       ctx.hub.emit('config:changed', config);
       try {
         await ctx.plugins?.syncInjectedSkillRoots?.();
@@ -3582,6 +3584,17 @@ export async function handleProductHttp(
         const problem = marketplaceError(error);
         sendJson(response, problem.status, { error: problem.error });
       }
+      return true;
+    }
+
+    if (path === '/api/v1/starters' && method === 'GET') {
+      // Only a registered project id reaches plugin callbacks; anything else is treated as none.
+      const requested = requestUrl.searchParams.get('projectId');
+      const projectId = requested && ctx.projects.list().some((project) => project.id === requested) ? requested : null;
+      const starters = typeof ctx.plugins?.conversationStarters === 'function'
+        ? await ctx.plugins.conversationStarters({ projectId, refresh: requestUrl.searchParams.get('refresh') === '1' })
+        : [];
+      sendJson(response, 200, { starters, updatedAt: Date.now() });
       return true;
     }
 

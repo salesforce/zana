@@ -58,7 +58,9 @@
 }
 
 @media (max-height: 640px) {
-  .mobile-nav-dialog .sidebar:has(.mobile-tools-section) > .sidebar-utility-bar {
+  .mobile-nav-dialog .sidebar:has(.mobile-tools-section) > :is(
+    .sidebar-utility-bar, .primary-assistant-shortcut, .primary-assistant-shortcut-error
+  ) {
     display: none;
   }
 }

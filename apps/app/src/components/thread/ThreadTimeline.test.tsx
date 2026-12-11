@@ -727,7 +727,7 @@ it('groups native Bot Home messages and posts by day while preserving the usual 
   const header = vi.fn((row: { id: string }, first: boolean) => first ? <span>{row.id} starts the day</span> : null);
   const actions = vi.fn((row: { id: string }) => row.id === 'bot-post/first' ? <button>Open replies</button> : null);
   const html = renderToStaticMarkup(<ThreadTimeline threadId={home} rows={rows} status="idle" thinking={null}
-    onCopy={() => undefined} botConversation={{ header, actions, controls: <button>Show older bot posts</button> }} />);
+    onCopy={() => undefined} botConversation={{ header, reply: () => undefined, actions, controls: <button>Show older bot posts</button> }} />);
   expect(html).toContain('aria-label="Bot conversation"');
   expect(html).toContain('Show older bot posts');
   expect(html).toContain('Open replies');

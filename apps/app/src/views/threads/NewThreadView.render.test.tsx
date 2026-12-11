@@ -59,7 +59,7 @@ describe('NewThreadView', () => {
   it('gives the create surface its own draft scope so Home and plugin drafts stay separate', () => {
     renderAt('/threads/new');
     expect(screen.getByTestId('composer')).toBeTruthy();
-    expect(composer.props).toMatchObject({ draftScope: 'new-thread', project: undefined, allowLegacyAgent: false });
+    expect(composer.props).toMatchObject({ draftScope: 'new-thread', project: undefined, allowLegacyAgent: false, starters: true });
   });
 
   it('seeds an unpinned machine location in an isolated retained draft', () => {

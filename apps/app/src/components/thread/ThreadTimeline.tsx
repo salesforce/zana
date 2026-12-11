@@ -43,7 +43,8 @@ import { PaneEmptyState } from '../PaneEmptyState.js';
 
 export interface ThreadTimelineProps {
   botConversation?: {
-    header(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>, firstOfDay: boolean, streaming: boolean): React.ReactNode;
+    header(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>, firstOfDay: boolean, toolbar?: React.ReactNode): React.ReactNode;
+    reply(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>): (() => void) | undefined;
     actions(row: Extract<ThreadTimelineViewRow, { kind: 'conversation' }>): React.ReactNode;
     controls: React.ReactNode;
   };
@@ -58,6 +59,8 @@ export interface ThreadTimelineProps {
   onTitleAction?: (action: TimelineTitleAction) => void;
   onTitleLink?: (link: TimelineTitleLink) => void;
   onOpenDiff?: (path: string) => void;
+  /** Reports whether the empty-conversation welcome is showing. */
+  onWelcomeChange?: (welcoming: boolean) => void;
   threadId?: string;
   originPluginId?: string;
   waitingOnUser?: boolean;
@@ -99,6 +102,7 @@ function flattenForUnread(rows: ThreadTimelineViewRow[]): Array<{ id: string; so
 }
 
 export function ThreadTimeline({
+  onWelcomeChange,
   botConversation,
   rows,
   status,
@@ -161,6 +165,8 @@ export function ThreadTimeline({
   const awaitingUser = waitingOnUser || timelineRowsAwaitUser(rows);
   const showWelcome = viewRows.length === 0 && !loading && !loadError && !archived && !awaitingUser
     && (status === 'idle' || status === 'pending');
+  useEffect(() => { onWelcomeChange?.(showWelcome); }, [onWelcomeChange, showWelcome]);
+  useEffect(() => () => { onWelcomeChange?.(false); }, [onWelcomeChange]);
   const expansion = useMemo(
     () => collectTimelineAutoExpansionRowIds({
       rows: viewRows,
@@ -362,7 +368,8 @@ export function ThreadTimeline({
           showWelcome && <ConversationWelcome heading="h2" />
         ) : (
           <TimelineRows
-            botPostHeader={botConversation && ((row, streaming) => botConversation.header(row, dayStarts.has(row.id), streaming))}
+            botPostHeader={botConversation && ((row, toolbar) => botConversation.header(row, dayStarts.has(row.id), toolbar))}
+            botPostReply={botConversation?.reply}
             botPostActions={botConversation?.actions}
             rows={viewRows}
             historyPage={historyPage}

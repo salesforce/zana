@@ -59,6 +59,20 @@ it('gives the worker only allowlisted environment variables, never the enroll to
     keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
   }
 });
+it('with legacyEnv the worker keeps unlisted variables but still never sees Zana credentials', async () => {
+  const keys = ['ZCC_HOST_ENROLL_TOKEN', 'ZCC_TEST_LEGACY_VENDOR_VAR'];
+  const saved = keys.map(key => process.env[key]);
+  keys.forEach(key => { process.env[key] = 'secret-value-0123456789'; });
+  try {
+    const f = await fixture(`export default async api => { api.rpc.method('env', async () => ({ ...process.env })); }`, { legacyEnv: true });
+    await f.runtime.started;
+    const seen = await f.rpc.get('env')!({}) as Record<string, string>;
+    expect(seen.ZCC_TEST_LEGACY_VENDOR_VAR).toBe('secret-value-0123456789');
+    expect(seen.ZCC_HOST_ENROLL_TOKEN).toBeUndefined();
+  } finally {
+    keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
+  }
+});
 it('bounds synchronous factory and top-level import CPU work without blocking the server', async () => {
   let ticks = 0; const timer = setInterval(() => ticks++, 10);
   try {

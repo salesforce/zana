@@ -269,7 +269,7 @@ it('shows the fairy spinner on Close idle while agents are closing', async () =>
   release();
   await screen.findByRole('button', { name: 'Close 1 idle agents' });
 });
-it('hides threads owned by a plugin with a board toggle until the toggle is on', async () => {
+it('keeps threads that need you visible with their plugin toggle off', async () => {
   const { interpretPluginApp, clearPluginSlots } = await import('@/plugins/plugin-slots');
   const { definePluginApp } = await import('@zana-ai/zcc-plugin-sdk');
   const { useAgentsBoardThreadToggles } = await import('@/plugins/agents-board-thread-toggles');
@@ -278,13 +278,28 @@ it('hides threads owned by a plugin with a board toggle until the toggle is on',
   }));
   useAgentsBoardThreadToggles.setState({ shown: {} });
   const thread = (id: string, title: string, originPluginId: string | null) => ({ id, projectId: 'p1', hostId: 'h', environmentId: null, providerId: 'codex', status: 'idle', title, createdAt: 1, cwd: null, branchName: null, isWorktree: false, originPluginId });
-  useThreads.setState({ threads: [thread('t-own', 'Owned thread', 'owner'), thread('t-other', 'Other plugin thread', 'other'), thread('t-user', 'User thread', null)] as any[] });
+  const waiting = { ...thread('t-waiting', 'Waiting bot', 'owner'), hasPendingInteraction: true };
+  useThreads.setState({ threads: [
+    thread('t-own', 'Owned thread', 'owner'), thread('t-other', 'Other plugin thread', 'other'), thread('t-user', 'User thread', null),
+    waiting,
+    { ...thread('t-review', 'Pending bot review', 'owner'), hasPendingPeerReview: true },
+    { ...waiting, id: 't-archived', title: 'Archived bot', archivedAt: 2 },
+    { ...waiting, id: 't-outside', title: 'Bot in another project', projectId: 'p2' }
+  ] });
   render(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
   await screen.findByRole('button', { name: 'User thread' });
   expect(screen.getByRole('button', { name: 'Other plugin thread' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Owned thread' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Waiting bot' }));
+  expect(fixtures.inspectThread).toHaveBeenCalledWith(waiting.id, 'p1', expect.any(Function));
+  expect(screen.getByRole('button', { name: 'Pending bot review' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Archived bot' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Bot in another project' })).toBeNull();
+  act(() => useThreads.getState().upsert({ ...waiting, hasPendingInteraction: false }));
+  expect(screen.queryByRole('button', { name: 'Waiting bot' })).toBeNull();
   act(() => useAgentsBoardThreadToggles.getState().setShown('owner', true));
   expect(await screen.findByRole('button', { name: 'Owned thread' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Waiting bot' })).toBeTruthy();
   clearPluginSlots('owner');
   localStorage.clear();
 });

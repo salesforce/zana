@@ -2,6 +2,7 @@ import {
   cloneElement,
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -48,6 +49,7 @@ import { useMobileNavDismiss } from './mobile-nav-context.js';
 import { RailProjects } from './sidebar/RailProjects.js';
 import { isProjectsSection } from './sidebarNavOrder.js';
 import { MobileSidebarNav } from './MobileSidebarNav.js';
+import { OpenPluginLauncher } from './plugins/PluginLauncher.js';
 
 export interface SidebarRailRow {
   kind: 'row';
@@ -139,6 +141,7 @@ export function SidebarRail({
 }): ReactElement {
   const savedCollapsed = useUi((s) => s.sidebarCollapsed);
   const dismissMobileNav = useMobileNavDismiss();
+  const openPluginLauncher = useContext(OpenPluginLauncher);
   const rail = railVariant === 'rail' && !dismissMobileNav;
   const collapsed = (savedCollapsed && !dismissMobileNav) || rail;
   const globalHiddenIds = useUi((s) => storageKey === PROJECT_NAV_ORDER_KEY ? s.projectSidebarNavHidden : s.sidebarNavHidden);
@@ -349,6 +352,9 @@ export function SidebarRail({
           else setPopup({ ...popup, kind: 'customize' });
         }}
         onReportBug={() => { dismissMobileNav?.(); openBugReport(); }}
+        onOpenPlugin={openPluginLauncher ? () => {
+          if (moreButton.current) openPluginLauncher(moreButton.current, rows.filter(row => !hidden.has(row.id) && !row.disabled).map(row => row.to));
+        } : undefined}
         onVisibleChange={(id, visible) => saveHidden(visible ? (hiddenIds ?? []).filter((key) => key !== id) : [...(hiddenIds ?? []), id])}
         onReset={() => {
           useUi.getState().setSidebarCollapseBehavior('two-state');

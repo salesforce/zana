@@ -1,12 +1,13 @@
 import { selectTitlebarControl } from './fixtures/titlebar-controls.js';
 import { test, expect, dismissConsentOverlays } from './fixtures/app.js';
+import { HOME_WIDGETS_VISIBLE_KEY } from '../apps/app/src/views/home/widgets/model.js';
 
 test.use({
   e2e: true, isolateBundledCatalog: true, launchEnv: { ZCC_FAKE_PROVIDER: '1' },
   initialConfig: { sponsorPromptDismissed: true }
 });
 
-test('Basic Home widgets are opt-in and keep their layout when hidden', async ({ app }) => {
+test('Basic Home hides the widget launcher and preserves existing widget layouts', async ({ app }) => {
   const { window: page } = app;
   await dismissConsentOverlays(page);
   const basic = page.getByTestId('basic-ui-mode-basic');
@@ -15,8 +16,13 @@ test('Basic Home widgets are opt-in and keep their layout when hidden', async ({
   const board = page.getByRole('region', { name: 'My widgets' });
   const show = page.getByRole('button', { name: 'Show widgets' });
   await expect(board).toBeHidden();
-  await expect(show).toHaveAttribute('aria-expanded', 'false');
-  await show.click();
+  await expect(show).toHaveCount(0);
+  const openPreviouslyEnabledBoard = async () => {
+    await page.evaluate(key => localStorage.setItem(key, 'true'), HOME_WIDGETS_VISIBLE_KEY);
+    await page.reload();
+    await expect(board).toBeVisible();
+  };
+  await openPreviouslyEnabledBoard();
   await board.getByRole('button', { name: 'Add widget' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add widget' });
   await dialog.getByRole('button', { name: 'Build' }).click();
@@ -45,11 +51,10 @@ test('Basic Home widgets are opt-in and keep their layout when hidden', async ({
   await expect(card.getByRole('checkbox', { name: 'Review' })).toBeChecked();
   await board.getByRole('button', { name: 'Hide widgets' }).click();
   await expect(board).toBeHidden();
-  await expect(show).toBeFocused();
   await page.reload();
-  await expect(show).toBeVisible();
+  await expect(show).toHaveCount(0);
   await expect(board).toBeHidden();
-  await show.click();
+  await openPreviouslyEnabledBoard();
   await expect(card).toHaveCSS('grid-row-start', '2');
   await expect(card).toHaveCSS('grid-row-end', 'span 4');
   await expect(card.getByRole('checkbox', { name: 'Review' })).toBeChecked();

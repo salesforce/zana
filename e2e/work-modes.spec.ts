@@ -132,10 +132,15 @@ test('Basic opens the cockpit as home and saves an independent sidebar order', a
     await basicTab.getByRole('button', { name: 'Move Conversations up' }).click();
     await page.getByRole('button', { name: 'Save view' }).click();
     await expect(items).toHaveText([/Conversations/, /Sprint cockpit/, /Bots/]);
-    const search = sidebar.getByRole('searchbox', { name: 'Search chats' });
+    const recent = sidebar.getByRole('navigation', { name: 'Recent conversations' });
+    const search = recent.getByRole('searchbox', { name: 'Search chats' });
+    await expect(search).toHaveCount(0);
+    await recent.getByRole('button', { name: 'Search chats', exact: true }).click();
+    await expect(recent.locator('.basic-ui-chat-search + .basic-ui-conversations-heading')).toHaveText(/Conversations/);
     await search.fill('meeting');
+    await expect(search).toBeFocused();
     await expect(sidebar.getByRole('link', { name: 'Sprint cockpit' })).toHaveCount(0);
-    await expect(sidebar.getByRole('navigation', { name: 'Recent conversations' })).toBeVisible();
+    await expect(recent).toBeVisible();
     await search.clear();
     await sidebar.getByRole('link', { name: 'New chat', exact: true }).click();
     const chatUrl = page.url();
@@ -239,7 +244,7 @@ for (const legacyDisabled of [false, true]) {
   });
 }
 
-test('puts New chat first across Views and uses the project picker in Basic', async ({ home }) => {
+test('keeps New chat reachable across Views and omits the Projects shortcut in Basic', async ({ home }) => {
   test.setTimeout(100_000);
   seedMode(home);
   const projectPath = join(home, 'Sidebar project');
@@ -248,10 +253,9 @@ test('puts New chat first across Views and uses the project picker in Basic', as
   try {
     const page = app.window;
     await page.setViewportSize({ width: 1440, height: 850 });
-    const projectId = await page.evaluate(async path => {
+    await page.evaluate(async path => {
       const result = await window.cc.projects.add(path);
       if (!result.ok) throw new Error(result.message);
-      return result.value.id;
     }, projectPath);
     await page.reload();
     const advanced = page.locator('.sidebar--global');
@@ -269,13 +273,9 @@ test('puts New chat first across Views and uses the project picker in Basic', as
     await expect(page.getByLabel('View: Records')).toBeVisible();
     await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
     const basic = page.getByTestId('basic-ui-sidebar');
-    await expect(basic.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
-    await basic.getByRole('button', { name: 'Projects', exact: true }).click();
-    const listbox = page.getByRole('listbox', { name: 'Projects', exact: true });
-    await page.getByPlaceholder('Search projects', { exact: true }).fill('Sidebar project');
-    await listbox.getByRole('option', { name: /Sidebar project/ }).click();
-    await expect(page).toHaveURL(new RegExp('/projects/' + projectId + '$'));
-    await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', 'advanced');
+    await expect(basic.getByRole('link', { name: 'New chat', exact: true })).toBeVisible();
+    await expect(basic.getByRole('button', { name: 'Projects', exact: true })).toHaveCount(0);
+    await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', 'basic');
   } finally {
     await closeApp(app.electron);
   }
@@ -294,7 +294,7 @@ test('View More contains actions and removed pages return to Customize view', as
     const menu = page.getByRole('menu', { name: 'Sidebar navigation options' });
     const inbox = rail.getByRole('button', { name: /^Inbox/ });
     await more.click();
-    await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Open plugin', 'Customize view', 'Report a bug']);
     await more.click();
 
     await inbox.click();
@@ -308,7 +308,7 @@ test('View More contains actions and removed pages return to Customize view', as
     await page.reload();
     await expect(rail.getByRole('textbox', { name: 'Fixture search' })).toBeVisible();
     await more.click();
-    await expect(menu.getByRole('menuitem')).toHaveText(['Customize view', 'Report a bug']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Open plugin', 'Customize view', 'Report a bug']);
     await menu.getByRole('menuitem', { name: 'Customize view' }).click();
 
     const editor = page.getByRole('region', { name: 'Customize view' });
@@ -320,6 +320,138 @@ test('View More contains actions and removed pages return to Customize view', as
     await inbox.click();
     await expect(page).toHaveURL(/\/inbox(?:[?#]|$)/);
     await expect(page.getByLabel('View: Records')).toBeVisible();
+  } finally {
+    await closeApp(app.electron);
+  }
+});
+
+test('drags Sidebar rows in Customize view and saves both interface orders', async ({ home }) => {
+  test.setTimeout(120_000);
+  const app = await launchApp(home, options);
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
+    await page.getByLabel('View: Default').click();
+    await page.getByRole('button', { name: 'Customize view', exact: true }).click();
+    const editor = page.getByRole('region', { name: 'Customize view' });
+    const advanced = editor.getByRole('tabpanel', { name: 'Advanced' }).getByRole('table', { name: 'On sidebar' });
+    const scheduler = advanced.getByRole('button', { name: 'Reorder Scheduler', exact: true });
+    const inbox = advanced.getByRole('button', { name: 'Reorder Inbox', exact: true });
+    const advancedOrder = () => advanced.getByRole('checkbox').evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value));
+    const original = await advancedOrder();
+    const savedOrder = original.filter(id => id !== 'app:scheduler');
+    savedOrder.splice(savedOrder.indexOf('app:inbox'), 0, 'app:scheduler');
+
+    await scheduler.scrollIntoViewIfNeeded();
+    const [from, to] = await Promise.all([scheduler.boundingBox(), inbox.boundingBox()]);
+    await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to!.x + to!.width / 2, to!.y + to!.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(advancedOrder).toEqual(savedOrder);
+
+    await scheduler.press('Space');
+    await expect(scheduler).toHaveAttribute('aria-pressed', 'true');
+    await scheduler.press('ArrowDown');
+    await scheduler.press('Escape');
+    await expect(scheduler).not.toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(advancedOrder).toEqual(savedOrder);
+
+    await editor.getByRole('tab', { name: 'Basic', exact: true }).click();
+    const basic = editor.getByRole('tabpanel', { name: 'Basic' });
+    await basic.getByRole('checkbox', { name: 'Show Scheduler in Basic' }).check();
+    const table = basic.getByRole('table', { name: 'On sidebar' });
+    const rows = table.getByRole('rowheader');
+    await expect(rows).toHaveText(['Scheduler', 'Bots', 'Conversations']);
+    const conversations = table.getByRole('button', { name: 'Reorder Conversations', exact: true });
+    await conversations.scrollIntoViewIfNeeded();
+    const [conversationGrip, schedulerGrip] = await Promise.all([
+      conversations.boundingBox(),
+      table.getByRole('button', { name: 'Reorder Scheduler', exact: true }).boundingBox(),
+    ]);
+    await page.mouse.move(conversationGrip!.x + conversationGrip!.width / 2, conversationGrip!.y + conversationGrip!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(schedulerGrip!.x + schedulerGrip!.width / 2, schedulerGrip!.y + schedulerGrip!.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await expect(rows).toHaveText(['Conversations', 'Scheduler', 'Bots']);
+
+    const save = editor.getByRole('button', { name: 'Save view', exact: true });
+    await expect(async () => {
+      if (await save.isVisible()) await save.press('Enter');
+      await expect(editor).toBeHidden({ timeout: 1_000 });
+    }).toPass({ timeout: 5_000 });
+    await expect.poll(() => page.evaluate(async knownIds => {
+      const view = (await window.cc.config.get()).viewProfilePreferences?.entries.default;
+      return {
+        advanced: view?.destinations.filter(row => row.visible && knownIds.includes(row.id)).map(row => row.id),
+        basic: view?.basicSidebarOrder?.slice(0, 2),
+      };
+    }, savedOrder)).toEqual({ advanced: savedOrder, basic: ['basic-section:conversations', 'app:scheduler'] });
+  } finally {
+    await closeApp(app.electron);
+  }
+});
+
+test('Open plugin lists pages outside the current View and launches them from Advanced and Basic', async ({ home }) => {
+  seedMode(home);
+  const app = await launchApp(home, options);
+  try {
+    const page = app.window;
+    await page.setViewportSize({ width: 1440, height: 850 });
+    const more = page.getByRole('button', { name: 'More', exact: true });
+    const launch = page.getByRole('dialog', { name: 'Open plugin' });
+    const search = launch.getByRole('combobox');
+    const recordsTab = page.getByRole('tab', { name: 'Records', exact: true });
+    const recordsShortcut = page.locator('.sidebar--global [data-sidebar-nav-id="work-mode-fixture/records"]');
+    await expect(recordsShortcut).toHaveCount(0);
+    const openAdvanced = async () => {
+      await more.click();
+      await page.getByRole('menuitem', { name: 'Open plugin', exact: true }).click();
+      await expect(search).toBeFocused();
+    };
+
+    await openAdvanced();
+    await search.press('Escape');
+    await expect(more).toBeFocused();
+    await openAdvanced();
+    await expect(page.getByTestId('nav-docs')).toBeVisible();
+    await expect(launch.getByRole('option', { name: /^Records/ })).toBeVisible();
+    await expect(launch.getByRole('option', { name: /^Library/ })).toHaveCount(0);
+    await search.fill('Work mode fixture');
+    await expect(launch.getByRole('option', { name: /^Records/ })).toBeVisible();
+    await search.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Record home' })).toBeVisible();
+    await expect(page.getByLabel('View: Default')).toBeVisible();
+    await expect(recordsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(recordsShortcut).toHaveCount(0);
+
+    await openAdvanced();
+    await search.fill('Work mode fixture');
+    await launch.getByRole('option', { name: /^Records/ }).click();
+    await expect(recordsTab).toHaveCount(1);
+    await page.getByRole('button', { name: 'Close tab: Records', exact: true }).click();
+    await expect(recordsTab).toHaveCount(0);
+    await selectTitlebarControl(page, page.getByTestId('basic-ui-mode-basic'));
+    await page.getByRole('button', { name: 'Open plugin', exact: true }).click();
+    await search.fill('Work mode fixture');
+    await search.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Record home' })).toBeVisible();
+    await expect(recordsTab).toBeVisible();
+    await expect(page.locator('.app-shell')).toHaveAttribute('data-ui-mode', 'basic');
+    const viewSwitcher = page.getByLabel('View: Default');
+    const tabStrip = page.getByTestId('application-tabs');
+    const controls = page.locator('.titlebar-controls');
+    for (const width of [1440, 760]) {
+      await page.setViewportSize({ width, height: 850 });
+      await expect(viewSwitcher).toBeVisible();
+      const [viewBox, tabStripBox, controlsBox] = await Promise.all([
+        viewSwitcher.boundingBox(), tabStrip.boundingBox(), controls.boundingBox(),
+      ]);
+      expect(viewBox!.x + viewBox!.width).toBeLessThan(tabStripBox!.x);
+      expect(tabStripBox!.x + tabStripBox!.width).toBeLessThan(controlsBox!.x);
+    }
+    await viewSwitcher.click();
+    await expect(page.getByRole('button', { name: 'Default', exact: true })).toBeVisible();
   } finally {
     await closeApp(app.electron);
   }
@@ -463,6 +595,7 @@ test('Basic uses shared views, opens records, edits a layout and returns to its 
     const recordsLink = sidebar.getByRole('link', { name: 'Records', exact: true });
     await recordsLink.click();
     await expect(page.getByRole('heading', { name: 'Record home' })).toBeVisible();
+    await sidebar.getByRole('button', { name: 'Search chats', exact: true }).click();
     const search = sidebar.getByRole('searchbox', { name: 'Search chats' });
     await search.fill('meeting');
     await expect(recordsLink).toHaveCount(0);
@@ -568,7 +701,11 @@ test('adds a borrowed record sidebar to Default in the paired phone drawer', asy
         await expect(phone).toHaveURL(publicUrl + '/');
         await phone.getByRole('button', { name: 'Open conversations', exact: true }).click();
         await expect(picker).toBeVisible();
-        await expect(drawer.getByRole('navigation', { name: 'Recent conversations' })).toBeVisible();
+        const recent = drawer.getByRole('navigation', { name: 'Recent conversations' });
+        await expect(recent.getByRole('searchbox', { name: 'Search chats' })).toHaveCount(0);
+        await recent.getByRole('button', { name: 'Search chats', exact: true }).tap();
+        await expect(recent.getByRole('searchbox', { name: 'Search chats' })).toBeVisible();
+        await expect(recent.locator('.basic-ui-chat-search + .basic-ui-conversations-heading')).toHaveText(/Conversations/);
         await picker.click();
         await drawer.getByRole('button', { name: 'Records', exact: true }).click();
         await expect(drawer).toBeHidden();

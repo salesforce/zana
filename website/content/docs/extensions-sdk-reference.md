@@ -21,6 +21,7 @@ Handed to `export default function plugin(zcc)`.
 | `agents.contributeInstructions` / `contributeSkills` / `registerTool` / `configure` | Agent capabilities. `registerTool` takes Zod or JSON Schema `parameters` (parsed on invoke). `configure` sees thread / project / environment / host / provider / `origin` / frozen `pluginMetadata`. For a PTY launch (Claude, Codex, OpenCode) it runs once per session with `surface: 'pty'`, the real `sessionId`, `threadId`, `projectId` and `provider.id`; `instructions` (and `contributeInstructions`) are delivered as Claude `--append-system-prompt`, folded into Codex `developer_instructions`, or listed as a private per-session file in OpenCode's config `instructions`. Each contribution is capped at 4096 characters and the total at 16000; a throwing `configure` is written to the plugin log and other plugins still contribute. Cursor PTYs receive no instructions (see the Cursor notes below the parity matrix). Remote PTYs are not covered. Local Claude, Codex and OpenCode PTYs also receive the plugin's `registerTool` tools (see below) |
 | `ui.requestInput` | Host prompt. `threadId` may be a PTY session id for a session shown in the Agents monitor (see Actor-attributed request input) |
 | `ui.registerMentionProvider` | `@` / `#` / `$` / `!` / `~` typeahead source; `search` and `resolve` run in the plugin server, so never trust renderer-supplied context |
+| `ui.registerStarter` | Conversation starter under an empty conversation's composer; picking it fills the composer with `prompt`. Optional `available` hides it and `signal` adds a live count or time (3 s deadline, cached 60 s) |
 | `hooks.on` / `hooks.onToolPolicy` | Dispatch admission and native tool policy handlers, one each per plugin (see Platform hooks) |
 | `host.projectCall` | Project-bound host RPC routed to the project's machine (see Platform hooks) |
 | `ui.requestToolApproval` / `ui.consumeApproval` | Await main's approval sheet in an active server tool; verify and burn its scoped proof (see `approvals`) |
@@ -44,7 +45,12 @@ TLS variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`,
 `SSL_CERT_FILE`) and a few non-secret Zana locations (`ZCC_DATA_DIR`,
 `ZCC_SERVER_URL`). Names match case-insensitively on every platform. Cloud
 credentials, API keys, `SSH_AUTH_SOCK` and other variables are not passed, so
-configure a plugin through its settings, not the environment. Child processes started with
+configure a plugin through its settings, not the environment. If an installed
+plugin stopped working after an update because it reads one of those variables,
+turn on **Settings > Experimental > Give plugins the full environment**. Installed
+(non-bundled) plugins restart with the server environment minus Zana's own
+credentials, which stay withheld. It is a temporary escape hatch: turn it off
+once the plugin no longer needs it. Child processes started with
 `process.spawn`, and the git and package commands Zana runs to install a plugin,
 inherit the server environment minus Zana credentials (`ZCC_HOST_ENROLL_TOKEN`,
 `ZCC_SESSION_*`, `ZCC_PRODUCT_SERVER_CREDENTIAL`, `ZCC_ASSET_TOKEN` and the peer storage key).

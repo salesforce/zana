@@ -5,7 +5,10 @@
  * main control is review before merge; this module only narrows what the server environment hands to them. It is
  * reduced exposure, not a boundary: same-user plugin code can still read files the user can read.
  *
- * - The plugin worker process gets an explicit allowlist, never the server environment.
+ * - The plugin worker process gets an explicit allowlist, never the server environment. The one exception is the
+ *   user's opt-in `pluginLegacyEnv` setting (Settings > Experimental): third-party workers then get the server
+ *   environment minus the denylist, the behavior before the allowlist. It is a temporary escape hatch for plugins that
+ *   read variables the allowlist withholds, and it never lifts the denylist.
  * - Child processes started for plugins (`api.process.spawn`, plugin source commands) need many tool-specific vars
  *   (ssh agent, git, npm, credential helpers), so they get the server environment minus a denylist of Zana credentials.
  *
@@ -49,8 +52,9 @@ const DENY = new Set(PLUGIN_ENV_DENYLIST);
 
 type EnvSource = Readonly<Record<string, string | undefined>>;
 
-/** Explicit allowlisted environment for the plugin worker process. */
-export function pluginWorkerEnv(source: EnvSource = process.env): Record<string, string> {
+/** Explicit allowlisted environment for the plugin worker process, or the legacy server-minus-denylist one on opt-in. */
+export function pluginWorkerEnv(source: EnvSource = process.env, options: { legacy?: boolean } = {}): Record<string, string> {
+  if (options.legacy) return pluginChildEnv(source) as Record<string, string>;
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
     if (typeof value !== 'string') continue;

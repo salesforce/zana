@@ -1,5 +1,7 @@
-import { ArrowDown, ArrowUp, Search } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { ArrowDown, ArrowUp, GripVertical, Search } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProfileDestination } from '../../lib/profile-destinations.js';
 import { PopoverPicklist } from '../ui/PopoverPicklist.js';
 import { canShowInBasic } from '../../lib/basic-view-page.js';
@@ -17,12 +19,53 @@ type SidebarDraft = {
   onChange(rows: ProfileDestination[]): void;
 };
 
-function SidebarOrderButtons({ label, index, count, move }: { label: string; index: number; count: number; move(to: number): void }) {
-  return <div className="profile-sidebar-order">
-    <button type="button" className="icon-btn" aria-label={`Move ${label} up`}
-      disabled={index === 0} onClick={() => move(index - 1)}><ArrowUp size={14} /></button>
-    <button type="button" className="icon-btn" aria-label={`Move ${label} down`}
-      disabled={index === count - 1} onClick={() => move(index + 1)}><ArrowDown size={14} /></button>
+type SidebarOrderRow = {
+  id: string;
+  label: string;
+  item: ReactNode;
+  show?: ReactNode;
+};
+
+function SortableSidebarRow({ row, index, count, move }: { row: SidebarOrderRow; index: number; count: number; move(to: number): void }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging, transform, transition } = useSortable({ id: row.id, disabled: count < 2 });
+  return <tr ref={setNodeRef} className={isDragging ? 'is-dragging' : undefined}
+    style={{ transform: transform ? `translateY(${transform.y}px)` : undefined, transition }}>
+    <th scope="row">{row.item}</th>
+    <td>{row.show}</td>
+    <td><div className="profile-sidebar-order">
+      <button {...attributes} {...listeners} ref={setActivatorNodeRef} type="button" className="icon-btn profile-sidebar-grip"
+        aria-label={`Reorder ${row.label}`} title={`Reorder ${row.label}`} disabled={count < 2}
+        onKeyDownCapture={event => { if (isDragging && event.key === 'Escape') event.preventDefault(); }}>
+        <GripVertical size={16} aria-hidden="true" />
+      </button>
+      <button type="button" className="icon-btn" aria-label={`Move ${row.label} up`}
+        disabled={index === 0} onClick={() => move(index - 1)}><ArrowUp size={14} /></button>
+      <button type="button" className="icon-btn" aria-label={`Move ${row.label} down`}
+        disabled={index === count - 1} onClick={() => move(index + 1)}><ArrowDown size={14} /></button>
+    </div></td>
+  </tr>;
+}
+
+function SidebarOrderTable({ rows, move }: { rows: SidebarOrderRow[]; move(from: number, to: number): void }) {
+  const ids = rows.map(row => row.id);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+  return <div className="profile-sidebar-grid">
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={({ active, over }) => {
+      if (!over || active.id === over.id) return;
+      const from = rows.findIndex(row => row.id === active.id);
+      const to = rows.findIndex(row => row.id === over.id);
+      if (from >= 0 && to >= 0) move(from, to);
+    }}>
+      <table className="profile-sidebar-table" aria-label="On sidebar">
+        <thead><tr><th scope="col">Item</th><th scope="col">Show</th><th scope="col">Order</th></tr></thead>
+        <tbody><SortableContext items={ids} strategy={verticalListSortingStrategy}>
+          {rows.map((row, index) => <SortableSidebarRow key={row.id} row={row} index={index} count={rows.length} move={to => move(index, to)} />)}
+        </SortableContext></tbody>
+      </table>
+    </DndContext>
   </div>;
 }
 
@@ -61,11 +104,10 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange }: Sideb
     announce(labels.get(row.id) + (show ? ' added to the sidebar.' : ' removed from the sidebar.'));
   }
   function move(from: number, to: number) {
-    const next = [...rows];
-    const left = rows.indexOf(selected[from]!);
-    const right = rows.indexOf(selected[to]!);
-    [next[left], next[right]] = [rows[right]!, rows[left]!];
-    onChange(next);
+    const ordered = arrayMove(selected, from, to);
+    // Replace visible slots in order while keeping the positions of hidden rows.
+    let index = 0;
+    onChange(rows.map(row => row.id !== 'app:new' && visible(row) ? ordered[index++]! : row));
     announce(labels.get(selected[from]!.id) + ' moved to position ' + (to + 1) + ' of ' + selected.length + '.');
   }
   const choice = (row: ProfileDestination, checked: boolean, id?: string) =>
@@ -75,27 +117,19 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange }: Sideb
   return <fieldset ref={fieldset} className="profile-destinations profile-composer">
     <legend>Sidebar</legend>
     <span className="sr-only" aria-live="polite">{announcement}</span>
-    <div className="profile-sidebar-grid">
-      <table className="profile-sidebar-table" aria-label="On sidebar">
-        <thead><tr>
-          <th scope="col">Item</th>
-          <th scope="col">Show</th>
-          <th scope="col">Order</th>
-        </tr></thead>
-        <tbody>{selected.map((row, index) => {
-          const checkboxId = itemId + '-' + index;
-          return <tr key={row.id}>
-            <th scope="row">
-              <label htmlFor={checkboxId}>{row.label}</label>
-              {row.group && <small>{row.group}</small>}
-              {!row.available && <small>Unavailable</small>}
-            </th>
-            <td><label className="profile-sidebar-check">{choice(row, true, checkboxId)}</label></td>
-            <td><SidebarOrderButtons label={labels.get(row.id) ?? row.label} index={index} count={selected.length} move={to => move(index, to)} /></td>
-          </tr>;
-        })}</tbody>
-      </table>
-    </div>
+    <SidebarOrderTable move={move} rows={selected.map((row, index) => {
+      const checkboxId = itemId + '-' + index;
+      return {
+        id: row.id,
+        label: labels.get(row.id) ?? row.label,
+        item: <>
+          <label htmlFor={checkboxId}>{row.label}</label>
+          {row.group && <small>{row.group}</small>}
+          {!row.available && <small>Unavailable</small>}
+        </>,
+        show: <label className="profile-sidebar-check">{choice(row, true, checkboxId)}</label>,
+      };
+    })} />
     {available.length > 0 &&
       <section className="profile-sidebar-catalog" aria-label="Available to add">
         <h3>Available to add</h3>
@@ -154,16 +188,9 @@ export function BasicProfileSidebar({ rows, home, labels, onChange, basicHome, o
   return <fieldset ref={fieldset} className="profile-destinations profile-composer">
     <legend>Sidebar</legend>
     <span className="sr-only" aria-live="polite">{announcement}</span>
-    <div className="profile-sidebar-grid">
-      <table className="profile-sidebar-table" aria-label="On sidebar">
-        <thead><tr><th scope="col">Item</th><th scope="col">Show</th><th scope="col">Order</th></tr></thead>
-        <tbody>{onSidebar.map(({ id, label, page }, index) => <tr key={id}>
-          <th scope="row">{label}</th>
-          <td>{page && <label className="profile-sidebar-check">{choice(page)}</label>}</td>
-          <td><SidebarOrderButtons label={label} index={index} count={onSidebar.length} move={to => move(index, to)} /></td>
-        </tr>)}</tbody>
-      </table>
-    </div>
+    <SidebarOrderTable move={move} rows={onSidebar.map(({ id, label, page }) => ({
+      id, label, item: label, show: page && <label className="profile-sidebar-check">{choice(page)}</label>,
+    }))} />
     {available.length > 0 && <section className="profile-sidebar-catalog" aria-label="Available to add">
       <h3>Available to add</h3>
       <div className="profile-composer-items">

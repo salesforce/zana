@@ -1,0 +1,145 @@
+.conversation-starters {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.conversation-starters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.conversation-starters-updated {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-dim, var(--text-muted));
+}
+
+.conversation-starters-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.conversation-starters-refresh:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.conversation-starters-refresh:disabled { cursor: default; opacity: 0.6; }
+.conversation-starters-refresh .is-spinning { animation: conversation-starters-spin 0.9s linear infinite; }
+
+@keyframes conversation-starters-spin { to { transform: rotate(360deg); } }
+
+.conversation-starters-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 8px;
+}
+
+.conversation-starter-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  min-height: 96px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.conversation-starter-card:hover { border-color: var(--border-strong); background: var(--bg-elevated); }
+.conversation-starter-card:focus-visible,
+.conversation-starter-chip:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+
+.conversation-starter-card.is-skeleton {
+  cursor: default;
+  background: linear-gradient(90deg, var(--bg-panel) 0%, var(--bg-hover) 50%, var(--bg-panel) 100%);
+  background-size: 200% 100%;
+  animation: conversation-starters-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes conversation-starters-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+.conversation-starter-card-top { display: flex; align-items: center; gap: 8px; width: 100%; }
+.conversation-starter-value { font-size: 22px; font-weight: 500; letter-spacing: -0.5px; line-height: 1.2; }
+.conversation-starter-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent-amber, #e0a030);
+}
+.conversation-starter-label,
+.conversation-starter-title-text {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.conversation-starter-label { font-size: 12px; color: var(--text-muted); }
+.conversation-starter-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.conversation-starter-title svg { color: var(--accent-blue); flex: none; }
+.conversation-starter-sources {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-dim, var(--text-muted));
+  white-space: nowrap;
+}
+
+.conversation-starter-logo { width: 16px; height: 16px; flex: none; object-fit: contain; }
+
+.conversation-starters-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.conversation-starter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.conversation-starter-chip:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.conversation-starter-chip svg { color: var(--text-muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-starters-refresh .is-spinning,
+  .conversation-starter-card.is-skeleton { animation: none; }
+}
