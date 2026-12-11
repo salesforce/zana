@@ -602,7 +602,7 @@ export function createPluginApi(
   const kv = openAsyncJsonStore(kvPath);
   quiesceHooks.push(() => kv.dispose({ drain: true }));
   // Children spawned through process.spawn die with this plugin generation (dispose, deactivate or worker crash).
-  const processTracker = createPluginProcessTracker({ pluginId, legacyEnv: options?.legacyEnv === true, log: (level, message) => emitLog(level, message) });
+  const processTracker = createPluginProcessTracker({ pluginId, legacyEnv: options?.legacyEnv === true, log: emitLog });
   // reapAll is mandatory host cleanup, run outside the plugin hook budget in dispose().
   // Plugin link notes are in memory and plugin-reported: they die with this plugin generation (stop, reload, uninstall).
   disposeHooks.push(() => options?.productContext?.peerLinkNotes?.clearPlugin(pluginId));
