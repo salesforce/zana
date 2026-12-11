@@ -252,6 +252,7 @@ describe('Modern composer submission contracts', () => {
     const prepare = vi.fn(async () => ({ threadId: 'topic' }));
     setBasicUiMode('basic');
     render(composer({ threadedSend: { prepare, onSent: vi.fn() } }));
+    expect(screen.queryByRole('checkbox', { name: 'Reply in thread' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1', expect.any(Array), expect.any(String), expect.any(Object)));
     expect(prepare).not.toHaveBeenCalled();
