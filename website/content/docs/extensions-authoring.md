@@ -183,6 +183,41 @@ export default definePluginApp((app) => {
 Fill the host `.module-panel-slot` (height 100%, own overflow). Shared `gus-*` /
 `zana-*` CSS classes live in core `global.css` and cascade into plugin panels.
 
+### Conversation starters
+
+`zcc.ui.registerStarter` adds a suggestion under the composer of an empty
+conversation: Home, **New chat** (including a project's New Chat) and the
+Zana assistant's welcome screen, in every view. Picking it fills the composer with `prompt`; it never sends.
+A `signal` turns the suggestion into a live card with a short `value` and
+`label`; set `attention: true` when something is waiting on the user.
+
+```js
+zcc.ui.registerStarter({
+  id: 'reviews',
+  title: 'Catch up on my reviews',
+  prompt: 'Find the pull requests that request my review and summarize them.',
+  icon: 'GitPullRequest',          // lucide icon name
+  sources: ['GitHub'],
+  logo: 'data:image/svg+xml;base64,…', // optional mark beside the sources
+  order: 10,                       // lower first; default 100
+  async available({ signal }) { return isConnected(signal); },
+  async signal({ projectId, signal }) {
+    const count = await countReviews(signal);
+    return { value: String(count), label: 'reviews waiting on you', attention: count > 0 };
+  }
+});
+```
+
+`logo` must be an inline `data:image/svg+xml`, `png` or `webp` URI of up to
+8 KB; remote URLs are dropped so a starter never makes the app fetch an image.
+
+The host evaluates `available` and `signal` with a shared deadline of about
+three seconds and aborts `signal` when it stops waiting; pass it to your fetch
+or child process. A failed or late `available` hides the starter. A failed or
+late `signal` shows it as a plain chip. Results are cached for a minute per
+project, and the user can refresh them. At most three live cards and twelve
+starters are shown. Registering the same `id` again replaces the starter.
+
 ## Custom notification sounds
 
 Users can choose their own MP3, WAV, or OGG directly in **Settings → Notifications**

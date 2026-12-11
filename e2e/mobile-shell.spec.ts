@@ -491,8 +491,11 @@ test('Mobile pairs to built Electron, uses phone navigation, reads and sends a l
       const menuTop = (await menuScroll.boundingBox())!.y;
       await expect.poll(async () => (await search.boundingBox())!.y).toBeCloseTo(menuTop, 0);
       if (width === 390) {
+        const assistant = drawer.getByRole('button', { name: 'Zana', exact: true });
+        await expect(assistant).toBeVisible();
         await phone.setViewportSize({ width, height: 568 });
         await expectFullscreenDrawer(width, 568);
+        await expect(assistant).toBeHidden();
         await expect(filter).toBeVisible();
         expect((await menuScroll.boundingBox())!.height).toBeGreaterThan(100);
         await expect(newChat).toBeInViewport();
