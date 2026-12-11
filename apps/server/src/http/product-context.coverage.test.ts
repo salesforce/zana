@@ -99,6 +99,13 @@ describe('enroll token selection', () => {
     expect(a.enrollToken).toMatch(/^[0-9a-f]{64}$/);
     expect(a.enrollToken).not.toBe(b.enrollToken);
   });
+  it('removes the env token once it is persisted, so plugin workers and children cannot inherit it', () => {
+    process.env.ZCC_HOST_ENROLL_TOKEN = 'e'.repeat(32);
+    const ctx = make();
+    expect(ctx.enrollToken).toBe('e'.repeat(32));
+    expect(readFileSync(join(ctx.dataDir, 'host-enroll.token'), 'utf8')).toBe('e'.repeat(32));
+    expect(process.env.ZCC_HOST_ENROLL_TOKEN).toBeUndefined();
+  });
   it('generates a token when env is absent', () => {
     expect(make().enrollToken).toMatch(/^[0-9a-f]{64}$/);
   });

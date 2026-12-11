@@ -41,6 +41,22 @@ it('keeps database transactions local, supports callbacks, settings, KV and disp
   expect(f.runtime.isAlive()).toBe(true);
   f.runtime.dispose(); expect(f.runtime.isAlive()).toBe(false); await expect(f.rpc.get('read')!({})).rejects.toThrow('stopped');
 });
+it('gives the worker only allowlisted environment variables, never the enroll token or other secrets', async () => {
+  const keys = ['ZCC_HOST_ENROLL_TOKEN', 'ZCC_SESSION_TOKEN', 'ZCC_PRODUCT_SERVER_CREDENTIAL', 'ZCC_TEST_UNLISTED_SECRET'];
+  const saved = keys.map(key => process.env[key]);
+  keys.forEach(key => { process.env[key] = 'secret-value-0123456789'; });
+  try {
+    const f = await fixture(`export default async api => { api.rpc.method('env', async () => ({ ...process.env })); }`);
+    await f.runtime.started;
+    const seen = await f.rpc.get('env')!({}) as Record<string, string>;
+    for (const key of keys) expect(seen[key]).toBeUndefined();
+    expect(Object.keys(seen).filter(key => key.startsWith('ZCC_'))).not.toContain('ZCC_HOST_ENROLL_TOKEN');
+    expect(seen.PATH ?? seen.Path).toBeTruthy();
+    if (process.platform !== 'win32') expect(seen.HOME).toBe(process.env.HOME);
+  } finally {
+    keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
+  }
+});
 it('bounds synchronous factory and top-level import CPU work without blocking the server', async () => {
   let ticks = 0; const timer = setInterval(() => ticks++, 10);
   try {

@@ -24,8 +24,10 @@ flowchart LR
 
 The renderer, CLI, agent tools, and host daemon are callers, not authorities.
 Installed plugins run in-process on the server and share that trust after
-install, but they still never receive host-daemon tokens — they call
-`ZccPluginApi` and the server signs execution commands. The server validates
+install, but they are not meant to receive host-daemon tokens — they call
+`ZccPluginApi` and the server signs execution commands. Known gap: same-user
+plugin code can read credential files until plugins are sandboxed, so review
+before merge is the main control. The server validates
 identity, registered project ownership, path confinement, and policy before it
 emits an execution command.
 The host daemon validates the serialized protocol again but does not infer a

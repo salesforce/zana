@@ -59,6 +59,18 @@ Bundled recovery generations retain their reserved identities and survive restar
 
 Guard: `e2e/development-recovery.spec.ts` proves corrupt-provider recovery through core Settings, data/secrets/enablement preservation, daemon relaunch, restart, offline restoration and damaged-app failures at the built-Electron boundary. It also exercises real Git/npm children, large Git ref output, pinned npm integrity and a fresh npm archive download. Recovery must not reuse npm's ordinary cache.
 
+## Plugin environment
+
+Invariants:
+- The plugin worker thread gets `pluginWorkerEnv()` (`apps/server/src/plugins/plugin-env.ts`): an explicit allowlist, matched case-insensitively (Windows), never the server env.
+- `api.process.spawn` and `plugin-source-command.ts` children get `pluginChildEnv()`: the server env minus the Zana credential denylist.
+- `createProductHttpContext` and `http/listen.ts` delete `ZCC_HOST_ENROLL_TOKEN` from `process.env` once the token is persisted. Anything that reads it from env must run before that.
+- The allowlist stays generic; never name a plugin's variables in it (Rule 6). A plugin that needs a secret reads it through settings or secrets.
+
+Why: reduced exposure only. Same-user plugin code can still read `host-enroll.token` and the daemon `auth.json` until plugins are sandboxed.
+
+Guard: `plugin-env.test.ts`, plus the worker, spawn, source-command and product-context tests that assert the token is absent.
+
 ## Independent plugin migration and moved source recovery
 
 - `EXTERNALIZED_PLUGINS` is the host-owned successor registry. Startup migrates existing builtin rows only; fresh profiles and removed plugins stay optional.
