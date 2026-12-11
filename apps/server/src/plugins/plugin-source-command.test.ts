@@ -64,4 +64,15 @@ describe('plugin source file capture', () => {
       delete process.env.GIT_TEST_PASSTHROUGH; delete process.env.TEST_VENDOR_API_KEY; delete process.env.GH_TOKEN; delete process.env.NPM_TOKEN;
     }
   });
+  it('defaults to git credentials for a git executable path or .exe name', async () => {
+    const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
+    const bin = mkdtempSync(join(tmpdir(), 'zcc-fake-git-'));
+    const fake = join(bin, process.platform === 'win32' ? 'git.cmd' : 'git');
+    process.env.GH_TOKEN = 'git-token';
+    try {
+      writeFileSync(fake, process.platform === 'win32' ? '@echo %GH_TOKEN%' : '#!/bin/sh\necho "$GH_TOKEN"');
+      chmodSync(fake, 0o755);
+      expect((await runPluginSourceCommand(fake, [], tmpdir())).stdout.trim()).toBe('git-token');
+    } finally { delete process.env.GH_TOKEN; rmSync(bin, { recursive: true, force: true }); }
+  });
 });

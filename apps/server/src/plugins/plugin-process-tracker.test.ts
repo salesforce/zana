@@ -178,4 +178,18 @@ describe('plugin api process wiring', () => {
       delete process.env.GIT_TEST_PASSTHROUGH; delete process.env.TEST_VENDOR_API_KEY; delete process.env.GH_TOKEN;
     }
   });
+
+  it('gives children the server env minus the denylist in legacy mode', async () => {
+    process.env.TEST_LEGACY_VENDOR_KEY = 'vendor';
+    process.env.ZCC_SESSION_TOKEN = 'session-credential';
+    try {
+      const out = join(dir, 'legacy.json');
+      const tracker = createPluginProcessTracker({ pluginId: 'p', legacyEnv: true });
+      const handle = await tracker.spawn(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`], {});
+      expect(await handle.exited).toBe(0);
+      const seen = JSON.parse(readFileSync(out, 'utf8')) as Record<string, string>;
+      expect(seen.TEST_LEGACY_VENDOR_KEY).toBe('vendor');
+      expect(seen.ZCC_SESSION_TOKEN).toBeUndefined();
+    } finally { delete process.env.TEST_LEGACY_VENDOR_KEY; delete process.env.ZCC_SESSION_TOKEN; }
+  });
 });

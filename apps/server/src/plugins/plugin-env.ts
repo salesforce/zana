@@ -54,7 +54,7 @@ const DENY = new Set(PLUGIN_ENV_DENYLIST);
 type EnvSource = Readonly<Record<string, string | undefined>>;
 
 /** The pre-allowlist environment: the whole server environment minus the Zana credential denylist. Opt-in only. */
-function legacyServerEnv(source: EnvSource): Record<string, string> {
+export function legacyServerEnv(source: EnvSource): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
     if (typeof value === 'string' && !DENY.has(key.toUpperCase())) env[key] = value;
@@ -88,9 +88,18 @@ const CHILD_ENV_EXTRA = new Set([
 /** Tool families named by prefix. Names that look like credentials are dropped from these (see `SECRET_NAME`). */
 const CHILD_ENV_PREFIXES = ['GIT_', 'GCM_', 'NPM_CONFIG_', 'PNPM_', 'COREPACK_', 'NVM_', 'VOLTA_'];
 /** A prefix match that looks like a credential. Only Zana's own source commands may receive these. */
-const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|AUTH|PRIVATE_?KEY)/u;
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|_AUTH(?:$|_|TOKEN)|PRIVATE_?KEY)/u;
+/** Tool settings whose names trip `SECRET_NAME` but carry no secret (`GIT_AUTHOR_*` already does not match). */
+const NON_SECRET_NAMES = new Set(['GCM_CREDENTIAL_STORE', 'GCM_CREDENTIAL_CACHE_OPTIONS', 'NPM_CONFIG_AUTH_TYPE']);
+/** Git settings that can carry an auth header (`http.extraHeader=Authorization: ...`) in their values. */
+const GIT_CONFIG_INJECTION = /^GIT_CONFIG_(?:KEY_|VALUE_|PARAMETERS$|COUNT$)/u;
+const PROXY_NAMES = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']);
+/** Remove `user:pass@` from a proxy URL. A value that is not a URL is returned unchanged. */
+function stripProxyCredentials(value: string): string {
+  return value.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/iu, '$1');
+}
 /**
- * Git credentials Zana's own git source commands may need for https remotes (the only source command is git).
+ * Git credentials Zana's own git commands may need for https remotes.
  * `api.process.spawn` never receives them: a plugin chooses that command, so it reads secrets through settings.
  */
 const SOURCE_COMMAND_SECRETS = new Set(['GH_TOKEN', 'GITHUB_TOKEN', 'GITLAB_TOKEN']);
@@ -98,10 +107,12 @@ const SOURCE_COMMAND_SECRETS = new Set(['GH_TOKEN', 'GITHUB_TOKEN', 'GITLAB_TOKE
 const REGISTRY_SECRETS = new Set(['NPM_TOKEN', 'NODE_AUTH_TOKEN']);
 
 export interface ChildEnvOptions {
-  /** Pass git tokens. Only for commands Zana itself chooses (the plugin git source command). */
-  sourceCommand?: boolean;
+  /** Pass git tokens, `GIT_CONFIG_*` values and proxy passwords. Only for the git commands Zana itself runs. */
+  gitCredentials?: boolean;
   /** Pass registry credentials, including credential-looking `npm_config_*`/`pnpm_*` names. Zana's pnpm commands only. */
   registry?: boolean;
+  /** Opt-in legacy mode (Settings > Experimental): the server env minus the denylist, as for the worker. */
+  legacy?: boolean;
 }
 
 /**
@@ -109,16 +120,19 @@ export interface ChildEnvOptions {
  * the whole server environment. Zana credentials in the denylist are removed last, whatever else matched.
  */
 export function pluginChildEnv(source: EnvSource = process.env, options: ChildEnvOptions = {}): NodeJS.ProcessEnv {
+  if (options.legacy) return legacyServerEnv(source);
   const env: NodeJS.ProcessEnv = {};
+  const zanaCommand = options.gitCredentials || options.registry;
   for (const [key, value] of Object.entries(source)) {
     if (typeof value !== 'string') continue;
     const upper = key.toUpperCase();
     if (DENY.has(upper)) continue;
-    const admitted = (options.sourceCommand && SOURCE_COMMAND_SECRETS.has(upper)) || (options.registry && REGISTRY_SECRETS.has(upper));
+    const admitted = (options.gitCredentials && SOURCE_COMMAND_SECRETS.has(upper)) || (options.registry && REGISTRY_SECRETS.has(upper));
     const known = WORKER_ENV_ALLOWLIST.has(upper) || CHILD_ENV_EXTRA.has(upper) || WORKER_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
-    if (known || admitted) { env[key] = value; continue; }
+    if (known || admitted) { env[key] = !zanaCommand && PROXY_NAMES.has(upper) ? stripProxyCredentials(value) : value; continue; }
     if (!CHILD_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) continue;
-    if (!SECRET_NAME.test(upper) || (options.registry && /^(NPM_CONFIG|PNPM)_/u.test(upper))) env[key] = value;
+    if (GIT_CONFIG_INJECTION.test(upper)) { if (options.gitCredentials) env[key] = value; continue; }
+    if (NON_SECRET_NAMES.has(upper) || !SECRET_NAME.test(upper) || (options.registry && /^(NPM_CONFIG|PNPM)_/u.test(upper))) env[key] = value;
   }
   return env;
 }

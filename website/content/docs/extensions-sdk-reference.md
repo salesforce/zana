@@ -54,7 +54,10 @@ longer needs it. Child processes started with
 `process.spawn` get the same allowlist plus tool variables (`SSH_AUTH_SOCK`,
 `GIT_*`, `GCM_*`, `NPM_CONFIG_*`, `PNPM_*`, `NODE_OPTIONS`, `NODE_PATH`, proxy and
 locale settings). Names under those prefixes that look like credentials (for
-example `npm_config_//registry/:_authToken`) are dropped, and registry or git
+example `npm_config_//registry/:_authToken`) are dropped, as are `GIT_CONFIG_KEY_*`,
+`GIT_CONFIG_VALUE_*` and `GIT_CONFIG_PARAMETERS` (their values can carry auth
+headers) and the `user:password@` part of `HTTP_PROXY`, `HTTPS_PROXY` and
+`ALL_PROXY`. Registry or git
 tokens (`NPM_TOKEN`, `NODE_AUTH_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`) are never
 passed: read them through settings or secrets and hand them in
 `spawnOptions.env`. The commands Zana itself runs to install a plugin are

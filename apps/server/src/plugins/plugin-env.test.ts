@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PLUGIN_ENV_DENYLIST, pluginChildEnv, pluginWorkerEnv } from './plugin-env.js';
+import { PLUGIN_ENV_DENYLIST, legacyServerEnv, pluginChildEnv, pluginWorkerEnv } from './plugin-env.js';
 
 const secrets = {
   ZCC_HOST_ENROLL_TOKEN: 'enroll-token-0123456789abcdef',
@@ -80,13 +80,34 @@ describe('pluginChildEnv', () => {
     expect(env).toEqual({ PATH: '/bin' });
   });
   it('drops credential-looking names even under an allowed tool prefix', () => {
-    const env = pluginChildEnv({ 'npm_config_//registry.example/:_authToken': 't', NPM_CONFIG_PASSWORD: 'p', GIT_CONFIG_VALUE_0: 'v', GIT_HTTP_PASSWORD: 'x', PNPM_HOME: '/p' });
-    expect(env).toEqual({ GIT_CONFIG_VALUE_0: 'v', PNPM_HOME: '/p' });
+    const env = pluginChildEnv({ 'npm_config_//registry.example/:_authToken': 't', NPM_CONFIG_PASSWORD: 'p', GIT_CONFIG_GLOBAL: '/g', GIT_HTTP_PASSWORD: 'x', PNPM_HOME: '/p' });
+    expect(env).toEqual({ GIT_CONFIG_GLOBAL: '/g', PNPM_HOME: '/p' });
   });
   it('passes git tokens only to git source commands', () => {
     const source = { PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', GH_TOKEN: 'g', GITHUB_TOKEN: 'h', GITLAB_TOKEN: 'l', 'npm_config_//r/:_authToken': 't', AWS_SECRET_ACCESS_KEY: 'a', ...secrets };
-    expect(pluginChildEnv(source, { sourceCommand: true })).toEqual({ PATH: '/bin', GH_TOKEN: 'g', GITHUB_TOKEN: 'h', GITLAB_TOKEN: 'l' });
+    expect(pluginChildEnv(source, { gitCredentials: true })).toEqual({ PATH: '/bin', GH_TOKEN: 'g', GITHUB_TOKEN: 'h', GITLAB_TOKEN: 'l' });
     expect(pluginChildEnv(source)).toEqual({ PATH: '/bin' });
+  });
+  it('keeps non-secret tool settings whose names contain AUTH or CREDENTIAL', () => {
+    const source = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'e', GIT_AUTHOR_DATE: 'd', GIT_COMMITTER_NAME: 'c', GCM_CREDENTIAL_STORE: 'plaintext', GCM_AUTHORITY: 'x', NPM_CONFIG_AUTH_TYPE: 'legacy', GCM_CREDENTIAL_CACHE_OPTIONS: '--timeout 60' };
+    expect(pluginChildEnv(source)).toEqual(source);
+  });
+  it('holds git config injection variables back from plugin-chosen commands', () => {
+    const source = { PATH: '/bin', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: 'Authorization: Bearer x', GIT_CONFIG_PARAMETERS: "'http.extraheader=Authorization: x'", GIT_CONFIG_NOSYSTEM: '1' };
+    expect(pluginChildEnv(source)).toEqual({ PATH: '/bin', GIT_CONFIG_NOSYSTEM: '1' });
+    expect(pluginChildEnv(source, { gitCredentials: true })).toEqual(source);
+    expect(pluginChildEnv(source, { registry: true })).toEqual({ PATH: '/bin', GIT_CONFIG_NOSYSTEM: '1' });
+  });
+  it('strips proxy passwords except for Zana source commands', () => {
+    const source = { HTTP_PROXY: 'http://user:pw@proxy:3128', HTTPS_PROXY: 'https://u:p@h/', ALL_PROXY: 'socks5://p:3', NO_PROXY: 'a.b' };
+    expect(pluginChildEnv(source)).toEqual({ HTTP_PROXY: 'http://proxy:3128', HTTPS_PROXY: 'https://h/', ALL_PROXY: 'socks5://p:3', NO_PROXY: 'a.b' });
+    expect(pluginChildEnv(source, { gitCredentials: true }).HTTP_PROXY).toBe('http://user:pw@proxy:3128');
+    expect(pluginChildEnv(source, { registry: true }).HTTPS_PROXY).toBe('https://u:p@h/');
+  });
+  it('legacy mode returns the server env minus the denylist', () => {
+    const source = { FOO: 'bar', NPM_TOKEN: 'n', ...secrets };
+    expect(pluginChildEnv(source, { legacy: true })).toEqual({ FOO: 'bar', NPM_TOKEN: 'n' });
+    expect(legacyServerEnv({ A: 'b', zcc_session_token: 't', U: undefined })).toEqual({ A: 'b' });
   });
   it('passes registry credentials only in registry mode', () => {
     const source = { PATH: '/bin', NPM_TOKEN: 'n', NODE_AUTH_TOKEN: 'a', GH_TOKEN: 'g', NPM_CONFIG_REGISTRY: 'r', NPM_CONFIG__AUTH: 'x', PNPM_HOME: '/p', PNPM_AUTH_TOKEN: 'y', ...secrets };
@@ -94,7 +115,7 @@ describe('pluginChildEnv', () => {
     expect(pluginChildEnv(source)).toEqual({ PATH: '/bin', NPM_CONFIG_REGISTRY: 'r', PNPM_HOME: '/p' });
   });
   it('drops denied names case-insensitively and keeps Windows casing', () => {
-    expect(pluginChildEnv({ zcc_session_token: 't', Path: 'p', SystemRoot: 'C:\\Windows' }, { sourceCommand: true })).toEqual({ Path: 'p', SystemRoot: 'C:\\Windows' });
+    expect(pluginChildEnv({ zcc_session_token: 't', Path: 'p', SystemRoot: 'C:\\Windows' }, { gitCredentials: true })).toEqual({ Path: 'p', SystemRoot: 'C:\\Windows' });
   });
   it('lists the enroll token in the denylist', () => {
     expect(PLUGIN_ENV_DENYLIST).toContain('ZCC_HOST_ENROLL_TOKEN');
