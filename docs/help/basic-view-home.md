@@ -28,7 +28,9 @@ To open a plugin page outside your current View, choose **More → Open plugin**
 
 On desktop, collapse the sidebar to give the current page more room. Drag page rows or section headings in the Basic sidebar to reorder them. You can also use the arrows in the **Sidebar** table.
 
-Open the **Zana** card at the top of the main sidebar in Basic or Advanced to return to your super agent’s conversation. In Basic, choose **New chat** above **Conversations** to start a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
+Open the **Zana** card at the top of the main sidebar in Basic or Advanced to return to your super agent’s conversation. A dot and status on the card show when that conversation or a background job it started is **Working**, **Needs review** or has an **Unread** reply. In Basic, choose **New chat** above **Conversations** to start a separate conversation. **Zana Helper** is available under **Bots** for help using the app.
+
+Bot conversations use the bot’s configured project and machine. The composer hides the location selector in those conversations.
 
 New chats and empty conversations share the grid background until you send the first message.
 

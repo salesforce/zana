@@ -1467,15 +1467,24 @@ test('Advanced puts Zana first and opens the same conversation as Basic', async 
   await shortcut.click();
   await expect(page).toHaveURL(botHomeRoute);
   await expect(shortcut).toHaveAttribute('aria-current', 'page');
+  const composer = page.getByTestId('thread-detail').locator('.thread-command-composer').first();
+  await expect(composer.getByTestId('thread-command-input')).toBeVisible();
+  await expect(composer.getByTestId('thread-env-label')).toHaveCount(0);
   const conversationUrl = page.url();
 
   await sidebar.getByTestId('nav-home').click();
   await expect(shortcut).not.toHaveAttribute('aria-current', 'page');
+  await botsRpc(page, 'send', { bot: 'Zana', message: 'delay:6000 Draft a status update.' });
+  await expect(shortcut).toHaveAccessibleDescription('Working');
+  await expect(shortcut).toHaveAccessibleDescription('Unread', { timeout: 20_000 });
+
   await selectTitlebarControl(page, page.getByRole('button', { name: 'Basic view', exact: true }));
   const basicShortcut = page.getByTestId('basic-ui-sidebar').getByRole('button', { name: 'Zana', exact: true });
+  await expect(basicShortcut).toHaveAccessibleDescription('Unread');
   await basicShortcut.click();
   await expect(page).toHaveURL(conversationUrl);
   await expect(basicShortcut).toHaveAttribute('aria-current', 'page');
+  await expect(basicShortcut).toHaveAccessibleDescription('Your super agent');
 });
 
 test('Basic puts Zana first and keeps New chat with conversation history', async ({ app }) => {
