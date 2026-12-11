@@ -46,6 +46,25 @@ export const entries: readonly SettingsSearchEntry[] = [
     kind: 'subsection'
   },
   {
+    id: 'experimental.plugin-environment',
+    section: 'experimental',
+    anchor: 'plugin-environment',
+    label: 'Plugin environment',
+    help: 'Control which environment variables plugins receive.',
+    keywords: ['plugin', 'environment', 'variables'],
+    kind: 'subsection'
+  },
+  {
+    id: 'experimental.plugin-legacy-environment',
+    section: 'experimental',
+    anchor: 'plugin-environment',
+    label: 'Give plugins the full environment',
+    help: "Temporary. Plugins now receive only a short list of environment variables. If a plugin stopped working after updating Zana, turn this on to give installed plugins the full environment again, minus Zana's own credentials. Plugins restart when you change it. Turn it off once the plugin is updated.",
+    keywords: ['plugin', 'environment', 'env', 'variables', 'broke', 'stopped working', 'allowlist', 'legacy'],
+    kind: 'setting',
+    value: onOff((c) => c.pluginLegacyEnv)
+  },
+  {
     id: 'experimental.glass-mode',
     section: 'experimental',
     anchor: 'experimental-features',

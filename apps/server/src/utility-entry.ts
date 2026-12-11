@@ -502,6 +502,7 @@ async function handleRuntimeMessage(message: ServerRuntimeInbound): Promise<void
         // Read the owner's config; the forwarded renderer snapshot is advisory.
         await productContext?.plugins?.refreshSafeMode();
         await productContext?.plugins?.refreshDevelopmentMode();
+        await productContext?.plugins?.refreshLegacyEnv?.();
         if (productContext) productHub?.emit('config:changed', presentAppConfig(productContext.config.getConfig()));
       }
       if (productHub) forwardRuntimeProductEvent(productHub, message.channel, message.args);

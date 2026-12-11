@@ -59,3 +59,16 @@ test('plugin worker env is allowlisted and children lose Zana credentials', asyn
   expect(childKeys).not.toContain(TOKEN_KEY.toLowerCase());
   expect(childKeys).toContain('path');
 });
+
+test('the plugin legacy environment setting restarts the worker with the unlisted variable, never the credentials', async ({ app }) => {
+  await waitForRunning(app.window, [PLUGIN]);
+  const rpc = rpcOn(app.window, PLUGIN);
+  expect(lower(await rpc<string[]>('workerEnvKeys'))).not.toContain(UNLISTED_KEY.toLowerCase());
+
+  await app.window.evaluate(() => window.cc.config.set({ pluginLegacyEnv: true }));
+  await expect.poll(async () => lower(await rpc<string[]>('workerEnvKeys')), { timeout: 30_000 }).toContain(UNLISTED_KEY.toLowerCase());
+  expect(lower(await rpc<string[]>('workerEnvKeys'))).not.toContain(TOKEN_KEY.toLowerCase());
+
+  await app.window.evaluate(() => window.cc.config.set({ pluginLegacyEnv: false }));
+  await expect.poll(async () => lower(await rpc<string[]>('workerEnvKeys')), { timeout: 30_000 }).not.toContain(UNLISTED_KEY.toLowerCase());
+});

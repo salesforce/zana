@@ -217,6 +217,7 @@ export interface PluginService {
   hardReload(): Promise<PluginRecoveryState>;
   recoveryStatus(): PluginRecoveryState;
   refreshSafeMode(): Promise<void>;
+  refreshLegacyEnv(): Promise<void>;
   refreshDevelopmentMode(): Promise<void>;
   reconcileBuiltins(): Promise<InstalledPluginRow[]>;
   start(): Promise<void>;
@@ -571,6 +572,7 @@ export interface PluginServiceOptions {
     disabledBundledSkills?: string[];
     inAppAgentTerminalsEnabled?: boolean;
     pluginSafeMode?: boolean;
+    pluginLegacyEnv?: boolean;
     pluginDevelopmentEnabled?: boolean;
     pluginFolderInstallEnabled?: boolean;
   };
@@ -1922,6 +1924,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
             if (updatingPlugins.has(row.id)) throw new Error('Plugin update in progress; retry when it completes');
           },
           databasePath: join(kvRoot, row.id, 'data.db'),
+          legacyEnv: legacyEnvFor(row),
           onFailure: error => {
             const transaction = activating.get(row.id);
             if (transaction) { transaction.failure = error; return; }
@@ -2852,6 +2855,11 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     }
   }
 
+  // Opt-in escape hatch (Settings > Experimental): third-party plugin workers keep the server environment (minus the
+  // credential denylist) instead of the allowlist. Bundled plugins always get the allowlist.
+  const legacyEnvFor = (row: { sourceKind?: string }) => opts.getAppConfig?.().pluginLegacyEnv === true && row.sourceKind !== 'builtin';
+  let legacyEnvRefresh: Promise<void> = Promise.resolve();
+  let appliedLegacyEnv = opts.getAppConfig?.().pluginLegacyEnv === true;
   let safeModeRefresh: Promise<void> = Promise.resolve();
   let appliedSafeMode = opts.getAppConfig?.().pluginSafeMode === true;
   let developmentModeRefresh: Promise<void> = Promise.resolve();
@@ -2986,6 +2994,25 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         await emitAppsChanged();
       });
       developmentModeRefresh = refresh.catch(() => {});
+      return refresh;
+    },
+    refreshLegacyEnv() {
+      const refresh = legacyEnvRefresh.then(async () => {
+        const legacy = opts.getAppConfig?.().pluginLegacyEnv === true;
+        if (legacy === appliedLegacyEnv) return;
+        appliedLegacyEnv = legacy;
+        // Workers read their environment at start, so every third-party plugin restarts to pick the change up.
+        const { ordered } = sortPluginsByRequires(store.list().map(row => ({ id: row.id, requires: requiresOf(row), row })));
+        for (const node of ordered) {
+          const row = store.get(node.id);
+          if (row?.sourceKind !== 'builtin') await withLifecycle(node.id, async () => { const current = store.get(node.id); if (current) await loadOne(current); });
+        }
+        await applyMissingRequiredPluginStatus();
+        await emitCapabilities();
+        await emitAppsChanged();
+        await syncCliSkill();
+      });
+      legacyEnvRefresh = refresh.catch(() => {});
       return refresh;
     },
     refreshSafeMode() {

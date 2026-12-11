@@ -2592,6 +2592,20 @@ describe('isolated plugin service return semantics', () => {
   });
 });
 
+it('legacy env opt-in restarts third-party plugins so the worker sees the unlisted variable, and only on change', async () => {
+ const key='ZCC_TEST_LEGACY_ENV_SVC';const saved=process.env[key];process.env[key]='visible';
+ try {
+  let legacy=false;
+  const dir=writePlugin(join(root(),'legacy-env'),'legacy-env',`export default function plugin(zcc) { zcc.rpc.method('env', () => ({ value: process.env.${key} ?? null })); }\n`);
+  const service=createPluginService({dataDir:root(),bundledRoot:root(),getAppConfig:()=>({pluginLegacyEnv:legacy})});
+  await service.install(dir);
+  expect(await service.callRpc('legacy-env','env',{})).toEqual({value:null});
+  await service.refreshLegacyEnv();expect(await service.callRpc('legacy-env','env',{})).toEqual({value:null});
+  legacy=true;await service.refreshLegacyEnv();expect(await service.callRpc('legacy-env','env',{})).toEqual({value:'visible'});
+  legacy=false;await service.refreshLegacyEnv();expect(await service.callRpc('legacy-env','env',{})).toEqual({value:null});
+ } finally { if(saved===undefined) delete process.env[key]; else process.env[key]=saved; }
+});
+
 it('safe mode suspends non-bundled RPC and preserves enabled preferences across reload and restore', async () => {
  let safeMode=false;
  const dir=writePlugin(join(root(),'safe-mode'),'safe-mode');

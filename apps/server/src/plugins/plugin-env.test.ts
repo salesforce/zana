@@ -14,6 +14,21 @@ const secrets = {
   ZCC_LIVE_PRODUCT_SERVER_CREDENTIAL: 'live-credential'
 };
 
+describe('pluginWorkerEnv legacy mode', () => {
+  it('keeps unlisted names but never the Zana credentials', () => {
+    const env = pluginWorkerEnv({ HOME: '/h', FOO_URL: 'u', SSH_AUTH_SOCK: '/agent', ...secrets }, { legacy: true });
+    expect(env).toEqual({ HOME: '/h', FOO_URL: 'u', SSH_AUTH_SOCK: '/agent' });
+  });
+  it('drops denied names regardless of casing and skips undefined values', () => {
+    const env = pluginWorkerEnv({ zcc_host_enroll_token: 'x', Foo: 'bar', Gone: undefined }, { legacy: true });
+    expect(env).toEqual({ Foo: 'bar' });
+  });
+  it('is off by default: unlisted names are withheld', () => {
+    expect(pluginWorkerEnv({ FOO_URL: 'u' })).toEqual({});
+    expect(pluginWorkerEnv({ FOO_URL: 'u' }, { legacy: false })).toEqual({});
+  });
+});
+
 describe('pluginWorkerEnv', () => {
   it('passes only allowlisted names through, with values unchanged', () => {
     const env = pluginWorkerEnv({

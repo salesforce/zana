@@ -27,6 +27,12 @@ export function ExperimentalView({
         <CheckboxField searchId="experimental.disable-service-tiers" label="Disable non-default service tiers" checked={config.providerServiceTiersDisabled ?? false}
           help="Hide tier choices and reject non-default tier requests on this instance." onChange={v => onUpdate({providerServiceTiersDisabled:v})} />
       </Section>
+      <Section searchId="experimental.plugin-environment" anchorId="plugin-environment" title="Plugin environment" help="Control which environment variables plugins receive.">
+        <CheckboxField searchId="experimental.plugin-legacy-environment" label="Give plugins the full environment"
+          checked={config.pluginLegacyEnv ?? false}
+          help="Temporary. Plugins now receive only a short list of environment variables. If a plugin stopped working after updating Zana, turn this on to give installed plugins the full environment again, minus Zana's own credentials. Plugins restart when you change it. Turn it off once the plugin is updated."
+          onChange={v => onUpdate({ pluginLegacyEnv: v })} />
+      </Section>
       <Section
         searchId="experimental.experimental-features"
         anchorId="experimental-features"

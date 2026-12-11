@@ -38,6 +38,8 @@ export function createIsolatedPluginRuntime(options: {
   api: ZccPluginApi; entry: string; generation: number; databasePath: string;
   onFailure(error: Error): void; startupTimeoutMs?: number; heartbeatTimeoutMs?: number;
   admitCall?: () => void;
+  /** Opt-in: give the worker the server environment minus the credential denylist instead of the allowlist. */
+  legacyEnv?: boolean;
 }) {
   if (active >= 64) throw new Error('Plugin worker capacity exceeded');
   const entry = workerEntry();
@@ -45,7 +47,7 @@ export function createIsolatedPluginRuntime(options: {
   // Encode without exposing filesystem access or authority from a caller's free text.
   // The proxy binds each function to this already authenticated API instance.
   let bridge!: ReturnType<typeof createPluginWorkerBridge>;
-  const worker = new Worker(entry, { execArgv, env: pluginWorkerEnv(), workerData: {}, resourceLimits: { maxOldGenerationSizeMb: PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, stackSizeMb: 4 } });
+  const worker = new Worker(entry, { execArgv, env: pluginWorkerEnv(process.env, { legacy: options.legacyEnv === true }), workerData: {}, resourceLimits: { maxOldGenerationSizeMb: PLUGIN_WORKER_MAX_OLD_GENERATION_SIZE_MB, stackSizeMb: 4 } });
   active++;
   // One worker termination is shared by the bridge's commit fence and runtime disposal.
   let workerTermination: Promise<number> | undefined;

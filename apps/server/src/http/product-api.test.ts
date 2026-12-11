@@ -3942,21 +3942,23 @@ describe('async history and queue HTTP responsiveness', () => {
     }
   });
 
-  it.each(['pluginSafeMode', 'pluginDevelopmentEnabled'] as const)('refreshes plugin policy only when %s changes', async key => {
+  it.each(['pluginSafeMode', 'pluginDevelopmentEnabled', 'pluginLegacyEnv'] as const)('refreshes plugin policy only when %s changes', async key => {
     const dataDir = mkdtempSync(join(tmpdir(), 'safe-mode-config-http-'));
     server = await startTestProductServer({ dataDir, origins: { serverPort: 0, devAppPort: 5173 } });
     const refreshSafeMode = vi.fn(async () => undefined);
     const refreshDevelopmentMode = vi.fn(async () => undefined);
+    const refreshLegacyEnv = vi.fn(async () => undefined);
+    const refreshFor = { pluginSafeMode: refreshSafeMode, pluginDevelopmentEnabled: refreshDevelopmentMode, pluginLegacyEnv: refreshLegacyEnv } as const;
     const original = server.ctx.plugins;
-    server.ctx.plugins = { refreshSafeMode, refreshDevelopmentMode } as never;
+    server.ctx.plugins = { refreshSafeMode, refreshDevelopmentMode, refreshLegacyEnv } as never;
     try {
       for (const [flag, expectedCalls] of [[true, 1], [true, 1], [false, 2]] as const) {
         const response = await fetch(`${server.url}api/v1/config`, { method: 'PATCH',
           headers: { 'content-type': 'application/json' }, body: JSON.stringify({ [key]: flag }) });
         expect(response.status).toBe(200);
         expect((await response.json()).config[key]).toBe(flag);
-        expect(key === 'pluginSafeMode' ? refreshSafeMode : refreshDevelopmentMode).toHaveBeenCalledTimes(expectedCalls);
-        expect(key === 'pluginSafeMode' ? refreshDevelopmentMode : refreshSafeMode).not.toHaveBeenCalled();
+        expect(refreshFor[key]).toHaveBeenCalledTimes(expectedCalls);
+        for (const [other, fn] of Object.entries(refreshFor)) if (other !== key) expect(fn).not.toHaveBeenCalled();
       }
     } finally { server.ctx.plugins = original; }
   });
