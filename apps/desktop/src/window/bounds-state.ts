@@ -157,7 +157,7 @@ export function createBoundsStateController(options: {
     // Drop any queued normal-move geometry so a subsequent flush cannot
     // overwrite the display captured for a maximized/zoomed window.
     pendingBounds = undefined;
-    if (!options.getDisplays || !options.win.getBounds) return false;
+    if (options.win.isDestroyed() || !options.getDisplays || !options.win.getBounds) return false;
     const snapshot = options.getDisplays();
     const display = selectDisplay(options.win.getBounds(), undefined, snapshot.displays, snapshot.primary);
     const currentRect = toWindowBounds(bounds);

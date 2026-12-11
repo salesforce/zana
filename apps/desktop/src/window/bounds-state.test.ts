@@ -605,4 +605,21 @@ describe('multi-monitor persistence and restoration', () => {
       windowMaximized: true
     });
   });
+
+  it('ignores setMaximized(true) on a destroyed window without querying live bounds', () => {
+    const write = vi.fn();
+    const getBounds = vi.fn(() => ({ ...dellAbove.workArea }));
+    const controller = createBoundsStateController({
+      win: windowStub({
+        isDestroyed: () => true,
+        getBounds
+      }),
+      initialBounds: { x: 80, y: 80, width: 1200, height: 800, displayId: macbook.id },
+      getDisplays,
+      write
+    });
+    expect(() => controller.setMaximized(true)).not.toThrow();
+    expect(getBounds).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
 });

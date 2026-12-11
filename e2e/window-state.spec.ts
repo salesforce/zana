@@ -96,7 +96,8 @@ test.describe('window bounds persistence and restoration', () => {
       missingApp = await launchApp(missingDisplayHome, {
         initialConfig: {
           sponsorPromptDismissed: true,
-          windowBounds: { x: -436, y: -1415, width: 960, height: 640, displayId: 999999999 }
+          // Far-negative coordinates stay outside all connected displays even on multi-monitor hosts.
+          windowBounds: { x: -40000, y: -40000, width: 960, height: 640, displayId: 999999999 }
         }
       });
       primary = await missingApp.electron.evaluate(({ screen }) => {
