@@ -152,4 +152,26 @@ describe('plugin api process wiring', () => {
     expect(spawned.wait.constructor.name).toBe('AsyncFunction');
     await handle.dispose();
   });
+
+  it('omits Zana credentials from the child environment but keeps other variables and explicit plugin env', async () => {
+    const saved = { token: process.env.ZCC_HOST_ENROLL_TOKEN, session: process.env.ZCC_SESSION_TOKEN };
+    process.env.ZCC_HOST_ENROLL_TOKEN = 'enroll-token-0123456789abcdef';
+    process.env.ZCC_SESSION_TOKEN = 'session-credential';
+    process.env.ZCC_TEST_PASSTHROUGH = 'kept';
+    try {
+      const out = join(dir, 'env.json');
+      const tracker = createPluginProcessTracker({ pluginId: 'p' });
+      const handle = await tracker.spawn(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`], { env: { PLUGIN_OWN: 'own' } });
+      expect(await handle.exited).toBe(0);
+      const seen = JSON.parse(readFileSync(out, 'utf8')) as Record<string, string>;
+      expect(seen.ZCC_HOST_ENROLL_TOKEN).toBeUndefined();
+      expect(seen.ZCC_SESSION_TOKEN).toBeUndefined();
+      expect(seen.ZCC_TEST_PASSTHROUGH).toBe('kept');
+      expect(seen.PLUGIN_OWN).toBe('own');
+    } finally {
+      if (saved.token === undefined) delete process.env.ZCC_HOST_ENROLL_TOKEN; else process.env.ZCC_HOST_ENROLL_TOKEN = saved.token;
+      if (saved.session === undefined) delete process.env.ZCC_SESSION_TOKEN; else process.env.ZCC_SESSION_TOKEN = saved.session;
+      delete process.env.ZCC_TEST_PASSTHROUGH;
+    }
+  });
 });

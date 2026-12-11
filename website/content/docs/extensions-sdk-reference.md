@@ -33,7 +33,21 @@ Handed to `export default function plugin(zcc)`.
 | `onDispose` | LIFO teardown |
 
 Plugins do not get `ctx.exec` permission tokens. They are full-trust in the
-server process and must not be given host-daemon tokens.
+server process and are not meant to receive host-daemon tokens. Review before
+merge is the main control until plugin code is sandboxed; same-user plugin code
+can still read files the user can read.
+
+Plugin server code runs in a worker thread whose `process.env` is an allowlist,
+not the server environment: identity and location variables (`HOME`, `PATH`,
+`TMPDIR`, `LANG`, `LC_*`, `XDG_*`, the Windows system variables), proxy and
+TLS variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`,
+`SSL_CERT_FILE`) and a few non-secret Zana locations (`ZCC_DATA_DIR`,
+`ZCC_SERVER_URL`). Names match case-insensitively on every platform. Cloud
+credentials, API keys, `SSH_AUTH_SOCK` and other variables are not passed, so
+configure a plugin through its settings, not the environment. Child processes started with
+`process.spawn`, and the git and package commands Zana runs to install a plugin,
+inherit the server environment minus Zana credentials (`ZCC_HOST_ENROLL_TOKEN`,
+`ZCC_SESSION_*`, `ZCC_PRODUCT_SERVER_CREDENTIAL`, `ZCC_ASSET_TOKEN` and the peer storage key).
 
 `sshConnections.register({ owns, prepare })` lets an integration prepare its
 managed SSH aliases without adding vendor logic to core. `owns(remote, signal)`

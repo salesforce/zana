@@ -3,6 +3,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, statSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removePluginTemporaryDirectory } from './plugin-cleanup.js';
+import { pluginChildEnv } from './plugin-env.js';
 
 /** File capture also works across Electron's child-process stdout boundary. */
 export async function runPluginSourceCommand(command: string, args: string[], cwd: string, options: {
@@ -21,7 +22,7 @@ export async function runPluginSourceCommand(command: string, args: string[], cw
         // windowsHide: the server runs under Electron (a GUI process), so on
         // Windows a console child such as git would otherwise open a window.
         cwd, shell: false, detached: process.platform !== 'win32', windowsHide: true,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', npm_config_update_notifier: 'false', ...options.env },
+        env: { ...pluginChildEnv(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', npm_config_update_notifier: 'false', ...options.env },
         stdio: ['ignore', stdoutFd, stderrFd]
       });
       let failure: Error | undefined;

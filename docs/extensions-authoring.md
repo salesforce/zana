@@ -164,7 +164,7 @@ Import **types** from that plugin's published SDK, not its internals. Example:
 `import type { SalesforceSdk } from '@zcc-ext/salesforce/sdk'`.
 
 The factory is time-boxed. A hang or throw marks the plugin `degraded` without
-wedging the server. Plugins never receive host-daemon credentials.
+wedging the server. Plugins are not meant to receive host-daemon credentials: the worker environment is an allowlist and review before merge is the main control.
 
 ## App slots
 

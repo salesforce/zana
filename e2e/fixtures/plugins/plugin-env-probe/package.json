@@ -1,0 +1,12 @@
+{
+  "name": "zcc-plugin-plugin-env-probe",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "zcc": ">=1.0.0", "zccPluginSdk": ">=0.1.0" },
+  "zcc": {
+    "name": "Plugin Env Probe",
+    "description": "Test-only probe that reports which environment variable names a plugin worker and its child process can see.",
+    "branding": { "icon": "FlaskConical" },
+    "server": "./server.ts"
+  }
+}

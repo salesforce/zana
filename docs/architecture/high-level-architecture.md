@@ -22,7 +22,7 @@ The app is **macOS-first** Electron. A loopback **product HTTP/WebSocket API** i
 | --- | --- | --- |
 | Renderer (`apps/app`) | Untrusted UI. Sends intent over IPC / product HTTP. | Never authorizes paths, project IDs, or execution. |
 | `zcc` CLI | Untrusted client of the running app. | Same: asserts intent; the server/desktop host authorizes. |
-| Product server (`apps/server`) | **Authority.** Identity, project ownership, path confinement, policy, durable state, plugin host. | Signs execution commands for the host daemon. Plugins run **in-process here** after install (full-trust) but **never receive host-daemon tokens**. |
+| Product server (`apps/server`) | **Authority.** Identity, project ownership, path confinement, policy, durable state, plugin host. | Signs execution commands for the host daemon. Plugins run **in-process here** after install (full-trust) but are **not meant to receive host-daemon tokens** (the worker env is allowlisted; credential files remain readable by same-user plugin code until a sandbox exists). |
 | Host daemon (`apps/host-daemon`) | **Executor.** PTY, harness spawn, thread provider bridges, confined FS, remote/SSH, enrolled peers. | Re-validates the protocol. Does **not** invent a project root, executable, or grant. Returns bounded events. |
 | Desktop (`apps/desktop`) | Electron shell: windows, preload (`window.cc`), updater, menus, native OS (voice, keep-awake), leftover IPC adapters, **runtime supervision**. | Owns process lifecycle of server + host in the packaged app. |
 

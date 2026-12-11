@@ -29,6 +29,8 @@ const enrollToken = process.env.ZCC_HOST_ENROLL_TOKEN && process.env.ZCC_HOST_EN
   ? process.env.ZCC_HOST_ENROLL_TOKEN
   : randomBytes(32).toString('hex');
 writeFileSync(join(dataDir, 'host-enroll.token'), enrollToken, { encoding: 'utf8', mode: 0o600 });
+// The token is passed to the product context below; plugin workers and children must not inherit it from the environment.
+delete process.env.ZCC_HOST_ENROLL_TOKEN;
 
 const peerKeyProvider = consumePeerBootKey();
 const peerKey = await peerKeyProvider.getKey().catch((error: unknown) => {
