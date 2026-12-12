@@ -448,7 +448,10 @@ it("offers the diagram browser path in direct setup and reconnects only when cre
   }
 });
 
-it("starts when the initial settings read fails and reconnects on the first credential change", async () => {
+it.each([
+  [new Error("store unavailable"), "store unavailable"],
+  ["not an error object", "unknown error"],
+])("starts when the initial settings read fails (%s) and reconnects on the first credential change", async (failure, text) => {
   const f = setup();
   await f.zcc.storage.kv.set("directSetup", true);
   const original = f.zcc.settings.define.bind(f.zcc.settings);
@@ -461,11 +464,11 @@ it("starts when the initial settings read fails and reconnects on the first cred
       const handle = original(descriptors);
       if (!first) return handle;
       first = false;
-      return { ...handle, get: vi.fn().mockRejectedValueOnce(new Error("store unavailable")).mockImplementation(() => handle.get()) };
+      return { ...handle, get: vi.fn().mockRejectedValueOnce(failure).mockImplementation(() => handle.get()) };
     });
     await plugin(f.zcc);
     await new Promise((r) => setImmediate(r));
-    expect(warn).toHaveBeenCalledWith("Could not read initial settings: store unavailable");
+    expect(warn).toHaveBeenCalledWith(`Could not read initial settings: ${text}`);
     disconnect.mockClear();
     (f.harness as any).setSettings({ appId: "A123456", appToken: "xapp-1", botToken: "xoxb-1" });
     await new Promise((r) => setImmediate(r));
