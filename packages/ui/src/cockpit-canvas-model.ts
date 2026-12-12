@@ -139,3 +139,12 @@ export function fitCanvas(cards: readonly CanvasCard[], viewport: CanvasViewport
   const scale = clamp(Math.min((viewport.width - padding) / (right - left), (viewport.height - padding) / (bottom - top)), zoomBounds.min, 1.15);
   return { scale, x: canvasInset - left * scale, y: canvasInset - top * scale };
 }
+
+/** Horizontal stretch that lets a saved arrangement fill a wider pane. Never shrinks below 1:1. */
+export function canvasWidthScale(cards: readonly CanvasCard[], viewportWidth: number): number {
+  if (!cards.length) return 1;
+  const left = Math.min(0, ...cards.map(card => card.x));
+  const right = Math.max(...cards.map(card => card.x + card.width));
+  const available = viewportWidth - canvasInset * 2;
+  return right - left > 0 ? Math.max(1, available / (right - left)) : 1;
+}
