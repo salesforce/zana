@@ -250,6 +250,7 @@ export {
   spawnPortableProcess as experimental_spawnPortableProcess,
   spawnPortablePipedProcess as experimental_spawnPortablePipedProcess,
   runPortableCommand as experimental_runPortableCommand,
+  waitForProcessTreeKills as experimental_waitForProcessTreeKills,
 } from "@zana-ai/zcc-agent-process-utils";
 
 /**

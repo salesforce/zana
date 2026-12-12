@@ -42,6 +42,7 @@ import {
   type InitializeResult,
   type ThreadDelta,
   experimental_defineProviderBridge,
+  experimental_waitForProcessTreeKills,
 } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
 import { isDeepStrictEqual } from "node:util";
 import { execFile } from "node:child_process";
@@ -1152,8 +1153,11 @@ async function loadSessionDiscoveredModels(
     onRequest: (_method, _params, responder) => {
       responder.error(-32601, "ACP model discovery does not support requests");
     },
-    onExit: () => {},
+    onExit: () => {
+      liveDiscoveryConnections.delete(connection);
+    },
   });
+  liveDiscoveryConnections.add(connection);
 
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let discoverySessionId: string | undefined;
@@ -1288,6 +1292,14 @@ async function loadSessionDiscoveredModels(
 }
 
 const DISCOVERY_SESSION_CLOSE_TIMEOUT_MS = 2_000;
+
+/** Discovery agents that are still running; shutdown kills any left over. */
+const liveDiscoveryConnections = new Set<AcpAgentConnection>();
+
+/** Test seam: register a connection as a running discovery agent. */
+export function trackDiscoveryConnectionForTest(connection: AcpAgentConnection): void {
+  liveDiscoveryConnections.add(connection);
+}
 
 /**
  * Release the throwaway discovery session: ask the agent to `session/close`
@@ -3980,20 +3992,39 @@ if (process.argv.includes("--mcp-stdio")) {
   runAcpDynamicToolMcpServer();
 }
 
+/** How long shutdown waits for in-flight Windows tree kills; below the 4 s exit deadline. */
+const SHUTDOWN_TREE_KILL_WAIT_MS = 3000;
+
 let bridgeStopping = false;
 function shutdownBridge(): void {
   if (bridgeStopping) return;
   bridgeStopping = true;
   stopDiscoverySessionCleanups();
+  // A discovery agent still running must be killed here: the worker is one
+  // short-lived process per command, so nothing else would stop its tree.
+  for (const connection of [...liveDiscoveryConnections]) {
+    try {
+      void connection.kill();
+    } catch {
+      // Already gone.
+    }
+  }
   // Exit through Node's lifecycle so owned in-flight CLI probes are reaped.
   // Keep a wedged MCP connection below the host's five-second kill deadline.
   const deadline = setTimeout(() => process.exit(0), 4000);
   deadline.unref();
-  void stopAllSessions().catch(() => undefined).finally(() => {
-    clearTimeout(deadline);
-    process.exit(0);
-  });
+  void stopAllSessions()
+    .catch(() => undefined)
+    // Exiting first abandons a running `taskkill /T`, which leaves the agent's
+    // shell and node children orphaned.
+    .then(() => experimental_waitForProcessTreeKills(SHUTDOWN_TREE_KILL_WAIT_MS))
+    .catch(() => undefined)
+    .finally(() => {
+      clearTimeout(deadline);
+      process.exit(0);
+    });
 }
+
 
 export const experimental_providerBridge = experimental_defineProviderBridge({
   handleLine,

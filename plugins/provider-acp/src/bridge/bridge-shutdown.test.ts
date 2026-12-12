@@ -109,3 +109,17 @@ it("exits without a session or dynamic server", async () => {
   expect(fixture.close).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("kills a running discovery agent and waits for in-flight tree kills before exiting", async () => {
+  const module = await import("./bridge.js");
+  const sdk = await import("@zana-ai/zcc-plugin-sdk/provider-bridge");
+  const wait = vi.spyOn(sdk, "experimental_waitForProcessTreeKills").mockResolvedValue(0);
+  const discovery = { exited: false, kill: vi.fn() } as never;
+  module.trackDiscoveryConnectionForTest(discovery);
+  const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+  module.experimental_providerBridge.onClose!();
+  await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(0));
+  expect((discovery as { kill: ReturnType<typeof vi.fn> }).kill).toHaveBeenCalledOnce();
+  expect(wait).toHaveBeenCalledWith(3000);
+  expect(wait.mock.invocationCallOrder[0]).toBeLessThan(exit.mock.invocationCallOrder[0]!);
+});

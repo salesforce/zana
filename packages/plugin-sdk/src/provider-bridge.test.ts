@@ -18,6 +18,7 @@ import {
   experimental_spawnPortableProcess,
   isApprovalInteractionOutcome,
   planStepsPresentation,
+  experimental_waitForProcessTreeKills,
   userQuestionInteractionOutcomeSchema
 } from './provider-bridge.js';
 
@@ -35,6 +36,7 @@ describe('provider-bridge facade', () => {
     expect(result).toEqual({ stdout: 'x'.repeat(16000), stderr: 'diagnostic' });
     expect(typeof experimental_spawnPortablePipedProcess).toBe('function');
     expect(typeof experimental_spawnPortableProcess).toBe('function');
+    await expect(experimental_waitForProcessTreeKills(50)).resolves.toBe(0);
   });
   it('lets bridges remove a link they made without touching its target', () => {
     const base = mkdtempSync(join(tmpdir(), 'zcc-sdk-remove-link-'));

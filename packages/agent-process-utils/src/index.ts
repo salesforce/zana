@@ -242,6 +242,30 @@ export function treeKillRefusal(
 }
 
 const WINDOWS_TASKKILL_TIMEOUT_MS = 10_000;
+
+/**
+ * Tree kills that have started and not finished. A process that exits while
+ * one is running takes taskkill down mid-walk and leaves the descendants it
+ * had not reached (the orphaned node/powershell of a `.cmd` agent shim).
+ */
+const pendingTreeKills = new Set<Promise<void>>();
+
+/**
+ * Resolve once every tree kill started so far has finished, or after
+ * `timeoutMs`, whichever is first. Resolves to the number still running.
+ * Call it before a process exits on purpose.
+ */
+export async function waitForProcessTreeKills(timeoutMs: number): Promise<number> {
+  if (pendingTreeKills.size === 0) return 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<void>((resolveExpired) => {
+    timer = setTimeout(resolveExpired, timeoutMs);
+    timer.unref?.();
+  });
+  await Promise.race([Promise.all([...pendingTreeKills]).then(() => undefined), expired]);
+  clearTimeout(timer);
+  return pendingTreeKills.size;
+}
 /** taskkill's exit code when the root PID is not running. */
 export const TASKKILL_NOT_FOUND = 128;
 
@@ -286,10 +310,15 @@ export function stopWindowsProcessTree(
   auditTreeKill(startLine);
   log(startLine);
   let settled = false;
+  let release: () => void = () => {};
+  const inFlight = new Promise<void>((resolveInFlight) => { release = resolveInFlight; });
+  pendingTreeKills.add(inFlight);
   const finish = (code: number | null): void => {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
+    pendingTreeKills.delete(inFlight);
+    release();
     const doneLine = `[agent-process-utils] taskkill /T /F PID ${pid} finished: ${code === null ? "did not run or timed out" : `exit ${code}`}`;
     auditTreeKill(doneLine);
     log(doneLine);
