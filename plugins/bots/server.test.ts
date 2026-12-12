@@ -81,11 +81,15 @@ describe('bots plugin', () => {
     const { host, harness, spawns, sends, threads } = await load({ listProjects: async () => [local],
       listThreadEvents: async () => [{ type: 'client/turn/requested', payload: { execution: { permissionMode: mode } } }] });
     const inbound = host.zcc.services.use<{
+      inboundDestination(name: string): { instanceId: string; projectId: string } | null;
       createInboundBot(input: object): Promise<{ instanceId: string; projectId: string }>;
       deliverInboundTopic(input: object): Promise<{ threadId: string }>;
       deliverFullAccessInboundTopic(input: object): Promise<{ threadId: string }>;
     }>('bots');
+    expect(inbound.inboundDestination('Scout')).toBeNull();
     const bot = await inbound.createInboundBot({ name: 'Scout', personality: 'Help.', projectId: local.id });
+    expect(inbound.inboundDestination('Scout')).toEqual(bot);
+    expect(inbound.inboundDestination('scout')).toBeNull();
     const request = { ...bot, conversationKey: 'a'.repeat(64), prompt: 'Inspect this.' };
     await expect(inbound.deliverInboundTopic({ ...request, instanceId: 'replaced' })).rejects.toThrow('destination');
     await expect(inbound.deliverInboundTopic({ ...request, projectId: 'another' })).rejects.toThrow('changed');
@@ -110,6 +114,15 @@ describe('bots plugin', () => {
     mode = 'accept-edits';
     await expect(inbound.deliverFullAccessInboundTopic(request)).rejects.toThrow('permissions');
     expect(sends).toHaveLength(2);
+  });
+
+  it('excludes the built-in helper and primary assistant from inbound destinations', async () => {
+    const { host, harness } = await load();
+    const inbound = host.zcc.services.use<{ inboundDestination(name: string): unknown }>('bots');
+    const bots = await harness.callRpc('list') as { name: string; isHelper?: boolean; isPrimaryAssistant?: boolean }[];
+    expect(bots.some(bot => bot.isHelper)).toBe(true);
+    expect(bots.some(bot => bot.isPrimaryAssistant)).toBe(true);
+    for (const bot of bots) expect(inbound.inboundDestination(bot.name)).toBeNull();
   });
 
   function acceptedExecution(mode: string, model = 'selected-model') {
