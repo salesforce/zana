@@ -118,3 +118,34 @@ it('keeps a pending message fully expanded with no collapse control', async () =
   expect(screen.getByTestId('thread-peer-reviews').textContent).toContain('Pending second line');
   expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull();
 });
+it('expands an approved CLI Agent message with its recipient and no sender link', async () => {
+  items = [{ ...item, status: 'approved', senderThreadId: null as never, recipientKind: 'cli-agent', text: 'CLI first\r\nCLI second' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByText('CLI first');
+  fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+  expect(screen.getByText('To Reviewer · CLI Agent')).toBeTruthy();
+  expect(screen.getByText('Builder · CLI Agent')).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Collapse' }).getAttribute('aria-expanded')).toBe('true');
+});
+it('collapses an approved message with no text to just the status and sender', async () => {
+  items = [{ ...item, status: 'approved', text: '\n  \n' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByText('Reviewed · waiting for delivery');
+  expect(screen.getByText('from Builder')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+  expect(screen.getByRole('link', { name: 'Builder' }).getAttribute('href')).toBe('/threads/builder-id');
+});
+it('shows a pending CLI Agent message with its recipient and no sender link', async () => {
+  items = [{ ...item, senderThreadId: null as never, recipientKind: 'cli-agent' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByRole('button', { name: 'Deliver to CLI Agent' });
+  expect(screen.getByText('To Reviewer · CLI Agent')).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+});
+it('falls back to a generic message when delivery rejects with a non-Error value', async () => {
+  api.send.mockRejectedValue('boom');
+  render(<PeerMessageReviews threadId="reviewer" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Deliver to thread' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Peer review failed');
+});
