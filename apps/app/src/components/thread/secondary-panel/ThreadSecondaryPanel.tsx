@@ -18,7 +18,7 @@ import {
 } from './filePreviewScrollPositionContext.js';
 import './mobile-panel.css';
 import { ThreadToolMenu, type ThreadToolMenuItem } from './ThreadToolMenu.js';
-import { BasicPanelChrome, basicPanelActiveSupported } from './BasicPanelChrome.js';
+import { BasicPanelChrome, basicPanelActiveSupported, PanelTabLabel } from './BasicPanelChrome.js';
 import '../../basic/basic-conversation.css';
 
 export type ThreadPanelToolKind = 'terminal' | 'browser' | 'explorer';
@@ -278,9 +278,7 @@ export function ThreadSecondaryPanel({
               className={`thread-secondary-tab${activeTab?.id === tab.id ? ' is-active' : ''}`}
               {...tabActions(tab.id)}
             >
-              <button type="button" className="thread-secondary-tab-label" title={tab.title} aria-pressed={activeTab?.id === tab.id} onClick={() => onActivateTab(tab.id)}>
-                {tab.title}
-              </button>
+              <PanelTabLabel tab={tab} active={activeTab?.id === tab.id} onActivateTab={onActivateTab} />
               <button
                 type="button"
                 className="thread-secondary-tab-close"

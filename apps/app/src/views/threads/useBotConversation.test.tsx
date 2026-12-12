@@ -98,6 +98,20 @@ it('opens a composer-created topic only for its original Home conversation', asy
   expect(open).toHaveBeenCalledTimes(1);
 });
 
+it('holds the composer until the bot destination is known and can retry a failed lookup', async () => {
+  rpc.mockRejectedValueOnce(new Error('Offline'));
+  function Destination() {
+    const { composerStatus, threadedSend } = useBotConversation('home', 'bots', open);
+    return composerStatus ?? <span>{threadedSend ? 'New thread' : 'Inline'}</span>;
+  }
+  render(<Destination />);
+  expect(screen.getByRole('status').textContent).toContain('Loading bot conversation');
+  await screen.findByRole('alert');
+  expect(screen.queryByText('Inline')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByText('New thread');
+});
+
 it('offers a draft from the scheduled update but waits for a streaming answer', async () => {
   render(<Chat streaming />);
   const reply = await screen.findByRole('button', { name: 'Reply in thread' });
@@ -206,6 +220,8 @@ it('identifies Zana on a reply thread while keeping the bot feed on Home', async
   rpc.mockResolvedValue({ id: 'b', name: 'Zana', isPrimaryAssistant: true, topicTitle: 'Follow-up' });
   const { result } = renderHook(() => useBotConversation('reply', 'bots', open));
   await waitFor(() => expect(result.current.isPrimaryAssistant).toBe(true));
+  expect(result.current.composerStatus).toBeNull();
+  expect(result.current.threadedSend).toBeUndefined();
   expect(result.current.bot).toBeNull();
   expect(rpc).not.toHaveBeenCalledWith('bots', 'conversationFeed', expect.anything());
 });

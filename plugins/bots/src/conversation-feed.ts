@@ -84,7 +84,17 @@ export async function homeNotices(threads: Threads, bot: Bot, pluginId: string):
   });
 }
 
-export function countReplies(rows: PluginSdkThreadEventRow[]) {
+export async function findingSource(threads: Threads, homeId: string, pluginId: string, deliveryHash: string) {
+  const rows = await threads.events.list({ threadId: homeId, types: ['system/plugin/message'], limit: 500, order: 'desc' });
+  return rows.find(row => {
+    const payload = eventPayload(row);
+    return payload.pluginId === pluginId && payload.deliveryHash === deliveryHash;
+  })?.seq;
+}
+
+export const REPLY_EVENTS = ['turn/input/accepted', 'item/completed', 'system/plugin/message'];
+
+export function countReplies(rows: PluginSdkThreadEventRow[], pluginId?: string) {
   const participants = new Set<'bot' | 'user'>();
   let messages = 0;
   let lastAnswerSeq = 0;
@@ -97,6 +107,7 @@ export function countReplies(rows: PluginSdkThreadEventRow[]) {
     if (row.type === 'turn/input/accepted') author = 'user';
     else if (row.type === 'item/completed' && item.type === 'agentMessage' && item.text && item.phase !== 'commentary') author = 'bot';
     else if (row.type !== 'system/plugin/message') continue;
+    else if (messages > 0 && pluginId && payload.pluginId === pluginId && payload.text) author = 'bot';
     // A plugin delivery can come from a job, routine, or another bot. Only
     // show an avatar when this transcript identifies the participant.
     if (messages > 0 && author) participants.add(author);
@@ -129,8 +140,8 @@ export async function conversationFeed(threads: Threads, bot: Bot, pluginId: str
   const counts = new Map<string, ReturnType<typeof countReplies>>();
   for (let i = 0; i < threadIds.length; i += 4) {
     await Promise.all(threadIds.slice(i, i + 4).map(async threadId => {
-      const events = await threads.events.list({ threadId, types: ['turn/input/accepted','item/completed','system/plugin/message'], limit: 500, order:'desc' });
-      counts.set(threadId, countReplies(events));
+      const events = await threads.events.list({ threadId, types: REPLY_EVENTS, limit: 500, order:'desc' });
+      counts.set(threadId, countReplies(events, pluginId));
     }));
   }
   return {

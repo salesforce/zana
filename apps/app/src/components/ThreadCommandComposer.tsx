@@ -5,7 +5,7 @@ import { promptInputSchema, type PluginPageContext, type PromptInput } from '@za
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
 import { PLUGIN_CREATE_UI_ENABLED } from '../lib/plugin-create-ui.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowUp, Check, Laptop, MessageSquare, Minimize2, Paperclip, Square } from 'lucide-react';
+import { ArrowUp, Laptop, Minimize2, Paperclip, Square } from 'lucide-react';
 import { ZanaSpinner } from './fairy/ZanaSpinner.js';
 import { useNavigate } from 'react-router-dom';
 import type { Project } from '@zana-ai/zcc-domain/product';
@@ -308,15 +308,11 @@ function ThreadComposerContent({
   const promptHistoryDraftRef = useRef('');
   const promptHistoryHandlerRef = useRef<ComposerKeyInterceptor>(() => false);
   const publicAppUrl = usePublicAppUrl();
-  // Basic defaults to inline replies and Advanced defaults to a separate discussion.
-  const [replyOverride, setReplyOverride] = useState<boolean>();
-  const replyInThread = replyOverride ?? !basic;
-  const threadDestination = replyInThread ? threadedSend : undefined;
   const topicRequest = useRef<{ revision: number; text: string; id: string } | null>(null);
-  const blockedByInteraction = sendBlocked && !threadDestination;
+  const blockedByInteraction = sendBlocked && !threadedSend;
   const displayStatus = draftReply ? 'idle' : currentThread?.runtime?.displayStatus ?? status ?? 'idle';
   const submitMode = resolveThreadSubmitMode({
-    displayStatus: threadDestination ? 'idle' : displayStatus,
+    displayStatus: threadedSend ? 'idle' : displayStatus,
     waitingOnUser: blockedByInteraction
   });
   const followUpSubmitBlocked = Boolean(threadId) && (submitMode.kind === 'blocked' || submitMode.kind === 'stop-only');
@@ -464,10 +460,10 @@ function ThreadComposerContent({
   const provider = useMemo(() => options.provider ?? fallbackProviderOption(options.providerId), [options.provider, options.providerId]);
   const localCommands = useMemo(() => onRunTerminal ? [COMPOSER_TERMINAL_COMMAND] : [], [onRunTerminal]);
   const field = useComposerPromptField({
-    ariaLabel: draftReply ? 'Reply in thread' : 'Message',
-    placeholder: draftReply ? 'Reply in thread' : threadId
-      ? 'Ask for a follow-up. @ to mention files, folders, or threads'
-      : 'Ask anything. @ to mention files, folders, or threads',
+    ariaLabel: draftReply ? 'Reply in thread' : threadedSend ? 'Start a new thread' : 'Message',
+    placeholder: draftReply ? 'Reply in thread' : threadedSend ? 'Start a new thread…'
+      : threadId ? 'Ask for a follow-up. @ to mention files, folders, or threads'
+        : 'Ask anything. @ to mention files, folders, or threads',
     testId: 'thread-command-input',
     hostId: catalogHostId,
     hostConnected: catalogHostConnected,
@@ -680,7 +676,7 @@ function ThreadComposerContent({
       acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
     });
     topicRequest.current = null;
-    if (field.clearIfRevision(revision)) setReplyOverride(undefined);
+    field.clearIfRevision(revision);
     notifyThreadSubmitted(target.threadId);
     dispatchThreadMessageSent(target.threadId);
     if (currentVoiceOwner.current === voiceOwner) destination.onSent(target.threadId, text);
@@ -707,8 +703,8 @@ function ThreadComposerContent({
         const paths = images.length ? await persistComposerImages(selected?.id ?? projectId!, images) : [];
         const parts = [{type:'text' as const, text, mentions:applied.mentions, ...(applied.references ? {references:applied.references} : {})}, ...attachments, ...paths.map(path => ({type:'localImage' as const, path}))];
         const input = prepareInput ? prepareInput(parts) : parts;
-        if (threadDestination) {
-          await sendToDestination(threadDestination, input, text, paths, revision, pageContext);
+        if (threadedSend) {
+          await sendToDestination(threadedSend, input, text, paths, revision, pageContext);
           return;
         }
         const targetId = threadId ?? await draftReply?.prepare();
@@ -731,10 +727,7 @@ function ThreadComposerContent({
             if (navigateOnCreate) navigate(getThreadRoutePath(created.value.id, route.isProjectFocused ? route.focusedProjectId : undefined));
           }
         }
-        if (field.clearIfRevision(revision)) {
-          setReplyOverride(undefined);
-          if (!targetId) options.resetForNewThread();
-        }
+        if (field.clearIfRevision(revision) && !targetId) options.resetForNewThread();
         if (targetId) notifyThreadSubmitted(targetId);
         if (draftReply && targetId && currentVoiceOwner.current === voiceOwner) onCreated?.(targetId);
       } catch (error) {
@@ -838,8 +831,8 @@ function ThreadComposerContent({
         return;
       }
       const input = prepareInput ? prepareInput(parts) : parts;
-      if (threadDestination) {
-        await sendToDestination(threadDestination, input, text, imagePaths, revision, pageContext);
+      if (threadedSend) {
+        await sendToDestination(threadedSend, input, text, imagePaths, revision, pageContext);
         return;
       }
       const targetId = threadId ?? await draftReply?.prepare();
@@ -855,7 +848,7 @@ function ThreadComposerContent({
             reasoningLevel: options.reasoningLevel,
             acpMode: selectedComposerMode?.usesSlashPlan ? undefined : selectedComposerMode?.nativeValue
           });
-          if (field.clearIfRevision(revision)) setReplyOverride(undefined);
+          field.clearIfRevision(revision);
           notifyThreadSubmitted(targetId);
           dispatchThreadMessageSent(targetId);
           if (draftReply && currentVoiceOwner.current === voiceOwner) onCreated?.(targetId);
@@ -942,7 +935,7 @@ function ThreadComposerContent({
     threadId,
     contextThreadId,
     draftReply,
-    threadDestination,
+    threadedSend,
     sendToDestination,
     upsertThread,
     workspace,
@@ -962,7 +955,7 @@ function ThreadComposerContent({
   const terminalIntent = !basic && onRunTerminal ? parseComposerTerminalCommand(field.text) : null;
   const sendLabel = busy ? 'Sending' : terminalIntent ? 'Run terminal' : submitMode.kind === 'queue'
     ? composerSendMode === 'steer' ? 'Steer' : 'Queue'
-    : draftReply || threadDestination ? 'Send to thread' : 'Send';
+    : draftReply || threadedSend ? 'Send to thread' : 'Send';
   const sendButton = (
     <ComposerIconButton
       className={`thread-command-send${busy ? ' is-sending' : ''}`}
@@ -1122,6 +1115,7 @@ function ThreadComposerContent({
       ref={composerRoot}
       className={`thread-command-composer${expanded ? ' is-expanded' : ''}${field.dropOver ? ' is-drop-over' : ''}${busy ? ' is-sending' : ''}`}
       data-mobile-expanded={mobileExpanded || undefined}
+      data-starts-thread={threadedSend ? true : undefined}
       role={mobileExpanded ? 'dialog' : undefined}
       aria-modal={mobileExpanded || undefined}
       aria-labelledby={mobileExpanded ? expandedTitleId : undefined}
@@ -1360,18 +1354,10 @@ function ThreadComposerContent({
             </>
           )}
         </div>
-        {(!basic || threadedSend) && <div className="thread-command-composer-meta-end">
-          {!basic && <PluginComposerMeta
+        {!basic && <div className="thread-command-composer-meta-end">
+          <PluginComposerMeta
             scope={threadId ? { kind: 'thread', threadId } : { kind: 'new-thread', projectId: projectId ?? null }}
-          />}
-          {threadedSend && <label className="thread-command-reply-toggle">
-            <input className="sr-only" type="checkbox" checked={replyInThread} disabled={busy || voiceBusy || Boolean(terminalIntent)}
-              onChange={event => setReplyOverride(event.target.checked)} />
-            <span className="thread-command-reply-pill">
-              {replyInThread ? <Check size={14} aria-hidden="true" /> : <MessageSquare size={14} aria-hidden="true" />}
-              Reply in thread
-            </span>
-          </label>}
+          />
         </div>}
       </div>
       {basicLaunchNeedsAdvanced || basicSetupNeeded ? <div className="basic-composer-setup" role="status">

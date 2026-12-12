@@ -253,9 +253,12 @@ describe('generic bot guidelines', () => {
   });
 
   it('keeps the last result only while the routine prompt is unchanged', () => {
-    const routine = { ...newRoutine({ name: 'C', cron: '0 * * * *', prompt: 'go' }, 'c'), lastResult: 'x' };
-    expect(patchRoutine(routine, { enabled: false }).lastResult).toBe('x');
-    expect(patchRoutine(routine, { prompt: 'other' }).lastResult).toBeUndefined();
+    const state = { lastResult: 'x', lastDigest: 'fingerprint', lastAlert: 'alert',
+      findings: [{ key: 'disk', summary: 'x', digest: 'fingerprint', homeId: 'home', deliveryHash: 'receipt' }] };
+    const routine = { ...newRoutine({ name: 'C', cron: '0 * * * *', prompt: 'go' }, 'c'), ...state };
+    expect(patchRoutine(routine, { enabled: false })).toMatchObject(state);
+    const edited = patchRoutine(routine, { prompt: 'other' });
+    for (const field of Object.keys(state)) expect(edited).not.toHaveProperty(field);
     expect(patchRoutine(routine, { kind: 'reminder', prompt: 'go' }).lastResult).toBeUndefined();
   });
 });

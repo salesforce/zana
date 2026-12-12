@@ -70,9 +70,11 @@ export function useBotConversation(
   owner: string | undefined,
   open: (id: string | undefined, title: string, source?: BotReplySource) => void
 ) {
-  const [identity, setIdentity] = useState<{ threadId: string; bot: Identity } | null>(null);
+  const [identity, setIdentity] = useState<{ threadId: string; bot: Identity | null; failed?: boolean } | null>(null);
   const [result, setResult] = useState<{ threadId: string; feed: Feed } | null>(null);
-  const threadBot = owner === 'bots' && identity?.threadId === threadId ? identity.bot : null;
+  const botOwned = owner === 'bots';
+  const lookup = botOwned && identity?.threadId === threadId ? identity : null;
+  const threadBot = lookup?.bot;
   const bot = threadBot?.home ? threadBot : null;
   const feed = bot && result?.threadId === threadId ? result.feed : empty;
   const [limit, setLimit] = useState(20);
@@ -83,14 +85,16 @@ export function useBotConversation(
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    if (owner !== 'bots') return;
+    if (!botOwned) return;
     let active = true;
     void callPluginRpc('bots', 'threadBot', { threadId }).then(value => {
       const bot = value as Identity | null;
-      if (active) setIdentity(bot ? { threadId, bot } : null);
-    }).catch(() => {});
+      if (active) setIdentity({ threadId, bot });
+    }).catch(() => {
+      if (active) setIdentity({ threadId, bot: null, failed: true });
+    });
     return () => { active = false; };
-  }, [threadId, owner, retry]);
+  }, [threadId, botOwned, retry]);
 
   useEffect(() => {
     if (!bot) return;
@@ -211,7 +215,16 @@ export function useBotConversation(
       {unread && <button type="button" className="bot-reply-unread" aria-label="Open unread replies" onClick={openThread}>Unread</button>}
     </div>;
   };
-  return { bot, isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, controls: <>
+  let composerStatus: ReactNode = null;
+  if (botOwned && !lookup) {
+    composerStatus = <p role="status">Loading bot conversation…</p>;
+  } else if (lookup?.failed) {
+    composerStatus = <p role="alert">Could not load the bot conversation. <button type="button" onClick={() => {
+      setIdentity(null);
+      setRetry(value => value + 1);
+    }}>Retry</button></p>;
+  }
+  return { bot, isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, composerStatus, controls: <>
     {error && <p role="alert">{error} <button onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</button></p>}
     {feed.more && <button type="button" onClick={() => setLimit(value => value + 20)}>Show older posts</button>}
   </> };

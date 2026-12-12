@@ -1318,7 +1318,7 @@ function Details({ bot, jobs, openLibrary, visible, topicThreadId }: {
 }
 
 const RUN_STATUS_LABELS = {
-  posted: 'Posted to main chat',
+  posted: 'Posted to conversation',
   quiet: 'Nothing new · not posted',
   running: 'Running',
   sent: 'AI prompt delivered',

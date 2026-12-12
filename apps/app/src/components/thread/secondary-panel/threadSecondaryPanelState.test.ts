@@ -33,6 +33,15 @@ import {
 } from './threadSecondaryPanelState.js';
 
 describe('thread secondary panel state', () => {
+  it('retains only valid open file counts on reply tabs and clears the last count', () => {
+    const initial = addClosableTab(emptySecondaryPanelState(), { id: 'reply', kind: 'agent', title: 'Reply', botDiscussion: true });
+    const state = patchClosableTab(initial, 'reply', { replyFileCount: 2 });
+    expect(parseSecondaryPanelState(state).tabs[0]?.replyFileCount).toBe(2);
+    expect(patchClosableTab(state, 'reply', { replyFileCount: 2 })).toBe(state);
+    const cleared = patchClosableTab(state, 'reply', { replyFileCount: 0 });
+    expect(parseSecondaryPanelState(cleared).tabs[0]?.replyFileCount).toBeUndefined();
+    expect(parseSecondaryPanelState(patchClosableTab(state, 'reply', { replyFileCount: -1 })).tabs[0]?.replyFileCount).toBeUndefined();
+  });
   it('uses native IDs to reuse blank tabs while keeping separate targets at the same URL', () => {
     const first = addClosableTab(emptySecondaryPanelState(), { id: 'native-a', kind: 'browser', title: 'Browser', url: '' });
     const repeated = addClosableTab(first, { id: 'native-a', kind: 'browser', title: 'Browser', url: '' });

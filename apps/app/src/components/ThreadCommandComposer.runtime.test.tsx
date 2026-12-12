@@ -225,13 +225,14 @@ describe('thread catalogue scope while switching threads', () => {
 });
 
 describe('Modern composer submission contracts', () => {
-  it('sends a checked draft and its image into a topic, then sends inline again', async () => {
-    const prepare = vi.fn(async () => ({ threadId: 'topic' }));
+  it.each(['basic', 'advanced'] as const)('starts a separate topic for each Bot Home send in %s', async mode => {
+    setBasicUiMode(mode);
+    const prepare = vi.fn(async (_requestId: string, text: string) => ({ threadId: text === 'Draft' ? 'topic' : 'next' }));
     const onSent = vi.fn();
     h.images = [{ id: 'image', name: 'build.png' }];
     render(composer({ threadedSend: { prepare, onSent } }));
-    const checkbox = screen.getByRole('checkbox', { name: 'Reply in thread' }) as HTMLInputElement;
-    expect(checkbox.checked).toBe(true);
+    expect(screen.queryByRole('checkbox', { name: 'Reply in thread' })).toBeNull();
+    expect(h.fieldArgs).toMatchObject({ placeholder: 'Start a new thread…' });
     fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
     await waitFor(() => expect(onSent).toHaveBeenCalledWith('topic', 'Draft'));
     expect(prepare).toHaveBeenCalledWith(expect.any(String), 'Draft', ['/tmp/uploaded.png']);
@@ -239,44 +240,32 @@ describe('Modern composer submission contracts', () => {
       expect.objectContaining({ type: 'text', text: 'Draft' }), { type: 'localImage', path: '/tmp/uploaded.png' }
     ], 'start', expect.objectContaining({ model: 'model-a', permissionMode: 'full' }));
     expect(h.clear).toHaveBeenCalledTimes(1);
-    expect(checkbox.checked).toBe(true);
-    fireEvent.click(checkbox);
-    expect(checkbox.checked).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
-    await waitFor(() => expect(h.send).toHaveBeenLastCalledWith('t1', expect.any(Array), expect.any(String), expect.any(Object)));
-    expect(prepare).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(checkbox.checked).toBe(true));
+    h.text = 'Next';
+    fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
+    await waitFor(() => expect(onSent).toHaveBeenCalledWith('next', 'Next'));
+    expect(prepare.mock.calls[1][0]).not.toBe(prepare.mock.calls[0][0]);
+    expect(h.send.mock.calls.map(call => call[0])).toEqual(['topic', 'next']);
   });
 
-  it('posts Basic bot messages inline by default and allows a one-off threaded send', async () => {
+  it('routes a Basic voice message to a new topic rather than Bot Home', async () => {
     const prepare = vi.fn(async () => ({ threadId: 'topic' }));
     const onSent = vi.fn();
     setBasicUiMode('basic');
+    h.voice.state = 'recording';
     render(composer({ threadedSend: { prepare, onSent } }));
-    const checkbox = screen.getByRole('checkbox', { name: 'Reply in thread' }) as HTMLInputElement;
-    expect(checkbox.checked).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
-    await waitFor(() => expect(h.send).toHaveBeenCalledWith('t1', expect.any(Array), expect.any(String), expect.any(Object)));
-    expect(prepare).not.toHaveBeenCalled();
-    await waitFor(() => expect(checkbox.disabled).toBe(false));
-
-    fireEvent.click(checkbox);
-    fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
-    await waitFor(() => expect(onSent).toHaveBeenCalledWith('topic', 'Draft'));
+    await transcribeAndSend();
+    expect(onSent).toHaveBeenCalledWith('topic', 'Draft\nSpoken words');
     expect(h.send).toHaveBeenLastCalledWith('topic', expect.any(Array), 'start', expect.any(Object));
-    expect(checkbox.checked).toBe(false);
   });
 
-  it('keeps the checked draft on failure and reuses its topic for a retry', async () => {
+  it('keeps the draft on failure and reuses its topic for a retry', async () => {
     const prepare = vi.fn(async (): Promise<{ threadId: string; submitted?: boolean }> => ({ threadId: 'topic' }));
     prepare.mockRejectedValueOnce(new Error('Machine disconnected'));
     prepare.mockResolvedValueOnce({ threadId: 'topic', submitted: true });
     const onSent = vi.fn();
     render(composer({ threadedSend: { prepare, onSent } }));
-    const checkbox = screen.getByRole('checkbox', { name: 'Reply in thread' }) as HTMLInputElement;
     fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
     await screen.findByText('Machine disconnected');
-    expect(checkbox.checked).toBe(true);
     expect(h.clear).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Send to thread' }));
     await waitFor(() => expect(onSent).toHaveBeenCalledWith('topic', 'Draft'));

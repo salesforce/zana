@@ -2,6 +2,7 @@ import { bridgeLaunchForProvider, getThreadProvider } from '../services/threads/
 import { resolveThreadProviderDefault } from '@zana-ai/zcc-domain/launch-provider';
 import { normalizePortableAttachments } from '../services/projects/portable-attachments.js';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { appendPluginMessageOnce } from './plugin-message-delivery.js';
 import {
   createPluginService,
@@ -301,7 +302,8 @@ export function createAttachedProductPluginService(
         throw new Error('Posting requires an active conversation owned by the plugin');
       }
       const type = 'system/plugin/message';
-      const payload = { type, scope: { kind: 'thread' }, threadId, pluginId, text };
+      const payload = { type, scope: { kind: 'thread' }, threadId, pluginId, text,
+        ...(requestId && { deliveryHash: createHash('sha256').update(requestId).digest('hex') }) };
       const event = requestId
         ? appendPluginMessageOnce(ctx.db, payload, requestId, thread.archivedAt != null)
         : appendConversationThreadEvent(ctx.db, { threadId, type, payload });
