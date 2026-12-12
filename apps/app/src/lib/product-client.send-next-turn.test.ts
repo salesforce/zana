@@ -4,7 +4,7 @@ const http = vi.hoisted(() => ({ fetchWithAppSurface: vi.fn() }));
 import { product } from './product-client';
 
 const reply = (body: unknown) => Response.json(body);
-const queue = (id: string, paused: boolean, status = 'pending') => reply({ paused, items: [{ id, text: 'Review parser.ts', status, updatedAt: 7 }] });
+const queue = (id: string, paused: boolean, status = 'pending') => reply({ paused, items: [{ id, text: 'Review parser.ts', status, updatedAt: 7, from: 'Planner', to: 'Reviewer' }] });
 
 beforeEach(() => { vi.stubGlobal('fetch', http.fetchWithAppSurface); });
 afterEach(() => { vi.unstubAllGlobals(); http.fetchWithAppSurface.mockReset(); });
@@ -25,6 +25,7 @@ it('does not ask to resume when the queue is not paused or for an ordinary queue
   http.fetchWithAppSurface.mockResolvedValueOnce(queue('peer_1', false)).mockResolvedValueOnce(reply({ ok: true }));
   await product.threads.sendNextTurn('t1', 'peer_1');
   expect(confirm.mock.calls[0]![0]).not.toContain('Resume');
+  expect(confirm.mock.calls[0]![0]).toContain('from Planner to Reviewer');
   expect(JSON.parse(http.fetchWithAppSurface.mock.calls[1]![1].body)).toEqual({ confirmed: true, expectedUpdatedAt: 7 });
   http.fetchWithAppSurface.mockResolvedValueOnce(queue('q1', true, 'queued')).mockResolvedValueOnce(reply({ ok: true }));
   await product.threads.sendNextTurn('t1', 'q1');

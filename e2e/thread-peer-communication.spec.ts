@@ -81,7 +81,7 @@ exec cat > .peer-cli-input
     await expect(reviews).toContainText('Please check the queue transition.');
     await window.screenshot({ path: testInfo.outputPath('thread-peer-review.png') });
     await stubNativeDialogs(app.electron, [0]);
-    await reviews.getByRole('button', { name: 'Deliver to thread' }).click();
+    await reviews.getByRole('button', { name: 'Review and deliver…' }).click();
     await expect(reviews.getByRole('alert')).toContainText('cancelled');
     expect((await pending(recipient))[0].status).toBe('pending');
     await approve(recipient);
@@ -145,7 +145,7 @@ exec cat > .peer-cli-input
     await flag.click(); await expect(flag).toHaveAttribute('aria-checked', 'false');
     await sendTool(sender, 'agent_send', { to: recipient, message: 'Must be blocked by the host.' });
     expect(await pending(recipient)).toHaveLength(1);
-    await navigate(recipient); await expect(reviews.getByRole('button', { name: 'Deliver to thread' })).toBeDisabled();
+    await navigate(recipient); await expect(reviews.getByRole('button', { name: 'Review and deliver…' })).toBeDisabled();
     await window.evaluate(() => { history.pushState({}, '', '/settings/experimental'); dispatchEvent(new PopStateEvent('popstate')); });
     await flag.click(); await expect(flag).toHaveAttribute('aria-checked', 'true');
     await approve(recipient);

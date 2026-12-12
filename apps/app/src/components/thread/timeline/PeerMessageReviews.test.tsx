@@ -21,7 +21,7 @@ it('shows pending content for review and invokes trusted delivery only on click'
   await screen.findByText('Please review parser.ts');
   expect(api.send).not.toHaveBeenCalled();
   expect(screen.getByRole('link', { name: 'Builder' }).getAttribute('href')).toBe('/threads/builder-id');
-  fireEvent.click(screen.getByRole('button', { name: 'Deliver to thread' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review and deliver…' }));
   await waitFor(() => expect(api.send).toHaveBeenCalledWith('reviewer', 'peer_1'));
   await waitFor(() => expect(screen.queryByTestId('thread-peer-reviews')).toBeNull());
 });
@@ -34,7 +34,7 @@ it('discards the exact revision without dispatching', async () => {
 it('keeps delivery disabled while communication is off but allows discard', async () => {
   enabled = false;
   render(<PeerMessageReviews threadId="reviewer" />);
-  const button = await screen.findByRole('button', { name: 'Deliver to thread' });
+  const button = await screen.findByRole('button', { name: 'Review and deliver…' });
   expect((button as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(false);
 });
@@ -43,7 +43,7 @@ it('offers Resume and deliver for a stopped recipient and sends once on click', 
   render(<PeerMessageReviews threadId="reviewer" />);
   const button = await screen.findByRole('button', { name: 'Resume and deliver' });
   expect((button as HTMLButtonElement).disabled).toBe(false);
-  expect(screen.queryByRole('button', { name: 'Deliver to thread' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Review and deliver…' })).toBeNull();
   expect(screen.getByText(/This thread was stopped\. Delivering resumes it/)).toBeTruthy();
   expect(api.send).not.toHaveBeenCalled();
   fireEvent.click(button);
@@ -65,7 +65,7 @@ it('keeps the CLI Agent label when the thread queue is paused', async () => {
 it('shows confirmation failure and leaves the pending message reviewable', async () => {
   api.send.mockRejectedValue(new Error('Delivery cancelled'));
   render(<PeerMessageReviews threadId="reviewer" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Deliver to thread' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Review and deliver…' }));
   expect((await screen.findByRole('alert')).textContent).toContain('Delivery cancelled');
   expect(screen.getByText('Please review parser.ts')).toBeTruthy();
 });

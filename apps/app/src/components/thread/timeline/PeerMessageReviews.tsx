@@ -7,7 +7,7 @@ interface ReviewItem { id: string; text: string; updatedAt: number; status: stri
 interface ReviewList { items: ReviewItem[]; enabled: boolean; paused: boolean }
 
 // A paused queue only ever concerns a thread recipient; CLI agents are delivered directly.
-const deliverLabel = (item: ReviewItem, paused: boolean) => item.recipientKind === 'cli-agent' ? 'Deliver to CLI Agent' : paused ? 'Resume and deliver' : 'Deliver to thread';
+const deliverLabel = (item: ReviewItem, paused: boolean) => item.recipientKind === 'cli-agent' ? 'Deliver to CLI Agent' : paused ? 'Resume and deliver' : 'Review and deliver…';
 
 const sourceOf = (item: ReviewItem) => ({ label: item.from, kind: item.senderThreadId ? 'thread' : 'cli-agent', text: item.text,
   href: item.senderThreadId ? `/threads/${encodeURIComponent(item.senderThreadId)}` : null }) as const;
