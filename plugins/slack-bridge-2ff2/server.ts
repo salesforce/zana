@@ -37,6 +37,15 @@ export default async function plugin(zcc: ZccPluginApi) {
       description: "xoxb-… for the installed Slack app.",
     },
   } as const;
+  // Applies to every setup mode: the worker env no longer carries PUPPETEER_EXECUTABLE_PATH.
+  const commonDescriptors = {
+    diagramBrowserPath: {
+      type: "string",
+      label: "Diagram browser path (optional)",
+      description:
+        "Full path to a Chrome or Chromium executable used to render Mermaid diagrams. Leave empty to use installed Chrome or the Puppeteer browser cache.",
+    },
+  } as const;
   const store = new Store(zcc.storage.database());
   const remote = new ConnectTransport(zcc.storage);
   await remote.init();
@@ -46,10 +55,14 @@ export default async function plugin(zcc: ZccPluginApi) {
     (directChoice === true ||
       (directChoice === undefined && !!store.config().identity));
   if (remote.configured()) await zcc.storage.kv.set("directSetup", false);
-  let settings = zcc.settings.define(directSetup ? directDescriptors : {});
+  let settings = zcc.settings.define(
+    directSetup ? { ...directDescriptors, ...commonDescriptors } : commonDescriptors,
+  );
   const defineSettings = () => {
     settings = zcc.settings.define(
-      directSetup && !remote.configured() ? directDescriptors : {},
+      directSetup && !remote.configured()
+        ? { ...directDescriptors, ...commonDescriptors }
+        : commonDescriptors,
     );
   };
   const bridge = new Bridge(
@@ -82,8 +95,18 @@ export default async function plugin(zcc: ZccPluginApi) {
     await bridge.dispose();
     await remote.dispose();
   });
-  settings.onChange(() => {
-    if (!remote.configured()) void bridge.disconnect().catch(() => {});
+  // Only credential changes reconnect; the diagram browser path is read per render.
+  const credentialKey = (values: Record<string, unknown>) =>
+    JSON.stringify([values.appId, values.appToken, values.botToken]);
+  let lastCredentials: string | undefined;
+  void settings.get().then((values) => {
+    lastCredentials ??= credentialKey(values);
+  });
+  settings.onChange((next) => {
+    const key = credentialKey(next);
+    const changed = lastCredentials !== key;
+    lastCredentials = key;
+    if (changed && !remote.configured()) void bridge.disconnect().catch(() => {});
   });
   const method = (name: string, handler: (args: unknown) => unknown) =>
     zcc.rpc.method(name, async (args) => {
