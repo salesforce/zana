@@ -16,10 +16,15 @@ describe('sidebar navigation order', () => {
     ]);
   });
 
-  it('keeps Home and Inbox first despite a saved custom order', () => {
-    expect(
-      normalizeSidebarNavOrder(['module-id', 'agents', 'inbox', 'home'], available)
-    ).toEqual(['home', 'inbox', 'module-id', 'agents']);
+  it('starts New Chat first on legacy rails and respects subsequent moves', () => {
+    const initial = normalizeSidebarNavOrder(['inbox', 'module-id', 'agents'], available);
+    expect(initial).toEqual(['home', 'inbox', 'module-id', 'agents']);
+    const moved = reorderSidebarNavItems(initial, 'home', 'module-id');
+    expect(normalizeSidebarNavOrder(moved, available)).toEqual(['inbox', 'module-id', 'home', 'agents']);
+    expect(reorderSidebarNavItems(moved, 'home', 'inbox')).toEqual(initial);
+    expect(reorderSidebarNavItems(initial, 'inbox', 'agents')).toEqual(initial);
+    expect(reorderSidebarNavItems(initial, 'agents', 'home')).toEqual(initial);
+    expect(reorderSidebarNavItems(moved, 'agents', 'inbox')).toEqual(moved);
   });
 
   it('keeps a temporarily unavailable module out of the current list', () => {
@@ -43,8 +48,8 @@ describe('sidebar navigation order', () => {
   });
 
   it('does not move either pinned navigation item', () => {
-    expect(reorderSidebarNavItems(available, 'home', 'agents')).toEqual(available);
-    expect(reorderSidebarNavItems(available, 'agents', 'inbox')).toEqual(available);
+    expect(reorderSidebarNavItems(available, 'home', 'agents', ['home', 'inbox'])).toEqual(available);
+    expect(reorderSidebarNavItems(available, 'agents', 'inbox', ['home', 'inbox'])).toEqual(available);
   });
 
   it('pins Inbox first on the project rail', () => {

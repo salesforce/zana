@@ -267,6 +267,7 @@ it('duplicates, edits, hides, reorders, binds and deletes a personal profile ind
   fireEvent.click(within(advancedSidebar).getByRole('button', { name: 'Move Pipeline up' }));
   fireEvent.click(within(advancedSidebar).getByRole('button', { name: 'Move Pipeline down' }));
   fireEvent.click(within(advancedSidebar).getByRole('button', { name: 'Move Pipeline up' }));
+  fireEvent.click(within(advancedSidebar).getByRole('button', { name: 'Move New Chat down' }));
   fireEvent.click(within(dialog).getByLabelText('Show Accounts in sidebar'));
   fireEvent.click(within(dialog).getByLabelText('Show record context'));
   fireEvent.click(within(dialog).getByLabelText('Default for new windows'));
@@ -274,7 +275,7 @@ it('duplicates, edits, hides, reorders, binds and deletes a personal profile ind
   await path('/plugins/salesforce/sales/pipeline~test-org');
   const copy=profileCatalogue().find(p=>p.name==='Deal review')!;
   expect(copy.id).toBe(readDefaultProfile());expect(copy.showContext).toBe(false);
-  expect(copy.destinations[0]?.id).toBe('pipeline');
+  expect(copy.destinations.slice(0, 2).map(row => row.id)).toEqual(['pipeline', 'app:new']);
   expect(copy.destinations.find(row=>row.id==='accounts')?.visible).toBe(false);
   expect(screen.queryByRole('link',{name:'Accounts'})).toBeNull();
   click('Hide accounts');click('Rail editor');

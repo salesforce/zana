@@ -97,8 +97,10 @@ bring it back. Default is always visible. The row's **More actions** button offe
 Deleting a personal View removes its layout. Your threads and records remain
 available. Use **Browse templates** to discover additional Views.
 
-In Basic on desktop, drag a page row or
-section heading to save the sidebar order for the current View. In the editor,
+On desktop, drag a page row or section heading to save the sidebar order for
+the current View. In **Advanced**, you can also drag **New Chat** to a different
+position. It stays visible, and moving it doesn't change your View's home page
+or the **Basic** sidebar. In the editor,
 drag a row by its handle in the **Order** column or use the move buttons in
 either **Basic** or **Advanced**. In **Basic**, add pages from **Available to add** or
 choose a **Basic home**. **Save view** applies changes from both tabs.

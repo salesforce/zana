@@ -53,6 +53,17 @@ it('reorders visible Advanced rows while preserving hidden slots and ignoring in
   expect(screen.getByText('Scheduler moved to position 1 of 2.')).toBeTruthy();
 });
 
+it('moves New Chat across hidden slots without offering to hide it', () => {
+  const newChat = { ...destination('app:new', 'New Chat'), fixedVisible: true };
+  const rows = [newChat, destination('library', 'Library', false), destination('inbox', 'Inbox')];
+  const onChange = vi.fn();
+  render(<ProfileDestinationPicker rows={rows} home="inbox" labels={new Map(rows.map(row => [row.id, row.label]))} onChange={onChange} />);
+  expect(screen.getByRole('button', { name: 'Reorder New Chat' })).toBeTruthy();
+  expect(screen.getByRole('checkbox', { name: 'Show New Chat in sidebar' }).hasAttribute('disabled')).toBe(true);
+  drop('app:new', 'inbox');
+  expect(onChange).toHaveBeenCalledWith([rows[2], rows[1], newChat]);
+});
+
 it('uses the same drop ordering for Basic pages and conversation sections', () => {
   const scheduler = { ...destination('scheduler', 'Scheduler'), href: '/scheduler', basic: true };
   const sections = [{ id: 'conversations', label: 'Conversations' }];

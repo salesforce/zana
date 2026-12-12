@@ -141,7 +141,7 @@ export function profileCatalogue(modes: readonly PluginWorkMode[] = pluginWorkMo
   if (engineeringHome) {
     const home = `panel:${engineeringHome.pluginId}/${engineeringHome.id}`;
     profiles.set(engineeringId, { ...DEFAULT_VIEW, id: engineeringId, name: 'Engineering', home, basicHome: home,
-      destinations: [{ id: home, visible: true, basic: true }, ...DEFAULT_VIEW.destinations] });
+      destinations: [DEFAULT_VIEW.destinations[0]!, { id: home, visible: true, basic: true }, ...DEFAULT_VIEW.destinations.slice(1)] });
   }
   const savedProviders = new Set(saved.map(row => row.provider));
   for (const mode of modes) {
