@@ -59,6 +59,49 @@ test.beforeEach(async ({ app }) => {
   await expect(organizeBots(app.window)).toBeVisible({ timeout: 45_000 });
 });
 
+test.describe('inbound bot topics', () => {
+  test.use({ initialConfig: { ...initialConfig, pluginFolderInstallEnabled: true },
+    launchEnv: { ZCC_FAKE_PROVIDER: '1', ZCC_FAKE_PERMISSION_MODES: 'all' } });
+
+  test('inbound requests continue only in their own permission mode without prompting Home', async ({ app, home }) => {
+    test.setTimeout(120_000);
+    const folder = join(home, 'inbound-probe');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: 'zcc-plugin-inbound-probe', version: '0.1.0',
+      type: 'module', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' }, zcc: { name: 'Inbound probe', description: 'Test bot topics', branding: { icon: 'Bot' }, server: './server.ts' } }));
+    writeFileSync(join(folder, 'server.ts'), `export default function plugin(api) {
+      const bots = api.services.use('bots');
+      api.rpc.method('setup', async () => {
+        const project = (await api.sdk.projects.list()).find(row => row.local);
+        return bots.createInboundBot({ name: 'Inbound Scout', projectId: project.id, personality: 'Help.' });
+      });
+      api.rpc.method('probe', async () => {
+        const target = await bots.inboundDestination('Inbound Scout');
+        const request = { ...target, conversationKey: 'a'.repeat(64), prompt: 'First request' };
+        const initial = await bots.deliverInboundTopic(request);
+        const next = await bots.deliverInboundTopic({ ...request, prompt: 'Follow up' });
+        const full = await bots.deliverFullAccessInboundTopic({ ...request, prompt: 'Full request' });
+        const continued = await bots.deliverFullAccessInboundTopic({ ...request, prompt: 'Continue full' });
+        return [initial.threadId, next.threadId, full.threadId, continued.threadId];
+      });
+    }`);
+    const cli = resolve(process.env.ZCC_E2E_APP_ROOT ?? '.', 'packages/cli/dist/bin/zcc');
+    await exec(process.execPath, [cli, 'plugin', 'install', '.'], { cwd: folder, timeout: 60_000,
+      env: { ...process.env, HOME: home, ZCC_DATA_DIR: join(home, '.zcc'), ZCC_SERVER_URL: new URL(app.window.url()).origin,
+        ZCC_SESSION_ID: undefined, ZCC_SESSION_TOKEN: undefined, ZCC_THREAD_ID: undefined, ZCC_PROJECT_ID: undefined, ZCC_SKIP_PLUGIN_NPM: '1' } });
+    await app.window.evaluate(() => window.cc.pluginApps.callRpc('inbound-probe', 'setup', {}));
+    await botsRpc(app.window, 'update', { bot: 'inbound-scout', patch: { providerId: 'fake' } });
+    const [first, second, full, continued] = await app.window.evaluate(() => window.cc.pluginApps.callRpc('inbound-probe', 'probe', {}) as Promise<string[]>);
+    expect(second).toBe(first);
+    expect(full).not.toBe(first);
+    expect(continued).toBe(full);
+    const feed = await app.window.evaluate(() => window.cc.pluginApps.callRpc('bots', 'conversationFeed', { bot: 'inbound-scout' }));
+    expect(feed).toMatchObject({ posts: expect.arrayContaining([
+      expect.objectContaining({ text: 'First request', threadId: first }), expect.objectContaining({ text: 'Full request', threadId: full })
+    ]) });
+  });
+});
+
 test('Bots is available on a fresh install and cannot be disabled or uninstalled', async ({ app }) => {
   const page = app.window;
   await route(page, '/settings/experimental');

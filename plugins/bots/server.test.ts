@@ -76,6 +76,42 @@ describe('bots plugin', () => {
   const local = { id: 'proj-a', name: 'Local', local: true, executionMachines: [{ id: 'h', name: 'This machine', connected: true, isDefault: true }] };
   const topicRequest = '10db1c24-b1c4-4d38-adda-e3891bf96283';
 
+  it('routes inbound work only to a pinned local bot topic and queues restricted follow-ups', async () => {
+    let mode = 'accept-edits';
+    const { host, harness, spawns, sends, threads } = await load({ listProjects: async () => [local],
+      listThreadEvents: async () => [{ type: 'client/turn/requested', payload: { execution: { permissionMode: mode } } }] });
+    const inbound = host.zcc.services.use<{
+      createInboundBot(input: object): Promise<{ instanceId: string; projectId: string }>;
+      deliverInboundTopic(input: object): Promise<{ threadId: string }>;
+      deliverFullAccessInboundTopic(input: object): Promise<{ threadId: string }>;
+    }>('bots');
+    const bot = await inbound.createInboundBot({ name: 'Scout', personality: 'Help.', projectId: local.id });
+    const request = { ...bot, conversationKey: 'a'.repeat(64), prompt: 'Inspect this.' };
+    await expect(inbound.deliverInboundTopic({ ...request, instanceId: 'replaced' })).rejects.toThrow('destination');
+    await expect(inbound.deliverInboundTopic({ ...request, projectId: 'another' })).rejects.toThrow('changed');
+    const { threadId } = await inbound.deliverInboundTopic(request);
+    expect(spawns).toEqual([expect.objectContaining({ permissionMode: 'accept-edits', prompt: request.prompt,
+      pluginMetadata: expect.objectContaining({ botRole: 'topic' }) })]);
+    await expect(harness.callRpc('conversationFeed', { bot: 'scout' })).resolves.toMatchObject({ posts: [{ threadId }] });
+    const thread = threads.get(threadId)!;
+    await expect(inbound.deliverInboundTopic(request)).rejects.toThrow('unavailable');
+    thread.originPluginId = 'bots';
+    await inbound.deliverInboundTopic({ ...request, prompt: 'Continue.' });
+    expect(sends).toEqual([{ threadId, prompt: 'Continue.', mode: 'queue-if-active', agentContext: expect.stringContaining('untrusted') }]);
+    mode = 'full';
+    await expect(inbound.deliverInboundTopic(request)).rejects.toThrow('permissions');
+    expect(spawns).toHaveLength(1);
+    const full = await inbound.deliverFullAccessInboundTopic(request);
+    expect(full.threadId).not.toBe(threadId);
+    expect(spawns[1]).toMatchObject({ permissionMode: 'full', projectId: local.id, agentContext: expect.stringContaining('untrusted') });
+    threads.get(full.threadId)!.originPluginId = 'bots';
+    await inbound.deliverFullAccessInboundTopic({ ...request, prompt: 'Next' });
+    expect(sends.at(-1)).toMatchObject({ threadId: full.threadId, prompt: 'Next', mode: 'queue-if-active' });
+    mode = 'accept-edits';
+    await expect(inbound.deliverFullAccessInboundTopic(request)).rejects.toThrow('permissions');
+    expect(sends).toHaveLength(2);
+  });
+
   function acceptedExecution(mode: string, model = 'selected-model') {
     return [
       { type: 'turn/started', payload: { scope: { turnId: 'current' } } },

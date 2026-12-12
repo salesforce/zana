@@ -17,3 +17,11 @@ A monitoring routine runs in the background. It doesn’t post when it starts or
 A new finding appears as a post in Bot Home. If the routine recognizes a follow-up to the same finding, it adds a reply under that post. For example, a failed build and its recovery stay together. The reply count shows unread updates without opening the side panel. If the bot can’t safely match the original post, it posts the update separately. Routines scheduled inside a discussion keep their results there.
 
 Temporary errors stay in run history. If you need to act, for example to sign in again, look for **Action required**. The bot won’t repeat the same alert on every failed check.
+
+## Requests from connected plugins
+
+A connected plugin can route a request to a bot in a local Project. Look for the first request in Bot Home and open its replies to see the result. Follow-ups from the same source discussion go to that topic, not to new conversations in the Projects sidebar.
+
+Incoming requests default to **Accept edits**, which allows local file changes. If you approve **Full Access** in a connected plugin, new requests can also run commands without prompting. They use separate topics so existing conversations don’t gain permissions. Bot Home and other plugins keep their own settings.
+
+If you archive the topic, change its permissions, or move or replace the bot, delivery may stop. Check the sending plugin’s status before resubmitting a request. Stop monitoring in that plugin to prevent new requests; this does not cancel work already submitted.

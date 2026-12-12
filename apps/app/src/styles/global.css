@@ -34711,7 +34711,7 @@ textarea.ui-command-composer-input {
 
 /* Icon-only harness tabs: native `title` is clipped inside the popover, so
    paint the name ourselves on hover/focus. */
-.model-reasoning-picker-tab::after {
+.model-reasoning-picker-tab[aria-label]::after {
   content: attr(aria-label);
   position: absolute;
   top: calc(100% + 6px);
