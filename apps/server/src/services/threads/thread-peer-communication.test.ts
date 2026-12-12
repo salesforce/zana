@@ -8,6 +8,7 @@ import {
 } from '@zana-ai/zcc-db';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { invokeThreadPeerTool, threadPeerCaller } from './thread-peer-communication.js';
+import { deferConversationSend } from './conversation-deferred-messages.js';
 import { assertPeerDispatch, createPeerReview, getPeerReview, listPeerReviews, reviewPeerMessage, markPeerDelivered } from './thread-peer-review.js';
 import { conversationThreadViews } from './conversation-thread-view.js';
 import { invokeHostPeerTool, HOST_PEER_TOOLS } from './host-peer-tools.js';
@@ -65,6 +66,28 @@ describe('peer review authorization', () => {
     await reviewPeerMessage(ctx, target, id, 1, 'deliver', { resumeStopped: true });
     expect(isThreadQueueAutoSendPaused(db, target)).toBe(false);
     expect(getPeerReview(ctx, id)?.status).toBe('approved');
+  });
+  it('leaves a stopped recipient paused when delivery fails after the resume was requested', async () => {
+    pauseDeferredThreadMessagesForThread(db, target);
+    const { id } = await call('agent_send', { to: target, message: 'Resume me' }) as { id: string };
+    // A held row for this very review that is already being delivered makes the approval throw.
+    deferConversationSend(ctx, { threadId: target, input: 'x', mode: 'queue-if-active', peerReviewId: id });
+    db.sqlite.prepare("UPDATE deferred_thread_messages SET status = 'dispatching' WHERE thread_id = ?").run(target);
+    await expect(reviewPeerMessage(ctx, target, id, 1, 'deliver', { resumeStopped: true })).rejects.toThrow('already being delivered');
+    expect(isThreadQueueAutoSendPaused(db, target)).toBe(true);
+    expect(getPeerReview(ctx, id)?.status).toBe('pending');
+  });
+  it('queues the approved peer message behind rows already held when it resumes the recipient', async () => {
+    deferConversationSend(ctx, { threadId: target, input: 'earlier user message', mode: 'queue-if-active' });
+    pauseDeferredThreadMessagesForThread(db, target);
+    const { id } = await call('agent_send', { to: target, message: 'Resume me' }) as { id: string };
+    await reviewPeerMessage(ctx, target, id, 1, 'deliver', { resumeStopped: true });
+    expect(isThreadQueueAutoSendPaused(db, target)).toBe(false);
+    const rows = listDeferredThreadMessages(db, target);
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.paused)).toEqual([false, false]);
+    expect(JSON.stringify(rows[0]!.payload)).toContain('earlier user message');
+    expect(JSON.stringify(rows[1]!.payload)).toContain('Resume me');
   });
   it('blocks every cached native tool and authenticated CLI bridge when switched off', async () => {
     ctx.config.getConfig = () => ({ threadCommunicationEnabled: false }) as never;
