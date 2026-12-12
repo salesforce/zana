@@ -22,7 +22,9 @@ const ERROR_CLASSES = [
   'ext-actions-error', 'cc-rail-error', 'agent-monitor-row-error', 'agent-modal-catchup-error',
   'thread-queued-failure', 'toast',
   // Squad launch preview and composer status text ("Launch preview could not validate ...", Location line)
-  'team-launch-settings-status', 'squad-launch-preview', 'team-composer-limit-message'
+  'team-launch-settings-status', 'squad-launch-preview', 'team-composer-limit-message',
+  // New Chat "Claude Code update required" warning; Explorer "Failed to read file" message
+  'provider-cli-banner', 'explorer-viewer-empty'
 ];
 
 const source = readFileSync(join(__dirname, 'global.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');

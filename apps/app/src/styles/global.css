@@ -143,6 +143,8 @@ body,
 .team-launch-settings-status,
 .squad-launch-preview,
 .team-composer-limit-message,
+.provider-cli-banner,
+.explorer-viewer-empty,
 .toast {
   user-select: text;
   -webkit-user-select: text;
@@ -181,6 +183,8 @@ body,
 .team-launch-settings-status button,
 .squad-launch-preview button,
 .team-composer-limit-message button,
+.provider-cli-banner button,
+.explorer-viewer-empty button,
 .toast button {
   user-select: none;
   -webkit-user-select: none;
