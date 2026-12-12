@@ -95,3 +95,26 @@ it('refreshes on this thread’s updates and renders pending CLI delivery', asyn
   enabled = false; update({ id: 'reviewer' });
   await waitFor(() => expect((screen.getByRole('button', { name: 'Deliver to CLI Agent' }) as HTMLButtonElement).disabled).toBe(true));
 });
+it('collapses an approved message to one line and expands it on demand', async () => {
+  items = [{ ...item, status: 'approved', text: 'Short summary line\n\nLong detail that should stay hidden' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByText('Reviewed · waiting for delivery');
+  expect(screen.getByText('Short summary line')).toBeTruthy();
+  expect(screen.getByText('from Builder')).toBeTruthy();
+  expect(screen.queryByText(/Long detail/)).toBeNull();
+  expect(screen.queryByText(/after its current turn/)).toBeNull();
+  const toggle = screen.getByRole('button', { name: 'Expand' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  expect(screen.getByText(/Long detail that should stay hidden/)).toBeTruthy();
+  expect(screen.getByText(/after its current turn/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+  expect(screen.queryByText(/Long detail/)).toBeNull();
+});
+it('keeps a pending message fully expanded with no collapse control', async () => {
+  items = [{ ...item, text: 'Pending first line\nPending second line' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByRole('button', { name: 'Deliver to thread' });
+  expect(screen.getByTestId('thread-peer-reviews').textContent).toContain('Pending second line');
+  expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull();
+});

@@ -9,6 +9,31 @@ interface ReviewList { items: ReviewItem[]; enabled: boolean; paused: boolean }
 // A paused queue only ever concerns a thread recipient; CLI agents are delivered directly.
 const deliverLabel = (item: ReviewItem, paused: boolean) => item.recipientKind === 'cli-agent' ? 'Deliver to CLI Agent' : paused ? 'Resume and deliver' : 'Deliver to thread';
 
+const sourceOf = (item: ReviewItem) => ({ label: item.from, kind: item.senderThreadId ? 'thread' : 'cli-agent', text: item.text,
+  href: item.senderThreadId ? `/threads/${encodeURIComponent(item.senderThreadId)}` : null }) as const;
+
+/** An approved message only waits for delivery, so it starts as one line; Expand shows the full text. */
+const LINE_BREAK = /\r?\n/u;
+
+function ApprovedPeerMessage({ item }: { item: ReviewItem }) {
+  const [open, setOpen] = useState(false);
+  const firstLine = item.text.split(LINE_BREAK).find(line => line.trim()) ?? '';
+  const toggle = <button type="button" className="settings-btn" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Collapse' : 'Expand'}</button>;
+  if (!open) return <article data-testid="thread-peer-approved" style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}>
+    <strong style={{ whiteSpace: 'nowrap' }}>Reviewed · waiting for delivery</strong>
+    <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>from {item.from}</span>
+    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12, color: 'var(--text-muted)' }}>{firstLine}</span>
+    {toggle}
+  </article>;
+  return <article data-testid="thread-peer-approved" style={{ padding: 12, borderBottom: '1px solid var(--border)' }}>
+    <PeerMessageSource peer={sourceOf(item)} />
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><strong style={{ flex: 1 }}>Reviewed · waiting for delivery</strong>{toggle}</div>
+    {item.recipientKind === 'cli-agent' && <p>To {item.to} · CLI Agent</p>}
+    <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 260, overflow: 'auto', font: 'inherit' }}>{item.text}</pre>
+    <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>The recipient will receive this after its current turn.</p>
+  </article>;
+}
+
 export function PeerMessageReviews({ threadId }: { threadId: string }) {
   const [view, setView] = useState<ReviewList & { threadId: string } | null>(null);
   const [working, setWorking] = useState<string | null>(null);
@@ -38,18 +63,17 @@ export function PeerMessageReviews({ threadId }: { threadId: string }) {
     finally { await refresh().catch(() => {}); setWorking(null); }
   };
   return <section aria-label="Peer messages awaiting review" className="thread-queued-ghosts" data-testid="thread-peer-reviews">
-    {view.items.map(item => <article key={item.id} style={{ padding: 12, borderBottom: '1px solid var(--border)' }}>
-      <PeerMessageSource peer={{ label: item.from, kind: item.senderThreadId ? 'thread' : 'cli-agent', text: item.text,
-        href: item.senderThreadId ? `/threads/${encodeURIComponent(item.senderThreadId)}` : null }} />
-      <strong>{item.status === 'approved' ? 'Reviewed · waiting for delivery' : 'Peer message awaiting your review'}</strong>
+    {view.items.map(item => item.status === 'approved' ? <ApprovedPeerMessage key={item.id} item={item} /> : <article key={item.id} style={{ padding: 12, borderBottom: '1px solid var(--border)' }}>
+      <PeerMessageSource peer={sourceOf(item)} />
+      <strong>Peer message awaiting your review</strong>
       {item.recipientKind === 'cli-agent' && <p>To {item.to} · CLI Agent</p>}
       <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 260, overflow: 'auto', font: 'inherit' }}>{item.text}</pre>
-      <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>{item.status === 'approved' ? 'The recipient will receive this after its current turn.' : 'Not sent to the recipient. Delivery can start work using its existing tools and permissions.'}</p>
-      {item.status === 'pending' && <div style={{ display: 'flex', gap: 8 }}>
+      <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Not sent to the recipient. Delivery can start work using its existing tools and permissions.</p>
+      <div style={{ display: 'flex', gap: 8 }}>
         <button className="settings-btn" disabled={!!working || !view.enabled} onClick={() => void decide(item, true)}>{deliverLabel(item, view.paused)}</button>
         <button className="settings-btn" disabled={!!working} onClick={() => void decide(item, false)}>Discard</button>
         {view.paused && item.recipientKind === 'thread' && <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>This thread was stopped. Delivering resumes it, and the message starts work with its tools and permissions.</span>}
-      </div>}
+      </div>
     </article>)}
     {!view.enabled && <p>Thread communication is off in Experimental settings. Pending messages remain held.</p>}
     {error && <p role="alert">{error}</p>}
