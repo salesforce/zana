@@ -82,7 +82,8 @@ export function useBotConversation(
   const opening = useRef(false);
   const currentThread = useRef(threadId);
   currentThread.current = threadId;
-  const [retry, setRetry] = useState(0);
+  const [identityRetry, setIdentityRetry] = useState(0);
+  const [feedRetry, setFeedRetry] = useState(0);
 
   useEffect(() => {
     if (!botOwned) return;
@@ -94,7 +95,7 @@ export function useBotConversation(
       if (active) setIdentity({ threadId, bot: null, failed: true });
     });
     return () => { active = false; };
-  }, [threadId, botOwned, retry]);
+  }, [threadId, botOwned, identityRetry]);
 
   useEffect(() => {
     if (!bot) return;
@@ -111,7 +112,7 @@ export function useBotConversation(
         (!signal.payload?.botId || signal.payload.botId === bot.id)) refresh.run();
     });
     return () => { active = false; off(); refresh.dispose(); };
-  }, [bot, limit, retry, threadId]);
+  }, [bot, limit, feedRetry, threadId]);
 
   async function show(text: string, sourceSeq: number, topicId?: string) {
     if (!bot || opening.current) return;
@@ -221,11 +222,11 @@ export function useBotConversation(
   } else if (lookup?.failed) {
     composerStatus = <p role="alert">Could not load the bot conversation. <button type="button" onClick={() => {
       setIdentity(null);
-      setRetry(value => value + 1);
+      setIdentityRetry(value => value + 1);
     }}>Retry</button></p>;
   }
   return { bot, isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, composerStatus, controls: <>
-    {error && <p role="alert">{error} <button onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</button></p>}
+    {error && <p role="alert">{error} <button onClick={() => { setError(''); setFeedRetry(value => value + 1); }}>Retry</button></p>}
     {feed.more && <button type="button" onClick={() => setLimit(value => value + 20)}>Show older posts</button>}
   </> };
 }

@@ -192,15 +192,16 @@ it('retries unavailable feed data, loads older posts, and refreshes for matching
   fireEvent.click(screen.getByRole('button',{name:'Retry'}));
   expect((await screen.findByRole('status')).textContent).toBe('Bot is replying…');
   expect(container.querySelector<HTMLElement>('.bot-post-avatar')?.style.backgroundColor).toBe('rgb(18, 52, 86)');
-  const presentLoadCount = load.mock.calls.length;
+  expect(rpc.mock.calls.filter(([, method]) => method === 'threadBot')).toHaveLength(1);
+  expect(load).toHaveBeenCalledTimes(2);
   await act(async () => {
     signals.listener?.({pluginId:'another-plugin',channel:'bots:changed'});
     signals.listener?.({pluginId:'bots',channel:'other-event'});
     signals.listener?.({pluginId:'bots',channel:'bots:changed',payload:{botId:'elsewhere'}});
   });
-  expect(load).toHaveBeenCalledTimes(presentLoadCount);
+  expect(load).toHaveBeenCalledTimes(2);
   await act(async () => signals.listener?.({pluginId:'bots',channel:'bots:changed',payload:{botId:'b'}}));
-  expect(load).toHaveBeenCalledTimes(presentLoadCount + 1);
+  expect(load).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByRole('button',{name:'Show older posts'}));
   await waitFor(() => expect(load).toHaveBeenLastCalledWith({bot:'b',limit:40}));
   fireEvent.click(screen.getByRole('button',{name:'8+ replies'}));
