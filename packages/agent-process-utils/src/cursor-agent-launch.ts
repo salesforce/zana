@@ -14,7 +14,7 @@
  * is not found the caller keeps the wrapper.
  */
 import { readdirSync, statSync } from "node:fs";
-import { delimiter, win32 } from "node:path";
+import { win32 } from "node:path";
 
 export interface CursorAgentLaunch {
   command: string;
@@ -62,7 +62,7 @@ function wrapperPathFor(command: string, host: CursorAgentLaunchHost, env: NodeJ
     return extension === ".cmd" ? command : `${command}.cmd`;
   }
   // Bare name: PATH lookup as cmd.exe does it, skipping relative entries.
-  for (const dir of (env.PATH ?? env.Path ?? "").split(delimiter)) {
+  for (const dir of (env.PATH ?? env.Path ?? "").split(win32.delimiter)) {
     if (!dir || !win32.isAbsolute(dir)) continue;
     const candidate = win32.join(dir, `${name}.cmd`);
     if (host.isFile(candidate)) return candidate;
