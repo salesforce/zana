@@ -362,8 +362,13 @@ geometry and ID for cards that are temporarily hidden. The canvas saves layouts,
 shows move and resize grips in Hand mode, and owns keyboard arrangement, panning, zoom,
 Fit, Undo, and Reset.
 
-**Select** and **Hand** stay visible beside the **Canvas controls** gear. The
-gear opens **Cards**, **Fit**, and the remaining layout tools.
+Set `fillWidth` to stretch the saved arrangement across a wider pane. The
+canvas scales card positions and widths horizontally when it draws them,
+never below their saved size, and saves moves and resizes in the original
+coordinates. Heights stay as the user left them.
+
+**Select** and **Hand** float over the top of the canvas, beside the **Canvas
+controls** gear, so they do not take a row of their own. The gear opens **Cards**, **Fit**, and the remaining layout tools.
 Use `toolbarActions` for cockpit-wide shortcuts that belong alongside those
 tools. **Cards** lets users hide or restore individual cards. Visibility is saved on
 this device for the View and applies to both pane widths. Hidden cards keep

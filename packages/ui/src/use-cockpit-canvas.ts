@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import {
-  canvasBreakpoint, changeCanvasCard, clamp, fitCanvas, initialCamera, readCanvasPreference,
+  canvasBreakpoint, canvasWidthScale, changeCanvasCard, clamp, fitCanvas, initialCamera, readCanvasPreference,
   replaceCanvasCard, sameCanvasRect, writeCanvasPreference, zoomCanvas,
   type CanvasCamera, type CanvasCard, type CanvasCardLimits, type CanvasGesture, type CanvasLayout, type CanvasPoint, type CanvasPreference, type CanvasSize,
 } from './cockpit-canvas-model.js';
@@ -21,12 +21,13 @@ interface Gesture {
   nextCamera: CanvasCamera;
   nextCard?: CanvasCard;
   moved: boolean;
+  widthScale: number;
 }
 
 const position = (event: { clientX: number; clientY: number }): CanvasPoint => ({ x: event.clientX, y: event.clientY });
 
 export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<string, CanvasCardLimits & { hidden?: boolean }>,
-  defaultLayout: CanvasLayout, initialLayout?: CanvasLayout, stackBelow = canvasBreakpoint) {
+  defaultLayout: CanvasLayout, initialLayout?: CanvasLayout, stackBelow = canvasBreakpoint, fillWidth = false) {
   const viewport = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState({ width: 1000, height: 730 });
   useLayoutEffect(() => {
@@ -56,8 +57,11 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
     const definition = definitions.get(card.id);
     return definition && !definition.hidden;
   });
+  // Stretch the saved arrangement horizontally so it fills the pane. Stored geometry is unchanged.
+  const widthScale = fillWidth && size === 'wide' ? canvasWidthScale(visibleCards, bounds.width) : 1;
+  const stretch = (card: CanvasCard): CanvasCard => ({ ...card, x: card.x * widthScale, width: card.width * widthScale });
   const fit = preference?.fit === true;
-  const camera = fit ? fitCanvas(visibleCards, bounds) : preference?.camera ?? initialCamera;
+  const camera = fit ? fitCanvas(visibleCards.map(stretch), bounds) : preference?.camera ?? initialCamera;
   const [preview, setPreview] = useState<{ camera: CanvasCamera; card?: CanvasCard; panning: boolean }>();
   const [tool, setTool] = useState<'select' | 'hand'>('select');
   const gesture = useRef<Gesture | undefined>(undefined);
@@ -112,7 +116,7 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
     } else if (active.card && active.limits) {
       const { scale } = active.camera;
       active.nextCard = changeCanvasCard(active.card, active.kind,
-        (dx + active.camera.x - active.nextCamera.x) / scale, (dy + active.camera.y - active.nextCamera.y) / scale, active.limits);
+        (dx + active.camera.x - active.nextCamera.x) / scale / active.widthScale, (dy + active.camera.y - active.nextCamera.y) / scale, active.limits);
     }
     setPreview({ camera: active.nextCamera, card: active.nextCard, panning: active.kind === 'pan' });
   }
@@ -140,7 +144,7 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
     target.setPointerCapture?.(event.pointerId);
     gesture.current = {
       pointerId: event.pointerId, target, start: point, latest: point, kind, card, limits: card && definitions.get(card.id),
-      camera, nextCamera: camera, moved: false,
+      camera, nextCamera: camera, moved: false, widthScale,
     };
   }
 
@@ -227,7 +231,7 @@ export function useCockpitCanvas(storageKey: string, definitions: ReadonlyMap<st
   }, [storageKey]);
 
   return {
-    viewport, bounds, cards, visibleCards, camera: preview?.camera ?? camera, preview, fit, tool, setTool, undo,
+    viewport, bounds, cards, visibleCards, stretch, camera: preview?.camera ?? camera, preview, fit, tool, setTool, undo,
     canUndo: history.length > 0, setCamera,
     toggleFit: () => setCamera(current.current[size].preference?.camera ?? initialCamera, { fit: !fit }),
     commitCards, armCard, keyDown,

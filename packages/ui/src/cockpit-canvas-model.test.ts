@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest';
-import { changeCanvasCard, createCockpitLayout, fitCanvas, initialCamera, readCanvasPreference, readHiddenCanvasCards, writeCanvasPreference, writeHiddenCanvasCards, zoomCanvas } from './cockpit-canvas-model.js';
+import { canvasWidthScale, changeCanvasCard, createCockpitLayout, fitCanvas, initialCamera, readCanvasPreference, readHiddenCanvasCards, writeCanvasPreference, writeHiddenCanvasCards, zoomCanvas } from './cockpit-canvas-model.js';
 
 const limits = { minWidth: 235, minHeight: 310 };
 const meeting = { id: 'meetings', x: 5, y: 60, width: 370, height: 350 };
@@ -82,4 +82,13 @@ it('starts a canvas without a summary at the top and applies optional visibility
   expect(readHiddenCanvasCards('test:defaults', ['meetings'])).toEqual(new Set(['meetings']));
   writeHiddenCanvasCards('test:defaults', new Set());
   expect(readHiddenCanvasCards('test:defaults', ['meetings'])).toEqual(new Set());
+});
+
+it('stretches the arrangement to fill a wider pane and never shrinks it', () => {
+  const row = [{ id: 'a', x: 0, y: 0, width: 400, height: 100 }, { id: 'b', x: 414, y: 0, width: 400, height: 100 }];
+  expect(canvasWidthScale(row, 1644)).toBeCloseTo(2);
+  expect(canvasWidthScale(row, 600)).toBe(1);
+  expect(canvasWidthScale([{ ...row[0], x: -200 }, row[1]], 1030)).toBe(1);
+  expect(canvasWidthScale([], 2000)).toBe(1);
+  expect(canvasWidthScale([{ ...row[0], width: 0 }], 2000)).toBe(1);
 });
