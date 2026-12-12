@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { product } from '../lib/product-client.js';
 import { dispatchThreadOpenFile } from './thread/secondary-panel/useThreadOpenFileSignal.js';
 
@@ -183,8 +183,18 @@ function ResolutionStatus({
 /** A badge after the link; the message opens beside it so the sentence keeps reading as written. */
 function ResolutionErrorNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    // The note floats over the text below it, so any press outside dismisses it.
+    const close = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', close, true);
+    return () => document.removeEventListener('pointerdown', close, true);
+  }, [open]);
   return (
-    <span className="inbox-md-file-notice" onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
+    <span ref={root} className="inbox-md-file-notice" onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
       <button
         type="button"
         className="inbox-md-file-notice-badge"

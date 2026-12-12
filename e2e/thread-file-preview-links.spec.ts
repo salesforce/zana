@@ -115,9 +115,17 @@ async function checkErrors(app: AppHandle) {
     const status = wrap.getByRole('status');
     // Resolver failures show a badge; links rejected before resolution show their note directly.
     await expect(badge.or(status)).toBeVisible();
-    if (await badge.count()) await badge.click();
+    if (await badge.count()) {
+      await badge.click();
+      await expect(status).toBeVisible();
+    }
     await expect(status).toBeVisible();
     await expect(status).toContainText(/could not|cannot|outside|denied|allowed|invalid|not found|not inside/iu);
+    // The open note floats over the next link, so close it as a keyboard user would.
+    if (await badge.count()) {
+      await badge.press('Escape');
+      await expect(status).toBeHidden();
+    }
   }
   await expect(app.window.getByTestId('thread-secondary-panel')).not.toContainText('PRIVATE CONTENT MUST NOT APPEAR');
 }

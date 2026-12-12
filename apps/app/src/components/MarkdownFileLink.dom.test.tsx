@@ -194,6 +194,17 @@ it('keeps the not-found message out of the sentence and closes it with Escape or
   expect(screen.queryByRole('status')).toBeNull();
 });
 
+it('closes the note when the pointer goes down outside it but not inside it', async () => {
+  h.resolve.mockResolvedValue({ kind: 'not_found', path: 'missing.md' });
+  render(<MarkdownFileLink token="missing.md" threadId="thread-o" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Preview missing.md' }));
+  const note = await openNotice();
+  fireEvent.pointerDown(note);
+  expect(screen.queryByRole('status')).not.toBeNull();
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
 it.each(['ambiguous', 'incomplete'])('preserves line focus in %s choices', async (kind) => {
   h.resolve.mockResolvedValue({ kind, paths: ['docs/guide.md', 'examples/guide.md'] });
   render(<MarkdownFileLink token="guide.md" threadId="t1" lineNumber={9} />);
