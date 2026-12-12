@@ -110,7 +110,12 @@ async function checkErrors(app: AppHandle) {
   for (const label of ['Missing', 'Outside', 'Symlink escape', 'Invalid', 'Traversal', 'Encoded separator']) {
     const target = link(app, label);
     await target.click();
-    const status = target.locator('..').getByRole('status');
+    const wrap = target.locator('..');
+    const badge = wrap.getByRole('button', { name: /show details/iu });
+    const status = wrap.getByRole('status');
+    // Resolver failures show a badge; links rejected before resolution show their note directly.
+    await expect(badge.or(status)).toBeVisible();
+    if (await badge.count()) await badge.click();
     await expect(status).toBeVisible();
     await expect(status).toContainText(/could not|cannot|outside|denied|allowed|invalid|not found|not inside/iu);
   }
