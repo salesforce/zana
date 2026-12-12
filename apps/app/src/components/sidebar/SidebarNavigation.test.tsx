@@ -35,7 +35,7 @@ function ProjectsSection() { return <div data-testid="projects-section">Projects
 function Location() { return <output data-testid="location">{useLocation().pathname}</output>; }
 function Rail({ storageKey = GLOBAL_NAV_ORDER_KEY, catalog = items }: { storageKey?: string; catalog?: SidebarRailItem[] }) {
   return <MemoryRouter><SidebarRail className="sidebar sidebar--global" navAriaLabel="Navigation" storageKey={storageKey}
-    pinnedIds={['home', 'inbox']} items={catalog} /><Location /></MemoryRouter>;
+    pinnedIds={storageKey === PROJECT_NAV_ORDER_KEY ? ['home', 'inbox'] : ['inbox']} items={catalog} /><Location /></MemoryRouter>;
 }
 function more() { fireEvent.click(screen.getByRole('button', { name: 'More', exact: true })); }
 function customize() {
@@ -62,20 +62,23 @@ describe('sidebar visibility and customization', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('keeps View More for actions and protects the View home from removal', () => {
+  it('keeps View More for actions and protects New Chat and the View home from removal', () => {
     const customizeView = vi.fn();
     const save = vi.fn();
-    const order = items.map(item => item.id);
+    const viewItems = [row('overview', 'Overview'), row('app:new', 'New Chat'), ...items.slice(1)];
+    const order = viewItems.map(item => item.id);
     render(<MemoryRouter><SidebarRail className="sidebar" navAriaLabel="Desk" storageKey="view-profile/desk"
-      pinnedIds={[]} items={items}
-      profileNavigation={{ homeId: 'home', order, hidden: ['feed'], customize: customizeView, save }} /></MemoryRouter>);
+      pinnedIds={[]} items={viewItems}
+      profileNavigation={{ homeId: 'overview', order, hidden: ['feed'], customize: customizeView, save }} /></MemoryRouter>);
 
     more();
     expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Customize view', 'Report a bug']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Customize view' }));
     expect(customizeView).toHaveBeenCalledOnce();
 
-    fireEvent.contextMenu(screen.getByTestId('nav-home'));
+    fireEvent.contextMenu(screen.getByTestId('nav-overview'));
+    expect(screen.queryByRole('menuitem', { name: 'Remove from View' })).toBeNull();
+    fireEvent.contextMenu(screen.getByTestId('nav-app:new'));
     expect(screen.queryByRole('menuitem', { name: 'Remove from View' })).toBeNull();
     fireEvent.contextMenu(screen.getByTestId('nav-inbox'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from View' }));
@@ -127,7 +130,7 @@ describe('sidebar visibility and customization', () => {
     });
     useUi.setState({ sidebarNavHidden: ['feed'] });
     render(<MemoryRouter initialEntries={['/feed']}><SidebarRail className="sidebar sidebar--global" navAriaLabel="Navigation"
-      storageKey={GLOBAL_NAV_ORDER_KEY} pinnedIds={['home', 'inbox']}
+      storageKey={GLOBAL_NAV_ORDER_KEY} pinnedIds={['inbox']}
       items={items.map((item) => item.id === 'feed' ? { ...item, active: true } as SidebarRailItem : item)} /></MemoryRouter>);
     const button = screen.getByRole('button', { name: 'More', exact: true });
     const bar = screen.getByLabelText('Sidebar utilities');
@@ -174,26 +177,27 @@ describe('sidebar visibility and customization', () => {
     expect(useUi.getState().sidebarNavHidden).toEqual(['feed']);
   });
 
-  it('restores checkbox visibility in the saved order, including pinned and disabled items', async () => {
+  it('restores visibility in the saved order and keeps New Chat movable but always visible', async () => {
     useUi.setState({
-      sidebarNavOrder: ['home', 'inbox', 'history', 'feed', 'sample/panel', 'projects'],
+      sidebarNavOrder: ['inbox', 'history', 'home', 'feed', 'sample/panel', 'projects'],
       sidebarNavHidden: ['home']
     });
     render(<Rail />);
     const dialog = customize();
-    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(4);
-    expect(within(dialog).queryByRole('button', { name: 'Reorder New Chat' })).toBeNull();
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(5);
+    expect(within(dialog).getByRole('button', { name: 'Reorder New Chat' })).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Reorder Inbox' })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Reorder Feed' })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Feed in sidebar' }));
-    expect(screen.queryByRole('checkbox', { name: 'Show New Chat in sidebar' })).toBeNull();
+    const newChat = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Show New Chat in sidebar' });
+    expect(newChat.disabled && newChat.checked).toBe(true);
     expect(screen.queryByTestId('nav-feed')).toBeNull();
-    expect(screen.getByTestId('nav-home').nextElementSibling?.contains(screen.getByTestId('sidebar-navigation'))).toBe(true);
     expect(screen.getByTestId('projects-section')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Feed in sidebar' }));
     const nav = screen.getByTestId('sidebar-navigation');
     expect([...nav.querySelectorAll('[data-sidebar-nav-id]')].map((el) => el.getAttribute('data-sidebar-nav-id')))
-      .toEqual(['inbox', 'history', 'feed', 'sample/panel']);
+      .toEqual(['inbox', 'history', 'home', 'feed', 'sample/panel']);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show Sample in sidebar' }));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     more();

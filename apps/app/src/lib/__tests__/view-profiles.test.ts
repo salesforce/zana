@@ -59,6 +59,7 @@ describe('profile persistence and routing', () => {
     const profiles = profileCatalogue(modes, [], [engineering, panel]);
     expect(profiles.map(row => row.name)).toEqual(['Default', 'Engineering', 'Case desk']);
     expect(profiles[1]?.basicHome).toBe('panel:records/engineering-home');
+    expect(profiles[1]?.destinations.slice(0, 2).map(row => row.id)).toEqual(['app:new', 'panel:records/engineering-home']);
     expect(profiles[2]?.home).toBe('queue');
     expect(profileCatalogue([], [], []).map(row => row.name)).toEqual(['Default']);
     expect(profileCatalogue(modes, [{ ...desk(), id: 'local-desk', name: 'My case desk' }], [panel]).map(row => row.name))
@@ -173,6 +174,17 @@ describe('profile persistence and routing', () => {
 });
 
 describe('profile destinations', () => {
+  it('keeps New Chat first in older Views until a visible position is saved', () => {
+    const profile = desk();
+    const resolve = (destinations: typeof profile.destinations) => profileDestinations({ ...profile, destinations }, modes[0], [panel], []);
+    const newChat = { id: 'app:new', visible: false };
+    for (const rows of [resolve(profile.destinations), resolve([...profile.destinations, newChat])]) {
+      expect(rows[0]).toMatchObject({ id: 'app:new', visible: true, fixedVisible: true });
+      expect(rows.filter(row => row.id === 'app:new')).toHaveLength(1);
+      expect(resolve(layoutDestinations([...rows.slice(1), rows[0]!], profile.home)).at(-1)?.id).toBe('app:new');
+    }
+  });
+
   it('preserves the native Engineering rail order when first saved or copied, including partial preferences', () => {
     const bots = { list:async () => [], open:async () => 'thread' };
     const sectionPanel: PluginNavPanelRegistration = { ...panel, placement:'sidebar', id:'directory', path:'directory',
@@ -186,6 +198,7 @@ describe('profile destinations', () => {
       ...baseOrder.slice(6).filter(id => id !== 'panel:records/notes')];
     for (const [nativeOrder, nativeHidden, expected] of [
       [null, [], baseOrder],
+      [['inbox','conversation-history','home','followups','suggestions','agents'], ['home'], [...baseOrder.slice(1,3),'app:new',...baseOrder.slice(3)]],
       [['agents','conversation-history'], ['records/notes'], expectedFromPartialOrder],
     ] as const) {
       const rowsFor = (view: typeof DEFAULT_VIEW) => profileDestinations(view, modes.find(mode => mode.key === view.provider), installed, legacy,
@@ -211,7 +224,7 @@ describe('profile destinations', () => {
     const profile = { ...desk(), connectionId: 'desk-org', providerSettings, home: foreign,
       destinations: [{ id: foreign, visible: true }, { id: section, visible: true }, { id: 'queue', visible: true }] };
     const rows = profileDestinations(profile, modes[0], [panel, borrowed], []);
-    expect(rows.slice(0, 3).map(row => row.id)).toEqual([foreign, section, 'queue']);
+    expect(rows.slice(0, 4).map(row => row.id)).toEqual(['app:new', foreign, section, 'queue']);
     expect(profileHome(profile, rows)).toBe('/plugins/records/reports/queue~reports-org');
     expect(rows.find(row => row.id === 'queue')?.href).toBe('/plugins/records/desk/queue~desk-org');
     expect(rows.find(row => row.id === section)).toMatchObject({ label:'Monthly reports', group:'Reports', section:'provider',
