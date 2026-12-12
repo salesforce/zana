@@ -2687,7 +2687,12 @@ export class Bridge {
             this.diagramAbort.signal,
             AbortSignal.timeout(30_000),
           ]),
-          this.diagramRenderer,
+          async (source, signal) => {
+            const path = (await this.settings.get()).diagramBrowserPath;
+            return this.diagramRenderer(source, signal, {
+              executablePath: typeof path === "string" ? path : undefined,
+            });
+          },
           (message) => this.zcc.log.warn(message),
         );
         if (!allowed()) return;

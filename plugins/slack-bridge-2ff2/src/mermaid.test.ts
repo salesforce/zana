@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { JSDOM } from "jsdom";
 import puppeteer from "puppeteer";
-import { setup, body } from "../test/helpers.js";
+import { setup, body, identity } from "../test/helpers.js";
 import {
   renderMermaid,
   drawMermaid,
@@ -113,6 +113,35 @@ it("closes the browser on oversize images, uses a cache fallback, and blocks all
   expect(abort).toHaveBeenCalledTimes(1);
 });
 
+it("launches the configured browser path without the Chrome channel, and trims it", async () => {
+  const close = vi.fn(async () => {});
+  const page = {
+    setViewport: vi.fn(),
+    setRequestInterception: vi.fn(),
+    on: vi.fn(),
+    setContent: vi.fn(),
+    addScriptTag: vi.fn(),
+    evaluate: vi.fn(async () => ({ width: 10, height: 10 })),
+    screenshot: vi.fn(async () => Buffer.from("png")),
+  };
+  const launch = vi
+    .spyOn(puppeteer, "launch")
+    .mockResolvedValue({ newPage: async () => page, close } as any);
+  await renderMermaid(source, AbortSignal.timeout(1000), {
+    executablePath: "  /opt/chromium/chrome ",
+  });
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(launch).toHaveBeenCalledWith({
+    headless: true,
+    timeout: 15_000,
+    executablePath: "/opt/chromium/chrome",
+  });
+  launch.mockClear();
+  await renderMermaid(source, AbortSignal.timeout(1000), {
+    executablePath: "   ",
+  }).catch(() => {});
+  expect(launch.mock.calls[0]?.[0]).toMatchObject({ channel: "chrome" });
+});
 it("renders flowchart and sequence diagrams with real isolated Chromium and preserves PNG dimensions", async () => {
   for (const s of [
     source,
@@ -342,6 +371,45 @@ it("publishes one answer with one image and reuses the upload when the answer is
         a.blocks?.some((b: any) => b.type === "image"),
     ),
   ).toHaveLength(1);
+});
+
+it("passes the diagram browser path setting to the renderer, and nothing when unset", async () => {
+  for (const [value, expected] of [
+    ["/opt/chromium/chrome", "/opt/chromium/chrome"],
+    [undefined, undefined],
+    [42, undefined],
+  ] as const) {
+    const f = fixture();
+    await f.connect();
+    f.settings.get.mockResolvedValue({
+      appToken: "xapp-test",
+      botToken: "xoxb-test",
+      appId: identity.app,
+      diagramBrowserPath: value,
+    } as any);
+    f.bridge.config.routes[0].summaries = true;
+    await f.receive(body("Diagram please", "diagram-task"));
+    await f.bridge.tick();
+    await new Promise((r) => setImmediate(r));
+    const renderer = vi.fn(async () => png);
+    (f.bridge as any).diagramRenderer = renderer;
+    const previous = f.call.getMockImplementation()!;
+    f.call.mockImplementation(async (m, args) =>
+      m === "files.uploadDiagram"
+        ? { ok: true, file_id: ready.fileId, permalink: ready.permalink }
+        : previous(m, args),
+    );
+    await f.bridge.publish("th1", "p1", text);
+    for (let n = 0; n < 3; n++) {
+      (f.bridge as any).channelNext.clear();
+      await f.bridge.flush();
+    }
+    expect(renderer).toHaveBeenCalledWith(
+      source,
+      expect.any(AbortSignal),
+      { executablePath: expected },
+    );
+  }
 });
 
 async function imageFixture(reject: (args: any) => unknown) {
