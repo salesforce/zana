@@ -10,6 +10,7 @@ import { effectivePreviewRootsFor, openLocalPreviewFile } from './preview-root-p
 
 const LOOKUP_LIMIT = 50;
 const LOOKUP_TIMEOUT_MS = 5000;
+const PROJECT_LIBRARY_PREFIX = '.zcc/library';
 
 export type PreviewPathCandidateResult =
   | { kind: 'resolved'; path: string }
@@ -234,6 +235,12 @@ export async function resolveThreadPreviewPath(
     !isBare,
     isCaseInsensitive
   );
+  if (result.kind === 'not_found' && !requestedRel.startsWith(`${PROJECT_LIBRARY_PREFIX}/`)) {
+    // Notes are named relative to the library root (as `library_read` does), so a
+    // miss in the checkout falls back to the project library under the same root.
+    const libraryRel = `${PROJECT_LIBRARY_PREFIX}/${requestedRel}`;
+    if (await access.exists(libraryRel)) return { kind: 'resolved', path: libraryRel };
+  }
   return result.kind === 'not_found'
     ? {
         kind: 'not_found',

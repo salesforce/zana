@@ -13,6 +13,11 @@ import { MarkdownContent } from './MarkdownContent.js';
 beforeEach(() => { vi.resetAllMocks(); });
 afterEach(cleanup);
 
+const openNotice = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /show details/i }));
+  return screen.findByRole('status');
+};
+
 it('shows duplicate basename choices and opens only the selected path', async () => {
   h.resolve.mockResolvedValue({ kind: 'ambiguous', paths: ['docs/guide.md', 'examples/guide.md'] });
   render(<MarkdownFileLink token="guide.md" threadId="thread-1" />);
@@ -53,7 +58,8 @@ it('reports a missing path and retries after the file becomes available', async 
     .mockResolvedValueOnce({ kind: 'resolved', path: 'reports/missing.md' });
   render(<MarkdownFileLink token="reports/missing.md" threadId="thread-3" />);
   fireEvent.click(screen.getByRole('button', { name: 'Preview missing.md' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  await openNotice();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(h.open).toHaveBeenCalledWith('thread-3', 'reports/missing.md', null));
 });
 
@@ -62,9 +68,9 @@ it('renders resolver errors and permits retry', async () => {
     .mockResolvedValueOnce({ kind: 'not_found', path: 'guide.md' });
   render(<MarkdownFileLink token="guide.md" threadId="thread-4" />);
   fireEvent.click(screen.getByRole('button', { name: 'Preview guide.md' }));
-  expect((await screen.findByRole('status')).textContent).toContain('Host is offline');
+  expect((await openNotice()).textContent).toContain('Host is offline');
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect((await screen.findByRole('status')).textContent).toContain('Could not find guide.md');
+  expect((await openNotice()).textContent).toContain('Could not find guide.md');
 });
 
 it('preserves file URL anchors and resolves their normalized path', async () => {
@@ -168,7 +174,24 @@ it('renders checkedPath in not_found error message', async () => {
   h.resolve.mockResolvedValue({ kind: 'not_found', path: 'missing.md', checkedPath: '/work/missing.md' });
   render(<MarkdownFileLink token="missing.md" threadId="thread-err" />);
   fireEvent.click(screen.getByRole('button', { name: 'Preview missing.md' }));
-  expect((await screen.findByRole('status')).textContent).toContain('Could not find missing.md (checked /work/missing.md)');
+  expect(screen.queryByRole('status')).toBeNull();
+  expect((await openNotice()).textContent).toContain('Could not find missing.md (checked /work/missing.md)');
+});
+
+it('keeps the not-found message out of the sentence and closes it with Escape or Dismiss', async () => {
+  h.resolve.mockResolvedValue({ kind: 'not_found', path: 'findings/example-note.md' });
+  const view = render(<p>Saved as <MarkdownFileLink token="findings/example-note.md" threadId="thread-n" /> for later.</p>);
+  fireEvent.click(screen.getByRole('button', { name: 'Preview example-note.md' }));
+  const badge = await screen.findByRole('button', { name: /show details/i });
+  expect(view.container.querySelector('p')!.textContent).not.toContain('Could not find');
+  expect(badge.getAttribute('aria-expanded')).toBe('false');
+  await openNotice();
+  expect(badge.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.keyDown(badge, { key: 'Escape' });
+  expect(screen.queryByRole('status')).toBeNull();
+  await openNotice();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByRole('status')).toBeNull();
 });
 
 it.each(['ambiguous', 'incomplete'])('preserves line focus in %s choices', async (kind) => {

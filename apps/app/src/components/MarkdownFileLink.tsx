@@ -176,14 +176,34 @@ function ResolutionStatus({
       </span>
     );
   }
-  if (state.kind === 'error') {
-    return (
-      <span role="status">
-        {state.message} <button type="button" onClick={onRetry}>Try again</button>
-      </span>
-    );
-  }
+  if (state.kind === 'error') return <ResolutionErrorNotice message={state.message} onRetry={onRetry} />;
   return null;
+}
+
+/** A badge after the link; the message opens beside it so the sentence keeps reading as written. */
+function ResolutionErrorNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="inbox-md-file-notice" onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
+      <button
+        type="button"
+        className="inbox-md-file-notice-badge"
+        aria-label="File could not be opened: show details"
+        aria-expanded={open}
+        title="File could not be opened"
+        onClick={() => setOpen((value) => !value)}
+      >!</button>
+      {open ? (
+        <span role="status" className="inbox-md-file-notice-pop">
+          <span className="inbox-md-file-notice-text">{message}</span>
+          <span className="inbox-md-file-notice-actions">
+            <button type="button" onClick={onRetry}>Try again</button>
+            <button type="button" onClick={() => setOpen(false)}>Dismiss</button>
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 export function MarkdownFileLink({
