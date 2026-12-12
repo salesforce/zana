@@ -8864,19 +8864,25 @@ function createWindow(projectId?: string, repairOnly = false, options: {
   // its own entry in a capped record, and thread view windows share one entry.
   // Project windows open at the default size.
   if (useMainBounds || viewKey || threadView) {
+    const getDisplays = () => ({ displays: screen.getAllDisplays(), primary: screen.getPrimaryDisplay() });
+    const viewInitialBounds = viewGeometry?.bounds
+      ? { ...viewGeometry.bounds, ...(viewGeometry.displayId !== undefined ? { displayId: viewGeometry.displayId } : {}) }
+      : undefined;
     const controller = threadView
       ? createBoundsStateController({
           win,
-          initialBounds: viewGeometry?.bounds,
+          initialBounds: viewInitialBounds,
           initialMaximized: viewGeometry?.maximized,
+          getDisplays,
           write: (state) =>
             store.setConfig({ threadViewWindowBounds: writeThreadViewBounds(store.getConfig().threadViewWindowBounds, state) })
         })
       : viewKey
       ? createBoundsStateController({
           win,
-          initialBounds: viewGeometry?.bounds,
+          initialBounds: viewInitialBounds,
           initialMaximized: viewGeometry?.maximized,
+          getDisplays,
           // Read-modify-write in one synchronous turn, so writes cannot interleave.
           write: (state) =>
             store.setConfig({
@@ -8890,9 +8896,10 @@ function createWindow(projectId?: string, repairOnly = false, options: {
         })
       : createBoundsStateController({
           win,
-          initialBounds: restored.bounds,
+          initialBounds: { ...restored.bounds, displayId: restored.displayId },
           initialMaximized: config.windowMaximized,
           restorePending: true,
+          getDisplays,
           write: (state) => store.setConfig(state)
         });
     boundsControllers.set(win.id, controller);

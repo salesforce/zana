@@ -556,6 +556,7 @@ function normalizeBounds(
   const next: AppConfig['windowBounds'] = { width, height };
   if (typeof bounds.x === 'number' && Number.isFinite(bounds.x)) next.x = Math.round(bounds.x);
   if (typeof bounds.y === 'number' && Number.isFinite(bounds.y)) next.y = Math.round(bounds.y);
+  if (typeof bounds.displayId === 'number' && Number.isSafeInteger(bounds.displayId)) next.displayId = bounds.displayId;
   return next;
 }
 

@@ -1,10 +1,20 @@
 import type { AppConfig } from '@zana-ai/zcc-domain/product';
 
-export type WindowBounds = Required<NonNullable<AppConfig['windowBounds']>>;
+export type WindowBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 export type DisplayWorkArea = {
   id: number;
   workArea: WindowBounds;
+};
+
+export type DisplaySnapshot = {
+  displays: DisplayWorkArea[];
+  primary: DisplayWorkArea;
 };
 
 export type RestoredWindowState = {
@@ -12,6 +22,7 @@ export type RestoredWindowState = {
   minWidth: number;
   minHeight: number;
   maximized: boolean;
+  displayId: number;
 };
 
 const DEFAULT_BOUNDS: WindowBounds = { width: 1400, height: 900, x: 0, y: 0 };
@@ -24,25 +35,50 @@ function overlap(a: WindowBounds, b: WindowBounds): number {
   return width * height;
 }
 
-function contains(area: WindowBounds, bounds: WindowBounds): boolean {
-  return (
-    bounds.x >= area.x &&
-    bounds.y >= area.y &&
-    bounds.x + bounds.width <= area.x + area.width &&
-    bounds.y + bounds.height <= area.y + area.height
-  );
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
 }
 
-function normalDisplay(
+function sameBounds(a: WindowBounds, b: WindowBounds): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function toWindowBounds(saved: AppConfig['windowBounds'] | undefined): WindowBounds | undefined {
+  return saved && saved.x !== undefined && saved.y !== undefined
+    ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
+    : undefined;
+}
+
+function selectDisplay(
   bounds: WindowBounds | undefined,
+  savedDisplayId: number | undefined,
   displays: DisplayWorkArea[],
   primary: DisplayWorkArea
 ): DisplayWorkArea {
+  if (savedDisplayId !== undefined) {
+    const matched = displays.find((display) => display.id === savedDisplayId);
+    if (matched) return matched;
+  }
   if (!bounds) return primary;
   return displays.reduce(
     (best, display) => (overlap(bounds, display.workArea) > overlap(bounds, best.workArea) ? display : best),
     primary
   );
+}
+
+function fitToWorkArea(saved: AppConfig['windowBounds'] | undefined, area: WindowBounds): WindowBounds {
+  const width = Math.min(saved?.width ?? DEFAULT_BOUNDS.width, area.width);
+  const height = Math.min(saved?.height ?? DEFAULT_BOUNDS.height, area.height);
+  const rect = toWindowBounds(saved);
+  if (!rect || overlap(rect, area) === 0) {
+    return { x: area.x, y: area.y, width, height };
+  }
+  return {
+    x: clamp(rect.x, area.x, area.x + area.width - width),
+    y: clamp(rect.y, area.y, area.y + area.height - height),
+    width,
+    height
+  };
 }
 
 /** Select a visible display, then fit saved dimensions and position to its work area. */
@@ -52,28 +88,19 @@ export function restoreWindowState(
   displays: DisplayWorkArea[],
   primary: DisplayWorkArea
 ): RestoredWindowState {
-  const normalized = saved && saved.x !== undefined && saved.y !== undefined
-    ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
+  const normalized = toWindowBounds(saved);
+  const savedDisplayId = typeof saved?.displayId === 'number' && Number.isSafeInteger(saved.displayId)
+    ? saved.displayId
     : undefined;
-  const display = normalDisplay(normalized, displays, primary);
+  const display = selectDisplay(normalized, savedDisplayId, displays, primary);
   const area = display.workArea;
-  const width = Math.min(normalized?.width ?? DEFAULT_BOUNDS.width, area.width);
-  const height = Math.min(normalized?.height ?? DEFAULT_BOUNDS.height, area.height);
-  const candidate: WindowBounds = {
-    x: normalized?.x ?? area.x,
-    y: normalized?.y ?? area.y,
-    width,
-    height
-  };
-  const bounds = contains(area, candidate)
-    ? candidate
-    : { x: area.x, y: area.y, width, height };
   return {
-    bounds,
+    bounds: fitToWorkArea(saved, area),
     // Electron must not force dimensions larger than a small display's work area.
     minWidth: Math.min(MIN_WIDTH, area.width),
     minHeight: Math.min(MIN_HEIGHT, area.height),
-    maximized: maximized === true
+    maximized: maximized === true,
+    displayId: display.id
   };
 }
 
@@ -87,10 +114,11 @@ export type BoundsWindow = {
   unmaximize(): void;
   setBounds(bounds: WindowBounds): void;
   getNormalBounds(): WindowBounds;
+  getBounds?: () => WindowBounds;
 };
 
 export type BoundsStateController = {
-  restore(state: Pick<RestoredWindowState, 'bounds' | 'maximized'>): void;
+  restore(state: Pick<RestoredWindowState, 'bounds' | 'maximized'> & { displayId?: number }): void;
   scheduleBounds(): void;
   beginFullscreenTransition(): void;
   endFullscreenTransition(): void;
@@ -105,6 +133,7 @@ export function createBoundsStateController(options: {
   initialMaximized?: boolean;
   /** Ignore native startup events until ready-to-show applies the saved state. */
   restorePending?: boolean;
+  getDisplays?: () => DisplaySnapshot;
   write: (state: Pick<AppConfig, 'windowBounds' | 'windowMaximized'>) => void;
   delayMs?: number;
 }): BoundsStateController {
@@ -116,6 +145,28 @@ export function createBoundsStateController(options: {
   let fullscreenTransition = false;
   let restoring = options.restorePending === true;
   let maximized = options.initialMaximized ?? options.win.isMaximized();
+
+  const withDisplay = (rect: WindowBounds): NonNullable<AppConfig['windowBounds']> => {
+    const snapshot = options.getDisplays?.();
+    if (!snapshot) return rect;
+    const display = selectDisplay(rect, undefined, snapshot.displays, snapshot.primary);
+    return { ...rect, displayId: display.id };
+  };
+
+  const syncMaximizedDisplay = (): boolean => {
+    // Drop any queued normal-move geometry so a subsequent flush cannot
+    // overwrite the display captured for a maximized/zoomed window.
+    pendingBounds = undefined;
+    if (options.win.isDestroyed() || !options.getDisplays || !options.win.getBounds) return false;
+    const snapshot = options.getDisplays();
+    const display = selectDisplay(options.win.getBounds(), undefined, snapshot.displays, snapshot.primary);
+    const currentRect = toWindowBounds(bounds);
+    const fitted = fitToWorkArea(bounds, display.workArea);
+    if (bounds?.displayId === display.id && currentRect && sameBounds(currentRect, fitted)) return false;
+    bounds = { ...fitted, displayId: display.id };
+    boundsDirty = true;
+    return true;
+  };
 
   const flush = () => {
     if (timer) {
@@ -138,11 +189,16 @@ export function createBoundsStateController(options: {
       restoring ||
       fullscreenTransition ||
       options.win.isMinimized() ||
-      maximized ||
-      options.win.isMaximized() ||
       options.win.isFullScreen()
     ) return;
-    pendingBounds = options.win.getNormalBounds();
+    if (maximized || options.win.isMaximized()) {
+      if (syncMaximizedDisplay()) {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(flush, options.delayMs ?? 400);
+      }
+      return;
+    }
+    pendingBounds = withDisplay(options.win.getNormalBounds());
     boundsDirty = true;
     if (timer) clearTimeout(timer);
     timer = setTimeout(flush, options.delayMs ?? 400);
@@ -159,7 +215,7 @@ export function createBoundsStateController(options: {
       restoring = true;
       if (timer) clearTimeout(timer);
       timer = null;
-      bounds = state.bounds;
+      bounds = state.displayId !== undefined ? { ...state.bounds, displayId: state.displayId } : state.bounds;
       pendingBounds = undefined;
       boundsDirty = false;
       maximizedDirty = false;
@@ -167,6 +223,10 @@ export function createBoundsStateController(options: {
       try {
         options.win.unmaximize();
         options.win.setBounds(state.bounds);
+        // Moving across displays with different scale factors can drift on the first call.
+        if (options.win.getBounds && !sameBounds(options.win.getBounds(), state.bounds)) {
+          options.win.setBounds(state.bounds);
+        }
         if (state.maximized) options.win.maximize();
       } finally {
         restoring = false;
@@ -176,7 +236,7 @@ export function createBoundsStateController(options: {
     beginFullscreenTransition() {
       if (restoring) return;
       if (!options.win.isDestroyed()) {
-        bounds = options.win.getNormalBounds();
+        bounds = withDisplay(options.win.getNormalBounds());
         pendingBounds = undefined;
         boundsDirty = true;
       }
@@ -197,6 +257,7 @@ export function createBoundsStateController(options: {
         if (timer) clearTimeout(timer);
         timer = null;
         pendingBounds = undefined;
+        syncMaximizedDisplay();
       }
       flush();
     },
@@ -208,6 +269,7 @@ export function createBoundsStateController(options: {
       } else if (!options.win.isDestroyed() && options.win.isMaximized()) {
         maximized = true;
         maximizedDirty = true;
+        syncMaximizedDisplay();
       }
       flush();
     },

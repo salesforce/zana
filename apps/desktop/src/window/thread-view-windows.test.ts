@@ -75,6 +75,22 @@ describe('thread window geometry', () => {
     expect(writeThreadViewBounds(undefined, { windowMaximized: false })).toEqual({});
   });
 
+  it('round-trips displayId through thread window geometry writes and reads', () => {
+    const saved = writeThreadViewBounds(undefined, {
+      windowBounds: { x: -300, y: -1200, width: 1100, height: 750, displayId: 20 },
+      windowMaximized: true
+    });
+    expect(readThreadViewBounds(saved)).toEqual({
+      bounds: { x: -300, y: -1200, width: 1100, height: 750, displayId: 20 },
+      maximized: true
+    });
+    const toggled = writeThreadViewBounds(saved, { windowMaximized: false });
+    expect(readThreadViewBounds(toggled)).toEqual({
+      bounds: { x: -300, y: -1200, width: 1100, height: 750, displayId: 20 },
+      maximized: false
+    });
+  });
+
   it('steps a new window off open ones at the same spot', () => {
     const step = THREAD_VIEW_CASCADE_PX;
     expect(cascadeThreadViewPosition({ x: 10, y: 20 }, [])).toEqual({ x: 10, y: 20 });
