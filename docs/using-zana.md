@@ -381,7 +381,7 @@ can open the panel with a draft so you can review the prompt before sending it.
 Open **Bots** in the sidebar and choose **New bot** to set up a personal assistant.
 Select a bot in the sidebar to open **Home**, its ongoing conversation. Send a message, file, or image to start a discussion. Click the reply count to read or respond in the side panel. On a post with no replies, use **Reply in thread** to start one.
 
-A discussion uses its local provider’s permission settings. Its background jobs and routine results return to that discussion. Independent updates and reminders delivered to Home appear as separate posts.
+A discussion uses its local provider’s permission settings. Its background jobs and routine results return to that discussion. In Home, a new finding starts a post, and recognized updates to that finding arrive as replies without opening the side panel. Monitoring checks stay quiet when nothing changes. Scheduled reminders and requested reports still arrive as separate posts. See [Routine updates](help/bot-conversations.md#routine-updates).
 
 On the bot’s **Overview** tab, find **Routines**. Set a one-time reminder or use an explicit time zone for recurring
 work. Fixed reminders run without an AI turn. Start a turn in a topic before

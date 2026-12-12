@@ -12,7 +12,7 @@ it('settles a disabled one-time AI schedule after restart and replays an unackno
     visible.set(requestId, text);
     if (send.mock.calls.length === 1) throw new Error('Lost acknowledgement');
   });
-  const output = vi.fn(async () => ({ output: 'The meeting brief is ready.' }));
+  const output = vi.fn(async () => ({ output: 'FINDING: meeting\nThe meeting brief is ready.' }));
   const archive = vi.fn(async ({ threadId }: { threadId: string }) => ({ id: threadId }));
   const { zcc } = createFakePluginHost({ pluginId: 'bots', postThreadMessageOnce: send, threadOutput: output,
     archiveThread: archive, getThread: async ({ threadId }) => ({ id: threadId, status: 'idle',
@@ -34,7 +34,8 @@ it('settles a disabled one-time AI schedule after restart and replays an unackno
   await first.store.warm();
   await first.service.tick();
   expect(visible.size).toBe(1);
-  expect(await first.store.jobs('secretary')).toMatchObject([{ pendingResult: { threadId: 'home-a' } }]);
+  expect(await first.store.jobs('secretary')).toMatchObject([{ pendingResult: { threadId: 'home-a', finding: { key: 'meeting' } } }]);
+  expect((await first.store.get('secretary'))!.routines[0]!.findings).toBeUndefined();
   await first.store.setMainThread('secretary', 'home-b');
 
   const restarted = runtime();
@@ -47,6 +48,7 @@ it('settles a disabled one-time AI schedule after restart and replays an unackno
   expect(archive).toHaveBeenCalledTimes(1);
   await restarted.store.markRoutineRun('secretary', 'brief', at, 'running', { threadId: 'worker' });
   expect((await restarted.store.get('secretary'))!.routines[0]).toMatchObject({
-    enabled: false, lastResult: 'The meeting brief is ready.', runs: [{ status: 'posted', threadId: 'worker' }]
+    enabled: false, lastResult: 'The meeting brief is ready.', runs: [{ status: 'posted', threadId: 'worker' }],
+    findings: [{ key: 'meeting', homeId: 'home-a', deliveryHash: expect.stringMatching(/^[0-9a-f]{64}$/) }]
   });
 });

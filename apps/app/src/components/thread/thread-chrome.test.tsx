@@ -862,7 +862,7 @@ describe('expandable row and chips', () => {
 
     const css = readSourceText(fileURLToPath(new URL('../../styles/global.css', import.meta.url)));
     expect(css).toContain('.thread-detail-split {');
-    expect(css).toContain('.thread-detail-view.is-secondary-maximized .thread-detail-main {\n  display: none;');
+    expect(css).toContain('.thread-detail-view.is-secondary-maximized > .thread-detail-split > :is(.thread-tool-main, .thread-tool-main--legacy) > .thread-detail-main {\n  display: none;');
     expect(css).toContain('.thread-detail-view.is-secondary-open:not(.is-secondary-maximized) .thread-detail-split');
     expect(css).toContain('.agent-terminal-modal > .modal-header');
   });

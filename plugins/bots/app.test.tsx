@@ -693,7 +693,7 @@ it('labels quiet, running, posted and failed routine runs', async () => {
   route({ list: () => [{ ...scout, routines: [{ ...scout.routines[0], runs }] }], jobs: () => [] });
   render(<BotsPanel />);
   const digest = await screen.findByRole('group', { name: 'Digest' });
-  for (const label of ['Running', 'Nothing new · not posted', 'Posted to main chat', 'Failed · boom', 'AI prompt delivered']) {
+  for (const label of ['Running', 'Nothing new · not posted', 'Posted to conversation', 'Failed · boom', 'AI prompt delivered']) {
     expect(digest.textContent).toContain(label);
   }
   await screen.findByText('Recent activity');
