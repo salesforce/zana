@@ -51,6 +51,10 @@ function splitFileLine(href: string): { path: string; lineNumber: number | null 
  * fail decoding and are classified as invalid targets.
  */
 function decodeFilePath(raw: string): string | null {
+  // The Markdown parser percent-encodes backslashes in link destinations, so a
+  // Windows path written as C:\a\b.md arrives as C:%5Ca%5Cb.md. Restore them
+  // only under a drive prefix; %5C elsewhere stays rejected (POSIX names).
+  if (/^\/?[a-z]:%5c/iu.test(raw)) raw = raw.replace(/%5c/giu, '\\');
   if (/[\u0000-\u001f\u007f?]/u.test(raw) || /%2f|%5c/iu.test(raw)) return null;
   const path = decodeURIComponent(raw);
   if (/[\u0000-\u001f\u007f]/u.test(path)) return null;

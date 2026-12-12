@@ -34,7 +34,35 @@ it.each([
   await waitFor(() => expect(h.open).toHaveBeenCalledWith('t1', 'docs/guide.md', line));
 });
 
-it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }])(
+// The Markdown parser percent-encodes backslashes in link destinations (C:\a becomes C:%5Ca),
+// so Windows backslash paths reach the classifier encoded.
+it.each([
+  [String.raw`C:\Users\me\My%20Project\notes.md`, 'C:/Users/me/My Project/notes.md', null],
+  [String.raw`<C:\Users\me\My Project\notes.md>`, 'C:/Users/me/My Project/notes.md', null],
+  [String.raw`C:\Users\me\My%20Project\notes.md:12`, 'C:/Users/me/My Project/notes.md', 12],
+  [String.raw`C:\Users\me\My%20Project\notes.md#L7`, 'C:/Users/me/My Project/notes.md', 7],
+  ['C:/Users/me/My%20Project/notes.md', 'C:/Users/me/My Project/notes.md', null],
+  ['<C:/Users/me/My Project/notes.md>', 'C:/Users/me/My Project/notes.md', null],
+  ['file:///C:/Users/me/My%20Project/notes.md', 'C:/Users/me/My Project/notes.md', null],
+  [String.raw`C:\Users\me\outside\notes.md`, 'C:/Users/me/outside/notes.md', null]
+])('previews rendered Windows backslash link %s', async (destination, path, line) => {
+  h.resolve.mockResolvedValue({ kind: 'resolved', path: 'notes.md' });
+  render(<MarkdownContent text={`[Notes](${destination})`} threadId="t1" projectId="p1" />);
+  expect(fireEvent.click(screen.getByRole('link'))).toBe(false);
+  expect(h.resolve).toHaveBeenCalledWith('t1', { path, hints: [], projectId: 'p1' });
+  await waitFor(() => expect(h.open).toHaveBeenCalledWith('t1', 'notes.md', line));
+});
+
+it.each([
+  'C:/Users/me/../notes.md', 'C:/Users/me/%2e%2e/notes.md', 'C:/Users/me/a%2fb.md', 'C:/Users/me/a%5Cb.md'
+])('still rejects traversal and encoded separators in %s', (destination) => {
+  render(<MarkdownContent text={`[Notes](<${destination}>)`} threadId="t1" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
+  expect(screen.getByRole('status').textContent).toMatch(/cannot preview/i);
+  expect(h.resolve).not.toHaveBeenCalled();
+});
+
+it.each([{ ctrlKey: true },{ metaKey: true }, { shiftKey: true }, { altKey: true }])(
   'keeps modifier activation in file preview: %o', async (modifiers) => {
     h.resolve.mockResolvedValue({ kind: 'resolved', path: 'docs/guide.md' });
     render(<MarkdownContent text="[Guide](D:/repo/guide.md)" threadId="t1" />);
