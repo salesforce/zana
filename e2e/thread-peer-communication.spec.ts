@@ -68,7 +68,7 @@ exec cat > .peer-cli-input
     const approve = async (id: string, cli = false) => {
       await navigate(id);
       await stubNativeDialogs(app.electron, [1]);
-      await reviews.getByRole('button', { name: cli ? 'Deliver to CLI Agent' : 'Deliver to thread' }).click();
+      await reviews.getByRole('button', { name: cli ? 'Deliver to CLI Agent' : 'Review and deliver…' }).click();
     };
     await window.evaluate(() => { history.pushState({}, '', '/settings/experimental'); dispatchEvent(new PopStateEvent('popstate')); });
     const flag = window.getByRole('switch', { name: 'Enable thread communication' });
