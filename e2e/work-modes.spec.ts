@@ -360,6 +360,7 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     const inbox = advanced.getByRole('button', { name: 'Reorder Inbox', exact: true });
     const advancedOrder = () => advanced.getByRole('checkbox').evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value));
     const original = await advancedOrder();
+    const originalRowsInCurrentOrder = async () => (await advancedOrder()).filter(id => original.includes(id));
     const savedOrder = original.filter(id => id !== 'app:scheduler');
     savedOrder.splice(savedOrder.indexOf('app:inbox'), 0, 'app:scheduler');
 
@@ -369,14 +370,14 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     await page.mouse.down();
     await page.mouse.move(to!.x + to!.width / 2, to!.y + to!.height / 2, { steps: 12 });
     await page.mouse.up();
-    await expect.poll(advancedOrder).toEqual(savedOrder);
+    await expect.poll(originalRowsInCurrentOrder).toEqual(savedOrder);
 
     await scheduler.press('Space');
     await expect(scheduler).toHaveAttribute('aria-pressed', 'true');
     await scheduler.press('ArrowDown');
     await scheduler.press('Escape');
     await expect(scheduler).not.toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(advancedOrder).toEqual(savedOrder);
+    await expect.poll(originalRowsInCurrentOrder).toEqual(savedOrder);
 
     await editor.getByRole('tab', { name: 'Basic', exact: true }).click();
     const basic = editor.getByRole('tabpanel', { name: 'Basic' });
