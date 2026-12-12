@@ -99,9 +99,17 @@ export default async function plugin(zcc: ZccPluginApi) {
   const credentialKey = (values: Record<string, unknown>) =>
     JSON.stringify([values.appId, values.appToken, values.botToken]);
   let lastCredentials: string | undefined;
-  void settings.get().then((values) => {
-    lastCredentials ??= credentialKey(values);
-  });
+  // A failed baseline read is not fatal: with no baseline the first change counts as a credential change and reconnects.
+  void settings
+    .get()
+    .then((values) => {
+      lastCredentials ??= credentialKey(values);
+    })
+    .catch((error) => {
+      zcc.log.warn(
+        `Could not read initial settings: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
+    });
   settings.onChange((next) => {
     const key = credentialKey(next);
     const changed = lastCredentials !== key;

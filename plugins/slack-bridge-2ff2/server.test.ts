@@ -447,3 +447,32 @@ it("offers the diagram browser path in direct setup and reconnects only when cre
     await f.close();
   }
 });
+
+it("starts when the initial settings read fails and reconnects on the first credential change", async () => {
+  const f = setup();
+  await f.zcc.storage.kv.set("directSetup", true);
+  const original = f.zcc.settings.define.bind(f.zcc.settings);
+  const define = vi.spyOn(f.zcc.settings, "define");
+  const warn = vi.spyOn(f.zcc.log, "warn");
+  const disconnect = vi.spyOn(Bridge.prototype, "disconnect");
+  try {
+    let first = true;
+    define.mockImplementation((descriptors) => {
+      const handle = original(descriptors);
+      if (!first) return handle;
+      first = false;
+      return { ...handle, get: vi.fn().mockRejectedValueOnce(new Error("store unavailable")).mockImplementation(() => handle.get()) };
+    });
+    await plugin(f.zcc);
+    await new Promise((r) => setImmediate(r));
+    expect(warn).toHaveBeenCalledWith("Could not read initial settings: store unavailable");
+    disconnect.mockClear();
+    (f.harness as any).setSettings({ appId: "A123456", appToken: "xapp-1", botToken: "xoxb-1" });
+    await new Promise((r) => setImmediate(r));
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  } finally {
+    disconnect.mockRestore();
+    await (f.harness as any).dispose();
+    await f.close();
+  }
+});
