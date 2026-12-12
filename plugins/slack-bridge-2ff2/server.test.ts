@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createHmac, randomBytes } from "node:crypto";
 import plugin from "./server.ts";
 import { setup } from "./test/helpers.js";
+import { Bridge } from "./src/bridge.js";
 describe("plugin registration", () => {
   it("registers local Connect activation, authenticated ingress and revocation without exposing the grant", async () => {
     const f = setup();
@@ -35,7 +36,9 @@ describe("plugin registration", () => {
     try {
       await plugin(f.zcc);
       const h = f.harness as any;
-      expect(define).toHaveBeenLastCalledWith({});
+      expect(define).toHaveBeenLastCalledWith({
+      diagramBrowserPath: expect.objectContaining({ type: "string" }),
+    });
       expect((await h.callRpc("snapshot")).directSetup).toBe(false);
       expect(await h.callRpc("enableDirectSetup")).toBeNull();
       expect((await h.callRpc("snapshot")).directSetup).toBe(true);
@@ -59,7 +62,9 @@ describe("plugin registration", () => {
       });
       expect(JSON.stringify(snapshot)).not.toContain(key);
       expect(snapshot.directSetup).toBe(false);
-      expect(define).toHaveBeenLastCalledWith({});
+      expect(define).toHaveBeenLastCalledWith({
+      diagramBrowserPath: expect.objectContaining({ type: "string" }),
+    });
       expect(await h.callRpc("enableDirectSetup")).toMatchObject({
         bridgeError: expect.stringContaining("Unlink"),
       });
@@ -97,7 +102,9 @@ describe("plugin registration", () => {
       });
       await h.callRpc("unlinkConnect");
       expect((await h.callRpc("snapshot")).connect.linked).toBe(false);
-      expect(define).toHaveBeenLastCalledWith({});
+      expect(define).toHaveBeenLastCalledWith({
+      diagramBrowserPath: expect.objectContaining({ type: "string" }),
+    });
       expect(await f.zcc.storage.kv.get("directSetup")).toBe(false);
     } finally {
       await (f.harness as any).dispose();
@@ -260,7 +267,9 @@ it("does not reactivate legacy app credentials after the operator chose the acco
   const define = vi.spyOn(f.zcc.settings, "define");
   try {
     await plugin(f.zcc);
-    expect(define).toHaveBeenLastCalledWith({});
+    expect(define).toHaveBeenLastCalledWith({
+      diagramBrowserPath: expect.objectContaining({ type: "string" }),
+    });
     expect((await (f.harness as any).callRpc("snapshot")).directSetup).toBe(
       false,
     );
@@ -403,6 +412,38 @@ it("requires the updated core before granting report-inbox access", async () => 
     ).resolves.toMatchObject({ bridgeError: expect.stringMatching(/Update Zana/) });
   } finally {
     await f.harness.dispose();
+    await f.close();
+  }
+});
+
+it("offers the diagram browser path in direct setup and reconnects only when credentials change", async () => {
+  const f = setup();
+  await f.zcc.storage.kv.set("directSetup", true);
+  const define = vi.spyOn(f.zcc.settings, "define");
+  const disconnect = vi.spyOn(Bridge.prototype, "disconnect");
+  try {
+    await plugin(f.zcc);
+    const descriptors = define.mock.calls.at(-1)![0];
+    expect(Object.keys(descriptors).sort()).toEqual([
+      "appId",
+      "appToken",
+      "botToken",
+      "diagramBrowserPath",
+    ]);
+    const h = f.harness as any;
+    const creds = { appId: "A123456", appToken: "xapp-1", botToken: "xoxb-1" };
+    h.setSettings(creds);
+    await new Promise((r) => setImmediate(r));
+    disconnect.mockClear();
+    h.setSettings({ ...creds, diagramBrowserPath: "/opt/chromium/chrome" });
+    await new Promise((r) => setImmediate(r));
+    expect(disconnect).not.toHaveBeenCalled();
+    h.setSettings({ ...creds, botToken: "xoxb-2", diagramBrowserPath: "/opt/chromium/chrome" });
+    await new Promise((r) => setImmediate(r));
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  } finally {
+    disconnect.mockRestore();
+    await (f.harness as any).dispose();
     await f.close();
   }
 });

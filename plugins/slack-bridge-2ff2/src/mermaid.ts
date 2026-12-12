@@ -73,6 +73,7 @@ export function diagramSources(d: Pick<Delivery, "text" | "result">): string[] {
 export async function renderMermaid(
   source: string,
   signal: AbortSignal,
+  options: { executablePath?: string } = {},
 ): Promise<Buffer> {
   if (
     source.length > 6000 ||
@@ -83,9 +84,14 @@ export async function renderMermaid(
     throw new Error("Unsupported diagram content.");
   signal.throwIfAborted();
   const { default: puppeteer } = await import("puppeteer");
-  const browser = await puppeteer
-    .launch({ headless: true, timeout: 15_000, channel: "chrome" })
-    .catch(() => puppeteer.launch({ headless: true, timeout: 15_000 }));
+  // The plugin worker gets an allowlisted environment, so PUPPETEER_EXECUTABLE_PATH is not visible here. An explicit
+  // path from the plugin setting takes its place; without one, use installed Chrome, then Puppeteer's own cache.
+  const executablePath = options.executablePath?.trim();
+  const browser = await (executablePath
+    ? puppeteer.launch({ headless: true, timeout: 15_000, executablePath })
+    : puppeteer
+        .launch({ headless: true, timeout: 15_000, channel: "chrome" })
+        .catch(() => puppeteer.launch({ headless: true, timeout: 15_000 })));
   const close = () => {
     void browser.close().catch(() => {});
   };
