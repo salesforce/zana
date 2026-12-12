@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { captureStablePluginToolApprovalIdentity, isPluginToolApprovalScopeLive, parsePluginApprovalBinding, parsePluginToolApprovalRequest, type PluginApprovalResult, type PluginToolApprovalIdentity, type PluginToolApprovalRequest, type PluginToolApprovalScope } from '../http/plugin-approval-proof.js';
 import { validatePluginHostValue } from './plugin-host-rpc.js';
 import { searchPluginInbox, readPluginInbox } from './plugin-inbox.js';
-import { completePluginAssistant } from './plugin-assistant.js';
+import { assistantModels, completePluginAssistant } from './plugin-assistant.js';
 import {
   isProjectIcon,
   spawnEnvironmentChoiceSchema,
@@ -952,6 +952,7 @@ export function createPluginApi(
         }
       },
       assistant: {
+        models: [...assistantModels],
         complete: async (args) => {
           assertLive();
           if (!options?.productContext) throw new Error('zcc.sdk is not available in this runtime');

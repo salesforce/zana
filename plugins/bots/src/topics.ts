@@ -14,7 +14,7 @@ export function topicTitle(value: unknown): string {
 }
 
 /** The host marks a Project local only when its default checkout is on the primary machine. */
-async function localTarget(sdk: Sdk, projectId: string, hostId?: string) {
+export async function localTarget(sdk: Sdk, projectId: string, hostId?: string) {
   const project = (await sdk.projects.list()).find(row => row.id === projectId);
   if (project && project.local === undefined) {
     throw new BotValidationError('Update Zana to verify this Project’s local machine before starting a topic.');
@@ -46,7 +46,7 @@ export async function recoverTopics(sdk: Sdk, pluginId: string, store: BotStore,
 }
 
 /** Caller serializes creation with bot edits/deletion and all other creates for this bot. */
-export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, bot: Bot, requestId: unknown, title: string, now: number, root?: BotTopic['root'], deferRoot = false, replyTarget?: { projectId: string; hostId?: string }) {
+export async function createTopic(sdk: Sdk, pluginId: string, store: BotStore, bot: Bot, requestId: unknown, title: string, now: number, root?: BotTopic['root'], deferRoot = false, replyTarget?: { projectId: string; hostId?: string; permissionMode?: 'accept-edits' | 'full'; agentContext?: string }) {
   if (typeof requestId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(requestId)) {
     throw new BotValidationError('A topic request ID must be a UUID.');
   }

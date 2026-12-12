@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
 import type { PluginApprovalRequest } from '@zana-ai/zcc-server/http/plugin-approval-proof';
+import type { EffectiveTheme } from './window-theme.js';
 
 /**
  * The approval sheet main draws for a plugin's own button (Publish, Activate).
@@ -11,7 +12,8 @@ import type { PluginApprovalRequest } from '@zana-ai/zcc-server/http/plugin-appr
  * frame, even to its own hash, so a URL answer never arrives.
  */
 export const APPROVAL_SHEET_TITLE = 'Zana approval';
-const SHEET_WIDTH = 480;
+const SHEET_WIDTH = 520;
+const PANEL = { dark: '#242424', light: '#f0f3f6' };
 /** The sheet closes itself after this, before the token window would matter. */
 export const APPROVAL_SHEET_TIMEOUT_MS = 5 * 60_000;
 /** Approve stays off this long after the sheet gains focus. */
@@ -21,6 +23,8 @@ export interface ApprovalSheetView {
   /** The requesting plugin's display name, from main's own plugin list. */
   pluginName: string;
   request: PluginApprovalRequest;
+  theme?: EffectiveTheme;
+  workArea?: { width: number; height: number };
 }
 
 export type ApprovalSheetOutcome = { kind: 'approved'; typed: string } | { kind: 'cancelled' };
@@ -40,12 +44,7 @@ export function approvalSheetHtml(view: ApprovalSheetView, nonce: string): strin
   const { request } = view;
   const { binding } = request;
   const danger = request.tone === 'danger';
-  const rows: Array<[string, string]> = [
-    ['Action', `<code>${escapeHtml(binding.action)}</code>`],
-    ['Target', escapeHtml(binding.targetLabel)],
-    ['Applies to', escapeHtml(binding.subject)]
-  ];
-  if (binding.revision) rows.push(['Revision', revisionCell(binding.revision)]);
+  const theme = view.theme === 'light' ? 'light' : 'dark';
   const details = request.details?.length
     ? `<ul class="details">${request.details.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>`
     : '';
@@ -55,39 +54,68 @@ export function approvalSheetHtml(view: ApprovalSheetView, nonce: string): strin
     : '';
   const expected = JSON.stringify(binding.confirmText ?? '').replace(/</g, '\\u003c');
   return `<!doctype html>
-<html><head><meta charset="utf-8">
+<html lang="en" data-theme="${theme}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
 <title>${APPROVAL_SHEET_TITLE}</title>
 <style nonce="${nonce}">
-:root { color-scheme: light dark; --fg: #1d1d1f; --muted: #6e6e73; --line: rgba(0,0,0,.12); --bg: #fff; --accent: #0a66d8; --danger: #c62828; }
-@media (prefers-color-scheme: dark) { :root { --fg: #f2f2f2; --muted: #a1a1a6; --line: rgba(255,255,255,.14); --bg: #1e1e20; --accent: #4c9bff; --danger: #ff5a52; } }
+:root { color-scheme: dark; --bg-elevated: ${PANEL.dark}; --bg-panel: #1e1e1e; --bg-hover: #2a2a2a; --border: #3a3a3a; --text-primary: #e6edf3; --text-muted: #a1abb6; --accent-blue: #2f81f7; --danger: #cf222e; }
+:root[data-theme="light"] { color-scheme: light; --bg-elevated: ${PANEL.light}; --bg-panel: #fff; --bg-hover: #e6ebf1; --border: #d8dee4; --text-primary: #1f2328; --text-muted: #57606a; --accent-blue: #0969da; }
 * { box-sizing: border-box; }
-body { margin: 0; padding: 28px 26px 26px; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
-.who { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 4px; }
-h1 { font-size: 15px; margin: 0 0 10px; }
-p.summary { margin: 0 0 12px; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
-dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--text-primary); background: var(--bg-elevated); overflow-wrap: anywhere; }
+.modal { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+header, footer { display: flex; align-items: center; gap: 8px; flex: none; padding: 10px 14px; }
+header { justify-content: space-between; border-bottom: 1px solid var(--border); max-height: 32vh; overflow: auto; }
+footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+h1, p, dl, ul { margin: 0; }
+h1 { font-size: 14px; font-weight: 600; }
+.who, dt, summary { color: var(--text-muted); font-size: 12px; }
+main { padding: 12px 14px; flex: 1; min-height: 0; overflow: auto; }
+main > * + * { margin-top: 12px; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-panel); }
+dd { margin: 0; }
 code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
-.details { margin: 0 0 12px; padding-left: 18px; color: var(--muted); }
-.typed { display: block; margin: 0 0 6px; }
-input { width: 100%; padding: 6px 8px; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); }
-.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
-button.approve { background: var(--accent); border-color: transparent; color: #fff; }
+.details { padding-left: 18px; font-size: 12px; }
+li + li { margin-top: 5px; }
+li::marker { color: var(--text-muted); }
+summary { cursor: pointer; width: fit-content; }
+summary:hover { color: var(--text-primary); }
+details dl { margin-top: 8px; }
+.typed { display: block; }
+input { display: block; width: 100%; margin-top: 6px; padding: 6px 8px; font: 13px ui-monospace, monospace; background: var(--bg-panel); }
+button, input { color: inherit; border: 1px solid var(--border); border-radius: 6px; }
+button { font: inherit; font-size: 12px; padding: 5px 12px; background: transparent; cursor: pointer; }
+#close { display: grid; padding: 4px; border-color: transparent; color: var(--text-muted); }
+#cancel, #close { flex: none; }
+button:hover { background: var(--bg-hover); }
+button.approve { background: #0969da; border-color: transparent; color: white; font-weight: 500; }
 button.approve.danger { background: var(--danger); }
-button:disabled { opacity: .45; cursor: default; }
+button.approve:enabled:hover { filter: brightness(.92); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+main:focus-visible { outline-offset: -2px; }
 </style></head>
 <body>
-<p class="who">${escapeHtml(view.pluginName)} asks for approval</p>
-<h1>${escapeHtml(request.title)}</h1>
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="heading" aria-describedby="requester">
+<header>
+<div><p id="requester" class="who">${escapeHtml(view.pluginName)} asks for approval</p>
+<h1 id="heading">${escapeHtml(request.title)}</h1></div>
+<button id="close" type="button" aria-label="Close" title="Cancel (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+</header>
+<main tabindex="0" aria-label="Approval scope">
 ${request.summary ? `<p class="summary">${escapeHtml(request.summary)}</p>` : ''}
-<dl>${rows.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join('')}</dl>
+<dl><dt>Target</dt><dd>${escapeHtml(binding.targetLabel)}</dd>
+<dt>Applies to</dt><dd>${escapeHtml(binding.subject)}</dd></dl>
 ${details}
+<details><summary>Technical details</summary>
+<dl><dt>Action</dt><dd><code>${escapeHtml(binding.action)}</code></dd>
+${binding.revision ? `<dt>Revision</dt><dd>${revisionCell(binding.revision)}</dd>` : ''}</dl>
+</details>
 ${typed}
-<div class="actions">
+</main>
+<footer>
 <button id="cancel" type="button">Cancel</button>
 <button id="approve" type="button" class="approve${danger ? ' danger' : ''}">${escapeHtml(request.confirmLabel ?? 'Approve')}</button>
+</footer>
 </div>
 <script nonce="${nonce}">
 (() => {
@@ -106,6 +134,11 @@ ${typed}
   arm();
   approve.addEventListener('click', () => { if (ready()) answer('approve:' + encodeURIComponent(typed ? typed.value : '')); });
   document.getElementById('cancel').addEventListener('click', () => answer('cancel'));
+  document.getElementById('close').addEventListener('click', () => answer('cancel'));
+  const technical = document.querySelector('details');
+  technical.addEventListener('toggle', () => {
+    if (technical.open) technical.scrollIntoView({ block: 'nearest' });
+  });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') answer('cancel');
     // Enter approves from the typed field only; on a button it presses that button.
@@ -132,18 +165,21 @@ export function sheetAnswer(title: string): ApprovalSheetOutcome | null {
 export function sheetHeight(request: PluginApprovalRequest): number {
   const summaryLines = request.summary ? Math.ceil(request.summary.length / 54) : 0;
   const detailLines = (request.details ?? []).reduce((sum, line) => sum + Math.ceil(line.length / 46), 0);
-  const rows = request.binding.revision ? 4 : 3;
-  const estimate = 190 + rows * 22 + summaryLines * 19 + detailLines * 19 + (request.binding.confirmText ? 64 : 0);
+  const extraRows = [request.binding.targetLabel, request.binding.subject].reduce(
+    (sum, value) => sum + Math.floor(value.length / 54), 0);
+  const estimate = 248 + (extraRows + summaryLines + detailLines) * 19 + (request.binding.confirmText ? 72 : 0);
   return Math.max(240, Math.min(720, estimate));
 }
 
-export function approvalSheetWindowOptions(parent: BrowserWindow, request: PluginApprovalRequest): BrowserWindowConstructorOptions {
+export function approvalSheetWindowOptions(parent: BrowserWindow, request: PluginApprovalRequest,
+  { theme = 'dark', workArea }: Pick<ApprovalSheetView, 'theme' | 'workArea'> = {}): BrowserWindowConstructorOptions {
   return {
     parent,
     modal: true,
     show: false,
-    width: SHEET_WIDTH,
-    height: sheetHeight(request),
+    width: workArea ? Math.min(SHEET_WIDTH, Math.floor(workArea.width * 0.9)) : SHEET_WIDTH,
+    height: Math.min(sheetHeight(request), workArea ? Math.floor(workArea.height * 0.8) : 720),
+    backgroundColor: PANEL[theme],
     useContentSize: true,
     resizable: false,
     minimizable: false,
@@ -177,7 +213,7 @@ export function showApprovalSheet(
   timeoutMs = APPROVAL_SHEET_TIMEOUT_MS
 ): Promise<ApprovalSheetOutcome> {
   const nonce = randomBytes(16).toString('base64');
-  const sheet = createWindow(approvalSheetWindowOptions(parent, view.request));
+  const sheet = createWindow(approvalSheetWindowOptions(parent, view.request, view));
   return new Promise((resolve) => {
     let settled = false;
     const finish = (outcome: ApprovalSheetOutcome) => {

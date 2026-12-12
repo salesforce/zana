@@ -9518,7 +9518,11 @@ export async function sendQueuedMessageNow(win: BrowserWindow, threadId: unknown
 /* v8 ignore start -- needs the supervised runtime / a real BrowserWindow; createPluginApprovalHandler and showApprovalSheet are unit-tested */
 const listApprovalApps = () => runtimeSupervisor ? runtimeSupervisor.listPluginApps() : listPluginAppsFromProductServer();
 const showNativeApprovalSheet = (parent: BrowserWindow, view: Parameters<typeof showApprovalSheet>[1], timeoutMs?: number) =>
-  showApprovalSheet(parent, view, (options) => new BrowserWindow(options), timeoutMs);
+  showApprovalSheet(parent, {
+    ...view,
+    theme: resolveTheme(),
+    workArea: screen.getDisplayMatching(parent.getBounds()).workAreaSize
+  }, (options) => new BrowserWindow(options), timeoutMs);
 /* v8 ignore stop */
 
 const pluginApprovalHandler = createPluginApprovalHandler({
@@ -11302,7 +11306,7 @@ async function bootstrapNormal() {
     secret: ensureProductServerCredential,
     serverUrl: () => productServerUrl(),
     listApps: () => runtimeSupervisor ? runtimeSupervisor.listPluginApps() : listPluginAppsFromProductServer(),
-    showSheet: (parent, view) => showApprovalSheet(parent, view, (options) => new BrowserWindow(options)),
+    showSheet: showNativeApprovalSheet,
     pickParent: () => BrowserWindow.getFocusedWindow() ?? mainWindow(),
     log: (message, error) => logMainError(message, error ?? 'peer use')
   }).stop;

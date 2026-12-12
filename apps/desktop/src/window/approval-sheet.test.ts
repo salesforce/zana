@@ -28,7 +28,7 @@ describe('approvalSheetHtml', () => {
     }, 'NONCE');
     expect(html).toContain("default-src 'none'; style-src 'nonce-NONCE'; script-src 'nonce-NONCE'");
     expect(html).toContain('&lt;b&gt;Evil&lt;/b&gt; asks for approval');
-    expect(html).toContain('<h1>T &amp; &lt;i&gt;</h1>');
+    expect(html).toContain('<h1 id="heading">T &amp; &lt;i&gt;</h1>');
     expect(html).toContain('<p class="summary">it&#39;s &lt;live&gt;</p>');
     expect(html).toContain('<li>&lt;img src=x&gt;</li>');
     expect(html).toContain('&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;');
@@ -36,6 +36,13 @@ describe('approvalSheetHtml', () => {
     expect(html).toContain('>&lt;Go&gt;</button>');
     expect(html.match(/<script/g)).toHaveLength(1);
     expect(html).toContain(`<title>${APPROVAL_SHEET_TITLE}</title>`);
+  });
+
+  it.each([['dark', '#242424'], ['light', '#f0f3f6']] as const)('paints the native window and page in the %s app theme', (theme, color) => {
+    const html = approvalSheetHtml({ ...view, theme }, 'n');
+    expect(html).toContain(`data-theme="${theme}"`);
+    expect(html).not.toContain('prefers-color-scheme');
+    expect(approvalSheetWindowOptions({} as BrowserWindow, view.request, { theme }).backgroundColor).toBe(color);
   });
 
   it('keeps short revisions whole and leaves optional sections out', () => {
@@ -85,9 +92,17 @@ describe('sheet geometry', () => {
   it('opens a locked-down modal child', () => {
     const parent = {} as BrowserWindow;
     const options = approvalSheetWindowOptions(parent, view.request);
-    expect(options).toMatchObject({ parent, modal: true, show: false, width: 480, resizable: false, title: APPROVAL_SHEET_TITLE });
+    expect(options).toMatchObject({ parent, modal: true, show: false, width: 520, resizable: false, title: APPROVAL_SHEET_TITLE });
     expect(options.webPreferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false });
     expect(options.webPreferences).not.toHaveProperty('preload');
+  });
+
+  it('limits long requests to the available display and accounts for wrapped scope', () => {
+    const request = { ...view.request, binding: { ...binding, subject: 's'.repeat(200) } };
+    expect(sheetHeight(request)).toBeGreaterThan(sheetHeight(view.request));
+    expect(approvalSheetWindowOptions({} as BrowserWindow, { ...request, summary: 's'.repeat(600) }, {
+      workArea: { width: 400, height: 500 }
+    })).toMatchObject({ width: 360, height: 400 });
   });
 });
 

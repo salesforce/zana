@@ -42,8 +42,37 @@ it('focuses the search input once the menu is placed, so typing filters immediat
 
 it('focuses the listbox when the picklist is not searchable', () => {
   render(<PopoverPicklist ariaLabel="Mode" value="alpha" options={options} onChange={vi.fn()} searchable={false} />);
+  expect(screen.getByRole('button', { name: 'Mode' }).getAttribute('aria-haspopup')).toBe('listbox');
   fireEvent.click(screen.getByRole('button', { name: 'Mode' }));
   expect(document.activeElement).toBe(screen.getByRole('listbox', { name: 'Mode' }));
+});
+
+it('switches grouped options without committing, keeps common choices and resets on dismiss', () => {
+  const onChange = vi.fn();
+  render(<PopoverPicklist ariaLabel="Model" value="alpha" searchable={false} groupTabsLabel="Harness"
+    options={[{value:'none',label:'None'}, {...options[0]!,group:'First'}, {...options[1]!,group:'Second'}]} onChange={onChange} />);
+  const trigger = screen.getByRole('button', {name:'Model'});
+  expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole('dialog');
+  expect(document.activeElement).toBe(screen.getByRole('listbox', { name: 'Model' }));
+  expect(screen.queryByRole('option',{name:'beta'})).toBeNull();
+  fireEvent.click(screen.getByRole('tab',{name:'Second'}));
+  expect(document.activeElement).toBe(screen.getByRole('listbox', { name: 'Model' }));
+  expect(screen.getByRole('option',{name:'None'})).toBeTruthy();
+  expect(screen.queryByRole('option',{name:'alpha'})).toBeNull();
+  fireEvent.keyDown(dialog,{key:'Escape'});
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  expect(screen.getByRole('tab',{name:'First',selected:true})).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('dialog'),{key:'ArrowLeft'});
+  expect(screen.getByRole('tab',{name:'Second',selected:true})).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('dialog'),{key:'Enter'});
+  expect(onChange).toHaveBeenCalledWith('beta');
+  fireEvent.click(trigger);
+  fireEvent.keyDown(screen.getByRole('dialog'),{key:'ArrowRight'});
+  fireEvent.click(screen.getByRole('option',{name:'beta'}));
+  expect(onChange).toHaveBeenCalledTimes(2);
 });
 
 it('refocuses the search input on reopen and returns focus to the trigger on close', () => {

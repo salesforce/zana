@@ -125,6 +125,7 @@ export interface PopoverPicklistProps<T extends string> {
   /** Optional aria-keyshortcuts on the trigger (e.g. Shift+Tab). */
   ariaKeyshortcuts?: string;
   searchable?: boolean;
+  groupTabsLabel?: string;
   searchPlaceholder?: string;
   emptyHint?: string;
   className?: string;
@@ -215,6 +216,7 @@ export function PopoverPicklist<T extends string>({
   title,
   ariaKeyshortcuts,
   searchable = true,
+  groupTabsLabel,
   searchPlaceholder = 'Search…',
   emptyHint = 'No matches',
   className = '',
@@ -230,14 +232,20 @@ export function PopoverPicklist<T extends string>({
   const [position, setPosition] = useState<PopoverMenuPlacement | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const wasOpenRef = useRef(false);
   const menuId = useId();
   const [activeIndex, setActiveIndex] = useState(0);
   const selected = options.find((option) => option.value === value);
+  const [chosenGroup, setChosenGroup] = useState<string>();
+  const groups = useMemo(() => groupTabsLabel
+    ? [...new Set(options.flatMap(option => option.group ? [option.group] : []))] : [], [groupTabsLabel, options]);
+  const grouped = groups.length > 1;
+  const activeGroup = !grouped ? undefined : chosenGroup && groups.includes(chosenGroup) ? chosenGroup : selected?.group ?? groups[0];
   const { items: visibleItems, sticky: stickyOptions } = useMemo(
-    () => splitPicklistOptions(options, query, searchable),
-    [options, query, searchable]
+    () => splitPicklistOptions(grouped ? options.filter(option => !option.group || option.group === activeGroup) : options, query, searchable),
+    [options, query, searchable, grouped, activeGroup]
   );
   const visibleOptions = useMemo(
     () => [...visibleItems, ...stickyOptions],
@@ -263,8 +271,17 @@ export function PopoverPicklist<T extends string>({
       return current;
     });
   };
+  function changeGroup(group: string) {
+    setChosenGroup(group);
+    setQuery('');
+    listRef.current?.focus({ preventScroll: true });
+  }
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement | HTMLInputElement>) => {
-    if (event.key === 'Tab') {
+    if (grouped && event.target !== searchRef.current && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      const offset = event.key === 'ArrowRight' ? 1 : -1;
+      changeGroup(groups[(groups.indexOf(activeGroup!) + offset + groups.length) % groups.length]!);
+    } else if (event.key === 'Tab') {
       // Let the browser advance from the field, including inside a dialog's tab order.
       triggerRef.current?.focus({ preventScroll: true });
       setOpen(false);
@@ -346,8 +363,10 @@ export function PopoverPicklist<T extends string>({
     if (open) {
       const selectedIndex = visibleOptions.findIndex((option) => option.value === value && !option.disabled);
       const firstEnabledIndex = visibleOptions.findIndex((option) => !option.disabled);
-      setActiveIndex(selectedIndex >= 0 ? selectedIndex : Math.max(0, firstEnabledIndex));
+      const groupIndex = chosenGroup ? visibleOptions.findIndex(option => option.group === activeGroup && !option.disabled) : -1;
+      setActiveIndex(groupIndex >= 0 ? groupIndex : selectedIndex >= 0 ? selectedIndex : Math.max(0, firstEnabledIndex));
     } else {
+      setChosenGroup(undefined);
       setQuery('');
       const trigger = triggerRef.current;
       if (wasOpenRef.current && trigger && trigger.ownerDocument.activeElement === trigger.ownerDocument.body) {
@@ -355,7 +374,7 @@ export function PopoverPicklist<T extends string>({
       }
     }
     wasOpenRef.current = open;
-  }, [open, searchable, value]);
+  }, [open, searchable, value, chosenGroup, activeGroup]);
 
   // The menu first commits with `visibility: hidden` until it is placed, and
   // browsers ignore focus() on hidden elements — so focus only once placed.
@@ -363,8 +382,8 @@ export function PopoverPicklist<T extends string>({
   useEffect(() => {
     if (!menuPlaced) return;
     if (searchable) searchRef.current?.focus({ preventScroll: true });
-    else menuRef.current?.focus({ preventScroll: true });
-  }, [menuPlaced, searchable]);
+    else (grouped ? listRef : menuRef).current?.focus({ preventScroll: true });
+  }, [menuPlaced, searchable, grouped]);
 
   useEffect(() => {
     if (activeIndex >= visibleOptions.length) setActiveIndex(0);
@@ -401,7 +420,7 @@ export function PopoverPicklist<T extends string>({
             setOpen(true);
           }
         }}
-        aria-haspopup="listbox"
+        aria-haspopup={grouped ? 'dialog' : 'listbox'}
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={ariaLabel}
@@ -419,11 +438,11 @@ export function PopoverPicklist<T extends string>({
         <div
           ref={menuRef}
           className="launch-model-picker-menu launch-model-picker-menu--split"
-          role="listbox"
+          role={grouped ? 'dialog' : 'listbox'}
           id={menuId}
           tabIndex={-1}
           aria-label={ariaLabel}
-          aria-activedescendant={activeOption ? optionId(activeOption) : undefined}
+          aria-activedescendant={!grouped && activeOption ? optionId(activeOption) : undefined}
           onKeyDown={handleMenuKeyDown}
           style={position ? {
             left: position.left,
@@ -434,6 +453,13 @@ export function PopoverPicklist<T extends string>({
               : { top: position.top })
           } : { visibility: 'hidden' }}
         >
+          {grouped && <div role="tablist" aria-label={groupTabsLabel} className="model-reasoning-picker-tabs">
+            {groups.map(group => <button key={group} type="button" role="tab" aria-selected={group === activeGroup}
+              tabIndex={group === activeGroup ? 0 : -1} aria-controls={`${menuId}-options`}
+              style={{ width: 'auto', flex: '1 0 auto' }}
+              className={`model-reasoning-picker-tab${group === activeGroup ? ' is-active' : ''}`}
+              onClick={() => changeGroup(group)}>{group}</button>)}
+          </div>}
           {searchable && (
             <div className="launch-model-picker-search">
               <Search size={13} aria-hidden="true" />
@@ -447,12 +473,14 @@ export function PopoverPicklist<T extends string>({
               />
             </div>
           )}
-          <div className="launch-model-picker-options">
+          <div className="launch-model-picker-options" ref={listRef} tabIndex={grouped ? -1 : undefined}
+            id={`${menuId}-options`} role={grouped ? 'listbox' : undefined}
+            aria-label={grouped ? ariaLabel : undefined} aria-activedescendant={grouped && activeOption ? optionId(activeOption) : undefined}>
             {visibleItems.map((option, index) => (
               <PicklistOptionRow
                 key={option.value}
                 option={option}
-                previousGroup={visibleItems[index - 1]?.group}
+                previousGroup={grouped ? option.group : visibleItems[index - 1]?.group}
                 optionId={optionId(option)}
                 selected={value === option.value}
                 active={activeIndex === index}
