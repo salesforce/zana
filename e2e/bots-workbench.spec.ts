@@ -686,7 +686,8 @@ test('Basic shares the resize grip between Bots and Conversations', async ({ app
   await expect(rows).toHaveCount(17);
   await botBody.hover();
   await page.mouse.wheel(0, 2000);
-  await expect(rows.last()).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => botBody.evaluate(list => list.scrollHeight - list.clientHeight - list.scrollTop)).toBeLessThan(1);
+  await expect(rows.last()).toBeInViewport({ ratio: 0.99 });
   await expect(rows.first()).not.toBeInViewport();
   await expect(conversations.getByRole('button', { name: 'Conversations', exact: true })).toBeInViewport();
   const resized = await divider.getAttribute('aria-valuenow');
