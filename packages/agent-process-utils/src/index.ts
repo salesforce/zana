@@ -13,7 +13,7 @@ import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
-import { resolveCursorAgentLaunch } from "./cursor-agent-launch.js";
+import { resolveCursorAgentLaunchOutcome } from "./cursor-agent-launch.js";
 
 export interface PortableSpawnRequest {
   command: string;
@@ -119,7 +119,12 @@ export function spawnPortableProcess(
   request: PortableSpawnRequest,
 ): PortableChildProcess {
   // Windows Cursor CLI: its node.exe directly, not cmd -> powershell -> node.
-  const cursor = resolveCursorAgentLaunch(request.command, request.args, request.env ? { env: request.env } : {});
+  const outcome = resolveCursorAgentLaunchOutcome(request.command, request.args, request.env ? { env: request.env } : {});
+  const cursor = outcome !== null && "launch" in outcome ? outcome.launch : null;
+  // The wrapper chain can leave orphans on kill, so say when a Cursor start keeps it.
+  if (outcome !== null && "fallbackReason" in outcome) {
+    console.warn(`[agent-process-utils] Cursor CLI starts through its cmd/PowerShell wrapper: ${outcome.fallbackReason}`);
+  }
   const child = crossSpawn(cursor?.command ?? request.command, cursor?.args ?? request.args, {
     cwd: request.cwd,
     // Windows has no process groups to kill (see supportsProcessGroups), and

@@ -53,21 +53,24 @@ function versionKey(name: string): number | null {
   return Number(`${match[1]}${match[2]!.padStart(2, "0")}${match[3]!.padStart(2, "0")}`);
 }
 
-function wrapperPathFor(command: string, host: CursorAgentLaunchHost, env: NodeJS.ProcessEnv): string | null {
+type WrapperLookup = { path: string } | { reason: string } | null;
+
+/** null: not a Cursor wrapper command at all. */
+function wrapperPathFor(command: string, host: CursorAgentLaunchHost, env: NodeJS.ProcessEnv): WrapperLookup {
   const extension = win32.extname(command).toLowerCase();
   const name = win32.basename(command, extension).toLowerCase();
   if (!WRAPPER_NAMES.has(name) || (extension !== "" && extension !== ".cmd")) return null;
   if (command.includes("/") || command.includes("\\")) {
-    if (!win32.isAbsolute(command)) return null;
-    return extension === ".cmd" ? command : `${command}.cmd`;
+    if (!win32.isAbsolute(command)) return { reason: "the command is a relative path" };
+    return { path: extension === ".cmd" ? command : `${command}.cmd` };
   }
   // Bare name: PATH lookup as cmd.exe does it, skipping relative entries.
   for (const dir of (env.PATH ?? env.Path ?? "").split(win32.delimiter)) {
     if (!dir || !win32.isAbsolute(dir)) continue;
     const candidate = win32.join(dir, `${name}.cmd`);
-    if (host.isFile(candidate)) return candidate;
+    if (host.isFile(candidate)) return { path: candidate };
   }
-  return null;
+  return { reason: "the wrapper is not on PATH" };
 }
 
 function pickNodeDir(root: string, host: CursorAgentLaunchHost): string | null {
@@ -84,6 +87,45 @@ function pickNodeDir(root: string, host: CursorAgentLaunchHost): string | null {
   return null;
 }
 
+export type CursorAgentLaunchOutcome =
+  | { launch: CursorAgentLaunch }
+  /** A Cursor wrapper command that keeps the wrapper chain, and why. */
+  | { fallbackReason: string }
+  /** Not a Cursor wrapper command, or not Windows: nothing to say. */
+  | null;
+
+/** Resolve the direct node launch, or say why a Cursor wrapper command keeps the wrapper. */
+export function resolveCursorAgentLaunchOutcome(
+  command: string,
+  args: readonly string[],
+  hostOverride: Partial<CursorAgentLaunchHost> = {},
+): CursorAgentLaunchOutcome {
+  const host = { ...defaultCursorAgentLaunchHost, ...hostOverride };
+  if (host.platform !== "win32") return null;
+  const env = host.env;
+  const lookup = wrapperPathFor(command, host, env);
+  if (lookup === null) return null;
+  if ("reason" in lookup) return { fallbackReason: lookup.reason };
+  const wrapper = lookup.path;
+  if (!host.isFile(wrapper)) return { fallbackReason: "the wrapper file does not exist" };
+  const root = win32.dirname(wrapper);
+  // The same marker the wrapper chain needs: its PowerShell script.
+  if (!host.isFile(win32.join(root, "cursor-agent.ps1"))) return { fallbackReason: "cursor-agent.ps1 is not next to the wrapper" };
+  const nodeDir = pickNodeDir(root, host);
+  if (nodeDir === null) return { fallbackReason: "no version folder holds node.exe and index.js" };
+  const localAppData = env.LOCALAPPDATA;
+  return {
+    launch: {
+      command: win32.join(nodeDir, "node.exe"),
+      args: [win32.join(nodeDir, "index.js"), ...args],
+      env: {
+        CURSOR_INVOKED_AS: win32.basename(wrapper),
+        ...(!env.NODE_COMPILE_CACHE && localAppData ? { NODE_COMPILE_CACHE: win32.join(localAppData, "cursor-compile-cache") } : {}),
+      },
+    },
+  };
+}
+
 /**
  * The direct node launch for a Cursor CLI wrapper, or null (not win32, not the
  * Cursor layout, or no usable version folder) so the caller keeps the wrapper.
@@ -93,23 +135,6 @@ export function resolveCursorAgentLaunch(
   args: readonly string[],
   hostOverride: Partial<CursorAgentLaunchHost> = {},
 ): CursorAgentLaunch | null {
-  const host = { ...defaultCursorAgentLaunchHost, ...hostOverride };
-  if (host.platform !== "win32") return null;
-  const env = host.env;
-  const wrapper = wrapperPathFor(command, host, env);
-  if (wrapper === null || !host.isFile(wrapper)) return null;
-  const root = win32.dirname(wrapper);
-  // The same marker the wrapper chain needs: its PowerShell script.
-  if (!host.isFile(win32.join(root, "cursor-agent.ps1"))) return null;
-  const nodeDir = pickNodeDir(root, host);
-  if (nodeDir === null) return null;
-  const localAppData = env.LOCALAPPDATA;
-  return {
-    command: win32.join(nodeDir, "node.exe"),
-    args: [win32.join(nodeDir, "index.js"), ...args],
-    env: {
-      CURSOR_INVOKED_AS: win32.basename(wrapper),
-      ...(!env.NODE_COMPILE_CACHE && localAppData ? { NODE_COMPILE_CACHE: win32.join(localAppData, "cursor-compile-cache") } : {}),
-    },
-  };
+  const outcome = resolveCursorAgentLaunchOutcome(command, args, hostOverride);
+  return outcome !== null && "launch" in outcome ? outcome.launch : null;
 }

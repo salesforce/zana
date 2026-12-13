@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveCursorAgentLaunch, type CursorAgentLaunchHost } from "../src/cursor-agent-launch.js";
+import { resolveCursorAgentLaunch, resolveCursorAgentLaunchOutcome, type CursorAgentLaunchHost } from "../src/cursor-agent-launch.js";
 
 const ROOT = String.raw`C:\Users\me\AppData\Local\cursor-agent`;
 const LOCAL_APP_DATA = String.raw`C:\Users\me\AppData\Local`;
@@ -126,5 +126,29 @@ describe("resolveCursorAgentLaunch", () => {
     const missing = String.raw`C:\definitely\not\here`;
     expect(resolveCursorAgentLaunch(String.raw`${missing}\cursor-agent.cmd`, [], { platform: "win32" })).toBeNull();
     expect(resolveCursorAgentLaunch("cursor-agent", [], { platform: "win32", env: { PATH: missing } })).toBeNull();
+  });
+});
+
+describe("resolveCursorAgentLaunchOutcome", () => {
+  const good = [WRAPPER, PS1, ...version(NEWEST)];
+  const reason = (command: string, host: Partial<CursorAgentLaunchHost>) => {
+    const outcome = resolveCursorAgentLaunchOutcome(command, [], host);
+    return outcome !== null && "fallbackReason" in outcome ? outcome.fallbackReason : outcome;
+  };
+
+  it("names each reason a Cursor command keeps the wrapper", () => {
+    expect(reason("cursor-agent", fakeHost(good, [NEWEST], { env: { PATH: "C:\\nowhere" } }))).toBe("the wrapper is not on PATH");
+    expect(reason(String.raw`bin\cursor-agent`, fakeHost(good, [NEWEST]))).toBe("the command is a relative path");
+    expect(reason(String.raw`C:\gone\cursor-agent.cmd`, fakeHost(good, [NEWEST]))).toBe("the wrapper file does not exist");
+    expect(reason("cursor-agent", fakeHost([WRAPPER, ...version(NEWEST)], [NEWEST]))).toBe("cursor-agent.ps1 is not next to the wrapper");
+    expect(reason("cursor-agent", fakeHost([WRAPPER, PS1], [NEWEST]))).toBe("no version folder holds node.exe and index.js");
+  });
+
+  it("says nothing for other commands and off Windows, and returns the launch when it resolves", () => {
+    expect(reason("other-tool", fakeHost(good, [NEWEST]))).toBeNull();
+    expect(reason("cursor-agent.exe", fakeHost(good, [NEWEST]))).toBeNull();
+    expect(reason("cursor-agent", fakeHost(good, [NEWEST], { platform: "linux" }))).toBeNull();
+    const outcome = resolveCursorAgentLaunchOutcome("cursor-agent", ["acp"], fakeHost(good, [NEWEST]));
+    expect(outcome !== null && "launch" in outcome ? outcome.launch.args[1] : null).toBe("acp");
   });
 });

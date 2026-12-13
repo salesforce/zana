@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => ({
   calls: [] as Array<{ command: string; args: string[]; options: Record<string, unknown> }>,
-  launch: null as null | { command: string; args: string[]; env: Record<string, string> },
+  outcome: null as null | { launch: { command: string; args: string[]; env: Record<string, string> } } | { fallbackReason: string },
 }));
 
 // No real process starts: cross-spawn is replaced by a fake child.
@@ -14,18 +14,19 @@ vi.mock("cross-spawn", () => ({
   },
 }));
 vi.mock("../src/cursor-agent-launch.js", () => ({
-  resolveCursorAgentLaunch: () => hoisted.launch,
+  resolveCursorAgentLaunchOutcome: () => hoisted.outcome,
 }));
 
 const { spawnPortableProcess } = await import("../src/index.js");
 
 afterEach(() => {
   hoisted.calls.length = 0;
-  hoisted.launch = null;
+  hoisted.outcome = null;
+  vi.restoreAllMocks();
 });
 
 it("spawns the resolved node entry with the wrapper's environment merged over the caller's", () => {
-  hoisted.launch = { command: "node.exe", args: ["index.js", "acp"], env: { CURSOR_INVOKED_AS: "cursor-agent.cmd" } };
+  hoisted.outcome = { launch: { command: "node.exe", args: ["index.js", "acp"], env: { CURSOR_INVOKED_AS: "cursor-agent.cmd" } } };
   spawnPortableProcess({ command: "cursor-agent", args: ["acp"], env: { KEEP: "1" }, stdio: "ignore" });
   expect(hoisted.calls[0]).toMatchObject({
     command: "node.exe",
@@ -35,7 +36,7 @@ it("spawns the resolved node entry with the wrapper's environment merged over th
 });
 
 it("inherits process.env for the merge when the caller passes none", () => {
-  hoisted.launch = { command: "node.exe", args: ["index.js"], env: { CURSOR_INVOKED_AS: "x" } };
+  hoisted.outcome = { launch: { command: "node.exe", args: ["index.js"], env: { CURSOR_INVOKED_AS: "x" } } };
   spawnPortableProcess({ command: "cursor-agent", args: [], stdio: "ignore" });
   const env = hoisted.calls[0]!.options.env as Record<string, string>;
   expect(env.CURSOR_INVOKED_AS).toBe("x");
@@ -47,4 +48,22 @@ it("keeps the requested command, args and env when nothing resolves", () => {
   expect(hoisted.calls[0]).toMatchObject({ command: "cursor-agent", args: ["acp"], options: { env: { KEEP: "1" } } });
   spawnPortableProcess({ command: "cursor-agent", args: ["acp"], stdio: "ignore" });
   expect(hoisted.calls[1]!.options.env).toBeUndefined();
+});
+
+it("warns once, with the reason, when a Cursor command keeps the wrapper", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  hoisted.outcome = { fallbackReason: "the wrapper is not on PATH" };
+  spawnPortableProcess({ command: "cursor-agent", args: ["acp"], stdio: "ignore" });
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0]![0]).toContain("the wrapper is not on PATH");
+  expect(hoisted.calls[0]).toMatchObject({ command: "cursor-agent", args: ["acp"] });
+});
+
+it("does not warn when the node entry is used or the command is not Cursor's", () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  hoisted.outcome = { launch: { command: "node.exe", args: ["index.js"], env: {} } };
+  spawnPortableProcess({ command: "cursor-agent", args: [], stdio: "ignore" });
+  hoisted.outcome = null;
+  spawnPortableProcess({ command: "other", args: [], stdio: "ignore" });
+  expect(warn).not.toHaveBeenCalled();
 });
