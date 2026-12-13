@@ -7,6 +7,7 @@ import type { BotReplySource } from '../../components/thread/secondary-panel/Bot
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
 import { subscribeProductEvent } from '../../lib/product-ws.js';
 import { createCoalescedRunner } from '../../lib/coalesced-runner.js';
+import { botDiscussionTitle } from '../../lib/bot-discussion-title.js';
 import { useThreads } from '../../thread-store.js';
 import { ZanaIcon } from '../../components/icons/ZanaIcon.js';
 
@@ -121,7 +122,7 @@ export function useBotConversation(
     try {
       if (topicId) {
         const { threadId: id } = await callPluginRpc('bots', 'openTopic', { bot: bot.id, threadId: topicId }) as { threadId: string };
-        if (currentThread.current === threadId) open(id, bot.name + ' · ' + text.slice(0, 60), sourceSeq > 0 ? { sourceSeq } : undefined);
+        if (currentThread.current === threadId) open(id, bot.name + ' · ' + botDiscussionTitle(text).slice(0, 60), sourceSeq > 0 ? { sourceSeq } : undefined);
       } else {
         const source = await callPluginRpc('bots', 'replySource', { bot: bot.id, threadId, sourceSeq }) as {
           title: string; text: string; question?: string; threadId?: string;
@@ -152,7 +153,7 @@ export function useBotConversation(
       return target;
     },
     onSent(id: string, text: string) {
-      if (currentThread.current === threadId) open(id, bot.name + ' · ' + (text.trim().slice(0, 60) || 'Attachment'));
+      if (currentThread.current === threadId) open(id, bot.name + ' · ' + (botDiscussionTitle(text).slice(0, 60) || 'Attachment'));
     }
   } : undefined;
 
@@ -225,7 +226,7 @@ export function useBotConversation(
       setIdentityRetry(value => value + 1);
     }}>Retry</button></p>;
   }
-  return { bot, isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, composerStatus, controls: <>
+  return { bot, isBotConversation: Boolean(threadBot), isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, composerStatus, controls: <>
     {error && <p role="alert">{error} <button onClick={() => { setError(''); setFeedRetry(value => value + 1); }}>Retry</button></p>}
     {feed.more && <button type="button" onClick={() => setLimit(value => value + 20)}>Show older posts</button>}
   </> };

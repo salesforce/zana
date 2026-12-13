@@ -19,6 +19,7 @@ import { AuroraGrid } from '../../components/AuroraGrid.js';
 import { ThreadCommandComposer, type ThreadCommandComposerProps } from '../../components/ThreadCommandComposer.js';
 import { useMobileThreadControlsTarget, useMobileThreadTitleTarget } from '../../components/useMobileThreadTitleTarget.js';
 import { resolveBotReply } from '../../lib/bot-reply-notifications.js';
+import { savedThreadTitle } from '../../lib/bot-discussion-title.js';
 import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
 import { PanelAgentTab } from '../../components/thread/secondary-panel/PanelAgentTab.js';
 import { ThreadTimeline } from '../../components/thread/ThreadTimeline.js';
@@ -550,7 +551,7 @@ function ThreadDetailBody({
         runtime?: ThreadListItem['runtime'] & { displayStatus?: string };
       };
       const nextStatus = resolveThreadDetailStatus(thread, timeline?.status);
-      setTitle(thread.title?.trim() || 'Agent');
+      setTitle(savedThreadTitle(thread.title?.trim() || 'Agent', thread.originPluginId));
       if (nextStatus) setStatus(nextStatus);
       setCwd(typeof thread.cwd === 'string' ? thread.cwd : null);
       setProjectId(typeof thread.projectId === 'string' ? thread.projectId : null);
@@ -1342,6 +1343,7 @@ function ThreadDetailBody({
                 <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} />
               ) : (embedded ? null : botChat.composerStatus) ?? <ThreadCommandComposer
                 threadId={threadId}
+                hideLocation={botChat.isBotConversation || Boolean(onReplyFileCount)}
                 threadedSend={embedded ? undefined : botChat.threadedSend}
                 prepareInput={prepareInput}
                 onRunTerminal={startPanelTerminal}

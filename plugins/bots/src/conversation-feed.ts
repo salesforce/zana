@@ -31,7 +31,8 @@ function eventPayload(row: PluginSdkThreadEventRow) {
 }
 
 export function replyTitle(text: string) {
-  return text.replace(/\s+/gu, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/gu, '').trim().slice(0, 80) || 'Bot conversation';
+  return text.replace(/\*\*([^*\r\n]+)\*\*/gu, '$1').replace(/\s+/gu, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, '').trim().slice(0, 80) || 'Bot conversation';
 }
 
 export async function homeReplySource(threads: Threads, bot: Bot, pluginId: string, sourceSeq: number) {

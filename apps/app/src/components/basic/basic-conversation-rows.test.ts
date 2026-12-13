@@ -18,6 +18,16 @@ const list = (threads: readonly ThreadListItem[], query = '', scope: string | nu
 const idsOf = (rows: ReturnType<typeof list>) => rows.map(row => row.thread.id);
 
 describe('Basic conversation rows', () => {
+  it('displays and searches old routine headings without changing saved titles or ordinary chats', () => {
+    const title = '**Release monitor** Build failed';
+    const existing = thread('routine', { originPluginId: 'bots', title });
+    const ordinary = thread('ordinary', { title });
+    const rows = list([existing, ordinary], 'monitor build');
+    expect(rows.map(row => row.thread.title)).toEqual(['Release monitor Build failed']);
+    expect(existing.title).toBe(title);
+    expect(list([ordinary])[0]?.thread.title).toBe(title);
+  });
+
   it('lists every project in one recent-activity order, labelled with its project, without mutating the roster', () => {
     const rows = Object.freeze([
       thread('old'), thread('middle', { projectId: 'web', updatedAt: 10 }),

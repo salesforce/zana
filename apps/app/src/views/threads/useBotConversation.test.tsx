@@ -167,6 +167,14 @@ it('leaves ordinary threads on their existing path', () => {
   expect(rpc).not.toHaveBeenCalled();
 });
 
+it('recognizes bot topics without starting a new discussion on each send', async () => {
+  rpc.mockResolvedValueOnce({ id: 'b', name: 'Scout', topicTitle: 'Release monitor' });
+  const { result } = renderHook(() => useBotConversation('topic', 'bots', open));
+  await waitFor(() => expect(result.current.isBotConversation).toBe(true));
+  expect(result.current.threadedSend).toBeUndefined();
+  expect(result.current.bot).toBeNull();
+});
+
 
 it('opens a linked native reply with activity and unread markers', async () => {
   useThreads.setState({ threads: [{ id: 'topic', lastReadSeq: 1, status: 'active' } as never] });
@@ -181,7 +189,7 @@ it('opens a linked native reply with activity and unread markers', async () => {
 });
 
 it('retries unavailable feed data, loads older posts, and refreshes for matching bot signals', async () => {
-  const current = { ...update, threadId: 'topic', replies: 8, partialCount: true };
+  const current = { ...update, text: '**Scheduled**\nupdate', threadId: 'topic', replies: 8, partialCount: true };
   useThreads.setState({threads:[{id:'topic', status:'active'} as never]});
   const load = vi.fn().mockRejectedValueOnce(new Error('Feed offline'))
     .mockResolvedValue({posts:[current], more:true});

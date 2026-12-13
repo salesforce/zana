@@ -107,6 +107,7 @@ export interface ThreadCommandComposerProps extends ComposerProjectSelectionProp
   threadId?: string;
   /** Use the source thread's execution context while drafting a reply in a new thread. */
   draftReply?: { sourceThreadId: string; sourceSeq: number; prepare: () => Promise<string> };
+  hideLocation?: boolean;
   threadedSend?: {
     prepare: (requestId: string, text: string, imagePaths: string[]) => Promise<{ threadId: string; submitted?: boolean }>;
     onSent: (threadId: string, text: string) => void;
@@ -174,6 +175,7 @@ function ThreadComposerContent({
   onComposerProjectIdChange,
   threadId,
   draftReply,
+  hideLocation,
   threadedSend,
   status,
   inFlightRetry = false,
@@ -231,7 +233,7 @@ function ThreadComposerContent({
   // Beside a project's plugin page, the project and its run target are fixed.
   const fixedRunTarget = Boolean(draftReply || (pluginPanel && pinnedProject));
   // Bot conversations belong to a global bot, not to a machine or project.
-  const showThreadLocation = !fixedRunTarget && !threadedSend;
+  const showThreadLocation = !fixedRunTarget && !threadedSend && !hideLocation;
   const defaultThreadProviderId = useData((s) => s.defaultThreadProviderId);
   const threadDefault = resolveThreadProviderDefault(selectedProject?.defaultThreadProviderId, defaultThreadProviderId);
   const hosts = useHosts();
@@ -1202,7 +1204,7 @@ function ThreadComposerContent({
         ) : (
           <ThreadComposerToolbar
             permission={compact ? permissionPicker : undefined}
-            location={compact ? (contextThreadId ? <span className="thread-command-location">
+            location={compact && showThreadLocation ? (contextThreadId ? <span className="thread-command-location">
               <Laptop size={14} aria-hidden="true" />
               {runMachine?.name ?? environmentLabel ?? 'Machine unavailable'}
             </span> : runSettings) : undefined}

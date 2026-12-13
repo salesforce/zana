@@ -1,4 +1,5 @@
 import type { BotReplyDraftSource } from './BotReplyDraft.js';
+import { botDiscussionTitle } from '../../../lib/bot-discussion-title.js';
 import type { PanelBotDraft } from './RecordBotComposer.js';
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
 import { browserPreviewIdentity } from '@zana-ai/zcc-desktop-contract';
@@ -161,7 +162,8 @@ function parseTab(value: unknown): ClosableSecondaryTab | null {
   return {
     id: value.id,
     kind: value.kind,
-    title: value.title,
+    title: value.kind === 'agent' && (value.botDiscussion === true || typeof value.botReplySourceSeq === 'number')
+      ? botDiscussionTitle(value.title) : value.title,
     ...(typeof value.path === 'string' ? { path: value.path } : {}),
     ...(typeof value.url === 'string' ? { url: value.url } : {}),
     ...(typeof value.sessionId === 'string' ? { sessionId: value.sessionId } : {}),
