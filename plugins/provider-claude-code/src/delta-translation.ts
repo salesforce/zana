@@ -1016,7 +1016,15 @@ export function createClaudeDeltaTranslator(
   }
 
   function consumePrompt(state: ClaudeThreadDialectState, promptId: string): void {
-    if (state.unconsumedPromptIds.delete(promptId)) state.promptConsumedSinceResult = true;
+    if (!state.unconsumedPromptIds.has(promptId)) return;
+    // The CLI consumes prompts in push order, so any older id that was never
+    // reported (coalesced or dropped) can no longer be consumed and would hold
+    // every later turn open.
+    for (const id of [...state.unconsumedPromptIds]) {
+      state.unconsumedPromptIds.delete(id);
+      if (id === promptId) break;
+    }
+    state.promptConsumedSinceResult = true;
   }
 
   function hasQueuedPromptAfterResult(state: ClaudeThreadDialectState, message: ClaudeResultMessage): boolean {
