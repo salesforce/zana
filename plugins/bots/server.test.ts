@@ -1243,7 +1243,9 @@ describe('quiet AI routines', () => {
     const threadId = topics[0]!.threadId!;
     expect(texts(threadId)).toEqual(['**Check**\nSpace low', 'Space critical', 'All clear']);
     expect(texts(home)).toHaveLength(2);
-    expect(await harness.callRpc('conversationReply', { threadId })).toMatchObject({ sourceSeq: 1, lastAnswerSeq: 3 });
+    expect(topics[0]?.title).toBe('Check Space low');
+    expect(await harness.callRpc('conversationReply', { threadId })).toMatchObject({ title: 'Check Space low', sourceSeq: 1, lastAnswerSeq: 3 });
+    expect(await harness.callRpc('threadBot', { threadId })).toMatchObject({ topicTitle: 'Check Space low' });
     expect(await harness.callRpc('conversationFeed', { bot: 'watcher' })).toMatchObject({
       threadsBySource: [{ threadId, replies: 2, participants: ['bot'], lastAnswerSeq: 3 }]
     });

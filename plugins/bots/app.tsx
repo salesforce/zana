@@ -8,7 +8,6 @@ import { BotMemory, type MemoryDraft } from './src/BotMemory.js';
 import { HelperLibrary } from './src/helper/HelperLibrary.js';
 import { BotFiles } from './src/BotFiles.js';
 import { useWebhooks, WebhookForm, WebhookRow } from './src/WebhooksPanel.js';
-import { useBotRailSizing } from './src/sidebar-pagination.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { definePluginApp, Markdown, useRealtime, useRpc, useZccNavigate, type BasicSidebarSectionProps, type PluginActivityPanelProps, type PluginOwnedThreadIconProps, type PluginOwnedThreadTitleProps, type PluginSidebarSectionProps, type PluginThreadPanelProps } from '@zana-ai/zcc-plugin-sdk/app';
 import { BOT_COLORS, DIRECT_INTERVAL_MINUTES, MIN_ROUTINE_INTERVAL_MINUTES, ROUTINE_KINDS, type RoutineKind, defaultBotColor, defaultBotShape, describeCron, type BotRoutine, type BotShape } from './src/model.js';
@@ -405,10 +404,8 @@ export function BotActivityPanel({ projectId, onNavigate, onWorkingCountChange }
   </div>;
 }
 
-const BASIC_BOT_LIMIT = 5;
-
 const basicListCss = `
-.bt-basic { margin-bottom: 18px; font-size: 13px; line-height: 1.5; color: var(--text-primary); --bt-rail-footer-height: 24px; }
+.bt-basic { margin-bottom: 18px; font-size: 13px; line-height: 1.5; color: var(--text-primary); }
 .bt-basic-body { position: relative; }
 .bt-basic .bt-list-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: inherit; }
 .bt-basic .bt-list-head button { color: inherit; font-family: inherit; }
@@ -418,7 +415,7 @@ const basicListCss = `
 .bt-basic-toggle[aria-roledescription="sortable"]:active { cursor: grabbing; }
 .bt-basic-toggle:disabled { cursor: default; }
 .bt-basic-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
-.bt-basic-list { display: grid; gap: 2px; }
+.bt-basic-list { display: grid; gap: 2px; max-height: min(45vh, 440px); overflow-y: auto; overscroll-behavior: contain; }
 .bt-basic-item { display: flex; align-items: center; border-radius: 8px; }
 .bt-basic-item:is(:hover, :has(:focus-visible, [aria-expanded="true"])) { background: var(--sidebar-hover); }
 .bt-basic-item:has([aria-current="page"]) { background: var(--sidebar-active); }
@@ -441,9 +438,6 @@ const basicListCss = `
 .bt-basic .bt-basic-menu { inset: auto; min-width: 0; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; }
 .bt-basic-menu button { border: 0; background: transparent; cursor: pointer; }
 .bt-basic-menu button:disabled { opacity: .5; cursor: default; }
-.bt-basic-more { display: block; padding: 8px 10px 8px 48px; border: 0; background: transparent;
-  color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
-.bt-basic-more:hover, .bt-basic-more:focus-visible { color: var(--text-primary); }
 .bt-basic .bt-basic-row { flex: 1; min-width: 0; font: inherit; color: inherit; background: transparent; }
 [data-mobile='false'] .bt-basic { margin-bottom: 5px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
 [data-mobile='false'] .bt-basic .bt-list-head { min-height: 24px; padding: 0 6px; }
@@ -457,20 +451,18 @@ const basicListCss = `
 [data-mobile='false'] .bt-basic-row small:has(.bt-dot[data-state="asleep"]) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-[data-mobile='false'] .bt-basic-more { min-height: 24px; padding: 2px 8px 2px 36px; font-size: 11px; }
 [data-mobile='true'] .bt-basic { margin-bottom: 4px; border-bottom: 1px solid var(--border); }
 [data-mobile='true'] .bt-basic .bt-list-head { padding: 0 0 0 6px; }
 [data-mobile='true'] .bt-basic .bt-list-head h2 { flex: 1; font-size: 14px; }
 [data-mobile='true'] .bt-basic-toggle { width: 100%; }
 [data-mobile='true'] .bt-basic-toggle svg { width: 14px; height: 14px; }
-[data-mobile='true'] .bt-basic :is(.bt-basic-toggle, .bt-basic-row, .bt-list-head .bt-btn, .bt-basic-more) { min-height: 44px; }
+[data-mobile='true'] .bt-basic :is(.bt-basic-toggle, .bt-basic-row, .bt-list-head .bt-btn) { min-height: 44px; }
 [data-mobile='true'] .bt-basic .bt-basic-row { padding: 4px 8px; gap: 8px; }
 [data-mobile='true'] .bt-basic-row .bt-av svg { width: 24px; height: 24px; }
 [data-mobile='true'] .bt-basic-row .bt-av + span { display: flex; align-items: baseline; gap: 8px; }
 [data-mobile='true'] .bt-basic-row .bt-av + span:has(.bt-basic-caption) { display: block; }
 [data-mobile='true'] .bt-basic-row small { flex: none; }
 [data-mobile='true'] .bt-basic-actions { width: 44px; height: 44px; opacity: 1; pointer-events: auto; }
-[data-mobile='true'] .bt-basic-more { padding: 0 8px; color: var(--accent-blue); }
 .bt-basic-dialog { box-sizing: border-box; width: min(500px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
   padding: 0; margin: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); }
 .bt-basic-dialog::backdrop { background: rgb(0 0 0 / 45%); }
@@ -560,13 +552,9 @@ function useOpenBotThread(activeThreadId: string | null, openThread: (threadId: 
 export function BasicBots({ viewPins, searchQuery, compact = false, activeThreadId, projectIds, openThread, registerThreads, dragHandle, onNavigate }: BasicSidebarSectionProps) {
   const { bots, loaded, error, refresh } = useBotList();
   const [creating, setCreating] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   const [collapseOverride, setCollapsed] = useState<boolean>();
   const collapsed = collapseOverride ?? compact;
   const listId = useId();
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const footerRef = useRef<HTMLElement>(null);
   const { openBot, opening, openError } = useOpenBotThread(activeThreadId, openThread);
   const eligible = useMemo(() => bots.filter(bot => !bot.isPrimaryAssistant && projectIds.includes(bot.projectId)), [bots, projectIds]);
   useEffect(() => {
@@ -578,15 +566,11 @@ export function BasicBots({ viewPins, searchQuery, compact = false, activeThread
   const matches = eligible.filter(bot => bot.name.toLocaleLowerCase().includes(query))
     .sort((a, b) => pinRank(b) - pinRank(a));
   const expanded = Boolean(query) || !collapsed;
-  const { capacity, intrinsicHeight } = useBotRailSizing(expanded && !query ? matches.length : 0, BASIC_BOT_LIMIT,
-    bodyRef, listRef, footerRef, '.bt-basic-item');
-  // Search the whole roster, including the bots behind Show more.
-  const visible = showAll || query ? matches : matches.slice(0, capacity);
   if (!matches.length && !error && (!loaded || query || !projectIds.length)) return null;
   return <section className="bt-basic" aria-label="Bots">
     <style>{CSS + basicListCss}</style>
     <div className="bt-list-head">
-      <h2><button {...dragHandle} type="button" className="bt-basic-toggle" aria-expanded={expanded} aria-controls={`${listId}-section`}
+      <h2><button {...dragHandle} type="button" className="bt-basic-toggle" aria-expanded={expanded} aria-controls={listId}
         disabled={Boolean(query)} onClick={event => {
           onNavigate?.(event);
           if (!event.defaultPrevented) setCollapsed(!collapsed);
@@ -597,32 +581,23 @@ export function BasicBots({ viewPins, searchQuery, compact = false, activeThread
     {creating && <CreateBotDialog projectId={projectIds.length === 1 ? projectIds[0] : undefined}
       onCancel={() => setCreating(false)} onCreated={id => {
         setCreating(false);
-        setShowAll(true);
         setCollapsed(false);
         void openBot(id);
         void refresh();
       }} />}
     {error && <p role="alert">Couldn’t load bots. <button type="button" onClick={() => void refresh()}>Retry</button></p>}
     {openError && <p role="alert" className="bt-alert">{openError}</p>}
-    <div id={`${listId}-section`} className="bt-basic-body" ref={bodyRef} data-sidebar-collection-body
-      data-sidebar-collection-intrinsic-height={intrinsicHeight > 0 ? intrinsicHeight : undefined}
-      style={intrinsicHeight > 0 ? { flexBasis: intrinsicHeight } : undefined} hidden={!expanded}>
-      <div id={listId} className="bt-basic-list" ref={listRef} data-sidebar-collection-content>
-        {expanded && visible.map(bot => <BasicBotRow key={bot.id} bot={bot} pinned={pinRank(bot) >= 0} viewPins={viewPins} activeThreadId={activeThreadId} opening={opening === bot.id}
+    <div id={listId} className="bt-basic-body" data-sidebar-collection-body hidden={!expanded}>
+      <div className="bt-basic-list" data-sidebar-collection-content>
+        {expanded && matches.map(bot => <BasicBotRow key={bot.id} bot={bot} pinned={pinRank(bot) >= 0} viewPins={viewPins} activeThreadId={activeThreadId} opening={opening === bot.id}
           onOpen={() => void openBot(bot.id)} onUpdate={refresh} />)}
       </div>
     </div>
-    {!query && matches.length > capacity && <footer ref={footerRef} hidden={!expanded}>
-      <button type="button" className="bt-basic-more"
-        aria-expanded={showAll} aria-controls={listId} onClick={() => setShowAll(!showAll)}>
-        {showAll ? (compact ? 'Show fewer bots' : 'Show less') : (compact ? 'Show more bots' : 'Show more')}
-      </button>
-    </footer>}
   </section>;
 }
 
 const railListCss = `
-.bt-rail { padding-bottom: 4px; --bt-rail-footer-height: 26px; }
+.bt-rail { padding-bottom: 4px; }
 .bt-rail .list-header-actions .icon-btn { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 7px; }
 .bt-rail .list-header-actions .icon-btn:is(:hover, .on) { background: var(--sidebar-hover); color: var(--text-primary); }
 .bt-rail .bt-rail-organize { inset: auto; overflow-y: auto; overscroll-behavior: contain; }
@@ -630,14 +605,9 @@ const railListCss = `
 .bt-rail-organize-link a { display: flex; align-items: center; min-height: 29px; padding: 5px 7px;
   border-radius: 6px; color: var(--text-muted); font-size: 12px; text-decoration: none; }
 .bt-rail-organize-link a:hover { background: var(--sidebar-hover); color: var(--text-primary); }
-.bt-rail .bt-rail-count { color: var(--text-muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .bt-rail .project-terminals { margin: 0 5px 0 11px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, var(--border) 75%, transparent); }
 .bt-rail .project-terminals[hidden] { display: none; }
-.bt-rail-body { flex-basis: var(--bt-rail-list-height, auto); }
-.bt-rail-list { display: grid; gap: 2px; max-height: min(45vh, 440px); overflow: auto; scrollbar-width: thin; }
-.bt-rail .bt-rail-more { min-height: var(--bt-rail-footer-height); padding: 3px 8px; border-radius: 4px; text-align: left; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
-.bt-rail .bt-rail-more:hover { background: var(--bg-elevated); }
-.bt-rail-more .bt-rail-count { margin-left: auto; }
+.bt-rail-list { display: grid; gap: 2px; max-height: min(45vh, 440px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .bt-rail-note { padding: 4px 8px; margin: 0; color: var(--text-muted); font-size: 11px; }
 `;
 
@@ -682,9 +652,9 @@ function useBotSidebarMenu() {
   return { open, setOpen, close, menuId, trigger, menu };
 }
 
-function BotRailOrganize({ pinnedOnly, sort, onShow, onSort, onShowFewer, panelLink }: {
+function BotRailOrganize({ pinnedOnly, sort, onShow, onSort, panelLink }: {
   pinnedOnly: boolean; sort: BotRailSort;
-  onShow(value: boolean): void; onSort(value: BotRailSort): void; onShowFewer?(): void; panelLink: ReactNode;
+  onShow(value: boolean): void; onSort(value: BotRailSort): void; panelLink: ReactNode;
 }) {
   const { open, setOpen, close, menuId, trigger, menu } = useBotSidebarMenu();
 
@@ -703,7 +673,6 @@ function BotRailOrganize({ pinnedOnly, sort, onShow, onSort, onShowFewer, panelL
         onClick={() => { onShow(pinned); close(); }}>
         {pinned ? 'Pinned only' : 'All bots'}{pinnedOnly === pinned && <Check size={14} aria-hidden="true" />}
       </button>)}
-      {onShowFewer && <button type="button" onClick={() => { onShowFewer(); close(); }}>Show fewer</button>}
       <span className="sidebar-projects-menu-label">Sort by</span>
       {botSorts.map(([value, label]) => <button key={value} type="button" aria-pressed={sort === value}
         onClick={() => { onSort(value); close(); }}>
@@ -769,14 +738,7 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
   const [sort, setSort] = useState<BotRailSort>('pinned');
   const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [revealed, setRevealed] = useState(0);
   const branchId = useId();
-  const listId = useId();
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const footerRef = useRef<HTMLElement>(null);
-  const moreRef = useRef<HTMLButtonElement>(null);
-  const pendingFocus = useRef<number | 'more' | null>(null);
   const pinRank = botPinRank(viewPins);
   const matches = bots.filter(bot => !pinnedOnly || pinRank(bot) >= 0).sort((a, b) => {
     if ((pinRank(a) >= 0) !== (pinRank(b) >= 0)) return pinRank(b) - pinRank(a);
@@ -784,39 +746,17 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
     if (sort === 'updated') return b.updatedAt - a.updatedAt;
     return pinRank(b) - pinRank(a);
   });
-  const { capacity, intrinsicHeight, firstRowHeight, rowPitch } = useBotRailSizing(
-    expanded ? matches.length : 0, BASIC_BOT_LIMIT, bodyRef, listRef, footerRef, undefined, true
-  );
-  const visible = matches.slice(0, Math.max(capacity, revealed));
-  const remaining = matches.length - visible.length;
-  const canShowFewer = revealed > 0 && matches.length > 0;
-  const paginationId = remaining > 0 || canShowFewer ? `${branchId}-pagination` : undefined;
-
   async function reload() {
     setRefreshing(true);
     try { await refresh(); }
     finally { setRefreshing(false); }
   }
 
-  useEffect(() => {
-    const target = pendingFocus.current;
-    pendingFocus.current = null;
-    if (target === 'more') {
-      moreRef.current?.focus({ preventScroll: true });
-    } else if (target !== null) {
-      const row = listRef.current?.querySelectorAll<HTMLButtonElement>('.project-terminal-row')[target];
-      if (row) {
-        row.focus({ preventScroll: true });
-        row.scrollIntoView?.({ block: 'nearest', container: 'nearest' } as ScrollIntoViewOptions);
-      }
-    }
-  }, [revealed]);
-
   return <section className="bt-rail" aria-label="Bots">
     <style>{CSS + basicListCss + railListCss}</style>
     <header className="sidebar-projects-header">
       <button {...dragHandle} type="button" className="sidebar-projects-heading"
-        aria-controls={paginationId ? `${branchId} ${paginationId}` : branchId}
+        aria-controls={branchId}
         aria-expanded={expanded} onClick={event => {
           onNavigate?.(event);
           if (!event.defaultPrevented) setExpanded(value => !value);
@@ -825,9 +765,8 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
       </button>
       <div className="list-header-actions">
         <BotRailOrganize pinnedOnly={pinnedOnly} sort={sort} panelLink={<>{viewPins && <button type="button" onClick={viewPins.edit}>Edit pinned bots</button>}{panelLink}</>}
-          onShow={value => { setPinnedOnly(value); setRevealed(0); setExpanded(true); }}
-          onShowFewer={expanded && remaining > 0 && canShowFewer ? () => setRevealed(0) : undefined}
-          onSort={value => { setSort(value); setRevealed(0); setExpanded(true); }} />
+          onShow={value => { setPinnedOnly(value); setExpanded(true); }}
+          onSort={value => { setSort(value); setExpanded(true); }} />
         <button type="button" className="icon-btn" aria-label="Reload bot list" title="Refresh bots"
           disabled={refreshing} onClick={() => void reload()}>
           <RefreshCw size={14} className={refreshing ? 'spin' : undefined} aria-hidden="true" />
@@ -844,37 +783,16 @@ export function AdvancedBots({ viewPins, activeThreadId, openThread, panelLink, 
       setPinnedOnly(false);
       void refresh();
     }} />}
-    <div id={branchId} ref={bodyRef} className="project-terminals bt-rail-body" data-sidebar-collection-body data-sidebar-collection-fit-content
-      data-sidebar-collection-intrinsic-height={matches.length > 0 && intrinsicHeight > 0 ? intrinsicHeight : undefined}
-      data-sidebar-collection-first-row-height={matches.length > 0 && firstRowHeight > 0 ? firstRowHeight : undefined}
-      data-sidebar-collection-revealed-count={canShowFewer ? revealed : undefined}
-      data-sidebar-collection-revealed-height={canShowFewer && rowPitch > 0
-        ? firstRowHeight + (Math.min(revealed, matches.length) - 1) * rowPitch : undefined}
-      style={matches.length > 0 && intrinsicHeight > 0 ? { '--bt-rail-list-height': `${intrinsicHeight}px` } as CSSProperties : undefined} hidden={!expanded}>
+    <div id={branchId} className="project-terminals bt-rail-body" data-sidebar-collection-body hidden={!expanded}>
       {error && <p className="bt-rail-note" role="alert">Couldn’t load bots. <button type="button" onClick={() => void refresh()}>Retry</button></p>}
       {openError && <p className="bt-rail-note" role="alert">{openError}</p>}
       {!error && !matches.length && <p className="bt-rail-note">{!loaded ? 'Loading bots…' : pinnedOnly ? 'No pinned bots.' : 'No bots yet.'}</p>}
-      <div id={listId} className="bt-rail-list" data-sidebar-collection-content ref={listRef}>
-        {expanded && visible.map(bot => <AdvancedBotRow key={bot.id} bot={bot} pinned={pinRank(bot) >= 0} viewPins={viewPins}
+      <div className="bt-rail-list" data-sidebar-collection-content>
+        {expanded && matches.map(bot => <AdvancedBotRow key={bot.id} bot={bot} pinned={pinRank(bot) >= 0} viewPins={viewPins}
           current={!!activeThreadId && activeThreadId === bot.mainThreadId} opening={opening === bot.id}
           onOpen={() => void openBot(bot.id)} onUpdate={refresh} />)}
       </div>
     </div>
-    {paginationId && <footer id={paginationId} ref={footerRef} className="project-terminals bt-rail-pagination" hidden={!expanded}>
-      {remaining > 0 ? <button ref={moreRef} type="button" className="sidebar-projects-heading bt-rail-more"
-        aria-controls={listId} onClick={() => {
-          pendingFocus.current = visible.length;
-          setRevealed(Math.min(matches.length, visible.length + capacity));
-        }}>
-        Show more<ChevronDown size={14} aria-hidden="true" /><span className="bt-rail-count">{remaining} left</span>
-      </button> : <button type="button" className="sidebar-projects-heading bt-rail-more"
-        aria-controls={listId} onClick={() => {
-          pendingFocus.current = 'more';
-          setRevealed(0);
-        }}>
-        Show fewer<ChevronDown size={14} aria-hidden="true" style={{ transform: 'rotate(180deg)' }} />
-      </button>}
-    </footer>}
   </section>;
 }
 

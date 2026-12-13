@@ -514,6 +514,16 @@ describe('openAgentDraft', () => {
     }]);
   });
 
+  it('cleans restored routine tab titles without editing other agent tabs', () => {
+    const title = 'Scout · **Check**\nBuild failed';
+    const parsed = parseSecondaryPanelState({ version: 1, tabs: [
+      { kind: 'agent', id: 'reply', title, botReplySourceSeq: 31 },
+      { kind: 'agent', id: 'chat', title, botDiscussion: true },
+      { kind: 'agent', id: 'ordinary', title }
+    ] });
+    expect(parsed.tabs.map(tab => tab.title)).toEqual(['Scout · Check Build failed', 'Scout · Check Build failed', title]);
+  });
+
   it('recognizes an older bot discussion tab when reopened and persists its updated type', () => {
     const discussion = { kind: 'agent', title: 'Scout · Release plan', threadId: 'topic' } as const;
     const previous = addClosableTab(emptySecondaryPanelState(), discussion);
