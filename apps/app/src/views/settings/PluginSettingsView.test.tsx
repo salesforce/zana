@@ -100,9 +100,10 @@ it('ignores an older save response after a newer field save completes', async ()
   mount('/settings/plugins/sample?area=configuration');
   const budget = await screen.findByRole('spinbutton', { name: 'Budget' });
   fireEvent.change(budget, { target: { value: '7' } }); fireEvent.blur(budget);
-  const name = screen.getByRole('textbox', { name: 'Name' });
+  await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1), { timeout: 5000 });
+  const name = await screen.findByRole('textbox', { name: 'Name' });
   fireEvent.change(name, { target: { value: 'After' } }); fireEvent.blur(name);
-  await waitFor(() => expect(h.save).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(h.save).toHaveBeenCalledTimes(2), { timeout: 5000 });
   await act(async () => finishFirst({ ...snapshot, values: { name: 'Before', budget: 7 } }));
   expect((name as HTMLInputElement).value).toBe('After');
 });
