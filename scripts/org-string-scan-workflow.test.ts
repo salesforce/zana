@@ -226,15 +226,16 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behavio
 // rollup reports for the check ("ok" | "missing" | "moved"); the last entry repeats.
 describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh merge-box verification', () => {
   const sha = 'a'.repeat(40);
-  const run = (states: string[], env: Record<string, string> = {}, prs = '7') => {
+  const run = (states: string[], env: Record<string, string> = {}, prs: string[] = ['7']) => {
     const dir = mkdtempSync(join(tmpdir(), 'osv-'));
     const log = join(dir, 'gh.log');
     writeFileSync(join(dir, 'states'), states.join('\n') + '\n');
+    writeFileSync(join(dir, 'prs'), prs.join('\n') + '\n');
     writeFileSync(join(dir, 'gh'), [
       '#!/bin/sh',
       `printf '%s\\n' "$*" >> "${log}"`,
       'case "$*" in',
-      `  *"/pulls"*) printf '%s\\n' "${prs}" ;;`,
+      `  *"/pulls"*) n=$(grep -c '/pulls' "${log}"); line=$(sed -n "\${n}p" "${join(dir, 'prs')}"); [ -n "$line" ] || line=$(tail -n 1 "${join(dir, 'prs')}"); printf '%s\\n' "$line" ;;`,
       '  *graphql*)',
       `    n=$(grep -c graphql "${log}"); line=$(sed -n "\${n}p" "${join(dir, 'states')}"); [ -n "$line" ] || line=$(tail -n 1 "${join(dir, 'states')}")`,
       '    printf \'%s\\n\' "$line" ;;',
@@ -243,7 +244,7 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh merge-b
     const script = fileURLToPath(new URL('./org-string-scan-report.sh', import.meta.url));
     const r = spawnSync('bash', [script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: 'o/r', GH_TOKEN: 't', HEAD_SHA: sha, RESULT: 'success', VERIFY_DELAY_SECONDS: '0', ...env }, encoding: 'utf8' });
     const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    return { status: r.status, posts: calls.filter((c) => c.includes('/check-runs')).length, stderr: r.stderr };
+    return { status: r.status, posts: calls.filter((c) => c.includes('/check-runs')).length, stderr: r.stderr, queries: calls.filter((c) => c.includes('graphql')).length };
   };
 
   it('posts once when the pull request counts the check', () => {
@@ -265,8 +266,21 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh merge-b
     expect(run(['moved'])).toMatchObject({ status: 0, posts: 1 });
   });
 
-  it('verifies nothing when no open pull request has this commit', () => {
-    expect(run(['missing'], {}, '')).toMatchObject({ status: 0, posts: 1 });
+  it('does not pass vacuously when no open pull request is linked yet: it warns after the attempts', () => {
+    const r = run(['ok'], {}, ['']);
+    expect(r).toMatchObject({ status: 0, posts: 1, queries: 0 });
+    expect(r.stderr).toContain('::warning::');
+    expect(r.stderr).toContain('could not be verified');
+  });
+
+  it('waits for a lagging commit-to-PR link, then verifies it', () => {
+    expect(run(['ok'], {}, ['', '7'])).toMatchObject({ status: 0, posts: 1, queries: 1 });
+    expect(run(['missing'], {}, ['', '7'])).toMatchObject({ status: 1 });
+  });
+
+  it('reads the check by name, per check suite, so it cannot fall off a 100-context page', () => {
+    expect(reportScript).toContain('checkRuns(first:100,filterBy:{checkName:"Org string scan (required)"})');
+    expect(reportScript).not.toContain('contexts(first:100)');
   });
 
   it('skips verification when VERIFY_ATTEMPTS is 0', () => {
