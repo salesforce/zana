@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const hoisted = vi.hoisted(() => ({
   calls: [] as Array<{ command: string; args: string[]; options: Record<string, unknown> }>,
+  hosts: [] as unknown[],
   outcome: null as null | { launch: { command: string; args: string[]; env: Record<string, string> } } | { fallbackReason: string },
 }));
 
@@ -14,7 +15,7 @@ vi.mock("cross-spawn", () => ({
   },
 }));
 vi.mock("../src/cursor-agent-launch.js", () => ({
-  resolveCursorAgentLaunchOutcome: () => hoisted.outcome,
+  resolveCursorAgentLaunchOutcome: (_c: string, _a: string[], host: unknown) => { hoisted.hosts.push(host); return hoisted.outcome; },
 }));
 
 const { spawnPortableProcess } = await import("../src/index.js");
@@ -22,6 +23,7 @@ const { spawnPortableProcess } = await import("../src/index.js");
 afterEach(() => {
   hoisted.calls.length = 0;
   hoisted.outcome = null;
+  hoisted.hosts.length = 0;
   vi.restoreAllMocks();
 });
 
@@ -66,4 +68,11 @@ it("does not warn when the node entry is used or the command is not Cursor's", (
   hoisted.outcome = null;
   spawnPortableProcess({ command: "other", args: [], stdio: "ignore" });
   expect(warn).not.toHaveBeenCalled();
+});
+
+it("hands the resolver the spawn's working directory and env", () => {
+  spawnPortableProcess({ command: "cursor-agent", args: [], cwd: "C:\\work", env: { KEEP: "1" }, stdio: "ignore" });
+  spawnPortableProcess({ command: "cursor-agent", args: [], stdio: "ignore" });
+  expect(hoisted.hosts[0]).toEqual({ cwd: "C:\\work", env: { KEEP: "1" } });
+  expect(hoisted.hosts[1]).toEqual({ cwd: process.cwd() });
 });

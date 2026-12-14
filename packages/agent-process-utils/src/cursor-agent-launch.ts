@@ -26,6 +26,8 @@ export interface CursorAgentLaunch {
 export interface CursorAgentLaunchHost {
   platform: NodeJS.Platform;
   env: NodeJS.ProcessEnv;
+  /** Working directory the spawn will use; cmd.exe looks there first. */
+  cwd: string;
   isFile(path: string): boolean;
   listDirs(path: string): string[];
 }
@@ -33,6 +35,7 @@ export interface CursorAgentLaunchHost {
 export const defaultCursorAgentLaunchHost: CursorAgentLaunchHost = {
   get platform() { return process.platform; },
   get env() { return process.env; },
+  get cwd() { return process.cwd(); },
   isFile(path) {
     try { return statSync(path).isFile(); } catch { return false; }
   },
@@ -55,20 +58,49 @@ function versionKey(name: string): number | null {
 
 type WrapperLookup = { path: string } | { reason: string } | null;
 
+const NOT_THE_WRAPPER = "the command resolves to a file other than the Cursor .cmd wrapper";
+const DEFAULT_PATHEXT = ".EXE;.CMD;.BAT;.COM";
+
+/** The child's PATHEXT as cross-spawn reads it (any key case), else the process default. */
+function pathExtOf(env: NodeJS.ProcessEnv): string[] {
+  const key = Object.keys(env).find((name) => name.toUpperCase() === "PATHEXT");
+  return (key ? env[key] : undefined)?.split(win32.delimiter) ?? DEFAULT_PATHEXT.split(win32.delimiter);
+}
+
+/**
+ * The first existing file for `base` in one directory, trying PATHEXT in order
+ * (an empty extension first when the name has a dot), like `which` under cross-spawn.
+ */
+function firstMatch(base: string, host: CursorAgentLaunchHost, env: NodeJS.ProcessEnv): string | null {
+  const extensions = pathExtOf(env);
+  if (base.includes(".")) extensions.unshift("");
+  for (const extension of extensions) {
+    if (host.isFile(base + extension)) return base + extension;
+  }
+  return null;
+}
+
 /** null: not a Cursor wrapper command at all. */
 function wrapperPathFor(command: string, host: CursorAgentLaunchHost, env: NodeJS.ProcessEnv): WrapperLookup {
   const extension = win32.extname(command).toLowerCase();
   const name = win32.basename(command, extension).toLowerCase();
   if (!WRAPPER_NAMES.has(name) || (extension !== "" && extension !== ".cmd")) return null;
+  const isWrapper = (file: string) => win32.basename(file).toLowerCase() === `${name}.cmd`;
   if (command.includes("/") || command.includes("\\")) {
     if (!win32.isAbsolute(command)) return { reason: "the command is a relative path" };
-    return { path: extension === ".cmd" ? command : `${command}.cmd` };
+    if (extension === ".cmd") return { path: command };
+    const match = firstMatch(command, host, env);
+    return match === null ? { path: `${command}.cmd` } : isWrapper(match) ? { path: match } : { reason: NOT_THE_WRAPPER };
   }
-  // Bare name: PATH lookup as cmd.exe does it, skipping relative entries.
-  for (const dir of (env.PATH ?? env.Path ?? "").split(win32.delimiter)) {
-    if (!dir || !win32.isAbsolute(dir)) continue;
-    const candidate = win32.join(dir, `${name}.cmd`);
-    if (host.isFile(candidate)) return { path: candidate };
+  // Bare name: the working directory first, then each PATH entry in order, and
+  // in each the PATHEXT order. Only a first match that is the installed .cmd is
+  // redirected; anything else is what the wrapper chain would have run too.
+  const entries = [host.cwd, ...(env.PATH ?? env.Path ?? "").split(win32.delimiter)];
+  for (const [index, entry] of entries.entries()) {
+    if (!entry) continue;
+    const match = firstMatch(win32.join(win32.resolve(host.cwd, entry), name), host, env);
+    if (match === null) continue;
+    return index > 0 && win32.isAbsolute(entry) && isWrapper(match) ? { path: match } : { reason: NOT_THE_WRAPPER };
   }
   return { reason: "the wrapper is not on PATH" };
 }
@@ -119,7 +151,7 @@ export function resolveCursorAgentLaunchOutcome(
       command: win32.join(nodeDir, "node.exe"),
       args: [win32.join(nodeDir, "index.js"), ...args],
       env: {
-        CURSOR_INVOKED_AS: win32.basename(wrapper),
+        CURSOR_INVOKED_AS: win32.basename(wrapper).toLowerCase(),
         ...(!env.NODE_COMPILE_CACHE && localAppData ? { NODE_COMPILE_CACHE: win32.join(localAppData, "cursor-compile-cache") } : {}),
       },
     },

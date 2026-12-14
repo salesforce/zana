@@ -119,7 +119,7 @@ export function spawnPortableProcess(
   request: PortableSpawnRequest,
 ): PortableChildProcess {
   // Windows Cursor CLI: its node.exe directly, not cmd -> powershell -> node.
-  const outcome = resolveCursorAgentLaunchOutcome(request.command, request.args, request.env ? { env: request.env } : {});
+  const outcome = resolveCursorAgentLaunchOutcome(request.command, request.args, { cwd: request.cwd ?? process.cwd(), ...(request.env ? { env: request.env } : {}) });
   const cursor = outcome !== null && "launch" in outcome ? outcome.launch : null;
   // The wrapper chain can leave orphans on kill, so say when a Cursor start keeps it.
   if (outcome !== null && "fallbackReason" in outcome) {
