@@ -627,3 +627,22 @@ it("sanitizes diagram errors to one short line without absolute paths", () => {
   expect(sanitizeDiagramError("x".repeat(500))).toHaveLength(300);
   expect(sanitizeDiagramError(undefined)).toBe("undefined");
 });
+it.each(["render", "upload"])("reports a sanitized %s failure to the warn callback, and tolerates none", async (stage) => {
+  const f = fixture();
+  const run = async (warn?: (message: string) => void) => {
+    const d = delivery();
+    f.store.put("delivery", d.id, d);
+    const render = vi.fn(async () => {
+      if (stage === "render") throw new Error("no browser at /opt/chrome/bin/chrome");
+      return png;
+    });
+    const client = { call: vi.fn(async () => { throw new Error("lost"); }), start: vi.fn(), close: vi.fn() };
+    await prepareDiagrams(f.store, d, client, () => true, AbortSignal.timeout(1000), render, warn);
+  };
+  const warn = vi.fn();
+  await run(warn);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0][0]).toMatch(new RegExp(`^Diagram ${stage} failed: `));
+  if (stage === "render") expect(warn.mock.calls[0][0]).toContain("<path>/chrome");
+  await expect(run()).resolves.toBeUndefined();
+});
