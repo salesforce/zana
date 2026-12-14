@@ -43915,5 +43915,6 @@ body.resizing-col .thread-secondary-resizer:active::after {
   font-size: 12.5px;
   user-select: none;
 }
-.inbox-md-file-notice-text { display: block; overflow-wrap: anywhere; user-select: text; cursor: text; }
+.inbox-md-file-notice-text { display: block; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; }
+.inbox-md-file-notice-text button { user-select: none; -webkit-user-select: none; }
 .inbox-md-file-notice-actions { display: flex; gap: 6px; margin-top: 8px; }
