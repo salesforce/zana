@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { JSDOM } from "jsdom";
 import puppeteer from "puppeteer";
-import { setup, body } from "../test/helpers.js";
+import { setup, body, identity } from "../test/helpers.js";
 import {
   renderMermaid,
   drawMermaid,
   prepareDiagrams,
+  sanitizeDiagramError,
   diagramSources,
   diagramHash,
   diagramImages,
@@ -112,6 +113,35 @@ it("closes the browser on oversize images, uses a cache fallback, and blocks all
   expect(abort).toHaveBeenCalledTimes(1);
 });
 
+it("launches the configured browser path without the Chrome channel, and trims it", async () => {
+  const close = vi.fn(async () => {});
+  const page = {
+    setViewport: vi.fn(),
+    setRequestInterception: vi.fn(),
+    on: vi.fn(),
+    setContent: vi.fn(),
+    addScriptTag: vi.fn(),
+    evaluate: vi.fn(async () => ({ width: 10, height: 10 })),
+    screenshot: vi.fn(async () => Buffer.from("png")),
+  };
+  const launch = vi
+    .spyOn(puppeteer, "launch")
+    .mockResolvedValue({ newPage: async () => page, close } as any);
+  await renderMermaid(source, AbortSignal.timeout(1000), {
+    executablePath: "  /opt/chromium/chrome ",
+  });
+  expect(launch).toHaveBeenCalledTimes(1);
+  expect(launch).toHaveBeenCalledWith({
+    headless: true,
+    timeout: 15_000,
+    executablePath: "/opt/chromium/chrome",
+  });
+  launch.mockClear();
+  await renderMermaid(source, AbortSignal.timeout(1000), {
+    executablePath: "   ",
+  }).catch(() => {});
+  expect(launch.mock.calls[0]?.[0]).toMatchObject({ channel: "chrome" });
+});
 it("renders flowchart and sequence diagrams with real isolated Chromium and preserves PNG dimensions", async () => {
   for (const s of [
     source,
@@ -343,6 +373,45 @@ it("publishes one answer with one image and reuses the upload when the answer is
   ).toHaveLength(1);
 });
 
+it("passes the diagram browser path setting to the renderer, and nothing when unset", async () => {
+  for (const [value, expected] of [
+    ["/opt/chromium/chrome", "/opt/chromium/chrome"],
+    [undefined, undefined],
+    [42, undefined],
+  ] as const) {
+    const f = fixture();
+    await f.connect();
+    f.settings.get.mockResolvedValue({
+      appToken: "xapp-test",
+      botToken: "xoxb-test",
+      appId: identity.app,
+      diagramBrowserPath: value,
+    } as any);
+    f.bridge.config.routes[0].summaries = true;
+    await f.receive(body("Diagram please", "diagram-task"));
+    await f.bridge.tick();
+    await new Promise((r) => setImmediate(r));
+    const renderer = vi.fn(async () => png);
+    (f.bridge as any).diagramRenderer = renderer;
+    const previous = f.call.getMockImplementation()!;
+    f.call.mockImplementation(async (m, args) =>
+      m === "files.uploadDiagram"
+        ? { ok: true, file_id: ready.fileId, permalink: ready.permalink }
+        : previous(m, args),
+    );
+    await f.bridge.publish("th1", "p1", text);
+    for (let n = 0; n < 3; n++) {
+      (f.bridge as any).channelNext.clear();
+      await f.bridge.flush();
+    }
+    expect(renderer).toHaveBeenCalledWith(
+      source,
+      expect.any(AbortSignal),
+      { executablePath: expected },
+    );
+  }
+});
+
 async function imageFixture(reject: (args: any) => unknown) {
   const f = fixture();
   let now = Date.now();
@@ -551,4 +620,29 @@ it("keeps one formatting footer through rendering and image-processing waits, th
     .filter(([m]) => m === "chat.postMessage")
     .at(-1)![1];
   expect(JSON.stringify(accepted)).not.toContain("Formatting in process");
+});
+
+it("sanitizes diagram errors to one short line without absolute paths", () => {
+  expect(sanitizeDiagramError(new Error("Failed to launch /Users/me/.cache/chrome/chrome: boom\nstack line"))).toBe("Failed to launch <path>/chrome: boom");
+  expect(sanitizeDiagramError("x".repeat(500))).toHaveLength(300);
+  expect(sanitizeDiagramError(undefined)).toBe("undefined");
+});
+it.each(["render", "upload"])("reports a sanitized %s failure to the warn callback, and tolerates none", async (stage) => {
+  const f = fixture();
+  const run = async (warn?: (message: string) => void) => {
+    const d = delivery();
+    f.store.put("delivery", d.id, d);
+    const render = vi.fn(async () => {
+      if (stage === "render") throw new Error("no browser at /opt/chrome/bin/chrome");
+      return png;
+    });
+    const client = { call: vi.fn(async () => { throw new Error("lost"); }), start: vi.fn(), close: vi.fn() };
+    await prepareDiagrams(f.store, d, client, () => true, AbortSignal.timeout(1000), render, warn);
+  };
+  const warn = vi.fn();
+  await run(warn);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0][0]).toMatch(new RegExp(`^Diagram ${stage} failed: `));
+  if (stage === "render") expect(warn.mock.calls[0][0]).toContain("<path>/chrome");
+  await expect(run()).resolves.toBeUndefined();
 });

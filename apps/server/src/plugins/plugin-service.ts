@@ -68,6 +68,7 @@ import {
 } from './plugin-mentions.js';
 import { createStarterEvaluator, type ConversationStarterRow } from './plugin-starters.js';
 import { callPluginHostRpc, disposePluginHostWorkers } from './plugin-host-rpc.js';
+import { parseDeclaredEnvNames } from './plugin-env.js';
 import { parseRemoteEnvironmentNames } from '../services/hosts/remote-environment.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
 import { loadPluginHostArtifactSnapshot } from './plugin-host-artifact.js';
@@ -1790,6 +1791,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     let hostEntry: string | null = null;
     let serverEntry = row.serverEntry;
     let remoteEnvironmentNames: string[] = [];
+    let declaredEnv: string[] = [];
     let promptAccess = false;
     let toolPolicyTimeoutMs = clampToolPolicyHandlerMs(undefined);
     let toolResults: 'preview' | undefined;
@@ -1801,6 +1803,8 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       hostEntry = manifest.hostEntry;
       if (manifest.serverEntry) serverEntry = manifest.serverEntry;
       remoteEnvironmentNames = parseRemoteEnvironmentNames(manifest.extra);
+      // Bundled plugins are reviewed in this repository; a user-added plugin cannot widen its own environment.
+      if (row.sourceKind === 'builtin') declaredEnv = parseDeclaredEnvNames(manifest.extra);
     } catch {
       hostEntry = null;
     }
@@ -1830,6 +1834,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     let activationFailure: Error | null = null;
     let runtime: ReturnType<typeof createIsolatedPluginRuntime> | undefined;
     const handle = createPluginApi(row.id, join(kvRoot, row.id), {
+      legacyEnv: legacyEnvFor(row),
       isWorkerAlive: () => runtime?.isAlive() ?? true,
       toolPolicyRegistrationAllowed: () => {
         const active = live.get(row.id)?.handle;
@@ -1943,7 +1948,10 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
             if (updatingPlugins.has(row.id)) throw new Error('Plugin update in progress; retry when it completes');
           },
           databasePath: join(kvRoot, row.id, 'data.db'),
+          // The worker answers http.localUrl itself; it only needs the origin the host would have used.
+          ...(opts.productContext?.origins?.serverPort ? { localHttpBase: `http://127.0.0.1:${opts.productContext.origins.serverPort}/api/v1/plugins/${encodeURIComponent(row.id)}/http` } : {}),
           legacyEnv: legacyEnvFor(row),
+          declaredEnv,
           onFailure: error => {
             const transaction = activating.get(row.id);
             if (transaction) { transaction.failure = error; return; }

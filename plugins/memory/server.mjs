@@ -51,9 +51,10 @@ export default function plugin(zcc) {
   const store = new MemoryStore(db);
   registerProfileMemory(zcc, store, db);
   // A missing or older Bots plugin grants no access to a private collection.
-  function threadOwner(threadId) {
+  async function threadOwner(threadId) {
     if (!threadId || !zcc.services) return null;
-    try { return zcc.services.use('bots').memoryOwnerForThread(threadId) ?? null; }
+    // Bots runs in its own process, so the call is asynchronous.
+    try { return (await zcc.services.use('bots').memoryOwnerForThread(threadId)) ?? null; }
     catch { return null; }
   }
 
@@ -106,7 +107,7 @@ export default function plugin(zcc) {
     return { deleted: { id: memory.id, version: memory.version } };
   });
 
-  zcc.agents.contributeInstructions(({ threadId, projectId }) => renderCatalog(store, projectId, threadOwner(threadId)?.key));
+  zcc.agents.contributeInstructions(async ({ threadId, projectId }) => renderCatalog(store, projectId, (await threadOwner(threadId))?.key));
 
   zcc.cli.register({
     name: 'memory',
@@ -158,7 +159,7 @@ export default function plugin(zcc) {
         const args = parseArgv(rest);
         const wantsJson = args.flags.has('json');
         const projectId = resolveProjectId(args, ctx);
-        const owner = threadOwner(ctx.threadId);
+        const owner = await threadOwner(ctx.threadId);
         if (command === 'catalog' || command === 'list') {
           const scope = readScope(args);
           const limit = parseInteger('limit', option(args, 'limit'), {

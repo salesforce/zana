@@ -138,11 +138,13 @@ test('Slackbot selective imports and plugin capabilities work through the real C
   try {
     // Instrument the real plugin in an isolated copy to invoke its registered
     // agent question tool. No testing RPC is added to production or to the user's install.
+    // The plugin worker env is an allowlist, so the browser path reaches the plugin through its setting default.
+    const diagramBrowserPath = slackDiagramBrowserEnv(home, chromium.executablePath()).PUPPETEER_EXECUTABLE_PATH;
     const fixtureSource = join(home, 'slack-plugin');
     cpSync(source!, fixtureSource, { recursive: true, filter: p => !['node_modules', '.git', 'coverage'].includes(p.split('/').at(-1)!) });
     symlinkSync(join(source!, 'node_modules'), join(fixtureSource, 'node_modules'), 'dir');
     renameSync(join(fixtureSource, 'server.ts'), join(fixtureSource, 'real-server.ts'));
-    writeFileSync(join(fixtureSource, 'server.ts'), `import original from './real-server.ts';\nexport default async zcc => {\n  let ask, publish; const register = zcc.agents.registerTool.bind(zcc.agents);\n  const handlers = new Map(), on = zcc.events.on.bind(zcc.events);\n  zcc.events.on = (name, handler) => { handlers.set(name, handler); return on(name, handler); };\n  zcc.agents.registerTool = tool => { if (tool.name === 'slack_bridge_ask') ask = tool; if (tool.name === 'slack_bridge_publish') publish = tool; return register(tool); };\n  const conversationCalls = [];\n  for (const [group, methods] of [['assistant',['complete']],['inbox',['search','read']],['threads',['spawn','send']]]) for (const method of methods) { const call = zcc.sdk[group][method].bind(zcc.sdk[group]); zcc.sdk[group][method] = async args => { try { const result = await call(args); conversationCalls.push({group,method,args,result}); return result; } catch(error) { conversationCalls.push({group,method,error:String(error)}); throw error; } }; }\n  zcc.rpc.method('fixtureConversationCalls', () => conversationCalls);\n  await original(zcc);\n  zcc.rpc.method('fixtureAssistant', args => zcc.sdk.assistant.complete(args));\n  zcc.rpc.method('fixtureInboxSearch', args => zcc.sdk.inbox.search(args));\n  zcc.rpc.method('fixtureInboxRead', args => zcc.sdk.inbox.read(args));\n  zcc.rpc.method('fixtureLifecycle', args => handlers.get(args.name)({ name: args.name, threadId: args.threadId }));\n  zcc.rpc.method('fixtureAsk', args => ask.execute({ questions: args.questions }, { threadId: args.threadId, projectId: args.projectId }));\n  zcc.rpc.method('fixturePublish', args => publish.execute({ text: args.text }, { threadId: args.threadId, projectId: args.projectId }));\n}\n`);
+    writeFileSync(join(fixtureSource, 'server.ts'), `import original from './real-server.ts';\nexport default async zcc => {\n  const diagramBrowserPath = ${JSON.stringify(diagramBrowserPath)};\n  if (diagramBrowserPath) { const define = zcc.settings.define.bind(zcc.settings); zcc.settings.define = descriptors => define(descriptors.diagramBrowserPath ? { ...descriptors, diagramBrowserPath: { ...descriptors.diagramBrowserPath, default: diagramBrowserPath } } : descriptors); }\n  let ask, publish; const register = zcc.agents.registerTool.bind(zcc.agents);\n  const handlers = new Map(), on = zcc.events.on.bind(zcc.events);\n  zcc.events.on = (name, handler) => { handlers.set(name, handler); return on(name, handler); };\n  zcc.agents.registerTool = tool => { if (tool.name === 'slack_bridge_ask') ask = tool; if (tool.name === 'slack_bridge_publish') publish = tool; return register(tool); };\n  const conversationCalls = [];\n  for (const [group, methods] of [['assistant',['complete']],['inbox',['search','read']],['threads',['spawn','send']]]) for (const method of methods) { const call = zcc.sdk[group][method].bind(zcc.sdk[group]); zcc.sdk[group][method] = async args => { try { const result = await call(args); conversationCalls.push({group,method,args,result}); return result; } catch(error) { conversationCalls.push({group,method,error:String(error)}); throw error; } }; }\n  zcc.rpc.method('fixtureConversationCalls', () => conversationCalls);\n  await original(zcc);\n  zcc.rpc.method('fixtureAssistant', args => zcc.sdk.assistant.complete(args));\n  zcc.rpc.method('fixtureInboxSearch', args => zcc.sdk.inbox.search(args));\n  zcc.rpc.method('fixtureInboxRead', args => zcc.sdk.inbox.read(args));\n  zcc.rpc.method('fixtureLifecycle', args => handlers.get(args.name)({ name: args.name, threadId: args.threadId }));\n  zcc.rpc.method('fixtureAsk', args => ask.execute({ questions: args.questions }, { threadId: args.threadId, projectId: args.projectId }));\n  zcc.rpc.method('fixtureEnv', () => ({ puppeteerPath: Boolean(process.env.PUPPETEER_EXECUTABLE_PATH), electronRunAsNode: process.env.ELECTRON_RUN_AS_NODE === '1', uid: process.getuid?.() }));\n  zcc.rpc.method('fixturePublish', args => publish.execute({ text: args.text }, { threadId: args.threadId, projectId: args.projectId }));\n}\n`);
     const runtimeSource = join(home, 'slack-runtime');
     await preparePluginRuntime(fixtureSource, runtimeSource, '2.3.1');
     expect(existsSync(join(runtimeSource, 'node_modules'))).toBe(false);
@@ -155,7 +157,7 @@ test('Slackbot selective imports and plugin capabilities work through the real C
       const slack = zcc.services.use('slack-bridge-2ff2');
       const dispose = slack.register(zcc.pluginId, { id: 'inspect', title: 'Inspect fixture', description: 'Read a fixture Project summary', version: 1, readOnly: true, fields: {},
         execute: async (_args, ctx) => { await new Promise(resolve => setTimeout(resolve, 2_100)); return { project_id: ctx.projectId, user: ctx.slackUserId, answer: 'Fixture capability works' }; } });
-      zcc.onDispose(dispose);
+      zcc.onDispose(async () => { (await dispose)(); });
     }`);
     const installedPath = join(pluginStore, 'installed.json'), installed = JSON.parse(readFileSync(installedPath, 'utf8'));
     installed.plugins.push({ id: 'slack-capability-fixture', version: '1.0.0', name: 'Slack capability fixture', enabled: true, status: 'running', provenance: 'direct', sourceKind: 'path', source: `path:${consumer}`, rootDir: consumer, serverEntry: './server.mjs', appEntry: null, installedAt: Date.now(), updatedAt: Date.now() });
@@ -209,7 +211,7 @@ ${hangBranch}`));
         process.stdout.write(JSON.stringify(decision));
       }
     `); chmodSync(conversationCli, 0o755);
-    app = await launchApp(home, { caCertPath: cert, env: { ...await phonePortEnv(), ...slackDiagramBrowserEnv(home, chromium.executablePath()), PATH: `${activityBin}${delimiter}${resolve('e2e/fixtures/bin')}${delimiter}${process.env.PATH}`, FAKE_ACP_MODEL_CONFIG: '1', FAKE_ACP_MODE_CONFIG: '1' }, initialConfig: { tmuxScope: 'off', harnessOpenCodeEnabled: true, claudeBinary: conversationCli } });
+    app = await launchApp(home, { caCertPath: cert, env: { ...await phonePortEnv(), PATH: `${activityBin}${delimiter}${resolve('e2e/fixtures/bin')}${delimiter}${process.env.PATH}`, FAKE_ACP_MODEL_CONFIG: '1', FAKE_ACP_MODE_CONFIG: '1' }, initialConfig: { tmuxScope: 'off', harnessOpenCodeEnabled: true, claudeBinary: conversationCli } });
     await app.electron.evaluate(() => {
       const dns = process.getBuiltinModule('dns'), original = dns.lookup;
       dns.lookup = ((hostname: string, options: any, callback: any) => hostname.endsWith('.zana.test') ? callback(null, options?.all ? [{ address: '127.0.0.1', family: 4 }] : '127.0.0.1', 4) : original(hostname, options, callback)) as typeof dns.lookup;
@@ -440,7 +442,8 @@ ${hangBranch}`));
       await expect.poll(async () => (await rpc('snapshot')).deliveries.find((d: any) => d.id === 'status:EvCleanAnswer')?.state, { timeout: 20_000 }).toBe('removed');
       const cleanAnswer = (await rpc('snapshot')).deliveries.find((d: any) => d.id === 'answer:EvCleanAnswer');
       expect(cleanAnswer.state).toBe('sent');
-      expect(cleanAnswer).toMatchObject({ imageRetries: 1, presentation: 'rich' });
+      const diagnostics = `diagramUploads=${diagramUploads.length} imageBlockRejections=${imageBlockRejections} worker=${JSON.stringify(await rpc('fixtureEnv'))} diagrams=${JSON.stringify(cleanAnswer.diagrams?.map((d: any) => d.state))}`;
+      expect(cleanAnswer, diagnostics).toMatchObject({ imageRetries: 1, presentation: 'rich' });
       expect(imageBlockRejections).toBe(1);
       expect(posts.some(p => p.ts === cleanupStatus.ts && p.text.endsWith('🎨 Formatting in process…'))).toBe(true);
       const formattedPost = posts.find(p => postedTs.get(p) === cleanAnswer.ts);

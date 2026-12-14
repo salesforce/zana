@@ -1305,11 +1305,11 @@ describe('plugin services', () => {
       const alpha = createPluginApi('alpha', join(dir, 'alpha'), { services: registry });
       const beta = createPluginApi('beta', join(dir, 'beta'), { services: registry });
       alpha.api.services.provide({ ping: () => 'ok' });
-      expect(beta.api.services.has('alpha')).toBe(true);
-      expect(beta.api.services.has('missing')).toBe(false);
-      expect(beta.api.services.use<{ ping: () => string }>('alpha').ping()).toBe('ok');
+      expect(await beta.api.services.has('alpha')).toBe(true);
+      expect(await beta.api.services.has('missing')).toBe(false);
+      expect(await beta.api.services.use<{ ping: () => string }>('alpha').ping()).toBe('ok');
       await alpha.dispose();
-      expect(() => beta.api.services.use<{ ping: () => string }>('alpha').ping()).toThrow(
+      await expect(beta.api.services.use<{ ping: () => string }>('alpha').ping()).rejects.toThrow(
         /unavailable/
       );
       await beta.dispose();

@@ -73,6 +73,7 @@ export function diagramSources(d: Pick<Delivery, "text" | "result">): string[] {
 export async function renderMermaid(
   source: string,
   signal: AbortSignal,
+  options: { executablePath?: string } = {},
 ): Promise<Buffer> {
   if (
     source.length > 6000 ||
@@ -83,9 +84,14 @@ export async function renderMermaid(
     throw new Error("Unsupported diagram content.");
   signal.throwIfAborted();
   const { default: puppeteer } = await import("puppeteer");
-  const browser = await puppeteer
-    .launch({ headless: true, timeout: 15_000, channel: "chrome" })
-    .catch(() => puppeteer.launch({ headless: true, timeout: 15_000 }));
+  // The plugin worker gets an allowlisted environment, so PUPPETEER_EXECUTABLE_PATH is not visible here. An explicit
+  // path from the plugin setting takes its place; without one, use installed Chrome, then Puppeteer's own cache.
+  const executablePath = options.executablePath?.trim();
+  const browser = await (executablePath
+    ? puppeteer.launch({ headless: true, timeout: 15_000, executablePath })
+    : puppeteer
+        .launch({ headless: true, timeout: 15_000, channel: "chrome" })
+        .catch(() => puppeteer.launch({ headless: true, timeout: 15_000 })));
   const close = () => {
     void browser.close().catch(() => {});
   };
@@ -121,6 +127,14 @@ export async function renderMermaid(
   }
 }
 
+/** First line of the error, absolute paths reduced to their last segment, capped. */
+export function sanitizeDiagramError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.split("\n")[0]
+    .replace(/(?:[A-Za-z]:)?[\\/](?:[^\s'"\\/]+[\\/])+([^\s'"\\/]*)/g, "<path>/$1")
+    .slice(0, 300);
+}
+
 export type DiagramRenderer = typeof renderMermaid;
 /** Upload each source once per answer, including after restart or answer revision. */
 export async function prepareDiagrams(
@@ -130,6 +144,7 @@ export async function prepareDiagrams(
   allowed: () => boolean,
   signal: AbortSignal,
   render: DiagramRenderer = renderMermaid,
+  warn?: (message: string) => void,
 ): Promise<Diagram[]> {
   const sources = diagramSources(d),
     entries = d.diagrams || [];
@@ -162,8 +177,9 @@ export async function prepareDiagrams(
         entry.permalink =
           typeof result.permalink === "string" ? result.permalink : undefined;
       } else entry.state = result.ok === false ? "failed" : "uncertain";
-    } catch {
+    } catch (error) {
       entry.state = uploading ? "uncertain" : "failed";
+      warn?.(`Diagram ${uploading ? "upload" : "render"} failed: ${sanitizeDiagramError(error)}`);
     }
     // Preserve a newer text revision, but never send its old image in that revision.
     const current = store.get("delivery", d.id);

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
 
-test('plugin RPC survives a suspended server and retires a bridge whose API times out', async ({ home }) => {
+test('plugin RPC survives a suspended server', async ({ home }) => {
   test.skip(process.platform === 'win32', 'Process suspension uses POSIX signals');
   test.setTimeout(120_000);
   const rootDir = join(home, 'resume-probe');
@@ -15,13 +15,6 @@ test('plugin RPC survives a suspended server and retires a bridge whose API time
     export default api => {
       const generation = randomUUID();
       api.rpc.method('ping', () => generation);
-      api.rpc.method('timeout', () => {
-        // Inject the deadline result at the real worker's synchronous API boundary.
-        // Catching it must still retire this generation in the parent process.
-        const wait = Atomics.wait;
-        Atomics.wait = () => 'timed-out';
-        try { api.log.info('timeout probe'); } catch {} finally { Atomics.wait = wait; }
-      });
     };`);
   writeFileSync(join(registry, 'installed.json'), JSON.stringify({ version: 1, plugins: [{
     id: 'resume-probe', rootDir, name: 'Resume probe', version: '1.0.0', description: 'Worker liveness regression',
@@ -53,15 +46,6 @@ test('plugin RPC survives a suspended server and retires a bridge whose API time
     await win.waitForTimeout(1_000);
     expect(await ping()).toBe(generation);
     expect(await state()).toMatchObject({ status: 'running' });
-
-    const failure = await win.evaluate(async () => {
-      try { await window.cc.pluginApps.callRpc('resume-probe', 'timeout'); return null; }
-      catch (error) { return error instanceof Error ? error.message : String(error); }
-    });
-    expect(failure).toContain('Plugin API call timed out');
-    await expect.poll(state).toMatchObject({ status: 'degraded', statusDetail: 'Plugin API call timed out' });
-    await expect.poll(state, { timeout: 30_000 }).toMatchObject({ status: 'running' });
-    expect(await ping()).not.toBe(generation);
   } finally {
     if (suspendedPid) process.kill(suspendedPid, 'SIGCONT');
     await closeApp(app.electron);

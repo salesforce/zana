@@ -62,8 +62,8 @@ describe('bot-owned native memory', () => {
     expect(await f.harness.callRpc('listTagged',{tag:'bot:scout',projectId:'p'})).toMatchObject({memories:[]});
     expect((await f.cli(['get',id],'home')).stdout).toContain('Prepare on Friday');
     const catalog = f.harness.extraInstructionProviders[0] as Function;
-    expect(catalog({threadId:'home',projectId:'p'})).toContain('Use Friday');
-    expect(catalog({threadId:'other',projectId:'p'})).not.toContain('Use Friday');
+    expect(await catalog({threadId:'home',projectId:'p'})).toContain('Use Friday');
+    expect(await catalog({threadId:'other',projectId:'p'})).not.toContain('Use Friday');
     await f.call('save', { ...fields, sourceThreadId:'other', botId:'other' });
     expect((await f.call('list')).memories).toHaveLength(1);
   });

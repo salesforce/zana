@@ -158,8 +158,10 @@ export default function plugin(zcc) {
 ```
 
 To consume another plugin's SDK, declare `zcc.requires` and call
-`zcc.services.use(id)` (live proxy; throws `service_unavailable` until that
-plugin has `provide`d). Probe with `zcc.services.has(id)` before calling.
+`zcc.services.use(id)` (live proxy; calls reject with `service_unavailable`
+until that plugin has `provide`d). Each plugin runs in its own process, so
+service calls are asynchronous: `await` them. Probe with
+`await zcc.services.has(id)` before calling.
 Import **types** from that plugin's published SDK, not its internals. Example:
 `import type { SalesforceSdk } from '@zcc-ext/salesforce/sdk'`.
 

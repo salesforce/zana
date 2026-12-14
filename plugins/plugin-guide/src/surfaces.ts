@@ -442,7 +442,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         summary: 'Publish a typed SDK other plugins consume through a live proxy.',
         bullets: [
           '`services.provide(impl)` is keyed by your plugin id; nobody else can impersonate it.',
-          '`services.use(id)` survives provider reloads and throws `service_unavailable` until provided; `has(id)` checks first.',
+          '`services.use(id)` survives provider reloads and rejects with `service_unavailable` until provided; every call is asynchronous (each plugin is its own process), so `await` it and `await has(id)` first.',
           'Share a types-only contract; never hand consumers credentials.'
         ],
         apiSymbols: ['ZccPluginApi.services', 'PluginServices'],

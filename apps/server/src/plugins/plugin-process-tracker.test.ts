@@ -153,11 +153,13 @@ describe('plugin api process wiring', () => {
     await handle.dispose();
   });
 
-  it('omits Zana credentials from the child environment but keeps other variables and explicit plugin env', async () => {
+  it('omits Zana credentials, tokens and unlisted variables from the child environment but keeps tool variables and explicit plugin env', async () => {
     const saved = { token: process.env.ZCC_HOST_ENROLL_TOKEN, session: process.env.ZCC_SESSION_TOKEN };
     process.env.ZCC_HOST_ENROLL_TOKEN = 'enroll-token-0123456789abcdef';
     process.env.ZCC_SESSION_TOKEN = 'session-credential';
-    process.env.ZCC_TEST_PASSTHROUGH = 'kept';
+    process.env.GIT_TEST_PASSTHROUGH = 'kept';
+    process.env.TEST_VENDOR_API_KEY = 'vendor';
+    process.env.GH_TOKEN = 'gh';
     try {
       const out = join(dir, 'env.json');
       const tracker = createPluginProcessTracker({ pluginId: 'p' });
@@ -166,12 +168,40 @@ describe('plugin api process wiring', () => {
       const seen = JSON.parse(readFileSync(out, 'utf8')) as Record<string, string>;
       expect(seen.ZCC_HOST_ENROLL_TOKEN).toBeUndefined();
       expect(seen.ZCC_SESSION_TOKEN).toBeUndefined();
-      expect(seen.ZCC_TEST_PASSTHROUGH).toBe('kept');
+      expect(seen.GIT_TEST_PASSTHROUGH).toBe('kept');
+      expect(seen.TEST_VENDOR_API_KEY).toBeUndefined();
+      expect(seen.GH_TOKEN).toBeUndefined();
       expect(seen.PLUGIN_OWN).toBe('own');
     } finally {
       if (saved.token === undefined) delete process.env.ZCC_HOST_ENROLL_TOKEN; else process.env.ZCC_HOST_ENROLL_TOKEN = saved.token;
       if (saved.session === undefined) delete process.env.ZCC_SESSION_TOKEN; else process.env.ZCC_SESSION_TOKEN = saved.session;
-      delete process.env.ZCC_TEST_PASSTHROUGH;
+      delete process.env.GIT_TEST_PASSTHROUGH; delete process.env.TEST_VENDOR_API_KEY; delete process.env.GH_TOKEN;
     }
+  });
+
+  it('gives children the server env minus the denylist in legacy mode', async () => {
+    process.env.TEST_LEGACY_VENDOR_KEY = 'vendor';
+    process.env.ZCC_SESSION_TOKEN = 'session-credential';
+    try {
+      const out = join(dir, 'legacy.json');
+      const tracker = createPluginProcessTracker({ pluginId: 'p', legacyEnv: true });
+      const handle = await tracker.spawn(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`], {});
+      expect(await handle.exited).toBe(0);
+      const seen = JSON.parse(readFileSync(out, 'utf8')) as Record<string, string>;
+      expect(seen.TEST_LEGACY_VENDOR_KEY).toBe('vendor');
+      expect(seen.ZCC_SESSION_TOKEN).toBeUndefined();
+    } finally { delete process.env.TEST_LEGACY_VENDOR_KEY; delete process.env.ZCC_SESSION_TOKEN; }
+  });
+
+  it('threads the legacy environment option from createPluginApi to spawned children', async () => {
+    process.env.TEST_LEGACY_API_KEY = 'vendor';
+    try {
+      const out = join(dir, 'legacy-api.json');
+      const handle = createPluginApi('proc-legacy-env', dir, { legacyEnv: true });
+      const spawned = await handle.api.process.spawn(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))`]) as unknown as { wait: () => Promise<number | null> };
+      expect(await spawned.wait()).toBe(0);
+      expect((JSON.parse(readFileSync(out, 'utf8')) as Record<string, string>).TEST_LEGACY_API_KEY).toBe('vendor');
+      await handle.dispose();
+    } finally { delete process.env.TEST_LEGACY_API_KEY; }
   });
 });

@@ -2599,7 +2599,7 @@ describe('plugin-reported status', () => {
 });
 
 describe('isolated plugin service return semantics', () => {
-  it('preserves sync values and unsubscribe handles and supports async methods', async () => {
+  it('reaches provider values, unsubscribe handles and async methods asynchronously', async () => {
     const provider = writePlugin(join(root(), 'provider'), 'sync-provider', `export default api => {
       let changed = 0;
       api.services.provide({ version: 1, lazy: () => Promise.resolve('lazy'), label: () => 'ready', async delayed() { await new Promise(r => setTimeout(r, 5)); return 'async'; }, subscribe() { changed++; return () => { changed--; }; }, count: () => changed });
@@ -2607,8 +2607,8 @@ describe('isolated plugin service return semantics', () => {
     const consumer = writePlugin(join(root(), 'consumer'), 'sync-consumer', `export default api => {
       const sdk = api.services.use('sync-provider');
       api.rpc.method('check', async () => {
-        const label = 'prefix ' + sdk.label(); const unsubscribe = sdk.subscribe(); const during = sdk.count(); unsubscribe();
-        return { label, during, after: sdk.count(), delayed: await sdk.delayed(), lazy: await sdk.lazy().then(v => v), version: sdk.version, hasVersion: 'version' in sdk };
+        const label = 'prefix ' + await sdk.label(); const unsubscribe = await sdk.subscribe(); const during = await sdk.count(); await unsubscribe();
+        return { label, during, after: await sdk.count(), delayed: await sdk.delayed(), lazy: await sdk.lazy(), version: await sdk.version(), hasVersion: 'version' in sdk };
       });
     }`);
     const service = createPluginService({ dataDir: root(), bundledRoot: root() }); await service.install(provider); await service.install(consumer);
