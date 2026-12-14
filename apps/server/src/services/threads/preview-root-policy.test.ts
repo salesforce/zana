@@ -1,7 +1,8 @@
 import { openContainedFile } from '@zana-ai/zcc-path-confine';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const primary = vi.hoisted(() => ({ id: 'host-local' as string | null, registered: new Set<string>() }));
@@ -218,7 +219,7 @@ describe('shared folders under thread storage', () => {
     const file = put('chrome-tabs', 'notes', 'restore.md');
     expect(await open(file)).toBe('opened');
     const sync = matchPreviewRoots(rootsFor(), file);
-    expect(sync).toEqual([{ root: join(parent, 'chrome-tabs'), rel: 'notes/restore.md', trusted: true }]);
+    expect(sync).toEqual([{ root: join(parent, 'chrome-tabs'), rel: 'notes/restore.md', trusted: false, verifyRoot: true }]);
     expect(await matchPreviewRootsAsync(rootsFor(), file)).toEqual(sync);
   });
 
@@ -255,6 +256,34 @@ describe('shared folders under thread storage', () => {
     expect(await open(join(parent, 'alias', 'secret.md'))).toBe('outside');
     expect(await open(join(parent, 'leak', 'secret.md'))).toBe('outside');
     expect(matchPreviewRoots(rootsFor(), join(parent, 'alias', 'secret.md'))).toEqual([]);
+  });
+
+  it('refuses a thread-named link that points at a non-thread sibling', async () => {
+    put('chrome-tabs', 'a.md');
+    primary.registered.add('thread-2');
+    for (const name of [OTHER, 'thread-2']) {
+      symlinkSync(join(parent, 'chrome-tabs'), join(parent, name), 'junction');
+      const candidate = join(parent, name, 'a.md');
+      expect(await open(candidate), name).toBe('outside');
+      expect(matchPreviewRoots(rootsFor(), candidate), name).toEqual([]);
+      expect(await matchPreviewRootsAsync(rootsFor(), candidate), name).toEqual([]);
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('refuses another thread folder named by its 8.3 short name', async () => {
+    const secret = put(OTHER, 'secret.md');
+    const short = spawnSync(
+      'powershell',
+      ['-NoProfile', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFolder("${join(parent, OTHER)}").ShortPath`],
+      { encoding: 'utf8' }
+    ).stdout.trim();
+    // Short names can be disabled on the volume; there is then nothing to alias.
+    if (!short || short.toLowerCase() === join(parent, OTHER).toLowerCase()) return;
+    const aliased = join(short, 'secret.md');
+    expect(basename(short)).toContain('~');
+    expect(await open(aliased)).toBe('outside');
+    expect(matchPreviewRoots(rootsFor(), aliased)).toEqual([]);
+    expect(await open(secret)).toBe('outside');
   });
 
   it('refuses a file link inside a shared folder that points at another thread', async () => {

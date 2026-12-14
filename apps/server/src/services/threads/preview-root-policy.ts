@@ -103,13 +103,19 @@ export interface RootMatch {
   root: string;
   /** The root came from the user's trusted folders and must stay canonical through the open. */
   trusted: boolean;
+  /**
+   * A server-owned shared folder: not user-picked, but the open must still re-resolve
+   * `root` to itself, so a link swapped in after the check cannot redirect it.
+   */
+  verifyRoot?: boolean;
   /** Candidate relative to `root`, already safe. */
   rel: string;
 }
 
 function realOrNull(path: string): string | null {
   try {
-    return realpathSync(path);
+    // The native form expands Windows 8.3 short names, so a thread folder cannot hide behind one.
+    return realpathSync.native(path);
   } catch {
     return null;
   }
@@ -149,13 +155,15 @@ function splitSharedFolder(parent: string, candidate: string): { folderPath: str
 function verifiedSharedRoot(
   realParent: string | null,
   realFolder: string | null,
+  requestedName: string,
   shared: { isThreadFolder(name: string): boolean }
 ): string | null {
   if (!realParent || !realFolder) return null;
-  const sameParent = process.platform === 'win32' || process.platform === 'darwin'
-    ? dirname(realFolder).toLowerCase() === realParent.toLowerCase()
-    : dirname(realFolder) === realParent;
-  return sameParent && !shared.isThreadFolder(basename(realFolder)) ? realFolder : null;
+  // Both paths come from the same realpath, so they compare exactly; no case folding.
+  if (dirname(realFolder) !== realParent) return null;
+  // The requested name is checked too: a thread-named link to a non-thread sibling is refused.
+  if (shared.isThreadFolder(requestedName) || shared.isThreadFolder(basename(realFolder))) return null;
+  return realFolder;
 }
 
 /**
@@ -170,8 +178,10 @@ export function matchPreviewRoots(roots: readonly PreviewRoot[], candidate: stri
   for (const { path, trusted, sharedFolders } of roots) {
     if (sharedFolders) {
       const split = splitSharedFolder(path, candidate);
-      const shared = split ? verifiedSharedRoot(realOrNull(path), realOrNull(split.folderPath), sharedFolders) : null;
-      if (split && shared) matches.push({ root: shared, rel: split.rel, trusted: true });
+      const shared = split
+        ? verifiedSharedRoot(realOrNull(path), realOrNull(split.folderPath), basename(split.folderPath), sharedFolders)
+        : null;
+      if (split && shared) matches.push({ root: shared, rel: split.rel, trusted: false, verifyRoot: true });
       continue;
     }
     if (trusted && realOrNull(path) !== path) continue;
@@ -192,9 +202,14 @@ export async function matchPreviewRootsAsync(roots: readonly PreviewRoot[], cand
     if (sharedFolders) {
       const split = splitSharedFolder(path, candidate);
       const shared = split
-        ? verifiedSharedRoot(await realOrNullAsync(path), await realOrNullAsync(split.folderPath), sharedFolders)
+        ? verifiedSharedRoot(
+          await realOrNullAsync(path),
+          await realOrNullAsync(split.folderPath),
+          basename(split.folderPath),
+          sharedFolders
+        )
         : null;
-      if (split && shared) matches.push({ root: shared, rel: split.rel, trusted: true });
+      if (split && shared) matches.push({ root: shared, rel: split.rel, trusted: false, verifyRoot: true });
       continue;
     }
     if (trusted && (await realOrNullAsync(path)) !== path) continue;
@@ -218,8 +233,8 @@ export type LocalPreviewOpen =
 /** Authorize and open (once) a file under the effective roots. The caller closes `file.handle`. */
 export async function openLocalPreviewFile(roots: readonly PreviewRoot[], candidate: string): Promise<LocalPreviewOpen> {
   const matches = await matchPreviewRootsAsync(roots, candidate);
-  for (const { root, rel, trusted } of matches) {
-    const file = await openContainedFile(root, rel, trusted ? { expectedRoot: root } : {});
+  for (const { root, rel, trusted, verifyRoot } of matches) {
+    const file = await openContainedFile(root, rel, trusted || verifyRoot ? { expectedRoot: root } : {});
     if (file) return { kind: 'opened', file, root, rel };
   }
   return matches.length ? { kind: 'missing' } : { kind: 'outside' };
