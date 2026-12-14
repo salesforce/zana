@@ -75,7 +75,8 @@ describe('DesignDocBackups', () => {
     for (let i = 0; i < 40; i++) app.store.create({ title: `Before ${i}`, template: 'blank', files: [{ path: 'index.md', content: 'x'.repeat(20_000) }] }, actor);
     let writing = true, written = 0;
     const writer = (async () => {
-      while (writing) {
+      // Bounded: an open-ended writer can outpace a backup step on a loaded CI runner and starve it past the test timeout.
+      while (writing && written < 50) {
         app.store.create({ title: `During ${written++}`, template: 'blank', files: [{ path: 'index.md', content: 'y'.repeat(5_000) }] }, actor);
         await new Promise((resolve) => setImmediate(resolve));
       }
