@@ -10,6 +10,7 @@ import { getConversationThread, getEnvironment } from '@zana-ai/zcc-db';
 import { isSafeRelPath } from '../../http/library-via-host.js';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { threadStorageRoot } from './thread-storage.js';
+import { isThreadStorageFolderName } from './thread-preview-roots.js';
 import { confinePathToRoot } from './thread-path-confine.js';
 import { effectivePreviewRoots, matchPreviewRoots, trustedFoldersForTarget } from './preview-root-policy.js';
 
@@ -111,7 +112,8 @@ export function openThreadFilePreview(deps: PreviewFileDeps, input: PreviewFileI
       deps.dataDir,
       thread?.projectId,
       deps.trustedPreviewFolders?.({ thread, projectId }) ?? [],
-      thread?.id
+      thread?.id,
+      (name) => isThreadStorageFolderName(name, (id) => Boolean(deps.getThread(id)))
     );
     // Actual reads enforce realpath containment and byte caps separately.
     const match = matchPreviewRoots(roots, input.path)[0];

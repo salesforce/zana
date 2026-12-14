@@ -131,7 +131,9 @@ function includeProviderUnhandledOperations(ctx: ProductHttpContext): boolean {
 
 /** Absolute roots, besides the environment, that `readThreadHostFile` opens. */
 function timelinePreviewRoots(ctx: ProductHttpContext, thread: ConversationThreadRow): string[] {
-  return effectivePreviewRootsFor(ctx, { thread, projectId: thread.projectId }).map((root) => root.path);
+  return effectivePreviewRootsFor(ctx, { thread, projectId: thread.projectId })
+    .filter((root) => !root.sharedFolders)
+    .map((root) => root.path);
 }
 
 function requireThread(ctx: ProductHttpContext, threadId: string) {

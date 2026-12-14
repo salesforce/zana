@@ -120,6 +120,22 @@ describe('openThreadFilePreview', () => {
     expect(d.emitted).toHaveLength(0);
   });
 
+  it('opens an absolute link into a shared non-thread storage folder, not another thread', () => {
+    const d = deps({
+      getThread: (id) => (id === 'chrome-tabs' ? null : { id, projectId: 'proj-1', environmentId: 'env-1' })
+    });
+    const shared = join(d.dataDir, 'thread-storage', 'chrome-tabs', 'notes.md');
+    const other = join(d.dataDir, 'thread-storage', 'thr-2', 'notes.md');
+    for (const path of [shared, other]) {
+      mkdirSync(join(path, '..'), { recursive: true });
+      writeFileSync(path, '# notes');
+    }
+    expect(openThreadFilePreview(d, { threadId: 'thr-1', source: 'workspace', path: shared }))
+      .toMatchObject({ path: join(realpathSync(d.dataDir), 'thread-storage', 'chrome-tabs', 'notes.md') });
+    expect(() => openThreadFilePreview(d, { threadId: 'thr-1', source: 'workspace', path: other }))
+      .toThrowError('path is not inside the thread workspace');
+  });
+
   it('rejects an unknown thread without a fallback project', () => {
     const d = deps({ getThread: () => null });
     expect(() => openThreadFilePreview(d, {

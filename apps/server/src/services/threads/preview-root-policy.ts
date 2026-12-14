@@ -1,11 +1,12 @@
 import { realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import { getPrimaryHost, type ZccDatabase } from '@zana-ai/zcc-db';
+import { basename, dirname, join } from 'node:path';
+import { getConversationThread, getPrimaryHost, type ZccDatabase } from '@zana-ai/zcc-db';
 import { openContainedFile, type ContainedFile } from '@zana-ai/zcc-path-confine';
 import type { AppConfig, Project } from '@zana-ai/zcc-domain/product';
 import { isSafeRelPath } from '../../http/library-via-host.js';
 import { confinePathToRoot } from './thread-path-confine.js';
-import { threadLocalPreviewRoots } from './thread-preview-roots.js';
+import { isThreadStorageFolderName, threadLocalPreviewRoots, threadStorageParent } from './thread-preview-roots.js';
 
 /**
  * One policy for every server-side gate that reads a file by absolute path
@@ -30,6 +31,11 @@ export interface PreviewRoot {
   path: string;
   /** User-trusted folder, as opposed to a server-owned root. */
   trusted: boolean;
+  /**
+   * Marks the thread-storage parent. It is never a root itself: it only lets a
+   * path through when its first folder is a shared (non-thread) folder.
+   */
+  sharedFolders?: { isThreadFolder(name: string): boolean };
 }
 
 export interface RootsContext {
@@ -64,10 +70,15 @@ export function effectivePreviewRoots(
   dataDir: string,
   projectId: string | null | undefined,
   trustedFolders: readonly string[],
-  threadId?: string
+  threadId?: string,
+  /** Decides which thread-storage folders belong to threads; omitted means no shared folders. */
+  isThreadFolder?: (name: string) => boolean
 ): PreviewRoot[] {
   return [
     ...threadLocalPreviewRoots(dataDir, projectId, threadId).map((path) => ({ path, trusted: false })),
+    ...(threadId && isThreadFolder
+      ? [{ path: threadStorageParent(dataDir), trusted: false, sharedFolders: { isThreadFolder } }]
+      : []),
     ...trustedFolders.map((path) => ({ path, trusted: true }))
   ];
 }
@@ -78,7 +89,14 @@ export function effectivePreviewRootsFor(
   /** Project whose attachment directory is a server-owned root; defaults to the target project. */
   attachmentProjectId: string | null | undefined = target.projectId
 ): PreviewRoot[] {
-  return effectivePreviewRoots(ctx.dataDir, attachmentProjectId, trustedFoldersForTarget(ctx, target), target.thread?.id);
+  const threadId = target.thread?.id;
+  return effectivePreviewRoots(
+    ctx.dataDir,
+    attachmentProjectId,
+    trustedFoldersForTarget(ctx, target),
+    threadId,
+    threadId ? (name) => isThreadStorageFolderName(name, (id) => Boolean(getConversationThread(ctx.db, id))) : undefined
+  );
 }
 
 export interface RootMatch {
@@ -112,6 +130,35 @@ function relUnder(root: string, candidate: string): string | null {
 }
 
 /**
+ * Split a candidate under the thread-storage parent into its top-level folder
+ * and the path inside it. A file directly in the parent has no folder and is refused.
+ */
+function splitSharedFolder(parent: string, candidate: string): { folderPath: string; rel: string } | null {
+  const rel = relUnder(parent, candidate);
+  const slash = rel?.indexOf('/') ?? -1;
+  if (!rel || slash <= 0 || slash === rel.length - 1) return null;
+  return { folderPath: join(parent, rel.slice(0, slash)), rel: rel.slice(slash + 1) };
+}
+
+/**
+ * The canonical folder to use as a root, or null. The parent and the folder are
+ * both resolved with realpath, and the folder must be a direct child of the
+ * parent under a non-thread name: a link, junction or `<id>.` alias that lands
+ * on another thread's folder or outside the parent is refused.
+ */
+function verifiedSharedRoot(
+  realParent: string | null,
+  realFolder: string | null,
+  shared: { isThreadFolder(name: string): boolean }
+): string | null {
+  if (!realParent || !realFolder) return null;
+  const sameParent = process.platform === 'win32' || process.platform === 'darwin'
+    ? dirname(realFolder).toLowerCase() === realParent.toLowerCase()
+    : dirname(realFolder) === realParent;
+  return sameParent && !shared.isThreadFolder(basename(realFolder)) ? realFolder : null;
+}
+
+/**
  * Roots that contain `candidate`. A trusted root is honored only while it still
  * resolves to the canonical directory the user picked (a root swapped for a
  * symlink no longer anchors), and then also matches through the candidate's
@@ -120,7 +167,13 @@ function relUnder(root: string, candidate: string): string | null {
  */
 export function matchPreviewRoots(roots: readonly PreviewRoot[], candidate: string): RootMatch[] {
   const matches: RootMatch[] = [];
-  for (const { path, trusted } of roots) {
+  for (const { path, trusted, sharedFolders } of roots) {
+    if (sharedFolders) {
+      const split = splitSharedFolder(path, candidate);
+      const shared = split ? verifiedSharedRoot(realOrNull(path), realOrNull(split.folderPath), sharedFolders) : null;
+      if (split && shared) matches.push({ root: shared, rel: split.rel, trusted: true });
+      continue;
+    }
     if (trusted && realOrNull(path) !== path) continue;
     let rel = relUnder(path, candidate);
     if (!rel && trusted) {
@@ -135,7 +188,15 @@ export function matchPreviewRoots(roots: readonly PreviewRoot[], candidate: stri
 /** Async twin of {@link matchPreviewRoots}; keeps a hung network folder off the event loop. */
 export async function matchPreviewRootsAsync(roots: readonly PreviewRoot[], candidate: string): Promise<RootMatch[]> {
   const matches: RootMatch[] = [];
-  for (const { path, trusted } of roots) {
+  for (const { path, trusted, sharedFolders } of roots) {
+    if (sharedFolders) {
+      const split = splitSharedFolder(path, candidate);
+      const shared = split
+        ? verifiedSharedRoot(await realOrNullAsync(path), await realOrNullAsync(split.folderPath), sharedFolders)
+        : null;
+      if (split && shared) matches.push({ root: shared, rel: split.rel, trusted: true });
+      continue;
+    }
     if (trusted && (await realOrNullAsync(path)) !== path) continue;
     let rel = relUnder(path, candidate);
     if (!rel && trusted) {
