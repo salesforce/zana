@@ -148,11 +148,9 @@ export async function reviewPeerMessage(ctx: ProductHttpContext, threadId: strin
   if (item.recipient.kind === 'thread' && owner.status === 'stopping') {
     throw failure('Recipient is still stopping. Try again in a moment.');
   }
-  if (item.recipient.kind === 'thread' && isThreadQueueAutoSendPaused(ctx.db, threadId)) {
-    // Only the caller that verified a user confirmation passes resumeStopped; a peer or agent never does.
-    if (options.resumeStopped !== true) throw failure('Recipient stopped. Resume it explicitly, then review this message again.');
-    resumeConversationQueue(ctx, threadId);
-  }
+  const resumeRecipient = item.recipient.kind === 'thread' && isThreadQueueAutoSendPaused(ctx.db, threadId);
+  // Only the caller that verified a user confirmation passes resumeStopped; a peer or agent never does.
+  if (resumeRecipient && options.resumeStopped !== true) throw failure('Recipient stopped. Resume it explicitly, then review this message again.');
   const generation = ctx.config.getConfig().threadCommunicationGeneration ?? 0;
   ctx.db.transaction(() => {
     for (const row of listDeferredThreadMessages(ctx.db, threadId)) {
@@ -167,6 +165,9 @@ export async function reviewPeerMessage(ctx: ProductHttpContext, threadId: strin
       }
       deferConversationSend(ctx, { threadId, input: item.transport, senderThreadId: item.sender.sessionId,
         peerReviewId: id, mode: 'queue-if-active' });
+      // Un-pause in the same transaction, after the message is queued: if anything above throws, the thread stays
+      // stopped. The queue is FIFO, so rows already held keep their place ahead of this message.
+      if (resumeRecipient) resumeConversationQueue(ctx, threadId);
     }
   });
   if (item.recipient.kind === 'cli-agent') {
