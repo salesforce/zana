@@ -111,12 +111,12 @@ it('keeps the passage available when insertion fails and allows retry', async ()
   } finally { dispose(); disposeControls(); }
 });
 
-it('dismisses on scroll, resize and Escape and cancels pending selection reads', async () => {
+it('dismisses on resize and Escape and cancels pending selection reads', async () => {
   const { root } = fixture();
   const ref = createRef<HTMLElement>();
   ref.current = root;
   const view = render(<ThreadAnnotationSelection rootRef={ref} threadId="thread" />);
-  for (const dismiss of [() => fireEvent.scroll(window), () => fireEvent.resize(window), () => fireEvent.keyDown(document, { key: 'Escape' })]) {
+  for (const dismiss of [() => fireEvent.resize(window), () => fireEvent.keyDown(document, { key: 'Escape' })]) {
     await select();
     fireEvent.keyDown(document, { key: 'Shift' });
     expect(screen.getByRole('toolbar')).toBeTruthy();
@@ -124,7 +124,7 @@ it('dismisses on scroll, resize and Escape and cancels pending selection reads',
     expect(screen.queryByRole('toolbar')).toBeNull();
   }
   fireEvent(document, new Event('selectionchange'));
-  fireEvent.scroll(window);
+  fireEvent.resize(window);
   await new Promise(resolve => requestAnimationFrame(resolve));
   expect(screen.queryByRole('toolbar')).toBeNull();
   await select();
@@ -146,11 +146,9 @@ it('resets errors and snapshots on thread changes and handles a missing root', a
   expect(screen.queryByRole('toolbar')).toBeNull();
   await select();
   expect(screen.queryByRole('alert')).toBeNull();
-  fireEvent.scroll(window);
   ref.current = null;
   fireEvent(document, new Event('selectionchange'));
-  await new Promise(resolve => requestAnimationFrame(resolve));
-  expect(screen.queryByRole('toolbar')).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('toolbar')).toBeNull());
   ref.current = root;
   await select();
   window.getSelection()?.removeAllRanges();
@@ -167,10 +165,40 @@ it('keeps the action inside viewport edges', async () => {
   await select();
   expect(screen.getByRole('toolbar').style.left).toBe('8px');
   expect(screen.getByRole('toolbar').style.top).toBe('8px');
-  range.getBoundingClientRect = () => ({ left: 10000, top: 10000 }) as DOMRect;
+  range.getBoundingClientRect = () => ({ left: 10000, top: window.innerHeight - 4, bottom: window.innerHeight + 16 }) as DOMRect;
   await select();
   await waitFor(() => {
     expect(screen.getByRole('toolbar').style.left).toBe(`${window.innerWidth - 128}px`);
-    expect(screen.getByRole('toolbar').style.top).toBe(`${window.innerHeight - 48}px`);
+    expect(screen.getByRole('toolbar').style.top).toBe(`${window.innerHeight - 52}px`);
   });
 });
+
+it('follows the selection while the chat scrolls and hides only when it scrolls out of view', async () => {
+  const { root, range } = fixture();
+  const ref = createRef<HTMLElement>();
+  ref.current = root;
+  root.getBoundingClientRect = () => ({ top: 50, bottom: 450, height: 400 }) as DOMRect;
+  const rectAt = (top: number) =>
+    (range.getBoundingClientRect = () => ({ left: 20, top, bottom: top + 20 }) as DOMRect);
+  rectAt(100);
+  render(<ThreadAnnotationSelection rootRef={ref} threadId="thread" />);
+  await select();
+  expect(screen.getByRole('toolbar').style.top).toBe('52px');
+  rectAt(200);
+  fireEvent.scroll(root);
+  await waitFor(() => expect(screen.getByRole('toolbar').style.top).toBe('152px'));
+  expect(selectionText()).toBe('Original introduction');
+  fireEvent.click(screen.getByRole('button', { name: 'Ask Zana' }));
+  rectAt(100);
+  await select();
+  rectAt(-100);
+  fireEvent.scroll(root);
+  await waitFor(() => expect(screen.queryByRole('toolbar')).toBeNull());
+  rectAt(900);
+  fireEvent.scroll(root);
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  expect(screen.queryByRole('toolbar')).toBeNull();
+});
+function selectionText() {
+  return window.getSelection()?.toString();
+}

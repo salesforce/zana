@@ -7,6 +7,15 @@ import {
 import { readThreadAnnotation } from './thread-annotation-selection.js';
 import './thread-annotations.css';
 
+/** True once the selection has scrolled fully out of the thread pane or the window. */
+function isScrolledOutOfView(rect: DOMRect, root: HTMLElement): boolean {
+  const pane = root.getBoundingClientRect();
+  const top = pane.height > 0 ? Math.max(0, pane.top) : 0;
+  const bottom =
+    pane.height > 0 ? Math.min(window.innerHeight, pane.bottom) : window.innerHeight;
+  return rect.bottom < top || rect.top > bottom;
+}
+
 export function ThreadAnnotationSelection({
   rootRef,
   threadId,
@@ -26,30 +35,27 @@ export function ThreadAnnotationSelection({
     };
     const read = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() =>
-        setSelection(
-          rootRef.current
-            ? readThreadAnnotation(
-                rootRef.current,
-                threadId,
-                window.getSelection(),
-              )
-            : null,
-        ),
-      );
+      frame = requestAnimationFrame(() => {
+        const root = rootRef.current;
+        const next = root
+          ? readThreadAnnotation(root, threadId, window.getSelection())
+          : null;
+        setSelection(next && !isScrolledOutOfView(next.rect, root!) ? next : null);
+      });
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') hide();
     };
     document.addEventListener('selectionchange', read);
     document.addEventListener('keydown', escape);
-    window.addEventListener('scroll', hide, true);
+    // Follow the selection while the chat scrolls instead of dropping the button.
+    window.addEventListener('scroll', read, true);
     window.addEventListener('resize', hide);
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener('selectionchange', read);
       document.removeEventListener('keydown', escape);
-      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('scroll', read, true);
       window.removeEventListener('resize', hide);
     };
   }, [rootRef, threadId]);
@@ -69,10 +75,8 @@ export function ThreadAnnotationSelection({
           8,
           Math.min(selection.rect.left, window.innerWidth - (error ? 296 : 128)),
         ),
-        top: Math.max(
-          8,
-          Math.min(selection.rect.top - 48, window.innerHeight - 48),
-        ),
+        // Selections below the viewport are hidden, so no bottom clamp is needed.
+        top: Math.max(8, selection.rect.top - 48),
       }}
       onPointerDown={(event) => event.preventDefault()}
     >
