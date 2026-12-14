@@ -118,8 +118,9 @@ describe('retained Squad worktree controls', () => {
     const picker = await screen.findByRole('button', { name: 'Follow-up persona' });
     expect(picker.textContent).toBe('Squad coordinator (default)');
     fireEvent.click(picker);
-    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Squad coordinator (default)', 'Lead', 'Dev']);
-    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+    // The popover mounts after the click; waiting avoids a race on a loaded runner.
+    expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual(['Squad coordinator (default)', 'Lead', 'Dev']);
+    fireEvent.keyDown(await screen.findByRole('listbox'), { key: 'Escape' });
     fireEvent.change(screen.getByLabelText('Follow-up agent instruction'), { target: { value: 'go' } });
     fireEvent.click(screen.getByRole('button', { name: 'Instruct an agent' }));
     await waitFor(() => expect(worktreeAction).toHaveBeenLastCalledWith('project-1', 'execution-1', 7, 'instruct', 'go', undefined));
