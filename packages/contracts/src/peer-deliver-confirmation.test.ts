@@ -15,7 +15,8 @@ describe('peerDeliverConfirmation', () => {
   it('truncates a long message and points to the card', () => {
     const out = peerDeliverConfirmation({ ...base, text: 'x'.repeat(6000) });
     expect(out.detail).toContain(`(+${6000 - PEER_CONFIRM_PREVIEW_CHARS} more characters: read the full message on the card.)`);
-    expect(out.detail.length).toBeLessThan(600);
+    expect(out.detail.length).toBeLessThan(PEER_CONFIRM_PREVIEW_CHARS + 300);
+    expect(out.detail).toContain('x'.repeat(PEER_CONFIRM_PREVIEW_CHARS));
   });
   it('mentions resuming a stopped thread', () => {
     expect(peerDeliverConfirmation({ ...base, paused: true }).detail).toContain('Resumes the stopped thread. Starts work');

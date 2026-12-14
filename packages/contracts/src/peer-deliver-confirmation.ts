@@ -1,5 +1,5 @@
 /** Characters of the message a delivery confirmation quotes; the full text stays on the review card. */
-export const PEER_CONFIRM_PREVIEW_CHARS = 240;
+export const PEER_CONFIRM_PREVIEW_CHARS = 4000;
 /** Longest sender or recipient name a delivery confirmation shows. */
 export const PEER_CONFIRM_NAME_CHARS = 80;
 

@@ -18,9 +18,12 @@ separate from model context, the recipient inbox and the runnable turn queue.
 Review it in the recipient thread, or in the sending thread for a CLI target.
 The card shows the sender, recipient and full body, with **Review and deliver…**
 and **Discard**. Review and deliver… opens a short confirmation owned by
-Electron main. It names the sender and recipient and quotes the first 240
-characters; read the full body on the card. Main reads the stored content and
-revision again before signing a single-use approval.
+Electron main. It names the sender and recipient and quotes the first 4000
+characters of the stored message (newlines shown as spaces). A longer message
+(up to 12,000 characters) shows the remaining count and points to the card;
+the card is drawn by the renderer, so the dialog is the view of the content
+that main builds itself. Main reads the stored content and revision again
+before signing a single-use approval.
 Authenticated mobile delivery uses the existing phone confirmation path.
 Agents and renderer JSON cannot mint delivery approval.
 
