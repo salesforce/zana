@@ -186,8 +186,8 @@ function installLocalHandles(api: ZccPluginApi, localHttpBase: string | undefine
     (api.http as any).route = (method: string, path: string, handler: unknown) => {
       // The host rejects a bad path asynchronously; mirror the cheap check so the plugin still throws at the call.
       if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('http route path must start with /');
-      routes.add(path);
-      return route(method, path, handler);
+      // Record the path only once the host accepts it, so localUrl never names a refused route.
+      return route(method, path, handler).then(() => { routes.add(path); });
     };
     (api.http as any).localUrl = (path: string) => localHttpBase && routes.has(path) ? `${localHttpBase}${path}` : null;
   }

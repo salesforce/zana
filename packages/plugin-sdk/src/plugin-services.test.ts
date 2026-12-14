@@ -115,6 +115,7 @@ describe('plugin services registry', () => {
     expect(await sdk.lazy()).toBe('lazy');
     expect(await sdk.add(1, 2)).toBe(3);
     expect('version' in sdk).toBe(true);
+    expect('missing' in sdk).toBe(false);
     await expect(sdk.missing()).rejects.toThrow('Unknown plugin service method: missing');
     await expect((sdk.version as unknown as (x: number) => Promise<unknown>)(1)).rejects.toThrow('Unknown plugin service method: version');
   });

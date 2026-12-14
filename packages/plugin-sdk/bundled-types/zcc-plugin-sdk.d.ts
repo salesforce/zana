@@ -1011,7 +1011,7 @@ export interface PluginSdkProjectMachine {
       provide(implementation: object): void;
       /** Plugins run in separate processes: every member is an asynchronous call, so `await` it. */
       use<T extends object>(pluginId: string): {
-        readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : () => Promise<T[K]>;
+        readonly [K in keyof T]: NonNullable<T[K]> extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : () => Promise<T[K]>;
       };
       has(pluginId: string): Promise<boolean>;
     };

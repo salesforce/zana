@@ -104,6 +104,11 @@ describe('pluginChildEnv', () => {
     expect(pluginChildEnv(source, { gitCredentials: true }).HTTP_PROXY).toBe('http://user:pw@proxy:3128');
     expect(pluginChildEnv(source, { registry: true }).HTTPS_PROXY).toBe('https://u:p@h/');
   });
+  it('strips proxy passwords from scheme-less values', () => {
+    const source = { HTTP_PROXY: 'user:pw@proxy.example:8080', ALL_PROXY: 'proxy.example:8080' };
+    expect(pluginChildEnv(source)).toEqual({ HTTP_PROXY: 'proxy.example:8080', ALL_PROXY: 'proxy.example:8080' });
+    expect(pluginChildEnv(source, { gitCredentials: true }).HTTP_PROXY).toBe('user:pw@proxy.example:8080');
+  });
   it('legacy mode returns the server env minus the denylist', () => {
     const source = { FOO: 'bar', NPM_TOKEN: 'n', ...secrets };
     expect(pluginChildEnv(source, { legacy: true })).toEqual({ FOO: 'bar', NPM_TOKEN: 'n' });

@@ -16,6 +16,12 @@ import { PLUGIN_WORKER_PROCESS_FLAG } from './plugin-process-port.js';
  * hardware), so the budget keeps several-fold headroom for slower machines and
  * concurrent test runners.
  */
+/** Dispatches one cross-plugin call from a worker; members that could reach a prototype are never invoked. */
+export async function callPluginService(services: Pick<ZccPluginApi['services'], 'use'>, id: string, method: string, args: unknown[]): Promise<unknown> {
+  if (['constructor', 'prototype', '__proto__'].includes(method)) throw new Error('Invalid plugin service method');
+  const service = services.use<Record<string, (...args: unknown[]) => Promise<unknown>>>(id);
+  return await service[method]!(...args);
+}
 export const PLUGIN_HEARTBEAT_TIMEOUT_MS = 20_000;
 // Electron startup can launch several isolated workers while loading plugin manifests. Keep activation below the
 // product's 45s readiness probe, but allow one bounded contention window on shared CI runners.
@@ -145,11 +151,7 @@ export function createIsolatedPluginRuntime(options: {
   worker.unref(); worker.channel?.unref?.();
   // Providers live in other plugin processes, so a call always settles asynchronously. The services adapter calls a
   // function member, reads a non-function member when called with no arguments, and rejects an unknown method.
-  const serviceCall = async (id: string, method: string, args: unknown[]) => {
-    if (['constructor', 'prototype', '__proto__'].includes(method)) throw new Error('Invalid plugin service method');
-    const service = options.api.services.use<Record<string, (...args: unknown[]) => Promise<unknown>>>(id);
-    return await service[method]!(...args);
-  };
+  const serviceCall = (id: string, method: string, args: unknown[]) => callPluginService(options.api.services, id, method, args);
   // A first message supplies the API after the endpoint is listening.
   try { port.postMessage({ kind: 'initialize', data: {
     api: bridge.encode(options.api),

@@ -48,7 +48,7 @@ export interface PluginServices {
 
 /** What a consumer sees of a provider's object: every member is an asynchronous call. */
 export type PluginServiceProxy<T extends object> = {
-  readonly [K in keyof T]: T[K] extends (...args: infer A) => infer R
+  readonly [K in keyof T]: NonNullable<T[K]> extends (...args: infer A) => infer R
     ? (...args: A) => Promise<Awaited<R>>
     : () => Promise<T[K]>;
 };
@@ -133,7 +133,7 @@ function asAsyncServiceProxy<T extends object>(registry: PluginServicesRegistry,
         throw new Error(`Unknown plugin service method: ${prop}`);
       };
     },
-    has(_target, prop) { return typeof prop === 'string'; }
+    has(_target, prop) { return typeof prop === 'string' && prop in registry.use<Record<string, unknown>>(id); }
   });
 }
 

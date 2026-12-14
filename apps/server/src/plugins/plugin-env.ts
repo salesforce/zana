@@ -116,9 +116,9 @@ const NON_SECRET_NAMES = new Set(['GCM_CREDENTIAL_STORE', 'GCM_CREDENTIAL_CACHE_
 /** Git settings that can carry an auth header (`http.extraHeader=Authorization: ...`) in their values. */
 const GIT_CONFIG_INJECTION = /^GIT_CONFIG_(?:KEY_|VALUE_|PARAMETERS$|COUNT$)/u;
 const PROXY_NAMES = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']);
-/** Remove `user:pass@` from a proxy URL. A value that is not a URL is returned unchanged. */
+/** Remove `user:pass@` from a proxy value, with or without a scheme (curl accepts `user:pass@host:port`). */
 function stripProxyCredentials(value: string): string {
-  return value.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/iu, '$1');
+  return value.replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?)[^/?#@]*@/iu, '$1');
 }
 /**
  * Git credentials Zana's own git commands may need for https remotes.

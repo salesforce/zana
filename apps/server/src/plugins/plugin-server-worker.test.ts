@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { sqliteWorkerConfiguration } from '@zana-ai/zcc-db';
+import { callPluginService } from './isolated-plugin-runtime.js';
 
 const transport = vi.hoisted(() => ({ dispose: vi.fn(), commitSync: undefined as ((callback: () => any) => any) | undefined, exitProcess: undefined as (() => void) | undefined, drain: undefined as unknown, onDeferredFailure: undefined as ((error: Error) => void) | undefined }));
 // These tests exercise worker startup/API behavior without blocking this test
@@ -33,13 +34,12 @@ async function fixture(source: string, extension = 'mjs', apiExtra: Record<strin
     ...apiExtra
   };
   const sdk: Record<string, unknown> = { version: 2, sync: () => 'sync', lazy: () => Promise.resolve('lazy') };
+  // Same shape the production services adapter presents: a function member is called, a data member is read with no arguments.
+  const providerProxy = new Proxy({}, { get: (_t, name: string) => async (...args: unknown[]) => typeof sdk[name] === 'function' ? (sdk[name] as (...a: unknown[]) => unknown)(...args) : sdk[name] });
   const running = runPluginWorker(port as unknown as ProcessPort, { exitProcess });
   port.emit('message', { kind: 'initialize', data: {
     api, entry, generation: 1, databasePath: join(dir, 'plugin.sqlite'), sqlite: sqliteWorkerConfiguration(),
-    serviceCall: async (_id: string, method: string, args: unknown[]) => {
-      if (['constructor', 'prototype', '__proto__'].includes(method)) throw new Error('Invalid plugin service method');
-      return typeof sdk[method] === 'function' ? (sdk[method] as (...args: unknown[]) => unknown)(...args) : sdk[method];
-    },
+    serviceCall: (id: string, method: string, args: unknown[]) => callPluginService({ use: () => providerProxy } as never, id, method, args),
     ...extraData
   } });
   await running;
@@ -144,12 +144,23 @@ it('answers value-returning SDK members from worker-local handles while still ca
       off(); offExit(); provider.unregister(); harness.unregister();
       await new Promise(r => setTimeout(r, 5));
       let badRoute; try { api.http.route('GET', 'nope', () => {}); } catch (error) { badRoute = error.message; }
-      api.http.route('GET', '/ok', () => {});
+      await api.http.route('GET', '/ok', () => {});
       return { called, greeting, badRoute, ok: api.http.localUrl('/ok'), unknown: api.http.localUrl('/other') };
     });
   }`, 'mjs', { settings: { define }, agents: { experimental_registerProvider: register, experimental_registerPtyHarness: register }, host: { experimental_client: async () => client }, http: { route } }, { localHttpBase: 'http://127.0.0.1:1/p' });
   expect(await f.handlers.get('run')!({})).toEqual({ called: 'called', greeting: 'hi', badRoute: 'http route path must start with /', ok: 'http://127.0.0.1:1/p/ok', unknown: null });
   expect(unregister).toHaveBeenCalledTimes(2); expect(stop).toHaveBeenCalledTimes(2); expect(onChange).toHaveBeenCalledOnce(); expect(route).toHaveBeenCalledOnce();
+});
+
+it('does not report a local URL for a route the host refused', async () => {
+  const f = await fixture(`export default api => { api.rpc.method('u', async () => { try { await api.http.route('GET', '/dup', () => {}); } catch {} return api.http.localUrl('/dup'); }); };`, 'mjs', { http: { route: async () => { throw new Error('duplicate'); } } }, { localHttpBase: 'http://127.0.0.1:1/p' });
+  expect(await f.handlers.get('u')!({})).toBeNull();
+});
+
+it('dispatches through the production service guard', async () => {
+  const use = () => ({ x: async () => 1 });
+  await expect(callPluginService({ use } as never, 'p', '__proto__', [])).rejects.toThrow('Invalid plugin service method');
+  expect(await callPluginService({ use } as never, 'p', 'x', [])).toBe(1);
 });
 
 it('returns a null local URL when the host gave no HTTP base', async () => {
