@@ -279,8 +279,9 @@ describe('shared folders under thread storage', () => {
     ).stdout.trim();
     // Short names can be disabled on the volume; there is then nothing to alias.
     if (!short || short.toLowerCase() === join(parent, OTHER).toLowerCase()) return;
-    const aliased = join(short, 'secret.md');
+    // Only the folder is aliased; the parent keeps its long name, as in a real link.
     expect(basename(short)).toContain('~');
+    const aliased = join(parent, basename(short), 'secret.md');
     expect(await open(aliased)).toBe('outside');
     expect(matchPreviewRoots(rootsFor(), aliased)).toEqual([]);
     expect(await open(secret)).toBe('outside');
