@@ -50,3 +50,10 @@ it('documents the FIFO assumption: an out-of-order result closes the turn one re
   // The older prompt's own result then finds no open turn and emits nothing.
   expect(h.completed({user_message_uuids:['older']})).toEqual([]);
 });
+it('does not evict older prompts when a plain user echo consumes a newer one', () => {
+  const h=setup(); h.input('a'); h.input('b'); h.input('c');
+  h.h.translate({jsonrpc:'2.0',method:'sdk/message',params:{threadId,message:{type:'user',uuid:'c',message:{role:'user',content:'hi'},parent_tool_use_id:null,session_id:'s'}}},{threadId});
+  // `a` and `b` are still pending after the echo of `c`: reporting `a` must hold the turn for `b`.
+  expect(h.completed({user_message_uuids:['a']})).toEqual([]);
+  expect(h.completed({user_message_uuids:['b']})).toHaveLength(1);
+});
