@@ -8,6 +8,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { Profiler } from 'react';
 import { ThreadAnnotationSelection } from './ThreadAnnotationSelection.js';
 import { readThreadAnnotation } from './thread-annotation-selection.js';
 import { registerThreadContextTarget, registerThreadContextControls } from '../../plugins/thread-context-target.js';
@@ -28,6 +29,12 @@ function fixture() {
   selection.removeAllRanges();
   selection.addRange(range);
   return { root, selection, range };
+}
+async function reselect(selection: Selection, range: Range) {
+  selection.removeAllRanges();
+  fireEvent(document, new Event('selectionchange'));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  selection.addRange(range);
 }
 async function select() {
   fireEvent(document, new Event('selectionchange'));
@@ -112,11 +119,12 @@ it('keeps the passage available when insertion fails and allows retry', async ()
 });
 
 it('dismisses on resize and Escape and cancels pending selection reads', async () => {
-  const { root } = fixture();
+  const { root, selection, range } = fixture();
   const ref = createRef<HTMLElement>();
   ref.current = root;
   const view = render(<ThreadAnnotationSelection rootRef={ref} threadId="thread" />);
   for (const dismiss of [() => fireEvent.resize(window), () => fireEvent.keyDown(document, { key: 'Escape' })]) {
+    await reselect(selection, range);
     await select();
     fireEvent.keyDown(document, { key: 'Shift' });
     expect(screen.getByRole('toolbar')).toBeTruthy();
@@ -127,6 +135,7 @@ it('dismisses on resize and Escape and cancels pending selection reads', async (
   fireEvent.resize(window);
   await new Promise(resolve => requestAnimationFrame(resolve));
   expect(screen.queryByRole('toolbar')).toBeNull();
+  await reselect(selection, range);
   await select();
   view.unmount();
   fireEvent(document, new Event('selectionchange'));
@@ -225,3 +234,43 @@ it('keeps the button inside the pane when the selection starts above or near its
 function selectionText() {
   return window.getSelection()?.toString();
 }
+
+it('stays dismissed after Escape or resize when the chat scrolls, until the selection changes', async () => {
+  const { root, range, selection } = fixture();
+  const ref = createRef<HTMLElement>();
+  ref.current = root;
+  render(<ThreadAnnotationSelection rootRef={ref} threadId="thread" />);
+  for (const dismiss of [() => fireEvent.keyDown(document, { key: 'Escape' }), () => fireEvent.resize(window)]) {
+    await reselect(selection, range);
+    await select();
+    dismiss();
+    fireEvent.scroll(root);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(screen.queryByRole('toolbar')).toBeNull();
+  }
+  range.setEnd(root.querySelector('p')!.firstChild!, 8);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  await select();
+  expect(screen.getByRole('toolbar')).toBeTruthy();
+});
+
+it('does not re-render on a scroll that leaves the selection where it was', async () => {
+  const { root } = fixture();
+  const ref = createRef<HTMLElement>();
+  ref.current = root;
+  let commits = 0;
+  render(
+    <Profiler id="annotation" onRender={() => { commits += 1; }}>
+      <ThreadAnnotationSelection rootRef={ref} threadId="thread" />
+    </Profiler>,
+  );
+  await select();
+  const before = commits;
+  fireEvent.scroll(root);
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  expect(commits).toBe(before);
+  expect(screen.getByRole('toolbar')).toBeTruthy();
+});
