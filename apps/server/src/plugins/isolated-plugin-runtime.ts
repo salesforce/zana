@@ -41,8 +41,8 @@ export function resolvePluginWorkerExecArgv(entry: string, requireFn = createReq
 }
 
 /** Environment for the forked worker: the allowlist, plus what Electron needs to run a script instead of the app. */
-export function pluginWorkerProcessEnv(source: Readonly<Record<string, string | undefined>> = process.env, electron = Boolean(process.versions.electron), legacy = false): Record<string, string> {
-  return { ...pluginWorkerEnv(source, { legacy }), ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
+export function pluginWorkerProcessEnv(source: Readonly<Record<string, string | undefined>> = process.env, electron = Boolean(process.versions.electron), legacy = false, declared: readonly string[] = []): Record<string, string> {
+  return { ...pluginWorkerEnv(source, { legacy, declared }), ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
 }
 
 export function createIsolatedPluginRuntime(options: {
@@ -55,6 +55,8 @@ export function createIsolatedPluginRuntime(options: {
   fork?: typeof fork;
   /** Opt-in: give the worker the server environment minus the credential denylist instead of the allowlist. */
   legacyEnv?: boolean;
+  /** Extra exact variable names for the worker (bundled plugins only; see `parseDeclaredEnvNames`). */
+  declaredEnv?: readonly string[];
 }) {
   if (active >= 64) throw new Error('Plugin worker capacity exceeded');
   const entry = workerEntry();
@@ -63,7 +65,7 @@ export function createIsolatedPluginRuntime(options: {
   // The proxy binds each function to this already authenticated API instance.
   let bridge!: ReturnType<typeof createPluginWorkerBridge>;
   const worker: ChildProcess = (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], {
-    execArgv, env: pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true), serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true
+    execArgv, env: pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true, options.declaredEnv), serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true
   });
   active++;
   // A failed spawn emits `error` then `close` and never `exit`, so the slot is released on whichever ends the process first.

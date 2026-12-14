@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PLUGIN_ENV_DENYLIST, legacyServerEnv, pluginChildEnv, pluginWorkerEnv } from './plugin-env.js';
+import { PLUGIN_ENV_DENYLIST, legacyServerEnv, parseDeclaredEnvNames, pluginChildEnv, pluginWorkerEnv } from './plugin-env.js';
 
 const secrets = {
   ZCC_HOST_ENROLL_TOKEN: 'enroll-token-0123456789abcdef',
@@ -125,5 +125,23 @@ describe('pluginChildEnv', () => {
     process.env.AWS_SECRET_ACCESS_KEY = 'x';
     try { expect(Object.keys(pluginChildEnv())).not.toContain('AWS_SECRET_ACCESS_KEY'); }
     finally { if (before === undefined) delete process.env.AWS_SECRET_ACCESS_KEY; else process.env.AWS_SECRET_ACCESS_KEY = before; }
+  });
+});
+
+describe('declared worker env (bundled plugins)', () => {
+  it('adds exactly the declared names, case-insensitively, and nothing else', () => {
+    const env = pluginWorkerEnv({ HOME: '/h', GH_TOKEN: 't', gh_host: 'ghe', GITHUB_TOKEN: 'x', OTHER: 'o' }, { declared: ['GH_TOKEN', 'GH_HOST'] });
+    expect(env).toEqual({ HOME: '/h', GH_TOKEN: 't', gh_host: 'ghe' });
+  });
+  it('never lifts the Zana credential denylist, even if declared', () => {
+    expect(pluginWorkerEnv({ ZCC_HOST_ENROLL_TOKEN: 'e'.repeat(32), HOME: '/h' }, { declared: ['ZCC_HOST_ENROLL_TOKEN'] })).toEqual({ HOME: '/h' });
+  });
+  it('withholds declared names by default', () => {
+    expect(pluginWorkerEnv({ GH_TOKEN: 't' })).toEqual({});
+  });
+  it('parses only well-formed, non-denied, unique names and caps the count', () => {
+    expect(parseDeclaredEnvNames({ serverEnv: ['GH_TOKEN', 'GH_TOKEN', 'bad name', '1X', 7, 'ZCC_SESSION_TOKEN', 'zcc_asset_token', 'OK_2'] })).toEqual(['GH_TOKEN', 'OK_2']);
+    expect(parseDeclaredEnvNames({ serverEnv: Array.from({ length: 50 }, (_, i) => `V${i}`) })).toHaveLength(32);
+    for (const extra of [undefined, null, 'x', {}, { serverEnv: 'GH_TOKEN' }]) expect(parseDeclaredEnvNames(extra)).toEqual([]);
   });
 });

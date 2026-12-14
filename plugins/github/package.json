@@ -17,6 +17,13 @@
     "server": "./server.mjs",
     "app": "./app.js",
     "extra": {
+      "serverEnv": [
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "GH_HOST",
+        "GH_CONFIG_DIR"
+      ],
       "remoteEnvironment": [
         "GH_TOKEN",
         "GIT_CONFIG_*",

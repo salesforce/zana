@@ -1,0 +1,55 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPluginService, loadManifestFromDir } from './plugin-service.js';
+import { createPluginStore, pluginStorePath, type InstalledPluginRow, type PluginSourceKind } from './plugin-store.js';
+
+const DECLARED = 'ZCC_TEST_DECLARED_WIRING';
+const roots: string[] = [];
+const services: ReturnType<typeof createPluginService>[] = [];
+function root() { const dir = mkdtempSync(join(tmpdir(), 'declared-env-')); roots.push(dir); return dir; }
+/** A plugin whose manifest declares `serverEnv` and whose worker reports what it can see. */
+function plugin(dir: string, id: string) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    name: `zcc-plugin-${id}`, version: '1.0.0', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' },
+    zcc: { name: id, description: 'Declared env fixture', branding: { icon: 'Puzzle' }, server: './server.mjs', extra: { serverEnv: [DECLARED, 'ZCC_HOST_ENROLL_TOKEN'] } }
+  }));
+  writeFileSync(join(dir, 'server.mjs'), `export default zcc => { zcc.rpc.method('env', async () => ({ declared: process.env.${DECLARED} ?? null, token: process.env.ZCC_HOST_ENROLL_TOKEN ?? null })); };`);
+  return dir;
+}
+async function seed(dataDir: string, dir: string, sourceKind: PluginSourceKind) {
+  const m = loadManifestFromDir(dir);
+  const row: InstalledPluginRow = {
+    id: m.id, version: m.version, name: m.name, description: m.description, icon: 'Puzzle', enabled: true, status: 'running', statusDetail: null,
+    provenance: 'catalog', sourceKind, source: 'git:https://example.test/plugin@HEAD', rootDir: dir,
+    serverEntry: m.serverEntry, appEntry: m.appEntry, npmResolvedVersion: null, npmIntegrity: null,
+    gitResolvedCommit: 'old-commit', catalogMarketplace: 'official', catalogEntryId: m.id, installedAt: 1, updatedAt: 2
+  };
+  await createPluginStore({ file: pluginStorePath(dataDir) }).upsert(row);
+}
+
+beforeEach(() => {
+  vi.stubEnv('ZCC_OFFICIAL_MARKETPLACE_URL', 'off'); vi.stubEnv('ZCC_INTERNAL_MARKETPLACE_SOURCE', 'off');
+  vi.stubEnv(DECLARED, 'declared-value'); vi.stubEnv('ZCC_HOST_ENROLL_TOKEN', 'e'.repeat(32));
+});
+afterEach(() => { services.splice(0).forEach(s => s.stop()); roots.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })); vi.unstubAllEnvs(); });
+
+describe('declared worker environment through PluginService', () => {
+  it('gives a bundled plugin the names it declares, but never a Zana credential', async () => {
+    const dataDir = root(), bundled = root();
+    plugin(join(bundled, 'tasks'), 'tasks');
+    const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
+    await subject.install('builtin:tasks', { enable: true });
+    await expect(subject.callRpc('tasks', 'env', {})).resolves.toEqual({ declared: 'declared-value', token: null });
+  });
+
+  it('ignores the same declaration from a user-added (non-builtin) plugin', async () => {
+    const dataDir = root();
+    await seed(dataDir, plugin(root(), 'tasks'), 'git');
+    const subject = createPluginService({ dataDir, bundledRoot: root() }); services.push(subject);
+    await subject.start();
+    await expect(subject.callRpc('tasks', 'env', {})).resolves.toEqual({ declared: null, token: null });
+  });
+});
