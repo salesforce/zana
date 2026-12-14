@@ -14,6 +14,12 @@ export function peerMessageDisplay(row: { role: string; initiator?: string; send
     href: cli ? null : `/threads/${encodeURIComponent(row.senderThreadId)}` };
 }
 
+/** One-line queued-bar preview: drops the transport envelope of a peer message and names the sender. */
+export function queuedPeerPreview(text: string, senderThreadId: string | null, flatten: (value: string) => string): string | null {
+  const peer = peerMessageDisplay({ role: 'user', initiator: 'agent', senderThreadId, text });
+  return peer ? `Peer message from ${peer.label} · ${flatten(peer.text)}` : null;
+}
+
 /** A peer message in the timeline is labelled exactly like a bot message. */
 export function peerMessageSource(peer: NonNullable<ReturnType<typeof peerMessageDisplay>>, senderThreadId: string): MessageSource {
   return peer.kind === 'cli-agent'

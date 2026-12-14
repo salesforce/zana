@@ -95,3 +95,57 @@ it('refreshes on this thread’s updates and renders pending CLI delivery', asyn
   enabled = false; update({ id: 'reviewer' });
   await waitFor(() => expect((screen.getByRole('button', { name: 'Deliver to CLI Agent' }) as HTMLButtonElement).disabled).toBe(true));
 });
+it('collapses an approved message to one line and expands it on demand', async () => {
+  items = [{ ...item, status: 'approved', text: 'Short summary line\n\nLong detail that should stay hidden' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByText('Reviewed · waiting for delivery');
+  expect(screen.getByText('Short summary line')).toBeTruthy();
+  expect(screen.getByText('from Builder')).toBeTruthy();
+  expect(screen.queryByText(/Long detail/)).toBeNull();
+  expect(screen.queryByText(/after its current turn/)).toBeNull();
+  const toggle = screen.getByRole('button', { name: 'Expand' });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(toggle);
+  expect(screen.getByText(/Long detail that should stay hidden/)).toBeTruthy();
+  expect(screen.getByText(/after its current turn/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+  expect(screen.queryByText(/Long detail/)).toBeNull();
+});
+it('keeps a pending message fully expanded with no collapse control', async () => {
+  items = [{ ...item, text: 'Pending first line\nPending second line' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByRole('button', { name: 'Deliver to thread' });
+  expect(screen.getByTestId('thread-peer-reviews').textContent).toContain('Pending second line');
+  expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull();
+});
+it('expands an approved CLI Agent message with its recipient and no sender link', async () => {
+  items = [{ ...item, status: 'approved', senderThreadId: null as never, recipientKind: 'cli-agent', text: 'CLI first\r\nCLI second' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByText('CLI first');
+  fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+  expect(screen.getByText('To Reviewer · CLI Agent')).toBeTruthy();
+  expect(screen.getByText('Builder · CLI Agent')).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Collapse' }).getAttribute('aria-expanded')).toBe('true');
+});
+it('collapses an approved message with no text to just the status and sender', async () => {
+  items = [{ ...item, status: 'approved', text: '\n  \n' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByText('Reviewed · waiting for delivery');
+  expect(screen.getByText('from Builder')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+  expect(screen.getByRole('link', { name: 'Builder' }).getAttribute('href')).toBe('/threads/builder-id');
+});
+it('shows a pending CLI Agent message with its recipient and no sender link', async () => {
+  items = [{ ...item, senderThreadId: null as never, recipientKind: 'cli-agent' }];
+  render(<PeerMessageReviews threadId="reviewer" />);
+  await screen.findByRole('button', { name: 'Deliver to CLI Agent' });
+  expect(screen.getByText('To Reviewer · CLI Agent')).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+});
+it('falls back to a generic message when delivery rejects with a non-Error value', async () => {
+  api.send.mockRejectedValue('boom');
+  render(<PeerMessageReviews threadId="reviewer" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Deliver to thread' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('Peer review failed');
+});

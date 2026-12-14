@@ -418,3 +418,14 @@ it('drops an open editor when the card moves to another thread, releasing the ol
   expect(api.holdNextTurnForEdit).toHaveBeenCalledOnce();
   expect(toast.pushToast).not.toHaveBeenCalled();
 });
+
+it('shows a queued peer message as sender plus first text, without the transport envelope', async () => {
+  items = [
+    { id: 'peer', text: '[zcc message from thread:builder-id; hops:1; kind:thread]\nPeer: Builder\nPlease review parser.ts', status: 'queued', senderThreadId: 'builder-id' } as never,
+    { id: 'plain', text: 'Plain queued message', status: 'queued' }
+  ];
+  render(<QueuedMessagesCard threadId="reviewer" />);
+  expect(await screen.findByText('Peer message from Builder · Please review parser.ts')).toBeTruthy();
+  expect(screen.queryByText(/zcc message from/)).toBeNull();
+  expect(screen.getByText('Plain queued message')).toBeTruthy();
+});
