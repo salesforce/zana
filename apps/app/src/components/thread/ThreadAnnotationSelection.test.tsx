@@ -189,15 +189,38 @@ it('follows the selection while the chat scrolls and hides only when it scrolls 
   await waitFor(() => expect(screen.getByRole('toolbar').style.top).toBe('152px'));
   expect(selectionText()).toBe('Original introduction');
   fireEvent.click(screen.getByRole('button', { name: 'Ask Zana' }));
+  window.getSelection()!.addRange(range);
   rectAt(100);
   await select();
   rectAt(-100);
   fireEvent.scroll(root);
   await waitFor(() => expect(screen.queryByRole('toolbar')).toBeNull());
-  rectAt(900);
+  // Below the pane bottom (450) but still inside the window.
+  rectAt(100);
+  await select();
+  expect(screen.getByRole('toolbar')).toBeTruthy();
+  rectAt(500);
   fireEvent.scroll(root);
-  await new Promise(resolve => requestAnimationFrame(resolve));
-  expect(screen.queryByRole('toolbar')).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('toolbar')).toBeNull());
+});
+
+it('keeps the button inside the pane when the selection starts above or near its top', async () => {
+  const { root, range } = fixture();
+  const ref = createRef<HTMLElement>();
+  ref.current = root;
+  root.getBoundingClientRect = () => ({ top: 50, bottom: 450, height: 400 }) as DOMRect;
+  const rectAt = (top: number, bottom: number) =>
+    (range.getBoundingClientRect = () => ({ left: 20, top, bottom }) as DOMRect);
+  rectAt(20, 120);
+  render(<ThreadAnnotationSelection rootRef={ref} threadId="thread" />);
+  await select();
+  expect(screen.getByRole('toolbar').style.top).toBe('50px');
+  rectAt(80, 100);
+  fireEvent.scroll(root);
+  await waitFor(() => expect(screen.getByRole('toolbar').style.top).toBe('50px'));
+  rectAt(200, 220);
+  fireEvent.scroll(root);
+  await waitFor(() => expect(screen.getByRole('toolbar').style.top).toBe('152px'));
 });
 function selectionText() {
   return window.getSelection()?.toString();

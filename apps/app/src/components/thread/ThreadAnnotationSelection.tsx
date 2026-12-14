@@ -7,13 +7,30 @@ import {
 import { readThreadAnnotation } from './thread-annotation-selection.js';
 import './thread-annotations.css';
 
-/** True once the selection has scrolled fully out of the thread pane or the window. */
-function isScrolledOutOfView(rect: DOMRect, root: HTMLElement): boolean {
+/** The visible vertical span of the thread pane, clipped to the window. */
+function paneBounds(root: HTMLElement): { top: number; bottom: number } {
   const pane = root.getBoundingClientRect();
-  const top = pane.height > 0 ? Math.max(0, pane.top) : 0;
-  const bottom =
-    pane.height > 0 ? Math.min(window.innerHeight, pane.bottom) : window.innerHeight;
-  return rect.bottom < top || rect.top > bottom;
+  if (pane.height <= 0) return { top: 0, bottom: window.innerHeight };
+  return {
+    top: Math.max(0, pane.top),
+    bottom: Math.min(window.innerHeight, pane.bottom),
+  };
+}
+
+type PositionedSelection = NonNullable<ReturnType<typeof readThreadAnnotation>> & {
+  paneTop: number;
+};
+
+/** Read the selection with the pane's top; null once it scrolled fully out of view. */
+function readVisibleSelection(
+  root: HTMLElement,
+  threadId: string,
+): PositionedSelection | null {
+  const next = readThreadAnnotation(root, threadId, window.getSelection());
+  if (!next) return null;
+  const { top, bottom } = paneBounds(root);
+  if (next.rect.bottom < top || next.rect.top > bottom) return null;
+  return { ...next, paneTop: top };
 }
 
 export function ThreadAnnotationSelection({
@@ -24,7 +41,7 @@ export function ThreadAnnotationSelection({
   threadId: string;
 }) {
   const [selection, setSelection] =
-    useState<ReturnType<typeof readThreadAnnotation>>(null);
+    useState<PositionedSelection | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let frame = 0;
@@ -37,10 +54,7 @@ export function ThreadAnnotationSelection({
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const root = rootRef.current;
-        const next = root
-          ? readThreadAnnotation(root, threadId, window.getSelection())
-          : null;
-        setSelection(next && !isScrolledOutOfView(next.rect, root!) ? next : null);
+        setSelection(root ? readVisibleSelection(root, threadId) : null);
       });
     };
     const escape = (event: KeyboardEvent) => {
@@ -75,8 +89,9 @@ export function ThreadAnnotationSelection({
           8,
           Math.min(selection.rect.left, window.innerWidth - (error ? 296 : 128)),
         ),
-        // Selections below the viewport are hidden, so no bottom clamp is needed.
-        top: Math.max(8, selection.rect.top - 48),
+        // Stay inside the pane: a selection scrolled partly above it must not
+        // put the button over the header. Selections below it are hidden.
+        top: Math.max(8, selection.paneTop, selection.rect.top - 48),
       }}
       onPointerDown={(event) => event.preventDefault()}
     >
