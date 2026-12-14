@@ -179,7 +179,9 @@ export function SidebarRail({
   );
   const itemsById = new Map(items.map((item) => [item.id, item]));
   const newChatId = profileNavigation ? 'app:new' : 'home';
-  const navIds = items.flatMap(item => item.id === newChatId ? [] : [item.id]);
+  const separateNewChat = !!dismissMobileNav || storageKey === PROJECT_NAV_ORDER_KEY;
+  hidden.delete(newChatId);
+  const navIds = items.filter(item => !separateNewChat || item.id !== newChatId).map(item => item.id);
   const drag = useSortableSidebarNav(
     storageKey,
     navIds,
@@ -298,7 +300,7 @@ export function SidebarRail({
     );
     if (!sortable) return <Fragment key={id}>{row}</Fragment>;
     return (
-      <SortableNavItem key={id} id={id}>
+      <SortableNavItem key={id} id={id} role={id === newChatId ? 'link' : undefined} dropOnly={pinnedIds.includes(id)}>
         {row}
       </SortableNavItem>
     );
@@ -307,7 +309,7 @@ export function SidebarRail({
   return (
     <aside className={`${className}${rail ? ' sidebar--rail' : ''}`}>
       {header}
-      {renderItem(newChatId, false)}
+      {separateNewChat && renderItem(newChatId, false)}
       {dismissMobileNav ? (
         <MobileSidebarNav
           items={visibleIds(orderedIds).map((id) => itemsById.get(id)!)}
@@ -353,7 +355,7 @@ export function SidebarRail({
         }}
         onReportBug={() => { dismissMobileNav?.(); openBugReport(); }}
         onOpenPlugin={openPluginLauncher ? () => {
-          if (moreButton.current) openPluginLauncher(moreButton.current, rows.filter(row => !hidden.has(row.id) && !row.disabled).map(row => row.to));
+          if (moreButton.current) openPluginLauncher(moreButton.current, rows.filter(row => row.id !== newChatId && !hidden.has(row.id) && !row.disabled).map(row => row.to));
         } : undefined}
         onVisibleChange={(id, visible) => saveHidden(visible ? (hiddenIds ?? []).filter((key) => key !== id) : [...(hiddenIds ?? []), id])}
         onReset={() => {

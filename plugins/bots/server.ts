@@ -1,4 +1,4 @@
-import { countReplies } from './src/conversation-feed.js';
+import { countReplies, REPLY_EVENTS, replyTitle } from './src/conversation-feed.js';
 import { cronMatches, nextRoutineRun } from './src/cron.js';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { CLI_COMMANDS, runCli } from './src/cli.js';
@@ -26,7 +26,7 @@ function ref(args: Record<string, unknown>, field = 'bot'): string {
   return value;
 }
 
-export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: BotService, provisionBuiltIns: () => Promise<void>): void {
+export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk' | 'pluginId'>, service: BotService, provisionBuiltIns: () => Promise<void>): void {
   zcc.rpc.method('openProfileBot', raw => service.openProfileMainThread(ref(record(raw))));
   zcc.rpc.method('profileDirectory', async () => {
     await provisionBuiltIns();
@@ -55,9 +55,9 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     if (role.kind !== 'topic' || !role.bot.mainThreadId) return null;
     const topic = role.bot.topics?.find(row => row.threadId === threadId);
     if (!topic?.root) return null;
-    const events = await zcc.sdk.threads.events.list({ threadId, types: ['item/completed'], order: 'desc', limit: 500 });
+    const events = await zcc.sdk.threads.events.list({ threadId, types: REPLY_EVENTS, order: 'desc', limit: 500 });
     return { homeId: role.bot.mainThreadId, projectId: role.bot.projectId, threadId,
-      name: role.bot.name, title: topic.root.text, lastAnswerSeq: countReplies(events).lastAnswerSeq,
+      name: role.bot.name, title: replyTitle(topic.root.text), lastAnswerSeq: countReplies(events, zcc.pluginId).lastAnswerSeq,
       ...(topic.root.sourceSeq !== undefined && { sourceSeq: topic.root.sourceSeq }) };
   });
   zcc.rpc.method('threadBot', async raw => {
@@ -67,7 +67,8 @@ export function registerRpc(zcc: Pick<ZccPluginApi, 'rpc' | 'sdk'>, service: Bot
     if (args.profile === true) return service.view(role.bot);
     const { id, name, color } = role.bot;
     return { id, name, color: color ?? defaultBotColor(id), ...(role.bot.isPrimaryAssistant && { isPrimaryAssistant: true }),
-      ...(role.kind === 'main' && { home: true }), ...(role.kind === 'topic' && { topicTitle: role.title }) };
+      ...(role.kind === 'main' && { home: true }),
+      ...(role.kind === 'topic' && { topicTitle: role.updateText ? replyTitle(role.updateText) : role.title }) };
   });
   zcc.rpc.method('get', async (raw) => {
     const bot = await service.requireBot(ref(record(raw)));
@@ -245,7 +246,6 @@ function registerThreadEvents(zcc: ZccPluginApi, service: BotService): void {
       const role = service.roleOf(event.threadId);
       if (role.kind === 'thread') return;
       service.changed();
-      // A quiet routine run finished: post its result (or nothing) to the main chat.
       if (role.kind === 'routine' && name !== 'thread.active') {
         await service.settleRoutineRun(event.threadId, name === 'thread.failed'
           ? { failed: event.error ?? null }

@@ -7,6 +7,7 @@ import type { BotReplySource } from '../../components/thread/secondary-panel/Bot
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
 import { subscribeProductEvent } from '../../lib/product-ws.js';
 import { createCoalescedRunner } from '../../lib/coalesced-runner.js';
+import { botDiscussionTitle } from '../../lib/bot-discussion-title.js';
 import { useThreads } from '../../thread-store.js';
 import { ZanaIcon } from '../../components/icons/ZanaIcon.js';
 
@@ -70,9 +71,11 @@ export function useBotConversation(
   owner: string | undefined,
   open: (id: string | undefined, title: string, source?: BotReplySource) => void
 ) {
-  const [identity, setIdentity] = useState<{ threadId: string; bot: Identity } | null>(null);
+  const [identity, setIdentity] = useState<{ threadId: string; bot: Identity | null; failed?: boolean } | null>(null);
   const [result, setResult] = useState<{ threadId: string; feed: Feed } | null>(null);
-  const threadBot = owner === 'bots' && identity?.threadId === threadId ? identity.bot : null;
+  const botOwned = owner === 'bots';
+  const lookup = botOwned && identity?.threadId === threadId ? identity : null;
+  const threadBot = lookup?.bot;
   const bot = threadBot?.home ? threadBot : null;
   const feed = bot && result?.threadId === threadId ? result.feed : empty;
   const [limit, setLimit] = useState(20);
@@ -80,17 +83,20 @@ export function useBotConversation(
   const opening = useRef(false);
   const currentThread = useRef(threadId);
   currentThread.current = threadId;
-  const [retry, setRetry] = useState(0);
+  const [identityRetry, setIdentityRetry] = useState(0);
+  const [feedRetry, setFeedRetry] = useState(0);
 
   useEffect(() => {
-    if (owner !== 'bots') return;
+    if (!botOwned) return;
     let active = true;
     void callPluginRpc('bots', 'threadBot', { threadId }).then(value => {
       const bot = value as Identity | null;
-      if (active) setIdentity(bot ? { threadId, bot } : null);
-    }).catch(() => {});
+      if (active) setIdentity({ threadId, bot });
+    }).catch(() => {
+      if (active) setIdentity({ threadId, bot: null, failed: true });
+    });
     return () => { active = false; };
-  }, [threadId, owner, retry]);
+  }, [threadId, botOwned, identityRetry]);
 
   useEffect(() => {
     if (!bot) return;
@@ -107,7 +113,7 @@ export function useBotConversation(
         (!signal.payload?.botId || signal.payload.botId === bot.id)) refresh.run();
     });
     return () => { active = false; off(); refresh.dispose(); };
-  }, [bot, limit, retry, threadId]);
+  }, [bot, limit, feedRetry, threadId]);
 
   async function show(text: string, sourceSeq: number, topicId?: string) {
     if (!bot || opening.current) return;
@@ -116,7 +122,7 @@ export function useBotConversation(
     try {
       if (topicId) {
         const { threadId: id } = await callPluginRpc('bots', 'openTopic', { bot: bot.id, threadId: topicId }) as { threadId: string };
-        if (currentThread.current === threadId) open(id, bot.name + ' · ' + text.slice(0, 60), sourceSeq > 0 ? { sourceSeq } : undefined);
+        if (currentThread.current === threadId) open(id, bot.name + ' · ' + botDiscussionTitle(text).slice(0, 60), sourceSeq > 0 ? { sourceSeq } : undefined);
       } else {
         const source = await callPluginRpc('bots', 'replySource', { bot: bot.id, threadId, sourceSeq }) as {
           title: string; text: string; question?: string; threadId?: string;
@@ -147,7 +153,7 @@ export function useBotConversation(
       return target;
     },
     onSent(id: string, text: string) {
-      if (currentThread.current === threadId) open(id, bot.name + ' · ' + (text.trim().slice(0, 60) || 'Attachment'));
+      if (currentThread.current === threadId) open(id, bot.name + ' · ' + (botDiscussionTitle(text).slice(0, 60) || 'Attachment'));
     }
   } : undefined;
 
@@ -211,8 +217,17 @@ export function useBotConversation(
       {unread && <button type="button" className="bot-reply-unread" aria-label="Open unread replies" onClick={openThread}>Unread</button>}
     </div>;
   };
-  return { bot, isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, controls: <>
-    {error && <p role="alert">{error} <button onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</button></p>}
+  let composerStatus: ReactNode = null;
+  if (botOwned && !lookup) {
+    composerStatus = <p role="status">Loading bot conversation…</p>;
+  } else if (lookup?.failed) {
+    composerStatus = <p role="alert">Could not load the bot conversation. <button type="button" onClick={() => {
+      setIdentity(null);
+      setIdentityRetry(value => value + 1);
+    }}>Retry</button></p>;
+  }
+  return { bot, isBotConversation: Boolean(threadBot), isPrimaryAssistant: threadBot?.isPrimaryAssistant === true, feed, header, reply, actions, prepareReply, threadedSend, composerStatus, controls: <>
+    {error && <p role="alert">{error} <button onClick={() => { setError(''); setFeedRetry(value => value + 1); }}>Retry</button></p>}
     {feed.more && <button type="button" onClick={() => setLimit(value => value + 20)}>Show older posts</button>}
   </> };
 }

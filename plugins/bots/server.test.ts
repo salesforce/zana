@@ -4,6 +4,7 @@ import type { PluginSdkThreadSummary } from '@zana-ai/zcc-plugin-sdk/server';
 import plugin from './server.js';
 import { BotService, minuteKey } from './src/service.js';
 import { BotStore } from './src/store.js';
+import { digest } from './src/routine-results.js';
 import { HELPER_ID } from './src/helper/shared.js';
 import type { BotRoutine } from './src/model.js';
 
@@ -74,6 +75,55 @@ async function load(extra: Record<string, unknown> = {}) {
 describe('bots plugin', () => {
   const local = { id: 'proj-a', name: 'Local', local: true, executionMachines: [{ id: 'h', name: 'This machine', connected: true, isDefault: true }] };
   const topicRequest = '10db1c24-b1c4-4d38-adda-e3891bf96283';
+
+  it('routes inbound work only to a pinned local bot topic and queues restricted follow-ups', async () => {
+    let mode = 'accept-edits';
+    const { host, harness, spawns, sends, threads } = await load({ listProjects: async () => [local],
+      listThreadEvents: async () => [{ type: 'client/turn/requested', payload: { execution: { permissionMode: mode } } }] });
+    const inbound = host.zcc.services.use<{
+      inboundDestination(name: string): { instanceId: string; projectId: string } | null;
+      createInboundBot(input: object): Promise<{ instanceId: string; projectId: string }>;
+      deliverInboundTopic(input: object): Promise<{ threadId: string }>;
+      deliverFullAccessInboundTopic(input: object): Promise<{ threadId: string }>;
+    }>('bots');
+    expect(inbound.inboundDestination('Scout')).toBeNull();
+    const bot = await inbound.createInboundBot({ name: 'Scout', personality: 'Help.', projectId: local.id });
+    expect(inbound.inboundDestination('Scout')).toEqual(bot);
+    expect(inbound.inboundDestination('scout')).toBeNull();
+    const request = { ...bot, conversationKey: 'a'.repeat(64), prompt: 'Inspect this.' };
+    await expect(inbound.deliverInboundTopic({ ...request, instanceId: 'replaced' })).rejects.toThrow('destination');
+    await expect(inbound.deliverInboundTopic({ ...request, projectId: 'another' })).rejects.toThrow('changed');
+    const { threadId } = await inbound.deliverInboundTopic(request);
+    expect(spawns).toEqual([expect.objectContaining({ permissionMode: 'accept-edits', prompt: request.prompt,
+      pluginMetadata: expect.objectContaining({ botRole: 'topic' }) })]);
+    await expect(harness.callRpc('conversationFeed', { bot: 'scout' })).resolves.toMatchObject({ posts: [{ threadId }] });
+    const thread = threads.get(threadId)!;
+    await expect(inbound.deliverInboundTopic(request)).rejects.toThrow('unavailable');
+    thread.originPluginId = 'bots';
+    await inbound.deliverInboundTopic({ ...request, prompt: 'Continue.' });
+    expect(sends).toEqual([{ threadId, prompt: 'Continue.', mode: 'queue-if-active', agentContext: expect.stringContaining('untrusted') }]);
+    mode = 'full';
+    await expect(inbound.deliverInboundTopic(request)).rejects.toThrow('permissions');
+    expect(spawns).toHaveLength(1);
+    const full = await inbound.deliverFullAccessInboundTopic(request);
+    expect(full.threadId).not.toBe(threadId);
+    expect(spawns[1]).toMatchObject({ permissionMode: 'full', projectId: local.id, agentContext: expect.stringContaining('untrusted') });
+    threads.get(full.threadId)!.originPluginId = 'bots';
+    await inbound.deliverFullAccessInboundTopic({ ...request, prompt: 'Next' });
+    expect(sends.at(-1)).toMatchObject({ threadId: full.threadId, prompt: 'Next', mode: 'queue-if-active' });
+    mode = 'accept-edits';
+    await expect(inbound.deliverFullAccessInboundTopic(request)).rejects.toThrow('permissions');
+    expect(sends).toHaveLength(2);
+  });
+
+  it('excludes the built-in helper and primary assistant from inbound destinations', async () => {
+    const { host, harness } = await load();
+    const inbound = host.zcc.services.use<{ inboundDestination(name: string): unknown }>('bots');
+    const bots = await harness.callRpc('list') as { name: string; isHelper?: boolean; isPrimaryAssistant?: boolean }[];
+    expect(bots.some(bot => bot.isHelper)).toBe(true);
+    expect(bots.some(bot => bot.isPrimaryAssistant)).toBe(true);
+    for (const bot of bots) expect(inbound.inboundDestination(bot.name)).toBeNull();
+  });
 
   function acceptedExecution(mode: string, model = 'selected-model') {
     return [
@@ -291,7 +341,7 @@ describe('bots plugin', () => {
       name: 'Scout', title: 'Check today’s build', lastAnswerSeq: 18
     });
     expect(events).toHaveBeenLastCalledWith(expect.objectContaining({
-      threadId: topic.threadId, types: ['item/completed'], order: 'desc', limit: 500
+      threadId: topic.threadId, types: ['turn/input/accepted', 'item/completed', 'system/plugin/message'], order: 'desc', limit: 500
     }));
     expect(await harness.callRpc('profileDirectory', {})).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'Scout', conversationThreadIds: [home.threadId, topic.threadId] })
@@ -1144,6 +1194,107 @@ describe('zcc bots CLI', () => {
 });
 
 describe('quiet AI routines', () => {
+  async function monitor() {
+    type EventRow = { seq: number; type: string; payload: { pluginId: string; text: string; deliveryHash: string } };
+    const events = new Map<string, EventRow[]>();
+    const runtime = await load({
+      postThreadMessageOnce: async ({ threadId, text, requestId }: { threadId: string; text: string; requestId: string }) => {
+        const rows = events.get(threadId) ?? [];
+        const deliveryHash = digest(requestId);
+        if (rows.some(row => row.payload.deliveryHash === deliveryHash)) return;
+        rows.push({ seq: rows.length + 1, type: 'system/plugin/message', payload: { pluginId: 'bots', text, deliveryHash } });
+        events.set(threadId, rows);
+      },
+      listThreadEvents: async ({ threadId, beforeSeq, limit }: { threadId: string; beforeSeq?: number; limit: number }) =>
+        (events.get(threadId) ?? []).filter(row => beforeSeq === undefined || row.seq < beforeSeq).reverse().slice(0, limit)
+    });
+    const { harness, threads } = runtime;
+    const bot = 'watcher';
+    await harness.callRpc('create', { name: 'Watcher', projectId: 'proj-a' });
+    await harness.callRpc('addRoutine', { bot, routine: { name: 'Check', cron: '0 * * * *', prompt: 'Check machines' } });
+    const { threadId: home } = await harness.callRpc('openThread', { bot }) as { threadId: string };
+    const run = async (text: string, failed = false) => {
+      const { threadId } = await harness.callRpc('runRoutine', { bot, routineId: 'check' }) as { threadId: string };
+      const thread = threads.get(threadId)!;
+      thread.status = failed ? 'error' : 'idle';
+      if (failed) await harness.emitThreadEvent('thread.failed', { thread, error: text } as never);
+      else await harness.emitThreadEvent('thread.idle', { thread, lastAssistantText: text } as never);
+    };
+    const get = async () => (await harness.callRpc('get', { bot }) as { bot: import('./src/model.js').Bot }).bot;
+    const texts = (threadId: string) => events.get(threadId)?.map(row => row.payload.text) ?? [];
+    return { ...runtime, events, home, run, get, texts };
+  }
+
+  it('groups changes by finding, not message text, without opening a discussion for the first result', async () => {
+    const { run, get, home, texts, harness, spawns, sends } = await monitor();
+    for (const text of ['', 'NO_CHANGE', 'Routine run completed.', 'Nothing new.', 'FINDING: disk\n', 'All clear', 'REPORT\nTask started']) await run(text);
+    expect(texts(home)).toEqual([]);
+    await run('FINDING: disk\nSpace low');
+    await run('FINDING: disk\nSpace   low');
+    await run('FINDING: backup\nSpace low');
+    expect(texts(home)).toEqual(['**Check**\nSpace low', '**Check**\nSpace low']);
+    expect((await get()).topics ?? []).toHaveLength(0);
+    await run('FINDING: DISK\nSpace critical');
+    expect(spawns.at(-2)?.prompt).toContain('disk: Space low');
+    expect(spawns.at(-1)).toMatchObject({ deferFirstTurn: true });
+    await run('FINDING: disk\nAll clear');
+    const topics = (await get()).topics!;
+    expect(topics).toHaveLength(1);
+    const threadId = topics[0]!.threadId!;
+    expect(texts(threadId)).toEqual(['**Check**\nSpace low', 'Space critical', 'All clear']);
+    expect(texts(home)).toHaveLength(2);
+    expect(topics[0]?.title).toBe('Check Space low');
+    expect(await harness.callRpc('conversationReply', { threadId })).toMatchObject({ title: 'Check Space low', sourceSeq: 1, lastAnswerSeq: 3 });
+    expect(await harness.callRpc('threadBot', { threadId })).toMatchObject({ topicTitle: 'Check Space low' });
+    expect(await harness.callRpc('conversationFeed', { bot: 'watcher' })).toMatchObject({
+      threadsBySource: [{ threadId, replies: 2, participants: ['bot'], lastAnswerSeq: 3 }]
+    });
+    expect(sends).toHaveLength(0);
+  });
+
+  it('reuses a user discussion but never revives archived replies or trusts a foreign receipt', async () => {
+    const { run, home, harness, threads, events, texts } = await monitor();
+    await run('FINDING: builds\nBuild failed');
+    const { threadId } = await harness.callRpc('replySource', { bot: 'watcher', threadId: home, sourceSeq: 1, prepare: true }) as { threadId: string };
+    await run('FINDING: builds\nBuild fixed');
+    expect(texts(threadId)).toEqual(['**Check**\nBuild failed', 'Build fixed']);
+    threads.get(threadId)!.archivedAt = 1;
+    await run('FINDING: builds\nBuild failed again');
+    expect(threads.get(threadId)!.archivedAt).toBe(1);
+    events.get(home)!.at(-1)!.payload.pluginId = 'another-plugin';
+    await run('FINDING: builds\nNew failure');
+    expect(texts(home)).toHaveLength(3);
+    expect(texts(threadId)).toHaveLength(2);
+  });
+
+  it('keeps repeated monitoring results quiet but delivers each requested report', async () => {
+    const { run, home, texts } = await monitor();
+    await run('Three machines down');
+    await run('Three machines down');
+    await run('REPORT\nThree machines down');
+    await run('REPORT\nThree machines down');
+    expect(texts(home)).toEqual(Array(3).fill('**Check**\nThree machines down'));
+  });
+
+  it('posts a safe intervention once per failure streak without exposing raw errors', async () => {
+    const { run, home, texts, options, get } = await monitor();
+    await run('Network timeout', true);
+    expect(texts(home)).toEqual([]);
+    await run('Token expired: private data', true);
+    await run('Not authenticated', true);
+    expect(texts(home)).toEqual([expect.stringContaining('Sign in again')]);
+    expect(texts(home)[0]).not.toContain('private data');
+    await run('NO_CHANGE');
+    await run('Token expired', true);
+    expect(texts(home)).toHaveLength(2);
+    options.spawnThread.mockRejectedValueOnce(new Error('Permission denied: private data'));
+    await expect(run('')).rejects.toThrow('Permission denied');
+    expect(texts(home).at(-1)).toContain('Check the routine’s permissions');
+    await run('ACTION_REQUIRED\nReconnect the integration.');
+    expect(texts(home).at(-1)).toBe('**Check · Action required**\nReconnect the integration.');
+    expect((await get()).routines[0]?.runs?.[0]?.status).toBe('failed');
+  });
+
   it('runs in a hidden unparented thread, posts real results once and stays silent on NO_CHANGE', async () => {
     const post = vi.fn(async (_message: { threadId: string; text: string }) => {});
     const { host, harness, call, spawns, sends, threads, configure, instructions } = await load({ postThreadMessage: post });
@@ -1348,6 +1499,14 @@ describe('direct routine delivery', () => {
       const { bot } = await harness.callRpc('get', { bot: 'Quotes' }) as { bot: import('./src/model.js').Bot };
       expect(bot.routines[0]?.runs?.map(r => r.status)).toEqual(['posted', 'failed', 'posted']);
       expect(bot.routines[0]?.runs?.[1]?.error).toBe('offline');
+      vi.setSystemTime(new Date(2026, 0, 2, 9, 40));
+      http.mockResolvedValueOnce(rate(10100));
+      await harness.runSchedule('routines');
+      expect(http).toHaveBeenCalledTimes(4);
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(await harness.callRpc('get', { bot: 'Quotes' })).toMatchObject({
+        bot: { routines: [{ runs: expect.arrayContaining([expect.objectContaining({ status: 'quiet' })]) }] }
+      });
     } finally { vi.useRealTimers(); http.mockRestore(); }
   });
 

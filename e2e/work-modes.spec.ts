@@ -260,7 +260,19 @@ test('keeps New chat reachable across Views and omits the Projects shortcut in B
     await page.reload();
     const advanced = page.locator('.sidebar--global');
     const newChat = advanced.getByRole('link', { name: /^New chat$/i });
+    const dragNewChatTo = async (targetId: string) => {
+      const target = advanced.locator(`[data-sidebar-nav-id="${targetId}"]`);
+      const [from, to] = await Promise.all([newChat.boundingBox(), target.boundingBox()]);
+      await page.mouse.move(from!.x + 12, from!.y + from!.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(to!.x + 12, to!.y + to!.height / 2, { steps: 12 });
+      await page.mouse.up();
+    };
     await expect(advanced.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
+    await dragNewChatTo('inbox');
+    await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).sidebarNavOrder?.slice(0, 2))).toEqual(['inbox', 'home']);
+    await dragNewChatTo('inbox');
+    await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).sidebarNavOrder?.slice(0, 2))).toEqual(['home', 'inbox']);
     await expect(advanced.getByTestId('sidebar-projects-heading')).toHaveText(/^(Machines|Projects)$/);
     await expect(advanced.getByRole('button', { name: 'Projects', exact: true })).toHaveCount(0);
     await page.getByLabel('View: Default').click();
@@ -268,6 +280,15 @@ test('keeps New chat reachable across Views and omits the Projects shortcut in B
     const rail = page.getByRole('navigation', { name: 'Records navigation' });
     await expect(rail).toBeVisible();
     await expect(advanced.getByRole('link').first()).toHaveAccessibleName(/^New chat$/i);
+    const shortcuts = rail.locator('[data-sortable-nav-id]');
+    await expect(shortcuts.first()).toHaveAttribute('data-sortable-nav-id', 'app:new');
+    await dragNewChatTo('overview');
+    await expect(shortcuts.first()).toHaveAttribute('data-sortable-nav-id', 'overview');
+    await expect(shortcuts.nth(1)).toHaveAttribute('data-sortable-nav-id', 'app:new');
+    await expect.poll(() => page.evaluate(async () => (await window.cc.config.get()).viewProfilePreferences
+      ?.entries['local-records']?.destinations.filter(row => row.visible).map(row => row.id).slice(0, 2))).toEqual(['overview', 'app:new']);
+    await page.reload();
+    await expect(shortcuts.nth(1)).toHaveAttribute('data-sortable-nav-id', 'app:new');
     await newChat.click();
     await expect(page).toHaveURL(/\/threads\/new$/);
     await expect(page.getByLabel('View: Records')).toBeVisible();
@@ -339,6 +360,7 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     const inbox = advanced.getByRole('button', { name: 'Reorder Inbox', exact: true });
     const advancedOrder = () => advanced.getByRole('checkbox').evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value));
     const original = await advancedOrder();
+    const originalRowsInCurrentOrder = async () => (await advancedOrder()).filter(id => original.includes(id));
     const savedOrder = original.filter(id => id !== 'app:scheduler');
     savedOrder.splice(savedOrder.indexOf('app:inbox'), 0, 'app:scheduler');
 
@@ -348,14 +370,14 @@ test('drags Sidebar rows in Customize view and saves both interface orders', asy
     await page.mouse.down();
     await page.mouse.move(to!.x + to!.width / 2, to!.y + to!.height / 2, { steps: 12 });
     await page.mouse.up();
-    await expect.poll(advancedOrder).toEqual(savedOrder);
+    await expect.poll(originalRowsInCurrentOrder).toEqual(savedOrder);
 
     await scheduler.press('Space');
     await expect(scheduler).toHaveAttribute('aria-pressed', 'true');
     await scheduler.press('ArrowDown');
     await scheduler.press('Escape');
     await expect(scheduler).not.toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(advancedOrder).toEqual(savedOrder);
+    await expect.poll(originalRowsInCurrentOrder).toEqual(savedOrder);
 
     await editor.getByRole('tab', { name: 'Basic', exact: true }).click();
     const basic = editor.getByRole('tabpanel', { name: 'Basic' });

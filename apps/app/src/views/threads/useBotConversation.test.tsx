@@ -98,6 +98,20 @@ it('opens a composer-created topic only for its original Home conversation', asy
   expect(open).toHaveBeenCalledTimes(1);
 });
 
+it('holds the composer until the bot destination is known and can retry a failed lookup', async () => {
+  rpc.mockRejectedValueOnce(new Error('Offline'));
+  function Destination() {
+    const { composerStatus, threadedSend } = useBotConversation('home', 'bots', open);
+    return composerStatus ?? <span>{threadedSend ? 'New thread' : 'Inline'}</span>;
+  }
+  render(<Destination />);
+  expect(screen.getByRole('status').textContent).toContain('Loading bot conversation');
+  await screen.findByRole('alert');
+  expect(screen.queryByText('Inline')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByText('New thread');
+});
+
 it('offers a draft from the scheduled update but waits for a streaming answer', async () => {
   render(<Chat streaming />);
   const reply = await screen.findByRole('button', { name: 'Reply in thread' });
@@ -153,6 +167,14 @@ it('leaves ordinary threads on their existing path', () => {
   expect(rpc).not.toHaveBeenCalled();
 });
 
+it('recognizes bot topics without starting a new discussion on each send', async () => {
+  rpc.mockResolvedValueOnce({ id: 'b', name: 'Scout', topicTitle: 'Release monitor' });
+  const { result } = renderHook(() => useBotConversation('topic', 'bots', open));
+  await waitFor(() => expect(result.current.isBotConversation).toBe(true));
+  expect(result.current.threadedSend).toBeUndefined();
+  expect(result.current.bot).toBeNull();
+});
+
 
 it('opens a linked native reply with activity and unread markers', async () => {
   useThreads.setState({ threads: [{ id: 'topic', lastReadSeq: 1, status: 'active' } as never] });
@@ -167,7 +189,7 @@ it('opens a linked native reply with activity and unread markers', async () => {
 });
 
 it('retries unavailable feed data, loads older posts, and refreshes for matching bot signals', async () => {
-  const current = { ...update, threadId: 'topic', replies: 8, partialCount: true };
+  const current = { ...update, text: '**Scheduled**\nupdate', threadId: 'topic', replies: 8, partialCount: true };
   useThreads.setState({threads:[{id:'topic', status:'active'} as never]});
   const load = vi.fn().mockRejectedValueOnce(new Error('Feed offline'))
     .mockResolvedValue({posts:[current], more:true});
@@ -178,15 +200,16 @@ it('retries unavailable feed data, loads older posts, and refreshes for matching
   fireEvent.click(screen.getByRole('button',{name:'Retry'}));
   expect((await screen.findByRole('status')).textContent).toBe('Bot is replying…');
   expect(container.querySelector<HTMLElement>('.bot-post-avatar')?.style.backgroundColor).toBe('rgb(18, 52, 86)');
-  const presentLoadCount = load.mock.calls.length;
+  expect(rpc.mock.calls.filter(([, method]) => method === 'threadBot')).toHaveLength(1);
+  expect(load).toHaveBeenCalledTimes(2);
   await act(async () => {
     signals.listener?.({pluginId:'another-plugin',channel:'bots:changed'});
     signals.listener?.({pluginId:'bots',channel:'other-event'});
     signals.listener?.({pluginId:'bots',channel:'bots:changed',payload:{botId:'elsewhere'}});
   });
-  expect(load).toHaveBeenCalledTimes(presentLoadCount);
+  expect(load).toHaveBeenCalledTimes(2);
   await act(async () => signals.listener?.({pluginId:'bots',channel:'bots:changed',payload:{botId:'b'}}));
-  expect(load).toHaveBeenCalledTimes(presentLoadCount + 1);
+  expect(load).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByRole('button',{name:'Show older posts'}));
   await waitFor(() => expect(load).toHaveBeenLastCalledWith({bot:'b',limit:40}));
   fireEvent.click(screen.getByRole('button',{name:'8+ replies'}));
@@ -206,6 +229,8 @@ it('identifies Zana on a reply thread while keeping the bot feed on Home', async
   rpc.mockResolvedValue({ id: 'b', name: 'Zana', isPrimaryAssistant: true, topicTitle: 'Follow-up' });
   const { result } = renderHook(() => useBotConversation('reply', 'bots', open));
   await waitFor(() => expect(result.current.isPrimaryAssistant).toBe(true));
+  expect(result.current.composerStatus).toBeNull();
+  expect(result.current.threadedSend).toBeUndefined();
   expect(result.current.bot).toBeNull();
   expect(rpc).not.toHaveBeenCalledWith('bots', 'conversationFeed', expect.anything());
 });

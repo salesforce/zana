@@ -723,8 +723,9 @@ export interface PluginSdkInboxReport extends PluginSdkInboxEntry {
   truncated: boolean;
 }
 export interface PluginSdkAssistant {
+  readonly models?: readonly ('haiku' | 'gpt-5.4-mini')[];
   /** Bounded text-only inference, without agent tools or Project access. */
-  complete(args: { instructions: string; prompt: string; signal?: AbortSignal }): Promise<{ text: string }>;
+  complete(args: { instructions: string; prompt: string; model?: 'haiku' | 'gpt-5.4-mini'; signal?: AbortSignal }): Promise<{ text: string }>;
 }
 
 export interface PluginSdkProject {

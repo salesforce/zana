@@ -54,9 +54,10 @@ vi.mock('./useBotConversation.js', async original => ({
   }
 }));
 vi.mock('../../components/thread/secondary-panel/PanelAgentTab.js', () => ({
-  PanelAgentTab: ({ threadId, onCreated, leadingContent }: {
-    threadId: string; onCreated(id: string): void; leadingContent?: React.ReactNode;
-  }) => <>{leadingContent}<button onClick={() => onCreated('replacement')}>Reply chat {threadId}</button></>
+  PanelAgentTab: ({ threadId, onCreated, leadingContent, onReplyFileCount }: {
+    threadId: string; onCreated(id: string): void; leadingContent?: React.ReactNode; onReplyFileCount?: (count: number) => void;
+  }) => <>{leadingContent}<button onClick={() => onCreated('replacement')}>Reply chat {threadId}</button>
+    {onReplyFileCount && <button onClick={() => onReplyFileCount(2)}>Report files</button>}</>
 }));
 import { definePluginApp } from '@zana-ai/zcc-plugin-sdk/app';
 import { clearPluginSlots, interpretPluginApp } from '../../plugins/plugin-slots.js';
@@ -394,6 +395,73 @@ function CurrentLocation() {
   const { pathname, search, hash } = useLocation();
   return <output data-testid="current-location">{pathname + search + hash}</output>;
 }
+
+it.each([false, true])('removes bot inspector pins and falls back to the discussion (dock: %s)', async dock => {
+  h.botHome = true;
+  h.dockEnabled = dock;
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Home', status: 'idle', environmentId: 'env' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  h.state = { ...h.state, isOpen: true, activeId: 'diff', tabs: [] };
+  const content = () => <MemoryRouter><ThreadDetail threadId="a" /></MemoryRouter>;
+  const view = render(content());
+  await screen.findByText('Open a reply or a file from the conversation.');
+  expect(h.panelProps.showInfoPin).toBe(false);
+  expect(h.panelProps.showDiffPin).toBe(false);
+  expect(screen.queryByTestId('tab-ThreadInfoContent')).toBeNull();
+  h.state = { ...h.state, tabs: [{ kind: 'agent', title: 'Discussion', id: 'topic', threadId: 'child', botDiscussion: true }] };
+  view.rerender(content());
+  fireEvent.click(screen.getByText('Report files'));
+  expect(h.patchTab).toHaveBeenCalledWith('topic', { replyFileCount: 2 });
+  expect(h.panelProps.state.activeId).toBe('topic');
+  fireEvent.click(screen.getByText('Open changed file'));
+  expect(h.selectPin).not.toHaveBeenCalledWith('diff');
+});
+
+it('renders reply previews in the child scope without replacing the composer or mounting a third column', async () => {
+  h.get.mockResolvedValue({ thread: { id: 'child', title: 'Checkout', status: 'idle', projectId: 'checkout' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  const count = vi.fn();
+  const project = { id: 'project', kind: 'file-preview', title: 'report.ts', path: 'src/report.ts', lineNumber: 12 };
+  const storage = { id: 'stored', kind: 'storage-preview', title: 'report.html', path: 'report.html' };
+  h.state = { ...h.state, isOpen: true, activeId: 'stored', tabs: [project, storage, tabs[2]] };
+  const content = () => <MemoryRouter><ThreadDetail threadId="child" embedded onReplyFileCount={count} /></MemoryRouter>;
+  const view = render(content());
+  await screen.findByText('Checkout');
+  const composer = screen.getByTestId('composer-tier');
+  const preview = () => JSON.parse(screen.getByTestId('tab-ThreadFilePreviewTab').dataset.props!);
+  expect(preview()).toMatchObject({ threadId: 'child', projectId: 'checkout', storage: true, path: 'report.html' });
+  const selected = screen.getByRole('button', { name: 'report.html' });
+  expect(document.activeElement).toBe(selected);
+  fireEvent.keyDown(selected, { key: 'Escape' });
+  expect(h.closeTab).toHaveBeenCalledWith('stored');
+  expect(screen.queryByTestId('secondary-panel')).toBeNull();
+  expect(count).toHaveBeenLastCalledWith(2);
+  expect(composer.closest<HTMLElement>('.thread-detail-split')?.hidden).toBe(true);
+  const file = screen.getByRole('button', { name: 'report.ts' });
+  fireEvent.click(file);
+  expect(h.activateTab).toHaveBeenCalledWith('project');
+  h.state = { ...h.state, activeId: 'project' };
+  view.rerender(content());
+  expect(preview()).toMatchObject({ threadId: 'child', projectId: 'checkout', storage: false, lineNumber: 12 });
+  fireEvent.keyDown(file, { key: 'End' });
+  expect(h.activateTab).toHaveBeenLastCalledWith('stored');
+  fireEvent.keyDown(file, { key: 'ArrowLeft' });
+  expect(h.close).toHaveBeenCalledOnce();
+  fireEvent.keyDown(file, { key: 'ArrowRight', ctrlKey: true });
+  fireEvent.keyDown(file, { key: 'Enter' });
+  expect(h.activateTab).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Close report.ts' }));
+  expect(h.closeTab).toHaveBeenCalledWith('project');
+  h.state = { ...h.state, activeId: 'info', tabs: [storage] };
+  view.rerender(content());
+  expect(screen.getByTestId('composer-tier')).toBe(composer);
+  expect(composer.closest<HTMLElement>('.thread-detail-split')?.hidden).toBe(false);
+  expect(screen.getByRole('button', { name: 'Chat' }).getAttribute('aria-pressed')).toBe('true');
+  h.state = { ...h.state, tabs: [] };
+  view.rerender(content());
+  expect(screen.queryByRole('toolbar', { name: 'Reply files' })).toBeNull();
+  expect(count).toHaveBeenLastCalledWith(0);
+});
 
 it('opens the exact notification reply on Bot Home and consumes its URL parameter', async () => {
   h.botHome = true;

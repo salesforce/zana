@@ -3,6 +3,7 @@
  * `origin: 'system'` tag it puts on plugin-driven thread turns. Collaborators
  * are mocked so the options handed to `createPluginService` can be called directly.
  */
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const captured: { options?: Record<string, any> } = {};
@@ -109,7 +110,10 @@ describe('attached plugin service: plugin-driven turns are tagged origin system'
     await options.postThreadMessage(args);
     getConversationThread.mockReturnValue({ originPluginId: 'owner', archivedAt: 1 });
     await options.postThreadMessage(args);
-    expect(appendPluginMessageOnce).toHaveBeenLastCalledWith(ctx.db, expect.objectContaining({ text: args.text }), 'r1', true);
+    expect(appendPluginMessageOnce).toHaveBeenLastCalledWith(ctx.db, expect.objectContaining({
+      text: args.text, deliveryHash: createHash('sha256').update(args.requestId).digest('hex')
+    }), 'r1', true);
+    expect(appendPluginMessageOnce.mock.calls[0][1]).not.toHaveProperty('requestId');
     expect(ctx.hub.emit).toHaveBeenCalledTimes(1);
     getConversationThread.mockReturnValue({ originPluginId: 'someone-else' });
     await expect(options.postThreadMessage(args)).rejects.toThrow('owned');

@@ -9,9 +9,19 @@ export const cockpitCanvasStyles = `
   background-size: var(--zcc-canvas-grid-size) var(--zcc-canvas-grid-size); background-position: var(--zcc-canvas-grid-position);
 }
 :root[data-theme="dark"] .zcc-cockpit { --cockpit-selected: color-mix(in srgb, var(--accent, #8abfff) 24%, var(--bg-panel, #202833)); }
+.zcc-cockpit { position: relative; }
+/* Float the tools over the canvas instead of spending a row on them. */
 .zcc-canvas-toolbar {
-  position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start; gap: 6px; padding: 6px 8px 0;
+  position: absolute; top: 8px; right: 10px; left: 10px; z-index: 5; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start; gap: 6px; padding: 0; pointer-events: none;
+}
+.zcc-canvas-toolbar > * { pointer-events: auto; }
+.zcc-canvas-quick-actions { opacity: .6; transition: opacity .15s; }
+.zcc-canvas-toolbar:is(:hover, :focus-within) .zcc-canvas-quick-actions,
+.zcc-cockpit[data-tool="hand"] .zcc-canvas-quick-actions { opacity: 1; }
+.zcc-canvas-toolbar > .zcc-canvas-actions:not([hidden]) {
+  padding: 4px; border: 1px solid var(--border, #d5deea); border-radius: 9px; background: var(--bg-panel, #fff);
+  box-shadow: 0 8px 22px #0003;
 }
 .zcc-canvas-quick-actions { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 6px; }
 .zcc-canvas-toolbar > .zcc-canvas-actions {

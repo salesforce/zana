@@ -75,6 +75,21 @@ function setup({ reverse = false, content = 320, space = 600, neighbor = true, b
 }
 
 describe('sidebar collection divider', () => {
+  it('keeps a full row visible at minimum height even when the list has scrolled', () => {
+    const { body, divider, wrapper } = setup();
+    const list = document.createElement('div');
+    list.dataset.sidebarCollectionContent = '';
+    const row = document.createElement('button');
+    list.append(row);
+    body!.append(list);
+    body!.scrollTop = 80;
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ y: -78, height: 35.5 }));
+    refresh();
+    flush();
+    fireEvent.keyDown(divider, { key: 'Home' });
+    expect(wrapper!.style.getPropertyValue('--sidebar-collection-height')).toBe('74px');
+  });
+
   it('makes room for a revealed page within the split budget and restores the saved height', () => {
     localStorage.setItem(storageKey, '0.4');
     const { body, divider, wrapper } = setup({ content: 600 });

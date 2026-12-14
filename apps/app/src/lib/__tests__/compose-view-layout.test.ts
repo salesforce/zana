@@ -43,8 +43,8 @@ describe('copy a layout across providers', () => {
     const copy = saveCopy(sales, starter('support'));
     expect(copy.home).toBe('queue');
     expect(copy.pinnedBots).toEqual(sales.pinnedBots);
-    expect(copy.destinations.slice(0, 4).map(row => [row.id, row.visible])).toEqual([
-      ['queue', true], ['section:records/sales', true], ['mode:records/sales/queue', true], ['section:records/support', false],
+    expect(copy.destinations.slice(0, 5).map(row => [row.id, row.visible])).toEqual([
+      ['app:new', true], ['queue', true], ['section:records/sales', true], ['mode:records/sales/queue', true], ['section:records/support', false],
     ]);
     expect(settingsForViewProvider(copy, 'records/support')).toEqual({ connectionId: 'east', showContext: true });
     expect(settingsForViewProvider(copy, 'records/sales')).toEqual({ connectionId: 'west', showContext: false });

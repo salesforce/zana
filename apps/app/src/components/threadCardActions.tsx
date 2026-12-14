@@ -18,6 +18,7 @@ import { useRouteState } from '../hooks/useRouteState.js';
 import { useThreads, type ThreadListItem } from '../thread-store.js';
 import { shouldShowThreadStop } from './thread/thread-timeline-model.js';
 import { clampMenuAnchor } from './agentCardActions.js';
+import { useMenuVerticalPlacement } from './menuVerticalPlacement.js';
 import { PromptModal } from './PromptModal.js';
 import { SplitPlacementPicker } from './SplitPlacementPicker.js';
 import { useSessionMove } from '../lib/session-move.js';
@@ -35,6 +36,8 @@ export interface ThreadMenu {
   thread: ThreadListItem;
   x: number;
   y: number;
+  /** Unclamped anchor y; the menu opens upward from here when it would run past the window bottom. */
+  anchorY?: number;
   renaming?: boolean;
   opener?: HTMLElement;
 }
@@ -190,7 +193,7 @@ export function openThreadMenu(
   }
   e.preventDefault();
   e.stopPropagation();
-  setMenu({ thread, ...clampMenuAnchor(point), opener });
+  setMenu({ thread, ...clampMenuAnchor(point), anchorY: point.clientY, opener });
   return true;
 }
 
@@ -252,6 +255,7 @@ export function ThreadCardMenu({ menu, setMenu }: ThreadCardMenuProps) {
   const route = useRouteState();
   const { thread } = menu;
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuTop = useMenuVerticalPlacement(menuRef, menu.anchorY ?? menu.y, menu.y, !menu.renaming);
   useLayoutEffect(() => {
     if (!menu.renaming) menuRef.current?.querySelector('button')?.focus({ preventScroll: true });
   }, [menu]);
@@ -366,7 +370,7 @@ export function ThreadCardMenu({ menu, setMenu }: ThreadCardMenuProps) {
       ref={menuRef}
       className="tab-context-menu"
       data-testid="thread-context-menu"
-      style={{ top: menu.y, left: menu.x }}
+      style={{ top: menuTop, left: menu.x }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       <button type="button" disabled={busy} onClick={() => void run('open')}>

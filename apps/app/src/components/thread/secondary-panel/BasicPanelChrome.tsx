@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { ArrowLeft, FileText, Maximize2, Minimize2, PanelRightClose, X } from 'lucide-react';
-import { type ThreadSecondaryPanelState } from './threadSecondaryPanelState.js';
+import { ArrowLeft, FileText, Maximize2, MessageSquare, Minimize2, PanelRightClose, X } from 'lucide-react';
+import { type ClosableSecondaryTab, type ThreadSecondaryPanelState } from './threadSecondaryPanelState.js';
 
 /** Presentation only: an omitted tab remains owned and mounted by the native panel. */
 export function basicPanelTabSupported({ kind, botReplySourceSeq, botDiscussion }: {
@@ -14,6 +14,20 @@ export function basicPanelActiveSupported(state: ThreadSecondaryPanelState): boo
   if (state.activeId === 'info' || state.activeId === 'plan') return true;
   const active = state.tabs.find(tab => tab.id === state.activeId);
   return active != null && basicPanelTabSupported(active);
+}
+
+export function PanelTabLabel({ tab, active, onActivateTab }: {
+  tab: ClosableSecondaryTab; active: boolean; onActivateTab: (id: string) => void;
+}) {
+  const reply = tab.kind === 'agent' && (tab.botDiscussion || tab.botReplySourceSeq);
+  const count = reply && tab.replyFileCount;
+  return <>
+    <button type="button" className="thread-secondary-tab-label" title={tab.title}
+      aria-pressed={active} onClick={() => onActivateTab(tab.id)}>
+      {reply ? <span className="reply-tab-name"><MessageSquare size={13} aria-hidden /><span>{tab.title.replace(/^.+? · /, '')}</span></span> : tab.title}
+    </button>
+    {count ? <span className="reply-file-count" title={`${count} open ${count === 1 ? 'file' : 'files'}`}>{count}</span> : null}
+  </>;
 }
 
 export function BasicPanelChrome({ state, showInfo, showPlan, onSelectInfo, onSelectPlan, onActivateTab,
@@ -53,8 +67,7 @@ export function BasicPanelChrome({ state, showInfo, showPlan, onSelectInfo, onSe
       </span> : null}
       {state.tabs.filter(basicPanelTabSupported).map(tab => <span key={tab.id}
         className={`thread-secondary-tab${state.activeId === tab.id ? ' is-active' : ''}`}>
-        <button type="button" className="thread-secondary-tab-label" title={tab.title}
-          aria-pressed={state.activeId === tab.id} onClick={() => onActivateTab(tab.id)}>{tab.title}</button>
+        <PanelTabLabel tab={tab} active={state.activeId === tab.id} onActivateTab={onActivateTab} />
         <button type="button" className="thread-secondary-tab-close" aria-label={`Close ${tab.title}`}
           onClick={() => onCloseTab(tab.id)}><X size={12} /></button>
       </span>)}

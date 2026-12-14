@@ -32,7 +32,7 @@ describe('Basic preview tabs', () => {
   it('offers bot reply and discussion tabs in Basic', () => {
     const state: ThreadSecondaryPanelState = { ...emptySecondaryPanelState(), activeId: 'reply', tabs: [
       { id: 'reply', kind: 'agent', title: 'Review follow-up', botReplySourceSeq: 12 },
-      { id: 'discussion', kind: 'agent', title: 'New discussion', botDiscussion: true },
+      { id: 'discussion', kind: 'agent', title: 'Atlas · New discussion', botDiscussion: true, replyFileCount: 1 },
       { id: 'agent', kind: 'agent', title: 'Another agent' }
     ] };
     expect(basicPanelActiveSupported(state)).toBe(true);
@@ -41,6 +41,7 @@ describe('Basic preview tabs', () => {
     const { callbacks } = fixture(state);
     expect(screen.queryByRole('button', { name: 'Another agent' })).toBeNull();
     const reply = screen.getByRole('button', { name: 'Review follow-up', exact: true });
+    expect(screen.getByTitle('1 open file').textContent).toBe('1');
     expect(reply.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(reply);
     expect(callbacks.onActivateTab).toHaveBeenCalledWith('reply');

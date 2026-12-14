@@ -1,5 +1,6 @@
 import type { Project } from '@zana-ai/zcc-domain/product';
 import type { ThreadListItem } from '../../thread-store.js';
+import { savedThreadTitle } from '../../lib/bot-discussion-title.js';
 import { composerProjectLabel } from '../composer-project-default.js';
 import { DEFAULT_BASIC_CONVERSATION_VIEW, windowCutoff, type BasicConversationView } from './basic-conversation-view.js';
 
@@ -39,7 +40,11 @@ export function basicConversationRows(
   const compare = compareThreads(view.sort);
   const rank = (thread: ThreadListItem) => !thread.archivedAt && thread.pinnedAt != null
     ? thread.pinOrder ?? Number.MAX_SAFE_INTEGER - 1 : Number.MAX_SAFE_INTEGER;
-  const ordered = [...threads].sort((a, b) => rank(a) - rank(b) || compare(a, b));
+  const ordered = threads.map(thread => {
+    if (!thread.title) return thread;
+    const title = savedThreadTitle(thread.title, thread.originPluginId);
+    return title === thread.title ? thread : { ...thread, title };
+  }).sort((a, b) => rank(a) - rank(b) || compare(a, b));
   for (const thread of ordered) {
     const archived = Boolean(thread.archivedAt);
     if ((view.status === 'active' && archived) || (view.status === 'archived' && !archived)) continue;

@@ -56,6 +56,7 @@ export function PanelAgentTab({
   draftSessionKey,
   pluginPanel,
   capturePageContext,
+  onReplyFileCount,
   leadingContent,
   prepareInput,
   messageActions,
@@ -77,6 +78,7 @@ export function PanelAgentTab({
   draftSessionKey?: string;
   pluginPanel?: { pluginId: string; panel: string; view?: string };
   capturePageContext?: () => PluginPageContext;
+  onReplyFileCount?: (count: number) => void;
   leadingContent?: ReactNode;
   prepareInput?: ThreadCommandComposerProps['prepareInput'];
   messageActions?: readonly ThreadChatMessageAction[];
@@ -91,7 +93,7 @@ export function PanelAgentTab({
         <Suspense fallback={null}>
           <PluginAssistantPageContext.Provider value={capturePageContext ?? null}>
           <PluginAssistantContext.Provider value={pluginPanel?.pluginId ?? null}>
-            <ThreadDetailLazy threadId={threadId} embedded leadingContent={leadingContent} prepareInput={prepareInput} messageActions={messageActions} />
+            <ThreadDetailLazy threadId={threadId} embedded onReplyFileCount={onReplyFileCount} leadingContent={leadingContent} prepareInput={prepareInput} messageActions={messageActions} />
           </PluginAssistantContext.Provider>
           </PluginAssistantPageContext.Provider>
         </Suspense>

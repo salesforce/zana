@@ -32,6 +32,7 @@ export default function plugin(zcc: ZccPluginApi) {
       const restore = AsyncLocalStorage.snapshot();
       staleApproval = () => restore(() => zcc.ui.requestToolApproval({ binding, title: 'Stale invocation' }));
       const approval = await zcc.ui.requestToolApproval({ binding: await rebuildBinding(), title: 'Activate Probe Agent', confirmLabel: 'Activate',
+        ...(mode === 'long' ? { details: Array(8).fill('Review this change before activating the agent. '.repeat(5)) } : {}),
         timeoutMs: mode === 'timeout' ? 3000 : 300000,
         ...(mode === 'forged-scope' ? { threadId: 'forged-thread', invocationId: 'forged-invocation' } : {}) });
       if (!approval.approved) {

@@ -11,6 +11,20 @@ function identity(bot: Bot) {
 /** Native plugin service only. Renderer requests resolve the current registry entry on the host. */
 export function registerProfileMemory(zcc: ZccPluginApi, bots: BotService) {
   zcc.services?.provide({
+    inboundDestination(name: string) {
+      const bot = bots.store.snapshot().find(row => row.name === name && !row.isHelper && !row.isPrimaryAssistant);
+      return bot?.instanceId ? { instanceId: bot.instanceId, projectId: bot.projectId } : null;
+    },
+    async createInboundBot(input: { name: string; personality: string; projectId: string }) {
+      const bot = await bots.create({ name: input.name, personality: input.personality, projectId: input.projectId });
+      return { instanceId: bot.instanceId, projectId: bot.projectId };
+    },
+    deliverInboundTopic(input: Parameters<BotService['deliverInboundTopic']>[0]) {
+      return bots.deliverInboundTopic(input);
+    },
+    deliverFullAccessInboundTopic(input: Parameters<BotService['deliverInboundTopic']>[0]) {
+      return bots.deliverInboundTopic(input, 'full');
+    },
     memoryOwnerForThread(threadId: string) {
       const role = bots.roleOf(threadId);
       if (role.kind === 'thread') return null;

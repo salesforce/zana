@@ -147,7 +147,7 @@ describe('Sidebar structure and compact accessibility', () => {
     expect(markup.indexOf('data-sortable-nav-id="agents"')).toBeLessThan(
       markup.indexOf('data-sortable-nav-id="scheduler"')
     );
-    expect(markup).not.toContain('data-sortable-nav-id="home"');
+    expect(markup).toContain('data-sortable-nav-id="home"');
     expect(markup).not.toContain('data-sortable-nav-id="inbox"');
     expect(markup).toContain('>New Chat<');
     expect(markup).not.toContain('>Home<');

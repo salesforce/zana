@@ -125,7 +125,7 @@ it('shows working and recent rows, links to threads or the bot profile, and reco
   expect(await screen.findByText('No recent bot activity.')).toBeTruthy();
 });
 
-it('shows five bots at a time in the Advanced sidebar and preserves the thread and panel destinations', async () => {
+it('shows the complete roster in the Advanced sidebar and preserves the thread and panel destinations', async () => {
   const bots = Array.from({ length: 12 }, (_, index) => ({ ...scout, id: `bot-${index}`, name: `Bot ${index + 1}`,
     mainThreadId: `thread-${index}`, pinnedAt: index === 11 ? 10 : undefined }));
   route({ list: () => bots, openThread: () => ({ threadId: 'thread-4' }) });
@@ -141,31 +141,16 @@ it('shows five bots at a time in the Advanced sidebar and preserves the thread a
   fireEvent.keyDown(menu, { key: 'Escape' });
   expect(section.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(organize);
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
-  clickAfterEffects(section.getByRole('button', { name: 'Show more 7 left' }));
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(10);
-  const firstNew = section.getByRole('button', { name: 'Bot 5 Idle · Thread' });
-  expect(document.activeElement).toBe(firstNew);
-  clickAfterEffects(firstNew);
-  await waitFor(() => expect(openThread).toHaveBeenCalledWith('thread-4'));
-  expect(section.queryByRole('button', { name: 'Show fewer' })).toBeNull();
-  clickAfterEffects(organize);
-  clickAfterEffects(within(section.getByRole('dialog', { name: 'Organize bots' })).getByRole('button', { name: 'Show fewer' }));
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
-  expect(document.activeElement).toBe(organize);
-  clickAfterEffects(section.getByRole('button', { name: 'Show more 7 left' }));
-  clickAfterEffects(section.getByRole('button', { name: 'Show more 2 left' }));
   expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(12);
-  expect(section.queryByRole('button', { name: /Show more/ })).toBeNull();
-  clickAfterEffects(section.getByRole('button', { name: 'Show fewer' }));
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
-  expect(document.activeElement).toBe(section.getByRole('button', { name: 'Show more 7 left' }));
+  expect(section.queryByRole('button', { name: /^Show (more|less|all|fewer)/i })).toBeNull();
+  clickAfterEffects(section.getByRole('button', { name: 'Bot 5 Idle · Thread' }));
+  await waitFor(() => expect(openThread).toHaveBeenCalledWith('thread-4'));
   const heading = section.getByRole('button', { name: 'Bots', exact: true });
   clickAfterEffects(heading);
   expect(heading.getAttribute('aria-expanded')).toBe('false');
-  expect(section.queryByRole('button', { name: 'Show more 7 left' })).toBeNull();
+  expect(section.queryByRole('button', { name: /^Bot \d+ Idle/ })).toBeNull();
   clickAfterEffects(heading);
-  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(5);
+  expect(section.getAllByRole('button', { name: /^Bot \d+ Idle/ })).toHaveLength(12);
 });
 
 it('organizes the bot roster, reloads it and creates a bot from the sidebar', async () => {
@@ -693,7 +678,7 @@ it('labels quiet, running, posted and failed routine runs', async () => {
   route({ list: () => [{ ...scout, routines: [{ ...scout.routines[0], runs }] }], jobs: () => [] });
   render(<BotsPanel />);
   const digest = await screen.findByRole('group', { name: 'Digest' });
-  for (const label of ['Running', 'Nothing new · not posted', 'Posted to main chat', 'Failed · boom', 'AI prompt delivered']) {
+  for (const label of ['Running', 'Nothing new · not posted', 'Posted to conversation', 'Failed · boom', 'AI prompt delivered']) {
     expect(digest.textContent).toContain(label);
   }
   await screen.findByText('Recent activity');
@@ -1057,25 +1042,22 @@ it('follows the most recent bot click when an earlier open finishes late', async
   expect(openThread).toHaveBeenCalledTimes(1);
 });
 
-it('shows five bots, puts the newest pins first, and searches beyond the collapsed list', async () => {
+it('shows all Basic bots with the newest pins first and searches the full list', async () => {
   const rows = Array.from({ length: 7 }, (_, i) => ({ ...fresh, id: String(i), name: `Bot ${i}`,
     pinnedAt: i === 6 ? 20 : i === 5 ? 10 : undefined }));
   route({ list: () => [...rows] });
   const props = { searchQuery: '', activeThreadId: null, projectIds: ['p1'], openThread: vi.fn(), registerThreads: vi.fn() };
   const view = render(<BasicBots {...props} />);
   const names = () => Array.from(view.container.querySelectorAll('.bt-basic-row .bt-name'), node => node.textContent);
-  const more = await screen.findByRole('button', { name: 'Show more' });
-  expect(names()).toEqual(['Bot 6', 'Bot 5', 'Bot 0', 'Bot 1', 'Bot 2']);
+  await waitFor(() => expect(names()).toEqual(['Bot 6', 'Bot 5', 'Bot 0', 'Bot 1', 'Bot 2', 'Bot 3', 'Bot 4']));
+  expect(screen.queryByRole('button', { name: /^Show (more|less|all|fewer)/i })).toBeNull();
   expect(screen.getByRole('button', { name: 'Bot 6', exact: true }).querySelector('.bt-basic-pinned')).toBeTruthy();
   clickAfterEffects(screen.getByRole('button', { name: 'Actions for Bot 6' }));
   expect(within(await screen.findByRole('dialog', { name: 'Actions for Bot 6' })).getByRole('button', { name: 'Unpin bot' })).toBeTruthy();
   clickAfterEffects(screen.getByRole('button', { name: 'Bots', exact: true }));
   clickAfterEffects(screen.getByRole('button', { name: 'Bots', exact: true }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  clickAfterEffects(more);
   expect(names()).toHaveLength(7);
-  clickAfterEffects(screen.getByRole('button', { name: 'Show less' }));
-  expect(names()).toHaveLength(5);
   view.rerender(<BasicBots {...props} searchQuery="Bot 4" />);
   expect(names()).toEqual(['Bot 4']);
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();

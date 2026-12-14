@@ -1,9 +1,16 @@
 import { expect, it, vi } from 'vitest';
 import { createFakePluginHost } from '@zana-ai/zcc-plugin-sdk/testing';
-import { conversationFeed, countReplies, noticeKey } from './conversation-feed.js';
+import { conversationFeed, countReplies, noticeKey, replyTitle } from './conversation-feed.js';
 import { newBot } from './model.js';
 import { botConversationThreads } from './profile-templates.js';
 import { mainThreadInstructions, topicThreadInstructions } from './instructions.js';
+
+it('flattens routine labels before truncating the title and keeps literal punctuation', () => {
+  expect(replyTitle('**Release monitor**\nBuild 42 failed on macOS.')).toBe('Release monitor Build 42 failed on macOS.');
+  expect(replyTitle('**Check**\n' + 'x'.repeat(90))).toBe('Check ' + 'x'.repeat(74));
+  expect(replyTitle('2 ** 3 and *.ts')).toBe('2 ** 3 and *.ts');
+  expect(replyTitle('\n\u0000')).toBe('Bot conversation');
+});
 
 it('excludes the original sender and deduplicates actual participants in reply order', () => {
   const user = (seq: number) => ({seq,type:'turn/input/accepted',payload:{}});

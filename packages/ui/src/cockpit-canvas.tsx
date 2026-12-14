@@ -36,6 +36,8 @@ export interface CockpitCanvasProps {
   initialLayout?: CanvasLayout;
   /** Pane width in CSS pixels below which the canvas uses its narrow layout. Defaults to 700. */
   stackBelow?: number;
+  /** Stretch the saved arrangement horizontally to fill a wider pane at render time. Stored geometry is unchanged. */
+  fillWidth?: boolean;
   className?: string;
 }
 
@@ -92,10 +94,10 @@ export function CockpitCanvas(props: CockpitCanvasProps) {
   return <Canvas key={props.storageKey} {...props} />;
 }
 
-function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHiddenCardIds, defaultLayout, initialLayout, stackBelow, className }: CockpitCanvasProps) {
+function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHiddenCardIds, defaultLayout, initialLayout, stackBelow, fillWidth = false, className }: CockpitCanvasProps) {
   const [hiddenCards, setHiddenCards] = useState(() => readHiddenCanvasCards(storageKey, defaultHiddenCardIds));
   const definitions = new Map(cards.map(card => [card.id, { ...card, hidden: card.hidden || hiddenCards.has(card.id) }]));
-  const canvas = useCockpitCanvas(storageKey, definitions, defaultLayout, initialLayout, stackBelow);
+  const canvas = useCockpitCanvas(storageKey, definitions, defaultLayout, initialLayout, stackBelow, fillWidth);
   const availableCards = cards.filter(card => !card.hidden);
   const hiddenCount = availableCards.filter(card => hiddenCards.has(card.id)).length;
   const visibleCount = canvas.visibleCards.length;
@@ -252,7 +254,7 @@ function Canvas({ label, storageKey, cards, header, toolbarActions, defaultHidde
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
         {renderOrder.map(saved => {
           const moving = active?.id === saved.id;
-          const card = moving ? active : saved;
+          const card = canvas.stretch(moving ? active : saved);
           const id = card.id;
           const definition = definitions.get(id)!;
           const style: CSSProperties = {

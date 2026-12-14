@@ -13,6 +13,7 @@ Handed to `export default function plugin(zcc)`.
 | `settings.define` | Declarative settings the host/CLI can render (`string` / `boolean` / `number` / `select` / `project`) |
 | `storage.kv` | Per-plugin KV |
 | `rpc.method` | Renderer/host RPC |
+| `sdk.assistant.complete({ instructions, prompt, model?, signal? })` | Text only, no worker, tools or Project access. `haiku` (default) uses Claude Code; `gpt-5.4-mini` uses Codex on the primary machine. Check `sdk.assistant.models` for supported IDs, not login status. Older versions only support an omitted model (Haiku). Requests never switch providers on failure. |
 | `realtime.publish` | Events |
 | `background.service` / `schedule` | Long-running work |
 | `process.spawn` | Host-tracked child: `spawn(command, args, { cwd?, env? })` resolves `{ pid, exited }` (`exited` is the exit code, or `null` when signalled or the plugin stopped). No shell, own process group, output discarded, at most 8 live per plugin. Dispose, deactivate and worker crash send SIGTERM to each recorded group, wait up to 1.5 s, then SIGKILL it; a server exit kills recorded groups too. Only recorded groups are signalled: no process-tree sweeps, no kill by name. Windows has no process groups, so only the direct child is stopped. Raw `node:child_process` stays supported but is **not** tracked or reaped |
@@ -291,6 +292,8 @@ Headless (no pixels), plus picker chrome:
 - `approvals` — stable `zcc.ui.requestToolApproval({ binding, title, summary?, details?, confirmLabel?, tone?, timeoutMs? })` waits for a main-owned sandboxed sheet from an active registered **server tool**. The host derives plugin/thread/invocation identity; supplied scope is only an assertion and mismatches are refused. Wait is a positive integer, at most five minutes (default five minutes). `requestApproval` and `experimental_requestApproval` are aliases with the same active-invocation restriction. Button flows use `requestApproval(pluginId, request)` from `@zana-ai/zcc-plugin-sdk/app`, without tool scope.
 
 ### Tool Approval
+
+Zana opens a separate, sandboxed approval window in the current app theme. Review the requesting plugin, target, scope and consequences before approving. Expand **Technical details** to inspect the action identifier and revision, if present. Long requests scroll independently of the buttons. **Cancel**, **Esc** and the header close button all decline the request. If a confirmation phrase is required, type it exactly to enable approval.
 
 ```ts
 async execute(input, ctx) {

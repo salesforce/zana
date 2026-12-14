@@ -1,4 +1,5 @@
 import type { BotReplyDraftSource } from './BotReplyDraft.js';
+import { botDiscussionTitle } from '../../../lib/bot-discussion-title.js';
 import type { PanelBotDraft } from './RecordBotComposer.js';
 import type { ContextReference } from '@zana-ai/zcc-plugin-sdk/app';
 import { browserPreviewIdentity } from '@zana-ai/zcc-desktop-contract';
@@ -54,6 +55,7 @@ export interface ClosableSecondaryTab {
   botReplySourceSeq?: number;
   /** A Bot Home discussion that started without a specific source message. */
   botDiscussion?: true;
+  replyFileCount?: number;
   /** Agent tab: the view the draft is about, recorded on the thread it starts. */
   draftView?: string;
   /** Bumped whenever `draft` is replaced, so the composer re-seeds its text. */
@@ -160,7 +162,8 @@ function parseTab(value: unknown): ClosableSecondaryTab | null {
   return {
     id: value.id,
     kind: value.kind,
-    title: value.title,
+    title: value.kind === 'agent' && (value.botDiscussion === true || typeof value.botReplySourceSeq === 'number')
+      ? botDiscussionTitle(value.title) : value.title,
     ...(typeof value.path === 'string' ? { path: value.path } : {}),
     ...(typeof value.url === 'string' ? { url: value.url } : {}),
     ...(typeof value.sessionId === 'string' ? { sessionId: value.sessionId } : {}),
@@ -168,6 +171,8 @@ function parseTab(value: unknown): ClosableSecondaryTab | null {
     ...(typeof value.botReplySourceSeq === 'number' && Number.isSafeInteger(value.botReplySourceSeq) && value.botReplySourceSeq > 0
       ? { botReplySourceSeq: value.botReplySourceSeq } : {}),
     ...(value.kind === 'agent' && value.botDiscussion === true ? { botDiscussion: true as const } : {}),
+    ...(value.kind === 'agent' && typeof value.replyFileCount === 'number' && Number.isSafeInteger(value.replyFileCount) && value.replyFileCount > 0
+      ? { replyFileCount: value.replyFileCount } : {}),
     ...(typeof value.moduleId === 'string' ? { moduleId: value.moduleId } : {}),
     ...(typeof value.actionId === 'string' ? { actionId: value.actionId } : {}),
     ...(typeof value.pluginId === 'string' ? { pluginId: value.pluginId } : {}),
@@ -545,6 +550,7 @@ function patchAlreadyApplied(
   if (patch.url !== undefined && patch.url !== tab.url) return false;
   if (patch.sessionId !== undefined && patch.sessionId !== tab.sessionId) return false;
   if (patch.threadId !== undefined && patch.threadId !== tab.threadId) return false;
+  if (patch.replyFileCount !== undefined && patch.replyFileCount !== (tab.replyFileCount ?? 0)) return false;
   if ('draft' in patch && patch.draft !== tab.draft) return false;
   if ('draftBotReply' in patch && patch.draftBotReply !== tab.draftBotReply) return false;
   if (patch.moduleId !== undefined && patch.moduleId !== tab.moduleId) return false;

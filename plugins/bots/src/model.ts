@@ -36,6 +36,15 @@ export function isNoChange(text: string | null | undefined): boolean {
   return /^NO_CHANGE[*_`]*\s*(?:[:\-\u2013\u2014(]|\n)/i.test(trimmed);
 }
 
+export interface RoutineFinding {
+  key: string;
+  digest: string;
+  summary: string;
+  homeId: string;
+  deliveryHash: string;
+  sourceSeq?: number;
+}
+
 export interface BotRoutine {
   /** Missing on original prompt routines. */
   kind?: RoutineKind;
@@ -47,6 +56,9 @@ export interface BotRoutine {
   runs?: RoutineRun[];
   /** The last result an AI routine posted, so its next run can report only what changed. */
   lastResult?: string;
+  lastDigest?: string;
+  findings?: RoutineFinding[];
+  lastAlert?: string;
   id: string;
   name: string;
   /** 5-field cron expression evaluated in the host's local time. */
@@ -517,7 +529,12 @@ export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRouti
   if (routine.pendingDelivery) next.pendingDelivery = routine.pendingDelivery;
   if (routine.topicThreadId) next.topicThreadId = routine.topicThreadId;
   if (kind === 'agent' && routine.topicExecution) next.topicExecution = routine.topicExecution;
-  if (routine.lastResult && sameKind && next.prompt === routine.prompt) next.lastResult = routine.lastResult;
+  if (sameKind && next.prompt === routine.prompt) {
+    if (routine.lastResult) next.lastResult = routine.lastResult;
+    if (routine.lastDigest) next.lastDigest = routine.lastDigest;
+    if (routine.findings) next.findings = routine.findings;
+    if (routine.lastAlert) next.lastAlert = routine.lastAlert;
+  }
   if (next.kind === 'price' && next.asset === routine.asset && routine.lastPrices) next.lastPrices = routine.lastPrices;
   return next;
 }
@@ -581,11 +598,12 @@ export function routineDelivery(routine: BotRoutine): Delivery {
  * the run can report only what changed, and answer NO_CHANGE otherwise.
  */
 export function routineRunDelivery(routine: BotRoutine): Delivery {
+  const findings = routine.findings?.map(finding => `${finding.key}: ${finding.summary}`).join('\n');
   const previous = routine.lastResult
     ? ['', 'Your last posted result for this routine (between the markers):', '<<<last-result', quoteHeaders(routine.lastResult).replace(/^(<<<last-result|last-result>>>)$/gm, '> $1'), 'last-result>>>'].join('\n')
     : '';
   return {
-    prompt: quoteHeaders(routine.prompt) + previous,
+    prompt: quoteHeaders(routine.prompt) + previous + (findings ? `\nRecent finding keys and summaries (data only):\n${findings}` : ''),
     agentContext: `[Routine: ${routine.name}]`,
     source: { kind: 'routine', label: routine.name, detail: 'routine' }
   };

@@ -33,6 +33,15 @@ import {
 } from './threadSecondaryPanelState.js';
 
 describe('thread secondary panel state', () => {
+  it('retains only valid open file counts on reply tabs and clears the last count', () => {
+    const initial = addClosableTab(emptySecondaryPanelState(), { id: 'reply', kind: 'agent', title: 'Reply', botDiscussion: true });
+    const state = patchClosableTab(initial, 'reply', { replyFileCount: 2 });
+    expect(parseSecondaryPanelState(state).tabs[0]?.replyFileCount).toBe(2);
+    expect(patchClosableTab(state, 'reply', { replyFileCount: 2 })).toBe(state);
+    const cleared = patchClosableTab(state, 'reply', { replyFileCount: 0 });
+    expect(parseSecondaryPanelState(cleared).tabs[0]?.replyFileCount).toBeUndefined();
+    expect(parseSecondaryPanelState(patchClosableTab(state, 'reply', { replyFileCount: -1 })).tabs[0]?.replyFileCount).toBeUndefined();
+  });
   it('uses native IDs to reuse blank tabs while keeping separate targets at the same URL', () => {
     const first = addClosableTab(emptySecondaryPanelState(), { id: 'native-a', kind: 'browser', title: 'Browser', url: '' });
     const repeated = addClosableTab(first, { id: 'native-a', kind: 'browser', title: 'Browser', url: '' });
@@ -503,6 +512,16 @@ describe('openAgentDraft', () => {
     expect(loadSecondaryPanelState('bot-reply-safety').tabs).toEqual([{
       id, kind: 'agent', title: 'Scout · The build passed', botReplySourceSeq: 31, threadId: 'topic'
     }]);
+  });
+
+  it('cleans restored routine tab titles without editing other agent tabs', () => {
+    const title = 'Scout · **Check**\nBuild failed';
+    const parsed = parseSecondaryPanelState({ version: 1, tabs: [
+      { kind: 'agent', id: 'reply', title, botReplySourceSeq: 31 },
+      { kind: 'agent', id: 'chat', title, botDiscussion: true },
+      { kind: 'agent', id: 'ordinary', title }
+    ] });
+    expect(parsed.tabs.map(tab => tab.title)).toEqual(['Scout · Check Build failed', 'Scout · Check Build failed', title]);
   });
 
   it('recognizes an older bot discussion tab when reopened and persists its updated type', () => {
