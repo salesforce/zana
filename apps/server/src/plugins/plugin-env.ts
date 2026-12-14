@@ -62,15 +62,37 @@ export function legacyServerEnv(source: EnvSource): Record<string, string> {
   return env;
 }
 
-/** Explicit allowlisted environment for the plugin worker process, or the legacy server-minus-denylist one on opt-in. */
-export function pluginWorkerEnv(source: EnvSource = process.env, options: { legacy?: boolean } = {}): Record<string, string> {
+/**
+ * Names a bundled plugin asks for in `zcc.extra.serverEnv`. Only well-formed names survive, at most 32, and the Zana
+ * credential denylist is applied again when they are read, so a declaration can never lift it. The caller decides who
+ * may declare: today only bundled plugins, which are reviewed in this repository. The stopgap for the declared-env
+ * manifest field (`zcc.server.env`, issue #1157), which adds consent for user-added plugins.
+ */
+export function parseDeclaredEnvNames(extra: unknown): string[] {
+  const raw = extra && typeof extra === 'object' ? (extra as { serverEnv?: unknown }).serverEnv : undefined;
+  if (!Array.isArray(raw)) return [];
+  const names: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/u.test(item) || DENY.has(item.toUpperCase()) || names.includes(item)) continue;
+    names.push(item);
+    if (names.length >= 32) break;
+  }
+  return names;
+}
+
+/**
+ * Explicit allowlisted environment for the plugin worker process, or the legacy server-minus-denylist one on opt-in.
+ * `declared` adds the exact names a bundled plugin declared; the denylist still wins.
+ */
+export function pluginWorkerEnv(source: EnvSource = process.env, options: { legacy?: boolean; declared?: readonly string[] } = {}): Record<string, string> {
   if (options.legacy) return legacyServerEnv(source);
+  const declared = new Set((options.declared ?? []).map((name) => name.toUpperCase()));
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
     if (typeof value !== 'string') continue;
     const upper = key.toUpperCase();
     if (DENY.has(upper)) continue;
-    if (WORKER_ENV_ALLOWLIST.has(upper) || WORKER_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) env[key] = value;
+    if (WORKER_ENV_ALLOWLIST.has(upper) || declared.has(upper) || WORKER_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) env[key] = value;
   }
   return env;
 }

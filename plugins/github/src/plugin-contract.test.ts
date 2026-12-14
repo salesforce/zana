@@ -16,6 +16,11 @@ describe("github plugin", () => {
     expect(set.navPanels[0]?.title).toBe("GitHub");
   });
 
+  it("declares the gh variables its worker needs, and no Zana credential", () => {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    expect(pkg.zcc.extra.serverEnv).toEqual(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GH_HOST", "GH_CONFIG_DIR"]);
+  });
+
   it("registers issue and PR mention providers", async () => {
     const { zcc, harness } = createFakePluginHost({ pluginId: "github" });
     // Force the fallback path deterministically: never spawn the real `gh` CLI

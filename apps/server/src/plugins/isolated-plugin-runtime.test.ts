@@ -73,6 +73,21 @@ it('with legacyEnv the worker keeps unlisted variables but still never sees Zana
     keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
   }
 });
+it('with declaredEnv the worker gets exactly the declared names, and still never a Zana credential', async () => {
+  const keys = ['ZCC_HOST_ENROLL_TOKEN', 'ZCC_TEST_DECLARED_VAR', 'ZCC_TEST_UNDECLARED_VAR'];
+  const saved = keys.map(key => process.env[key]);
+  keys.forEach(key => { process.env[key] = 'secret-value-0123456789'; });
+  try {
+    const f = await fixture(`export default async api => { api.rpc.method('env', async () => ({ ...process.env })); }`, { declaredEnv: ['ZCC_TEST_DECLARED_VAR', 'ZCC_HOST_ENROLL_TOKEN'] });
+    await f.runtime.started;
+    const seen = await f.rpc.get('env')!({}) as Record<string, string>;
+    expect(seen.ZCC_TEST_DECLARED_VAR).toBe('secret-value-0123456789');
+    expect(seen.ZCC_TEST_UNDECLARED_VAR).toBeUndefined();
+    expect(seen.ZCC_HOST_ENROLL_TOKEN).toBeUndefined();
+  } finally {
+    keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
+  }
+});
 it('bounds synchronous factory and top-level import CPU work without blocking the server', async () => {
   let ticks = 0; const timer = setInterval(() => ticks++, 10);
   try {
