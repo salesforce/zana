@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { product } from '../lib/product-client.js';
 import { dispatchThreadOpenFile } from './thread/secondary-panel/useThreadOpenFileSignal.js';
 
@@ -176,14 +176,51 @@ function ResolutionStatus({
       </span>
     );
   }
-  if (state.kind === 'error') {
-    return (
-      <span role="status">
-        {state.message} <button type="button" onClick={onRetry}>Try again</button>
-      </span>
-    );
-  }
+  if (state.kind === 'error') return <ResolutionErrorNotice message={state.message} onRetry={onRetry} />;
   return null;
+}
+
+/** A badge after the link; the message opens beside it so the sentence keeps reading as written. */
+function ResolutionErrorNotice({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    // The note floats over the text below it, so any press outside dismisses it.
+    const close = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', close, true);
+    return () => document.removeEventListener('pointerdown', close, true);
+  }, [open]);
+  return (
+    <span ref={root} className="inbox-md-file-notice" onKeyDown={(event) => {
+      // Only an open note consumes Escape; otherwise it still reaches the panel or modal behind.
+      if (event.key !== 'Escape' || !open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    }}>
+      <span className="sr-only" aria-live="polite">{message}</span>
+      <button
+        type="button"
+        className="inbox-md-file-notice-badge"
+        aria-label="File could not be opened: show details"
+        aria-expanded={open}
+        title="File could not be opened"
+        onClick={() => setOpen((value) => !value)}
+      >!</button>
+      {open ? (
+        <span role="status" aria-live="off" className="inbox-md-file-notice-pop">
+          <span className="inbox-md-file-notice-text">{message}</span>
+          <span className="inbox-md-file-notice-actions">
+            <button type="button" onClick={onRetry}>Try again</button>
+            <button type="button" onClick={() => setOpen(false)}>Dismiss</button>
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 export function MarkdownFileLink({

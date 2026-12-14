@@ -26,7 +26,9 @@ const ERROR_CLASSES = [
   // New Chat "Claude Code update required" warning; Explorer "Failed to read file" message
   'provider-cli-banner', 'explorer-viewer-empty',
   // Error and warning text found by a sweep of the stylesheets (GUS, CU, host alerts, workbench, update banner, dialogs)
-  'gus-error', 'gus-modal-error', 'gus-trigger-error', 'cu-error', 'cu-modal-error', 'host-alert-error', 'workbench-error', 'update-banner', 'mbp-reply-error', 'prompts-test-error', 'sidebar-account-error', 'primary-assistant-shortcut-error', 'permission-policy-error-text', 'named-checks-invalid', 'modal-warning', 'session-move-warning', 'plugin-load-failure'
+  'gus-error', 'gus-modal-error', 'gus-trigger-error', 'cu-error', 'cu-modal-error', 'host-alert-error', 'workbench-error', 'update-banner', 'mbp-reply-error', 'prompts-test-error', 'sidebar-account-error', 'primary-assistant-shortcut-error', 'permission-policy-error-text', 'named-checks-invalid', 'modal-warning', 'session-move-warning', 'plugin-load-failure',
+  // File-link not-found note shown from the badge after an assistant file link
+  'inbox-md-file-notice-text'
 ];
 
 const source = readFileSync(join(__dirname, 'global.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');

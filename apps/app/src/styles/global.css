@@ -43879,3 +43879,42 @@ body.resizing-col .thread-secondary-resizer:active::after {
   font-size: 12px;
 }
 .bot-reply-composer { margin-block-start: auto; min-width: 0; }
+
+/* Not-found notice for assistant file links: a badge after the link, details in a selectable note. */
+.inbox-md-file-link-wrap { position: relative; }
+.inbox-md-file-notice-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-gold);
+  color: var(--bg-base);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+.inbox-md-file-notice-pop {
+  position: absolute;
+  left: 0;
+  top: 1.9em;
+  z-index: 20;
+  display: block;
+  width: min(340px, 80vw);
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: 12.5px;
+  user-select: none;
+}
+.inbox-md-file-notice-text { display: block; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; }
+.inbox-md-file-notice-text button { user-select: none; -webkit-user-select: none; }
+.inbox-md-file-notice-actions { display: flex; gap: 6px; margin-top: 8px; }

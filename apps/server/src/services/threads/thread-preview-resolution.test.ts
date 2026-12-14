@@ -166,8 +166,8 @@ describe('resolveThreadPreviewPath', () => {
     rpc.mockRejectedValue({ code: 'path_not_found' });
     await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: 'output/report.md' }))
       .resolves.toEqual({ kind: 'not_found', path: 'output/report.md', checkedPath: '/srv/checkouts/feature/output/report.md' });
-    expect(rpc).toHaveBeenCalledTimes(1);
-    expect(rpc.mock.calls[0]![0].command.type).toBe('host.file_metadata');
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc.mock.calls.every(([call]: any) => call.command.type === 'host.file_metadata')).toBe(true);
   });
 
   it('omits checkedPath when a bare filename is not found anywhere in checkout', async () => {
@@ -177,6 +177,53 @@ describe('resolveThreadPreviewPath', () => {
     });
     await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: 'nowhere.md' }))
       .resolves.toEqual({ kind: 'not_found', path: 'nowhere.md' });
+  });
+
+  describe('project library fallback', () => {
+    const libraryFile = '/srv/checkouts/feature/.zcc/library/findings/example-note.md';
+    const hostWithFiles = (existing: string[]) => rpc.mockImplementation(async ({ command }: any) => {
+      if (command.type === 'host.file_metadata') {
+        if (existing.includes(command.path)) return { sizeBytes: 12, modifiedAtMs: 1 };
+        throw { code: 'path_not_found' };
+      }
+      return { paths: [], truncated: false };
+    });
+
+    it('opens a library-relative path that exists only under the project library', async () => {
+      hostWithFiles([libraryFile]);
+      await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: 'findings/example-note.md' }))
+        .resolves.toEqual({ kind: 'resolved', path: '.zcc/library/findings/example-note.md' });
+    });
+
+    it('prefers a file under the checkout over the same relative path in the library', async () => {
+      hostWithFiles(['/srv/checkouts/feature/findings/example-note.md', libraryFile]);
+      await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: 'findings/example-note.md' }))
+        .resolves.toEqual({ kind: 'resolved', path: 'findings/example-note.md' });
+    });
+
+    it('still reports not_found with the checked checkout path when the library has no such file', async () => {
+      hostWithFiles([]);
+      await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: 'findings/missing-note.md' }))
+        .resolves.toEqual({
+          kind: 'not_found',
+          path: 'findings/missing-note.md',
+          checkedPath: '/srv/checkouts/feature/findings/missing-note.md'
+        });
+    });
+
+    it('does not retry the library for paths already under .zcc', async () => {
+      hostWithFiles([]);
+      await resolveThreadPreviewPath(ctx, 'thread-1', { path: '.zcc/library/findings/missing-note.md' });
+      const checked = rpc.mock.calls.map(([call]: any) => call.command.path);
+      expect(checked).toEqual(['/srv/checkouts/feature/.zcc/library/findings/missing-note.md']);
+    });
+
+    it('keeps rejecting traversal out of the library', async () => {
+      hostWithFiles([libraryFile]);
+      await expect(resolveThreadPreviewPath(ctx, 'thread-1', { path: 'findings/../../secret.md' }))
+        .rejects.toMatchObject({ status: 403, code: 'path-escape' });
+      expect(rpc).not.toHaveBeenCalled();
+    });
   });
 
   it('uses the thread environment on a Windows server when the thread host is Linux', async () => {

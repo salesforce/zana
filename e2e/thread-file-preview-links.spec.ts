@@ -10,10 +10,12 @@ function fileFixtures(home: string) {
   const root = join(canonicalHome, 'markdown-link-project');
   const outside = join(canonicalHome, 'private-files');
   mkdirSync(join(root, 'docs'), { recursive: true });
+  mkdirSync(join(root, '.zcc', 'library', 'findings'), { recursive: true });
   mkdirSync(outside, { recursive: true });
   const report = join(root, 'docs', 'report.md');
   const spaced = join(root, 'docs', 'שלום report.md');
   const posixColon = process.platform === 'win32' ? null : join(root, 'docs', 'report.v1:2026.md');
+  writeFileSync(join(root, '.zcc', 'library', 'findings', 'example-note.md'), '# Library note content\n\nSaved in the project library\n');
   writeFileSync(report, '# File link regression\n\nLine three\nLine four\n');
   writeFileSync(spaced, '# Unicode report\n\nSpaced file content\n');
   if (posixColon) writeFileSync(posixColon, '# POSIX colon filename\n\nLiteral colon content\n');
@@ -31,6 +33,7 @@ function assistantMarkdown(files: ReturnType<typeof fileFixtures>) {
     ['Colon line', `${absolute}:3`], ['Hash line', `${pathToFileURL(files.report).href}#L4`],
     ['Encoded space', pathToFileURL(files.spaced).href],
     ['Angle space', `<${files.spaced.replace(/\\/gu, '/')}>`],
+    ['Library note', 'findings/example-note.md'],
     ['Missing', 'docs/missing.md'], ['Outside', `${files.outside.replace(/\\/gu, '/')}/secret.md`],
     ['Symlink escape', 'escape/secret.md'], ['Invalid', `${absolute}:0`],
     ['Traversal', 'docs/../docs/report.md'], ['Encoded separator', 'docs/a%2fb.md'],
@@ -83,6 +86,10 @@ async function checkPreviews(app: AppHandle) {
     await link(app, label).click();
     await expect(panel.getByRole('heading', { name: 'File link regression', exact: true })).toBeVisible();
   }
+  // A note named relative to the library root opens in the normal preview from `.zcc/library`.
+  await link(app, 'Library note').click();
+  await expect(panel.getByRole('heading', { name: 'Library note content', exact: true })).toBeVisible();
+  await expect(panel).toContainText('Saved in the project library');
   for (const [label, line] of [['Colon line', 'Line three'], ['Hash line', 'Line four']] as const) {
     await link(app, label).click();
     await expect(panel.getByTestId('thread-file-preview-focus-line')).toContainText(line);
@@ -110,9 +117,22 @@ async function checkErrors(app: AppHandle) {
   for (const label of ['Missing', 'Outside', 'Symlink escape', 'Invalid', 'Traversal', 'Encoded separator']) {
     const target = link(app, label);
     await target.click();
-    const status = target.locator('..').getByRole('status');
+    const wrap = target.locator('..');
+    const badge = wrap.getByRole('button', { name: /show details/iu });
+    const status = wrap.getByRole('status');
+    // Resolver failures show a badge; links rejected before resolution show their note directly.
+    await expect(badge.or(status)).toBeVisible();
+    if (await badge.count()) {
+      await badge.click();
+      await expect(status).toBeVisible();
+    }
     await expect(status).toBeVisible();
     await expect(status).toContainText(/could not|cannot|outside|denied|allowed|invalid|not found|not inside/iu);
+    // The open note floats over the next link, so close it as a keyboard user would.
+    if (await badge.count()) {
+      await badge.press('Escape');
+      await expect(status).toBeHidden();
+    }
   }
   await expect(app.window.getByTestId('thread-secondary-panel')).not.toContainText('PRIVATE CONTENT MUST NOT APPEAR');
 }
