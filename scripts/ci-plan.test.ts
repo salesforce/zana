@@ -6,6 +6,13 @@ import { planVerification, previewAffected, runPlan } from './ci-plan.mjs';
 import { boundarySpecs } from './ci-boundaries.mjs';
 import { runVerification } from './ci-verification.mjs';
 
+it('runs both Slack boundary specs when the bundled Slack plugin or its Connect service changes', () => {
+  for (const path of ['plugins/slack-bridge-2ff2/src/mermaid.ts', 'website/connect/gateway.mjs', 'website/slack/service.mjs', 'e2e/fixtures/slack-diagram-browser.ts']) {
+    expect(boundarySpecs([path])).toEqual(expect.arrayContaining(['e2e/slack-builtin.spec.ts', 'e2e/slackbot-mcp.spec.ts']));
+  }
+  expect(boundarySpecs(['plugins/tasks/server.ts'])).not.toContain('e2e/slackbot-mcp.spec.ts');
+});
+
 it('verifies Electron, Chromium and WebKit when Linux dependency preparation changes', () => {
   for (const path of ['scripts/check-electron-linux-deps.mjs', '.github/workflows/ci.yml', '.github/workflows/release.yml']) {
     expect(boundarySpecs([path])).toEqual(expect.arrayContaining([

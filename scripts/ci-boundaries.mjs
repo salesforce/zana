@@ -36,6 +36,9 @@ export function boundarySpecs(paths) {
     if (/^(?:apps\/desktop\/src\/native\/agent-sound|apps\/app\/src\/views\/settings\/(?:AgentSoundSettings|NotificationsSettingsView)|apps\/app\/src\/plugins\/notification-sounds|packages\/domain\/src\/notification-sounds)/.test(path)) add('agent-notification-sounds', 'custom-notification-sounds');
     if (/^(?:apps\/app\/src\/plugins\/(?:notification-sounds|PluginContentScriptsHost)|apps\/app\/src\/views\/settings\/NotificationsSettingsView|packages\/plugin-sdk\/src\/(?:app-contract|internal\/plugin-app-collector))/.test(path)) add('notification-sound-providers');
     if (/plugins\/design-docs\/src\/server\/(sync-store|peer-protocol)|(?:^|\/)isolated-plugin-runtime|e2e\/fixtures\/peer-design-docs-worker/.test(path)) add('peer-data-boundary');
+    // The bundled Slack plugin and the Connect/Slack service it talks to had no owner: neither Slack spec ran in CI, so the
+    // diagram render path (`imageRetries`) was covered only by a local run.
+    if (/^(?:plugins\/slack-bridge-2ff2\/|website\/(?:connect|slack)\/|e2e\/fixtures\/slack-diagram-browser)/.test(path)) add('slack-builtin', 'slackbot-mcp');
     if (/opencode/.test(path)) add('opencode-launch-boundary');
     if (/desktop-browser/.test(path)) add('desktop-browser-broker');
     if (/mobile-relay|mobile\/|mobile-/.test(path)) add('mobile-shell', 'mobile-relay-upload');
