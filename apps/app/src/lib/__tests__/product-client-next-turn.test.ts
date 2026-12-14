@@ -110,7 +110,7 @@ it('reviews a pending peer message from a phone and rejects an already approved 
     .mockResolvedValueOnce(Response.json({ items: [{ id: 'peer_1', text: 'Review this', status: 'approved', updatedAt: 4 }] }));
   vi.stubGlobal('window', { confirm }); vi.stubGlobal('fetch', fetch);
   await expect(product.threads.sendNextTurn('thread', 'peer_1')).resolves.toEqual({ ok: true });
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('message from Planner to Reviewer? It starts work with the recipient’s tools and permissions.'));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Deliver message from Planner to Reviewer?'));
   expect(fetch.mock.calls[0][0]).toBe('/api/v1/threads/thread/peer-messages');
   expect(fetch.mock.calls[1][0]).toBe('/api/v1/threads/thread/peer-messages/peer_1/send');
   await expect(product.threads.sendNextTurn('thread', 'peer_1')).rejects.toThrow('unavailable');

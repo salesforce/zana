@@ -14,7 +14,7 @@ it('asks to resume a stopped thread after confirmation and sends resume with the
   window.confirm = confirm;
   http.fetchWithAppSurface.mockResolvedValueOnce(queue('peer_1', true)).mockResolvedValueOnce(reply({ ok: true }));
   await product.threads.sendNextTurn('t/1', 'peer_1');
-  expect(confirm.mock.calls[0]![0]).toContain('Resume this stopped thread');
+  expect(confirm.mock.calls[0]![0]).toContain('Resumes the stopped thread.');
   const [url, init] = http.fetchWithAppSurface.mock.calls[1]!;
   expect(url).toBe('/api/v1/threads/t%2F1/peer-messages/peer_1/send');
   expect(JSON.parse(init.body)).toEqual({ confirmed: true, expectedUpdatedAt: 7, resume: true });
@@ -25,7 +25,7 @@ it('does not ask to resume when the queue is not paused or for an ordinary queue
   http.fetchWithAppSurface.mockResolvedValueOnce(queue('peer_1', false)).mockResolvedValueOnce(reply({ ok: true }));
   await product.threads.sendNextTurn('t1', 'peer_1');
   expect(confirm.mock.calls[0]![0]).not.toContain('Resume');
-  expect(confirm.mock.calls[0]![0]).toContain('from Planner to Reviewer');
+  expect(confirm.mock.calls[0]![0]).toContain('Deliver message from Planner to Reviewer?');
   expect(JSON.parse(http.fetchWithAppSurface.mock.calls[1]![1].body)).toEqual({ confirmed: true, expectedUpdatedAt: 7 });
   http.fetchWithAppSurface.mockResolvedValueOnce(queue('q1', true, 'queued')).mockResolvedValueOnce(reply({ ok: true }));
   await product.threads.sendNextTurn('t1', 'q1');

@@ -1,3 +1,4 @@
+import { peerDeliverConfirmation } from '@zana-ai/zcc-contracts/peer-deliver-confirmation';
 import type { PersonaLoadWarning } from '@zana-ai/zcc-domain/persona-validation';
 import type { LibraryDoc } from '@zana-ai/zcc-domain/product';
 import { httpProjectGit, scopedDesktopGit } from './project-git.js';
@@ -820,8 +821,9 @@ function httpProduct(): Pick<
         const resume = itemId.startsWith('peer_') && queue.paused === true;
         const item = queue.items.find(row => row.id === itemId);
         if (!item || !(itemId.startsWith('peer_') ? ['pending'] : ['queued', 'failed']).includes(item.status)) throw new Error('Queued message is unavailable');
+        const peer = itemId.startsWith('peer_') ? peerDeliverConfirmation({ text: item.text, from: item.from, to: item.to, paused: resume }) : null;
         const preview = item.text.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
-        if (!window.confirm(`${itemId.startsWith('peer_') ? `${resume ? 'Resume this stopped thread and deliver' : 'Deliver'} the message from ${item.from ?? 'a peer'} to ${item.to ?? 'the recipient'}? It starts work with the recipient’s tools and permissions.` : 'Send this queued message now?'}\n\n${preview.slice(0, 240)}${preview.length > 240 ? '…' : ''}`)) {
+        if (!window.confirm(peer ? `${peer.message}\n\n${peer.detail}` : `Send this queued message now?\n\n${preview.slice(0, 240)}${preview.length > 240 ? '…' : ''}`)) {
           throw new Error('Send now was cancelled');
         }
         return apiJson(`${path}/${encodeURIComponent(itemId)}/send`, {

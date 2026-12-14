@@ -131,7 +131,7 @@ import { runtimeHostAvailable, setRuntimeHostSupervisor } from '@zana-ai/zcc-hos
 import { IPC, resolveDeepLinkChannel, type PluginViewTarget, type ThreadViewTarget } from '@zana-ai/zcc-desktop-contract';
 import { createDeepLinkHost, registerDeepLinkIpc, registerDeepLinkScheme, wantsSingleInstanceLock } from './deep-link-host.js';
 import { signUiSend } from '@zana-ai/zcc-server/http/ui-send-proof';
-import { peerDeliverDetail } from './peer-deliver-dialog.js';
+import { peerDeliverConfirmation } from '@zana-ai/zcc-contracts/peer-deliver-confirmation';
 import { registerThreadSettingsIpc, showFullAccessDialog } from './ipc/thread-settings.js';
 import { MenubarThreadOpenResultSchema, MenubarThreadsListResultSchema, SQUAD_START_REFUSED_PREFIX, type SquadMemberStatus } from '@zana-ai/zcc-contracts/runtime';
 import { createDesktopBrowserViewManager } from './desktop-browser-view.js';
@@ -9495,10 +9495,11 @@ export async function sendQueuedMessageNow(win: BrowserWindow, threadId: unknown
     const clean = value.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
     return clean.length > max ? `${clean.slice(0, max)}...` : clean;
   };
+  const peerConfirm = peerReview ? peerDeliverConfirmation({ text: item.text, from: item.from, to: item.to, paused: item.paused }) : null;
   const confirmation = await dialog.showMessageBox(win, {
     type: 'question', title: peerReview ? (item.paused ? 'Resume thread and deliver peer message?' : 'Deliver peer message?') : 'Send queued message now?',
-    message: peerReview ? `Deliver message from ${preview(item.from ?? 'a peer', 80)} to ${preview(item.to!, 80)}?` :`Send queued message to ${preview(thread.thread.title, 80) || 'Untitled thread'}?`,
-    detail: peerReview ? peerDeliverDetail(item.text, preview(item.to!, 80), item.paused) :`Message: ${preview(item.text, 240) || '(no text)'}\n\nThis can override a plugin dispatch wait.`,
+    message: peerReview ? peerConfirm!.message :`Send queued message to ${preview(thread.thread.title, 80) || 'Untitled thread'}?`,
+    detail: peerReview ? peerConfirm!.detail :`Message: ${preview(item.text, 240) || '(no text)'}\n\nThis can override a plugin dispatch wait.`,
     buttons: ['Cancel', peerReview ? (item.paused ? 'Resume and deliver' : 'Deliver') : 'Send now'], defaultId: 0, cancelId: 0, noLink: true
   });
   if (confirmation.response !== 1 || win.isDestroyed()) throw new Error('Send now was cancelled');
