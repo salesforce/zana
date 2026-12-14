@@ -89,7 +89,11 @@ test('main-owned sheet binds approval to action and invocation; MAC spoof and re
   const approval = await sheet(threadId);
   await expect(approval.getByText('Tool Approval Probe asks for approval')).toBeVisible();
   await expect(approval.getByRole('heading', { name: 'Activate Probe Agent' })).toBeVisible();
-  await expect(approval.locator('dd')).toHaveText(['probe.activate', 'Test sandbox', 'Probe Agent', 'revision-1']);
+  await expect(approval.locator('main > dl dd')).toHaveText(['Test sandbox', 'Probe Agent']);
+  await expect(approval.getByText('probe.activate')).toBeHidden();
+  await approval.getByText('Technical details').click();
+  await expect(approval.locator('details dd')).toHaveText(['probe.activate', 'revision-1']);
+  await expect(approval.getByText('revision-1')).toBeInViewport();
   await expect(approval.getByRole('button', { name: 'Activate', exact: true })).toBeDisabled();
   expect(await approval.evaluate(() => ({ cc: typeof (window as any).cc, require: typeof (window as any).require })))
     .toEqual({ cc: 'undefined', require: 'undefined' });
@@ -130,6 +134,26 @@ test('main-owned sheet binds approval to action and invocation; MAC spoof and re
   expect((await state()).changed).toBe(1);
   expect(await events(threadId)).toContain('Tool called: tool_approval_probe');
   expect(JSON.stringify(await state())).not.toMatch(tokenPattern);
+});
+
+test('approval follows Zana theme and keeps actions visible with long content', async ({ app }) => {
+  const { win, start, sheet, outcome } = await setup(app);
+  for (const theme of ['dark', 'light'] as const) {
+    await win.evaluate(value => window.cc.config.set({ theme: value }), theme);
+    const threadId = await start('long');
+    const approval = await sheet(threadId);
+    await expect(approval.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(approval.locator('body')).toHaveCSS('background-color', theme === 'dark' ? 'rgb(36, 36, 36)' : 'rgb(240, 243, 246)');
+    const body = approval.getByRole('main');
+    expect(await body.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+    for (const position of [0, 10000]) {
+      await body.evaluate((element, top) => { element.scrollTop = top; }, position);
+      await expect(approval.locator('#cancel')).toBeInViewport({ ratio: 1 });
+      await expect(approval.locator('#approve')).toBeInViewport({ ratio: 1 });
+    }
+    await approval.getByRole('button', { name: 'Close', exact: true }).click();
+    await outcome(threadId, { approved: false, reason: 'cancelled' });
+  }
 });
 
 test('cancel, timeout, stopped invocation, changed revision and archived scope never act', async ({ app }) => {

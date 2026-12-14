@@ -84,9 +84,8 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange }: Sideb
     }
   }, [rows]);
   const visible = (row: ProfileDestination) => isOnSidebar(row, home);
-  const configurable = rows.filter(row => row.id !== 'app:new');
-  const selected = configurable.filter(visible);
-  const available = configurable.filter(row => !visible(row));
+  const selected = rows.filter(visible);
+  const available = rows.filter(row => !visible(row));
   const groups = new Map<string, ProfileDestination[]>();
   const filter = query.trim().toLowerCase();
   for (const row of available) {
@@ -107,7 +106,7 @@ export function ProfileDestinationPicker({ rows, home, labels, onChange }: Sideb
     const ordered = arrayMove(selected, from, to);
     // Replace visible slots in order while keeping the positions of hidden rows.
     let index = 0;
-    onChange(rows.map(row => row.id !== 'app:new' && visible(row) ? ordered[index++]! : row));
+    onChange(rows.map(row => visible(row) ? ordered[index++]! : row));
     announce(labels.get(selected[from]!.id) + ' moved to position ' + (to + 1) + ' of ' + selected.length + '.');
   }
   const choice = (row: ProfileDestination, checked: boolean, id?: string) =>

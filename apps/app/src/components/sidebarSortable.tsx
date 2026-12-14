@@ -41,17 +41,21 @@ function sortableTranslateStyle(transform: Parameters<typeof CSS.Translate.toStr
 export function SortableNavItem({
   id,
   role,
+  dropOnly = false,
   children
 }: {
   id: string;
   role?: 'link';
+  dropOnly?: boolean;
   children: ReactElement;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({
     id,
+    disabled: { draggable: dropOnly },
     attributes: role ? { role } : undefined,
     animateLayoutChanges: disableSortableLayoutAnimation
   });
+  if (dropOnly) return <div ref={setNodeRef} style={sortableTranslateStyle(transform)}>{children}</div>;
   return (
     <div
       ref={setNodeRef}
@@ -126,6 +130,7 @@ export function useSortableSidebarNav(
 
   const orderedNavIds = normalizeSidebarNavOrder(profileOrder?.order ?? storedNavOrder, availableIds, pinnedIds, trailingIds);
   const pinnedSet = new Set(pinnedIds);
+  if (availableIds.includes('home') && !pinnedSet.has('home')) pinnedSet.delete('inbox');
   const trailingSet = new Set(trailingIds);
   const pinnedNavIds = orderedNavIds.filter((id) => pinnedSet.has(id));
   const sortableNavIds = orderedNavIds.filter((id) => !pinnedSet.has(id) && !trailingSet.has(id));

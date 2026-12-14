@@ -54,3 +54,23 @@
   white-space: nowrap;
 }
 .sidebar--rail .primary-assistant-shortcut-chevron { display: none; }
+
+/* Live state of the assistant's conversations and the jobs they launched. */
+.primary-assistant-shortcut-mark { position: relative; }
+.primary-assistant-shortcut-dot {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-end: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--bg-panel);
+  background: var(--accent, #3b82f6);
+}
+.primary-assistant-shortcut[data-status='working'] .primary-assistant-shortcut-dot { background: var(--accent-gold, #ae8b4c); animation: nav-badge-pulse 1.1s ease-in-out infinite; }
+.primary-assistant-shortcut[data-status='attention'] .primary-assistant-shortcut-dot { background: var(--danger, #c4473a); }
+.primary-assistant-shortcut[data-status='working'] .primary-assistant-shortcut-status { font-weight: 650; color: var(--accent-gold, #ae8b4c); }
+.primary-assistant-shortcut[data-status='attention'] .primary-assistant-shortcut-status { font-weight: 650; color: var(--danger, #c4473a); }
+.primary-assistant-shortcut[data-status='unread'] .primary-assistant-shortcut-status { font-weight: 650; color: var(--accent, #3b82f6); }
+.primary-assistant-shortcut[data-status='unread'] .primary-assistant-shortcut-label strong { font-weight: 750; }
+@media (prefers-reduced-motion: reduce) { .primary-assistant-shortcut-dot { animation: none !important; } }

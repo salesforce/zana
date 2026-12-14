@@ -2,7 +2,7 @@ import { navPanelListsInSidebar, type PluginNavPanelRegistration, type PluginWor
 import { viewDestinationPluginId } from '@zana-ai/zcc-domain';
 import type { AppModule } from '@zana-ai/zcc-extension-sdk/renderer';
 import { getAgentsRoutePath, getExtensionsHubPageRoutePath, getInboxRoutePath, getNavRoutePath, getNewThreadRoutePath, getPluginDetailRoutePath, getPluginPanelRoutePath, getPluginsRoutePath, getSchedulerRoutePath } from './route-paths.js';
-import { defaultGlobalSidebarOrder, NATIVE_PINNED_BOTS_ID, normalizeSidebarNavOrder, PINNED_SIDEBAR_NAV_IDS, PROFILE_PROJECTS_ID, PROJECTS_SECTION_SORT_ID } from '../components/sidebarNavOrder.js';
+import { defaultGlobalSidebarOrder, NATIVE_PINNED_BOTS_ID, normalizeSidebarNavOrder, PROFILE_PROJECTS_ID, PROJECTS_SECTION_SORT_ID } from '../components/sidebarNavOrder.js';
 import { STARTER_VIEW_PROFILES } from './starter-view-profiles.js';
 import { DEFAULT_VIEW, PROFILE_SETUP, type ViewProfile } from './view-profiles.js';
 import { pluginWorkModes, type PluginWorkMode } from './work-mode.js';
@@ -81,7 +81,8 @@ export function profileDestinations(
     supplied.push({ id, label, icon, href, visible, nativeId, available: true, group });
   }
   if (mode) supplied.push(...modePages(profile, mode));
-  add('app:new', 'New Chat', 'SquarePen', getNewThreadRoutePath(), nativeDefault, 'home');
+  supplied.push({ id: 'app:new', label: 'New Chat', icon: 'SquarePen', href: getNewThreadRoutePath(), nativeId: 'home',
+    visible: true, fixedVisible: true, available: true, group: 'App' });
   add('app:inbox', 'Inbox', 'Inbox', getInboxRoutePath(), nativeDefault, 'inbox');
   add('app:agents', 'Agents', 'Bot', getAgentsRoutePath(), nativeDefault, 'agents');
   add('app:history', 'History', 'History', undefined, nativeDefault, 'conversation-history');
@@ -130,7 +131,10 @@ export function profileDestinations(
   }
   for (const row of supplied) row.defaultVisible = row.visible;
   const catalogue = new Map(supplied.map(row => [row.id, row]));
-  const configured = profile.destinations.map(({ id, visible, label, basic }) => {
+  const saved: ViewProfile['destinations'] = profile.destinations.some(row => row.id === 'app:new' && row.visible)
+    ? profile.destinations
+    : [{ id: 'app:new', visible: true }, ...profile.destinations.filter(row => row.id !== 'app:new')];
+  const configured = saved.map(({ id, visible, label, basic }) => {
     const row = catalogue.get(id);
     catalogue.delete(id);
     const missingPlugin = viewDestinationPluginId(id);
@@ -147,11 +151,9 @@ export function profileDestinations(
     const native = new Map(result.filter(row => row.nativeId).map(row => [row.nativeId!, row]));
     const moduleIds = supplied.flatMap(row => row.id.startsWith('module:') && row.nativeId ? [row.nativeId] : []);
     const available = defaultGlobalSidebarOrder(moduleIds, panels).filter(id => native.has(id));
-    const order = normalizeSidebarNavOrder(options?.nativeOrder, available, PINNED_SIDEBAR_NAV_IDS);
-    const pinned = new Set<string>(PINNED_SIDEBAR_NAV_IDS);
-    const displayed = [...order.filter(id => pinned.has(id)), ...order.filter(id => !pinned.has(id))];
+    const displayed = normalizeSidebarNavOrder(options?.nativeOrder, available);
     return [...displayed.map(id => ({ ...native.get(id)!, visible: !options?.nativeHidden?.includes(id)
-      || id === PROJECTS_SECTION_SORT_ID || id === NATIVE_PINNED_BOTS_ID || native.get(id)!.id === profile.home })),
+      || id === PROJECTS_SECTION_SORT_ID || id === NATIVE_PINNED_BOTS_ID || native.get(id)!.fixedVisible || native.get(id)!.id === profile.home })),
       ...result.filter(row => !row.nativeId)];
   }
   return result;

@@ -6,6 +6,9 @@ describe('assistant Markdown file targets', () => {
     ['D:/repo/guide.md', 'D:/repo/guide.md', null],
     ['/D:/repo/guide.md', 'D:/repo/guide.md', null],
     ['d:\\Repo\\guide.md:12', 'd:/Repo/guide.md', 12],
+    ['C:%5CUsers%5Cme%5CMy%20Project%5Cnotes.md', 'C:/Users/me/My Project/notes.md', null],
+    ['/C:%5cUsers%5Cme%5Cnotes.md:12', 'C:/Users/me/notes.md', 12],
+    ['C:%5CUsers%5Cme%5Cnotes.md#L3', 'C:/Users/me/notes.md', 3],
     ['file:///D:/repo/a%20b.md#L2', 'D:/repo/a b.md', 2],
     ['/Users/Me/Guide.md:3', '/Users/Me/Guide.md', 3],
     ['file:///Users/Me/Guide.md#L4', '/Users/Me/Guide.md', 4],
@@ -38,7 +41,8 @@ describe('assistant Markdown file targets', () => {
   it.each([
     'D:guide.md', '/D:guide.md', 'file://server/share/a.md', 'file:/Users/me/a.md',
     '/Users/me/../a.md', 'file:///Users/me/%2e%2e/a.md', 'file:///D:\\repo\\..\\a.md',
-    '/Users/me/a%2fb.md', '/Users/me/a%5cb.md', '/Users/me/a%00b.md',
+    'C:%5CUsers%5C..%5Cnotes.md', 'C:%5CUsers%5C%2e%2e%5Cnotes.md', 'C:%5CUsers%2Fme%5Cnotes.md',
+    '/Users/me/a%2fb.md', '/Users/me/a%5cb.md', 'D:/repo/a%5Cb.md', '/Users/me/a%00b.md',
     '/Users/me/a%ZZ.md', '/Users/me/100%.md', './docs/100%.md', '/Users/me/a.md:0', '/Users/me/a.md:-2',
     '/Users/me/a.md:9007199254740992', '/Users/me/a.md#L0', '/Users/me/a.md#L12bad',
     '/Users/me/a.md:2#L3', '/Users/me/a.md?query=1', '/Users/me/a\nb.md'

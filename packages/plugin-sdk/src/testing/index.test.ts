@@ -312,6 +312,7 @@ describe('createFakePluginHost sdk stubs', () => {
 
 it('records assistant and scoped inbox calls, with unavailable defaults', async () => {
   const { zcc, harness } = createFakePluginHost({ pluginId: 'reader' });
+  expect(zcc.sdk.assistant.models).toEqual(['haiku', 'gpt-5.4-mini']);
   await expect(zcc.sdk.assistant.complete({ instructions: 'classify', prompt: 'hi' })).rejects.toThrow(/not available/);
   await expect(zcc.sdk.inbox.search({ projectIds: ['p1'] })).rejects.toThrow(/not available/);
   await expect(zcc.sdk.inbox.read({ projectIds: ['p1'], entryId: 'r' })).rejects.toThrow(/not available/);

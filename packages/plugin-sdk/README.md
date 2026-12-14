@@ -193,7 +193,7 @@ plus parsed `body` for JSON. Response `body` accepts `Uint8Array` for binary dow
 
 Plugins can read a bounded inbox page with `sdk.inbox.search({ projectIds, query, unreadOnly, reportsOnly, limit, before })` and open an attached report with `sdk.inbox.read({ projectIds, entryId, documentIndex })`. Main validates every Project ID; report paths come from the stored inbox entry and are confined to its registered checkout, including symlinks. Reads preserve unread and archive state. Plugins remain responsible for authorizing the destination before sharing returned content.
 
-`sdk.assistant.complete({ instructions, prompt, signal })` provides a bounded text call through the configured Claude CLI and login. It runs outside Project checkouts with tools and ambient MCP servers disabled, a 30-second timeout, a 6,000-character output cap, and at most two concurrent calls. It never launches a Project worker.
+`sdk.assistant.complete({ instructions, prompt, model, signal })` provides bounded text-only inference. Omitting `model` uses Claude Code Haiku. `gpt-5.4-mini` uses the primary machine’s Codex login. Check `sdk.assistant.models` for supported IDs (absent on older Haiku-only hosts); this does not check login. There is no model fallback. Calls have no tools or Project access, a 30-second timeout, a 6,000-character output cap and a shared limit of two concurrent requests.
 
 
 ### Copied context references

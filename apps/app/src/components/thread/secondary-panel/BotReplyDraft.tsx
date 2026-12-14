@@ -2,6 +2,7 @@ import type { Project } from '@zana-ai/zcc-domain/product';
 import { useLayoutEffect, useRef } from 'react';
 import { ThreadCommandComposer } from '../../ThreadCommandComposer.js';
 import { ComposerDraftProvider } from '../../composer/ComposerDraft.js';
+import { botDiscussionTitle } from '../../../lib/bot-discussion-title.js';
 
 export type BotReplySource = { sourceSeq: number; text?: string; question?: string };
 export type BotReplyDraftSource = BotReplySource & { text: string };
@@ -9,7 +10,7 @@ export type BotReplyDraftSource = BotReplySource & { text: string };
 const SOURCE_PREVIEW_LIMIT = 160;
 
 function botReplySourcePreview(text: string) {
-  const singleLine = text.trim().replace(/\s+/gu, ' ');
+  const singleLine = botDiscussionTitle(text);
   if (singleLine.length <= SOURCE_PREVIEW_LIMIT) return singleLine;
   const excerpt = Array.from(singleLine).slice(0, SOURCE_PREVIEW_LIMIT - 1).join('');
   return excerpt.trimEnd() + '…';

@@ -62,13 +62,14 @@ describe('SidebarRail rail variant', () => {
     expect(markup).toContain('aria-label="New Chat"');
   });
 
-  it('puts New Chat before the scrollable navigation and keeps the project tree as the project entry point', () => {
+  it('puts New Chat in the sortable navigation and keeps the project tree as the project entry point', () => {
     const markup = rail();
     expect(markup).not.toContain('sidebar--rail');
     expect(markup).toContain('full-projects');
     expect(markup).toContain('sessions-tree');
     expect(markup).toContain('data-testid="nav-home"');
-    expect(markup.indexOf('data-testid="nav-home"')).toBeLessThan(markup.indexOf('data-testid="sidebar-navigation"'));
+    expect(markup.indexOf('data-testid="nav-home"')).toBeGreaterThan(markup.indexOf('data-testid="sidebar-navigation"'));
+    expect(markup).toContain('data-sortable-nav-id="home"');
     expect(markup).not.toContain('sidebar-projects-shortcut');
     expect(markup).toContain('class="sidebar-resizer"');
     expect(markup).not.toContain('<span>Settings</span>');

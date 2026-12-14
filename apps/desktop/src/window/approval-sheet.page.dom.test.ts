@@ -51,6 +51,18 @@ describe('approval sheet page', () => {
     expect(document.title).toBe('approve:');
   });
 
+  it('keeps the scope visible and closes without approval from the header', () => {
+    load();
+    const technical = document.querySelector('details')!;
+    expect(technical.open).toBe(false);
+    expect(technical.textContent).toContain(binding.action);
+    expect(document.querySelector('main > dl')?.textContent).toContain(binding.subject);
+    expect(document.querySelector('main > dl')?.textContent).toContain(binding.targetLabel);
+    expect(document.querySelector('footer #approve')).toBeTruthy();
+    document.getElementById('close')!.click();
+    expect(document.title).toBe('cancel');
+  });
+
   it('never approves on an Enter that lands on Cancel', () => {
     const { cancel } = load();
     vi.advanceTimersByTime(ARM_DELAY_MS);

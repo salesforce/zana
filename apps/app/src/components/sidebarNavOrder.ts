@@ -1,7 +1,7 @@
 import { arrayMove } from '@dnd-kit/sortable';
 import { navPanelListsInSidebar, type PluginNavPanelRegistration } from '@zana-ai/zcc-plugin-sdk';
 
-export const PINNED_SIDEBAR_NAV_IDS = ['home', 'inbox'] as const;
+export const PINNED_SIDEBAR_NAV_IDS = ['inbox'] as const;
 
 /** Retired collapsible collection; saved orders map this onto the Agents row. */
 export const LEGACY_AGENTS_SECTION_ID = 'sidebar-section:agents';
@@ -16,7 +16,7 @@ export function defaultGlobalSidebarOrder(moduleIds: readonly string[], panels: 
   const pluginRows = panels.filter(panel => navPanelListsInSidebar(panel.placement)).sort(
     (a, b) => Number(!!a.experimental_sidebarSection) - Number(!!b.experimental_sidebarSection)
   );
-  return ['conversation-history', 'home', 'inbox', 'followups', 'suggestions', 'agents', 'scheduler', 'extensions',
+  return ['home', 'inbox', 'conversation-history', 'followups', 'suggestions', 'agents', 'scheduler', 'extensions',
     ...moduleIds, ...pluginRows.map(panel => panel.pluginId + '/' + (panel.path ?? panel.id)), NATIVE_PINNED_BOTS_ID,
     PROJECTS_SECTION_SORT_ID];
 }
@@ -48,6 +48,10 @@ export function normalizeSidebarNavOrder(
 ): string[] {
   const available = new Set(availableIds);
   const pinned = pinnedIds.filter((id) => available.has(id));
+  const newChatFirst = !Array.isArray(value) || !value.includes('home') || !value.includes('inbox') || value[0] === 'home';
+  if (newChatFirst && pinned[0] === 'inbox' && available.has('home')) {
+    pinned.unshift('home');
+  }
   const pinnedSet = new Set(pinned);
   const trailingSet = new Set(trailingIds.filter((id) => available.has(id)));
   const seen = new Set<string>();
@@ -90,6 +94,8 @@ export function reorderSidebarNavItems(
 ): string[] {
   const pinned = new Set(pinnedIds);
   const trailing = new Set(trailingIds);
+  if (activeId === 'home') pinned.delete('inbox');
+  else if (pinned.has('inbox') && order[0] === 'home') pinned.add('home');
   if (pinned.has(activeId) || pinned.has(overId)) return [...order];
   if (trailing.has(activeId) || trailing.has(overId)) return [...order];
   const from = order.indexOf(activeId);

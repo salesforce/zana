@@ -21,6 +21,7 @@ import {
   type BotTopic,
   type TopicExecution,
   type RoutineRun,
+  type RoutineFinding,
   type RoutineInput
 } from './model.js';
 
@@ -45,7 +46,7 @@ export interface BotJob {
   /** The run timestamp recorded on the routine, so the result updates that run. */
   runAt?: number;
   /** Frozen AI result and destination until the display-only delivery is acknowledged. */
-  pendingResult?: { requestId: string; threadId: string; text: string; result: string };
+  pendingResult?: { requestId: string; threadId: string; text: string; result: string; digest?: string; finding?: RoutineFinding; alert?: string };
 }
 
 /**
@@ -332,7 +333,7 @@ export class BotStore {
   }
 
   markRoutineRun(botId: string, routineId: string, at: number, status: RoutineRun['status'] = 'sent',
-    details: { error?: string; prices?: Record<string, number>; threadId?: string } = {}): Promise<Bot> {
+    details: { error?: string; prices?: Record<string, number>; threadId?: string; alert?: string } = {}): Promise<Bot> {
     const run: RoutineRun = {
       at, status, ...(details.error ? { error: details.error.slice(0, 200) } : {}), ...(details.threadId ? { threadId: details.threadId } : {})
     };
@@ -345,6 +346,7 @@ export class BotStore {
         const recorded = status === 'running' && run.threadId && previous.some(entry => entry.threadId === run.threadId);
         return {
           ...row, lastRunAt: at, runs: recorded ? previous : [run, ...previous].slice(0, 5),
+          lastAlert: details.alert ?? (status === 'running' || status === 'failed' ? row.lastAlert : undefined),
           ...(row.runAt !== undefined && row.runAt <= at && { enabled: false }),
           ...(details.prices ? { lastPrices: details.prices } : {})
         };
@@ -367,6 +369,7 @@ export class BotStore {
       const delivery = routine.pendingDelivery;
       if (!delivery || delivery.requestId !== requestId) return bot;
       routine.lastRunAt = delivery.at;
+      delete routine.lastAlert;
       if (routine.runAt !== undefined && routine.runAt <= delivery.at) routine.enabled = false;
       const run: RoutineRun = { at: delivery.at, status: 'posted', threadId: delivery.threadId };
       routine.runs = [run, ...(routine.runs ?? [])].slice(0, 5);
@@ -383,7 +386,7 @@ export class BotStore {
    * record it when the run was pruned, and keep the posted result for the next run.
    */
   finishRoutineRun(botId: string, routineId: string, threadId: string, at: number, status: RoutineRun['status'],
-    details: { error?: string; result?: string } = {}): Promise<Bot> {
+    details: { error?: string; result?: string; digest?: string; finding?: RoutineFinding; alert?: string } = {}): Promise<Bot> {
     const run: RoutineRun = { at, status, threadId, ...(details.error ? { error: details.error.slice(0, 200) } : {}) };
     return this.mutate(botId, (bot) => ({
       ...bot,
@@ -394,7 +397,9 @@ export class BotStore {
         return {
           ...row,
           runs: known ? runs.map(r => (r.threadId === threadId ? run : r)) : [run, ...runs].slice(0, 5),
-          ...(details.result !== undefined ? { lastResult: details.result.slice(0, MAX_ROUTINE_RESULT_LENGTH) } : {})
+          lastAlert: status === 'failed' ? details.alert ?? row.lastAlert : undefined,
+          ...(details.finding && { findings: [details.finding, ...(row.findings ?? []).filter(item => item.key !== details.finding?.key)].slice(0, 8) }),
+          ...(details.result !== undefined ? { lastResult: details.result.slice(0, MAX_ROUTINE_RESULT_LENGTH), lastDigest: details.digest } : {})
         };
       })
     }));

@@ -403,3 +403,26 @@ it('switches at the configured pane width and restores each layout without savin
     vi.unstubAllGlobals();
   }
 });
+
+it('fills a wide pane when asked, keeping stored geometry and drag deltas 1:1', () => {
+  const key = 'test:delivery:wide';
+  width = 1816; // 900px arrangement + 8px inset each side, stretched exactly 2x
+  render(<CockpitCanvas {...props} fillWidth />);
+  expect(card('notes').style.width).toBe('1800px');
+  expect(card('meeting-list').style.transform).toBe('translate(898px, 164px)');
+  expect(card('meeting-list').style.height).toBe('520px');
+  openControls();
+  fireEvent.click(button('Hand tool'));
+  const move = button('Move Agenda');
+  fireEvent.pointerDown(move, { clientX: 900, clientY: 200, pointerId: 7, button: 0 });
+  fireEvent.pointerMove(move, { clientX: 860, clientY: 210, pointerId: 7 });
+  fireEvent.pointerUp(move, { pointerId: 7 });
+  expect(card('meeting-list').style.transform).toBe('translate(858px, 174px)');
+  const stored = JSON.parse(localStorage.getItem(key)!).cards.find((saved: CanvasCard) => saved.id === 'meeting-list');
+  expect(stored).toMatchObject({ x: 429, y: 174, width: 420 });
+  cleanup();
+
+  width = 340;
+  render(<CockpitCanvas {...props} fillWidth />);
+  expect(card('notes').style.width).toBe('900px');
+});

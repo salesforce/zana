@@ -124,8 +124,9 @@ export function SidebarNavigationPopup({
                 const pinned = pinnedIds.includes(row.id);
                 const content = <CustomizeRow row={row} pinned={pinned} checked={!hidden.has(row.id)}
                   onChange={(visible) => onVisibleChange(row.id, visible)} />;
-                return pinned ? <div key={row.id}>{content}</div>
-                  : <SortableNavItem key={row.id} id={row.id}>{content}</SortableNavItem>;
+                return drag.sortableNavIds.includes(row.id)
+                  ? <SortableNavItem key={row.id} id={row.id} dropOnly={pinned}>{content}</SortableNavItem>
+                  : <div key={row.id}>{content}</div>;
               })}
             </div>
           </SortableContext>
@@ -148,7 +149,7 @@ export function SidebarNavigationPopup({
         )}
         <button type="button" className="sidebar-navigation-menu-action" onClick={onReset}>Restore defaults</button>
       </> : <>
-        {popup.kind === 'context' && item && item.id !== viewHomeId && !hidden.has(item.id) && (
+        {popup.kind === 'context' && item && item.id !== viewHomeId && item.id !== (inView ? 'app:new' : 'home') && !hidden.has(item.id) && (
           <button type="button" role="menuitem" className="sidebar-navigation-menu-action" onClick={() => {
             onVisibleChange(item.id, false);
             onClose();
@@ -194,7 +195,7 @@ function CustomizeRow({ row, pinned, checked, onChange, ...dragHandle }: {
     <label>
       <span className="nav-item-icon">{row.icon}</span>
       <span className="sidebar-customize-label">{row.label}</span>
-      <input type="checkbox" checked={checked} aria-label={`Show ${row.label} in sidebar`}
+      <input type="checkbox" checked={checked} disabled={row.id === 'home'} aria-label={`Show ${row.label} in sidebar`}
         onChange={(event) => onChange(event.target.checked)} />
     </label>
   </div>;

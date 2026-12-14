@@ -38,7 +38,7 @@
   margin-block-end: auto;
 }
 
-.thread-detail-timeline-shell.is-welcoming + .thread-composer-dock .thread-command-editor p.is-editor-empty:first-child::before {
+.thread-detail-timeline-shell.is-welcoming + .thread-composer-dock .thread-command-composer:not([data-starts-thread]) .thread-command-editor p.is-editor-empty:first-child::before {
   content: 'Send your first message…';
 }
 

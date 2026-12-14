@@ -19,6 +19,7 @@ import { AuroraGrid } from '../../components/AuroraGrid.js';
 import { ThreadCommandComposer, type ThreadCommandComposerProps } from '../../components/ThreadCommandComposer.js';
 import { useMobileThreadControlsTarget, useMobileThreadTitleTarget } from '../../components/useMobileThreadTitleTarget.js';
 import { resolveBotReply } from '../../lib/bot-reply-notifications.js';
+import { savedThreadTitle } from '../../lib/bot-discussion-title.js';
 import { mergeBotPosts, useBotConversation } from './useBotConversation.js';
 import { PanelAgentTab } from '../../components/thread/secondary-panel/PanelAgentTab.js';
 import { ThreadTimeline } from '../../components/thread/ThreadTimeline.js';
@@ -86,6 +87,7 @@ import { ThreadPanelOwnerProvider } from '../../plugins/thread-panel-owner.js';
 import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { copyText } from '../../components/thread/secondary-panel/threadSecondaryPanelLogic.js';
 import { BotReplyDraft, type BotReplySource } from '../../components/thread/secondary-panel/BotReplyDraft.js';
+import { isReplyFile, ReplyPreviewTabs } from '../../components/thread/secondary-panel/ReplyPreviewTabs.js';
 import { useThreadSecondaryPanel } from '../../components/thread/secondary-panel/useThreadSecondaryPanel.js';
 import { useInAppBrowserPanel } from '../../components/thread/secondary-panel/useInAppBrowserPanel.js';
 import { useDesktopBrowserReveal } from '../../lib/use-desktop-browser-reveal.js';
@@ -155,6 +157,7 @@ function ThreadDetailBody({
   mobileTitleInShell = false,
   modal = false,
   autoFocusComposer = true,
+  onReplyFileCount,
   leadingContent,
   messageActions,
   prepareInput,
@@ -175,6 +178,7 @@ function ThreadDetailBody({
   modal?: boolean;
   /** A preview dialog keeps initial keyboard focus on the dialog itself. */
   autoFocusComposer?: boolean;
+  onReplyFileCount?: (count: number) => void;
   leadingContent?: ReactNode;
   messageActions?: readonly ThreadChatMessageAction[];
   prepareInput?: ThreadCommandComposerProps['prepareInput'];
@@ -547,7 +551,7 @@ function ThreadDetailBody({
         runtime?: ThreadListItem['runtime'] & { displayStatus?: string };
       };
       const nextStatus = resolveThreadDetailStatus(thread, timeline?.status);
-      setTitle(thread.title?.trim() || 'Agent');
+      setTitle(savedThreadTitle(thread.title?.trim() || 'Agent', thread.originPluginId));
       if (nextStatus) setStatus(nextStatus);
       setCwd(typeof thread.cwd === 'string' ? thread.cwd : null);
       setProjectId(typeof thread.projectId === 'string' ? thread.projectId : null);
@@ -690,12 +694,16 @@ function ThreadDetailBody({
   }, [threadId]);
 
   const openDiff = useCallback((path?: string | null) => {
+    if (botChat.bot || onReplyFileCount) {
+      if (path) dispatchThreadOpenFile(threadId, path);
+      return;
+    }
     setDiffPath(path ?? null);
     if (dockEnabled) toolDock.update(current => current.bottomIds.includes('diff')
       ? { ...current, bottomActiveId: 'diff', collapsed: false }
       : { ...current, rightActiveId: 'diff' });
     panel.selectPin('diff');
-  }, [panel, dockEnabled, toolDock.update]);
+  }, [panel, dockEnabled, toolDock.update, botChat.bot, onReplyFileCount, threadId]);
 
   const threadActions = useSyncExternalStore(subscribePluginSlots, listThreadPanelActions, listThreadPanelActions);
   const appendDockTool = useCallback((side: ToolDockSide, input: Omit<ClosableSecondaryTab, 'id'>) => {
@@ -740,9 +748,14 @@ function ThreadDetailBody({
     pendingInteractions,
     durablePlan
   });
-  const dockPanels = resolveToolDock(toolDock.dock, panel.state, [
-    'info', ...(environmentId ? ['diff' as const] : []), ...(planDocument ? ['plan' as const] : [])
-  ]);
+  const availablePins = [
+    ...(!botChat.bot ? ['info' as const] : []),
+    ...(!botChat.bot && environmentId ? ['diff' as const] : []),
+    ...(planDocument ? ['plan' as const] : [])
+  ];
+  const dockPanels = resolveToolDock(toolDock.dock, panel.state, availablePins);
+  const replyTab = onReplyFileCount && panel.state.isOpen ? activeClosableTab(panel.state) : null;
+  const replyFile = replyTab && isReplyFile(replyTab) ? replyTab : null;
 
   const viewClass = [
     'thread-detail-view',
@@ -797,10 +810,15 @@ function ThreadDetailBody({
           onCreated={id => panel.patchTab(closable.id, { threadId: id, draftBotReply: undefined, draft: undefined })}
           onSource={jump} />
       : <PanelAgentTab key={closable.id} threadId={closable.threadId} projectId={projectId ?? undefined}
+          onReplyFileCount={sequence || closable.botDiscussion ? count => {
+            if ((closable.replyFileCount ?? 0) !== count) panel.patchTab(closable.id, { replyFileCount: count });
+          } : undefined}
           leadingContent={sequence ? <div className="bot-reply-source-bar">
             <button type="button" onClick={jump}>Jump to source message</button>
           </div> : undefined}
           onCreated={id => panel.patchTab(closable.id, { threadId: id })} />;
+  } else if (botChat.bot && !closable && pin !== 'plan') {
+    panelBody = <p className="thread-detail-empty">Open a reply or a file from the conversation.</p>;
   } else if (pin === 'info') {
     panelBody = (
       <ThreadInfoContent
@@ -915,9 +933,12 @@ function ThreadDetailBody({
 
   return panelBody;
   };
-  const renderToolPanel = (state: ThreadSecondaryPanelState, side: ToolDockSide) => {
+  const renderToolPanel = (group: ThreadSecondaryPanelState, side: ToolDockSide) => {
+    const state = botChat.bot && (!group.activeId || group.activeId === 'info' || group.activeId === 'diff')
+      ? { ...group, activeId: group.tabs.at(-1)?.id ?? 'info' }
+      : group;
     const closable = activeClosableTab(state);
-    const pins = dockEnabled ? (side === 'right' ? dockPanels.rightPins : dockPanels.bottomPins) : ['info', 'diff', 'plan'];
+    const pins = dockEnabled ? (side === 'right' ? dockPanels.rightPins : dockPanels.bottomPins) : availablePins;
     return (
         <ThreadSecondaryPanel
           state={state}
@@ -1000,7 +1021,7 @@ function ThreadDetailBody({
         </ThreadSecondaryPanel>
   );
   };
-  const secondaryPanelNode: ReactNode = panel.state.isOpen ? renderToolPanel(dockEnabled ? dockPanels.right : panel.state, 'right') : null;
+  const secondaryPanelNode: ReactNode = !onReplyFileCount && panel.state.isOpen ? renderToolPanel(dockEnabled ? dockPanels.right : panel.state, 'right') : null;
 
   usePaneSecondaryPanelRegistration(
     hostedSecondary
@@ -1117,9 +1138,19 @@ function ThreadDetailBody({
       data-testid="thread-detail"
       data-basic-panel-compact={basicCompact || undefined}
       data-embedded={embedded ? 'true' : undefined}
+      onKeyDown={replyFile ? event => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void panel.closeTab(replyFile.id);
+      } : undefined}
       style={panelOpen ? { ['--thread-secondary-width' as string]: `${panel.state.widthPx}px` } : undefined}
     >
-      <div className="thread-detail-split">
+      {onReplyFileCount && <ReplyPreviewTabs tabs={panel.state.tabs} active={replyFile}
+        onCount={onReplyFileCount} onChat={panel.close} onSelect={panel.activateTab} onClose={panel.closeTab}>
+        {replyFile && renderPanelBody(panel.state)}
+      </ReplyPreviewTabs>}
+      <div className="thread-detail-split" hidden={Boolean(replyFile)}>
       <div className={dockEnabled ? "thread-tool-main" : "thread-tool-main--legacy"}>
       <div ref={mainRef} className={welcoming ? 'thread-detail-main aurora-host' : 'thread-detail-main'}
         hidden={!compact && hideBasicChat}
@@ -1308,8 +1339,11 @@ function ThreadDetailBody({
                 environmentId={environmentId}
                 onOpenDiff={(path) => openDiff(path)}
               />}
-              {archivedAt ? <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} /> : <ThreadCommandComposer
+              {archivedAt ? (
+                <ArchivedThreadBanner key={threadId} threadId={threadId} onRestored={() => { setArchivedAt(null); runLoadRef.current(); }} />
+              ) : (embedded ? null : botChat.composerStatus) ?? <ThreadCommandComposer
                 threadId={threadId}
+                hideLocation={botChat.isBotConversation || Boolean(onReplyFileCount)}
                 threadedSend={embedded ? undefined : botChat.threadedSend}
                 prepareInput={prepareInput}
                 onRunTerminal={startPanelTerminal}

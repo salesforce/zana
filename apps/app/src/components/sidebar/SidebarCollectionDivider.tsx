@@ -143,6 +143,10 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       layout = next;
       const fixed = Array.from(nav!.children).filter(row => row !== next?.wrapper && row !== next?.collection);
       const monitor = new Set([nav!, ...fixed]);
+      const content = next?.body.querySelector<HTMLElement>(':scope > [data-sidebar-collection-content]');
+      const firstRow = content?.firstElementChild;
+      if (content) monitor.add(content);
+      if (firstRow) monitor.add(firstRow);
       for (const node of observed) if (!monitor.has(node)) { sizes.unobserve(node); observed.delete(node); }
       for (const node of monitor) if (!observed.has(node)) { sizes.observe(node); observed.add(node); }
       if (!next) {
@@ -160,13 +164,15 @@ export function SidebarCollectionDivider({ storageKey }: { storageKey: string })
       // A paged collection can report its full list height while it renders only the current page.
       const intrinsicHeight = Number(body.dataset.sidebarCollectionIntrinsicHeight);
       const contentHeight = Number.isFinite(intrinsicHeight) && intrinsicHeight > 0 ? intrinsicHeight : body.scrollHeight;
-      const collectionChrome = Math.max(collection.getBoundingClientRect().height, collection.scrollHeight) - body.getBoundingClientRect().height;
+      const bodyBox = body.getBoundingClientRect();
+      const collectionChrome = Math.max(collection.getBoundingClientRect().height, collection.scrollHeight) - bodyBox.height;
+      const firstRowHeight = firstRow ? Math.ceil(firstRow.getBoundingClientRect().bottom - bodyBox.top + body.scrollTop) : 0;
       const revealedBodyHeight = Number(body.dataset.sidebarCollectionRevealedHeight) || 0;
       if (!revealKey(body)) ignoredReveal = undefined;
       revealedHeight = revealedBodyHeight ? Math.ceil(collectionChrome + revealedBodyHeight) : 0;
       bounds = bothOpen ? collectionBounds(
         availableHeight(next), collectionChrome, contentHeight,
-        fill.offsetHeight - fillBody.offsetHeight, Number(body.dataset.sidebarCollectionFirstRowHeight) || 32
+        fill.offsetHeight - fillBody.offsetHeight, Number(body.dataset.sidebarCollectionFirstRowHeight) || firstRowHeight || 32
       ) : undefined;
       const hidden = !bounds || bounds.max <= bounds.min;
       if (divider!.hidden !== hidden) divider!.hidden = hidden;

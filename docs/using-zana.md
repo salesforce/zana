@@ -23,14 +23,9 @@ projects by machine.
 
 In Advanced, hover in the narrow gap between **Bots** and **Machines** (or
 **Projects**) to reveal the resize grip. Drag it to give either list more room.
-Both lists scroll with hidden scrollbars. The headers, project filter and
-**Show more** button stay visible when their lists scroll. Bots shows as many
-whole rows as fit, with **Show more** directly below the list. It adds another
-batch and grows the pane while leaving room for Projects. Scroll inside Bots
-once the pane reaches that limit. Use **Show fewer** in **Organize bots** to
-return to your saved divider height. **Show fewer** appears below the list once
-you reach the end. Revealed bots remain available by scrolling if you shrink
-the pane. Focus the divider and press **Up** or **Down** to resize
+Both lists scroll independently with hidden scrollbars. The headers and project
+filter stay visible. In both Basic and Advanced, scroll inside **Bots** to reach
+the entire list without changing the pane height. Focus the divider and press **Up** or **Down** to resize
 with the keyboard. When Bots is above Projects, **Home** shrinks Bots to one
 visible row. Double-click the divider to reset it. Zana remembers the split for
 each View on this device.
@@ -97,8 +92,10 @@ bring it back. Default is always visible. The row's **More actions** button offe
 Deleting a personal View removes its layout. Your threads and records remain
 available. Use **Browse templates** to discover additional Views.
 
-In Basic on desktop, drag a page row or
-section heading to save the sidebar order for the current View. In the editor,
+On desktop, drag a page row or section heading to save the sidebar order for
+the current View. In **Advanced**, you can also drag **New Chat** to a different
+position. It stays visible, and moving it doesn't change your View's home page
+or the **Basic** sidebar. In the editor,
 drag a row by its handle in the **Order** column or use the move buttons in
 either **Basic** or **Advanced**. In **Basic**, add pages from **Available to add** or
 choose a **Basic home**. **Save view** applies changes from both tabs.
@@ -381,7 +378,7 @@ can open the panel with a draft so you can review the prompt before sending it.
 Open **Bots** in the sidebar and choose **New bot** to set up a personal assistant.
 Select a bot in the sidebar to open **Home**, its ongoing conversation. Send a message, file, or image to start a discussion. Click the reply count to read or respond in the side panel. On a post with no replies, use **Reply in thread** to start one.
 
-A discussion uses its local provider’s permission settings. Its background jobs and routine results return to that discussion. Independent updates and reminders delivered to Home appear as separate posts.
+A discussion uses its local provider’s permission settings. Its background jobs and routine results return to that discussion. In Home, a new finding starts a post, and recognized updates to that finding arrive as replies without opening the side panel. Monitoring checks stay quiet when nothing changes. Scheduled reminders and requested reports still arrive as separate posts. See [Routine updates](help/bot-conversations.md#routine-updates).
 
 On the bot’s **Overview** tab, find **Routines**. Set a one-time reminder or use an explicit time zone for recurring
 work. Fixed reminders run without an AI turn. Start a turn in a topic before
