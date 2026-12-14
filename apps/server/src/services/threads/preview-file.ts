@@ -117,7 +117,9 @@ export function openThreadFilePreview(deps: PreviewFileDeps, input: PreviewFileI
     );
     // Actual reads enforce realpath containment and byte caps separately.
     const match = matchPreviewRoots(roots, input.path)[0];
-    if (match) localPath = join(match.root, match.rel);
+    // A shared folder resolves to its real path; emit the confined input path instead, so a data
+    // directory behind a link still matches the roots when the reader re-checks it.
+    if (match) localPath = match.verifyRoot ? input.path : join(match.root, match.rel);
   }
 
   const confined = localPath ?? (input.source === 'thread-storage'
