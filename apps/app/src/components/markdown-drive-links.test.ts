@@ -39,3 +39,32 @@ it('keeps a longer fence open until a fence at least as long closes it', () => {
   const input = '````\n```\n[a](C:\\A B\\a.md)\n````\n[b](C:\\A B\\b.md)';
   expect(encode(input)).toBe('````\n```\n[a](C:\\A B\\a.md)\n````\n[b](C:/A%20B/b.md)');
 });
+
+it.each([
+  '    line1\n    [a](C:\\My Dir\\a.md)',
+  '    line1\n\n    [a](C:\\My Dir\\a.md)',
+  'text\n\n    code\n        [a](C:\\My Dir\\a.md)',
+  '- item\n\n      ```\n      [a](C:\\My Dir\\a.md)\n      ```',
+  '- item\n    ```\n    [a](C:\\My Dir\\a.md)\n    ```',
+  '`start\n[x](C:\\My Dir\\x.md)\nend`',
+  '``start `\n[x](C:\\My Dir\\x.md)\n` end``'
+])('leaves multi-line code %j unchanged', (input) => {
+  expect(encode(input)).toBe(input);
+});
+
+it('rewrites again after an indented block and after a closed multi-line span', () => {
+  expect(encode('    code\n\npara [a](C:\\A B\\a.md)')).toBe('    code\n\npara [a](C:/A%20B/a.md)');
+  expect(encode('`a\nb` [x](C:\\A B\\x.md)\n[y](C:\\A B\\y.md)')).toBe('`a\nb` [x](C:/A%20B/x.md)\n[y](C:/A%20B/y.md)');
+});
+
+it('does not pair backticks across paragraphs', () => {
+  expect(encode('a ` b\n\n[x](C:\\A B\\x.md) `')).toBe('a ` b\n\n[x](C:/A%20B/x.md) `');
+});
+
+it.each([
+  [String.raw`[a](C:\My Dir\100% done.md)`, '[a](C:/My%20Dir/100%25%20done.md)'],
+  [String.raw`[a](C:\My Dir\C# notes.md:3)`, '[a](C:/My%20Dir/C%23%20notes.md:3)'],
+  [String.raw`[a](C:\My Dir\a%20b.md)`, '[a](C:/My%20Dir/a%2520b.md)']
+])('encodes percent and hash in %s', (input, expected) => {
+  expect(encode(input)).toBe(expected);
+});

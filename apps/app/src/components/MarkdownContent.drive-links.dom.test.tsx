@@ -14,7 +14,9 @@ it.each([
   [String.raw`C:\Users\me\My Project\docs\Backlog.md`, 'C:/Users/me/My Project/docs/Backlog.md', null],
   [String.raw`C:\Users\me\My Project\docs\Backlog.md:42`, 'C:/Users/me/My Project/docs/Backlog.md', 42],
   ['C:/Users/me/My Project/x.md', 'C:/Users/me/My Project/x.md', null],
-  ['d:/Users/me/My Project/x.md:7', 'd:/Users/me/My Project/x.md', 7]
+  ['d:/Users/me/My Project/x.md:7', 'd:/Users/me/My Project/x.md', 7],
+  [String.raw`C:\Users\me\My Project\100% done.md`, 'C:/Users/me/My Project/100% done.md', null],
+  [String.raw`C:\Users\me\My Project\C# notes.md:3`, 'C:/Users/me/My Project/C# notes.md', 3]
 ])('previews the raw-space link %s like any other file link', async (destination, path, line) => {
   h.resolve.mockResolvedValue({ kind: 'resolved', path: 'docs/Backlog.md' });
   const view = render(<MarkdownContent text={`Open [Backlog.md](${destination}) now`} threadId="t1" projectId="p1" />);
