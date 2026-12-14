@@ -194,7 +194,14 @@ function ResolutionErrorNotice({ message, onRetry }: { message: string; onRetry:
     return () => document.removeEventListener('pointerdown', close, true);
   }, [open]);
   return (
-    <span ref={root} className="inbox-md-file-notice" onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
+    <span ref={root} className="inbox-md-file-notice" onKeyDown={(event) => {
+      // Only an open note consumes Escape; otherwise it still reaches the panel or modal behind.
+      if (event.key !== 'Escape' || !open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    }}>
+      <span className="sr-only" aria-live="polite">{message}</span>
       <button
         type="button"
         className="inbox-md-file-notice-badge"
@@ -204,7 +211,7 @@ function ResolutionErrorNotice({ message, onRetry }: { message: string; onRetry:
         onClick={() => setOpen((value) => !value)}
       >!</button>
       {open ? (
-        <span role="status" className="inbox-md-file-notice-pop">
+        <span role="status" aria-live="off" className="inbox-md-file-notice-pop">
           <span className="inbox-md-file-notice-text">{message}</span>
           <span className="inbox-md-file-notice-actions">
             <button type="button" onClick={onRetry}>Try again</button>

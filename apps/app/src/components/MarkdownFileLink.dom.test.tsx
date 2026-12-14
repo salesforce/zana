@@ -183,7 +183,7 @@ it('keeps the not-found message out of the sentence and closes it with Escape or
   const view = render(<p>Saved as <MarkdownFileLink token="findings/example-note.md" threadId="thread-n" /> for later.</p>);
   fireEvent.click(screen.getByRole('button', { name: 'Preview example-note.md' }));
   const badge = await screen.findByRole('button', { name: /show details/i });
-  expect(view.container.querySelector('p')!.textContent).not.toContain('Could not find');
+  expect(view.container.querySelector('.inbox-md-file-notice-pop')).toBeNull();
   expect(badge.getAttribute('aria-expanded')).toBe('false');
   await openNotice();
   expect(badge.getAttribute('aria-expanded')).toBe('true');
@@ -191,6 +191,22 @@ it('keeps the not-found message out of the sentence and closes it with Escape or
   expect(screen.queryByRole('status')).toBeNull();
   await openNotice();
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+it('announces the failure without opening the note and leaves Escape alone while closed', async () => {
+  h.resolve.mockResolvedValue({ kind: 'not_found', path: 'missing.md' });
+  const outer = vi.fn();
+  const view = render(<div onKeyDown={outer}><MarkdownFileLink token="missing.md" threadId="thread-a" /></div>);
+  fireEvent.click(screen.getByRole('button', { name: 'Preview missing.md' }));
+  const badge = await screen.findByRole('button', { name: /show details/i });
+  const live = view.container.querySelector('.sr-only[aria-live="polite"]');
+  expect(live?.textContent).toContain('Could not find missing.md');
+  fireEvent.keyDown(badge, { key: 'Escape' });
+  expect(outer).toHaveBeenCalledTimes(1);
+  await openNotice();
+  fireEvent.keyDown(badge, { key: 'Escape' });
+  expect(outer).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('status')).toBeNull();
 });
 
