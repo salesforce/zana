@@ -1015,8 +1015,22 @@ export function createClaudeDeltaTranslator(
     return deltas;
   }
 
-  function consumePrompt(state: ClaudeThreadDialectState, promptId: string): void {
-    if (state.unconsumedPromptIds.delete(promptId)) state.promptConsumedSinceResult = true;
+  function consumePrompt(state: ClaudeThreadDialectState, promptId: string, evictOlder = false): void {
+    if (!state.unconsumedPromptIds.has(promptId)) return;
+    if (evictOlder) {
+      // Result path only. ASSUMPTION (not documented by the CLI): prompts are
+      // consumed in the order they were written to its stdin, so an older id
+      // that a later result does not list was coalesced or dropped and would
+      // hold every later turn open. If the CLI reports out of order, the turn
+      // closes one result early instead.
+      for (const id of [...state.unconsumedPromptIds]) {
+        state.unconsumedPromptIds.delete(id);
+        if (id === promptId) break;
+      }
+    } else {
+      state.unconsumedPromptIds.delete(promptId);
+    }
+    state.promptConsumedSinceResult = true;
   }
 
   function hasQueuedPromptAfterResult(state: ClaudeThreadDialectState, message: ClaudeResultMessage): boolean {
@@ -1029,7 +1043,7 @@ export function createClaudeDeltaTranslator(
       return false;
     }
     state.promptConsumptionReported = true;
-    for (const id of message.user_message_uuids) consumePrompt(state, id);
+    for (const id of message.user_message_uuids) consumePrompt(state, id, true);
     if (!state.promptConsumedSinceResult) {
       const oldest = state.unconsumedPromptIds.values().next();
       if (!oldest.done) state.unconsumedPromptIds.delete(oldest.value);
