@@ -180,6 +180,18 @@ function installLocalHandles(api: ZccPluginApi, localHttpBase: string | undefine
       };
     };
   }
+  const connections = (api.sdk as any)?.peers?.connections;
+  for (const name of ['onChange', 'onConnectionRemoving']) {
+    const subscribe = connections?.[name] as ((handler: unknown) => Promise<() => void>) | undefined;
+    if (!subscribe) continue;
+    // The SDK types these as returning the unsubscribe itself. The host call is asynchronous here, so hand back a
+    // function now; it releases the subscription once the host has answered. A refused subscription is logged.
+    connections[name] = (handler: unknown) => {
+      const remote = Promise.resolve(subscribe.call(connections, handler));
+      remote.catch(error => { console.error('[plugin-worker] host call failed', error instanceof Error ? error.message : String(error)); });
+      return () => { void remote.then(off => off()).catch(() => undefined); };
+    };
+  }
   if (api.http) {
     const routes = new Set<string>();
     const route = api.http.route as unknown as (method: string, path: string, handler: unknown) => Promise<void>;

@@ -249,3 +249,24 @@ it('leaves a plugin api without process.spawn untouched', async () => {
   const f = await fixture(`export default api => { api.rpc.method('has', () => 'process' in api); };`);
   expect(f.handlers.get('has')!({})).toBe(false);
 });
+
+it('returns a synchronous unsubscribe for peer connection subscriptions and logs a refused one', async () => {
+  const release = vi.fn();
+  const onChange = vi.fn(async () => release);
+  const onConnectionRemoving = vi.fn(async () => { throw new Error('only one handler'); });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const f = await fixture(`export default api => {
+    const off = api.sdk.peers.connections.onChange(() => {});
+    const refused = api.sdk.peers.connections.onConnectionRemoving(async () => {});
+    api.rpc.method('run', async () => { const kinds = [typeof off, typeof refused]; off(); refused(); await new Promise(r => setTimeout(r, 10)); return kinds; });
+  }`, 'mjs', { sdk: { peers: { connections: { onChange, onConnectionRemoving } } } });
+  expect(await f.handlers.get('run')!({})).toEqual(['function', 'function']);
+  expect(release).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledWith('[plugin-worker] host call failed', 'only one handler');
+  log.mockRestore();
+});
+
+it('leaves peer connection members alone when the host does not provide them', async () => {
+  const f = await fixture(`export default api => { api.rpc.method('has', () => api.sdk?.peers?.connections === undefined); }`, 'mjs', { sdk: {} });
+  expect(f.handlers.get('has')!({})).toBe(true);
+});
