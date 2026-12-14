@@ -36,7 +36,7 @@ test('Slack is pre-installed and its compiled settings work without a source che
   await win.getByTestId('extensions-nav-installed').click();
   await win.getByTestId(`plugin-row-${id}`).getByRole('button', { name: 'Zana for Slack plugin details' }).click();
   await win.getByRole('region', { name: 'Installed plugin' }).getByRole('link', { name: 'Settings →', exact: true }).click();
-  await expect(win.getByRole('navigation', { name: 'Plugin settings areas' })).toHaveCount(0);
+  await expect(win.getByRole('navigation', { name: 'Plugin settings areas' })).toBeVisible();
   await expect(win.getByRole('heading', { name: 'Connect your Slack account' })).toBeVisible();
   await expect(win.getByLabel('Activation code', { exact: true })).toBeVisible();
   // Optional sharing controls appear after account linking; no report access is granted by installation.
