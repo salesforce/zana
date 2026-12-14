@@ -154,7 +154,7 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(cond).toContain('"success","failure","timed_out"');
     expect(cond).toContain('head_repository.full_name == github.repository');
     expect(cond).toContain("workflow_run.actor.login == 'dependabot[bot]'");
-    expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read' });
+    expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read', 'pull-requests': 'read' });
   });
 
   it('the report script fails closed and posts a check run for a full sha', () => {
@@ -194,7 +194,7 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behavio
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
     chmodSync(join(dir, 'gh'), 0o755);
     const script = fileURLToPath(new URL('./org-string-scan-report.sh', import.meta.url));
-    const r = spawnSync('bash', [script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: 'o/r', ...env }, encoding: 'utf8' });
+    const r = spawnSync('bash', [script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: 'o/r', VERIFY_DELAY_SECONDS: '0', ...env }, encoding: 'utf8' });
     let calls = '';
     try { calls = readFileSync(log, 'utf8'); } catch { /* gh never ran */ }
     return { status: r.status, calls, stderr: r.stderr };
@@ -219,6 +219,62 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behavio
     expect(run({ GH_TOKEN: '', HEAD_SHA: sha, RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
     expect(run({ GH_TOKEN: 't', HEAD_SHA: 'abc', RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
     expect(run({ GH_TOKEN: 't', HEAD_SHA: `${sha};x`, RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
+  });
+});
+
+// A gh stub that answers the verification calls: `states` lists, per GraphQL call, what the PR
+// rollup reports for the check ("ok" | "missing" | "moved"); the last entry repeats.
+describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh merge-box verification', () => {
+  const sha = 'a'.repeat(40);
+  const run = (states: string[], env: Record<string, string> = {}, prs = '7') => {
+    const dir = mkdtempSync(join(tmpdir(), 'osv-'));
+    const log = join(dir, 'gh.log');
+    writeFileSync(join(dir, 'states'), states.join('\n') + '\n');
+    writeFileSync(join(dir, 'gh'), [
+      '#!/bin/sh',
+      `printf '%s\\n' "$*" >> "${log}"`,
+      'case "$*" in',
+      `  *"/pulls"*) printf '%s\\n' "${prs}" ;;`,
+      '  *graphql*)',
+      `    n=$(grep -c graphql "${log}"); line=$(sed -n "\${n}p" "${join(dir, 'states')}"); [ -n "$line" ] || line=$(tail -n 1 "${join(dir, 'states')}")`,
+      '    printf \'%s\\n\' "$line" ;;',
+      'esac', ''].join('\n'));
+    chmodSync(join(dir, 'gh'), 0o755);
+    const script = fileURLToPath(new URL('./org-string-scan-report.sh', import.meta.url));
+    const r = spawnSync('bash', [script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: 'o/r', GH_TOKEN: 't', HEAD_SHA: sha, RESULT: 'success', VERIFY_DELAY_SECONDS: '0', ...env }, encoding: 'utf8' });
+    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    return { status: r.status, posts: calls.filter((c) => c.includes('/check-runs')).length, stderr: r.stderr };
+  };
+
+  it('posts once when the pull request counts the check', () => {
+    expect(run(['ok'])).toMatchObject({ status: 0, posts: 1 });
+  });
+
+  it('reposts when the first result is not counted, then succeeds', () => {
+    expect(run(['missing', 'ok'])).toMatchObject({ status: 0, posts: 2 });
+  });
+
+  it('fails loudly after the attempts when the check is never counted', () => {
+    const r = run(['missing']);
+    expect(r.status).toBe(1);
+    expect(r.posts).toBe(3);
+    expect(r.stderr).toContain('does not count it as required');
+  });
+
+  it('treats a PR that moved to a newer head as verified by that head', () => {
+    expect(run(['moved'])).toMatchObject({ status: 0, posts: 1 });
+  });
+
+  it('verifies nothing when no open pull request has this commit', () => {
+    expect(run(['missing'], {}, '')).toMatchObject({ status: 0, posts: 1 });
+  });
+
+  it('skips verification when VERIFY_ATTEMPTS is 0', () => {
+    expect(run(['missing'], { VERIFY_ATTEMPTS: '0' })).toMatchObject({ status: 0, posts: 1 });
+  });
+
+  it('still exits 1 for a failing scan even once the failure is registered', () => {
+    expect(run(['ok'], { RESULT: 'failure' })).toMatchObject({ status: 1, posts: 1 });
   });
 });
 
@@ -272,6 +328,6 @@ describe.skipIf(process.platform === 'win32')('Dependabot sync scan step and the
     expect(no.output).toBe('moved=0\n');
     const report = reportSteps.find((x) => x.run?.includes('org-string-scan-report.sh'));
     expect(report?.if).toBe("steps.moved.outputs.moved == '0'");
-    expect(fork.jobs['report-same-repo'].permissions).toMatchObject({ actions: 'read', checks: 'write' });
+    expect(fork.jobs['report-same-repo'].permissions).toMatchObject({ actions: 'read', checks: 'write', 'pull-requests': 'read' });
   });
 });
