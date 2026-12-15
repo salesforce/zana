@@ -1,4 +1,5 @@
 export * from "./plugin-process-paths.js";
+export * from "./cursor-agent-launch.js";
 export {
   removeTreeWithoutFollowingLinks,
   removeTreeWithoutFollowingLinksAsync,
@@ -12,6 +13,7 @@ import { lstat, readFile, readdir, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
+import { resolveCursorAgentLaunchOutcome } from "./cursor-agent-launch.js";
 
 export interface PortableSpawnRequest {
   command: string;
@@ -116,13 +118,20 @@ type UncaughtExceptionMonitorHandler = (
 export function spawnPortableProcess(
   request: PortableSpawnRequest,
 ): PortableChildProcess {
-  const child = crossSpawn(request.command, request.args, {
+  // Windows Cursor CLI: its node.exe directly, not cmd -> powershell -> node.
+  const outcome = resolveCursorAgentLaunchOutcome(request.command, request.args, { cwd: request.cwd ?? process.cwd(), ...(request.env ? { env: request.env } : {}) });
+  const cursor = outcome !== null && "launch" in outcome ? outcome.launch : null;
+  // The wrapper chain can leave orphans on kill, so say when a Cursor start keeps it.
+  if (outcome !== null && "fallbackReason" in outcome) {
+    console.warn(`[agent-process-utils] Cursor CLI starts through its cmd/PowerShell wrapper: ${outcome.fallbackReason}`);
+  }
+  const child = crossSpawn(cursor?.command ?? request.command, cursor?.args ?? request.args, {
     cwd: request.cwd,
     // Windows has no process groups to kill (see supportsProcessGroups), and
     // DETACHED_PROCESS leaves the child with no console, so the cmd.exe that
     // wraps a `.cmd` shim starts its console program in a new visible window.
     detached: request.detached && supportsProcessGroups(),
-    env: request.env,
+    env: cursor ? { ...(request.env ?? process.env), ...cursor.env } : request.env,
     stdio: request.stdio,
     // Electron is a GUI process, so on Windows each console child (and the
     // cmd.exe cross-spawn wraps `.cmd` shims in) would open its own visible
