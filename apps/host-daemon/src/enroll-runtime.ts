@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { enrollDaemonHost } from './enroll.js';
-import { detectHostName, persistHostId, resolveHostId } from './identity.js';
+import { detectHostName, persistHostId, readPersistedHostId, resolveHostId } from './identity.js';
 import { acquireDaemonLock } from './lock.js';
-import { readHostAuth, removeSupersededHostAuth, writeHostAuth, type HostDaemonAuth } from './machine-auth.js';
+import { isLocalDesktopAuth, readHostAuth, removeSupersededHostAuth, writeHostAuth, type HostDaemonAuth } from './machine-auth.js';
 import { startEnrolledHostConnection, type EnrolledHostConnection } from './server-connection.js';
 import { HostAuthenticationError, HOST_STARTUP_TIMEOUT_MS } from './server-socket.js';
 import { disposeHostFsWatcher } from './workspace-fs-watch.js';
@@ -258,7 +258,10 @@ export async function startEnrolledHostDaemon(options: {
         serverUrl: options.serverUrl,
         token: options.token,
         connectCredential: options.connectCredential,
-        hostId: options.hostId,
+        // A local desktop auth.json without host.id would otherwise mint a new id and orphan the old host row;
+        // reuse the saved id so the server rotates that row's key and the old file can be removed.
+        hostId: options.hostId ?? (memoryOnlyKey && options.desktopEnrollment && existing && !readPersistedHostId(options.dataDir) &&
+          isLocalDesktopAuth(existing, options.desktopEnrollment.serverInstanceId) ? existing.hostId : undefined),
         hostName: options.hostName,
         instanceId,
         provenance: options.provenance ?? 'non-tunnel',
@@ -284,7 +287,7 @@ export async function startEnrolledHostDaemon(options: {
       options.signal?.throwIfAborted();
       if (pendingAuth) {
         // The old file's key is dead once the server rotated it; drop it rather than leave a stale secret.
-        if (memoryOnlyKey) removeSupersededHostAuth(options.dataDir, pendingAuth.hostId);
+        if (memoryOnlyKey && options.desktopEnrollment) removeSupersededHostAuth(options.dataDir, pendingAuth.hostId, options.desktopEnrollment.serverInstanceId);
         else writeHostAuth(options.dataDir, pendingAuth);
         persistHostId(options.dataDir, pendingAuth.hostId);
       }

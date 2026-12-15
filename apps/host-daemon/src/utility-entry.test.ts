@@ -77,7 +77,7 @@ it('aborts pending enrollment before shutdown and rejects later enrollment work'
 });
 it('passes validated desktop evidence on both enroll and relaunch, rejecting malformed evidence', async () => {
   const f = await fixture();
-  const desktopEnrollment = { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:1', host: null };
+  const desktopEnrollment = { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:1' };
   const message = { type: 'enroll', protocolVersion, serverUrl: desktopEnrollment.serverUrl, token: 'fixture', dataDir: '/fixture', desktopEnrollment };
   deps.enroll.mockResolvedValue({ hostId: 'host', close: async () => {} });
   await f.send({ ...message, desktopEnrollment: {} }); expect(deps.enroll).not.toHaveBeenCalled();

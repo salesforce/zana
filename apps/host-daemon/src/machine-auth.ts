@@ -37,7 +37,18 @@ export function writeHostAuth(dataDir: string, auth: HostDaemonAuth): void {
   } finally { rmSync(temporary, { force: true }); }
 }
 
-/** Remove a saved credential file for `hostId`. The server rotated that host's key, so the file is dead; a file for another host is left alone. */
-export function removeSupersededHostAuth(dataDir: string, hostId: string): void {
-  if (readHostAuth(dataDir)?.hostId === hostId) rmSync(authPath(dataDir), { force: true });
+/** True when the saved file was enrolled against this machine's own desktop server: non-tunnel,
+ * loopback address, and no product identity or the same one. A tunnel or remote enrollment is not local. */
+export function isLocalDesktopAuth(auth: HostDaemonAuth, desktopServerId: string): boolean {
+  if (auth.provenance === 'tunnel') return false;
+  if (auth.desktopServerId && auth.desktopServerId !== desktopServerId) return false;
+  if (!auth.serverUrl) return true;
+  try { return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(auth.serverUrl).hostname.toLowerCase()); } catch { return false; }
+}
+
+/** Remove the saved credential file for `hostId` after the local desktop server rotated that host's key.
+ * A file for another host, or enrolled against a tunnel or remote server (whose key stays valid there), is left alone. */
+export function removeSupersededHostAuth(dataDir: string, hostId: string, desktopServerId: string): void {
+  const auth = readHostAuth(dataDir);
+  if (auth?.hostId === hostId && isLocalDesktopAuth(auth, desktopServerId)) rmSync(authPath(dataDir), { force: true });
 }

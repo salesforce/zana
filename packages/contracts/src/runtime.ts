@@ -29,7 +29,7 @@ export const PRODUCT_EVENT_SNAPSHOT_CHANNELS: ReadonlySet<string> = new Set([
 ]);
 // Desktop enrollment now carries server-owned identity evidence over private IPC.
 export const SERVER_RUNTIME_PROTOCOL_VERSION = 19;
-/** Private desktop/server/daemon IPC only. Never expose the registry key hash to a renderer. */
+/** Private desktop/server/daemon IPC only. Carries no host key material. */
 export const DesktopHostEnrollmentSchema = z.object({
   serverInstanceId: z.string().uuid(),
   serverUrl: z.string().url().refine(value => {
@@ -38,8 +38,7 @@ export const DesktopHostEnrollmentSchema = z.object({
       return url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.pathname === '/' &&
         !url.username && !url.password && !url.search && !url.hash;
     } catch { return false; }
-  }),
-  host: z.object({ hostId: z.string().uuid(), hostKeyHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().nullable()
+  })
 }).strict();
 export type DesktopHostEnrollment = z.infer<typeof DesktopHostEnrollmentSchema>;
 const ServerRuntimeProtocolVersionSchema = z.literal(SERVER_RUNTIME_PROTOCOL_VERSION);

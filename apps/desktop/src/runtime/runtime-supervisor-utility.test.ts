@@ -21,7 +21,7 @@ vi.mock('electron', () => ({
           void (h.tokenGate ?? Promise.resolve()).then(() => setImmediate(() => child.emit('message', { type: 'result', protocolVersion: h.pv, id: message.id, value: h.token ?? 'x'.repeat(32) })));
         } else if (message.type === 'request' && message.operation === 'desktop-host-enrollment') {
           setImmediate(() => child.emit('message', { type: 'result', protocolVersion: h.pv, id: message.id,
-            value: h.proof ?? { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:8780', host: null } }));
+            value: h.proof ?? { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:8780' } }));
         } else if (message.type === 'request' && (['thread-queue-turn', 'plugins-update-all', 'plugins-dispatch-admission', 'plugins-tool-settled', 'plugins-tool-policy-inventory'].includes(message.operation) || message.operation.startsWith('plugins-pty-') || message.operation.startsWith('plugin-packs-'))) {
           h.queueRequests.push(message);
           setImmediate(() => child.emit('message', h.queued === 'runtime-error'
