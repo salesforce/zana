@@ -98,15 +98,17 @@ describe('utility-backed runtime supervisor', () => {
       expect(error).toHaveBeenCalledWith('host daemon enroll failed', expect.anything());
     } finally { await runtime.close(); error.mockRestore(); }
   });
-  it('does not enroll when shutdown lands during the enroll token request', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-utility-token-shutdown-'));
+  it('does not enroll when the host daemon dies during the enroll token request', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-utility-token-failed-'));
     const runtime = await startRuntimeSupervisor({ rendererRoot: dataDir, dataDir, runtimeDir: dataDir });
     try {
       const gate = Promise.withResolvers<void>(); h.tokenGate = gate.promise;
       const calls = h.enroll.mock.calls.length;
       const restart = runtime.relaunchEnrolledHost();
-      await vi.waitFor(() => expect(h.children.length).toBeGreaterThan(0));
-      const closed = runtime.close(); gate.resolve(); await closed;
+      const server = h.children.find(child => child.entry.endsWith('server-runtime.js'));
+      await vi.waitFor(() => expect(server.postMessage.mock.calls.filter(([m]: any[]) => m.operation === 'host-enroll-token')).toHaveLength(2));
+      const daemon = h.children.filter(child => !child.entry.endsWith('server-runtime.js')).at(-1);
+      daemon.emit('exit', 1); gate.resolve();
       await expect(restart).resolves.toEqual({ ok: false, message: 'Background service unavailable' });
       expect(h.enroll).toHaveBeenCalledTimes(calls);
     } finally { await runtime.close(); }
