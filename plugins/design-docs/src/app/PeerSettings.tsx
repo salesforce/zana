@@ -15,8 +15,8 @@ export interface PeerSync {
   /** Sync group status, null until loaded or when it cannot be read. */
   peer: PeerStatus | null;
   syncing: boolean;
-  /** Sync the whole database with every group member now; reports the result as a toast. */
-  sync(): void;
+  /** Sync the whole database with every group member now, or just `docId` when given; reports the result as a toast. */
+  sync(docId?: string): void;
   /** Re-read the group status, e.g. after leaving the Peers view. */
   refresh(): void;
 }
@@ -46,11 +46,11 @@ export function usePeerSync(): PeerSync {
     const timer = setInterval(refresh, PEER_STATUS_POLL_MS);
     return () => clearInterval(timer);
   }, [refresh]);
-  const sync = () => {
+  const sync = (docId?: string) => {
     if (syncing) return;
     setSyncing(true);
-    void api
-      .syncNow()
+    // A click handler may pass its event here; only a string is a doc id, and the no-arg call stays exactly as before.
+    void (typeof docId === 'string' ? api.syncNow(docId) : api.syncNow())
       .then((result) => { const message = syncResultMessage(result); toast(message.text, message.kind); })
       .catch((error) => toast(errorMessage(error), 'error'))
       .finally(() => { if (mounted.current) { setSyncing(false); refresh(); } });
@@ -77,13 +77,13 @@ export function SyncButton({ peerSync, compact = false }: { peerSync: PeerSync; 
   if (!peer?.configured) return null;
   const count = syncingCount(peer);
   if (count < 2) return null;
-  if (compact) return <IconButton icon={RefreshCw} label={`${syncing ? 'Syncing peers' : 'Sync peers'}: ${syncingTitle(count)}`} disabled={syncing} onClick={sync} />;
+  if (compact) return <IconButton icon={RefreshCw} label={`${syncing ? 'Syncing peers' : 'Sync peers'}: ${syncingTitle(count)}`} disabled={syncing} onClick={() => sync()} />;
   return (
     <button
       type="button"
       className="btn dd-head-btn dd-sync"
       disabled={syncing}
-      onClick={sync}
+      onClick={() => sync()}
       aria-label={syncing ? 'Syncing' : 'Sync'}
       title={syncingTitle(count)}
     >
@@ -286,9 +286,9 @@ export function PeerSettings() {
     if (!window.confirm('Leave the sync group? This computer stops syncing with every other computer in it. If they are offline, leaving finishes when they reconnect.')) return;
     run(() => api.removePeer(self.replicaId));
   };
-  const syncNow = () => {
+  const syncNow = (docId?: string) => {
     setBusy(true);
-    void api.syncNow()
+    void (typeof docId === 'string' ? api.syncNow(docId) : api.syncNow())
       .then((result) => { const message = syncResultMessage(result); toast(message.text, message.kind); if (mounted.current) checkDrift(); })
       .catch((failure) => { if (mounted.current) setError(errorMessage(failure)); })
       .finally(() => { if (mounted.current) setBusy(false); });
@@ -390,13 +390,13 @@ export function PeerSettings() {
         <div className="dd-peers-block">
           <p role="status">This database and a paired peer are out of sync.</p>
           <div className="dd-actions">
-            <button type="button" className="btn primary" disabled={busy} onClick={syncNow}>Sync Now</button>
+            <button type="button" className="btn primary" disabled={busy} onClick={() => syncNow()}>Sync Now</button>
             <button type="button" className="btn" disabled={busy} onClick={() => setDismissed(true)}>Cancel</button>
           </div>
         </div>
       ) : null}
       {error ? <p role="alert" className="dd-banner dd-banner-error">{error}</p> : null}
-      {configured ? <SyncDiagnosticsPanel nameOf={nameOf} /> : null}
+      {configured ? <SyncDiagnosticsPanel nameOf={nameOf} onSyncDoc={syncNow} busy={busy} /> : null}
       {status ? (
         <>
           <div className="dd-peers-block">

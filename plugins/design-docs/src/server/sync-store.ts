@@ -32,7 +32,7 @@ import { MAX_FILES_PER_DOC, MAX_COMMENTS_PER_DOC, MAX_THREAD_LINKS_PER_DOC, MAX_
 import type { DocActor, PeerConflictPage, PeerConflictReview, PeerConflictFile, PeerResolutionChoice, PeerConflictChoices, PeerConflictQuestion, PeerConflictSettled } from '../shared/contract.js';
 import { normalizeDocPath } from '../shared/paths.js';
 import type { CompareResult, PeerConsentState, PeerDiagnostics, SyncQueueEntry } from '../shared/sync-diagnostics.js';
-import { boundSyncError, classifyDelivery, diagnoseFault, isOfflineSyncError, isStageToken } from '../shared/sync-classify.js';
+import { boundSyncError, classifyDelivery, diagnoseFault, isOfflineSyncError, isStageToken, MAX_STALL_STRIKES, parkedStallError, parseStall, STALL_ERROR_PREFIX, stallError } from '../shared/sync-classify.js';
 import { mergeDocument, mergeHistory, orderedProjection, utf8Order, type DocumentMergeResult } from './peer-merge.js';
 import { DOC_ONLY, TEMPLATE_ONLY } from './store.js';
 import { cleanLabel } from './project-refs.js';
@@ -48,6 +48,17 @@ export interface SyncStoreOptions {
 /** Store mutation kind for a whole-document delete; the doc rows are already gone when it is recorded. */
 export const DELETE_DOC_MUTATION = 'delete-doc';
 const MAX_INTENT_ATTEMPTS = 10;
+/** A doc whose attempt never settled waits this long, times its strike count, before it is tried again. */
+const STALL_BACKOFF_MS = 5 * 60 * 1000;
+/** Scope and size of one manual freeze: one doc, or a page of docs small enough to finish between heartbeats. */
+export interface ManualFreezeOptions { docId?: string; limit?: number }
+/** Bookkeeping row (not an intent) naming the multi-doc phase a sync call was in when it last started. */
+const PHASE_ROW_ID = 'phase:manual';
+/** A stall found in a step that only waits on the other computer is that computer's slowness: back off, no strike. */
+const AWAIT_BACKOFF_MS = 15 * 60 * 1000;
+/** Passes skipped after the one that finds a background phase's previous run unfinished (about 5 minutes at the 30s tick). */
+const BACKGROUND_PHASE_SKIPS = 10;
+const BACKGROUND_PHASE_PREFIX = 'bgphase:';
 
 /**
  * Closures this module produced through validateDocumentClosure. A peer apply runs inside one worker commit fence
@@ -450,13 +461,12 @@ export class DesignDocSyncStore {
   }
 
   /** Manual consent only. Pairing and startup never bootstrap old documents. */
-  freezeManual(afterDocId = ''): FrozenSyncIntent[] {
+  freezeManual(afterDocId = '', options: ManualFreezeOptions = {}): FrozenSyncIntent[] {
     const local = this.localRepository();
     if (!local?.groupId) throw new PeerProtocolError('invalid', 'sync group is not configured');
     this.requireDataMembers(local.repoId, local.replicaId);
     return this.db.transaction(() => {
-      const docs = this.db.prepare(`SELECT id FROM docs WHERE ${DOC_ONLY} AND id > ? ORDER BY id LIMIT ?`)
-        .all(afterDocId, MAX_PEER_PAGE_OPERATIONS) as Array<{ id: string }>;
+      const docs = this.manualDocs(afterDocId, options, 0);
       return docs.flatMap(({ id }) => {
         this.recordLocalMutation({ docId: id, kind: 'document', payload: null, origin: 'bootstrap' });
         const head = this.head(local.repoId, id)!;
@@ -465,15 +475,26 @@ export class DesignDocSyncStore {
     });
   }
 
-  prepareManual(afterDocId = ''): string | null {
+  /** One page of docs for a manual freeze: a single doc when `options.docId` is set, else up to `limit` by id after the cursor. */
+  private manualDocs(afterDocId: string, options: ManualFreezeOptions, extra: number): Array<{ id: string }> {
+    if (options.docId) return this.db.prepare(`SELECT id FROM docs WHERE ${DOC_ONLY} AND id = ?`).all(options.docId) as Array<{ id: string }>;
+    return this.db.prepare(`SELECT id FROM docs WHERE ${DOC_ONLY} AND id > ? ORDER BY id LIMIT ?`)
+      .all(afterDocId, this.manualLimit(options) + extra) as Array<{ id: string }>;
+  }
+
+  private manualLimit(options: ManualFreezeOptions): number {
+    return Math.min(Math.max(1, Math.floor(options.limit ?? MAX_PEER_PAGE_OPERATIONS)), MAX_PEER_PAGE_OPERATIONS);
+  }
+
+  prepareManual(afterDocId = '', options: ManualFreezeOptions = {}): string | null {
     const local = this.localRepository();
     if (!local?.groupId) throw new PeerProtocolError('invalid', 'manual consent requires group');
     this.requireDataMembers(local.repoId, local.replicaId);
     return this.db.transaction(() => {
       this.pruneManualSessions();
-      const docs = this.db.prepare(`SELECT id FROM docs WHERE ${DOC_ONLY} AND id > ? ORDER BY id LIMIT ?`)
-        .all(afterDocId, MAX_PEER_PAGE_OPERATIONS + 1) as Array<{ id: string }>;
-      const intents = this.freezeManual(afterDocId);
+      const limit = this.manualLimit(options);
+      const docs = this.manualDocs(afterDocId, options, 1);
+      const intents = this.freezeManual(afterDocId, options);
       for (const member of this.members(local.repoId).filter((member) => member.replicaId !== local.replicaId)) {
         const heads = Object.fromEntries(intents.filter((intent) => intent.memberReplicaId === member.replicaId).map((intent) => [intent.docId, intent.frozenHead]));
         this.reserveBytes(Buffer.byteLength(canonicalJson(heads)));
@@ -482,7 +503,7 @@ export class DesignDocSyncStore {
       }
       const count = this.db.prepare('SELECT COUNT(*) AS n FROM sync_manual_sessions').get() as { n: number };
       if (count.n > MAX_PENDING_PEER_INTENTS) throw new PeerProtocolError('limit', 'manual consent capacity reached');
-      return docs.length > MAX_PEER_PAGE_OPERATIONS ? docs[MAX_PEER_PAGE_OPERATIONS - 1]!.id : null;
+      return !options.docId && docs.length > limit ? docs[limit - 1]!.id : null;
     });
   }
 
@@ -1979,25 +2000,30 @@ export class DesignDocSyncStore {
     }));
   }
 
-  readyIntents(repoId: string, limit = 100, includeDeferred = false): FrozenSyncIntent[] {
+  readyIntents(repoId: string, limit = 100, includeDeferred = false, docId?: string): FrozenSyncIntent[] {
     const replicaId = this.repository(repoId)?.replica_id;
     if (replicaId && this.isRetiringReplica(repoId, replicaId)) return [];
     return (this.db.prepare(
       `SELECT i.* FROM sync_intents i LEFT JOIN sync_retry r ON r.intent_id = i.id
-       WHERE repo_id = ? AND state = 'pending' AND COALESCE(r.next_at, 0) <= ?
+       WHERE repo_id = ? AND state = 'pending' AND COALESCE(r.next_at, 0) <= ? ${docId ? 'AND i.doc_id = ?' : ''}
        ORDER BY ROW_NUMBER() OVER (PARTITION BY member_replica_id ORDER BY COALESCE(r.last_attempt, 0), created_at, id),
          COALESCE(r.last_attempt, 0), created_at, id LIMIT ?`
-    ).all(repoId, includeDeferred ? Number.MAX_SAFE_INTEGER : this.now(), Math.min(Math.max(1, limit), 100)) as IntentRow[]).map(toIntent);
+    ).all(...[repoId, includeDeferred ? Number.MAX_SAFE_INTEGER : this.now(), ...(docId ? [docId] : []), Math.min(Math.max(1, limit), 100)]) as IntentRow[]).map(toIntent);
   }
 
-  /** Explicit owner retry never revives removed recipients, fork receipts or retired deletes. */
-  retryBlockedIntents(): void {
+  /**
+   * Explicit owner retry never revives removed recipients, fork receipts or retired deletes.
+   * A delivery parked after repeated stalls is revived only by an owner action, never by the background tick (an
+   * automatic revival is what let one doc stop the whole sync worker over and over). With `docId` the doc starts from
+   * a clean history; a general retry re-arms it with one strike left, so one more stall parks it again.
+   */
+  retryBlockedIntents(docId?: string): void {
     const local = this.localRepository();
     if (!local?.groupId || this.isRetiringReplica(local.repoId, local.replicaId)) return;
     this.db.transaction(() => {
       const rows = this.db.prepare(`SELECT i.*, r.error FROM sync_intents i LEFT JOIN sync_retry r ON r.intent_id = i.id
-        WHERE i.repo_id = ? AND i.state IN ('pending', 'blocked') LIMIT ?`)
-        .all(local.repoId, MAX_PENDING_PEER_INTENTS) as Array<IntentRow & { error: string | null }>;
+        WHERE i.repo_id = ? AND i.state IN ('pending', 'blocked') ${docId ? 'AND i.doc_id = ?' : ''} LIMIT ?`)
+        .all(...[local.repoId, ...(docId ? [docId] : []), MAX_PENDING_PEER_INTENTS]) as Array<IntentRow & { error: string | null }>;
       const members = new Set(this.members(local.repoId).map(member => member.replicaId));
       for (const row of rows) {
         if (this.db.prepare('SELECT 1 FROM sync_peer_known WHERE repo_id = ? AND member_replica_id = ? AND head_id = ?')
@@ -2006,32 +2032,143 @@ export class DesignDocSyncStore {
           continue;
         }
         if (!row.error) continue;
+        const stall = parseStall(row.error);
+        // A stall marker still in flight is left alone by a general retry; a per-doc retry clears it.
+        if (stall && !stall.parked && docId === undefined) continue;
         // An enrollment fault can clear by itself (a restart did on the dev pair), so an owner retry tries it once more;
         // a still-revoked pair fails again and parks after the usual attempts. Removed members stay excluded above.
-        if (!members.has(row.member_replica_id) || (!isOfflineSyncError(row.error) && !/^peer enrollment changed or revoked/.test(row.error)
+        if (!members.has(row.member_replica_id) || (!stall && !isOfflineSyncError(row.error) && !/^peer enrollment changed or revoked/.test(row.error)
           && !/^peer request failed: (409|429|5\d\d)(?:\b|:)/.test(row.error))) continue;
         const receipt = this.db.prepare('SELECT stage FROM sync_receipts WHERE repo_id = ? AND member_replica_id = ? AND frozen_head = ?')
           .get(local.repoId, row.member_replica_id, row.frozen_head) as { stage: string } | undefined;
         if (receipt?.stage === 'conflict' || (this.isDeletionHead(local.repoId, this.head(local.repoId, row.doc_id) ?? '') &&
           row.frozen_head !== this.head(local.repoId, row.doc_id))) continue;
         this.db.prepare("UPDATE sync_intents SET state = 'pending', updated_at = ? WHERE id = ?").run(this.now(), row.id);
-        this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(row.id);
+        if (stall && docId === undefined) {
+          // Sorts after every doc that has not been tried this round, so the rest still sync before this one runs.
+          this.db.prepare('UPDATE sync_retry SET error = ?, next_at = 0, last_attempt = ? WHERE intent_id = ?')
+            .run(stallError(stall.step, MAX_STALL_STRIKES - 1), this.now(), row.id);
+        } else this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(row.id);
       }
     });
   }
 
-  /** Records one failed or unfinished attempt; returns the attempt count so far (0 when nothing was recorded). */
-  deferIntent(intent: FrozenSyncIntent, error: string): number {
+  /**
+   * Write-ahead record of one delivery attempt, made BEFORE any work for it. The plugin watchdog kills a worker whose
+   * event loop is blocked for 20s with no chance to run a catch, so a normal failure path cannot record that attempt.
+   * This pessimistic row can: it counts the attempt, pushes the doc back in the queue, and carries a strike. A settled
+   * attempt (receipt, or `deferIntent`) replaces it; one that never settles is what the next pass finds. After
+   * MAX_STALL_STRIKES such attempts in a row the delivery is parked (state 'blocked') and is not run again until the
+   * owner syncs that one doc, so a single doc can no longer stop every other doc from syncing.
+   */
+  beginAttempt(intent: FrozenSyncIntent, step: string): { run: boolean; strikes: number; stalledStep: string | null } {
     return this.db.transaction(() => {
-      if (!this.db.prepare("SELECT 1 FROM sync_intents WHERE id = ? AND repo_id = ? AND state = 'pending'").get(intent.id, intent.repoId)) return 0;
+      const row = this.db.prepare('SELECT attempts, error FROM sync_retry WHERE intent_id = ?').get(intent.id) as { attempts: number; error: string | null } | undefined;
+      const prior = parseStall(row?.error);
+      // A stall while only waiting on the other computer says nothing about this doc: it gets no strike.
+      const priorStrikes = prior && !prior.parked && prior.step.startsWith('await-') ? Math.max(0, prior.strikes - 1) : (prior?.strikes ?? 0);
+      if (prior && (prior.parked || priorStrikes >= MAX_STALL_STRIKES)) {
+        this.db.prepare("UPDATE sync_intents SET state = 'blocked', updated_at = ? WHERE id = ? AND state = 'pending'").run(this.now(), intent.id);
+        if (!prior.parked) this.db.prepare('UPDATE sync_retry SET error = ? WHERE intent_id = ?').run(parkedStallError(prior.step, priorStrikes), intent.id);
+        return { run: false, strikes: priorStrikes, stalledStep: prior.step };
+      }
+      const strikes = priorStrikes + 1;
+      const now = this.now();
+      this.db.prepare(`INSERT INTO sync_retry VALUES (?, ?, ?, ?, ?) ON CONFLICT (intent_id) DO UPDATE SET
+        attempts = excluded.attempts, next_at = excluded.next_at, last_attempt = excluded.last_attempt, error = excluded.error`)
+        .run(intent.id, (row?.attempts ?? 0) + 1, now + STALL_BACKOFF_MS * strikes, now, stallError(step, strikes));
+      return { run: true, strikes, stalledStep: prior?.step ?? null };
+    });
+  }
+
+  /**
+   * Names the step now running, so a stall reports where it stopped. A no-op once the attempt has settled.
+   * A step that waits on the other computer (`await-*`) backs off longer if it is where the worker died.
+   */
+  noteAttemptStep(intent: FrozenSyncIntent, strikes: number, step: string): void {
+    const delay = step.startsWith('await-') ? AWAIT_BACKOFF_MS : STALL_BACKOFF_MS * strikes;
+    this.db.prepare('UPDATE sync_retry SET error = ?, next_at = ? WHERE intent_id = ? AND error LIKE ?')
+      .run(stallError(step, strikes), this.now() + delay, intent.id, `${STALL_ERROR_PREFIX} in % (strike %`);
+  }
+
+  /**
+   * Replaces a still-in-flight marker with the real outcome. A no-op when the attempt already settled, so it never
+   * creates a row. Used on paths that leave the intent without a retry record, so it keeps an explanation.
+   */
+  releaseAttempt(intent: FrozenSyncIntent, error: string): void {
+    this.settleStallMarker(intent.id, error);
+  }
+
+  /** The multi-doc phase a sync call was in when it last started and never finished; null when the last one ended cleanly. */
+  beginPhase(phase: string): string | null {
+    return this.db.transaction(() => {
+      const row = this.db.prepare('SELECT error FROM sync_retry WHERE intent_id = ?').get(PHASE_ROW_ID) as { error: string | null } | undefined;
+      this.db.prepare(`INSERT INTO sync_retry VALUES (?, 0, 0, ?, ?) ON CONFLICT (intent_id) DO UPDATE SET last_attempt = excluded.last_attempt, error = excluded.error`)
+        .run(PHASE_ROW_ID, this.now(), phase);
+      return row?.error ?? null;
+    });
+  }
+
+  endPhase(): void {
+    this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(PHASE_ROW_ID);
+  }
+
+  /**
+   * Guards a background step (sweep, compaction) that runs outside any one delivery. Returns false to skip it: the
+   * previous run never finished (the worker was killed inside it), so it is skipped for BACKGROUND_PHASE_SKIPS passes
+   * instead of stalling every pass. Pair with `leaveBackgroundPhase` in a finally.
+   */
+  enterBackgroundPhase(name: string): boolean {
+    const id = `${BACKGROUND_PHASE_PREFIX}${name}`;
+    return this.db.transaction(() => {
+      const row = this.db.prepare('SELECT attempts, error FROM sync_retry WHERE intent_id = ?').get(id) as { attempts: number; error: string | null } | undefined;
+      if (!row) {
+        this.db.prepare('INSERT INTO sync_retry VALUES (?, 0, 0, ?, ?)').run(id, this.now(), 'running');
+        return true;
+      }
+      if (row.error === 'running') {
+        this.db.prepare("UPDATE sync_retry SET attempts = ?, error = 'skipping', last_attempt = ? WHERE intent_id = ?")
+          .run(BACKGROUND_PHASE_SKIPS, this.now(), id);
+        return false;
+      }
+      if (row.attempts <= 1) this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(id);
+      else this.db.prepare('UPDATE sync_retry SET attempts = attempts - 1 WHERE intent_id = ?').run(id);
+      return false;
+    });
+  }
+
+  leaveBackgroundPhase(name: string): void {
+    this.db.prepare("DELETE FROM sync_retry WHERE intent_id = ? AND error = 'running'").run(`${BACKGROUND_PHASE_PREFIX}${name}`);
+  }
+
+  /** Retiring replicas keep no retry record (the owner cannot retry them), so their marker is dropped, not rewritten. */
+  private clearStallMarker(intentId: string): void {
+    this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ? AND error LIKE ?').run(intentId, `${STALL_ERROR_PREFIX}%`);
+  }
+
+  /** Swaps a still-in-flight stall marker for the real error text; never creates a row. */
+  private settleStallMarker(intentId: string, error: string): void {
+    this.db.prepare('UPDATE sync_retry SET error = ? WHERE intent_id = ? AND error LIKE ?')
+      .run(boundSyncError(error), intentId, `${STALL_ERROR_PREFIX} in % (strike %`);
+  }
+
+  /**
+   * Records one failed or unfinished attempt; returns the attempt count so far (0 when nothing was recorded).
+   * `counted` is set by a caller that already recorded the attempt through `beginAttempt`, so it is not counted twice.
+   */
+  deferIntent(intent: FrozenSyncIntent, error: string, counted = false): number {
+    return this.db.transaction(() => {
+      if (!this.db.prepare("SELECT 1 FROM sync_intents WHERE id = ? AND repo_id = ? AND state = 'pending'").get(intent.id, intent.repoId)) { this.clearStallMarker(intent.id); return 0; }
       const replicaId = this.repository(intent.repoId)?.replica_id;
-      if (replicaId && this.isRetiringReplica(intent.repoId, replicaId)) return 0;
+      if (replicaId && this.isRetiringReplica(intent.repoId, replicaId)) { this.clearStallMarker(intent.id); return 0; }
       if (this.isRetiringReplica(intent.repoId, intent.memberReplicaId)) {
         this.db.prepare("UPDATE sync_intents SET state = 'blocked', updated_at = ? WHERE id = ? AND state = 'pending'")
           .run(this.now(), intent.id);
+        this.clearStallMarker(intent.id);
         return 0;
       }
-      const attempts = ((this.db.prepare('SELECT attempts FROM sync_retry WHERE intent_id = ?').get(intent.id) as { attempts: number } | undefined)?.attempts ?? 0) + 1;
+      const recorded = (this.db.prepare('SELECT attempts FROM sync_retry WHERE intent_id = ?').get(intent.id) as { attempts: number } | undefined)?.attempts ?? 0;
+      const attempts = counted ? Math.max(1, recorded) : recorded + 1;
       if (attempts >= MAX_INTENT_ATTEMPTS) {
         this.db.prepare("UPDATE sync_intents SET state = 'blocked', updated_at = ? WHERE id = ?").run(this.now(), intent.id);
       }
@@ -2104,7 +2241,7 @@ export class DesignDocSyncStore {
           // Pending (retrying) and blocked deliveries are classified from the same stored error, so a retrying
           // delivery that keeps failing reads `failed` rather than a silent `waiting`.
           raise(classifyDelivery(queued.error));
-          if (queued.error && !isStageToken(queued.error) && (lastErrorAt === null || (queued.lastAttempt ?? 0) >= lastErrorAt)) {
+          if (queued.error && !isStageToken(queued.error) && parseStall(queued.error)?.parked !== false && (lastErrorAt === null || (queued.lastAttempt ?? 0) >= lastErrorAt)) {
             lastError = boundSyncError(queued.error); lastErrorAt = queued.lastAttempt ?? 0;
           }
         }
@@ -2131,7 +2268,8 @@ export class DesignDocSyncStore {
       .all(...(docId ? [local.repoId, docId] : [local.repoId]), Math.min(Math.max(1, limit), 2000)) as Array<{
         doc_id: string; member_replica_id: string; state: string; created_at: number; attempts: number | null; last_attempt: number | null; error: string | null }>;
     return rows.filter((row) => machines.has(row.member_replica_id)).map((row) => {
-      const error = row.error && !isStageToken(row.error) ? boundSyncError(row.error) : null;
+      // An in-flight stall marker is bookkeeping for the attempt under way, not an error to show.
+      const error = row.error && !isStageToken(row.error) && parseStall(row.error)?.parked !== false ? boundSyncError(row.error) : null;
       return { docId: row.doc_id, peerId: machines.get(row.member_replica_id)!, replicaId: row.member_replica_id, direction: 'outgoing' as const,
         state: classifyDelivery(row.error), lastError: error, lastErrorAt: error ? row.last_attempt : null,
         attempts: row.attempts ?? 0, queuedAt: row.created_at, parked: row.state === 'blocked' };

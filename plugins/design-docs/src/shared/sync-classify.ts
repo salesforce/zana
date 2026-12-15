@@ -9,6 +9,41 @@ export const MAX_SYNC_ERROR_LENGTH = 300;
 /** Stored and shown when the other computer is holding a private draft until its own user also chooses Sync now. */
 export const CONSENT_REQUIRED_ERROR = 'peer consent required: the other computer has not chosen Sync now';
 
+/**
+ * Stored on a queued delivery BEFORE its attempt starts and replaced when the attempt settles. If the worker is killed
+ * mid-attempt (the event-loop watchdog gives no chance to run a catch), the marker is what is left behind: it names the
+ * step and counts the consecutive attempts that never settled, so the next pass can skip, then park, that one doc.
+ */
+export const STALL_ERROR_PREFIX = 'worker stalled';
+
+/** Consecutive unsettled attempts after which a delivery is parked until the owner syncs that doc. */
+export const MAX_STALL_STRIKES = 2;
+
+const STALL_PATTERN = /^worker stalled in ([a-z0-9-]{1,32}) \((?:strike (\d{1,3})|parked after (\d{1,3}) strikes)\)/;
+
+function stallStep(step: string): string {
+  return step.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 32);
+}
+
+/** The in-flight marker: written before an attempt, replaced when it settles. Shown as "waiting", never as an error. */
+export function stallError(step: string, strikes: number): string {
+  return `${STALL_ERROR_PREFIX} in ${stallStep(step)} (strike ${Math.max(1, Math.floor(strikes))}): ` +
+    'the plugin stopped responding during this step; this doc is retried later, and parked after repeated stalls until you sync it';
+}
+
+/** The parked marker: the doc stalled the worker `strikes` times in a row and is left alone until the owner syncs it. */
+export function parkedStallError(step: string, strikes: number): string {
+  return `${STALL_ERROR_PREFIX} in ${stallStep(step)} (parked after ${Math.max(1, Math.floor(strikes))} strikes): ` +
+    'sending this doc stopped the plugin each time, so it was set aside; choose Sync on this doc to retry it';
+}
+
+/** The step, strike count and parked flag of a stall marker, or null for any other error text. */
+export function parseStall(message: string | null | undefined): { step: string; strikes: number; parked: boolean } | null {
+  const match = message ? STALL_PATTERN.exec(message) : null;
+  if (!match) return null;
+  return { step: match[1]!, strikes: Number(match[2] ?? match[3]), parked: match[3] !== undefined };
+}
+
 /** A failed delivery that only means the other computer was not reachable; it is retried on its own. */
 export function isOfflineSyncError(message: string): boolean {
   // The receiver cancelling a request (its 30s cap, grant lease change, dropped socket) or asking us to slow down clears on its own.
@@ -25,6 +60,9 @@ export function isStageToken(message: string | null | undefined): boolean {
 /** `failed` only for a real, non-offline error; no error, a stage token or an offline error is `waiting`. */
 export function classifyDelivery(message: string | null | undefined): 'waiting' | 'failed' {
   if (!message || isStageToken(message)) return 'waiting';
+  // An in-flight stall marker is not an error (every healthy send carries one); only a parked doc needs the owner.
+  const stall = parseStall(message);
+  if (stall) return stall.parked ? 'failed' : 'waiting';
   return isOfflineSyncError(message) ? 'waiting' : 'failed';
 }
 
@@ -41,7 +79,7 @@ export function boundSyncError(message: string): string {
   return clean.length > MAX_SYNC_ERROR_LENGTH ? `${clean.slice(0, MAX_SYNC_ERROR_LENGTH - 1)}…` : clean;
 }
 
-export interface PeerFault { code: 'enrollment' | 'grant' | 'consent'; hint: string }
+export interface PeerFault { code: 'enrollment' | 'grant' | 'consent' | 'stall'; hint: string }
 
 /**
  * The likely cause behind a computer's newest error, with advice. Derived from error text only: the plugin cannot see
@@ -51,6 +89,9 @@ export function diagnoseFault(message: string | null | undefined): PeerFault | n
   if (!message) return null;
   if (/^peer consent required/i.test(message)) {
     return { code: 'consent', hint: 'A private draft stays on this computer until both computers agree. Open Design Docs on the other computer and choose Sync now; the draft then sends on its own. Pairing is fine.' };
+  }
+  if (parseStall(message)?.parked) {
+    return { code: 'stall', hint: 'Sending this doc stopped the sync worker, so it was set aside and the other docs keep syncing. Choose Sync on this doc to retry just it; if it stalls again, keep the step name from the error and report it.' };
   }
   if (/enrollment changed|revoked/i.test(message)) {
     return { code: 'enrollment', hint: 'Pairing with this computer was changed or revoked. The link can still show connected. This can clear on its own after Zana restarts; if Sync Now keeps failing the same way, pair the two computers again.' };
@@ -68,6 +109,8 @@ export function deliveryReasonCode(message: string | null | undefined): string {
   // Fixed, more specific codes so a log reader can tell "receiver cancelled the request" and "pairing changed" from plain offline.
   if (/^peer request failed: 409: peer-request-cancelled\b/i.test(message)) return 'peer-cancelled';
   if (/^peer consent required/i.test(message)) return 'needs-consent';
+  const stall = parseStall(message);
+  if (stall) return stall.parked ? 'stalled' : 'sending';
   if (/enrollment changed|revoked/i.test(message)) return 'enrollment';
   return isOfflineSyncError(message) ? 'offline' : 'error';
 }

@@ -297,6 +297,22 @@ pairing.
   other computers and grants no execution access. Cancelled, denied, expired or failed
   invitations for a computer that is linked are hidden. The **Sync** button
   in the doc list shows how many computers are syncing, including this one.
+- **When one doc will not sync.** **Sync now** (and **Sync all docs now**) runs in
+  small steps, one doc at a time. If sending a doc stops the sync worker twice in a
+  row, Design Docs sets that doc aside and every other doc keeps syncing. The doc
+  shows **Couldn't send** with the message `worker stalled in <step>` (the step is
+  where it stopped). Waiting on the other computer is not counted: a stop during a
+  step that only waits for it backs the doc off for about 15 minutes and never sets
+  it aside. A set-aside doc is not retried by the background timer. Open its sync
+  status in the doc header and choose **Retry this doc** (or **Sync this doc** for a
+  doc that is unsent, waiting or failed for another reason), or run
+  `zcc design-docs sync <doc>`. That retries only that doc from a clean start; the
+  same button appears next to each error in **Settings → Peers → Diagnostics**.
+  **Sync all docs now** also gives every set-aside doc one more try, after all the
+  other docs, and sets it aside again if it stalls once more. A set-aside doc that
+  you then edit gets a new send, which counts its own stalls from the start.
+  `zcc design-docs sync status <doc>` shows the step it reached. If the same doc
+  stalls again, keep the step name from the message when you report it.
 - **Where links appear.** **Settings → Machines** lists execution machines only.
   **Settings → Peers** lists every peer link and its state (Connected, Connecting,
   or a specific reason why it cannot connect). See **Check your setup** for

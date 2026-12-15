@@ -6,6 +6,7 @@ import { installTestPluginRuntime } from '@zana-ai/zcc-plugin-sdk/testing/app';
 import { PEER_CONNECTIONS_POLL_MS, PEER_PENDING_POLL_MS, PeerSettings, labelsOf, lifecycleText } from './PeerSettings.js';
 import { createApi, type ConnectionView } from './api.js';
 import { createHarness } from './test-harness.js';
+import { parkedStallError } from '../shared/sync-classify.js';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -528,6 +529,19 @@ describe('out of sync notice', () => {
     const harness = mount({ groupStatus: async () => configured, peersOutOfSync: async () => ({ outOfSync: true }), syncNow: async () => ({ attempted: 2, synced: 1, blocked: 1 }) });
     fireEvent.click(await screen.findByRole('button', { name: 'Sync Now' }));
     await waitFor(() => expect(harness.toasts.at(-1)?.message).toBe('Synced 1. Some changes are waiting for another computer. They will send on their own.'));
+  });
+
+  it('a diagnostics error row retries just that doc, and the whole-database Sync Now still sends no doc', async () => {
+    const sync = vi.fn(async (_args?: unknown) => ({ attempted: 1, synced: 1, blocked: 0 }));
+    const diagnostics = { counts: { total: 2, byStatus: {}, byProject: {}, unmapped: 0 }, queue: [], peers: [{ replicaId: 'r-b', peerId: 'app-b', queueDepth: 1, queuedDocs: 1,
+      failed: 1, waiting: 0, oldestQueuedAt: 1000, recentErrors: [{ docId: 'dd_stuck', error: parkedStallError('freeze', 2), at: 2000, attempts: 2 }] }] };
+    const harness = mount({ groupStatus: async () => configured, peersOutOfSync: async () => ({ outOfSync: true }), syncDiagnostics: async () => diagnostics, syncNow: sync });
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry this doc' }));
+    await waitFor(() => expect(sync).toHaveBeenCalledWith({ doc: 'dd_stuck' }));
+    await waitFor(() => expect(harness.toasts.at(-1)?.message).toBe('Synced with your other computers'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sync Now' }));
+    await waitFor(() => expect(sync).toHaveBeenCalledTimes(2));
+    expect(sync.mock.calls[1]![0] ?? null).toBeNull();
   });
 
   it('stays quiet when in sync or when the check fails', async () => {

@@ -15,10 +15,17 @@ import type { DocActor, PeerConflictChoices, PeerResolutionChoice } from '../sha
 type ReceiverFence = Pick<PluginPeerRequest, 'signal' | 'scope' | 'grantEpoch' | 'commitSync'>;
 
 const CHUNKS_PER_HEARTBEAT_YIELD = 16;
+/** Docs frozen per synchronous store transaction on a manual Sync; the worker yields between pages. */
+const MANUAL_FREEZE_PAGE_DOCS = 32;
+/** One delivery pass stops starting new docs after this long; the next tick continues with the rest. */
+const PASS_BUDGET_MS = 60_000;
 
 /** Platform authenticates pair/capability; DD verifies store, roster and payload. */
 export class DesignDocPeerService {
   private running: Promise<SyncSummary> | null = null;
+  /** Set when the owner asks for one doc while a backlog pass runs: the pass stops after its current doc. */
+  private pauseRequested = false;
+  private syncTail: Promise<unknown> = Promise.resolve();
   private readonly abort = new AbortController();
   private timer: ReturnType<typeof setInterval> | null = null;
   private scheduleDelivery: (() => void) | null = null;
@@ -148,10 +155,36 @@ export class DesignDocPeerService {
   compareDocs(offset?: number, limit?: number): CompareResult | null { return this.sync.compareDocs(offset, limit); }
 
   /** User invocation authorizes a database-wide persisted snapshot, never buffers. */
-  async syncNow(peers: PluginSdkPeers): Promise<SyncSummary> {
+  syncNow(peers: PluginSdkPeers, docId?: string): Promise<SyncSummary> {
+    // One Sync at a time: a second click waits for the first instead of racing it through the same phases.
+    const run = this.syncTail.then(() => this.runSyncNow(peers, docId));
+    this.syncTail = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Freezes in small pages with a yield between them, so a large database never blocks the worker for one long transaction. */
+  private async freezeManualPages(docId?: string): Promise<void> {
+    if (docId !== undefined) { this.sync.prepareManual('', { docId }); return; }
+    let cursor: string | null = '';
+    for (let page = 0; cursor !== null && page < 1000; page++) {
+      cursor = this.sync.prepareManual(cursor, { limit: MANUAL_FREEZE_PAGE_DOCS });
+      if (cursor !== null) await this.yieldToHeartbeat();
+    }
+  }
+
+  /**
+   * `docId` limits the whole call to that one doc: its freeze, its retry (which also revives a delivery parked after
+   * repeated stalls) and its delivery. Without it the call covers the database in small, yielding steps.
+   */
+  private async runSyncNow(peers: PluginSdkPeers, docId?: string): Promise<SyncSummary> {
     this.requireGroup();
-    this.sync.prepareManual();
-    this.sync.retryBlockedIntents();
+    const unfinished = this.sync.beginPhase(docId === undefined ? 'sync-all' : 'sync-doc');
+    if (unfinished) console.warn(`[design-docs] the previous Sync did not finish (it was in the "${unfinished.slice(0, 32)}" phase); continuing in small steps`);
+    try {
+      await this.freezeManualPages(docId);
+      await this.yieldToHeartbeat();
+      this.sync.retryBlockedIntents(docId);
+    } finally { this.sync.endPhase(); }
     const local = this.requireGroup();
     let awaiting = 0;
     for (const member of this.sync.members(local.repoId).filter((member) => member.replicaId !== local.replicaId)) {
@@ -178,23 +211,33 @@ export class DesignDocPeerService {
         if (unanswered) awaiting++;
       } catch (error) { awaiting++; this.sync.noteManualAnswer(member.replicaId, 'error'); this.warnOnce(`manual sync with ${member.machineId} awaiting`, error); }
     }
-    const result = await this.deliverPending(peers);
+    const result = await this.deliverPending(peers, docId);
     return { ...result, blocked: result.blocked + awaiting, waiting: result.waiting + awaiting };
   }
 
-  /** Reconnect/startup callers may deliver frozen intents only, not current drafts. */
-  deliverPending(peers: PluginSdkPeers): Promise<SyncSummary> {
-    if (this.running) return this.running;
-    this.running = this.deliver(peers).finally(() => { this.running = null; });
+  /**
+   * Reconnect/startup callers may deliver frozen intents only, not current drafts. With `docId` only that doc's
+   * deliveries run, ignoring retry backoff; a backlog pass already running is asked to stop after its current doc
+   * rather than making the owner wait for it.
+   */
+  deliverPending(peers: PluginSdkPeers, docId?: string): Promise<SyncSummary> {
+    if (this.running) {
+      if (docId === undefined) return this.running;
+      this.pauseRequested = true;
+      return this.running.catch(() => undefined).then(() => this.deliverPending(peers, docId));
+    }
+    this.pauseRequested = false;
+    this.running = this.deliver(peers, docId).finally(() => { this.running = null; });
     return this.running;
   }
 
-  private async deliver(peers: PluginSdkPeers): Promise<SyncSummary> {
+  private async deliver(peers: PluginSdkPeers, docId?: string): Promise<SyncSummary> {
     const local = this.requireGroup();
-    this.sync.sweepAutoSettlements();
+    const startedAt = Date.now();
+    this.runBackgroundPhase('sweep', () => this.sync.sweepAutoSettlements());
     let attempted = 0, synced = 0, blocked = 0, waiting = 0, needsChoice = 0, failed = 0;
     // Retry explicit frozen manual consent after restart/reconnect, never recapture drafts.
-    for (const consent of this.sync.manualConsents()) {
+    for (const consent of docId === undefined ? this.sync.manualConsents() : []) {
       if (this.sync.isRetiringReplica(local.repoId, local.replicaId)) break;
       const member = this.sync.members(local.repoId).find((member) => member.replicaId === consent.memberReplicaId);
       if (!member || this.abort.signal.aborted) continue;
@@ -211,49 +254,72 @@ export class DesignDocPeerService {
         await this.yieldToHeartbeat();
       } catch (error) { this.warnOnce(`manual consent retry for ${member.machineId} deferred`, error); /* Durable consent stays waiting for authorized reconnect. */ }
     }
-    const intents = this.sync.readyIntents(local.repoId);
+    const intents = this.sync.readyIntents(local.repoId, 100, docId !== undefined, docId);
     for (const [intentIndex, intent] of intents.entries()) {
       // Local peers can answer through the bridge without returning to the worker event loop. Split backlog work into turns.
       if (intentIndex > 0) await this.yieldToHeartbeat();
       if (this.abort.signal.aborted || this.sync.isRetiringReplica(local.repoId, local.replicaId)) break;
+      // A long backlog never holds the pass past its budget or in front of an owner's one-doc Sync; the next tick resumes it.
+      if (intentIndex > 0 && (this.pauseRequested || Date.now() - startedAt > PASS_BUDGET_MS)) break;
       attempted++;
+      // The attempt is recorded before any work (see beginAttempt): the watchdog kills a stalled worker without running a catch.
+      let marked = false, strikes = 0, lastStep = '';
+      // `await-*` names a step spent only waiting on the other computer: a stall found there earns no strike.
+      const step = (name: string): void => { if (marked && name !== lastStep) { lastStep = name; this.sync.noteAttemptStep(intent, strikes, name); } };
       try {
+        const begun = this.sync.beginAttempt(intent, 'peer-lookup');
+        marked = true; strikes = begun.strikes;
+        if (!begun.run) {
+          attempted--; blocked++; failed++;
+          console.warn(`[design-docs] delivery parked after repeated stalls doc=${intent.docId} step=${begun.stalledStep ?? 'unknown'}; sync that doc to retry it`);
+          continue;
+        }
+        if (begun.stalledStep) console.warn(`[design-docs] previous delivery attempt stalled doc=${intent.docId} step=${begun.stalledStep} strike=${begun.strikes}`);
         const member = this.sync.members(local.repoId).find((item) => item.replicaId === intent.memberReplicaId);
         if (!member) throw new PeerProtocolError('invalid', 'intent recipient removed from roster');
         // machineId is the remote owning app instance ID, never a daemon/enrollment ID.
+        step('await-peers');
         const grants = (await peers.list({ signal: this.abort.signal })).filter((peer) => peer.id === member.machineId && peer.scope === local.repoId);
         const grant = grants.length === 1 ? grants[0] : undefined;
         if (!grant?.connected || !Number.isSafeInteger(grant.grantEpoch) || grant.grantEpoch < 1) {
           throw new PeerProtocolError('invalid', 'peer grant unavailable');
         }
         // Open at the oldest version and advertise the newest: protocol-2 peers strip the extra key and answer 2.
+        step('handshake');
         const handshake = { ...this.handshakeFor(member.replicaId, grant.grantEpoch, PEER_MIN_PROTOCOL_VERSION), maxProtocolVersion: PEER_PROTOCOL_VERSION };
         const options = { timeoutMs: PEER_CALL_TIMEOUT_MS, signal: this.abort.signal, scope: local.repoId };
+        step('await-handshake');
         const remote = await peers.call(member.machineId, 'handshake', handshake, options);
         validateHandshake(remote, this.expectation(member.replicaId, grant.grantEpoch));
         const negotiated = Math.min(remote.protocolVersion, PEER_PROTOCOL_VERSION);
         this.sync.recordPeerProtocol(member.replicaId, negotiated);
+        step('create-transfer');
         const transfer = this.createTransfer(intent, grant.grantEpoch, negotiated);
         const query = transferQuery(transfer);
         this.requireCurrentHandshake(transfer, member.machineId);
+        step('await-receipt');
         let receipt = await peers.call(member.machineId, 'receipt-query', query, options);
         if (!receipt) {
           try {
             // Older payload-free ancestry first, so the transfer's inline stubs close over rows the receiver holds.
+            step('ancestry');
             for (const page of this.sync.outgoingAncestry(intent, transfer)) {
               this.requireCurrentHandshake(page, member.machineId);
               await peers.call(member.machineId, 'ancestry', page, options);
               await this.yieldToHeartbeat();
             }
             this.requireCurrentHandshake(transfer, member.machineId);
+            step('await-transfer');
             const staged = await peers.call(member.machineId, 'transfer', transfer, options) as { stage?: unknown } | null;
             // The other computer holds this draft back until its own user also chooses Sync now; hold it and say so.
             if (staged?.stage === CONSENT_REQUIRED_STAGE) throw new PeerProtocolError('invalid', CONSENT_REQUIRED_ERROR);
             const maximumWindows = Math.ceil(transfer.blobs.reduce((sum, blob) => sum + Math.ceil(blob.bytes / MAX_PEER_CHUNK_BYTES), 0) / MAX_PEER_WINDOW_CHUNKS) + 1;
             for (let window = 0; window < maximumWindows; window++) {
               this.requireCurrentHandshake(transfer, member.machineId);
+              step('await-missing');
               const missing = validateMissing(await peers.call(member.machineId, 'missing', query, options), transfer);
               if (!missing.chunks.length) break;
+              step('chunks');
               for (const [chunkIndex, chunk] of missing.chunks.entries()) {
                 await peers.call(member.machineId, 'chunk', this.sync.outgoingChunk(transfer, chunk.blobHash, chunk.index), options);
                 if ((chunkIndex + 1) % CHUNKS_PER_HEARTBEAT_YIELD === 0) await this.yieldToHeartbeat();
@@ -261,16 +327,19 @@ export class DesignDocPeerService {
               if (window === maximumWindows - 1) throw new PeerProtocolError('limit', 'missing chunk windows did not converge');
             }
             this.requireCurrentHandshake(transfer, member.machineId);
+            step('await-apply');
             receipt = await peers.call(member.machineId, 'apply', query, options);
           }
           catch (error) {
             // Receiver may have committed before transport lost ACK.
             this.requireCurrentHandshake(transfer, member.machineId);
+            step('await-receipt');
             receipt = await peers.call(member.machineId, 'receipt-query', query, options);
             if (!receipt) throw error;
           }
         }
         const applied = validateAppliedReceipt(receipt, transfer);
+        step('await-peers');
         const currentGrants = (await peers.list({ signal: this.abort.signal })).filter((peer) => peer.id === member.machineId && peer.scope === local.repoId);
         const currentGrant = currentGrants.length === 1 ? currentGrants[0] : undefined;
         const current = this.requireGroup();
@@ -280,19 +349,20 @@ export class DesignDocPeerService {
           currentGrant?.grantEpoch !== transfer.grantEpoch || !currentGrant.connected) {
           throw new PeerProtocolError('invalid', 'authorization changed before receipt');
         }
+        step('accept-receipt');
         this.sync.acceptTransferReceipt(intent, transfer, applied);
         if (delivered(applied.stage)) synced++;
         else {
           blocked++;
           const contentState = this.sync.docSyncStatuses(intent.docId)[0]?.state;
           if (applied.stage === 'conflict' && contentState === 'needs-choice') needsChoice++; else waiting++;
-          this.logDeferred(intent, applied.stage, this.sync.deferIntent(intent, applied.stage));
+          this.logDeferred(intent, applied.stage, this.settleAttempt(intent, applied.stage, marked));
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'peer delivery failed';
         blocked++;
         if (classifyDelivery(message) === 'waiting') waiting++; else failed++;
-        this.logDeferred(intent, message, this.sync.deferIntent(intent, message));
+        this.logDeferred(intent, message, this.settleAttempt(intent, message, marked));
       }
     }
     if (synced > 0) this.compactAfterSync();
@@ -320,7 +390,34 @@ export class DesignDocPeerService {
    * The store's own gate (all data members on delta protocol) and pins decide; failures wait for the next sync.
    */
   private compactAfterSync(): void {
-    try { this.sync.compact(PEER_COMPACTION_BATCH); } catch (error) { this.warnOnce('peer compaction skipped', error); /* capacity relief still runs before writes */ }
+    this.runBackgroundPhase('compact', () => {
+      try { this.sync.compact(PEER_COMPACTION_BATCH); } catch (error) { this.warnOnce('peer compaction skipped', error); /* capacity relief still runs before writes */ }
+    });
+  }
+
+  /**
+   * Runs a step that is outside any one delivery (settlement sweep, compaction). One that the watchdog killed leaves
+   * its marker behind, and is then skipped for a few passes so it cannot stall every pass from the start.
+   */
+  private runBackgroundPhase(name: string, work: () => void): void {
+    if (!this.sync.enterBackgroundPhase(name)) {
+      this.warnOnce(`${name} step skipped`, new Error('the previous run did not finish; it is retried in a few passes'));
+      return;
+    }
+    try { work(); } finally { this.sync.leaveBackgroundPhase(name); }
+  }
+
+  /**
+   * Settles one attempt as deferred. If recording that fails (a database error), the in-flight stall marker is released
+   * with the real error so a healthy doc is not left with a false strike, and the pass carries on with the next doc.
+   */
+  private settleAttempt(intent: FrozenSyncIntent, error: string, marked: boolean): number {
+    try { return this.sync.deferIntent(intent, error, marked); }
+    catch (failure) {
+      this.warnOnce('recording a delivery result failed', failure);
+      if (marked) { try { this.sync.releaseAttempt(intent, error); } catch { /* nothing more can be recorded */ } }
+      return 0;
+    }
   }
 
   handshake(peerId: string, input: unknown, grantEpoch = 1): PeerHandshake {

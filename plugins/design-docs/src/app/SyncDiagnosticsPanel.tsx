@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { boundSyncError } from '../shared/sync-classify.js';
+import { boundSyncError, parseStall } from '../shared/sync-classify.js';
 import type { SyncDiagnostics } from './api.js';
 import { errorMessage, toast, useApi } from './api.js';
 import { copyText } from './clipboard.js';
@@ -28,7 +28,7 @@ export function formatDiagnostics(data: SyncDiagnostics, nameOf: (peerId: string
 }
 
 /** Per computer queue and last errors, this computer's counts, and a button that copies it all. Owner UI only. */
-export function SyncDiagnosticsPanel({ nameOf }: { nameOf(peerId: string): string }) {
+export function SyncDiagnosticsPanel({ nameOf, onSyncDoc, busy = false }: { nameOf(peerId: string): string; onSyncDoc?(docId: string): void; busy?: boolean }) {
   const api = useApi();
   const [data, setData] = useState<SyncDiagnostics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +60,12 @@ export function SyncDiagnosticsPanel({ nameOf }: { nameOf(peerId: string): strin
           {peer.fault ? <p className="dd-peers-hint" role="status" data-testid="peer-fault" data-fault={peer.fault.code}>{peer.fault.hint}</p> : null}
           {peer.recentErrors.length ? (
             <ul className="dd-peers-list" aria-label={`Last errors for ${nameOf(peer.peerId)}`}>
-              {peer.recentErrors.map((entry) => <li key={`${entry.docId}-${entry.at}`}>{entry.docId}: {boundSyncError(entry.error)}</li>)}
+              {peer.recentErrors.map((entry) => (
+                <li key={`${entry.docId}-${entry.at}`}>
+                  {entry.docId}: {boundSyncError(entry.error)}
+                  {onSyncDoc ? <> <button type="button" className="btn" disabled={busy} onClick={() => onSyncDoc(entry.docId)}>{parseStall(entry.error)?.parked ? 'Retry this doc' : 'Sync this doc'}</button></> : null}
+                </li>
+              ))}
             </ul>
           ) : null}
         </div>

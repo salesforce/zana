@@ -44,9 +44,11 @@ test('Design Docs peer setup exposes lifecycle, enrolled peers and refuses fabri
   const view = window.locator('.dd-peers-view');
   await expect(view.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   const nav = view.getByRole('navigation', { name: 'Settings sections' });
+  // Settings opens on the persisted tab (default: AI Harness), so choose Peers explicitly.
+  await nav.getByRole('button', { name: 'Peers', exact: true }).click();
   await expect(nav.getByRole('button', { name: 'Peers', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(nav.getByRole('button', { name: 'Sharing', exact: true })).toHaveCount(0);
-  await expect(nav.getByRole('button', { name: 'Agent', exact: true })).not.toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('button', { name: 'AI Harness', exact: true })).not.toHaveAttribute('aria-current', 'page');
   await expect(window.locator('.dd-list')).toHaveCount(0);
   const peers = view.getByRole('region', { name: 'Database sync peers' });
   // Core owns connections: this panel only points at them and lists what Design Docs may use.

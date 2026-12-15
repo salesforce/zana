@@ -282,9 +282,11 @@ export function createRpcHandlers(deps: RpcDeps): Record<string, (args: unknown)
       counts: store.counts()
     }),
 
-    syncNow: async () => {
+    // `doc` limits the whole Sync to that one doc (freeze, retry of a parked delivery, and delivery).
+    syncNow: async (raw) => {
       if (!deps.peerSync) throw new DesignDocError('invalid', 'peer sync is unavailable');
-      const result = await deps.peerSync.syncNow(deps.sdk.peers);
+      const ref = raw === undefined || raw === null ? undefined : optionalString(asInput(raw), 'doc');
+      const result = await deps.peerSync.syncNow(deps.sdk.peers, ref === undefined ? undefined : store.summary(ref).id);
       // Peers re-check their out-of-sync notice once this side finished; not awaited, never fails the sync.
       void deps.pairing?.notifyStateChanged().catch((error: unknown) => {
         console.warn('[design-docs] peer state-change notification failed after sync:', error instanceof Error ? error.message : error);

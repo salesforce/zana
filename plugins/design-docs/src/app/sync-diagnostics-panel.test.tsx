@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { SyncDiagnostics } from './api.js';
 import { formatDiagnostics, SyncDiagnosticsPanel } from './SyncDiagnosticsPanel.js';
 import { copyText } from './clipboard.js';
+import { parkedStallError, stallError } from '../shared/sync-classify.js';
 
 const data: SyncDiagnostics = {
   counts: { total: 147, byStatus: { draft: 100, approved: 47 }, byProject: {}, unmapped: 38 },
@@ -52,6 +53,28 @@ describe('SyncDiagnosticsPanel', () => {
     await waitFor(() => expect(api.syncDiagnostics).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId('diagnostics-status').textContent).toBe('Diagnostics up to date'));
     expect(screen.getByTestId('diagnostics-status').getAttribute('role')).toBe('status');
+  });
+  it('offers a per-doc retry only when the parent supplies one, labelled Retry this doc only for a parked stall', async () => {
+    api.syncDiagnostics.mockResolvedValue({ ...data, peers: [{ ...data.peers[0]!, recentErrors: [
+      { docId: 'dd_1', error: 'peer request failed: 409', at: 2000, attempts: 3 }, { docId: 'dd_2', error: parkedStallError('handshake', 2), at: 3000, attempts: 2 },
+      { docId: 'dd_3', error: stallError('await-transfer', 1), at: 4000, attempts: 1 }] }] });
+    const { unmount } = render(<SyncDiagnosticsPanel nameOf={(id) => id} />);
+    await screen.findByText(/dd_2: worker stalled/);
+    expect(screen.queryByRole('button', { name: /Sync this doc|Retry this doc/ })).toBeNull();
+    unmount();
+    const onSyncDoc = vi.fn();
+    const view = render(<SyncDiagnosticsPanel nameOf={(id) => id} onSyncDoc={onSyncDoc} />);
+    await screen.findByText(/dd_2: worker stalled/);
+    // An ordinary failure and an in-flight marker both say Sync this doc; only the parked marker says Retry this doc.
+    const syncButtons = screen.getAllByRole('button', { name: 'Sync this doc' });
+    expect(syncButtons).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Retry this doc' })).toHaveLength(1);
+    fireEvent.click(syncButtons[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry this doc' }));
+    fireEvent.click(syncButtons[1]!);
+    expect(onSyncDoc.mock.calls).toEqual([['dd_1'], ['dd_2'], ['dd_3']]);
+    view.rerender(<SyncDiagnosticsPanel nameOf={(id) => id} onSyncDoc={onSyncDoc} busy />);
+    expect((screen.getByRole('button', { name: 'Retry this doc' }) as HTMLButtonElement).disabled).toBe(true);
   });
   it('shows the likely cause, in the panel and in the copied text, and nothing for an older server', async () => {
     const fault = { code: 'enrollment' as const, hint: 'Pairing with this computer was changed or revoked.' };
