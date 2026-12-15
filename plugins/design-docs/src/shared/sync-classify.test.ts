@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { boundSyncError, CONSENT_REQUIRED_ERROR, classifyDelivery, deliveryReasonCode, diagnoseFault, isOfflineSyncError, isStageToken, MAX_STALL_STRIKES, MAX_SYNC_ERROR_LENGTH, parkedStallError, parseStall, STALL_ERROR_PREFIX, stallError } from './sync-classify.js';
+import { boundSyncError, CONSENT_REQUIRED_ERROR, classifyDelivery, deliveryReasonCode, diagnoseFault, docActionLabel, isOfflineSyncError, isParkedError, receiverParkedError, isStageToken, MAX_STALL_STRIKES, MAX_SYNC_ERROR_LENGTH, parkedStallError, parseStall, STALL_ERROR_PREFIX, stallError } from './sync-classify.js';
+
+describe('isParkedError and docActionLabel', () => {
+  it('one predicate for a local and a receiver park; one button name per case, and each hint names it', () => {
+    const local = parkedStallError('handshake', 2), receiver = receiverParkedError('apply-transfer', 2);
+    expect(isParkedError(local)).toBe(true);
+    expect(isParkedError(receiver)).toBe(true);
+    for (const other of [null, undefined, '', stallError('handshake', 1), 'peer request failed: 409', 'boom']) expect(isParkedError(other)).toBe(false);
+    expect(docActionLabel(local)).toBe('Retry this doc');
+    expect(docActionLabel(receiver)).toBe('Sync this doc');
+    expect(docActionLabel('peer request failed: 409')).toBe('Sync this doc');
+    expect(diagnoseFault(local)!.hint).toContain(`Choose ${docActionLabel(local)}`);
+    expect(diagnoseFault(receiver)!.hint).toContain(`Choose ${docActionLabel(receiver)}`);
+    expect(receiver).toContain('choose Sync this doc on both computers');
+  });
+});
 
 describe('classifyDelivery', () => {
   it('is waiting for no error, stage tokens and offline errors; failed for anything else', () => {
@@ -120,7 +135,7 @@ describe('worker stall marker', () => {
     expect(classifyDelivery(text)).toBe('failed');
     expect(isOfflineSyncError(text)).toBe(false);
     expect(deliveryReasonCode(text)).toBe('stalled');
-    expect(diagnoseFault(text)).toMatchObject({ code: 'stall', hint: expect.stringContaining('Choose Sync on this doc') });
+    expect(diagnoseFault(text)).toMatchObject({ code: 'stall', hint: expect.stringContaining('Choose Retry this doc') });
     expect(diagnoseFault('worker stalled without a marker')).toBeNull();
     expect(deliveryReasonCode('worker stalled without a marker')).toBe('error');
     expect(classifyDelivery('worker stalled without a marker')).toBe('failed');

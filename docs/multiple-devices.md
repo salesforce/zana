@@ -320,11 +320,14 @@ pairing.
   syncing. On the sending computer the doc shows **Couldn't send** with
   `receiver stalled in <step> (parked after 2 strikes)`, and the diagnostics hint
   says the other computer stopped responding. Reconnecting or **Sync all docs now**
-  here does not retry it. Run **Sync this doc** for that doc on **both** computers:
+  here does not retry it. In the doc header (the button is **Sync this doc** here,
+  not **Retry this doc**) or in **Settings → Peers → Diagnostics**, run
+  **Sync this doc** for that doc on **both** computers:
   the choice on the other computer clears its record, and the choice here sends
   again. Editing the doc also gives it one more try. The other computer forgets
   its record after about a day. Its **Peers → Diagnostics** page lists the docs it
-  has set aside, with the step. If it recurs, report the step name.
+  has set aside, with the step and the number of stops, and a **Sync this doc**
+  button for each. If it recurs, report the step name.
 - **Where links appear.** **Settings → Machines** lists execution machines only.
   **Settings → Peers** lists every peer link and its state (Connected, Connecting,
   or a specific reason why it cannot connect). See **Check your setup** for

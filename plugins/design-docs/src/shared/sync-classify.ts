@@ -47,13 +47,28 @@ const RECEIVER_PARKED_PATTERN = /^receiver stalled in ([a-z0-9-]{1,32}) \(parked
 
 export function receiverParkedError(step: string, strikes: number): string {
   return `${RECEIVER_STALL_PREFIX} in ${stallStep(step)} (parked after ${Math.max(1, Math.floor(strikes))} strikes): ` +
-    'the other computer stopped responding while applying this doc, so it set the doc aside; choose Sync on this doc on both computers to retry it';
+    'the other computer stopped responding while applying this doc, so it set the doc aside; choose Sync this doc on both computers to retry it';
 }
 
 /** The step and strike count of a receiver-parked delivery error, or null for any other error text. */
 export function parseReceiverParked(message: string | null | undefined): { step: string; strikes: number } | null {
   const match = message ? RECEIVER_PARKED_PATTERN.exec(message) : null;
   return match ? { step: match[1]!, strikes: Number(match[2]) } : null;
+}
+
+/**
+ * True for a doc set aside after repeated stalls, on either side: this computer's own sync worker (a local park) or the
+ * other computer's (a receiver park). Every surface that offers a retry decides with this one predicate.
+ */
+export function isParkedError(message: string | null | undefined): boolean {
+  return !!parseStall(message)?.parked || !!parseReceiverParked(message);
+}
+
+/** The one button name per case: a local park is retried here ("Retry this doc"); a receiver park is synced on both computers ("Sync this doc"). */
+export const RETRY_LOCAL_PARK_LABEL = 'Retry this doc';
+export const SYNC_DOC_LABEL = 'Sync this doc';
+export function docActionLabel(message: string | null | undefined): string {
+  return parseStall(message)?.parked ? RETRY_LOCAL_PARK_LABEL : SYNC_DOC_LABEL;
 }
 
 /** The step, strike count and parked flag of a stall marker, or null for any other error text. */
@@ -112,10 +127,10 @@ export function diagnoseFault(message: string | null | undefined): PeerFault | n
   }
   const receiver = parseReceiverParked(message);
   if (receiver) {
-    return { code: 'stall', side: 'receiver', hint: `The other computer stopped responding while applying this doc (step: ${receiver.step}), so it set the doc aside and its other docs keep syncing. Choose Sync on this doc on this computer and on the other computer to retry it; if it recurs, report the step name.` };
+    return { code: 'stall', side: 'receiver', hint: `The other computer stopped responding while applying this doc (step: ${receiver.step}), so it set the doc aside and its other docs keep syncing. Choose Sync this doc on this computer and on the other computer to retry it; if it recurs, report the step name.` };
   }
   if (parseStall(message)?.parked) {
-    return { code: 'stall', hint: 'Sending this doc stopped the sync worker, so it was set aside and the other docs keep syncing. Choose Sync on this doc to retry just it; if it stalls again, keep the step name from the error and report it.' };
+    return { code: 'stall', hint: 'Sending this doc stopped the sync worker, so it was set aside and the other docs keep syncing. Choose Retry this doc to retry just it; if it stalls again, keep the step name from the error and report it.' };
   }
   if (/enrollment changed|revoked/i.test(message)) {
     return { code: 'enrollment', hint: 'Pairing with this computer was changed or revoked. The link can still show connected. This can clear on its own after Zana restarts; if Sync Now keeps failing the same way, pair the two computers again.' };

@@ -687,6 +687,9 @@ describe('syncNow doc scope', () => {
     peerSync.syncNow.mockClear();
     await expect(handlers.syncNow!({ doc: 'missing-doc' })).rejects.toBeInstanceOf(DesignDocError);
     await expect(handlers.syncNow!({ doc: 7 })).rejects.toBeInstanceOf(DesignDocError);
+    // A click event forwarded as the doc argument arrives as an object (or a bare string payload): neither is a doc id.
+    await expect(handlers.syncNow!({ doc: { type: 'click' } })).rejects.toBeInstanceOf(DesignDocError);
+    await expect(handlers.syncNow!('click')).rejects.toBeInstanceOf(DesignDocError);
     expect(peerSync.syncNow).not.toHaveBeenCalled();
   });
   it('refuses when peer sync is unavailable', async () => {

@@ -19,10 +19,22 @@ const user = { kind: 'user' as const, label: 'You', threadId: null };
 const MINUTE = 60_000;
 const members = ['a', 'b'].map((name) => ({ replicaId: `replica-${name}`, machineId: `machine-${name}`, sponsorReplicaId: null, joinedAt: 1 }));
 const cleanup: Array<() => void> = [];
-const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 // Only Date is faked: the store clock, backoff and pass budget follow it, while real timers keep the worker's yields working.
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(1_800_000_000_000); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: false }); vi.setSystemTime(1_800_000_000_000); });
 afterEach(() => { cleanup.splice(0).reverse().forEach((fn) => fn()); vi.restoreAllMocks(); vi.useRealTimers(); });
+/** Polls on real timers until `check` stops throwing. Not `vi.waitFor`: with fake timers active that advances the faked Date on every poll. */
+async function until(check: () => void, timeoutMs = 10_000): Promise<void> {
+  const deadline = performance.now() + timeoutMs;
+  for (;;) {
+    try { return check(); } catch (error) { if (performance.now() > deadline) throw error; }
+    await new Promise<void>((resolve) => setTimeout(resolve, 2));
+  }
+}
+/**
+ * Waits (real time, bounded) until a peer method has been called. A pass yields to the heartbeat with a REAL setTimeout(0)
+ * between intents, so counting setImmediate turns is load-sensitive: they can all run before one 1 ms timer fires.
+ */
+const called = (counts: Map<string, number>, method: string) => until(() => expect(counts.get(method) ?? 0).toBeGreaterThanOrEqual(1));
 const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
 // ---------------------------------------------------------------- store level (in-memory, injected clock)
@@ -564,7 +576,7 @@ type Fx = ReturnType<typeof fixture>;
 const fence = (grantEpoch = 1) => ({ grantEpoch, scope: 'repo', signal: new AbortController().signal, commitSync: async <T>(fn: () => T): Promise<T> => fn() });
 
 /** Sender-side peers that route to a real receiving service. `hang` makes one call never answer, like a blocked worker. */
-function transport(from: Fx, to: Fx, hang?: (method: string, nth: number) => boolean) {
+function transport(from: Fx, to: Fx, hang?: (method: string, nth: number) => boolean, fake?: (method: string) => unknown) {
   const handlers = new Map<string, (request: PluginPeerRequest) => unknown | Promise<unknown>>();
   to.service.register({ sdk: { peers: { handle: (method: string, handler: (request: PluginPeerRequest) => unknown | Promise<unknown>) => handlers.set(method, handler) } },
     onDispose: (dispose: () => void) => cleanup.push(dispose) } as unknown as ZccPluginApi);
@@ -574,6 +586,7 @@ function transport(from: Fx, to: Fx, hang?: (method: string, nth: number) => boo
     call: vi.fn(async (_peerId: string, method: string, body: unknown) => {
       const nth = (counts.get(method) ?? 0) + 1; counts.set(method, nth);
       if (hang?.(method, nth)) return new Promise<never>(() => {});
+      if (fake?.(method) !== undefined) return fake(method);
       const handler = handlers.get(method);
       if (!handler) throw new Error(`unknown method ${method}`);
       return handler({ peerId: `machine-${from.sync.localRepository()!.replicaId.slice(-1)}`, body, ...fence() });
@@ -595,6 +608,17 @@ function stallAncestryFor(f: Fx, docId: string) {
   vi.spyOn(f.sync, 'outgoingAncestry').mockImplementation((intent, carrier) => intent.docId === docId ? [{ ...carrier, docId, stubs: [] } as never] : real(intent, carrier));
 }
 
+/** Local work after an ancestry answer (the heartbeat yield) never finishes, like a worker blocked after the other computer already replied. */
+function stallAfterAncestryAnswer(f: Fx, counts: Map<string, number>) {
+  const service = f.service as unknown as { yieldToHeartbeat: () => Promise<void> };
+  const real = service.yieldToHeartbeat.bind(service);
+  vi.spyOn(service, 'yieldToHeartbeat').mockImplementation(() => ((counts.get('ancestry') ?? 0) >= 1 ? new Promise<void>(() => {}) : real()));
+}
+/** The faked Date still follows real time, so a stored `next_at` is `delay` after some instant inside the pass, not exactly after `Date.now()`. */
+const expectBackoff = (nextAt: number, passStart: number, delay: number) => { expect(nextAt).toBeGreaterThanOrEqual(passStart + delay); expect(nextAt).toBeLessThanOrEqual(Date.now() + delay); };
+const stepOf = (f: Fx, docId: string) => parseStall(retryOf(f, docId)!.error);
+const reachedStep = (f: Fx, docId: string, step: string, strikes: number) => until(() => expect(stepOf(f, docId)).toEqual({ step, strikes, parked: false }));
+
 describe('a worker killed mid-delivery', () => {
   it('skips, then parks the stalled doc without a third attempt while other docs keep syncing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -604,9 +628,10 @@ describe('a worker killed mid-delivery', () => {
 
     // Pass 1: the ancestry call never answers and the worker is "killed": the promise is abandoned, no catch ever runs.
     stallAncestryFor(a, d1.id);
-    const first = transport(a, b, (method) => method === 'ancestry');
+    const first = transport(a, b, undefined, (method) => (method === 'ancestry' ? { ok: true } : undefined));
+    stallAfterAncestryAnswer(a, first.counts);
     void a.service.deliverPending(first.peers);
-    await tick();
+    await reachedStep(a, d1.id, 'ancestry', 1);
     expect(first.counts.get('ancestry')).toBe(1);
     expect(parseStall(retryOf(a, d1.id)!.error)).toEqual({ step: 'ancestry', strikes: 1, parked: false });
     expect(retryOf(a, d1.id)!.attempts).toBe(1);
@@ -622,10 +647,10 @@ describe('a worker killed mid-delivery', () => {
 
     // Pass 2: d2 and d3 deliver first; then d1 is strike 2 and hangs again at the same step.
     stallAncestryFor(a, d1.id);
-    const second = transport(a, b, (method) => method === 'ancestry');
+    const second = transport(a, b, undefined, (method) => (method === 'ancestry' ? { ok: true } : undefined));
+    stallAfterAncestryAnswer(a, second.counts);
     void a.service.deliverPending(second.peers);
-    for (let i = 0; i < 100 && (second.counts.get('ancestry') ?? 0) < 1; i++) await tick();
-    await tick();
+    await reachedStep(a, d1.id, 'ancestry', 2);
     expect(second.counts.get('ancestry')).toBe(1);
     expect(b.store.find(d2.id)).not.toBeNull(); expect(b.store.find(d3.id)).not.toBeNull();
     expect(b.store.find(d1.id)).toBeNull();
@@ -683,13 +708,14 @@ describe('a worker killed mid-delivery', () => {
     const { a, b } = pair();
     const d1 = makeDoc(a, 'Slow receiver');
 
+    const passStart = Date.now();
     const first = transport(a, b, (method) => method === 'transfer');
     void a.service.deliverPending(first.peers);
-    await tick();
+    await called(first.counts, 'transfer');
     expect(first.counts.get('transfer')).toBe(1);
     expect(parseStall(retryOf(a, d1.id)!.error)).toEqual({ step: 'await-transfer', strikes: 1, parked: false });
     const nextAt = () => (a.db.prepare('SELECT r.next_at AS n FROM sync_retry r JOIN sync_intents i ON i.id = r.intent_id WHERE i.doc_id = ?').get(d1.id) as { n: number }).n;
-    expect(nextAt()).toBe(Date.now() + 15 * MINUTE);
+    expectBackoff(nextAt(), passStart, 15 * MINUTE);
 
     for (let round = 0; round < 4; round++) {
       a.restart();
@@ -699,8 +725,7 @@ describe('a worker killed mid-delivery', () => {
       advance(10 * MINUTE);
       const again = transport(a, b, (method) => method === 'transfer');
       void a.service.deliverPending(again.peers);
-      for (let i = 0; i < 100 && (again.counts.get('transfer') ?? 0) < 1; i++) await tick();
-      await tick();
+      await called(again.counts, 'transfer');
       expect(again.counts.get('transfer')).toBe(1);
       expect(parseStall(retryOf(a, d1.id)!.error)).toEqual({ step: 'await-transfer', strikes: 1, parked: false });
       expect(stateOf(a, d1.id)).toBe('pending');
@@ -717,6 +742,24 @@ describe('a worker killed mid-delivery', () => {
 });
 
 describe('settled attempts', () => {
+  it.each([['ancestry', 'await-ancestry'], ['chunk', 'await-chunk']])('a kill while waiting on the %s answer earns no strike and backs off 15 minutes', async (method, awaitStep) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'debug').mockImplementation(() => {}); vi.spyOn(console, 'info').mockImplementation(() => {});
+    const { a, b } = pair();
+    const d1 = makeDoc(a, 'Waits on the peer');
+    if (method === 'ancestry') stallAncestryFor(a, d1.id);
+    const passStart = Date.now();
+    const t = transport(a, b, (name) => name === method);
+    void a.service.deliverPending(t.peers);
+    await called(t.counts, method);
+    await reachedStep(a, d1.id, awaitStep, 1);
+    const nextAt = (a.db.prepare('SELECT r.next_at AS n FROM sync_retry r JOIN sync_intents i ON i.id = r.intent_id WHERE i.doc_id = ?').get(d1.id) as { n: number }).n;
+    expectBackoff(nextAt, passStart, 15 * MINUTE);
+  });
+
+  it('a kill in local ancestry or chunk preparation still earns a strike', () => {
+    expect(parseStall(stallError('chunks', 1))).toEqual({ step: 'chunks', strikes: 1, parked: false });
+  });
+
   it('a successful delivery leaves no marker behind', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
     const { a, b } = pair();
@@ -885,7 +928,7 @@ describe('one pass at a time, owner doc first', () => {
     });
 
     const backlog = a.service.deliverPending(t.peers);
-    await tick();
+    await until(() => expect(gated).toBe(true));
     expect(a.service.deliverPending(t.peers)).toBe(backlog);
     const scoped = a.service.deliverPending(t.peers, second);
     release();

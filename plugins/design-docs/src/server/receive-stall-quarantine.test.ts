@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PluginDatabase, PluginPeerRequest, PluginSdkPeers, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 import { DesignDocPeerService } from './peer-service.js';
-import { DesignDocSyncStore } from './sync-store.js';
+import { DesignDocSyncStore, isNonIntentRetryId } from './sync-store.js';
 import { DesignDocStore } from './store.js';
 import { transferQuery, type PeerTransfer } from './peer-protocol.js';
 import { canonicalPeerHash, RECEIVER_PARKED_STAGE } from '../shared/peer-contract.js';
@@ -19,7 +19,7 @@ const members = ['a', 'b'].map((name) => ({ replicaId: `replica-${name}`, machin
 const cleanup: Array<() => void> = [];
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(1_800_000_000_000);
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: false }); vi.setSystemTime(1_800_000_000_000);
   for (const level of ['warn', 'info', 'debug'] as const) vi.spyOn(console, level).mockImplementation(() => {});
 });
 afterEach(() => { cleanup.splice(0).reverse().forEach((fn) => fn()); vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -71,8 +71,9 @@ const fenceOf = (commitSync: Commit = direct, grantEpoch = 1) => ({ grantEpoch, 
 
 const makeDoc = (f: Fx, title: string) => { advance(1000); return f.store.create({ title, status: 'approved', template: 'blank' }, user); };
 const transferFor = (a: Fx, docId: string): PeerTransfer => a.service.createTransfer(a.sync.readyIntents('repo', 100, true, docId)[0]!, 1);
-const running = (f: Fx) => f.db.prepare("SELECT error FROM sync_retry WHERE intent_id = 'recv:running'").get() as { error: string } | undefined;
-const strikeRows = (f: Fx) => f.db.prepare("SELECT intent_id AS id, attempts, next_at AS nextAt, error FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> 'recv:running' ORDER BY intent_id").all() as
+const runningRows = (f: Fx) => f.db.prepare("SELECT intent_id AS id, error FROM sync_retry WHERE intent_id LIKE 'recv:running:%' ORDER BY intent_id").all() as Array<{ id: string; error: string }>;
+const running = (f: Fx) => runningRows(f)[0];
+const strikeRows = (f: Fx) => f.db.prepare("SELECT intent_id AS id, attempts, next_at AS nextAt, error FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id NOT LIKE 'recv:running:%' ORDER BY intent_id").all() as
   Array<{ id: string; attempts: number; nextAt: number; error: string }>;
 const keyOf = (transfer: PeerTransfer) => `recv:replica-a:${transfer.scopeHash}`;
 const strikesOf = (f: Fx, transfer: PeerTransfer) => strikeRows(f).find((row) => row.id === keyOf(transfer))?.attempts ?? 0;
@@ -111,7 +112,7 @@ describe('receive-side write-ahead marker', () => {
     const { a, b } = pair();
     const transfer = transferFor(a, makeDoc(a, 'Autocommit').id);
     await expect(receive(b, 'transfer', transfer, async (fn) => {
-      expect(b.db.prepare('SELECT 1 AS n FROM sync_retry WHERE intent_id = ?').get('recv:running')).toBeDefined();
+      expect(running(b)).toBeDefined();
       return b.db.transaction(() => { fn(); throw new Error('rolled back'); });
     })).rejects.toThrow('rolled back');
     // The failure ran its finally (a normal error, not a kill), so no strike and no leftover marker.
@@ -158,18 +159,77 @@ describe('receive-side write-ahead marker', () => {
     b.sync.recvPromote();
     expect(running(b)).toBeDefined(); expect(strikeRows(b)).toEqual([]);
     const second = b.sync.recvBegin(scope, 'apply-transfer');
+    expect(runningRows(b)).toHaveLength(2);
     b.sync.recvEnd(first);
-    expect(running(b)).toBeDefined();
+    expect(runningRows(b).map((row) => JSON.parse(row.error).nonce)).toEqual([second]);
     b.sync.recvEnd(second);
     expect(running(b)).toBeUndefined();
   });
 
+  it('concurrent requests each keep their own row: X in flight, Y starts and finishes, then a kill strikes X only', async () => {
+    const { a, b } = pair();
+    const x = transferFor(a, makeDoc(a, 'X').id), y = transferFor(a, makeDoc(a, 'Y').id);
+    void receive(b, 'transfer', x, killed).catch(() => {});
+    await tick();
+    expect(runningRows(b)).toHaveLength(1);
+    await receive(b, 'transfer', y);
+    // Y started while X was in flight and finished: only X's row remains.
+    expect(runningRows(b)).toHaveLength(1);
+    expect(JSON.parse(running(b)!.error).key).toBe(keyOf(x));
+    b.restart();
+    await receive(b, 'missing', transferQuery(y));
+    expect(strikesOf(b, x)).toBe(1); expect(strikesOf(b, y)).toBe(0);
+    expect(runningRows(b)).toEqual([]);
+  });
+
+  it('two killed requests promote two keys, each on its own row', async () => {
+    const { a, b } = pair();
+    const x = transferFor(a, makeDoc(a, 'X2').id), y = transferFor(a, makeDoc(a, 'Y2').id);
+    void receive(b, 'transfer', x, killed).catch(() => {});
+    void receive(b, 'transfer', y, killed).catch(() => {});
+    await tick();
+    expect(runningRows(b)).toHaveLength(2);
+    b.restart();
+    b.sync.recvPromote();
+    expect(strikesOf(b, x)).toBe(1); expect(strikesOf(b, y)).toBe(1);
+    expect(runningRows(b)).toEqual([]);
+  });
+
+  it('keeps the running rows bounded, dropping the oldest', () => {
+    const { a, b } = pair();
+    const scope = b.sync.receiveScope('replica-a', transferFor(a, makeDoc(a, 'Cap').id).scopeHash)!;
+    for (let i = 0; i < 130; i++) { advance(1); b.sync.recvBegin(scope, 'stage-chunk'); }
+    expect(runningRows(b).length).toBe(100);
+  });
+
+  it('clearing a scope with no known doc drops only its own key', () => {
+    const { b } = pair();
+    const scope = b.sync.receiveScope('replica-a', 'c'.repeat(64))!;
+    expect(scope.docId).toBeNull();
+    b.db.prepare("INSERT INTO sync_retry VALUES (?, 2, 0, 1, ?)").run(scope.key, JSON.stringify({ step: 'x', senderReplicaId: 'replica-a' }));
+    b.sync.recvClearScope(scope);
+    expect(strikeRows(b)).toEqual([]);
+    // With a known doc, older versions of the same doc from the same sender go too; other docs stay.
+    const known = { ...scope, docId: 'doc-1' };
+    const put = (key: string, docId: string) => b.db.prepare('INSERT INTO sync_retry VALUES (?, 2, 0, 1, ?)').run(key, JSON.stringify({ step: 'x', senderReplicaId: 'replica-a', docId }));
+    put('recv:replica-a:old', 'doc-1'); put('recv:replica-a:other', 'doc-2');
+    b.sync.recvClearScope(known);
+    expect(strikeRows(b).map((row) => row.id)).toEqual(['recv:replica-a:other']);
+  });
+
+  it('refuses a sender id that would collide with the running-row key range', () => {
+    const { b } = pair();
+    expect(b.sync.receiveScope('running', 'a'.repeat(64))).toBeNull();
+    expect(isNonIntentRetryId('recv:running:x') && isNonIntentRetryId('phase:manual') && isNonIntentRetryId('bgphase:x') && isNonIntentRetryId('auto-wait:x')).toBe(true);
+    expect(isNonIntentRetryId('0123-intent')).toBe(false);
+  });
+
   it('a garbage marker is dropped without a strike', () => {
     const { b } = pair();
-    b.db.prepare("INSERT INTO sync_retry VALUES ('recv:running', 0, 0, 1, 'not json')").run();
+    b.db.prepare("INSERT INTO sync_retry VALUES ('recv:running:g1', 0, 0, 1, 'not json')").run();
     b.sync.recvPromote();
     expect(running(b)).toBeUndefined(); expect(strikeRows(b)).toEqual([]);
-    b.db.prepare("INSERT INTO sync_retry VALUES ('recv:running', 0, 0, 1, ?)").run(JSON.stringify({ key: 'recv:x:y', boot: 'dead', senderReplicaId: 'x', scopeHash: 'nope' }));
+    b.db.prepare("INSERT INTO sync_retry VALUES ('recv:running:g2', 0, 0, 1, ?)").run(JSON.stringify({ key: 'recv:x:y', boot: 'dead', senderReplicaId: 'x', scopeHash: 'nope' }));
     b.sync.recvPromote();
     expect(running(b)).toBeUndefined(); expect(strikeRows(b)).toEqual([]);
   });
@@ -226,6 +286,18 @@ describe('a receiver worker killed mid-step', () => {
     b.db.prepare("INSERT INTO sync_retry VALUES (?, ?, ?, ?, ?)").run(keyOf(transfer), MAX_STALL_STRIKES, Date.now() + HOUR, Date.now(),
       JSON.stringify({ senderReplicaId: 'replica-a', scopeHash: transfer.scopeHash, docId: null, step: 'apply-transfer' }));
     expect(await receive(b, 'apply', transferQuery(transfer))).toMatchObject({ stage: 'synced', appliedHeads: transfer.heads });
+  });
+
+  it('looks up the applied checkpoint only for a key that is actually parked', async () => {
+    const { a, b } = pair();
+    const transfer = transferFor(a, makeDoc(a, 'Cheap').id);
+    const checkpoint = vi.spyOn(b.sync, 'checkpoint');
+    await receive(b, 'transfer', transfer);
+    expect(checkpoint).not.toHaveBeenCalled();
+    b.db.prepare("INSERT INTO sync_retry VALUES (?, ?, ?, ?, ?)").run(keyOf(transfer), MAX_STALL_STRIKES, Date.now() + HOUR, Date.now(),
+      JSON.stringify({ senderReplicaId: 'replica-a', scopeHash: transfer.scopeHash, docId: null, step: 'x' }));
+    await receive(b, 'transfer', transfer);
+    expect(checkpoint).toHaveBeenCalledOnce();
   });
 
   it('a stale or unreadable checkpoint check never decides for or against parking', async () => {
@@ -581,7 +653,7 @@ describe('the sender side of a receiver-parked answer', () => {
     const docs = [makeDoc(a, 'Killer'), makeDoc(a, 'Bystander')];
     // Passes 1 and 2: the receiver's worker dies inside the fenced apply of whichever doc is sent first.
     for (let pass = 0; pass < MAX_STALL_STRIKES; pass++) {
-      await a.service.deliverPending(transport(a, b, { die: (method) => method === 'apply' }).peers);
+      await a.service.deliverPending(transport(a, b, { die: (method, nth) => method === 'apply' && nth === 1 }).peers);
       b.restart();
       advance(10 * MINUTE);
     }
@@ -616,7 +688,7 @@ describe('classification', () => {
     const fault = diagnoseFault(message)!;
     expect(fault).toMatchObject({ code: 'stall', side: 'receiver' });
     expect(fault.hint).toMatch(/other computer stopped responding/);
-    expect(fault.hint).toMatch(/Sync on this doc/);
+    expect(fault.hint).toMatch(/Sync this doc/);
     expect(fault.hint).toMatch(/step name/);
     expect(fault.hint).toContain('apply-transfer');
   });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { boundSyncError, parseStall } from '../shared/sync-classify.js';
+import { boundSyncError, docActionLabel, SYNC_DOC_LABEL } from '../shared/sync-classify.js';
 import type { SyncDiagnostics } from './api.js';
 import { errorMessage, toast, useApi } from './api.js';
 import { copyText } from './clipboard.js';
@@ -22,6 +22,7 @@ export function formatDiagnostics(data: SyncDiagnostics, nameOf: (peerId: string
       (c.oldestWaitingOutAt ? `, oldest waiting session ${relativeTime(c.oldestWaitingOutAt, now)}` : '') +
       (c.lastAnswer ? `; it last answered ${c.lastAnswer.outcome} ${relativeTime(c.lastAnswer.at, now)}` : '; no answer from it since startup'));
     if (peer.fault) lines.push(`  Likely cause (${peer.fault.code}): ${peer.fault.hint}`);
+    for (const parked of peer.receiverParked ?? []) lines.push(`  set aside on this computer: ${parked.docId ?? 'a doc'} (step ${parked.step}, ${parked.strikes} strikes)`);
     for (const error of peer.recentErrors) lines.push(`  ${error.docId} x${error.attempts} ${relativeTime(error.at, now)}: ${boundSyncError(error.error)}`);
   }
   return lines.join('\n');
@@ -58,12 +59,22 @@ export function SyncDiagnosticsPanel({ nameOf, onSyncDoc, busy = false }: { name
             {peer.oldestQueuedAt ? `, oldest ${relativeTime(peer.oldestQueuedAt, Date.now())}` : ''}
           </p>
           {peer.fault ? <p className="dd-peers-hint" role="status" data-testid="peer-fault" data-fault={peer.fault.code}>{peer.fault.hint}</p> : null}
+          {peer.receiverParked?.length ? (
+            <ul className="dd-peers-list" aria-label={`Docs this computer set aside from ${nameOf(peer.peerId)}`} data-testid="receiver-parked">
+              {peer.receiverParked.map((entry, index) => (
+                <li key={`${entry.docId ?? 'unknown'}-${index}`}>
+                  {entry.docId ?? 'A doc'}: set aside on this computer after {entry.strikes} stalls in {entry.step}
+                  {onSyncDoc && entry.docId ? <> <button type="button" className="btn" disabled={busy} onClick={() => onSyncDoc(entry.docId!)}>{SYNC_DOC_LABEL}</button></> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {peer.recentErrors.length ? (
             <ul className="dd-peers-list" aria-label={`Last errors for ${nameOf(peer.peerId)}`}>
               {peer.recentErrors.map((entry) => (
                 <li key={`${entry.docId}-${entry.at}`}>
                   {entry.docId}: {boundSyncError(entry.error)}
-                  {onSyncDoc ? <> <button type="button" className="btn" disabled={busy} onClick={() => onSyncDoc(entry.docId)}>{parseStall(entry.error)?.parked ? 'Retry this doc' : 'Sync this doc'}</button></> : null}
+                  {onSyncDoc ? <> <button type="button" className="btn" disabled={busy} onClick={() => onSyncDoc(entry.docId)}>{docActionLabel(entry.error)}</button></> : null}
                 </li>
               ))}
             </ul>

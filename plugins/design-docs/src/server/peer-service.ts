@@ -321,8 +321,12 @@ export class DesignDocPeerService {
             // Older payload-free ancestry first, so the transfer's inline stubs close over rows the receiver holds.
             step('ancestry');
             for (const page of this.sync.outgoingAncestry(intent, transfer)) {
+              step('ancestry');
               this.requireCurrentHandshake(page, member.machineId);
+              // Only the wait for the other computer's answer is `await-*`: local preparation before and after it can stall this one.
+              step('await-ancestry');
               rejectParked(await peers.call(member.machineId, 'ancestry', page, options));
+              step('ancestry');
               await this.yieldToHeartbeat();
             }
             this.requireCurrentHandshake(transfer, member.machineId);
@@ -341,7 +345,11 @@ export class DesignDocPeerService {
               if (!missing.chunks.length) break;
               step('chunks');
               for (const [chunkIndex, chunk] of missing.chunks.entries()) {
-                rejectParked(await peers.call(member.machineId, 'chunk', this.sync.outgoingChunk(transfer, chunk.blobHash, chunk.index), options));
+                step('chunks');
+                const body = this.sync.outgoingChunk(transfer, chunk.blobHash, chunk.index);
+                step('await-chunk');
+                rejectParked(await peers.call(member.machineId, 'chunk', body, options));
+                step('chunks');
                 if ((chunkIndex + 1) % CHUNKS_PER_HEARTBEAT_YIELD === 0) await this.yieldToHeartbeat();
               }
               if (window === maximumWindows - 1) throw new PeerProtocolError('limit', 'missing chunk windows did not converge');
@@ -551,9 +559,10 @@ export class DesignDocPeerService {
     this.promoteReceiveMarker();
     const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
     let scope = this.receiveScopeOf(method, raw);
-    if (scope && method !== 'cancel' && !this.alreadyApplied(raw)) {
+    if (scope && method !== 'cancel') {
+      // Strikes first (one primary-key read): the checkpoint lookup only matters for a key that is actually parked.
       const known = this.sync.recvStrikes(scope);
-      if (known.strikes >= MAX_STALL_STRIKES) return this.refuseParked(fence, peerId, expected, input, known);
+      if (known.strikes >= MAX_STALL_STRIKES && !this.alreadyApplied(raw)) return this.refuseParked(fence, peerId, expected, input, known);
     }
     if (method === 'ancestry') {
       const page = this.recvSync(scope, 'validate-ancestry', () => validateAncestryPage(input, expected, (operationId) => this.sync.operationDoc(expected.repoId, operationId)));

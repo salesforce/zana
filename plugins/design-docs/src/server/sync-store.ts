@@ -54,13 +54,30 @@ const STALL_BACKOFF_MS = 5 * 60 * 1000;
 export interface ManualFreezeOptions { docId?: string; limit?: number }
 /** Bookkeeping row (not an intent) naming the multi-doc phase a sync call was in when it last started. */
 const PHASE_ROW_ID = 'phase:manual';
+const AUTO_WAIT_PREFIX = 'auto-wait:';
 /** A stall found in a step that only waits on the other computer is that computer's slowness: back off, no strike. */
 const AWAIT_BACKOFF_MS = 15 * 60 * 1000;
 /** Passes skipped after the one that finds a background phase's previous run unfinished (about 5 minutes at the 30s tick). */
 const BACKGROUND_PHASE_SKIPS = 10;
 const BACKGROUND_PHASE_PREFIX = 'bgphase:';
-/** The one write-ahead row for the receive-side step now running; any other prefix-`recv:` row is a per-scope strike record. */
-const RECV_RUNNING_ID = 'recv:running';
+/** One write-ahead row per in-flight receive step (`recv:running:<nonce>`); every other `recv:` row is a per-scope strike record. */
+const RECV_PREFIX = 'recv:';
+const RECV_RUNNING_PREFIX = 'recv:running:';
+/** Exclusive upper bound of the `recv:running:` key range (the next character after the final ':'), so a lookup uses the primary key. */
+const RECV_RUNNING_END = 'recv:running;';
+/** Running rows kept at most; real concurrency is far lower, so this only bounds rows a dead worker left. */
+const RECV_MAX_RUNNING = 100;
+/**
+ * `sync_retry` is keyed by intent id, but also holds rows that are NOT intents: the manual phase row, background-phase rows,
+ * auto-converge waits and the receive-side running and strike rows. A query over the whole table that means "intent retries"
+ * must exclude them with `INTENT_RETRY_ONLY` (or `isNonIntentRetryId`); this is the one list of those prefixes.
+ */
+const NON_INTENT_RETRY_ID_PREFIXES = [PHASE_ROW_ID, BACKGROUND_PHASE_PREFIX, AUTO_WAIT_PREFIX, RECV_PREFIX] as const;
+export const isNonIntentRetryId = (id: string): boolean => NON_INTENT_RETRY_ID_PREFIXES.some((prefix) => id.startsWith(prefix));
+/** SQL predicate (on a `sync_retry` row) that keeps only real intent retries. */
+export const INTENT_RETRY_ONLY = `NOT (${NON_INTENT_RETRY_ID_PREFIXES.map((prefix) => `intent_id LIKE '${prefix}%'`).join(' OR ')})`;
+/** SQL predicate selecting the per-scope strike rows, never a running row. */
+const RECV_STRIKE_ROWS = `(intent_id LIKE '${RECV_PREFIX}%' AND intent_id NOT LIKE '${RECV_RUNNING_PREFIX}%')`;
 const RECV_TTL_MS = 24 * 60 * 60 * 1000;
 /** Retention cap for strike rows, and rows removed per expiry sweep. */
 const RECV_MAX_ROWS = 500;
@@ -2125,44 +2142,57 @@ export class DesignDocSyncStore {
 
   /** The strike key for one inbound transfer, or null when the raw header fields are not well formed (validation rejects those cheaply). */
   receiveScope(senderReplicaId: unknown, scopeHash: unknown, docId: unknown = null, tag = ''): ReceiveScope | null {
-    if (typeof senderReplicaId !== 'string' || !RECV_ID_PATTERN.test(senderReplicaId)) return null;
+    // A sender named "running" would put its strike key inside the running-row key range.
+    if (typeof senderReplicaId !== 'string' || senderReplicaId === 'running' || !RECV_ID_PATTERN.test(senderReplicaId)) return null;
     if (typeof scopeHash !== 'string' || !/^[a-f0-9]{64}$/.test(scopeHash)) return null;
-    return { key: `recv:${senderReplicaId}:${tag}${scopeHash}`, senderReplicaId, scopeHash, tag,
+    return { key: `${RECV_PREFIX}${senderReplicaId}:${tag}${scopeHash}`, senderReplicaId, scopeHash, tag,
       docId: typeof docId === 'string' && RECV_ID_PATTERN.test(docId) ? docId : null };
   }
 
   /**
-   * Records the step about to run, as its own autocommit (callers must not be inside a transaction: a write inside the
-   * fenced commit would be rolled back by the very kill it is meant to record). Returns the token for `recvEnd`.
+   * Records the step about to run in its own `recv:running:<nonce>` row, as its own autocommit (callers must not be inside a
+   * transaction: a write inside the fenced commit would be rolled back by the very kill it is meant to record). One row per
+   * request, so overlapping receives never overwrite each other. Returns the token for `recvEnd`.
    */
   recvBegin(scope: ReceiveScope, step: string): string {
     const nonce = this.randomId();
-    this.db.prepare(`INSERT INTO sync_retry VALUES (?, 0, 0, ?, ?) ON CONFLICT (intent_id) DO UPDATE SET last_attempt = excluded.last_attempt, error = excluded.error`)
-      .run(RECV_RUNNING_ID, this.now(), JSON.stringify({ key: scope.key, step: step.slice(0, 32), docId: scope.docId, senderReplicaId: scope.senderReplicaId,
+    this.db.prepare('INSERT INTO sync_retry VALUES (?, 0, 0, ?, ?)')
+      .run(`${RECV_RUNNING_PREFIX}${nonce}`, this.now(), JSON.stringify({ key: scope.key, step: step.slice(0, 32), docId: scope.docId, senderReplicaId: scope.senderReplicaId,
         scopeHash: scope.scopeHash, tag: scope.tag, started_at: this.now(), boot: this.bootId, nonce }));
+    const total = this.db.prepare('SELECT COUNT(*) AS n FROM sync_retry WHERE intent_id >= ? AND intent_id < ?').get(RECV_RUNNING_PREFIX, RECV_RUNNING_END) as { n: number };
+    if (total.n > RECV_MAX_RUNNING) {
+      this.db.prepare('DELETE FROM sync_retry WHERE intent_id IN (SELECT intent_id FROM sync_retry WHERE intent_id >= ? AND intent_id < ? ORDER BY last_attempt, intent_id LIMIT ?)')
+        .run(RECV_RUNNING_PREFIX, RECV_RUNNING_END, total.n - RECV_MAX_RUNNING);
+    }
     return nonce;
   }
 
-  /** Clears the marker this call wrote; a marker another overlapping step wrote since is left for that step. */
+  /** Clears only the row this request wrote; other in-flight requests keep their own. */
   recvEnd(nonce: string): void {
-    this.db.prepare("DELETE FROM sync_retry WHERE intent_id = ? AND json_extract(error, '$.nonce') = ?").run(RECV_RUNNING_ID, nonce);
+    this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(`${RECV_RUNNING_PREFIX}${nonce}`);
   }
 
   /**
-   * Turns a marker left by a worker that died into a strike (and expires old strikes, at most once a minute). A marker
-   * from THIS boot belongs to a request still in flight and is never promoted. Call before any receive-side work and
-   * on the status read paths.
+   * Turns every running row left by a worker that died into a strike on that row's own key (and expires old strikes, at
+   * most once a minute). A row from THIS boot belongs to a request still in flight and is never promoted. Call before any
+   * receive-side work and on the status read paths.
    */
   recvPromote(): void {
-    const row = this.db.prepare('SELECT error FROM sync_retry WHERE intent_id = ?').get(RECV_RUNNING_ID) as { error: string | null } | undefined;
-    if (row) {
-      let marker: { key?: unknown; step?: unknown; docId?: unknown; senderReplicaId?: unknown; scopeHash?: unknown; tag?: unknown; boot?: unknown } | null = null;
-      try { marker = JSON.parse(row.error ?? 'null'); } catch { marker = null; }
-      if (marker && marker.boot === this.bootId) return this.recvSweep();
+    const rows = this.db.prepare('SELECT intent_id, error FROM sync_retry WHERE intent_id >= ? AND intent_id < ? LIMIT ?')
+      .all(RECV_RUNNING_PREFIX, RECV_RUNNING_END, RECV_MAX_RUNNING * 2) as Array<{ intent_id: string; error: string | null }>;
+    type Marker = { key?: unknown; step?: unknown; docId?: unknown; senderReplicaId?: unknown; scopeHash?: unknown; tag?: unknown; boot?: unknown };
+    const dead = rows.map((row) => {
+      let marker: Marker | null = null;
+      try { marker = JSON.parse(row.error ?? 'null') as Marker | null; } catch { marker = null; }
+      return { id: row.intent_id, marker };
+    }).filter((row) => !(row.marker && row.marker.boot === this.bootId));
+    if (dead.length) {
       this.db.transaction(() => {
-        this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(RECV_RUNNING_ID);
-        const scope = marker ? this.receiveScope(marker.senderReplicaId, marker.scopeHash, marker.docId, typeof marker.tag === 'string' ? marker.tag : '') : null;
-        if (scope && scope.key === marker!.key) this.recvAddStrike(scope, typeof marker!.step === 'string' ? marker!.step : 'unknown');
+        for (const { id, marker } of dead) {
+          this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(id);
+          const scope = marker ? this.receiveScope(marker.senderReplicaId, marker.scopeHash, marker.docId, typeof marker.tag === 'string' ? marker.tag : '') : null;
+          if (scope && scope.key === marker!.key) this.recvAddStrike(scope, typeof marker!.step === 'string' ? marker!.step : 'unknown');
+        }
       });
     }
     this.recvSweep();
@@ -2185,18 +2215,18 @@ export class DesignDocSyncStore {
     let strikes = alive?.attempts ?? 0;
     if (!alive && docId) {
       // A new scope hash for a doc that already has strikes is an edit: it gets one more try, so one kill per edit.
-      const older = this.db.prepare(`SELECT intent_id, attempts FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND intent_id <> ?
+      const older = this.db.prepare(`SELECT intent_id, attempts FROM sync_retry WHERE ${RECV_STRIKE_ROWS} AND intent_id <> ?
         AND json_extract(error, '$.senderReplicaId') = ? AND json_extract(error, '$.docId') = ? LIMIT ?`)
-        .all(RECV_RUNNING_ID, scope.key, scope.senderReplicaId, docId, RECV_SWEEP_BATCH) as Array<{ intent_id: string; attempts: number }>;
+        .all(scope.key, scope.senderReplicaId, docId, RECV_SWEEP_BATCH) as Array<{ intent_id: string; attempts: number }>;
       for (const row of older) { strikes = Math.max(strikes, Math.min(row.attempts, MAX_STALL_STRIKES - 1)); this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(row.intent_id); }
     }
     this.db.prepare(`INSERT INTO sync_retry VALUES (?, ?, ?, ?, ?) ON CONFLICT (intent_id) DO UPDATE SET
       attempts = excluded.attempts, next_at = excluded.next_at, last_attempt = excluded.last_attempt, error = excluded.error`)
       .run(scope.key, strikes + 1, now + RECV_TTL_MS, now, JSON.stringify({ senderReplicaId: scope.senderReplicaId, scopeHash: scope.scopeHash, docId, step }));
-    const total = this.db.prepare("SELECT COUNT(*) AS n FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ?").get(RECV_RUNNING_ID) as { n: number };
+    const total = this.db.prepare(`SELECT COUNT(*) AS n FROM sync_retry WHERE ${RECV_STRIKE_ROWS}`).get() as { n: number };
     if (total.n > RECV_MAX_ROWS) {
-      this.db.prepare(`DELETE FROM sync_retry WHERE intent_id IN (SELECT intent_id FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ?
-        ORDER BY last_attempt LIMIT ?)`).run(RECV_RUNNING_ID, total.n - RECV_MAX_ROWS);
+      this.db.prepare(`DELETE FROM sync_retry WHERE intent_id IN (SELECT intent_id FROM sync_retry WHERE ${RECV_STRIKE_ROWS}
+        ORDER BY last_attempt LIMIT ?)`).run(total.n - RECV_MAX_ROWS);
     }
   }
 
@@ -2212,8 +2242,8 @@ export class DesignDocSyncStore {
     const now = this.now();
     if (now - this.lastRecvSweep < RECV_SWEEP_EVERY_MS) return;
     this.lastRecvSweep = now;
-    this.db.prepare(`DELETE FROM sync_retry WHERE intent_id IN (SELECT intent_id FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ?
-      AND next_at <= ? LIMIT ?)`).run(RECV_RUNNING_ID, now, RECV_SWEEP_BATCH);
+    this.db.prepare(`DELETE FROM sync_retry WHERE intent_id IN (SELECT intent_id FROM sync_retry WHERE ${RECV_STRIKE_ROWS}
+      AND next_at <= ? LIMIT ?)`).run(now, RECV_SWEEP_BATCH);
   }
 
   /** Current strikes for a key (0 when none or expired) and the step that earned the newest one. */
@@ -2230,8 +2260,8 @@ export class DesignDocSyncStore {
     this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(scope.key);
     const docId = scope.docId ?? this.stagedDoc(scope);
     if (docId) {
-      this.db.prepare(`DELETE FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND json_extract(error, '$.senderReplicaId') = ?
-        AND json_extract(error, '$.docId') = ?`).run(RECV_RUNNING_ID, scope.senderReplicaId, docId);
+      this.db.prepare(`DELETE FROM sync_retry WHERE ${RECV_STRIKE_ROWS} AND json_extract(error, '$.senderReplicaId') = ?
+        AND json_extract(error, '$.docId') = ?`).run(scope.senderReplicaId, docId);
     }
   }
 
@@ -2241,19 +2271,19 @@ export class DesignDocSyncStore {
    */
   recvRevive(docId?: string): void {
     if (docId === undefined) {
-      this.db.prepare(`UPDATE sync_retry SET attempts = ? WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND attempts >= ?`)
-        .run(MAX_STALL_STRIKES - 1, RECV_RUNNING_ID, MAX_STALL_STRIKES);
+      this.db.prepare(`UPDATE sync_retry SET attempts = ? WHERE ${RECV_STRIKE_ROWS} AND attempts >= ?`)
+        .run(MAX_STALL_STRIKES - 1, MAX_STALL_STRIKES);
       return;
     }
-    this.db.prepare(`DELETE FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND (json_extract(error, '$.docId') = ? OR json_extract(error, '$.docId') IS NULL)`)
-      .run(RECV_RUNNING_ID, docId);
+    this.db.prepare(`DELETE FROM sync_retry WHERE ${RECV_STRIKE_ROWS} AND (json_extract(error, '$.docId') = ? OR json_extract(error, '$.docId') IS NULL)`)
+      .run(docId);
   }
 
   /** Inbound transfers this computer parked, newest first and bounded; one sender when `senderReplicaId` is given. */
   receiverParked(senderReplicaId?: string, limit = 20): ReceiverParkedDoc[] {
-    const rows = this.db.prepare(`SELECT attempts, error FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND attempts >= ? AND next_at > ?
+    const rows = this.db.prepare(`SELECT attempts, error FROM sync_retry WHERE ${RECV_STRIKE_ROWS} AND attempts >= ? AND next_at > ?
       ${senderReplicaId ? "AND json_extract(error, '$.senderReplicaId') = ?" : ''} ORDER BY last_attempt DESC LIMIT ?`)
-      .all(...[RECV_RUNNING_ID, MAX_STALL_STRIKES, this.now(), ...(senderReplicaId ? [senderReplicaId] : []), Math.min(Math.max(1, limit), 100)]) as Array<{ attempts: number; error: string }>;
+      .all(...[MAX_STALL_STRIKES, this.now(), ...(senderReplicaId ? [senderReplicaId] : []), Math.min(Math.max(1, limit), 100)]) as Array<{ attempts: number; error: string }>;
     return rows.map((row) => {
       const detail = JSON.parse(row.error) as { senderReplicaId: string; docId: string | null; step: string };
       return { senderReplicaId: detail.senderReplicaId, docId: detail.docId ?? null, step: detail.step, strikes: row.attempts };

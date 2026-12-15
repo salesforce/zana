@@ -5,7 +5,7 @@ import { UI_USER } from '../server/rpc.js';
 import { DocHeader } from './DocHeader.js';
 import { ProjectTab } from './slots.js';
 import { createHarness } from './test-harness.js';
-import { parkedStallError, stallError } from '../shared/sync-classify.js';
+import { parkedStallError, receiverParkedError, stallError } from '../shared/sync-classify.js';
 import { effectiveSyncState, needsAttention, SYNC_STATE_HELP, SYNC_STATE_LABEL, syncResultMessage } from './sync-status.js';
 import type { DocSyncState } from './api.js';
 
@@ -182,6 +182,21 @@ describe('doc sync status in the UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry this doc' }));
     await waitFor(() => expect(syncNow).toHaveBeenCalledTimes(2));
     expect(syncNow).toHaveBeenLastCalledWith(undefined, doc.id);
+  });
+
+  it('a receiver-parked doc shows the hint and offers Sync this doc (not Retry this doc), matching the diagnostics page', async () => {
+    const base = createHarness();
+    const doc = base.store.create({ title: 'Parked remotely', template: 'blank' }, UI_USER);
+    const syncNow = vi.fn(async () => ({ attempted: 1, synced: 0, blocked: 0, waiting: 0, needsChoice: 0, failed: 0 }));
+    const stub = { docSyncStatuses: () => [{ docId: doc.id, state: 'failed', computers: 1, lastError: receiverParkedError('apply-transfer', 2), lastErrorAt: Date.now() }], syncNow } as never;
+    const h = createHarness({ store: base.store, peerSync: stub });
+    h.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Couldn't send/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Sync status' });
+    expect(dialog.textContent).toContain('Choose Sync this doc');
+    expect(screen.queryByRole('button', { name: 'Retry this doc' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync this doc' }));
+    await waitFor(() => expect(syncNow).toHaveBeenCalledWith(undefined, doc.id));
   });
 
   it('a doc whose attempt is still in flight shows no stall hint and offers Sync this doc, never Retry this doc', async () => {
