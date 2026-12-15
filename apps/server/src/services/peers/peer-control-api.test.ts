@@ -379,9 +379,9 @@ it('a bootstrap-form packet for another recipient is refused', async () => {
   expect(f.peerLinks.bootstrapLink).not.toHaveBeenCalled();
 });
 
-it('channel registration route accepts only a sealed, enroll-token-keyed channel', async () => {
+it('channel registration route accepts only a sealed, peer-control-secret-keyed channel', async () => {
   const bad = request(JSON.stringify({ sealed: 'not valid!' }), { url: '/api/v1/peer-channel-register' });
-  await bad.run({ enrollToken: 't', productInstanceId: randomUUID() } as unknown as ProductHttpContext);
+  await bad.run({ peerControlSecret: 't', productInstanceId: randomUUID() } as unknown as ProductHttpContext);
   expect(bad.res.writeHead.mock.calls[0]![0]).toBe(403);
 });
 

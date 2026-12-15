@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startProductServer } from './product-server.js';
 import { consumePeerBootKey } from '../services/peers/protected-key.js';
@@ -28,8 +28,7 @@ mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const enrollToken = process.env.ZCC_HOST_ENROLL_TOKEN && process.env.ZCC_HOST_ENROLL_TOKEN.length >= 16
   ? process.env.ZCC_HOST_ENROLL_TOKEN
   : randomBytes(32).toString('hex');
-writeFileSync(join(dataDir, 'host-enroll.token'), enrollToken, { encoding: 'utf8', mode: 0o600 });
-// The token is passed to the product context below; plugin workers and children must not inherit it from the environment.
+// The token is passed to the product context below (which owns the peer-control secret file); plugin workers and children must not inherit it from the environment.
 delete process.env.ZCC_HOST_ENROLL_TOKEN;
 
 const peerKeyProvider = consumePeerBootKey();

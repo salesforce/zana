@@ -120,6 +120,8 @@ export interface ProductHttpContext {
   origins: LocalAppOriginArgs;
   dataDir: string;
   enrollToken: string;
+  /** Per-start secret shared with the local host daemon through a 0600 file. It authorizes peer-channel registration only, never host enrollment. */
+  peerControlSecret: string;
   joinCodes: JoinCodeStore;
   /** Remote ports of machines reached through a primary-owned SSH tunnel. */
   tunnelHosts?: TunnelHostStore;
@@ -429,7 +431,10 @@ export function createProductHttpContext(
     ?? (envToken && envToken.length >= 16 ? envToken : undefined)
     ?? randomBytes(32).toString('hex');
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dataDir, 'host-enroll.token'), enrollToken, { encoding: 'utf8', mode: 0o600 });
+  // The file is readable by same-user plugin code, so it never holds the enroll token: only a fresh per-start secret that
+  // authorizes peer-channel registration. The enroll token reaches the supervisor by private IPC and the daemon by env.
+  const peerControlSecret = randomBytes(32).toString('hex');
+  writeFileSync(join(dataDir, 'host-enroll.token'), peerControlSecret, { encoding: 'utf8', mode: 0o600 });
   // Plugin workers and children are started after this point; keep the token out of the environment they derive from.
   delete process.env.ZCC_HOST_ENROLL_TOKEN;
 
@@ -692,6 +697,7 @@ export function createProductHttpContext(
     origins: options.origins,
     dataDir,
     enrollToken,
+    peerControlSecret,
     joinCodes,
     tunnelHosts,
     db,

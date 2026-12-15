@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
@@ -11,8 +11,10 @@ import { test, expect, launchApp } from './fixtures/app.js';
 test('Default Project discovers remote models and machine renames survive pairing', async ({ home }, testInfo) => {
   test.setTimeout(300_000);
   const emptyCatalog = join(home, 'empty-catalog'); mkdirSync(emptyCatalog);
+  // host-enroll.token no longer holds the enroll token, so the test chooses it and launches the app with it.
+  const enrollToken = randomBytes(32).toString('hex');
   const app = await launchApp(home, { env: {
-    ZCC_FAKE_PROVIDER: '1', ZCC_BUNDLED_PLUGINS_DIR: emptyCatalog, ZCC_BUNDLED_EXTENSIONS_DIR: emptyCatalog
+    ZCC_HOST_ENROLL_TOKEN: enrollToken, ZCC_FAKE_PROVIDER: '1', ZCC_BUNDLED_PLUGINS_DIR: emptyCatalog, ZCC_BUNDLED_EXTENSIONS_DIR: emptyCatalog
   } });
   console.log('[machine-composer] app ready');
   const win = app.window;
@@ -176,7 +178,7 @@ test('Default Project discovers remote models and machine renames survive pairin
     await stopDaemon();
     const repaired = await fetch(`${origin}/internal/hosts/enroll`, {
       method: 'POST', headers: { 'content-type': 'application/json',
-        authorization: `Bearer ${readFileSync(join(home, '.zcc', 'host-enroll.token'), 'utf8').trim()}` },
+        authorization: `Bearer ${enrollToken}` },
       body: JSON.stringify({ protocolVersion: HOST_RPC_PROTOCOL_VERSION, hostId: grant.hostId,
         hostName: 'opaque-hostname-after-repair', instanceId: randomUUID(), homeDir: machineHome })
     });

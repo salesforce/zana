@@ -31,7 +31,7 @@ export async function handlePeerControlApi(req: IncomingMessage, res: ServerResp
     if (req.url === PEER_CHANNEL_REGISTER_ROUTE) {
       const packet = body as { sealed?: unknown };
       if (!packet || Object.keys(packet).join(',') !== 'sealed' || typeof packet.sealed !== 'string' || !/^[A-Za-z0-9_-]+$/.test(packet.sealed) || packet.sealed.length > 8192) throw new Error('invalid registration');
-      key = createHash('sha256').update(ctx.enrollToken).digest();
+      key = createHash('sha256').update(ctx.peerControlSecret).digest();
       const plain = unsealPeerBytes(Buffer.from(packet.sealed, 'base64url'), key, `${PEER_CHANNEL_REGISTER_ROUTE}:${ctx.productInstanceId}`);
       try { await ctx.peerChannels.register(EnrolledPeerChannelSchema.parse(JSON.parse(plain.toString('utf8')))); }
       finally { plain.fill(0); }

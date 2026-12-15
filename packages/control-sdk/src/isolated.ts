@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ControlError } from './errors.js';
@@ -32,7 +32,6 @@ export async function launchIsolated(opts: IsolatedLaunchOptions): Promise<Isola
   const serverPort = process.env.ZCC_SERVER_PORT ?? '18780';
   const serverUrl = `http://127.0.0.1:${serverPort}`;
   const enrollToken = randomBytes(32).toString('hex');
-  writeFileSync(join(dataDir, 'host-enroll.token'), enrollToken, { encoding: 'utf8', mode: 0o600 });
 
   const env: NodeJS.ProcessEnv = {
     ...process.env,

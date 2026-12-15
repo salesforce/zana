@@ -1,4 +1,4 @@
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -142,7 +142,7 @@ describe('dev-local turbo TUI', () => {
     expect(prepared.env.ZCC_APP_URL).toBe('https://machine.example.com/');
   });
 
-  it('writes a shared enroll token before Turbo children start', () => {
+  it('mints a shared enroll token for Turbo children without writing it to a file', () => {
     const dataDir = join(makeTempDir(), 'zcc');
     mkdirSync(dataDir, { recursive: true });
     const prepared = prepareLocalDevEnv({
@@ -158,9 +158,7 @@ describe('dev-local turbo TUI', () => {
     expect(prepared.env.ZCC_HOST_ENROLL_TOKEN.length).toBeGreaterThanOrEqual(16);
     expect(prepared.env.ZCC_EXTENSIONS_DIR).toBe(join(dataDir, 'extensions'));
     expect(prepared.isolated).toBe(false);
-    expect(readFileSync(join(dataDir, 'host-enroll.token'), 'utf8')).toBe(
-      prepared.env.ZCC_HOST_ENROLL_TOKEN
-    );
+    expect(existsSync(join(dataDir, 'host-enroll.token'))).toBe(false);
   });
 
   it('isolates to ~/.zcc-dev and port 8781 when env is unset', () => {
@@ -173,9 +171,7 @@ describe('dev-local turbo TUI', () => {
     expect(prepared.env.ZCC_SERVER_URL).toBe(`http://127.0.0.1:${DEFAULT_DEV_SERVER_PORT}/`);
     expect(prepared.env.ZCC_DATA_DIR).toBe(dataDir);
     expect(prepared.env.ZCC_EXTENSIONS_DIR).toBe(join(dataDir, 'extensions'));
-    expect(readFileSync(join(dataDir, 'host-enroll.token'), 'utf8')).toBe(
-      prepared.env.ZCC_HOST_ENROLL_TOKEN
-    );
+    expect(existsSync(join(dataDir, 'host-enroll.token'))).toBe(false);
     expect(formatDevTargetBanner(prepared)).toContain('pnpm start');
   });
 
@@ -214,14 +210,15 @@ describe('dev-local turbo TUI', () => {
     expect(prepared.env.ZCC_SERVER_PORT).toBe(DEFAULT_PACKAGED_SERVER_PORT);
   });
 
-  it('reuses an existing enroll token in the chosen data dir', () => {
+  it('does not reuse a token file left in the data dir', () => {
     const home = makeTempDir();
     const dataDir = join(home, DEFAULT_DEV_DATA_DIR_NAME);
     mkdirSync(dataDir, { recursive: true });
     const token = 'b'.repeat(32);
     writeFileSync(join(dataDir, 'host-enroll.token'), token, { encoding: 'utf8' });
     const prepared = prepareLocalDevEnv({ PATH: '/usr/bin', HOME: home });
-    expect(prepared.env.ZCC_HOST_ENROLL_TOKEN).toBe(token);
+    expect(prepared.env.ZCC_HOST_ENROLL_TOKEN).not.toBe(token);
+    expect(readFileSync(join(dataDir, 'host-enroll.token'), 'utf8')).toBe(token);
   });
 
   it('honors explicit data dir, port, and extensions dir', () => {

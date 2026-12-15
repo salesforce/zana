@@ -4,7 +4,7 @@
  * host-daemon with the fake provider + Vite. Not used by Electron specs.
  */
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -16,7 +16,6 @@ mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const enrollToken = process.env.ZCC_HOST_ENROLL_TOKEN && process.env.ZCC_HOST_ENROLL_TOKEN.length >= 16
   ? process.env.ZCC_HOST_ENROLL_TOKEN
   : randomBytes(32).toString('hex');
-writeFileSync(join(dataDir, 'host-enroll.token'), enrollToken, { encoding: 'utf8', mode: 0o600 });
 
 const env = {
   ...process.env,
