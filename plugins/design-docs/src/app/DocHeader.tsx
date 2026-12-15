@@ -11,6 +11,7 @@ import { effectiveSyncState, SYNC_STATE_HELP, SYNC_STATE_LABEL, useDocSyncStatus
 import { PinnableContext, useDocPinned } from './pin.js';
 import { useZccNavigate } from '@zana-ai/zcc-plugin-sdk/app';
 import { usePeerSync } from './PeerSettings.js';
+import { diagnoseFault, docActionLabel, isParkedError } from '../shared/sync-classify.js';
 
 /**
  * Text that reads as text until clicked, then edits in place (Enter saves, Escape cancels, blur saves a
@@ -241,6 +242,8 @@ function SyncLine({ docId, refreshKey, onResolve }: { docId: string; refreshKey:
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<number | null>(null);
   const state = status ? effectiveSyncState(status) : null;
+  // Only a parked doc (stalled the worker repeatedly) is called out; an in-flight marker is every healthy send.
+  const stall = status?.lastError && isParkedError(status.lastError) ? status.lastError : null;
   const unsent = open && state === 'unsent';
   // Sync Now is database-wide: count the drafts it would send so the button says what it does.
   useEffect(() => {
@@ -269,9 +272,15 @@ function SyncLine({ docId, refreshKey, onResolve }: { docId: string; refreshKey:
           <p className="dd-sync-error">Last error: <code>{status.lastError}</code>{status.lastErrorAt ? <> (<TimeAgo at={status.lastErrorAt} now={Date.now()} />)</> : null}</p>
         ) : null}
         {status.differences?.length ? <p>Differs on: {status.differences.join(', ')}</p> : null}
+        {stall && state !== 'unsent' ? <p className="dd-sync-stall" role="status">{diagnoseFault(status.lastError)?.hint}</p> : null}
+        {state === 'unsent' || state === 'waiting' || state === 'failed' ? (
+          <button type="button" className={state === 'unsent' ? 'btn' : 'btn primary'} disabled={peerSync.syncing} onClick={() => peerSync.sync(docId)}>
+            {docActionLabel(stall)}
+          </button>
+        ) : null}
         {state === 'unsent' ? (
           <>
-            <button type="button" className="btn primary" disabled={peerSync.syncing} onClick={peerSync.sync}>Sync all docs now</button>
+            <button type="button" className="btn primary" disabled={peerSync.syncing} onClick={() => peerSync.sync()}>Sync all docs now</button>
             {drafts ? <p>Sends {drafts} draft{drafts === 1 ? '' : 's'} from this computer.</p> : null}
           </>
         ) : null}

@@ -297,6 +297,37 @@ pairing.
   other computers and grants no execution access. Cancelled, denied, expired or failed
   invitations for a computer that is linked are hidden. The **Sync** button
   in the doc list shows how many computers are syncing, including this one.
+- **When one doc will not sync.** **Sync now** (and **Sync all docs now**) runs in
+  small steps, one doc at a time. If sending a doc stops the sync worker twice in a
+  row, Design Docs sets that doc aside and every other doc keeps syncing. The doc
+  shows **Couldn't send** with the message `worker stalled in <step>` (the step is
+  where it stopped). Waiting on the other computer is not counted: a stop during a
+  step that only waits for it backs the doc off for about 15 minutes and never sets
+  it aside. A set-aside doc is not retried by the background timer. Open its sync
+  status in the doc header and choose **Retry this doc** (or **Sync this doc** for a
+  doc that is unsent, waiting or failed for another reason), or run
+  `zcc design-docs sync <doc>`. That retries only that doc from a clean start; the
+  same button appears next to each error in **Settings → Peers → Diagnostics**.
+  **Sync all docs now** also gives every set-aside doc one more try, after all the
+  other docs, and sets it aside again if it stalls once more. A set-aside doc that
+  you then edit gets a new send, which counts its own stalls from the start.
+  `zcc design-docs sync status <doc>` shows the step it reached. If the same doc
+  stalls again, keep the step name from the message when you report it.
+- **When the other computer set a doc aside.** The same protection works on the
+  receiving side. If receiving or applying a doc stops the sync worker on the
+  other computer twice in a row, that computer stops accepting that version of the
+  doc (it never sets aside a doc it already applied) and every other doc keeps
+  syncing. On the sending computer the doc shows **Couldn't send** with
+  `receiver stalled in <step> (parked after 2 strikes)`, and the diagnostics hint
+  says the other computer stopped responding. Reconnecting or **Sync all docs now**
+  here does not retry it. In the doc header (the button is **Sync this doc** here,
+  not **Retry this doc**) or in **Settings → Peers → Diagnostics**, run
+  **Sync this doc** for that doc on **both** computers:
+  the choice on the other computer clears its record, and the choice here sends
+  again. Editing the doc also gives it one more try. The other computer forgets
+  its record after about a day. Its **Peers → Diagnostics** page lists the docs it
+  has set aside, with the step and the number of stops, and a **Sync this doc**
+  button for each. If it recurs, report the step name.
 - **Where links appear.** **Settings → Machines** lists execution machines only.
   **Settings → Peers** lists every peer link and its state (Connected, Connecting,
   or a specific reason why it cannot connect). See **Check your setup** for

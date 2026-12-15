@@ -40,7 +40,7 @@ export const CLI_COMMANDS = [
   { name: 'retry-introductions', summary: 'Retry durable group setup jobs', usage: 'retry-introductions' },
   { name: 'remove-peer', summary: 'Commit group removal and queue secure revocation', usage: 'remove-peer <replica-id>' },
   { name: 'revoke-peer', summary: 'Disable local database links without claiming group removal', usage: 'revoke-peer <peer-id>' },
-  { name: 'sync', summary: 'Sync persisted database changes, including drafts; `sync status [<doc>]` reads queued deliveries and their errors without syncing', usage: 'sync [status [<doc>]]' },
+  { name: 'sync', summary: 'Sync persisted database changes, including drafts, in small steps; `sync <doc>` syncs only that doc and retries it if it was parked after a stall; `sync status [<doc>]` reads queued deliveries and their errors without syncing', usage: 'sync [<doc> | status [<doc>]]' },
   { name: 'compare', summary: 'Salted content hash per doc, for diffing two computers (owner only)', usage: 'compare [--offset <n>] [--limit <n>] [--json]' },
   { name: 'counts', summary: 'Doc totals: all projects and statuses, with the unmapped sub-count', usage: 'counts [--json]' },
   { name: 'list', summary: 'List design docs', usage: 'list [--query <text>] [--status active|all|<status>] [--offset <n>] [--limit <n>] [--all-projects] [--json]' },
@@ -312,7 +312,8 @@ async function dispatch(deps: CliDeps, argv: string[], ctx: PluginCliContext): P
         const queue = deps.peerSync.queuedDeliveries(docId).map((entry) => ({ ...entry, ageMs: Math.max(0, now - entry.queuedAt) }));
         return JSON.stringify({ docs: deps.peerSync.docSyncStatuses(docId), queue }, null, 2);
       }
-      const summary = await deps.peerSync.syncNow(deps.peers);
+      const onlyDoc = positional[0] ? deps.store.summary(ref(0)).id : undefined;
+      const summary = await deps.peerSync.syncNow(deps.peers, onlyDoc);
       // Per doc, so the reason a delivery is failed or waiting is visible without reading SQLite (R1).
       const all = deps.peerSync.docSyncStatuses();
       const queue = deps.peerSync.queuedDeliveries();

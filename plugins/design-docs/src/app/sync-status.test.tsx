@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { UI_USER } from '../server/rpc.js';
 import { DocHeader } from './DocHeader.js';
 import { ProjectTab } from './slots.js';
 import { createHarness } from './test-harness.js';
+import { parkedStallError, receiverParkedError, stallError } from '../shared/sync-classify.js';
 import { effectiveSyncState, needsAttention, SYNC_STATE_HELP, SYNC_STATE_LABEL, syncResultMessage } from './sync-status.js';
 import type { DocSyncState } from './api.js';
 
@@ -120,6 +121,114 @@ describe('doc sync status in the UI', () => {
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Sync status' }).textContent).toContain('Sends 2 drafts from this computer.'));
     fireEvent.click(screen.getByRole('button', { name: 'Sync all docs now' }));
     await waitFor(() => expect(synced).toBe(1));
+  });
+
+  const STALL = parkedStallError('freeze', 2);
+
+  it('an unsent doc offers Sync this doc, which syncs only that doc and is disabled while it runs', async () => {
+    const base = createHarness();
+    const doc = base.store.create({ title: 'Draft', template: 'blank' }, UI_USER);
+    let finish!: (value: unknown) => void;
+    const syncNow = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const stub = { docSyncStatuses: () => [{ docId: doc.id, state: 'unsent', computers: 1 }], syncNow } as never;
+    const h = createHarness({ store: base.store, peerSync: stub });
+    h.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Not sent to other computers/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sync this doc' }));
+    await waitFor(() => expect(syncNow).toHaveBeenCalledWith(undefined, doc.id));
+    expect((screen.getByRole('button', { name: 'Sync this doc' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Sync all docs now' }) as HTMLButtonElement).disabled).toBe(true);
+    finish({ attempted: 1, synced: 1, blocked: 0, waiting: 0, needsChoice: 0, failed: 0 });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Sync this doc' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(h.toasts.at(-1)).toEqual({ message: 'Synced with your other computers', kind: 'info' });
+    expect(syncNow).toHaveBeenCalledOnce();
+  });
+
+  it('Sync all docs now still runs the database-wide sync with no doc', async () => {
+    const base = createHarness();
+    const doc = base.store.create({ title: 'Draft', template: 'blank' }, UI_USER);
+    const syncNow = vi.fn(async () => ({ attempted: 1, synced: 1, blocked: 0, waiting: 0, needsChoice: 0, failed: 0 }));
+    const stub = { docSyncStatuses: () => [{ docId: doc.id, state: 'unsent', computers: 1 }], syncNow } as never;
+    const h = createHarness({ store: base.store, peerSync: stub });
+    h.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Not sent to other computers/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sync all docs now' }));
+    await waitFor(() => expect(syncNow).toHaveBeenCalledOnce());
+    expect(syncNow).toHaveBeenCalledWith(undefined, undefined);
+  });
+
+  it('a failed doc offers Sync this doc, a stalled one Retry this doc with the hint, and an up-to-date one neither', async () => {
+    const base = createHarness();
+    const doc = base.store.create({ title: 'Stuck', template: 'blank' }, UI_USER);
+    const syncNow = vi.fn(async () => ({ attempted: 1, synced: 0, blocked: 1, waiting: 0, needsChoice: 0, failed: 1 }));
+    let row: Record<string, unknown> = { docId: doc.id, state: 'failed', computers: 1, lastError: 'peer request failed: 409: stale head', lastErrorAt: Date.now() };
+    const stub = { docSyncStatuses: () => [row], syncNow } as never;
+    const h = createHarness({ store: base.store, peerSync: stub });
+    const view = h.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Couldn't send/ }));
+    expect(screen.queryByRole('button', { name: 'Retry this doc' })).toBeNull();
+    expect(screen.queryByText(/set aside/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync this doc' }));
+    await waitFor(() => expect(syncNow).toHaveBeenCalledWith(undefined, doc.id));
+    view.unmount();
+
+    row = { docId: doc.id, state: 'failed', computers: 1, lastError: STALL, lastErrorAt: Date.now() };
+    const h2 = createHarness({ store: base.store, peerSync: stub });
+    h2.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Couldn't send/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Sync status' });
+    expect(dialog.textContent).toContain('set aside and the other docs keep syncing');
+    expect(screen.queryByRole('button', { name: 'Sync this doc' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry this doc' }));
+    await waitFor(() => expect(syncNow).toHaveBeenCalledTimes(2));
+    expect(syncNow).toHaveBeenLastCalledWith(undefined, doc.id);
+  });
+
+  it('a receiver-parked doc shows the hint and offers Sync this doc (not Retry this doc), matching the diagnostics page', async () => {
+    const base = createHarness();
+    const doc = base.store.create({ title: 'Parked remotely', template: 'blank' }, UI_USER);
+    const syncNow = vi.fn(async () => ({ attempted: 1, synced: 0, blocked: 0, waiting: 0, needsChoice: 0, failed: 0 }));
+    const stub = { docSyncStatuses: () => [{ docId: doc.id, state: 'failed', computers: 1, lastError: receiverParkedError('apply-transfer', 2), lastErrorAt: Date.now() }], syncNow } as never;
+    const h = createHarness({ store: base.store, peerSync: stub });
+    h.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Couldn't send/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Sync status' });
+    expect(dialog.textContent).toContain('Choose Sync this doc');
+    expect(screen.queryByRole('button', { name: 'Retry this doc' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync this doc' }));
+    await waitFor(() => expect(syncNow).toHaveBeenCalledWith(undefined, doc.id));
+  });
+
+  it('a doc whose attempt is still in flight shows no stall hint and offers Sync this doc, never Retry this doc', async () => {
+    const base = createHarness();
+    const doc = base.store.create({ title: 'Sending', template: 'blank' }, UI_USER);
+    const stub = { docSyncStatuses: () => [{ docId: doc.id, state: 'waiting', computers: 1, lastError: stallError('await-transfer', 1), lastErrorAt: Date.now() }], syncNow: vi.fn() } as never;
+    const h = createHarness({ store: base.store, peerSync: stub });
+    h.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Waiting for another computer/ }));
+    expect(screen.getByRole('dialog', { name: 'Sync status' }).textContent).not.toContain('set aside');
+    expect(screen.queryByRole('button', { name: 'Retry this doc' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Sync this doc' })).toBeTruthy();
+  });
+
+  it('a waiting doc offers Sync this doc; a synced doc and one needing a choice do not', async () => {
+    const base = createHarness();
+    const doc = base.store.create({ title: 'Slow', template: 'blank' }, UI_USER);
+    let state = 'waiting';
+    const stub = { docSyncStatuses: () => [{ docId: doc.id, state, computers: 1 }] } as never;
+    const h = createHarness({ store: base.store, peerSync: stub });
+    const view = h.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Waiting for another computer/ }));
+    expect(screen.getByRole('button', { name: 'Sync this doc' })).toBeTruthy();
+    view.unmount();
+    for (const next of ['up-to-date', 'needs-choice']) {
+      state = next;
+      const again = createHarness({ store: base.store, peerSync: stub });
+      const mounted = again.render(<DocHeader doc={doc} projects={[]} compact={false} onDeleted={() => undefined} />);
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(next === 'up-to-date' ? 'Synced' : 'Changed on two') }));
+      expect(screen.queryByRole('button', { name: /Sync this doc|Retry this doc/ })).toBeNull();
+      mounted.unmount();
+    }
   });
 
   it('list marks only docs that need attention', async () => {

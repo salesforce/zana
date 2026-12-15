@@ -211,6 +211,36 @@ describe('zcc design-docs', () => {
     expect(await runCli(deps, ['peers'], ctx)).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('unavailable') });
     expect(await runCli(deps, ['sync'], ctx)).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('unavailable') });
   });
+  it('sync <doc> passes the resolved doc id to a one-doc Sync, and plain sync stays database-wide', async () => {
+    const store = new DesignDocStore(createTestDatabase());
+    const doc = store.create({ title: 'Parked doc', template: 'blank' }, { kind: 'user', label: 'CLI', threadId: null });
+    const syncNow = vi.fn(async () => ({ attempted: 1, synced: 1, blocked: 0 }));
+    const peers = {} as never;
+    const deps: CliDeps = { store, changed: vi.fn(),
+      caller: async () => ({ actor: { kind: 'user', label: 'CLI', threadId: null }, projectId: null, files: null }),
+      readLocalFile: vi.fn(), peers, peerSync: { syncNow, queuedDeliveries: vi.fn(() => []), docSyncStatuses: vi.fn(() => []) } as never };
+    const ctx = { pluginId: 'design-docs', argv: [] };
+    expect(JSON.parse((await runCli(deps, ['sync', doc.id], ctx)).stdout!)).toMatchObject({ attempted: 1, synced: 1, docs: [] });
+    expect(syncNow).toHaveBeenLastCalledWith(peers, doc.id);
+    await runCli(deps, ['sync'], ctx);
+    expect(syncNow).toHaveBeenLastCalledWith(peers, undefined);
+    syncNow.mockClear();
+    expect((await runCli(deps, ['sync', 'no-such-doc'], ctx)).exitCode).not.toBe(0);
+    expect(syncNow).not.toHaveBeenCalled();
+    expect(helpText()).toContain('sync [<doc> | status [<doc>]]');
+  });
+
+  it('keeps `sync <doc>` owner-only for agent callers', async () => {
+    const store = new DesignDocStore(createTestDatabase());
+    const doc = store.create({ title: 'Agent denied', template: 'blank' }, { kind: 'user', label: 'CLI', threadId: null });
+    const syncNow = vi.fn();
+    const deps: CliDeps = { store, changed: vi.fn(),
+      caller: async () => ({ actor: { kind: 'agent', label: 'CLI agent', threadId: null }, projectId: null, files: null }),
+      readLocalFile: vi.fn(), peers: {} as never, peerSync: { syncNow } as never };
+    expect(await runCli(deps, ['sync', doc.id], { pluginId: 'design-docs', argv: [] })).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('reserved for the owner') });
+    expect(syncNow).not.toHaveBeenCalled();
+  });
+
   it('journals trusted CLI imports as import, atomically including entry changes', async () => {
     const db = createTestDatabase();
     let sync!: DesignDocSyncStore;

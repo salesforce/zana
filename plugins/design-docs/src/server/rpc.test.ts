@@ -669,6 +669,35 @@ describe('Design Docs connection RPC handlers', () => {
   });
 });
 
+describe('syncNow doc scope', () => {
+  it('passes no doc without one, and the resolved doc id with one', async () => {
+    const store = new DesignDocStore(createTestDatabase());
+    const doc = store.create({ title: 'Scoped sync', template: 'blank' }, UI_USER);
+    const peers = { marker: 'peers' };
+    const peerSync = { syncNow: vi.fn(async () => ({ attempted: 0, synced: 0, blocked: 0 })) };
+    const handlers = createRpcHandlers({ store, changed: vi.fn(), sdk: { peers } as never, peerSync: peerSync as never });
+    await handlers.syncNow!(undefined);
+    expect(peerSync.syncNow).toHaveBeenLastCalledWith(peers, undefined);
+    await handlers.syncNow!(null);
+    expect(peerSync.syncNow).toHaveBeenLastCalledWith(peers, undefined);
+    await handlers.syncNow!({});
+    expect(peerSync.syncNow).toHaveBeenLastCalledWith(peers, undefined);
+    await handlers.syncNow!({ doc: doc.id });
+    expect(peerSync.syncNow).toHaveBeenLastCalledWith(peers, doc.id);
+    peerSync.syncNow.mockClear();
+    await expect(handlers.syncNow!({ doc: 'missing-doc' })).rejects.toBeInstanceOf(DesignDocError);
+    await expect(handlers.syncNow!({ doc: 7 })).rejects.toBeInstanceOf(DesignDocError);
+    // A click event forwarded as the doc argument arrives as an object (or a bare string payload): neither is a doc id.
+    await expect(handlers.syncNow!({ doc: { type: 'click' } })).rejects.toBeInstanceOf(DesignDocError);
+    await expect(handlers.syncNow!('click')).rejects.toBeInstanceOf(DesignDocError);
+    expect(peerSync.syncNow).not.toHaveBeenCalled();
+  });
+  it('refuses when peer sync is unavailable', async () => {
+    const handlers = createRpcHandlers({ store: new DesignDocStore(createTestDatabase()), changed: vi.fn(), sdk: { peers: {} } as never });
+    await expect(handlers.syncNow!({ doc: 'x' })).rejects.toThrow('peer sync is unavailable');
+  });
+});
+
 describe('auto converge rpc', () => {
   const sdk = {} as never;
   it('reads and writes through the setting, accepting only a boolean', async () => {

@@ -187,7 +187,8 @@ export interface DesignDocsApi {
   peersOutOfSync(): Promise<{ outOfSync: boolean }>;
   removePeer(replicaId: string): Promise<GroupStatus>;
   /** `blocked` is the total not delivered; the breakdown is absent from older servers. */
-  syncNow(): Promise<SyncSummary>;
+  /** With `doc` (id or ref), syncs and retries just that doc, including one parked after repeated stalls. */
+  syncNow(doc?: string): Promise<SyncSummary>;
   /** Sync state of every doc (or one) against the other computers; `[]` when sync is not set up. */
   docSyncStatuses(doc?: string): Promise<DocSyncStatus[]>;
   /** Per computer queue, last errors and this computer's doc counts (owner UI only). */
@@ -296,7 +297,7 @@ export function createApi(call: Call): DesignDocsApi {
     resetPeerSync: (peerId) => typed('resetPeerSync', { peerId }),
     peersOutOfSync: () => typed('peersOutOfSync'),
     removePeer: (replicaId) => typed('removePeer', { replicaId }),
-    syncNow: () => typed('syncNow'),
+    syncNow: (doc) => typed('syncNow', doc ? { doc } : undefined),
     docSyncStatuses: (doc) => typed('docSyncStatuses', doc ? { doc } : undefined),
     syncDiagnostics: () => typed('syncDiagnostics'),
     docCounts: () => typed('docCounts'),
