@@ -22,7 +22,7 @@ async function waitForServer(url: string): Promise<void> {
   throw new Error(`product server did not become ready at ${url}`);
 }
 
-const token = readEnrollToken(dataDir);
+const token = readEnrollToken();
 await waitForServer(serverUrl);
 const daemon = await startEnrolledHostDaemon({ dataDir, serverUrl, token });
 process.stdout.write(`zcc-host-daemon enrolled hostId=${daemon.hostId}\n`);

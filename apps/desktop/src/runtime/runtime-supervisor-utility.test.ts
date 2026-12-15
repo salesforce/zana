@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ children: [] as any[], queued: undefined as unknown, queueRequests: [] as any[], pv: 0, enroll: vi.fn(async () => 'host-1'), proof: undefined as unknown, forks: [] as Array<{ env: Record<string, string> }> }));
+const h = vi.hoisted(() => ({ children: [] as any[], queued: undefined as unknown, queueRequests: [] as any[], pv: 0, enroll: vi.fn(async () => 'host-1'), proof: undefined as unknown, token: undefined as unknown, tokenGate: undefined as Promise<void> | undefined, forks: [] as Array<{ env: Record<string, string> }> }));
 
 vi.mock('electron', () => ({
   utilityProcess: {
@@ -17,6 +17,8 @@ vi.mock('electron', () => ({
           setImmediate(() => child.emit('message', {
             type: 'ready', protocolVersion: h.pv, url: `http://127.0.0.1/${entry}`, hostId: 'host-1', instanceId: 'inst-1'
           }));
+        } else if (message.type === 'request' && message.operation === 'host-enroll-token') {
+          void (h.tokenGate ?? Promise.resolve()).then(() => setImmediate(() => child.emit('message', { type: 'result', protocolVersion: h.pv, id: message.id, value: h.token ?? 'x'.repeat(32) })));
         } else if (message.type === 'request' && message.operation === 'desktop-host-enrollment') {
           setImmediate(() => child.emit('message', { type: 'result', protocolVersion: h.pv, id: message.id,
             value: h.proof ?? { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:8780', host: null } }));
@@ -40,7 +42,7 @@ vi.mock('./enroll-host-utility.js', () => ({ enrollHostUtility: h.enroll }));
 h.pv = (await import('@zana-ai/zcc-contracts/runtime')).SERVER_RUNTIME_PROTOCOL_VERSION;
 const { startRuntimeSupervisor } = await import('./runtime-supervisor.js');
 
-afterEach(() => { h.children.length = 0; h.forks.length = 0; h.proof = undefined; h.enroll.mockReset().mockResolvedValue('host-1'); vi.useRealTimers(); });
+afterEach(() => { h.children.length = 0; h.forks.length = 0; h.proof = undefined; h.token = undefined; h.tokenGate = undefined; h.enroll.mockReset().mockResolvedValue('host-1'); vi.useRealTimers(); });
 
 describe('utility-backed runtime supervisor', () => {
   it('forks every utility with the desktop PID, earlier children and the audit path in its env', async () => {
@@ -76,6 +78,40 @@ describe('utility-backed runtime supervisor', () => {
       expect(server.postMessage).toHaveBeenCalledWith({ type: 'local-host', protocolVersion: h.pv, hostId: 'host-1' });
       expect(vi.getTimerCount()).toBe(0);
     } finally { await runtime.close(); error.mockRestore(); vi.unstubAllEnvs(); }
+  });
+  it('forwards the server-issued enroll token to the host enrollment', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-utility-token-'));
+    h.token = 'issued-token-0123456789';
+    const runtime = await startRuntimeSupervisor({ rendererRoot: dataDir, dataDir, runtimeDir: dataDir });
+    try {
+      expect(h.enroll).toHaveBeenCalledOnce();
+      expect((h.enroll.mock.calls as any[][])[0][1]).toMatchObject({ token: 'issued-token-0123456789' });
+    } finally { await runtime.close(); }
+  });
+  it('rejects a short enroll token without enrolling the host', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-utility-short-token-'));
+    h.token = 'short';
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const runtime = await startRuntimeSupervisor({ rendererRoot: dataDir, dataDir, runtimeDir: dataDir });
+    try {
+      expect(h.enroll).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith('host daemon enroll failed', expect.anything());
+    } finally { await runtime.close(); error.mockRestore(); }
+  });
+  it('does not enroll when the host daemon dies during the enroll token request', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'zcc-utility-token-failed-'));
+    const runtime = await startRuntimeSupervisor({ rendererRoot: dataDir, dataDir, runtimeDir: dataDir });
+    try {
+      const gate = Promise.withResolvers<void>(); h.tokenGate = gate.promise;
+      const calls = h.enroll.mock.calls.length;
+      const restart = runtime.relaunchEnrolledHost();
+      const server = h.children.find(child => child.entry.endsWith('server-runtime.js'));
+      await vi.waitFor(() => expect(server.postMessage.mock.calls.filter(([m]: any[]) => m.operation === 'host-enroll-token')).toHaveLength(2));
+      const daemon = h.children.filter(child => !child.entry.endsWith('server-runtime.js')).at(-1);
+      daemon.emit('exit', 1); gate.resolve();
+      await expect(restart).resolves.toEqual({ ok: false, message: 'Background service unavailable' });
+      expect(h.enroll).toHaveBeenCalledTimes(calls);
+    } finally { await runtime.close(); }
   });
   it('retries failed initial enrollment and clears the retry after reconnection', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-utility-retry-'));

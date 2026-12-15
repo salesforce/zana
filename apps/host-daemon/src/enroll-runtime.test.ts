@@ -27,7 +27,7 @@ vi.mock('./identity.js', () => ({
 vi.mock('./server-connection.js', () => ({ startEnrolledHostConnection }));
 
 import { HOST_RPC_PROTOCOL_VERSION } from '@zana-ai/zcc-contracts/host-rpc';
-import { startEnrolledHostDaemon } from './enroll-runtime.js';
+import { readEnrollToken, startEnrolledHostDaemon } from './enroll-runtime.js';
 import { HostAuthenticationError } from './server-socket.js';
 
 function openConnection(): { ready: Promise<void>; close: () => Promise<void> } {
@@ -242,5 +242,15 @@ describe('enrollment across tunnel restarts', () => {
     readHostAuth.mockReturnValue({ hostId, hostKey: 'k', hostName: 'h', serverUrl: 'http://127.0.0.1:41000' });
     await expect(start('https://other.example')).rejects.toThrow('belongs to another server');
     await expect(start('not a url')).rejects.toThrow('belongs to another server');
+  });
+});
+
+describe('readEnrollToken', () => {
+  it('reads only the environment and never a file', () => {
+    expect(readEnrollToken({ ZCC_HOST_ENROLL_TOKEN: 't'.repeat(32) })).toBe('t'.repeat(32));
+  });
+  it('rejects a missing or short token', () => {
+    expect(() => readEnrollToken({})).toThrow('ZCC_HOST_ENROLL_TOKEN');
+    expect(() => readEnrollToken({ ZCC_HOST_ENROLL_TOKEN: 'short' })).toThrow('ZCC_HOST_ENROLL_TOKEN');
   });
 });
