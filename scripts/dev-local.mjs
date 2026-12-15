@@ -56,15 +56,6 @@ export const PACKAGED_DATA_DIR_NAME = '.zcc';
 const PACKAGED_TARGET_FLAGS = new Set(['--packaged', '--installed', '--prod']);
 const PACKAGED_TARGET_ENV = new Set(['packaged', 'installed', 'prod', 'production']);
 
-function readExistingEnrollToken(dataDir) {
-  try {
-    const existing = readFileSync(join(dataDir, 'host-enroll.token'), 'utf8').trim();
-    return existing.length >= 16 ? existing : null;
-  } catch {
-    return null;
-  }
-}
-
 function firstNonCommentLine(text) {
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -167,9 +158,7 @@ export function prepareLocalDevEnv(processEnv = process.env, options = {}) {
     (processEnv.ZCC_HOST_ENROLL_TOKEN && processEnv.ZCC_HOST_ENROLL_TOKEN.length >= 16
       ? processEnv.ZCC_HOST_ENROLL_TOKEN
       : null) ??
-    readExistingEnrollToken(dataDir) ??
     randomBytes(32).toString('hex');
-  writeFileSync(join(dataDir, 'host-enroll.token'), enrollToken, { encoding: 'utf8', mode: 0o600 });
 
   const env = {
     ...processEnv,

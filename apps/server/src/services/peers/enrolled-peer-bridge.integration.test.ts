@@ -64,7 +64,7 @@ it.each(['recovery', 'registration'])('server close drains delayed %s before roo
       entered(); await held; return original(channel);
     });
     const { createCipheriv } = await import('node:crypto');
-    const key = createHash('sha256').update(local.server.ctx.enrollToken).digest(), iv = randomBytes(12);
+    const key = createHash('sha256').update(local.server.ctx.peerControlSecret).digest(), iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', key, iv);
     cipher.setAAD(Buffer.from(`/api/v1/peer-channel-register:${local.server.ctx.productInstanceId}`));
     const bytes = Buffer.concat([cipher.update(JSON.stringify({ remoteInstanceId: randomUUID(), hostId: randomUUID(),

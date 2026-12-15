@@ -86,7 +86,8 @@ describe('enroll token selection', () => {
     const ctx = make({ enrollToken: 'explicit-token-value' });
     expect(ctx.enrollToken).toBe('explicit-token-value');
     const file = join(ctx.dataDir, 'host-enroll.token');
-    expect(readFileSync(file, 'utf8')).toBe('explicit-token-value');
+    expect(readFileSync(file, 'utf8')).toBe(ctx.peerControlSecret);
+    expect(readFileSync(file, 'utf8')).not.toContain('explicit-token-value');
     expect(statSync(file).mode & 0o777).toBe(0o600);
   });
   it('uses env token when long enough', () => {
@@ -103,8 +104,15 @@ describe('enroll token selection', () => {
     process.env.ZCC_HOST_ENROLL_TOKEN = 'e'.repeat(32);
     const ctx = make();
     expect(ctx.enrollToken).toBe('e'.repeat(32));
-    expect(readFileSync(join(ctx.dataDir, 'host-enroll.token'), 'utf8')).toBe('e'.repeat(32));
+    expect(readFileSync(join(ctx.dataDir, 'host-enroll.token'), 'utf8')).toBe(ctx.peerControlSecret);
     expect(process.env.ZCC_HOST_ENROLL_TOKEN).toBeUndefined();
+  });
+  it('writes a fresh per-start peer-control secret that differs from the enroll token', () => {
+    process.env.ZCC_HOST_ENROLL_TOKEN = 'e'.repeat(32);
+    const a = make(), b = make();
+    expect(a.peerControlSecret).toMatch(/^[0-9a-f]{64}$/);
+    expect(a.peerControlSecret).not.toBe(a.enrollToken);
+    expect(a.peerControlSecret).not.toBe(b.peerControlSecret);
   });
   it('generates a token when env is absent', () => {
     expect(make().enrollToken).toMatch(/^[0-9a-f]{64}$/);
