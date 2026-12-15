@@ -72,7 +72,7 @@ Invariants:
 - A bundled plugin (`sourceKind: 'builtin'` only) may declare exact worker variable names in `zcc.extra.serverEnv` (`parseDeclaredEnvNames`, `pluginWorkerEnv(source, { declared })`, passed as `declaredEnv` by `plugin-service.ts`). Names are validated, capped at 32, and the Zana denylist still wins. User-added plugins cannot declare; they use `pluginLegacyEnv`. Stopgap until the declared-env manifest field (#1157) adds install-time consent. The GitHub plugin declares `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GH_HOST`, `GH_CONFIG_DIR` so `gh auth token` keeps working for token-only and GHES users.
 - The allowlist stays generic; never name a plugin's variables in it (Rule 6). A plugin that needs a secret reads it through settings or secrets.
 
-Why: reduced exposure only. Same-user plugin code can still read the daemon `auth.json` and the peer-control secret in `host-enroll.token` until plugins are sandboxed.
+Why: reduced exposure only. Same-user plugin code can still read the peer-control secret in `host-enroll.token`, and `auth.json` on standalone, remote and E2E hosts, until plugins are sandboxed. The desktop-owned daemon mints a fresh host key every launch, keeps it in memory, and deletes a superseded `auth.json` (`keepsHostKeyInMemory`, `removeSupersededHostAuth` in `apps/host-daemon/src/enroll-runtime.ts` and `machine-auth.ts`); `ZCC_E2E_HOME` keeps the file so specs can act as the local host.
 
 Guard: `plugin-env.test.ts`, plus the worker, spawn, source-command and product-context tests that assert the token is absent.
 

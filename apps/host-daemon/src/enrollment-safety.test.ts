@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { writeHostAuth, readHostAuth } from './machine-auth.js';
+import { writeHostAuth, readHostAuth, removeSupersededHostAuth } from './machine-auth.js';
 import { persistHostId } from './identity.js';
-import { startEnrolledHostDaemon, sameEnrolledServer } from './enroll-runtime.js';
+import { startEnrolledHostDaemon, sameEnrolledServer, keepsHostKeyInMemory } from './enroll-runtime.js';
 import { HostAuthenticationError } from './server-socket.js';
 
 const deps = vi.hoisted(() => ({ enroll: vi.fn(), connect: vi.fn(), release: vi.fn() }));
@@ -19,13 +19,15 @@ const newId = '22222222-2222-4222-8222-222222222222';
 const url = 'http://127.0.0.1:41000';
 const token = 'zcde_' + 'a'.repeat(24);
 const hash = createHash('sha256').update(token).digest('hex');
+const rawFiles = (dir: string) => readdirSync(dir).map(file => { try { return readFileSync(join(dir, file), 'utf8'); } catch { return ''; } }).join('\n');
 const ready = () => ({ ready: Promise.resolve(), close: vi.fn(async () => {}) });
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubEnv('ZCC_E2E_HOME', '');
   deps.enroll.mockResolvedValue({ hostId: newId, hostKey: 'new-key' });
   deps.connect.mockImplementation(ready);
 });
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 function fixture(provenance?: 'tunnel' | 'non-tunnel', serverUrl: string | undefined = url) {
   const dataDir = mkdtempSync(join(tmpdir(), 'zcc-enrollment-safety-')); dirs.push(dataDir);
   writeHostAuth(dataDir, { hostId: oldId, hostKey: 'old-key', hostName: 'box', serverUrl,
@@ -129,53 +131,92 @@ const desktopEnrollment = (serverUrl = 'http://127.0.0.1:42000') => ({
   serverInstanceId: desktopId, serverUrl,
   host: { hostId: oldId, hostKeyHash: createHash('sha256').update('old-key').digest('hex') }
 });
-it('migrates legacy desktop enrollment across port changes without rotating identity', async () => {
+it('mints a fresh key on every desktop launch, keeps it in memory, and drops the saved key', async () => {
   const f = fixture('non-tunnel');
-  for (const serverUrl of ['http://127.0.0.1:42000', 'http://127.0.0.1:43000', 'http://127.0.0.1:8780']) {
+  deps.enroll.mockResolvedValue({ hostId: oldId, hostKey: 'minted-key' });
+  for (const serverUrl of ['http://127.0.0.1:42000', 'http://127.0.0.1:43000']) {
     const daemon = await startEnrolledHostDaemon({ dataDir: f.dataDir, serverUrl, token, desktopEnrollment: desktopEnrollment(serverUrl) });
-    expect(readHostAuth(f.dataDir)).toMatchObject({ desktopServerId: desktopId, serverUrl, hostId: oldId, hostKey: 'old-key', provenance: 'non-tunnel' });
+    expect(deps.enroll).toHaveBeenLastCalledWith(expect.objectContaining({ serverUrl, token, hostId: oldId }));
+    expect(deps.connect).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: oldId, hostKey: 'minted-key' }));
+    expect(existsSync(join(f.dataDir, 'auth.json'))).toBe(false);
+    expect(readFileSync(join(f.dataDir, 'host.id'), 'utf8').trim()).toBe(oldId);
+    expect(rawFiles(f.dataDir)).not.toContain('minted-key');
+    expect(rawFiles(f.dataDir)).not.toContain('old-key');
     await daemon.close();
   }
-  expect(deps.enroll).not.toHaveBeenCalled();
+  expect(deps.enroll).toHaveBeenCalledTimes(2);
 });
-it.each(['missing-host', 'wrong-host', 'wrong-key', 'wrong-instance', 'tunnel', 'remote', 'missing-url', 'path', 'query', 'credentials'])(
-  'refuses unverified desktop migration (%s) before sending saved credentials', async failure => {
-    const f = fixture('non-tunnel'), proof = desktopEnrollment();
-    const auth = readHostAuth(f.dataDir)!;
-    if (failure === 'missing-host') proof.host = null as never;
-    if (failure === 'wrong-host') proof.host.hostId = newId;
-    if (failure === 'wrong-key') proof.host.hostKeyHash = 'a'.repeat(64);
-    if (failure === 'wrong-instance') auth.desktopServerId = newId;
-    if (failure === 'tunnel') auth.provenance = 'tunnel';
-    if (failure === 'remote') auth.serverUrl = 'https://other.example';
-    if (failure === 'missing-url') delete auth.serverUrl;
-    if (failure === 'path') auth.serverUrl += '/another-server';
-    if (failure === 'query') auth.serverUrl += '/?server=other';
-    if (failure === 'credentials') auth.serverUrl = 'http://user:pass@127.0.0.1:41000';
-    writeHostAuth(f.dataDir, auth); const before = f.snapshot();
-    await expect(startEnrolledHostDaemon({ dataDir: f.dataDir, serverUrl: proof.serverUrl, token, desktopEnrollment: proof })).rejects.toThrow('re-pair');
-    expect(f.snapshot()).toEqual(before); expect(deps.connect).not.toHaveBeenCalled(); expect(deps.enroll).not.toHaveBeenCalled();
-  }
-);
+it('never sends the saved key and ignores saved ownership fields for a desktop launch', async () => {
+  const f = fixture('tunnel', 'https://other.example');
+  deps.enroll.mockResolvedValue({ hostId: oldId, hostKey: 'minted-key' });
+  const daemon = await startEnrolledHostDaemon({ dataDir: f.dataDir, serverUrl: desktopEnrollment().serverUrl, token, desktopEnrollment: desktopEnrollment() });
+  expect(deps.connect).not.toHaveBeenCalledWith(expect.objectContaining({ hostKey: 'old-key' }));
+  expect(deps.connect).toHaveBeenCalledWith(expect.objectContaining({ hostKey: 'minted-key' }));
+  await daemon.close();
+});
+it('keeps a saved key for a different host when a desktop launch enrolls another identity', async () => {
+  const f = fixture('non-tunnel');
+  const daemon = await startEnrolledHostDaemon({ dataDir: f.dataDir, serverUrl: desktopEnrollment().serverUrl, token, desktopEnrollment: desktopEnrollment() });
+  expect(readHostAuth(f.dataDir)).toMatchObject({ hostId: oldId, hostKey: 'old-key' });
+  await daemon.close();
+});
+it('fails a desktop launch without a token instead of reusing the saved key', async () => {
+  const f = fixture('non-tunnel');
+  await expect(startEnrolledHostDaemon({ dataDir: f.dataDir, serverUrl: desktopEnrollment().serverUrl, desktopEnrollment: desktopEnrollment() })).rejects.toThrow('token is missing');
+  expect(deps.connect).not.toHaveBeenCalled(); expect(deps.release).toHaveBeenCalledOnce();
+});
+it('non-desktop launches still persist the key', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'zcc-nondesktop-')); dirs.push(dataDir);
+  const daemon = await startEnrolledHostDaemon({ dataDir, serverUrl: url, token });
+  expect(readHostAuth(dataDir)).toMatchObject({ hostId: newId, hostKey: 'new-key' });
+  await daemon.close();
+});
+it('removeSupersededHostAuth leaves a file for another host and a missing file alone', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'zcc-superseded-')); dirs.push(dataDir);
+  removeSupersededHostAuth(dataDir, oldId);
+  writeHostAuth(dataDir, { hostId: oldId, hostKey: 'k', hostName: 'box' });
+  removeSupersededHostAuth(dataDir, newId);
+  expect(readHostAuth(dataDir)).toMatchObject({ hostId: oldId });
+  removeSupersededHostAuth(dataDir, oldId);
+  expect(existsSync(join(dataDir, 'auth.json'))).toBe(false);
+});
 it('binds desktop evidence to the actual listener address even at first enrollment', async () => {
   const f = fixture('non-tunnel');
   await expect(startEnrolledHostDaemon({ dataDir: f.dataDir, serverUrl: 'http://127.0.0.1:49999', token, desktopEnrollment: desktopEnrollment() })).rejects.toThrow('address');
   expect(deps.connect).not.toHaveBeenCalled(); expect(deps.enroll).not.toHaveBeenCalled();
 });
-it.each(['hello', 'authentication', 'cancel'])('does not change enrollment or rotate keys after desktop migration %s failure', async failure => {
+it.each(['hello', 'authentication', 'cancel'])('leaves the saved file untouched when a desktop launch fails at %s', async failure => {
   const f = fixture('non-tunnel'), controller = new AbortController();
+  deps.enroll.mockResolvedValue({ hostId: oldId, hostKey: 'minted-key' });
   deps.connect.mockImplementationOnce(() => {
     if (failure === 'cancel') controller.abort();
     return { ready: failure === 'cancel' ? Promise.resolve() : Promise.reject(failure === 'authentication' ? new HostAuthenticationError('rejected') : new Error('hello failed')), close: vi.fn(async () => {}) };
   });
   await expect(startEnrolledHostDaemon({ dataDir: f.dataDir, serverUrl: desktopEnrollment().serverUrl,
     token, desktopEnrollment: desktopEnrollment(), signal: controller.signal })).rejects.toThrow();
-  expect(f.snapshot()).toEqual(f.before); expect(deps.enroll).not.toHaveBeenCalled(); expect(deps.release).toHaveBeenCalledOnce();
+  expect(f.snapshot()).toEqual(f.before); expect(deps.release).toHaveBeenCalledOnce();
 });
-it('records the persistent desktop server identity on fresh enrollment', async () => {
+it('records no key on a fresh desktop enrollment', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'zcc-desktop-fresh-')); dirs.push(dataDir);
   const daemon = await startEnrolledHostDaemon({ dataDir, serverUrl: desktopEnrollment().serverUrl, token,
     desktopEnrollment: { ...desktopEnrollment(), host: null } });
-  expect(readHostAuth(dataDir)).toMatchObject({ desktopServerId: desktopId, hostId: newId, hostKey: 'new-key', provenance: 'non-tunnel' });
+  expect(readHostAuth(dataDir)).toBeNull();
+  expect(deps.connect).toHaveBeenCalledWith(expect.objectContaining({ hostId: newId, hostKey: 'new-key' }));
+  expect(rawFiles(dataDir)).not.toContain('new-key');
   await daemon.close();
+});
+it('persists the minted key for a desktop launch only under the E2E home, still minting fresh', async () => {
+  vi.stubEnv('ZCC_E2E_HOME', '/tmp/e2e-home');
+  const f = fixture('non-tunnel');
+  deps.enroll.mockResolvedValue({ hostId: oldId, hostKey: 'minted-key' });
+  const daemon = await startEnrolledHostDaemon({ dataDir: f.dataDir, serverUrl: desktopEnrollment().serverUrl, token, desktopEnrollment: desktopEnrollment() });
+  expect(deps.enroll).toHaveBeenCalledOnce();
+  expect(readHostAuth(f.dataDir)).toMatchObject({ hostId: oldId, hostKey: 'minted-key' });
+  await daemon.close();
+});
+it('keepsHostKeyInMemory is true only for a desktop launch outside the E2E home', () => {
+  const desktop = { desktopEnrollment: desktopEnrollment() };
+  expect(keepsHostKeyInMemory(desktop, {})).toBe(true);
+  expect(keepsHostKeyInMemory(desktop, { ZCC_E2E_HOME: '/tmp/x' })).toBe(false);
+  expect(keepsHostKeyInMemory({}, {})).toBe(false);
 });

@@ -36,3 +36,8 @@ export function writeHostAuth(dataDir: string, auth: HostDaemonAuth): void {
     renameSync(temporary, file);
   } finally { rmSync(temporary, { force: true }); }
 }
+
+/** Remove a saved credential file for `hostId`. The server rotated that host's key, so the file is dead; a file for another host is left alone. */
+export function removeSupersededHostAuth(dataDir: string, hostId: string): void {
+  if (readHostAuth(dataDir)?.hostId === hostId) rmSync(authPath(dataDir), { force: true });
+}
