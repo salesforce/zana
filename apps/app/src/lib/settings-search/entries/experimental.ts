@@ -14,7 +14,7 @@ export const entries: readonly SettingsSearchEntry[] = [
   },
   {
     id: 'experimental.thread-communication', section: 'experimental', anchor: 'thread-communication',
-    label: 'Enable thread communication', kind: 'setting', value: onOff(c => c.threadCommunicationEnabled, true), help: 'Enabled by default. Review a message in the thread and choose Deliver or Discard. Delivery can start work using the recipient’s existing tools and permissions. Turning this off blocks new sends and pending delivery; turning it on again requires fresh review.',
+    label: 'Enable thread communication', kind: 'setting', value: onOff(c => c.threadCommunicationEnabled, true), help: 'Enabled by default. Review a message in the thread and choose Review and deliver or Discard. Delivery can start work using the recipient’s existing tools and permissions. Turning this off blocks new sends and pending delivery; turning it on again requires fresh review.',
     keywords: ['peer', 'messaging', 'review', 'deliver', 'discard']
   },
   {

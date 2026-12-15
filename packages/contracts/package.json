@@ -9,6 +9,11 @@
       "source": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./peer-deliver-confirmation": {
+      "types": "./src/peer-deliver-confirmation.ts",
+      "source": "./src/peer-deliver-confirmation.ts",
+      "default": "./src/peer-deliver-confirmation.ts"
+    },
     "./execution": {
       "types": "./src/execution.ts",
       "source": "./src/execution.ts",
