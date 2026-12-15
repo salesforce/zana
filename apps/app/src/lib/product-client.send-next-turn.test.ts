@@ -33,6 +33,16 @@ it('does not ask to resume when the queue is not paused or for an ordinary queue
   expect(JSON.parse(http.fetchWithAppSurface.mock.calls[3]![1].body)).not.toHaveProperty('resume');
 });
 
+it('caps a long peer message in the phone prompt at 4000 characters and shows the remaining count', async () => {
+  const confirm = vi.fn(() => true); window.confirm = confirm;
+  http.fetchWithAppSurface.mockResolvedValueOnce(reply({ paused: false, items: [{ id: 'peer_1', text: 'y'.repeat(4500), status: 'pending', updatedAt: 7, from: 'Planner', to: 'Reviewer' }] })).mockResolvedValueOnce(reply({ ok: true }));
+  await product.threads.sendNextTurn('t1', 'peer_1');
+  const prompt = confirm.mock.calls[0]![0] as string;
+  expect(prompt).toContain('y'.repeat(4000));
+  expect(prompt).not.toContain('y'.repeat(4001));
+  expect(prompt).toContain('+500 more characters');
+});
+
 it('sends nothing when the user cancels or the item is gone', async () => {
   window.confirm = vi.fn(() => false);
   http.fetchWithAppSurface.mockResolvedValueOnce(queue('peer_1', true));

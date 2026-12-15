@@ -52,6 +52,16 @@ describe('native queued-send confirmation', () => {
     expect(fetchMock.mock.calls.at(-1)![1]?.body).toBe(JSON.stringify({ confirmed: true, expectedUpdatedAt: 7 }));
   });
 
+  it('caps a long peer message at 4000 characters and names a missing sender generically', async () => {
+    stubReads({ ok: true, items: [{ id: 'peer_1', status: 'pending', text: 'x'.repeat(5000), updatedAt: 7, to: 'Reviewer' }] });
+    await sendQueuedMessageNow(win, 'thread-1', 'peer_1');
+    const opts = showMessageBox.mock.calls[0][1];
+    expect(opts.message).toBe('Deliver message from a peer to Reviewer?');
+    expect(opts.detail).toContain('x'.repeat(4000));
+    expect(opts.detail).not.toContain('x'.repeat(4001));
+    expect(opts.detail).toContain('+1000 more characters');
+  });
+
   it('asks to resume a stopped thread from the server paused flag and sends resume with the signed request', async () => {
     const fetchMock = stubReads({ ok: true, paused: true, items: [{ id: 'peer_1', status: 'pending', text: 'Review parser.ts', updatedAt: 7, to: 'Reviewer' }] });
     await expect(sendQueuedMessageNow(win, 'thread-1', 'peer_1')).resolves.toEqual({ ok: true });
