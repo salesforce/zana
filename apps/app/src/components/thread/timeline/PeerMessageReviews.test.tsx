@@ -114,7 +114,7 @@ it('collapses an approved message to one line and expands it on demand', async (
 it('keeps a pending message fully expanded with no collapse control', async () => {
   items = [{ ...item, text: 'Pending first line\nPending second line' }];
   render(<PeerMessageReviews threadId="reviewer" />);
-  await screen.findByRole('button', { name: 'Deliver to thread' });
+  await screen.findByRole('button', { name: 'Review and deliver…' });
   expect(screen.getByTestId('thread-peer-reviews').textContent).toContain('Pending second line');
   expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull();
 });
@@ -146,6 +146,6 @@ it('shows a pending CLI Agent message with its recipient and no sender link', as
 it('falls back to a generic message when delivery rejects with a non-Error value', async () => {
   api.send.mockRejectedValue('boom');
   render(<PeerMessageReviews threadId="reviewer" />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Deliver to thread' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Review and deliver…' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Peer review failed');
 });
