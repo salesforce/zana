@@ -789,6 +789,7 @@ async function startUtilityRuntime(options: StartRuntimeSupervisorOptions & { to
       const desktopEnrollment = DesktopHostEnrollmentSchema.parse(await server.request('desktop-host-enrollment'));
       if (failed || closing) throw new Error('Background service unavailable');
       const token = zod.string().min(16).parse(await server.request('host-enroll-token'));
+      if (failed || closing) throw new Error('Background service unavailable');
       const identity = await enrollHostUtility(host.child, { ...enrollInput, token, desktopEnrollment }, type);
       if (failed || closing) throw new Error('Background service unavailable');
       enrolledHostId = identity;

@@ -313,5 +313,5 @@ export function readEnrollToken(env: NodeJS.ProcessEnv = process.env): string {
   if (env.ZCC_HOST_ENROLL_TOKEN && env.ZCC_HOST_ENROLL_TOKEN.length >= 16) {
     return env.ZCC_HOST_ENROLL_TOKEN;
   }
-  throw new Error('host enroll token is missing (ZCC_HOST_ENROLL_TOKEN)');
+  throw new Error('host enroll token is missing: set ZCC_HOST_ENROLL_TOKEN (host-enroll.token is no longer read)');
 }
