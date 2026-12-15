@@ -32,7 +32,7 @@ import { MAX_FILES_PER_DOC, MAX_COMMENTS_PER_DOC, MAX_THREAD_LINKS_PER_DOC, MAX_
 import type { DocActor, PeerConflictPage, PeerConflictReview, PeerConflictFile, PeerResolutionChoice, PeerConflictChoices, PeerConflictQuestion, PeerConflictSettled } from '../shared/contract.js';
 import { normalizeDocPath } from '../shared/paths.js';
 import type { CompareResult, PeerConsentState, PeerDiagnostics, SyncQueueEntry } from '../shared/sync-diagnostics.js';
-import { boundSyncError, classifyDelivery, diagnoseFault, isOfflineSyncError, isStageToken, MAX_STALL_STRIKES, parkedStallError, parseStall, STALL_ERROR_PREFIX, stallError } from '../shared/sync-classify.js';
+import { boundSyncError, classifyDelivery, diagnoseFault, isOfflineSyncError, isStageToken, MAX_STALL_STRIKES, parkedStallError, parseReceiverParked, parseStall, STALL_ERROR_PREFIX, stallError } from '../shared/sync-classify.js';
 import { mergeDocument, mergeHistory, orderedProjection, utf8Order, type DocumentMergeResult } from './peer-merge.js';
 import { DOC_ONLY, TEMPLATE_ONLY } from './store.js';
 import { cleanLabel } from './project-refs.js';
@@ -59,6 +59,17 @@ const AWAIT_BACKOFF_MS = 15 * 60 * 1000;
 /** Passes skipped after the one that finds a background phase's previous run unfinished (about 5 minutes at the 30s tick). */
 const BACKGROUND_PHASE_SKIPS = 10;
 const BACKGROUND_PHASE_PREFIX = 'bgphase:';
+/** The one write-ahead row for the receive-side step now running; any other prefix-`recv:` row is a per-scope strike record. */
+const RECV_RUNNING_ID = 'recv:running';
+const RECV_TTL_MS = 24 * 60 * 60 * 1000;
+/** Retention cap for strike rows, and rows removed per expiry sweep. */
+const RECV_MAX_ROWS = 500;
+const RECV_SWEEP_BATCH = 50;
+const RECV_SWEEP_EVERY_MS = 60_000;
+const RECV_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+
+export interface ReceiveScope { key: string; senderReplicaId: string; scopeHash: string; tag: string; docId: string | null }
+export interface ReceiverParkedDoc { senderReplicaId: string; docId: string | null; step: string; strikes: number }
 
 /**
  * Closures this module produced through validateDocumentClosure. A peer apply runs inside one worker commit fence
@@ -133,6 +144,9 @@ export class DesignDocSyncStore {
   private readonly maxTombstones: number;
   private readonly autoConverge: () => boolean;
   private sweepCursor = '';
+  /** Identifies this worker process: a running marker from another boot was left by a worker that died. */
+  private readonly bootId = randomUUID();
+  private lastRecvSweep = 0;
   private settlementCounts: Record<string, number> = {};
   /**
    * Hash-verified versions, scoped to one apply transaction (null outside one). A version is immutable per
@@ -2035,9 +2049,12 @@ export class DesignDocSyncStore {
         const stall = parseStall(row.error);
         // A stall marker still in flight is left alone by a general retry; a per-doc retry clears it.
         if (stall && !stall.parked && docId === undefined) continue;
+        // The other computer parked this doc: only an owner's per-doc Sync retries it, never a general retry or a reconnect.
+        const receiverParked = parseReceiverParked(row.error);
+        if (receiverParked && docId === undefined) continue;
         // An enrollment fault can clear by itself (a restart did on the dev pair), so an owner retry tries it once more;
         // a still-revoked pair fails again and parks after the usual attempts. Removed members stay excluded above.
-        if (!members.has(row.member_replica_id) || (!stall && !isOfflineSyncError(row.error) && !/^peer enrollment changed or revoked/.test(row.error)
+        if (!members.has(row.member_replica_id) || (!stall && !receiverParked && !isOfflineSyncError(row.error) && !/^peer enrollment changed or revoked/.test(row.error)
           && !/^peer request failed: (409|429|5\d\d)(?:\b|:)/.test(row.error))) continue;
         const receipt = this.db.prepare('SELECT stage FROM sync_receipts WHERE repo_id = ? AND member_replica_id = ? AND frozen_head = ?')
           .get(local.repoId, row.member_replica_id, row.frozen_head) as { stage: string } | undefined;
@@ -2097,6 +2114,166 @@ export class DesignDocSyncStore {
    */
   releaseAttempt(intent: FrozenSyncIntent, error: string): void {
     this.settleStallMarker(intent.id, error);
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // Receive-side stall quarantine. The worker watchdog hard-kills a worker blocked for 20s (and a fenced commit that runs
+  // past its 8s budget exits it), so no catch or finally runs on the receiving computer either. A write-ahead row names
+  // the step before it runs; the next worker turns a row left by a dead boot into a strike on that transfer's key, and
+  // a key at MAX_STALL_STRIKES is answered with "receiver-parked" instead of being run again. No schema change.
+  // ------------------------------------------------------------------------------------------------------------------
+
+  /** The strike key for one inbound transfer, or null when the raw header fields are not well formed (validation rejects those cheaply). */
+  receiveScope(senderReplicaId: unknown, scopeHash: unknown, docId: unknown = null, tag = ''): ReceiveScope | null {
+    if (typeof senderReplicaId !== 'string' || !RECV_ID_PATTERN.test(senderReplicaId)) return null;
+    if (typeof scopeHash !== 'string' || !/^[a-f0-9]{64}$/.test(scopeHash)) return null;
+    return { key: `recv:${senderReplicaId}:${tag}${scopeHash}`, senderReplicaId, scopeHash, tag,
+      docId: typeof docId === 'string' && RECV_ID_PATTERN.test(docId) ? docId : null };
+  }
+
+  /**
+   * Records the step about to run, as its own autocommit (callers must not be inside a transaction: a write inside the
+   * fenced commit would be rolled back by the very kill it is meant to record). Returns the token for `recvEnd`.
+   */
+  recvBegin(scope: ReceiveScope, step: string): string {
+    const nonce = this.randomId();
+    this.db.prepare(`INSERT INTO sync_retry VALUES (?, 0, 0, ?, ?) ON CONFLICT (intent_id) DO UPDATE SET last_attempt = excluded.last_attempt, error = excluded.error`)
+      .run(RECV_RUNNING_ID, this.now(), JSON.stringify({ key: scope.key, step: step.slice(0, 32), docId: scope.docId, senderReplicaId: scope.senderReplicaId,
+        scopeHash: scope.scopeHash, tag: scope.tag, started_at: this.now(), boot: this.bootId, nonce }));
+    return nonce;
+  }
+
+  /** Clears the marker this call wrote; a marker another overlapping step wrote since is left for that step. */
+  recvEnd(nonce: string): void {
+    this.db.prepare("DELETE FROM sync_retry WHERE intent_id = ? AND json_extract(error, '$.nonce') = ?").run(RECV_RUNNING_ID, nonce);
+  }
+
+  /**
+   * Turns a marker left by a worker that died into a strike (and expires old strikes, at most once a minute). A marker
+   * from THIS boot belongs to a request still in flight and is never promoted. Call before any receive-side work and
+   * on the status read paths.
+   */
+  recvPromote(): void {
+    const row = this.db.prepare('SELECT error FROM sync_retry WHERE intent_id = ?').get(RECV_RUNNING_ID) as { error: string | null } | undefined;
+    if (row) {
+      let marker: { key?: unknown; step?: unknown; docId?: unknown; senderReplicaId?: unknown; scopeHash?: unknown; tag?: unknown; boot?: unknown } | null = null;
+      try { marker = JSON.parse(row.error ?? 'null'); } catch { marker = null; }
+      if (marker && marker.boot === this.bootId) return this.recvSweep();
+      this.db.transaction(() => {
+        this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(RECV_RUNNING_ID);
+        const scope = marker ? this.receiveScope(marker.senderReplicaId, marker.scopeHash, marker.docId, typeof marker.tag === 'string' ? marker.tag : '') : null;
+        if (scope && scope.key === marker!.key) this.recvAddStrike(scope, typeof marker!.step === 'string' ? marker!.step : 'unknown');
+      });
+    }
+    this.recvSweep();
+  }
+
+  private recvStrikeRow(key: string): { attempts: number; nextAt: number; error: string | null } | undefined {
+    return this.db.prepare('SELECT attempts, next_at AS nextAt, error FROM sync_retry WHERE intent_id = ?').get(key) as
+      { attempts: number; nextAt: number; error: string | null } | undefined;
+  }
+
+  private recvAddStrike(scope: ReceiveScope, step: string): void {
+    const now = this.now();
+    const existing = this.recvStrikeRow(scope.key);
+    const alive = existing && existing.nextAt > now ? existing : undefined;
+    let docId: string | null = scope.docId;
+    if (!docId && alive?.error) {
+      try { docId = (JSON.parse(alive.error) as { docId?: string | null }).docId ?? null; } catch { /* a damaged row only loses its doc id */ }
+    }
+    if (!docId) docId = this.stagedDoc(scope);
+    let strikes = alive?.attempts ?? 0;
+    if (!alive && docId) {
+      // A new scope hash for a doc that already has strikes is an edit: it gets one more try, so one kill per edit.
+      const older = this.db.prepare(`SELECT intent_id, attempts FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND intent_id <> ?
+        AND json_extract(error, '$.senderReplicaId') = ? AND json_extract(error, '$.docId') = ? LIMIT ?`)
+        .all(RECV_RUNNING_ID, scope.key, scope.senderReplicaId, docId, RECV_SWEEP_BATCH) as Array<{ intent_id: string; attempts: number }>;
+      for (const row of older) { strikes = Math.max(strikes, Math.min(row.attempts, MAX_STALL_STRIKES - 1)); this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(row.intent_id); }
+    }
+    this.db.prepare(`INSERT INTO sync_retry VALUES (?, ?, ?, ?, ?) ON CONFLICT (intent_id) DO UPDATE SET
+      attempts = excluded.attempts, next_at = excluded.next_at, last_attempt = excluded.last_attempt, error = excluded.error`)
+      .run(scope.key, strikes + 1, now + RECV_TTL_MS, now, JSON.stringify({ senderReplicaId: scope.senderReplicaId, scopeHash: scope.scopeHash, docId, step }));
+    const total = this.db.prepare("SELECT COUNT(*) AS n FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ?").get(RECV_RUNNING_ID) as { n: number };
+    if (total.n > RECV_MAX_ROWS) {
+      this.db.prepare(`DELETE FROM sync_retry WHERE intent_id IN (SELECT intent_id FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ?
+        ORDER BY last_attempt LIMIT ?)`).run(RECV_RUNNING_ID, total.n - RECV_MAX_ROWS);
+    }
+  }
+
+  /** The doc a staged inbound transfer carries, when it is already staged. */
+  private stagedDoc(scope: ReceiveScope): string | null {
+    const row = this.db.prepare(`SELECT json_extract(header_json, '$.heads') AS heads FROM sync_transfers
+      WHERE direction = 'in' AND sender_replica_id = ? AND json_extract(header_json, '$.scopeHash') = ? LIMIT 1`).get(scope.senderReplicaId, scope.scopeHash) as { heads: string | null } | undefined;
+    try { return row?.heads ? Object.keys(JSON.parse(row.heads) as Record<string, string>)[0] ?? null : null; } catch { return null; }
+  }
+
+  /** Deletes expired strike rows, a bounded batch at most once a minute. */
+  private recvSweep(): void {
+    const now = this.now();
+    if (now - this.lastRecvSweep < RECV_SWEEP_EVERY_MS) return;
+    this.lastRecvSweep = now;
+    this.db.prepare(`DELETE FROM sync_retry WHERE intent_id IN (SELECT intent_id FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ?
+      AND next_at <= ? LIMIT ?)`).run(RECV_RUNNING_ID, now, RECV_SWEEP_BATCH);
+  }
+
+  /** Current strikes for a key (0 when none or expired) and the step that earned the newest one. */
+  recvStrikes(scope: ReceiveScope): { strikes: number; step: string } {
+    const row = this.recvStrikeRow(scope.key);
+    if (!row || row.nextAt <= this.now()) return { strikes: 0, step: '' };
+    let step = 'unknown';
+    try { step = String((JSON.parse(row.error ?? '{}') as { step?: unknown }).step ?? 'unknown'); } catch { /* keep the fixed word */ }
+    return { strikes: row.attempts, step };
+  }
+
+  /** The transfer applied or was cancelled: its strikes, and those of older versions of the same doc, are dropped. */
+  recvClearScope(scope: ReceiveScope): void {
+    this.db.prepare('DELETE FROM sync_retry WHERE intent_id = ?').run(scope.key);
+    const docId = scope.docId ?? this.stagedDoc(scope);
+    if (docId) {
+      this.db.prepare(`DELETE FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND json_extract(error, '$.senderReplicaId') = ?
+        AND json_extract(error, '$.docId') = ?`).run(RECV_RUNNING_ID, scope.senderReplicaId, docId);
+    }
+  }
+
+  /**
+   * The owner chose Sync on this computer. One doc: its strikes (and those with no known doc) are cleared. All docs: every
+   * parked key is re-armed with one strike left, so one more stall parks it again but the rest of the backlog is not held.
+   */
+  recvRevive(docId?: string): void {
+    if (docId === undefined) {
+      this.db.prepare(`UPDATE sync_retry SET attempts = ? WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND attempts >= ?`)
+        .run(MAX_STALL_STRIKES - 1, RECV_RUNNING_ID, MAX_STALL_STRIKES);
+      return;
+    }
+    this.db.prepare(`DELETE FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND (json_extract(error, '$.docId') = ? OR json_extract(error, '$.docId') IS NULL)`)
+      .run(RECV_RUNNING_ID, docId);
+  }
+
+  /** Inbound transfers this computer parked, newest first and bounded; one sender when `senderReplicaId` is given. */
+  receiverParked(senderReplicaId?: string, limit = 20): ReceiverParkedDoc[] {
+    const rows = this.db.prepare(`SELECT attempts, error FROM sync_retry WHERE intent_id LIKE 'recv:%' AND intent_id <> ? AND attempts >= ? AND next_at > ?
+      ${senderReplicaId ? "AND json_extract(error, '$.senderReplicaId') = ?" : ''} ORDER BY last_attempt DESC LIMIT ?`)
+      .all(...[RECV_RUNNING_ID, MAX_STALL_STRIKES, this.now(), ...(senderReplicaId ? [senderReplicaId] : []), Math.min(Math.max(1, limit), 100)]) as Array<{ attempts: number; error: string }>;
+    return rows.map((row) => {
+      const detail = JSON.parse(row.error) as { senderReplicaId: string; docId: string | null; step: string };
+      return { senderReplicaId: detail.senderReplicaId, docId: detail.docId ?? null, step: detail.step, strikes: row.attempts };
+    });
+  }
+
+  /**
+   * The other computer answered that it parked this doc. Only this one delivery is set aside (state blocked): the
+   * attempt `beginAttempt` counted is not held against it, and the error text matches no offline pattern, so only an
+   * owner's per-doc Sync revives it (see `retryBlockedIntents`).
+   */
+  parkForReceiver(intent: FrozenSyncIntent, error: string): void {
+    this.db.transaction(() => {
+      if (!this.db.prepare("SELECT 1 FROM sync_intents WHERE id = ? AND repo_id = ? AND state = 'pending'").get(intent.id, intent.repoId)) { this.clearStallMarker(intent.id); return; }
+      this.db.prepare("UPDATE sync_intents SET state = 'blocked', updated_at = ? WHERE id = ?").run(this.now(), intent.id);
+      const recorded = (this.db.prepare('SELECT attempts FROM sync_retry WHERE intent_id = ?').get(intent.id) as { attempts: number } | undefined)?.attempts ?? 0;
+      this.db.prepare(`INSERT INTO sync_retry VALUES (?, ?, 0, ?, ?) ON CONFLICT (intent_id) DO UPDATE SET
+        attempts = excluded.attempts, next_at = excluded.next_at, last_attempt = excluded.last_attempt, error = excluded.error`)
+        .run(intent.id, Math.max(0, recorded - 1), this.now(), boundSyncError(error));
+    });
   }
 
   /** The multi-doc phase a sync call was in when it last started and never finished; null when the last one ended cleanly. */
@@ -2324,7 +2501,7 @@ export class DesignDocSyncStore {
       const mine = queue.filter((entry) => entry.replicaId === member.replicaId);
       const errors = mine.filter((entry) => entry.lastError).sort((a, b) => (b.lastErrorAt ?? 0) - (a.lastErrorAt ?? 0));
       return { replicaId: member.replicaId, peerId: member.machineId, queueDepth: mine.length,
-        fault: diagnoseFault(errors[0]?.lastError), consent: this.consentState(local.repoId, member.replicaId),
+        fault: diagnoseFault(errors[0]?.lastError), receiverParked: this.receiverParked(member.replicaId), consent: this.consentState(local.repoId, member.replicaId),
         queuedDocs: new Set(mine.map((entry) => entry.docId)).size,
         failed: mine.filter((entry) => entry.state === 'failed').length, waiting: mine.filter((entry) => entry.state === 'waiting').length,
         oldestQueuedAt: mine.length ? Math.min(...mine.map((entry) => entry.queuedAt)) : null,

@@ -37,6 +37,25 @@ export function parkedStallError(step: string, strikes: number): string {
     'sending this doc stopped the plugin each time, so it was set aside; choose Sync on this doc to retry it';
 }
 
+/**
+ * Stored on a SENDER's delivery when the receiving computer answered that it parked this doc: applying it stopped the
+ * receiver's own worker `strikes` times in a row. Wording avoids every offline/409/5xx pattern, so the reconnect sweep
+ * never revives it; only an owner's Sync on that doc does.
+ */
+export const RECEIVER_STALL_PREFIX = 'receiver stalled';
+const RECEIVER_PARKED_PATTERN = /^receiver stalled in ([a-z0-9-]{1,32}) \(parked after (\d{1,3}) strikes\)/;
+
+export function receiverParkedError(step: string, strikes: number): string {
+  return `${RECEIVER_STALL_PREFIX} in ${stallStep(step)} (parked after ${Math.max(1, Math.floor(strikes))} strikes): ` +
+    'the other computer stopped responding while applying this doc, so it set the doc aside; choose Sync on this doc on both computers to retry it';
+}
+
+/** The step and strike count of a receiver-parked delivery error, or null for any other error text. */
+export function parseReceiverParked(message: string | null | undefined): { step: string; strikes: number } | null {
+  const match = message ? RECEIVER_PARKED_PATTERN.exec(message) : null;
+  return match ? { step: match[1]!, strikes: Number(match[2]) } : null;
+}
+
 /** The step, strike count and parked flag of a stall marker, or null for any other error text. */
 export function parseStall(message: string | null | undefined): { step: string; strikes: number; parked: boolean } | null {
   const match = message ? STALL_PATTERN.exec(message) : null;
@@ -63,6 +82,7 @@ export function classifyDelivery(message: string | null | undefined): 'waiting' 
   // An in-flight stall marker is not an error (every healthy send carries one); only a parked doc needs the owner.
   const stall = parseStall(message);
   if (stall) return stall.parked ? 'failed' : 'waiting';
+  if (parseReceiverParked(message)) return 'failed';
   return isOfflineSyncError(message) ? 'waiting' : 'failed';
 }
 
@@ -79,7 +99,7 @@ export function boundSyncError(message: string): string {
   return clean.length > MAX_SYNC_ERROR_LENGTH ? `${clean.slice(0, MAX_SYNC_ERROR_LENGTH - 1)}…` : clean;
 }
 
-export interface PeerFault { code: 'enrollment' | 'grant' | 'consent' | 'stall'; hint: string }
+export interface PeerFault { code: 'enrollment' | 'grant' | 'consent' | 'stall'; hint: string; /** The other computer, not this one, stopped. */ side?: 'receiver' }
 
 /**
  * The likely cause behind a computer's newest error, with advice. Derived from error text only: the plugin cannot see
@@ -89,6 +109,10 @@ export function diagnoseFault(message: string | null | undefined): PeerFault | n
   if (!message) return null;
   if (/^peer consent required/i.test(message)) {
     return { code: 'consent', hint: 'A private draft stays on this computer until both computers agree. Open Design Docs on the other computer and choose Sync now; the draft then sends on its own. Pairing is fine.' };
+  }
+  const receiver = parseReceiverParked(message);
+  if (receiver) {
+    return { code: 'stall', side: 'receiver', hint: `The other computer stopped responding while applying this doc (step: ${receiver.step}), so it set the doc aside and its other docs keep syncing. Choose Sync on this doc on this computer and on the other computer to retry it; if it recurs, report the step name.` };
   }
   if (parseStall(message)?.parked) {
     return { code: 'stall', hint: 'Sending this doc stopped the sync worker, so it was set aside and the other docs keep syncing. Choose Sync on this doc to retry just it; if it stalls again, keep the step name from the error and report it.' };
@@ -111,6 +135,7 @@ export function deliveryReasonCode(message: string | null | undefined): string {
   if (/^peer consent required/i.test(message)) return 'needs-consent';
   const stall = parseStall(message);
   if (stall) return stall.parked ? 'stalled' : 'sending';
+  if (parseReceiverParked(message)) return 'receiver-stalled';
   if (/enrollment changed|revoked/i.test(message)) return 'enrollment';
   return isOfflineSyncError(message) ? 'offline' : 'error';
 }

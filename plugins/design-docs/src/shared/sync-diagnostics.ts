@@ -49,6 +49,8 @@ export interface PeerDiagnostics {
   recentErrors: Array<{ docId: string; error: string; at: number; attempts: number }>;
   /** Likely cause of the newest error, with advice; null when there is no error or it is not recognised. Optional for older servers. */
   fault?: PeerFault | null;
+  /** Docs from that computer THIS computer parked after they stopped its worker repeatedly (newest first, bounded). Optional for older servers. */
+  receiverParked?: Array<{ docId: string | null; step: string; strikes: number }>;
   /** Optional for older servers. */
   consent?: PeerConsentState;
 }

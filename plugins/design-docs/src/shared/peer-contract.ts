@@ -159,6 +159,13 @@ export class PeerProtocolError extends Error {
 export const CONSENT_REQUIRED_STAGE = 'consent-required';
 
 /**
+ * Stage a receiver returns, as a normal answer, for a transfer whose handling stopped the receiver's worker repeatedly.
+ * Like the consent answer it commits normally, so the pair's grant lease is not aborted. Senders without support ignore
+ * the unknown stage and fail at the next step's schema check (never treated as applied).
+ */
+export const RECEIVER_PARKED_STAGE = 'receiver-parked';
+
+/**
  * A private draft head arrived before both computers consented. It is a normal "not yet" answer, not a protocol fault:
  * throwing it out of a commit callback would abort the pair's grant lease and reach the sender as an offline-looking 409.
  */

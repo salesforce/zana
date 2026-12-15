@@ -313,6 +313,18 @@ pairing.
   you then edit gets a new send, which counts its own stalls from the start.
   `zcc design-docs sync status <doc>` shows the step it reached. If the same doc
   stalls again, keep the step name from the message when you report it.
+- **When the other computer set a doc aside.** The same protection works on the
+  receiving side. If receiving or applying a doc stops the sync worker on the
+  other computer twice in a row, that computer stops accepting that version of the
+  doc (it never sets aside a doc it already applied) and every other doc keeps
+  syncing. On the sending computer the doc shows **Couldn't send** with
+  `receiver stalled in <step> (parked after 2 strikes)`, and the diagnostics hint
+  says the other computer stopped responding. Reconnecting or **Sync all docs now**
+  here does not retry it. Run **Sync this doc** for that doc on **both** computers:
+  the choice on the other computer clears its record, and the choice here sends
+  again. Editing the doc also gives it one more try. The other computer forgets
+  its record after about a day. Its **Peers → Diagnostics** page lists the docs it
+  has set aside, with the step. If it recurs, report the step name.
 - **Where links appear.** **Settings → Machines** lists execution machines only.
   **Settings → Peers** lists every peer link and its state (Connected, Connecting,
   or a specific reason why it cannot connect). See **Check your setup** for

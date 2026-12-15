@@ -2,14 +2,15 @@ import type { PluginPeerRequest, PluginSdkPeers, ZccPluginApi } from '@zana-ai/z
 import { negotiateProtocol, validateAppliedReceipt, validateHandshake, validateSessionOffer, validateAncestryPage,
   validateTransfer, validateChunk, validateReceiptQuery, transferQuery, validateMissing, validateManualConsent,
   type PeerHandshake, type PeerSessionOffer, type PeerSessionExpectation, type PeerTransfer } from './peer-protocol.js';
-import { DesignDocSyncStore, delivered, classifyDelivery, type DocSyncStatus, type FrozenSyncIntent } from './sync-store.js';
-import { CONSENT_REQUIRED_ERROR, boundSyncError, deliveryReasonCode } from '../shared/sync-classify.js';
+import { DesignDocSyncStore, delivered, classifyDelivery, type DocSyncStatus, type FrozenSyncIntent, type ReceiveScope } from './sync-store.js';
+import { CONSENT_REQUIRED_ERROR, MAX_STALL_STRIKES, boundSyncError, deliveryReasonCode, receiverParkedError } from '../shared/sync-classify.js';
+import { createHash } from 'node:crypto';
 import type { PeerDiagnostics, SyncQueueEntry, CompareResult } from '../shared/sync-diagnostics.js';
 
 /** What one sync pass did. `blocked` is the legacy total of everything not delivered. */
 export interface SyncSummary { attempted: number; synced: number; blocked: number; waiting: number; needsChoice: number; failed: number }
 import { MAX_PEER_CHUNK_BYTES, MAX_PEER_WINDOW_CHUNKS, PEER_CALL_TIMEOUT_MS, PEER_COMPACTION_BATCH, PEER_MIN_PROTOCOL_VERSION, PEER_PENDING_TICK_MS, PEER_PROTOCOL_VERSION } from '../shared/peer-limits.js';
-import { PeerProtocolError, ManualConsentRequiredError, CONSENT_REQUIRED_STAGE, type PeerAppliedReceipt } from '../shared/peer-contract.js';
+import { PeerProtocolError, ManualConsentRequiredError, CONSENT_REQUIRED_STAGE, RECEIVER_PARKED_STAGE, type PeerAppliedReceipt } from '../shared/peer-contract.js';
 import type { DocActor, PeerConflictChoices, PeerResolutionChoice } from '../shared/contract.js';
 
 type ReceiverFence = Pick<PluginPeerRequest, 'signal' | 'scope' | 'grantEpoch' | 'commitSync'>;
@@ -19,6 +20,19 @@ const CHUNKS_PER_HEARTBEAT_YIELD = 16;
 const MANUAL_FREEZE_PAGE_DOCS = 32;
 /** One delivery pass stops starting new docs after this long; the next tick continues with the rest. */
 const PASS_BUDGET_MS = 60_000;
+
+/** The other computer answered that it parked this transfer; the delivery is set aside, not retried. */
+class ReceiverParkedError extends PeerProtocolError {
+  constructor(step: string, strikes: number) { super('invalid', receiverParkedError(step, strikes)); this.name = 'ReceiverParkedError'; }
+}
+
+/** Throws when a receiver's reply is its "parked" answer; any other reply passes through untouched. */
+function rejectParked(reply: unknown): void {
+  const answer = reply as { stage?: unknown; step?: unknown; strikes?: unknown } | null;
+  if (answer && typeof answer === 'object' && answer.stage === RECEIVER_PARKED_STAGE) {
+    throw new ReceiverParkedError(typeof answer.step === 'string' ? answer.step : 'unknown', Number.isFinite(answer.strikes) ? Number(answer.strikes) : MAX_STALL_STRIKES);
+  }
+}
 
 /** Platform authenticates pair/capability; DD verifies store, roster and payload. */
 export class DesignDocPeerService {
@@ -143,13 +157,13 @@ export class DesignDocPeerService {
   }
 
   /** Read-only per-doc sync state for the UI. */
-  docSyncStatuses(docId?: string): DocSyncStatus[] { return this.sync.docSyncStatuses(docId); }
+  docSyncStatuses(docId?: string): DocSyncStatus[] { this.promoteReceiveMarker(); return this.sync.docSyncStatuses(docId); }
 
   /** Queued deliveries with their stored errors, per doc and computer (R1, R8). */
-  queuedDeliveries(docId?: string, limit?: number): SyncQueueEntry[] { return this.sync.queuedDeliveries(docId, limit); }
+  queuedDeliveries(docId?: string, limit?: number): SyncQueueEntry[] { this.promoteReceiveMarker(); return this.sync.queuedDeliveries(docId, limit); }
 
   /** Per computer: queue depth, oldest queued time, last errors. */
-  peerDiagnostics(): PeerDiagnostics[] { return this.sync.peerDiagnostics(); }
+  peerDiagnostics(): PeerDiagnostics[] { this.promoteReceiveMarker(); return this.sync.peerDiagnostics(); }
 
   /** Salted content hashes per doc, for diffing two computers' output; null when sync is not set up. */
   compareDocs(offset?: number, limit?: number): CompareResult | null { return this.sync.compareDocs(offset, limit); }
@@ -184,6 +198,9 @@ export class DesignDocPeerService {
       await this.freezeManualPages(docId);
       await this.yieldToHeartbeat();
       this.sync.retryBlockedIntents(docId);
+      // This computer's own receive-side strikes are cleared by the same owner action (the sender's are above).
+      this.promoteReceiveMarker();
+      this.sync.recvRevive(docId);
     } finally { this.sync.endPhase(); }
     const local = this.requireGroup();
     let awaiting = 0;
@@ -305,23 +322,26 @@ export class DesignDocPeerService {
             step('ancestry');
             for (const page of this.sync.outgoingAncestry(intent, transfer)) {
               this.requireCurrentHandshake(page, member.machineId);
-              await peers.call(member.machineId, 'ancestry', page, options);
+              rejectParked(await peers.call(member.machineId, 'ancestry', page, options));
               await this.yieldToHeartbeat();
             }
             this.requireCurrentHandshake(transfer, member.machineId);
             step('await-transfer');
             const staged = await peers.call(member.machineId, 'transfer', transfer, options) as { stage?: unknown } | null;
+            rejectParked(staged);
             // The other computer holds this draft back until its own user also chooses Sync now; hold it and say so.
             if (staged?.stage === CONSENT_REQUIRED_STAGE) throw new PeerProtocolError('invalid', CONSENT_REQUIRED_ERROR);
             const maximumWindows = Math.ceil(transfer.blobs.reduce((sum, blob) => sum + Math.ceil(blob.bytes / MAX_PEER_CHUNK_BYTES), 0) / MAX_PEER_WINDOW_CHUNKS) + 1;
             for (let window = 0; window < maximumWindows; window++) {
               this.requireCurrentHandshake(transfer, member.machineId);
               step('await-missing');
-              const missing = validateMissing(await peers.call(member.machineId, 'missing', query, options), transfer);
+              const missingReply = await peers.call(member.machineId, 'missing', query, options);
+              rejectParked(missingReply);
+              const missing = validateMissing(missingReply, transfer);
               if (!missing.chunks.length) break;
               step('chunks');
               for (const [chunkIndex, chunk] of missing.chunks.entries()) {
-                await peers.call(member.machineId, 'chunk', this.sync.outgoingChunk(transfer, chunk.blobHash, chunk.index), options);
+                rejectParked(await peers.call(member.machineId, 'chunk', this.sync.outgoingChunk(transfer, chunk.blobHash, chunk.index), options));
                 if ((chunkIndex + 1) % CHUNKS_PER_HEARTBEAT_YIELD === 0) await this.yieldToHeartbeat();
               }
               if (window === maximumWindows - 1) throw new PeerProtocolError('limit', 'missing chunk windows did not converge');
@@ -329,6 +349,7 @@ export class DesignDocPeerService {
             this.requireCurrentHandshake(transfer, member.machineId);
             step('await-apply');
             receipt = await peers.call(member.machineId, 'apply', query, options);
+            rejectParked(receipt);
           }
           catch (error) {
             // Receiver may have committed before transport lost ACK.
@@ -359,6 +380,13 @@ export class DesignDocPeerService {
           this.logDeferred(intent, applied.stage, this.settleAttempt(intent, applied.stage, marked));
         }
       } catch (error) {
+        if (error instanceof ReceiverParkedError) {
+          // Only this delivery is set aside; the sender is healthy, so no strike and no retry until the owner syncs the doc.
+          blocked++; failed++;
+          console.warn(`[design-docs] the other computer parked this delivery doc=${intent.docId}; sync that doc on both computers to retry it`);
+          this.parkDelivery(intent, error.message, marked);
+          continue;
+        }
         const message = error instanceof Error ? error.message : 'peer delivery failed';
         blocked++;
         if (classifyDelivery(message) === 'waiting') waiting++; else failed++;
@@ -405,6 +433,64 @@ export class DesignDocPeerService {
       return;
     }
     try { work(); } finally { this.sync.leaveBackgroundPhase(name); }
+  }
+
+  private parkDelivery(intent: FrozenSyncIntent, message: string, marked: boolean): void {
+    try { this.sync.parkForReceiver(intent, message); }
+    catch (failure) { this.warnOnce('recording a parked delivery failed', failure); this.settleAttempt(intent, message, marked); }
+  }
+
+  /** Turns a worker-death marker left by a previous process into a strike; never lets a database error fail the caller. */
+  private promoteReceiveMarker(): void {
+    try { this.sync.recvPromote(); } catch (error) { this.warnOnce('receive stall check skipped', error); }
+  }
+
+  /**
+   * Runs one synchronous step of an inbound request with a write-ahead marker around it (own autocommit, cleared in the
+   * same tick). A hard kill runs no finally, so the marker is what the next worker finds. A marker that cannot be written
+   * never blocks the request.
+   */
+  private recvSync<T>(scope: ReceiveScope | null, step: string, work: () => T): T {
+    const nonce = this.beginReceive(scope, step);
+    try { return work(); } finally { this.endReceive(nonce); }
+  }
+
+  /** The same marker around a fenced commit: it runs inside the worker's transaction, where a write would roll back with a kill. */
+  private async recvFenced<T>(scope: ReceiveScope | null, step: string, work: () => Promise<T>): Promise<T> {
+    const nonce = this.beginReceive(scope, step);
+    try { return await work(); } finally { this.endReceive(nonce); }
+  }
+
+  private beginReceive(scope: ReceiveScope | null, step: string): string | null {
+    if (!scope) return null;
+    try { return this.sync.recvBegin(scope, step); } catch (error) { this.warnOnce('receive stall marker skipped', error); return null; }
+  }
+
+  private endReceive(nonce: string | null): void {
+    if (!nonce) return;
+    try { this.sync.recvEnd(nonce); } catch (error) { this.warnOnce('receive stall marker release failed', error); }
+  }
+
+  /** The strike key of an inbound request from its raw header fields, before any heavy validation. Null when they are malformed. */
+  private receiveScopeOf(method: string, packet: Record<string, unknown>): ReceiveScope | null {
+    try {
+      if (method === 'ancestry') {
+        // A page has no scope hash and carries one doc's stubs: key on sender + doc + the page's first stub, never on the sender alone.
+        const first = Array.isArray(packet.stubs) ? (packet.stubs[0] as { id?: unknown } | undefined)?.id : undefined;
+        if (typeof packet.docId !== 'string' || typeof first !== 'string') return null;
+        return this.sync.receiveScope(packet.senderReplicaId, createHash('sha256').update(`${packet.docId}\0${first}`).digest('hex'), packet.docId, 'anc-');
+      }
+      const heads = packet.heads && typeof packet.heads === 'object' ? Object.keys(packet.heads as object) : [];
+      return this.sync.receiveScope(packet.senderReplicaId, packet.scopeHash, method === 'transfer' ? heads[0] ?? null : null);
+    } catch { return null; }
+  }
+
+  /** True when this computer already holds the applied receipt for the request's scope: applied work is never parked. */
+  private alreadyApplied(packet: Record<string, unknown>): boolean {
+    if (typeof packet.sessionId !== 'string' || typeof packet.scopeHash !== 'string') return false;
+    try {
+      return !!this.sync.checkpoint(String(packet.repoId), String(packet.senderReplicaId), packet.sessionId, packet.scopeHash, packet.rosterDigest as string | undefined);
+    } catch { return false; }
   }
 
   /**
@@ -461,20 +547,29 @@ export class DesignDocPeerService {
     const packet = input as Partial<PeerHandshake>;
     this.requireRosterPeer(this.requireGroup().repoId, String(packet?.senderReplicaId ?? ''), peerId);
     const expected = this.expectation(String(packet?.senderReplicaId ?? ''), fence.grantEpoch);
+    // First database operation of a new worker: a step the previous worker died in becomes a strike on its transfer.
+    this.promoteReceiveMarker();
+    const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    let scope = this.receiveScopeOf(method, raw);
+    if (scope && method !== 'cancel' && !this.alreadyApplied(raw)) {
+      const known = this.sync.recvStrikes(scope);
+      if (known.strikes >= MAX_STALL_STRIKES) return this.refuseParked(fence, peerId, expected, input, known);
+    }
     if (method === 'ancestry') {
-      const page = validateAncestryPage(input, expected, (operationId) => this.sync.operationDoc(expected.repoId, operationId));
-      const result = await fence.commitSync(() => {
+      const page = this.recvSync(scope, 'validate-ancestry', () => validateAncestryPage(input, expected, (operationId) => this.sync.operationDoc(expected.repoId, operationId)));
+      const result = await this.recvFenced(scope, 'record-stubs', () => fence.commitSync(() => {
         this.requireFence(fence);
         this.requireRosterPeer(expected.repoId, expected.remoteReplicaId, peerId);
         validateHandshake(page, this.expectation(expected.remoteReplicaId, fence.grantEpoch));
         return { stage: 'received', stubs: this.sync.recordStubs(page) };
-      });
+      }));
       this.requireCurrentRequest(page, peerId, fence);
       return result;
     }
     if (method === 'transfer') {
-      const transfer = validateTransfer(input, expected, (operationId) => this.sync.operationDoc(expected.repoId, operationId));
-      const result = await fence.commitSync(() => {
+      const transfer = this.recvSync(scope, 'validate-transfer', () => validateTransfer(input, expected, (operationId) => this.sync.operationDoc(expected.repoId, operationId)));
+      if (scope && !scope.docId) scope = this.sync.receiveScope(scope.senderReplicaId, scope.scopeHash, Object.keys(transfer.heads)[0] ?? null) ?? scope;
+      const result = await this.recvFenced(scope, 'stage-transfer', () => fence.commitSync(() => {
         this.requireFence(fence);
         this.requireRosterPeer(expected.repoId, expected.remoteReplicaId, peerId);
         validateHandshake(transfer, this.expectation(expected.remoteReplicaId, fence.grantEpoch));
@@ -489,49 +584,76 @@ export class DesignDocPeerService {
           throw error;
         }
         return { stage: 'received', scopeHash: transfer.scopeHash };
-      });
+      }));
       this.requireCurrentRequest(transfer, peerId, fence);
       return result;
     }
     if (method === 'chunk') {
-      const { packet, bytes } = validateChunk(input, expected);
-      const result = await fence.commitSync(() => {
-        this.requireFence(fence);
-        this.requireRosterPeer(expected.repoId, expected.remoteReplicaId, peerId);
-        validateHandshake(packet, this.expectation(expected.remoteReplicaId, fence.grantEpoch));
-        this.sync.stageChunk(packet, bytes);
-        return { stage: 'received', index: packet.index };
-      });
-      this.requireCurrentRequest(packet, peerId, fence);
-      return result;
+      // One marker spans validation and staging: a chunk is the most frequent request, and both halves are this chunk's work.
+      const nonce = this.beginReceive(scope, 'stage-chunk');
+      try {
+        const { packet, bytes } = validateChunk(input, expected);
+        const result = await fence.commitSync(() => {
+          this.requireFence(fence);
+          this.requireRosterPeer(expected.repoId, expected.remoteReplicaId, peerId);
+          validateHandshake(packet, this.expectation(expected.remoteReplicaId, fence.grantEpoch));
+          this.sync.stageChunk(packet, bytes);
+          return { stage: 'received', index: packet.index };
+        });
+        this.requireCurrentRequest(packet, peerId, fence);
+        return result;
+      } finally { this.endReceive(nonce); }
     }
     const query = validateReceiptQuery(input, expected);
     if (method === 'missing' || method === 'cancel') {
-      const result = await fence.commitSync(() => {
+      const result = await this.recvFenced(scope, method === 'missing' ? 'missing-chunks' : 'cancel-staging', () => fence.commitSync(() => {
         this.requireFence(fence);
         this.requireRosterPeer(expected.repoId, expected.remoteReplicaId, peerId);
         validateHandshake(query, this.expectation(expected.remoteReplicaId, fence.grantEpoch));
         if (method === 'missing') return this.sync.missingChunks(query);
         this.sync.cancelStaging(query);
         return { stage: 'cancelled' };
-      });
+      }));
+      if (method === 'cancel' && scope) this.forgetStrikes(scope);
       this.requireCurrentRequest(query, peerId, fence);
       return result;
     }
     // Assemble and verify the staged closures before the fence: the fenced commit has a fixed worker execution budget
     // and only needs to re-check authorization, the unchanged staged header, and write the atomic projection/receipt.
-    const prepared = this.sync.prepareTransfer(query);
-    const receipt = await fence.commitSync(() => {
+    const prepared = this.recvSync(scope, 'prepare-transfer', () => this.sync.prepareTransfer(query));
+    const receipt = await this.recvFenced(scope, 'apply-transfer', () => fence.commitSync(() => {
       this.requireFence(fence);
       this.requireRosterPeer(expected.repoId, expected.remoteReplicaId, peerId);
       validateHandshake(query, this.expectation(expected.remoteReplicaId, fence.grantEpoch));
       return this.sync.applyTransfer(query, prepared);
-    });
+    }));
+    // Past this point the doc is applied: nothing below is bracketed, so an applied doc can never be parked.
+    if (scope) this.forgetStrikes(scope);
     for (const docId of Object.keys(receipt.appliedHeads)) this.changed(docId);
     if (receipt.stage === 'synced') this.compactAfterSync();
     this.mutationCommitted();
     this.requireCurrentRequest(query, peerId, fence);
     return receipt;
+  }
+
+  /** A transfer applied or was cancelled: drop its strikes. A failure to do so only leaves a strike that expires on its own. */
+  private forgetStrikes(scope: ReceiveScope): void {
+    try { this.sync.recvClearScope(scope); } catch (error) { this.warnOnce('clearing receive strikes failed', error); }
+  }
+
+  /**
+   * Answers a parked transfer as a normal, non-throwing reply through a trivial fenced commit (the same shape as the
+   * consent answer), so the pair's grant lease is not aborted and nothing heavy runs. Staged chunks stay where they are.
+   */
+  private async refuseParked(fence: ReceiverFence, peerId: string, expected: PeerSessionExpectation, input: unknown, known: { strikes: number; step: string }): Promise<unknown> {
+    const result = await fence.commitSync(() => {
+      this.requireFence(fence);
+      this.requireRosterPeer(expected.repoId, expected.remoteReplicaId, peerId);
+      validateHandshake(input, this.expectation(expected.remoteReplicaId, fence.grantEpoch));
+      return { stage: RECEIVER_PARKED_STAGE, step: known.step, strikes: known.strikes };
+    });
+    this.requireCurrentRequest(input as PeerHandshake, peerId, fence);
+    return result;
   }
 
   receiptQuery(peerId: string, input: unknown, grantEpoch = 1): PeerAppliedReceipt | null {
