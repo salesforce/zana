@@ -36,7 +36,7 @@ it('drops the desktop credential before checking health or enrolling the daemon'
   await import('./enroll-entry.js');
 
   expect(fetch).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:8781/api/v1/health');
-  expect(deps.readEnrollToken).toHaveBeenCalledExactlyOnceWith('/test/data');
+  expect(deps.readEnrollToken).toHaveBeenCalledExactlyOnceWith();
   expect(deps.startEnrolledHostDaemon).toHaveBeenCalledExactlyOnceWith({
     dataDir: '/test/data', serverUrl: 'http://127.0.0.1:8781/', token: 'enroll-token'
   });

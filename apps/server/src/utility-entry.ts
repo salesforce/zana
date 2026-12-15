@@ -274,6 +274,12 @@ async function handleRuntimeMessage(message: ServerRuntimeInbound): Promise<void
         value: desktopHostEnrollment(productContext, localServerUrl) });
       return;
     }
+    if (message.operation === 'host-enroll-token') {
+      // Private Electron parent channel only: the enroll token is never served over HTTP or written for same-user readers.
+      if (!productContext) throw new Error('Desktop server is unavailable');
+      parentPort.postMessage({ type: 'result', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id: message.id, value: productContext.enrollToken });
+      return;
+    }
     if (message.operation === 'app-version') {
       parentPort.postMessage({ type: 'result', protocolVersion: SERVER_RUNTIME_PROTOCOL_VERSION, id: message.id, value: version });
     }

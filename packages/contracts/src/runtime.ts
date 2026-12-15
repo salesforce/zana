@@ -518,6 +518,7 @@ export const ServerRuntimeRequestSchema = z.discriminatedUnion('operation', [
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('library-document'), request: LibraryDocumentRequestSchema }).strict(),
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('app-version') }).strict(),
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('desktop-host-enrollment') }).strict(),
+  ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('host-enroll-token') }).strict(),
   ServerRuntimeRequestBaseSchema.extend({ operation: z.literal('projects-list') }).strict(),
   ServerRuntimeRequestBaseSchema.extend({
     operation: z.literal('projects-add'),

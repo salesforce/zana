@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { enrollDaemonHost } from './enroll.js';
 import { detectHostName, persistHostId, resolveHostId } from './identity.js';
@@ -309,13 +308,10 @@ export async function startEnrolledHostDaemon(options: {
   }
 }
 
-export function readEnrollToken(dataDir: string, env: NodeJS.ProcessEnv = process.env): string {
+/** The enroll token travels by env or private IPC only; no file is a source of truth for it. */
+export function readEnrollToken(env: NodeJS.ProcessEnv = process.env): string {
   if (env.ZCC_HOST_ENROLL_TOKEN && env.ZCC_HOST_ENROLL_TOKEN.length >= 16) {
     return env.ZCC_HOST_ENROLL_TOKEN;
   }
-  try {
-    return readFileSync(join(dataDir, 'host-enroll.token'), 'utf8').trim();
-  } catch {
-    throw new Error('host enroll token is missing (ZCC_HOST_ENROLL_TOKEN or dataDir/host-enroll.token)');
-  }
+  throw new Error('host enroll token is missing (ZCC_HOST_ENROLL_TOKEN)');
 }

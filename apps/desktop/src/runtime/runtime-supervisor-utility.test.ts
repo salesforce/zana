@@ -17,6 +17,8 @@ vi.mock('electron', () => ({
           setImmediate(() => child.emit('message', {
             type: 'ready', protocolVersion: h.pv, url: `http://127.0.0.1/${entry}`, hostId: 'host-1', instanceId: 'inst-1'
           }));
+        } else if (message.type === 'request' && message.operation === 'host-enroll-token') {
+          setImmediate(() => child.emit('message', { type: 'result', protocolVersion: h.pv, id: message.id, value: 'x'.repeat(32) }));
         } else if (message.type === 'request' && message.operation === 'desktop-host-enrollment') {
           setImmediate(() => child.emit('message', { type: 'result', protocolVersion: h.pv, id: message.id,
             value: h.proof ?? { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:8780', host: null } }));
