@@ -368,6 +368,16 @@ it('leaves E2E suite launchers to their selected Playwright specs', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+it('leaves the thread-stack E2E launcher to its Playwright specs', () => {
+  const root = mkdtempSync(join(tmpdir(), 'zcc-ci-e2e-thread-stack-'));
+  const path = 'scripts/e2e-thread-stack.mjs';
+  try {
+    mkdirSync(join(root, 'scripts'), { recursive: true });
+    writeFileSync(join(root, path), 'export const stack = 1;');
+    expect(coverageFailures(new Map([[path, new Set([1])]]), {}, root)).toEqual([]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 it('excludes Vitest setup and test harnesses while still requiring coverage for product runtime and build scripts', () => {
   const root = mkdtempSync(join(tmpdir(), 'zcc-ci-test-support-'));
   const paths = [
