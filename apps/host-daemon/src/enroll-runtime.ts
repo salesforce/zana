@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { enrollDaemonHost } from './enroll.js';
-import { detectHostName, persistHostId, resolveHostId } from './identity.js';
+import { detectHostName, persistHostId, readPersistedHostId, resolveHostId } from './identity.js';
 import { acquireDaemonLock } from './lock.js';
-import { readHostAuth, writeHostAuth, type HostDaemonAuth } from './machine-auth.js';
+import { isLocalDesktopAuth, readHostAuth, removeSupersededHostAuth, writeHostAuth, type HostDaemonAuth } from './machine-auth.js';
 import { startEnrolledHostConnection, type EnrolledHostConnection } from './server-connection.js';
 import { HostAuthenticationError, HOST_STARTUP_TIMEOUT_MS } from './server-socket.js';
 import { disposeHostFsWatcher } from './workspace-fs-watch.js';
@@ -139,29 +139,25 @@ export function assertEnrollmentSafe(options: {
     throw new Error('Machine access host mismatch');
   }
   const existing = readHostAuth(options.dataDir);
-  if (!existing || options.replaceEnrollment) return;
-  if (desktop) {
-    // A loopback address alone says nothing about server ownership. The server
-    // process launched by main must recognize this exact saved host and key.
-    let local = false;
-    try {
-      const previous = new URL(existing.serverUrl ?? '');
-      local = loopbackHost(previous.href) && previous.protocol === 'http:' && previous.pathname === '/' &&
-        !previous.username && !previous.password && !previous.search && !previous.hash;
-    } catch { /* Legacy or foreign addresses cannot establish desktop ownership. */ }
-    if (!local || existing.provenance === 'tunnel' ||
-      (existing.desktopServerId !== undefined && existing.desktopServerId !== desktop.serverInstanceId) ||
-      desktop.host?.hostId !== existing.hostId ||
-      desktop.host.hostKeyHash !== createHash('sha256').update(existing.hostKey).digest('hex')) {
-      throw new Error('Saved machine enrollment does not match this Zana server. Explicitly re-pair this machine to replace its enrollment.');
-    }
-  } else if (!existing.serverUrl || !sameEnrolledServer(existing.serverUrl, options.serverUrl, existing.provenance)) {
+  // A desktop-owned daemon never presents saved credentials: it mints a fresh key with the
+  // enroll token that only the server main launched can accept, so ownership is proven by that
+  // token and the saved key (if any) is not consulted.
+  if (!existing || options.replaceEnrollment || desktop) return;
+  if (!existing.serverUrl || !sameEnrolledServer(existing.serverUrl, options.serverUrl, existing.provenance)) {
     throw new Error('Existing machine enrollment belongs to another server; use --replace-enrollment to re-pair');
   }
   const hostId = options.hostId ?? access?.hostId;
   if (hostId && existing.hostId !== hostId) {
     throw new Error('Existing machine enrollment identity changed; use --replace-enrollment to re-pair');
   }
+}
+
+/** A desktop-owned daemon keeps its key in memory only. The E2E harness (`ZCC_E2E_HOME`, an isolated temp
+ * home that already relaxes secret storage) keeps the file so specs can act as the local host. */
+export function keepsHostKeyInMemory(
+  options: { desktopEnrollment?: DesktopHostEnrollment }, env: NodeJS.ProcessEnv = process.env
+): boolean {
+  return options.desktopEnrollment !== undefined && !env.ZCC_E2E_HOME;
 }
 
 export async function startEnrolledHostDaemon(options: {
@@ -195,7 +191,10 @@ export async function startEnrolledHostDaemon(options: {
     // Matched only through the loopback-port relaxation: the listener may be a
     // different server, so a rejection must never re-enroll over this auth.
     const loopbackRelaxedMatch = existing?.serverUrl !== undefined && trimUrl(existing.serverUrl) !== trimUrl(options.serverUrl);
-    const existingUsable = existing && !options.replaceEnrollment;
+    // Desktop-owned: mint a fresh key every launch and keep it in memory only, so no
+    // same-user reader can lift a persistent hostKey from auth.json (#1143).
+    const memoryOnlyKey = keepsHostKeyInMemory(options);
+    const existingUsable = existing && !options.replaceEnrollment && options.desktopEnrollment === undefined;
     let pendingAuth: HostDaemonAuth | undefined;
     let hostId: string;
     let connection: EnrolledHostConnection;
@@ -259,7 +258,10 @@ export async function startEnrolledHostDaemon(options: {
         serverUrl: options.serverUrl,
         token: options.token,
         connectCredential: options.connectCredential,
-        hostId: options.hostId,
+        // A local desktop auth.json without host.id would otherwise mint a new id and orphan the old host row;
+        // reuse the saved id so the server rotates that row's key and the old file can be removed.
+        hostId: options.hostId ?? (memoryOnlyKey && options.desktopEnrollment && existing && !readPersistedHostId(options.dataDir) &&
+          isLocalDesktopAuth(existing, options.desktopEnrollment.serverInstanceId) ? existing.hostId : undefined),
         hostName: options.hostName,
         instanceId,
         provenance: options.provenance ?? 'non-tunnel',
@@ -284,7 +286,9 @@ export async function startEnrolledHostDaemon(options: {
     try {
       options.signal?.throwIfAborted();
       if (pendingAuth) {
-        writeHostAuth(options.dataDir, pendingAuth);
+        // The old file's key is dead once the server rotated it; drop it rather than leave a stale secret.
+        if (memoryOnlyKey && options.desktopEnrollment) removeSupersededHostAuth(options.dataDir, pendingAuth.hostId, options.desktopEnrollment.serverInstanceId);
+        else writeHostAuth(options.dataDir, pendingAuth);
         persistHostId(options.dataDir, pendingAuth.hostId);
       }
     } catch (error) { await connection.close(); throw error; }

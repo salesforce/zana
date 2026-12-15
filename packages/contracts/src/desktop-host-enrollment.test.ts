@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DesktopHostEnrollmentSchema } from './runtime.js';
 
-const evidence = { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:41234/', host: null };
+const evidence = { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:41234/' };
 it('accepts only a direct desktop loopback listener with a persistent identity', () => {
   expect(DesktopHostEnrollmentSchema.safeParse(evidence).success).toBe(true);
   expect(DesktopHostEnrollmentSchema.safeParse({ ...evidence, serverInstanceId: 'invalid' }).success).toBe(false);

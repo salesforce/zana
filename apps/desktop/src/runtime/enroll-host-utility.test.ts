@@ -75,7 +75,7 @@ it('validates server-owned evidence before forwarding it over private IPC', asyn
   const child = new Child();
   await expect(enrollHostUtility(child, { ...input, desktopEnrollment: { serverUrl: input.serverUrl } })).rejects.toThrow();
   expect(child.postMessage).not.toHaveBeenCalled();
-  const desktopEnrollment = { serverInstanceId: hostId, serverUrl: input.serverUrl, host: null };
+  const desktopEnrollment = { serverInstanceId: hostId, serverUrl: input.serverUrl };
   const result = enrollHostUtility(child, { ...input, desktopEnrollment });
   expect(child.postMessage).toHaveBeenCalledWith(expect.objectContaining({ desktopEnrollment }));
   child.emit('message', { type: 'enrolled', protocolVersion, hostId }); await result;

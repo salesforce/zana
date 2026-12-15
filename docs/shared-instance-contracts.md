@@ -13,7 +13,7 @@ servers remain independent; joining a machine must not create another server.
 | Product instance UUID | `product-instance.json` in the product data directory | One database and associated product stores, stable across restarts |
 | Connect server ID | Existing `connect_servers` row | Address and server tunnel, bound once to a product instance |
 | Execution machine ID | `connect_machines` | One account, server and host; distinct from existing phone devices |
-| Host ID/key | Product `hosts` and isolated daemon `auth.json` | Enrolled execution runtime; inner authorization remains mandatory |
+| Host ID/key | Product `hosts`; the host key lives in the isolated daemon `auth.json` for standalone, remote and E2E hosts, and in daemon memory only (minted each launch) for the desktop-owned daemon, which persists just `host.id` | Enrolled execution runtime; inner authorization remains mandatory |
 | Daemon connection instance ID | New random ID for each daemon start | Session/reconnect identity, never the product instance UUID |
 
 Machine grants follow BB's separate machine-pair path. The short-lived inner

@@ -49,7 +49,7 @@ function setup() {
       if (message.operation === 'host-enroll-token') queueMicrotask(() => child.emit('message', { type: 'result', protocolVersion, id: message.id, value: 'test-enrollment-token-test-enrollment' }));
       if (message.operation === 'desktop-host-enrollment') queueMicrotask(() => child.emit('message', {
         type: 'result', protocolVersion, id: message.id,
-        value: { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:40101/', host: null }
+        value: { serverInstanceId: '33333333-3333-4333-8333-333333333333', serverUrl: 'http://127.0.0.1:40101/' }
       }));
       if (message.operation === 'named-checks-get' || message.operation === 'named-checks-set') queueMicrotask(() => child.emit('message', { type: 'result', protocolVersion, id: message.id, value: message.checks ?? [{ name: 'test', command: 'printf test' }] }));
     });

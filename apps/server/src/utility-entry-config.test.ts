@@ -80,7 +80,7 @@ it('refreshes plugin policy and publishes the owner config through utility-proce
       return parent.postMessage.mock.calls.find(([reply]) => reply.id === requestId)![0];
     };
     expect(await command('desktop-host-enrollment', {})).toMatchObject({ type: 'result', value: {
-      serverInstanceId: h.context.productInstanceId, serverUrl: 'http://127.0.0.1:0/', host: null
+      serverInstanceId: h.context.productInstanceId, serverUrl: 'http://127.0.0.1:0/'
     } });
     expect(await command('host-enroll-token', {})).toMatchObject({ type: 'result', value: h.context.enrollToken });
     const globalChecks = [{ name: 'test', command: 'printf global' }];

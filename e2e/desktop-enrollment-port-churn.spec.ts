@@ -12,7 +12,7 @@ async function occupy(port = 0): Promise<Server> {
 const portOf = (server: Server) => (server.address() as { port: number }).port;
 const release = (server: Server) => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 
-test('desktop preserves enrollment across occupied ports, legacy migration, and daemon restart', async ({ home }) => {
+test('desktop keeps its host identity across occupied ports, legacy migration, and daemon restart, minting a fresh key each launch', async ({ home }) => {
   test.setTimeout(180_000);
   // A private preferred port exercises the production fallback without binding
   // or stopping anything on the user's real desktop ports.
@@ -35,7 +35,11 @@ test('desktop preserves enrollment across occupied ports, legacy migration, and 
   try {
     const firstPort = await boot();
     expect(firstPort).not.toBe(preferred);
-    const originalId = auth().hostId, originalHash = keyHash(), serverId = auth().desktopServerId;
+    // The desktop daemon mints a new host key on every launch (kept in memory in production; the E2E home keeps the
+    // file so specs can read it). Identity (host id, server binding, URL) must survive; the key must rotate.
+    const originalId = auth().hostId, serverId = auth().desktopServerId;
+    let lastHash = keyHash();
+    const rotated = () => { const next = keyHash(); expect(next).not.toBe(lastHash); lastHash = next; };
     expect(serverId).toMatch(/^[a-f0-9-]{36}$/);
     await shutdown();
 
@@ -46,14 +50,15 @@ test('desktop preserves enrollment across occupied ports, legacy migration, and 
     previousPortBlocker = await occupy(firstPort);
     const secondPort = await boot();
     expect(secondPort).not.toBe(firstPort); expect(secondPort).not.toBe(preferred);
-    expect(auth().hostId).toBe(originalId); expect(keyHash()).toBe(originalHash); expect(auth().desktopServerId).toBe(serverId);
+    expect(auth().hostId).toBe(originalId); rotated(); expect(auth().desktopServerId).toBe(serverId);
     await expect(app!.window.evaluate(() => (window as any).cc.hosts.relaunchLocal())).resolves.toEqual({ ok: true });
-    expect(keyHash()).toBe(originalHash);
+    rotated();
+    expect(auth().hostId).toBe(originalId);
     await shutdown();
 
     await release(blocker); blocker = undefined;
     expect(await boot()).toBe(preferred);
-    expect(auth().hostId).toBe(originalId); expect(keyHash()).toBe(originalHash); expect(auth().desktopServerId).toBe(serverId);
+    expect(auth().hostId).toBe(originalId); rotated(); expect(auth().desktopServerId).toBe(serverId);
     expect(auth().serverUrl.replace(/\/$/, '')).toBe(`http://127.0.0.1:${preferred}`);
   } finally {
     if (app) await shutdown();
