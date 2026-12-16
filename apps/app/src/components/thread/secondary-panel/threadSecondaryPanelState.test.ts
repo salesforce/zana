@@ -27,7 +27,7 @@ import {
   activePinnedView,
   applySecondaryPanelOpenWidth,
   secondaryPanelOpenWidthPx,
-  scaleSecondaryPanelWidth,
+  secondaryPanelWidthForShare,
   secondaryPanelShowsInspectorFooter,
   setClosableTabState,
   MAX_TAB_STATE_BYTES
@@ -643,17 +643,17 @@ it('retains a local preview refresh revision through restoration and ignores mal
   }
 });
 
-describe('scaleSecondaryPanelWidth', () => {
-  it('keeps the panel share when the container grows or shrinks', () => {
-    expect(scaleSecondaryPanelWidth(600, 1200, 1800)).toBe(900);
-    expect(scaleSecondaryPanelWidth(600, 1200, 800)).toBe(400);
+describe('secondaryPanelWidthForShare', () => {
+  it('keeps the panel share as the container grows or shrinks', () => {
+    expect(secondaryPanelWidthForShare(0.5, 1800)).toBe(900);
+    expect(secondaryPanelWidthForShare(0.5, 800)).toBe(400);
   });
   it('clamps to the min and max ratio', () => {
-    expect(scaleSecondaryPanelWidth(300, 1200, 600)).toBe(288);
-    expect(scaleSecondaryPanelWidth(840, 1200, 1000)).toBe(700);
+    expect(secondaryPanelWidthForShare(0.25, 600)).toBe(288);
+    expect(secondaryPanelWidthForShare(0.9, 1000)).toBe(700);
   });
-  it('returns the width unchanged for unusable container sizes', () => {
-    expect(scaleSecondaryPanelWidth(500, 0, 900)).toBe(500);
-    expect(scaleSecondaryPanelWidth(500, 900, 0)).toBe(500);
+  it('falls back to the minimum width for unusable input', () => {
+    expect(secondaryPanelWidthForShare(0, 900)).toBe(288);
+    expect(secondaryPanelWidthForShare(0.5, 0)).toBe(288);
   });
 });
