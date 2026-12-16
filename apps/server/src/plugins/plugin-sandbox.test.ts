@@ -1,7 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -481,6 +481,102 @@ describe.runIf(process.platform === 'darwin' && existsSync(SANDBOX_EXEC))('grant
       expect(run.status, run.stderr).toBe(0);
       expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ echo: 'hi', cat: 'EPERM', writeGranted: 'ok', writeOther: 'EPERM' });
     } finally { rmSync(outside, { force: true }); }
+  });
+});
+
+// Characterisation of today's behaviour, not a requirement. Skipped only when sandbox-exec is absent (non-macOS).
+describe('swallowed denials under sandbox-exec', () => {
+  const available = process.platform === 'darwin' && existsSync(SANDBOX_EXEC);
+
+  // Plan item 7 (detecting swallowed denials): this documents the gap that detection has to close. A plugin that catches
+  // every error sees EPERM, carries on and exits 0; nothing in the exit status, stdout or stderr tells the host.
+  it('swallowed denial is invisible to the host today', async (context) => {
+    if (!available) context.skip();
+    const root = tmp();
+    const home = join(root, 'home'); const pluginRoot = join(home, 'plugin'); const dataDir = join(home, 'data'); const secret = join(home, 'secret.txt');
+    mkdirSync(pluginRoot, { recursive: true }); mkdirSync(dataDir); writeFileSync(secret, 'secret');
+    const outside = join(process.cwd(), `.sandbox-swallow-test-${process.pid}`);
+    const sock = join(root, 's.sock');
+    const listener = createServer((conn) => conn.end()); // unix socket reachable from the host: only the sandbox stops the connect
+    await new Promise<void>((done) => listener.listen(sock, done));
+    // Worker-like: every failure is caught and ignored; no log line, no rethrow, no non-zero exit.
+    const script = `
+      const fs = require('fs'), cp = require('child_process'), net = require('net');
+      const seen = {};
+      const swallow = (name, f) => { try { f(); seen[name] = 'ok'; } catch (e) { seen[name] = e.code || String(e); } };
+      swallow('read', () => fs.readFileSync(${JSON.stringify(secret)}, 'utf8'));
+      swallow('write', () => fs.writeFileSync(${JSON.stringify(outside)}, 'x'));
+      swallow('exec', () => cp.execFileSync('/bin/echo', ['hi']));
+      const done = () => { require('fs').writeSync(3, JSON.stringify(seen)); };
+      const c = net.connect(${JSON.stringify(sock)});
+      c.on('connect', () => { seen.connect = 'ok'; c.destroy(); done(); });
+      c.on('error', (e) => { seen.connect = e.code || String(e); done(); });
+      `;
+    const profile = buildPluginWorkerProfile({ pluginRoot, dataDir, homeDir: home, execPath: process.execPath, readRoots: [] });
+    const probeFile = join(root, 'seen.json');
+    const wrapped = script.replace("require('fs').writeSync(3, JSON.stringify(seen))", `require('fs').writeFileSync(${JSON.stringify(probeFile)}, JSON.stringify(seen))`);
+    const child = spawn(SANDBOX_EXEC, ['-p', profile, process.execPath, '-e', wrapped], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = ''; let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; }); child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit) => child.on('exit', (code, signal) => resolveExit({ code, signal })));
+    listener.close();
+    try {
+      // The operations really were denied (the sandbox did its job) ...
+      const seen = JSON.parse(readFileSync(probeFile, 'utf8')) as Record<string, string>;
+      expect(seen).toEqual({ read: 'EPERM', write: 'EPERM', exec: 'EPERM', connect: seen.connect });
+      // ... a unix-socket connect outside the allowed roots is not part of today's profile: network stays open, so it succeeds.
+      expect(seen.connect).toBe('ok');
+      expect(existsSync(outside)).toBe(false);
+      // ... and the host sees nothing: clean exit, no signal, empty stdout and stderr.
+      expect(exit).toEqual({ code: 0, signal: null });
+      expect(stdout).toBe('');
+      expect(stderr).toBe('');
+    } finally { rmSync(outside, { force: true }); }
+  });
+
+  // Plan item 8 (herdr design): herdr-preview declares an exception-only block, which keeps this legacy profile (no grants).
+  // These are the things it does today that the legacy profile denies if enforcement were switched on for it.
+  it('legacy profile denies exec under HOME and ~/.config / ~/.local/state writes, allows /tmp scratch, and does NOT block a HOME unix-socket connect', async (context) => {
+    if (!available) context.skip();
+    const realHome = canonicalPath(homedir());
+    const probeDir = realpathSync(mkdtempSync(join(realHome, '.zcc-s4-probe-')));
+    dirs.push(probeDir);
+    const bin = join(probeDir, 'bin'); mkdirSync(bin);
+    // Stand-ins for herdr, a python3 shim (pyenv-style) and pi, located under HOME like a user-chosen install.
+    for (const name of ['herdr', 'python3', 'pi']) { writeFileSync(join(bin, name), '#!/bin/sh\necho stub\n'); chmodSync(join(bin, name), 0o755); }
+    const sock = join(probeDir, 'herdr.sock');
+    const listener = createServer((conn) => conn.end());
+    await new Promise<void>((done) => listener.listen(sock, done));
+    const configFile = join(realHome, '.config', `.zcc-s4-probe-${process.pid}`);
+    const stateFile = join(realHome, '.local', 'state', `.zcc-s4-probe-${process.pid}`);
+    const scratch = join(tmp(), 'scratch.txt');
+    const dataDir = join(tmp(), 'data'); mkdirSync(dataDir);
+    const script = `
+      const fs = require('fs'), cp = require('child_process'), net = require('net');
+      const t = (f) => { try { f(); return 'ok'; } catch (e) { return (e.code || 'ERR') + ': ' + e.message.split('\\n')[0]; } };
+      const out = {};
+      for (const name of ['herdr', 'python3', 'pi']) out['exec ' + name] = t(() => cp.execFileSync(${JSON.stringify(bin)} + '/' + name));
+      out.writeConfig = t(() => fs.writeFileSync(${JSON.stringify(configFile)}, 'x'));
+      out.writeState = t(() => fs.writeFileSync(${JSON.stringify(stateFile)}, 'x'));
+      out.writeTmp = t(() => fs.writeFileSync(${JSON.stringify(scratch)}, 'x'));
+      const c = net.connect(${JSON.stringify(sock)});
+      c.on('connect', () => { out.connect = 'ok'; c.destroy(); fs.writeFileSync(${JSON.stringify(join(dataDir, 'out.json'))}, JSON.stringify(out)); });
+      c.on('error', (e) => { out.connect = (e.code || 'ERR') + ': ' + e.message; fs.writeFileSync(${JSON.stringify(join(dataDir, 'out.json'))}, JSON.stringify(out)); });`;
+    // The runtime lives under HOME (nvm); its install dir is a read root, as the real launcher adds the runtime's roots.
+    const profile = buildPluginWorkerProfile({ pluginRoot: probeDir, dataDir, homeDir: realHome, execPath: process.execPath, readRoots: [join(process.execPath, '..', '..')] });
+    const run = spawnSync(SANDBOX_EXEC, ['-p', profile, process.execPath, '-e', script], { encoding: 'utf8' });
+    listener.close();
+    try {
+      expect(run.status, run.stderr).toBe(0);
+      const out = JSON.parse(readFileSync(join(dataDir, 'out.json'), 'utf8')) as Record<string, string>;
+      for (const name of ['herdr', 'python3', 'pi']) expect(out[`exec ${name}`], name).toMatch(/^EPERM/);
+      expect(out.writeConfig).toMatch(/^EPERM/);
+      expect(out.writeState).toMatch(/^EPERM/);
+      expect(out.writeTmp).toBe('ok');
+      // Observed on macOS: network stays open in the legacy profile and the HOME read deny does not cover connect(2), so the socket works.
+      expect(out.connect).toBe('ok');
+      console.info('herdr-shape observations', JSON.stringify(out));
+    } finally { rmSync(configFile, { force: true }); rmSync(stateFile, { force: true }); }
   });
 });
 
