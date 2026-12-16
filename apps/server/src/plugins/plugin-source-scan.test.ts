@@ -82,6 +82,30 @@ describe('analyseSource', () => {
     expect(scan(src).some((f) => f.declared)).toBe(false);
   });
 
+  it('fs: a read grant does not cover a write; a write grant covers both; copy and rename check their destination', () => {
+    const readOnly = { fs: { read: ['/srv/config'] } };
+    expect(scan(`writeFileSync('/srv/config/s.json', 'x')`, readOnly)).toMatchObject([{ capability: 'fs', declared: false, detail: 'writes /srv/config/s.json' }]);
+    expect(scan(`readFileSync('/srv/config/s.json')`, readOnly)).toMatchObject([{ capability: 'fs', declared: true }]);
+    expect(scan(`rmSync('/srv/config/s.json')`, readOnly)[0]).toMatchObject({ declared: false });
+    const writable = { fs: { write: ['/srv/out'] } };
+    expect(scan(`writeFileSync('/srv/out/a', 'x'); readFileSync('/srv/out/a')`, writable).map((f) => f.declared)).toEqual([true, true]);
+    expect(scan(`copyFileSync('/srv/config/a', '/srv/config/b')`, readOnly).map((f) => [f.detail, f.declared])).toEqual([['touches /srv/config/a', true], ['writes /srv/config/b', false]]);
+    expect(scan(`renameSync('/srv/out/a', '/srv/out/b')`, writable).every((f) => f.declared)).toBe(true);
+    expect(scan(`openSync('/srv/config/a', 'w')`, readOnly)[0]).toMatchObject({ declared: false });
+    expect(scan(`openSync('/srv/config/a', 'r')`, readOnly)[0]).toMatchObject({ declared: true });
+  });
+
+  it('exec: direct-execution calls keep the whole path (spaces included); shell calls take the first word', () => {
+    const grants = { exec: ['/opt/My Tools/gh'] };
+    expect(scan(`import { execFile } from 'node:child_process'; execFile('/opt/My Tools/gh', ['api', 'user']);`, grants).filter((f) => f.detail.startsWith('execFile'))).toMatchObject([{ declared: true }]);
+    expect(scan(`import { exec } from 'node:child_process'; exec('/opt/My Tools/gh api user');`, grants).filter((f) => f.detail.startsWith('exec('))).toMatchObject([{ declared: false, detail: 'exec("/opt/My")' }]);
+  });
+
+  it('an exception beside grants does not excuse undeclared use; an exception alone does', () => {
+    expect(scan(`fetch('https://example.com')`, { exception: 'Needs special access', net: false })).toMatchObject([{ declared: false }]);
+    expect(scan(`fetch('https://example.com')`, { exception: 'Needs special access' })).toMatchObject([{ declared: true }]);
+  });
+
   it('dedupes repeated detail on one line and reports relative specifiers', () => {
     const out = analyseSource(`import './a.mjs'; export * from './b.mjs'; fetch(1); fetch(2);`, 'x', undefined, HOME);
     expect([...out.relativeSpecifiers].sort()).toEqual(['./a.mjs', './b.mjs']);
@@ -136,6 +160,7 @@ describe('scanPluginSource', () => {
     const findings = await scanPluginSource(dir, undefined);
     expect(findings).toMatchObject([{ file: 'server.mjs', capability: 'dynamic-code', declared: false }]);
     expect((await scanPluginSource(dir, { exception: 'x' }))[0]?.declared).toBe(true);
+    expect((await scanPluginSource(dir, { exception: 'x', net: false }))[0]?.declared).toBe(false);
   });
 
   it('stops at the file limit with an undeclared finding', async () => {

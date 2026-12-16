@@ -18,14 +18,20 @@ export function PluginSandboxAccess({ plugin }: { plugin: PluginAppEntry }) {
   if (access.exec.length) rows.push({ label: 'Run programs', value: join(access.exec) });
   if (access.env.length) rows.push({ label: 'Environment variables', value: join(access.env) });
   if (access.envFrom?.length) rows.push({ label: 'Filled by Zana before start', value: join(access.envFrom) });
+  const mode = plugin.sandbox?.mode;
   if (access.declaresGrants) {
     rows.push({
       label: 'Network',
       value: access.net
         ? `Allowed${access.netHosts.length ? `; says it talks to ${join(access.netHosts)} (not enforced)` : ''}`
-        : 'Blocked'
+        : mode === 'enforced' ? 'Blocked' : 'Blocked when the sandbox is on'
     });
   }
+  // What is declared is not always what is enforced: the sandbox is off by default and unavailable on some machines.
+  const state = mode === 'enforced' ? 'On: the access above is enforced'
+    : mode === 'unavailable' ? `Unavailable on this machine${plugin.sandbox?.reason ? ` (${plugin.sandbox.reason})` : ''}: the access above is declared, not enforced`
+    : 'Off: the access above is declared, not enforced';
+  rows.unshift({ label: 'Sandbox', value: state });
   return (
     <section className="ext-plugin-section" data-testid="plugin-sandbox-access">
       <h3>Sandbox access</h3>

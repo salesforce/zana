@@ -1,8 +1,9 @@
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isWithin } from '@zana-ai/zcc-path-confine';
 import type { PluginSandboxGrants } from '@zana-ai/zcc-domain';
+import { declaresSandboxGrants } from './plugin-sandbox.js';
 
 /**
  * Static scan for plugin worker code that reaches beyond its declared `zcc.sandbox` grants (H7 S6, #1150). It runs
@@ -27,8 +28,10 @@ import type { PluginSandboxGrants } from '@zana-ai/zcc-domain';
  * `declared` is true when grants cover it: exec when the literal command's basename is in `grants.exec` (a non-literal
  * command is covered by any non-empty `exec`); net when `grants.net === true`; fs when the literal sits under a granted
  * root (`~/` is expanded), a home lookup is covered by any granted root under home. `dynamic-code` and `addon` have no
- * grant and are never declared. An exception-only block (`exception` set) keeps the legacy profile, so every finding
- * counts as declared. No block at all means nothing is declared.
+ * grant and are never declared. An exception-only block (`exception` set and no grant field) keeps the legacy profile, so
+ * every finding counts as declared; a block that declares grants is checked against them even with an `exception` beside
+ * them. fs reads are covered by `fs.read` or `fs.write` roots, fs writes only by `fs.write` roots. No block at all means
+ * nothing is declared (callers decide whether to scan at all).
  *
  * KNOWN MISSES (by design, not fixable without full data flow): aliased or computed names (`const s = cp['spa'+'wn']`,
  * `const { spawn: run } = ...`, `globalThis['ev'+'al']`), paths built at runtime (`join(root, '..', '..')`, env-derived
@@ -144,7 +147,19 @@ function closeParen(code: string, open: number): number {
   return code.length;
 }
 
+/** A block that only explains an exception keeps the legacy profile; one that declares any grant is held to it. Same predicate as the sandbox launch. */
+const isExceptionOnly = (grants: PluginSandboxGrants | undefined): boolean => grants?.exception !== undefined && !declaresSandboxGrants(grants);
+
 const expandHome = (path: string, home: string) => path === '~' ? home : path.startsWith('~/') ? join(home, path.slice(2)) : path;
+
+/** The literal second argument of a call whose first argument is the string literal opening at `quoteAt`, if there is one. */
+function secondLiteralArg(code: string, src: string, quoteAt: number): string | undefined {
+  const close = code.indexOf(code[quoteAt]!, quoteAt + 1);
+  if (close < 0) return undefined;
+  const rest = code.slice(close + 1);
+  const comma = rest.match(/^\s*,\s*(['"`])/u);
+  return comma ? literalAt(src, close + 1 + comma[0].length - 1) : undefined;
+}
 
 export interface SourceAnalysis { findings: Finding[]; relativeSpecifiers: string[] }
 
@@ -153,9 +168,10 @@ export function analyseSource(src: string, file: string, grants: PluginSandboxGr
   const code = blankNonCode(src);
   const starts = [0];
   for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1);
-  const legacy = grants?.exception !== undefined;
+  const legacy = isExceptionOnly(grants);
   const execNames = new Set((grants?.exec ?? []).map((entry) => basename(entry)));
-  const roots = [...grants?.fs?.read ?? [], ...grants?.fs?.write ?? []].map((entry) => expandHome(entry, home));
+  const writeRoots = (grants?.fs?.write ?? []).map((entry) => expandHome(entry, home));
+  const readRoots = [...(grants?.fs?.read ?? []).map((entry) => expandHome(entry, home)), ...writeRoots];
   const findings: Finding[] = [];
   const relativeSpecifiers: string[] = [];
   const seen = new Set<string>();
@@ -210,7 +226,8 @@ export function analyseSource(src: string, file: string, grants: PluginSandboxGr
     if (!execBound || (m[2] && /\bBun\s*$/u.test(code.slice(Math.max(0, m.index - 8), m.index)))) continue;
     const lead = code.slice(open + 1).search(/\S/u);
     const cmd = lead < 0 ? undefined : literalAt(src, open + 1 + lead);
-    const bin = cmd === undefined ? undefined : cmd.trim().split(/\s+/u)[0];
+    // spawn, execFile and fork take one executable path (spaces included); only exec and execSync run a shell command line.
+    const bin = cmd === undefined ? undefined : name === 'exec' || name === 'execSync' ? cmd.trim().split(/\s+/u)[0] : cmd.trim();
     const covered = bin === undefined ? execDeclaredBlanket : execNames.has(basename(bin));
     add(m.index, 'exec', covered, bin === undefined ? `${name}() with a non-literal command` : `${name}(${JSON.stringify(bin)})`);
   }
@@ -227,15 +244,28 @@ export function analyseSource(src: string, file: string, grants: PluginSandboxGr
   for (const m of code.matchAll(/(?<![.\w$])(?:new\s+)?Function\s*\(/gu)) add(m.index, 'dynamic-code', false, 'calls the Function constructor');
 
   // fs outside the plugin root and data dir.
-  const fsCall = /(?<![\w$])(?:readFile|readFileSync|writeFile|writeFileSync|appendFile|appendFileSync|createReadStream|createWriteStream|readdir|readdirSync|stat|statSync|lstat|lstatSync|mkdir|mkdirSync|rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|open|openSync|access|accessSync|existsSync|opendir|opendirSync|realpath|realpathSync|symlink|symlinkSync|chmod|chmodSync|utimes|watch|readlink|readlinkSync)\s*\(\s*(['"`])/gu;
-  for (const m of code.matchAll(fsCall)) {
-    const literal = literalAt(src, m.index + m[0].length - 1);
-    if (literal === undefined || !(literal.startsWith('/') || literal === '~' || literal.startsWith('~/'))) continue;
+  const fsCall = /(?<![\w$])(readFile|readFileSync|writeFile|writeFileSync|appendFile|appendFileSync|createReadStream|createWriteStream|readdir|readdirSync|stat|statSync|lstat|lstatSync|mkdir|mkdirSync|rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|open|openSync|access|accessSync|existsSync|opendir|opendirSync|realpath|realpathSync|symlink|symlinkSync|chmod|chmodSync|utimes|watch|readlink|readlinkSync)\s*\(\s*(['"`])/gu;
+  const covered = (abs: string, access: 'read' | 'write') => (access === 'write' ? writeRoots : readRoots).some((root) => isWithin(abs, root));
+  const checkFs = (index: number, literal: string, access: 'read' | 'write') => {
+    if (!(isAbsolute(literal) || literal === '~' || literal.startsWith('~/'))) return;
     const abs = expandHome(literal, home);
-    if (SCRATCH_PREFIXES.some((prefix) => abs === prefix || abs.startsWith(`${prefix}/`))) continue;
-    add(m.index, 'fs', roots.some((root) => abs === root || abs.startsWith(`${root}/`)), `touches ${literal}`);
+    if (SCRATCH_PREFIXES.some((prefix) => abs === prefix || abs.startsWith(`${prefix}/`))) return;
+    add(index, 'fs', covered(abs, access), `${access === 'write' ? 'writes' : 'touches'} ${literal}`);
+  };
+  for (const m of code.matchAll(fsCall)) {
+    const quoteAt = m.index + m[0].length - 1;
+    const literal = literalAt(src, quoteAt);
+    if (literal === undefined) continue;
+    const op = m[1]!;
+    const second = secondLiteralArg(code, src, quoteAt);
+    // The first argument is the source for rename (it is removed), copy and symlink targets; writes need `fs.write`.
+    const opensForWrite = (op === 'open' || op === 'openSync') && second !== undefined && /[wa+]/u.test(second);
+    const writesFirst = /^(?:write|append|createWrite|mkdir|rm|rmdir|unlink|rename|chmod|utimes)/u.test(op) || opensForWrite;
+    checkFs(m.index, literal, writesFirst ? 'write' : 'read');
+    if (/^(?:rename|copyFile|cp)/u.test(op) && second !== undefined) checkFs(m.index, second, 'write');
+    if (/^symlink/u.test(op) && second !== undefined) checkFs(m.index, second, 'write');
   }
-  const underHome = roots.some((root) => root === home || root.startsWith(`${home}/`));
+  const underHome = [...readRoots, ...writeRoots].some((root) => isWithin(root, home));
   for (const m of code.matchAll(/(?<![.\w$])homedir\s*\(|\bos\s*\.\s*homedir\s*\(|\bprocess\s*\.\s*env\s*\.\s*(?:HOME|USERPROFILE)\b/gu)) {
     add(m.index, 'fs', underHome, 'reads the home directory');
   }
@@ -305,7 +335,7 @@ export async function scanPluginSource(root: string, grants: PluginSandboxGrants
       if ((await stat(file)).size > MAX_FILE_BYTES) throw new Error('too large');
       text = await readFile(file, 'utf8');
     } catch {
-      findings.push({ file: rel, line: 1, capability: 'dynamic-code', declared: grants?.exception !== undefined, detail: 'unscanned: file unreadable or over 2 MiB' });
+      findings.push({ file: rel, line: 1, capability: 'dynamic-code', declared: isExceptionOnly(grants), detail: 'unscanned: file unreadable or over 2 MiB' });
       continue;
     }
     const result = analyseSource(text, rel, grants);

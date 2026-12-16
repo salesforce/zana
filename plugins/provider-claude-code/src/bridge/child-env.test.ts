@@ -25,6 +25,18 @@ describe("claudeChildEnv", () => {
     expect(env).toEqual({ PATH: "/usr/bin", GIT_CONFIG_PARAMETERS: "x" });
   });
 
+  it("passes common tool-family variables and still withholds secret-looking names inside them", () => {
+    const report = claudeChildEnvReport({
+      PATH: "/usr/bin", KUBECONFIG: "/k", DOCKER_HOST: "unix:///d", VIRTUAL_ENV: "/v", PYTHONPATH: "/p", CONDA_PREFIX: "/c",
+      HOMEBREW_PREFIX: "/opt/homebrew", PYENV_ROOT: "/py", JAVA_TOOL_OPTIONS: "-Xmx1g", GOFLAGS: "-mod=mod",
+      KUBE_TOKEN: "t", DOCKER_AUTH_CONFIG: "{}", PYTHON_KEYRING_PASSWORD: "p",
+    });
+    expect(Object.keys(report.env).sort()).toEqual([
+      "CONDA_PREFIX", "DOCKER_HOST", "GOFLAGS", "HOMEBREW_PREFIX", "JAVA_TOOL_OPTIONS", "KUBECONFIG", "PATH", "PYENV_ROOT", "PYTHONPATH", "VIRTUAL_ENV",
+    ]);
+    expect(report.withheld).toEqual(["DOCKER_AUTH_CONFIG", "KUBE_TOKEN", "PYTHON_KEYRING_PASSWORD"]);
+  });
+
   it("matches names case-insensitively and keeps original key casing", () => {
     expect(claudeChildEnv({ Path: "C:\\x", SystemRoot: "C:\\Windows" })).toEqual({ Path: "C:\\x", SystemRoot: "C:\\Windows" });
   });

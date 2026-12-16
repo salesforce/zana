@@ -14,6 +14,21 @@ describe('resolvePluginEnvFrom', () => {
     expect(calls).toEqual([{ file: '/bin/gh', args: ['auth', 'token', '--hostname', 'github.com'] }]);
   });
 
+  it('on Windows splits PATH on ";", tries PATHEXT and skips the POSIX fallback directories', async () => {
+    const calls: string[] = [];
+    const seen: string[] = [];
+    const result = await resolvePluginEnvFrom([{ name: 'GH_TOKEN', command: 'gh' }], {
+      platform: 'win32', source: { Path: 'C:\\Program Files\\GitHub CLI;C:\\Windows', PATHEXT: '.COM;.EXE' },
+      exists: (path) => { seen.push(path); return path === 'C:\\Program Files\\GitHub CLI\\gh.exe'; },
+      run: async (file) => { calls.push(file); return 'gho_win\n'; }
+    });
+    expect(result).toEqual({ env: { GH_TOKEN: 'gho_win' }, skipped: [] });
+    expect(calls).toEqual(['C:\\Program Files\\GitHub CLI\\gh.exe']);
+    expect(seen.some((path) => path.startsWith('/opt/homebrew'))).toBe(false);
+    const missing = await resolvePluginEnvFrom([{ name: 'GH_TOKEN', command: 'gh' }], { platform: 'win32', source: { PATH: 'C:\\Windows' }, exists: () => false, run: async () => 'x' });
+    expect(missing.skipped).toEqual(['GH_TOKEN: gh not found']);
+  });
+
   it('keeps a value the server environment already sets, without running the command', async () => {
     let ran = false;
     const result = await resolvePluginEnvFrom([{ name: 'GH_TOKEN', command: 'gh' }], { source: { PATH: '/bin', GH_TOKEN: 'from-env' }, exists: found, run: async () => { ran = true; return 'x'; } });

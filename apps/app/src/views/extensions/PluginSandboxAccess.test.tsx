@@ -7,9 +7,9 @@ import type { PluginAppEntry } from '@zana-ai/zcc-domain/product';
 import { PluginSandboxAccess } from './PluginSandboxAccess.js';
 
 afterEach(cleanup);
-const plugin = (sandboxAccess?: PluginAppEntry['sandboxAccess']): PluginAppEntry => ({
+const plugin = (sandboxAccess?: PluginAppEntry['sandboxAccess'], sandbox?: PluginAppEntry['sandbox']): PluginAppEntry => ({
   id: 'hello', name: 'Hello', icon: 'Puzzle', description: '', enabled: true, provenance: 'direct', status: 'running', sourceKind: 'builtin', projectTab: undefined, appUrl: null, skillNames: [], mcpServers: [], cliNames: [],
-  ...(sandboxAccess ? { sandboxAccess } : {})
+  ...(sandboxAccess ? { sandboxAccess } : {}), ...(sandbox ? { sandbox } : {})
 } as unknown as PluginAppEntry);
 const base = { declaresGrants: true, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], dropped: [] };
 
@@ -26,9 +26,19 @@ describe('PluginSandboxAccess', () => {
     expect(screen.getByText('gh')).toBeTruthy();
     expect(screen.getByText('GH_HOST')).toBeTruthy();
     expect(screen.getByText('GH_TOKEN <- gh auth token')).toBeTruthy();
-    expect(screen.getByText('Blocked')).toBeTruthy();
+    expect(screen.getByText('Blocked when the sandbox is on')).toBeTruthy();
+    expect(screen.getByText('Off: the access above is declared, not enforced')).toBeTruthy();
     expect(screen.queryByTestId('plugin-sandbox-dropped')).toBeNull();
     expect(screen.queryByRole('note')).toBeNull();
+  });
+  it('says Blocked only when the sandbox is enforced, and explains an unavailable backend', () => {
+    const { unmount } = render(<PluginSandboxAccess plugin={plugin(base, { mode: 'enforced' })} />);
+    expect(screen.getByText('Blocked')).toBeTruthy();
+    expect(screen.getByText('On: the access above is enforced')).toBeTruthy();
+    unmount();
+    render(<PluginSandboxAccess plugin={plugin(base, { mode: 'unavailable', reason: 'bubblewrap cannot create a sandbox here' })} />);
+    expect(screen.getByText('Blocked when the sandbox is on')).toBeTruthy();
+    expect(screen.getByText(/Unavailable on this machine \(bubblewrap cannot create a sandbox here\): the access above is declared, not enforced/u)).toBeTruthy();
   });
   it('says declared hosts are not enforced when network is allowed', () => {
     render(<PluginSandboxAccess plugin={plugin({ ...base, net: true, netHosts: ['api.github.com'] })} />);
@@ -41,7 +51,7 @@ describe('PluginSandboxAccess', () => {
   it('shows only the reason, with no network claim, for an exception-only block', () => {
     render(<PluginSandboxAccess plugin={plugin({ ...base, declaresGrants: false, exception: 'Runs agent CLIs' })} />);
     expect(screen.getByRole('note').textContent).toContain('Runs agent CLIs');
-    expect(screen.queryByText('Blocked')).toBeNull();
+    expect(screen.queryByText(/^Blocked/u)).toBeNull();
     expect(screen.queryByText('Network')).toBeNull();
   });
   it('shows the exception reason and every refused entry', () => {

@@ -11,7 +11,7 @@ export function MachineEnvironmentSettings() {
   const [selected, setSelected] = useState<string>();
   const hostId = selected ?? primaryHost(hosts)?.id;
   const host = hosts.find((item) => item.id === hostId);
-  return <Section searchId="harness.environment" anchorId="harness-environment" title="API keys and environment" help="Save variables for chat providers and terminals on one machine. Credentials are never forwarded to your other machines. Secrets such as GH_TOKEN are not passed to a provider from the Zana app environment environment; add them here to pass them through.">
+  return <Section searchId="harness.environment" anchorId="harness-environment" title="API keys and environment" help="Save variables for chat providers and terminals on one machine. Credentials are never forwarded to your other machines. Secrets such as GH_TOKEN are not passed to a provider from the Zana app environment; add them here to pass them through.">
     <div className="machine-env" aria-label="API keys and environment">
       <label className="machine-env-machine">Machine <PopoverPicklist
           ariaLabel="Environment machine"

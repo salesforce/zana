@@ -593,6 +593,7 @@ describe.skipIf(process.platform === 'win32')('sandbox access description', () =
     expect(access).not.toHaveProperty('exception');
   });
   it('passes an exception through and defaults net to false', () => {
+    expect(describeSandboxAccess({ fs: { read: ['~/.config/gh'] }, exec: ['gh'] }, [], 'win32').dropped).toEqual([]);
     expect(describeSandboxAccess({ exception: 'Runs a downloaded binary' }, [])).toEqual({
       declaresGrants: false, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], envFrom: [], exception: 'Runs a downloaded binary', dropped: []
     });

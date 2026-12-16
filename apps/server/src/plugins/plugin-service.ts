@@ -2358,11 +2358,17 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     return materialize({ kind: 'git', url: git.url, spec, selector }, { kind: 'git', url: git.url, selector, subdir: git.subdir });
   }
 
-  /** H7 S6: refuse a local folder whose server code uses exec, fs, net, dynamic code or native addons its `zcc.sandbox` block does not declare. */
+  /**
+   * H7 S6: refuse a local folder whose server code uses exec, fs, net, dynamic code or native addons its `zcc.sandbox` block does not declare.
+   * A plugin with no block keeps the legacy profile and is not checked here (enforcement is off by default and an existing local
+   * plugin must still install); `pnpm lint:plugin-sandbox` holds repository plugins to the stricter bar.
+   */
   async function assertSourceWithinGrants(path: string): Promise<void> {
     const rootDir = resolve(path);
     if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) return; // materialize reports the bad path
-    const undeclared = undeclaredFindings(await scanPluginSource(rootDir, loadManifestFromDir(rootDir).sandbox));
+    const sandbox = loadManifestFromDir(rootDir).sandbox;
+    if (sandbox === undefined) return;
+    const undeclared = undeclaredFindings(await scanPluginSource(rootDir, sandbox));
     if (undeclared.length === 0) return;
     const shown = undeclared.slice(0, 20).map((finding) => `  ${formatFinding(finding)}`).join('\n');
     const more = undeclared.length > 20 ? `\n  ... and ${undeclared.length - 20} more` : '';

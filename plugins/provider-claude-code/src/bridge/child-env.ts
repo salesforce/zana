@@ -30,7 +30,14 @@ const OWN_PREFIXES = [
   "LC_", "XDG_", "PROGRAMFILES", "ANTHROPIC_", "CLAUDE_", "CLAUDECODE", "AWS_", "GOOGLE_", "GCLOUD_", "CLOUDSDK_",
   "CLOUD_ML_", "VERTEX_", "AZURE_", "OTEL_", "MCP_", "BASH_", "ZCC_", "BB_",
 ];
-const TOOL_PREFIXES = ["GIT_", "GCM_", "NPM_CONFIG_", "PNPM_", "COREPACK_", "NVM_", "VOLTA_"];
+// Tool families the CLI's Bash tools rely on (kubectl, docker, python, go, java, version managers). Secret-looking names inside
+// a family (for example KUBE_TOKEN) are still withheld and reported.
+const TOOL_PREFIXES = [
+  "GIT_", "GCM_", "NPM_CONFIG_", "PNPM_", "COREPACK_", "NVM_", "VOLTA_",
+  "KUBE", "DOCKER_", "PYTHON", "VIRTUAL_ENV", "CONDA_", "PYENV_", "PIPX_", "UV_", "POETRY_", "HOMEBREW_", "ASDF_", "MISE_",
+  "RBENV_", "RUBY", "SDKMAN_", "GRADLE_", "MAVEN_", "M2_", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "GOFLAGS", "GOPROXY",
+  "GOPRIVATE", "GONOSUMDB", "GOMODCACHE", "GOCACHE", "GOBIN", "CARGO_", "RUSTFLAGS", "DENO_", "BUN_",
+];
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|_AUTH(?:$|_|TOKEN)|PRIVATE_?KEY)/u;
 const NON_SECRET_NAMES = new Set(["GCM_CREDENTIAL_STORE", "GCM_CREDENTIAL_CACHE_OPTIONS", "NPM_CONFIG_AUTH_TYPE"]);
 /** Zana host and server credentials that never belong in an agent process. */

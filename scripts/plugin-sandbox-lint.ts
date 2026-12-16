@@ -1,6 +1,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { declaresSandboxGrants } from '../apps/server/src/plugins/plugin-sandbox.js';
 import { scanPluginSource, type Finding, type SourceCapability } from '../apps/server/src/plugins/plugin-source-scan.js';
 
 /**
@@ -39,7 +40,7 @@ export async function lintPlugins(root: string): Promise<PluginLintResult[]> {
     try { pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')); } catch { continue; }
     if (!pkg.zcc) continue;
     const sandbox = pkg.zcc.sandbox;
-    const block = sandbox === undefined ? 'none' : typeof sandbox.exception === 'string' ? 'exception' : 'grants';
+    const block = sandbox === undefined ? 'none' : declaresSandboxGrants(sandbox as never) ? 'grants' : typeof sandbox.exception === 'string' ? 'exception' : 'grants';
     const findings = await scanPluginSource(dir, sandbox as never);
     const failures = findings.filter((f) => !f.declared && !ACCEPTED.has(`${entry.name}:${f.file}:${f.capability}`)
       && (block !== 'none' || STRICT_WITHOUT_BLOCK.has(f.capability)));

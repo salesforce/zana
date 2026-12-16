@@ -373,6 +373,9 @@ describe('PluginAppSnapshotSchema sandbox access', () => {
     expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: access }).success).toBe(true);
     expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, exception: 'why', dropped: ['/: too broad'] } }).success).toBe(true);
     expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, envFrom: ['GH_TOKEN <- gh auth token'] } }).success).toBe(true);
+    const longest = `${'N'.repeat(64)} <- ${'c'.repeat(64)} ${Array.from({ length: 8 }, () => 'a'.repeat(200)).join(' ')}`;
+    expect(longest.length).toBeGreaterThan(512);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, envFrom: [longest] } }).success).toBe(true);
     expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, envFrom: Array.from({ length: 9 }, () => 'A <- b') } }).success).toBe(false);
   });
   it('rejects a missing field, an extra key and an oversized list', () => {

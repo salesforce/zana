@@ -113,14 +113,15 @@ export function declaresSandboxGrants(declared: PluginSandboxGrants | undefined)
   return declared !== undefined && (declared.fs !== undefined || declared.net !== undefined || declared.netHosts !== undefined || declared.exec !== undefined || declared.env !== undefined || declared.envFrom !== undefined);
 }
 
-export function describeSandboxAccess(declared: PluginSandboxGrants, denyReadRoots: readonly string[]) {
+export function describeSandboxAccess(declared: PluginSandboxGrants, denyReadRoots: readonly string[], platform: NodeJS.Platform = osPlatform()) {
   return {
     declaresGrants: declaresSandboxGrants(declared),
     fsRead: [...declared.fs?.read ?? []], fsWrite: [...declared.fs?.write ?? []], net: declared.net === true,
     netHosts: [...declared.netHosts ?? []], exec: [...declared.exec ?? []], env: [...declared.env ?? []],
     envFrom: (declared.envFrom ?? []).map((entry) => `${entry.name} <- ${[entry.command, ...entry.args ?? []].join(' ')}`),
     ...(declared.exception ? { exception: declared.exception } : {}),
-    dropped: resolveSandboxGrants(declared, { denyReadRoots }).dropped
+    // The resolver is POSIX-only (`/`, `:`). Windows has no sandbox backend, so there is nothing it would refuse; do not list every grant as refused.
+    dropped: platform === 'win32' ? [] : resolveSandboxGrants(declared, { denyReadRoots }).dropped
   };
 }
 

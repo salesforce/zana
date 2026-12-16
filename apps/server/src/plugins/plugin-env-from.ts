@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import type { PluginSandboxEnvFrom } from '@zana-ai/zcc-domain';
 import { isDeniedPluginEnvName, legacyServerEnv } from './plugin-env.js';
 
@@ -33,19 +33,23 @@ export interface EnvFromResult {
  */
 export async function resolvePluginEnvFrom(
   entries: readonly PluginSandboxEnvFrom[],
-  options: { source?: Readonly<Record<string, string | undefined>>; run?: EnvFromRunner; exists?: (path: string) => boolean } = {}
+  options: { source?: Readonly<Record<string, string | undefined>>; run?: EnvFromRunner; exists?: (path: string) => boolean; platform?: NodeJS.Platform } = {}
 ): Promise<EnvFromResult> {
   const source = options.source ?? process.env;
   const run = options.run ?? defaultRunner;
   const exists = options.exists ?? existsSync;
   const env: Record<string, string> = {};
   const skipped: string[] = [];
-  const dirs = [...(source.PATH ?? '').split(':').filter(Boolean), ...FALLBACK_DIRS];
+  const windows = (options.platform ?? process.platform) === 'win32';
+  // Windows: `;`-separated PATH (read case-insensitively), and `gh` is `gh.exe` or `gh.cmd`; the Homebrew fallbacks are POSIX only.
+  const pathValue = windows ? source.PATH ?? source.Path ?? source.path ?? '' : source.PATH ?? '';
+  const dirs = [...pathValue.split(windows ? ';' : ':').filter(Boolean), ...(windows ? [] : FALLBACK_DIRS)];
+  const extensions = windows ? ['', ...(source.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean).map((ext) => ext.toLowerCase())] : [''];
   const childEnv = legacyServerEnv(source);
   for (const entry of entries) {
     if (isDeniedPluginEnvName(entry.name)) { skipped.push(`${entry.name}: name is on the credential denylist`); continue; }
     if (typeof source[entry.name] === 'string' && source[entry.name] !== '') { skipped.push(`${entry.name}: already set in the server environment`); continue; }
-    const file = dirs.map((dir) => join(dir, entry.command)).find((candidate) => exists(candidate));
+    const file = dirs.flatMap((dir) => extensions.map((ext) => (windows ? win32.join(dir, entry.command + ext) : join(dir, entry.command + ext)))).find((candidate) => exists(candidate));
     if (!file) { skipped.push(`${entry.name}: ${entry.command} not found`); continue; }
     try {
       const value = (await run(file, entry.args ?? [], childEnv)).replace(/\r?\n$/u, '');

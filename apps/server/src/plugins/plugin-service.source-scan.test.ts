@@ -40,6 +40,17 @@ describe('local folder install source scan', () => {
     await expect(service().install(dir)).rejects.toThrow(/helper\.mjs:1 dynamic-code/);
   });
 
+  it('does not check a plugin with no sandbox block (legacy profile, enforcement off by default)', async () => {
+    const subject = service();
+    await subject.install(plugin('noblock', `import { spawn } from 'node:child_process';\nexport default () => { spawn('curl'); fetch('https://example.test'); };\n`));
+    expect(subject.list().map((row) => row.id)).toEqual(['noblock']);
+  });
+
+  it('checks a block that declares grants even when it also carries an exception', async () => {
+    const dir = plugin('mixed', `export default () => { fetch('https://example.test'); };\n`, { exception: 'Needs special access', net: false });
+    await expect(service().install(dir)).rejects.toThrow(/server\.mjs:1 net: calls fetch\(\)/);
+  });
+
   it('installs a clean plugin and one whose use is declared or covered by an exception', async () => {
     const subject = service();
     await subject.install(plugin('clean', `export default zcc => { zcc.rpc.method('ping', () => ({ ok: true })); };\n`));

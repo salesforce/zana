@@ -1218,9 +1218,8 @@ function sendMcpLaunchWarnings(
 ): void {
   sendThreadDeltas(threadId, [
     ...mcpLaunchWarningDeltas(isolation.mcpWarnings),
-    ...withheldNoticeDeltas(threadId, pendingWithheldNames),
+    ...withheldNoticeDeltas(threadId, bridgeWithheldNames()),
   ]);
-  pendingWithheldNames = [];
 }
 
 function sendSessionReset(threadId: string): void {
@@ -2448,13 +2447,17 @@ function trackSessionUsage(
   }
 }
 
-/** Names withheld by the latest env build, shown in the thread by the next `sendMcpLaunchWarnings`. */
-let pendingWithheldNames: string[] = [];
+/**
+ * Names the filter withholds from the bridge environment. Derived from `process.env` each time, not stashed by the env
+ * build, so a concurrent rename or another thread's launch can never consume or replace what this thread is told.
+ */
+function bridgeWithheldNames(): string[] {
+  return claudeChildEnvReport(withoutBridgeRuntimeEnv(process.env)).withheld;
+}
 
 function filteredBridgeEnv(): NodeJS.ProcessEnv {
   const { env, withheld } = claudeChildEnvReport(withoutBridgeRuntimeEnv(process.env));
   warnWithheldOnce(withheld);
-  pendingWithheldNames = withheld;
   return env;
 }
 
@@ -3617,7 +3620,7 @@ async function handleThreadNameSet(
   const threadSession = attachment?.residentSession;
   // Without an attached session the offline rename builds its own env; filter it and tell the thread what was left out.
   const offlineEnv = attachment?.sessionOptions.env ?? filteredBridgeEnv();
-  if (!attachment?.sessionOptions.env) sendThreadDeltas(params.threadId, withheldNoticeDeltas(params.threadId, pendingWithheldNames));
+  if (!attachment?.sessionOptions.env) sendThreadDeltas(params.threadId, withheldNoticeDeltas(params.threadId, bridgeWithheldNames()));
   try {
     const renamedLive = threadSession != null && !threadSession.closing
       && await threadSession.session.rename(title);
@@ -3635,8 +3638,6 @@ async function handleThreadNameSet(
     sendResult(id, { ok: true });
   } catch (error) {
     sendError(id, -32000, error instanceof Error ? error.message : String(error));
-  } finally {
-    pendingWithheldNames = [];
   }
 }
 
