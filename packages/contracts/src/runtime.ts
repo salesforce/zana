@@ -931,7 +931,11 @@ export const PluginAppSnapshotSchema = z.object({
     name: z.string().min(1).max(256),
     type: z.string().min(1).max(64)
   }).passthrough()).max(32).optional(),
-  cliNames: z.array(z.string().min(1).max(256)).max(32).optional()
+  cliNames: z.array(z.string().min(1).max(256)).max(32).optional(),
+  sandbox: z.object({
+    mode: z.enum(['off', 'enforced', 'unavailable']),
+    reason: z.string().max(4096).optional()
+  }).strict().optional()
 }).strict();
 
 export const PluginAppsChangedMessageSchema = z.object({

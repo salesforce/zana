@@ -9,6 +9,7 @@ import { resolveZccDataDir } from '@zana-ai/zcc-host-daemon/host-config';
 import { fileURLToPath } from 'node:url';
 import { scanPluginFiles } from './plugin-file-scan.js';
 import { createIsolatedPluginRuntime } from './isolated-plugin-runtime.js';
+import type { PluginSandboxState } from './plugin-sandbox.js';
 import { canonicalPluginPath, createPluginActivationStore, type PluginActivationJournal } from './plugin-activation-store.js';
 import { marketplaceInstallSpec, type MarketplaceEntry } from './marketplace.js';
 import {
@@ -354,6 +355,8 @@ export interface PluginUiSnapshot {
   extra: Record<string, unknown>;
   themes: PluginThemeSnapshot[];
   statusDetail: string | null;
+  /** Worker sandbox state (H7); absent when the plugin has no running server worker. */
+  sandbox?: PluginSandboxState;
   cliNames: string[];
   availableVersion?: string;
   updateCheck?: import('@zana-ai/zcc-domain/product').PluginUpdateStatus;
@@ -386,6 +389,7 @@ export function toPluginAppSnapshot(row: PluginUiSnapshot) {
       : {}),
     status: row.status,
     statusDetail: row.statusDetail,
+    ...(row.sandbox ? { sandbox: row.sandbox } : {}),
     appUrl: row.appUrl,
     ...(row.hasSettings !== undefined ? { hasSettings: row.hasSettings } : {}),
     ...(row.sourceRecovery ? { sourceRecovery: row.sourceRecovery } : {}),
@@ -577,6 +581,7 @@ export interface PluginServiceOptions {
     inAppAgentTerminalsEnabled?: boolean;
     pluginSafeMode?: boolean;
     pluginLegacyEnv?: boolean;
+    pluginSandbox?: 'off' | 'enforce';
     pluginDevelopmentEnabled?: boolean;
     pluginFolderInstallEnabled?: boolean;
   };
@@ -1952,6 +1957,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
           ...(opts.productContext?.origins?.serverPort ? { localHttpBase: `http://127.0.0.1:${opts.productContext.origins.serverPort}/api/v1/plugins/${encodeURIComponent(row.id)}/http` } : {}),
           legacyEnv: legacyEnvFor(row),
           declaredEnv,
+          sandbox: sandboxFor(row),
           onFailure: error => {
             const transaction = activating.get(row.id);
             if (transaction) { transaction.failure = error; return; }
@@ -1978,8 +1984,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
           }
         });
         serverRuntimes.add(runtime);
+        sandboxStates.set(row.id, runtime.sandbox);
         const activeRuntime = runtime;
-        handle.onQuiesce(async () => { await activeRuntime.dispose(); serverRuntimes.delete(activeRuntime); });
+        handle.onQuiesce(async () => { await activeRuntime.dispose(); serverRuntimes.delete(activeRuntime); if (sandboxStates.get(row.id) === activeRuntime.sandbox) sandboxStates.delete(row.id); });
         await runtime.started;
       if (activationFailure) throw activationFailure;
       if (!isActive()) {
@@ -2684,6 +2691,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         extra,
         themes,
         statusDetail,
+        ...(sandboxStates.has(row.id) ? { sandbox: sandboxStates.get(row.id)! } : {}),
         cliNames: live.get(row.id)?.handle?.cli.registration
           ? [live.get(row.id)!.handle!.cli.registration!.name]
           : [],
@@ -2885,6 +2893,18 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   // Opt-in escape hatch (Settings > Experimental): third-party plugin workers keep the server environment (minus the
   // credential denylist) instead of the allowlist. Bundled plugins always get the allowlist.
   const legacyEnvFor = (row: { sourceKind?: string }) => opts.getAppConfig?.().pluginLegacyEnv === true && row.sourceKind !== 'builtin';
+  // H7 S2: dev and e2e harness only. The state is kept per plugin and published on the app snapshot.
+  const sandboxStates = new Map<string, PluginSandboxState>();
+  const sandboxFor = (row: { id: string; rootDir: string }) => {
+    const env = process.env;
+    return {
+      enforce: opts.getAppConfig?.().pluginSandbox === 'enforce',
+      spec: {
+        pluginRoot: row.rootDir, dataDir: join(kvRoot, row.id),
+        denyReadRoots: [env.ZCC_DATA_DIR, env.ZCC_CENTER_DIR].filter((value): value is string => typeof value === 'string' && value !== '')
+      }
+    };
+  };
   let legacyEnvRefresh: Promise<void> = Promise.resolve();
   let appliedLegacyEnv = opts.getAppConfig?.().pluginLegacyEnv === true;
   let safeModeRefresh: Promise<void> = Promise.resolve();
