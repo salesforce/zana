@@ -7722,6 +7722,7 @@ const squadPlanCheckService = createSquadProposalService({
 });
 
 export const squadProposalNotifier = createSquadProposalNotifier({
+  hasActiveFollowUp: (executionId) => squadWorktreeHasActiveFollowUp(executionId),
   getRecord: (executionId) => executionStore.get(executionId),
   markReported: (executionId, attempt) => executionStore.markReported(executionId, attempt),
   listUnreported: () => executionStore.listUnreportedExecutions(),

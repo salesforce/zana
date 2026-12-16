@@ -77,8 +77,8 @@ export function shouldReplaySquadWorktreeTerminalEffects(record: {
     && record.terminalWorktreeEffectsStateVersion !== record.stateVersion;
 }
 
-/** Backoff between re-runs of a terminal handler whose effects were not applied (total stays under the notifier's wait cap). */
-export const SQUAD_WORKTREE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000];
+/** Backoff between re-runs of a terminal handler whose effects were not applied (the total, 63 s, covers the notifier's 60 s wait cap). */
+export const SQUAD_WORKTREE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000, 16_000, 16_000];
 
 /**
  * Re-runs the terminal worktree handler for a run whose handler returned without applying its

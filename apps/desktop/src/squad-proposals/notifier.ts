@@ -19,6 +19,8 @@ export const WORKTREE_SETTLE_POLL_MS = 1_000;
 export const WORKTREE_SETTLE_MAX_MS = 60_000;
 export interface SquadProposalNotifierDeps extends PtyReportQueueDeps {
   getRecord(executionId: string): Promise<ExecutionRecord | undefined>;
+  /** True while a follow-up session holds the run's worktree: the report keeps waiting for it, without the cap. */
+  hasActiveFollowUp?(executionId: string): boolean;
   markReported(executionId: string, attempt: number): Promise<unknown>;
   listUnreported(): Promise<ExecutionRecord[]>;
   /** Remember that a human blocker was reported, so a restart neither repeats nor drops it. */
@@ -140,17 +142,20 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
     record: ExecutionRecord, key: string, given: SquadWorktreeOutcome | undefined, wait: boolean
   ): Promise<{ record: ExecutionRecord; outcome: SquadWorktreeOutcome | 'none' } | undefined> {
     let current = record;
-    const startedAt = deps.now();
+    let waitingSince = deps.now();
     try {
       for (;;) {
         const outcome = worktreeOutcome(current, lateOutcomes.get(key) ?? given);
         if (outcome !== undefined) return { record: current, outcome };
         if (!wait || disposed) return undefined;
         waitingForWorktree.add(key);
-        if (deps.now() - startedAt >= WORKTREE_SETTLE_MAX_MS) {
-          safeLog(`squad worktree effects of ${current.id} still pending after ${WORKTREE_SETTLE_MAX_MS}ms; reporting its worktree as kept`);
+        // A follow-up session can outlive the cap; its exit applies the effects, so the cap starts when it ends.
+        if (deps.hasActiveFollowUp?.(current.id)) waitingSince = deps.now();
+        else if (deps.now() - waitingSince >= WORKTREE_SETTLE_MAX_MS) {
           const path = current.squadWorktree?.path;
-          return { record: current, outcome: path && deps.pathExists(path) ? 'kept' : 'missing' };
+          const fallback = path && deps.pathExists(path) ? 'kept' as const : 'missing' as const;
+          safeLog(`squad worktree effects of ${current.id} still pending after ${WORKTREE_SETTLE_MAX_MS}ms; reporting its worktree as ${fallback}`);
+          return { record: current, outcome: fallback };
         }
         await new Promise<void>((resolve) => { deps.setTimer(resolve, WORKTREE_SETTLE_POLL_MS); });
         if (disposed) return undefined;

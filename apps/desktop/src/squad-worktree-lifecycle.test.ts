@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { WORKTREE_SETTLE_MAX_MS } from './squad-proposals/notifier.js';
 import {
   claimSquadWorktreeFollowUp,
   createSquadWorktreeTerminalRetrier,
@@ -6,6 +7,7 @@ import {
   mayReleaseSquadWorktreeGuard,
   releaseSquadWorktreeFollowUp,
   resolveSquadWorktreeDisposition,
+  SQUAD_WORKTREE_RETRY_DELAYS_MS,
   resolveSquadWorktreeIsolation,
   resolveSquadWorktreePreparation,
   restoreSquadWorktreeFollowUp,
@@ -282,5 +284,9 @@ describe('createSquadWorktreeTerminalRetrier', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(run).not.toHaveBeenCalled();
     vi.useRealTimers();
+  });
+
+  it('keeps retrying at least as long as the notifier waits for the effects', () => {
+    expect(SQUAD_WORKTREE_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0)).toBeGreaterThanOrEqual(WORKTREE_SETTLE_MAX_MS);
   });
 });

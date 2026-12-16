@@ -133,6 +133,40 @@ describe('onTerminal', () => {
     await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS + WORKTREE_SETTLE_POLL_MS);
     await waiting;
     expect(deps.reply).toHaveBeenCalledWith('s1', expect.stringContaining('its worktree was already removed'));
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('as missing'));
+  });
+
+  it('keeps waiting past the cap while a follow-up holds the worktree, and reports the outcome it applies', async () => {
+    const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    let followUp = true;
+    const { deps, notifier } = setup({ hasActiveFollowUp: vi.fn(() => followUp) }, () => pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS * 3);
+    expect(deps.appendInbox).not.toHaveBeenCalled();
+    expect(deps.markReported).not.toHaveBeenCalled();
+    // The follow-up exits and applies the merge: its outcome reaches the waiting report.
+    followUp = false;
+    await notifier.onTerminal(pending, { worktree: 'merged' });
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
+    await waiting;
+    expect(deps.appendInbox).toHaveBeenCalledOnce();
+    expect(deps.log).not.toHaveBeenCalledWith(expect.stringContaining('still pending'));
+    expect(deps.markReported).toHaveBeenCalledWith('e1', 1);
+  });
+
+  it('starts the cap only once the follow-up has ended', async () => {
+    const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    let followUp = true;
+    const { deps, notifier } = setup({ hasActiveFollowUp: vi.fn(() => followUp) }, () => pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS * 2);
+    followUp = false;
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS - WORKTREE_SETTLE_POLL_MS * 5);
+    expect(deps.appendInbox).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS * 10);
+    await waiting;
+    expect(deps.appendInbox).toHaveBeenCalledOnce();
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('as kept'));
   });
 
   it('stops waiting when disposed and leaves the run unreported', async () => {
