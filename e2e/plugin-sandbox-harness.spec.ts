@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
 
 /**
- * H7 S2 dev harness (macOS only). Starts the built app with `pluginSandbox: 'enforce'`, installs every shipped plugin
+ * H7 dev harness (macOS Seatbelt, Linux bubblewrap). Starts the built app with `pluginSandbox: 'enforce'`, installs every shipped plugin
  * that runs a server worker, reloads each one, and reports what broke.
  *
  * Seatbelt denials from profile-wrapped processes do not reach the unified log on managed machines (verified with
@@ -13,7 +13,11 @@ import { test, expect, launchApp, closeApp } from './fixtures/app.js';
  * plugins that are not running, and EPERM-style stderr grouped by plugin. It goes in the PR body. It reports, and
  * fails only when no worker was enforced at all.
  */
-test.skip(process.platform !== 'darwin', 'Seatbelt sandbox is macOS only');
+// Linux needs bubblewrap and unprivileged user namespaces, which the Playwright CI container and Docker's default
+// profile do not allow. Only the bare-runner CI job and the local `ZCC_E2E_DOCKER_USERNS=1` run opt in.
+const linuxOptIn = process.env.ZCC_E2E_PLUGIN_SANDBOX_LINUX === '1';
+test.skip(process.platform !== 'darwin' && !(process.platform === 'linux' && linuxOptIn),
+  'macOS (Seatbelt) always; Linux (bubblewrap) only with ZCC_E2E_PLUGIN_SANDBOX_LINUX=1');
 
 type Row = { id: string; status: string; statusDetail?: string | null; sandbox?: { mode: string; reason?: string } };
 const BLOCKED = /EPERM|EACCES|operation not permitted|permission denied|sandbox/i;
