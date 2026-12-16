@@ -214,6 +214,45 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
   });
 });
 
+// Runs the real "Check the handoff artifact exists" step with a gh stub that applies the step's own
+// jq filter to canned API JSON, so a typo in the field or artifact name fails here, not silently in CI.
+describe.skipIf(process.platform === 'win32')('handoff artifact check step behaviour', () => {
+  const step = fork.jobs['scan-fork'].steps.find((s) => s.run?.includes('org-string-scan-handoff'));
+  const art = (name: string, expired: boolean) => ({ name, expired });
+  const run = (json: unknown | null) => {
+    const dir = mkdtempSync(join(tmpdir(), 'osh-'));
+    const out = join(dir, 'out');
+    writeFileSync(out, '');
+    // gh api <path> --jq <filter>: apply the filter with real jq, or fail like a rate-limited call.
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\n[ -n "$STUB_JSON" ] || { echo 'HTTP 403' >&2; exit 1; }\nprintf '%s' "$STUB_JSON" | jq -r "$4"\n`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    const r = spawnSync('bash', ['-c', step?.run ?? ''], {
+      env: { PATH: `${dir}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin`, GITHUB_REPOSITORY: 'o/r', RUN_ID: '1', GITHUB_OUTPUT: out, STUB_JSON: json === null ? '' : JSON.stringify(json) },
+      encoding: 'utf8',
+    });
+    return { status: r.status, output: readFileSync(out, 'utf8').trim(), stdout: r.stdout };
+  };
+
+  it.each([
+    ['no artifacts', { artifacts: [] }, 'present=false'],
+    ['the handoff has expired', { artifacts: [art('org-string-scan-handoff', true)] }, 'present=false'],
+    ['only an unrelated artifact', { artifacts: [art('other', false)] }, 'present=false'],
+    ['a live handoff', { artifacts: [art('other', false), art('org-string-scan-handoff', false)] }, 'present=true'],
+  ])('%s -> %s', (_label, json, expected) => {
+    const r = run(json);
+    expect(r.status).toBe(0);
+    expect(r.output).toBe(expected);
+    if (expected === 'present=false') expect(r.stdout).toContain('::notice::');
+  });
+
+  it('lets the download decide when the artifact listing itself fails, rather than skipping', () => {
+    const r = run(null);
+    expect(r.status).toBe(0);
+    expect(r.output).toBe('present=true');
+    expect(r.stdout).toContain('::warning::');
+  });
+});
+
 // The script is bash and the gh stub is a POSIX shell script; CI runs it on Linux.
 describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behaviour', () => {
   const sha = 'a'.repeat(40);
