@@ -23,3 +23,7 @@ Start a thread, pick Claude Code, and let it work in your repository from ZCC. T
 - Install the Claude Code CLI (`claude`) on the host machine. The plugin can run the installer for you.
 - Sign in with `claude` on that machine. ZCC reads the sign-in state to show account and plan.
 - `Claude in Chrome` needs the Chrome extension and a claude.ai login on the host.
+
+## Behaviour changes
+
+The Claude CLI now starts with an allowlisted environment, not a copy of everything Zana can see. It keeps identity, locale, proxy and TLS settings, tool-family variables, and its own `ANTHROPIC_*`, `CLAUDE_*` and cloud-credential families. Secret-looking variables such as `GH_TOKEN`, `NPM_TOKEN` and Slack tokens are no longer passed from Zana's own environment. When names are withheld, the plugin logs one line per distinct set, with names only and never values: "Claude child env: withheld <NAMES>". To restore one, open Settings, Harness, API keys and environment, and add the variable there; provider environment overrides are applied after the filter. This notice is log and settings text only, because the Claude bridge process has no Inbox access.

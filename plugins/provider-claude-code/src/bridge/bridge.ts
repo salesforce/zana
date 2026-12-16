@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { claudeChildEnvReport, warnWithheldOnce, withheldNoticeDeltas } from "./child-env.js";
 import { resolveSessionIdentityEnv } from "../identity-env.js";
 import {
   type PendingInteractionGrantedPermissionProfile,
@@ -1215,7 +1216,11 @@ function sendMcpLaunchWarnings(
   threadId: string,
   isolation: SessionIsolation,
 ): void {
-  sendThreadDeltas(threadId, mcpLaunchWarningDeltas(isolation.mcpWarnings));
+  sendThreadDeltas(threadId, [
+    ...mcpLaunchWarningDeltas(isolation.mcpWarnings),
+    ...withheldNoticeDeltas(threadId, pendingWithheldNames),
+  ]);
+  pendingWithheldNames = [];
 }
 
 function sendSessionReset(threadId: string): void {
@@ -2443,13 +2448,23 @@ function trackSessionUsage(
   }
 }
 
+/** Names withheld by the latest env build, shown in the thread by the next `sendMcpLaunchWarnings`. */
+let pendingWithheldNames: string[] = [];
+
+function filteredBridgeEnv(): NodeJS.ProcessEnv {
+  const { env, withheld } = claudeChildEnvReport(withoutBridgeRuntimeEnv(process.env));
+  warnWithheldOnce(withheld);
+  pendingWithheldNames = withheld;
+  return env;
+}
+
 function buildSessionEnv(
   envOverrides: Record<string, string>,
   configDir: string | null = null,
   identityEnv: Readonly<Record<string, string>> = {},
 ): NodeJS.ProcessEnv {
   const sessionEnv: NodeJS.ProcessEnv = {
-    ...withoutBridgeRuntimeEnv(process.env),
+    ...filteredBridgeEnv(),
     ...envOverrides,
     // Identity is applied after every override so a turn cannot replace it.
     ...identityEnv,

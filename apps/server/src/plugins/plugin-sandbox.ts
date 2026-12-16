@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
 import { homedir, platform as osPlatform } from 'node:os';
+import type { PluginSandboxGrants } from '@zana-ai/zcc-domain';
 
 /**
  * OS sandbox launcher for the plugin worker process (H7): macOS Seatbelt (S2) and Linux bubblewrap (S3).
@@ -42,6 +43,26 @@ export interface PluginSandboxSpec {
   /** The binary the profile must let `sandbox-exec` execute (the worker runtime). */
   execPath: string;
   homeDir?: string;
+  /** Declared `zcc.sandbox` grants after `resolveSandboxGrants`. Absent: today's worker profile. */
+  grants?: ResolvedSandboxGrants;
+}
+
+/** `zcc.sandbox` made concrete: canonical absolute paths only. Built by `resolveSandboxGrants`; never trust raw manifest strings. */
+export interface ResolvedSandboxGrants {
+  readRoots: string[];
+  writeRoots: string[];
+  /** Absolute, symlink-resolved executables. Seatbelt allows exactly these (and fork); bubblewrap cannot filter exec. */
+  execPaths: string[];
+  /** False denies outbound IP and inbound IP. Neither backend can scope by host. */
+  network: boolean;
+  /** Declared entries that were refused, each with the reason (too broad, inside a deny root, not found). Shown to the user. */
+  dropped: string[];
+}
+
+export interface RawSandboxGrants {
+  fs?: { read?: readonly string[]; write?: readonly string[] };
+  net?: boolean;
+  exec?: readonly string[];
 }
 
 export interface PluginSandboxProbe {
@@ -87,6 +108,59 @@ export function canonicalPath(path: string): string {
   }
 }
 
+/** The declared grants as a snapshot row, plus what `resolveSandboxGrants` would refuse. Shown at consent and on the plugin page. */
+export function declaresSandboxGrants(declared: PluginSandboxGrants | undefined): declared is PluginSandboxGrants {
+  return declared !== undefined && (declared.fs !== undefined || declared.net !== undefined || declared.netHosts !== undefined || declared.exec !== undefined || declared.env !== undefined || declared.envFrom !== undefined);
+}
+
+export function describeSandboxAccess(declared: PluginSandboxGrants, denyReadRoots: readonly string[]) {
+  return {
+    declaresGrants: declaresSandboxGrants(declared),
+    fsRead: [...declared.fs?.read ?? []], fsWrite: [...declared.fs?.write ?? []], net: declared.net === true,
+    netHosts: [...declared.netHosts ?? []], exec: [...declared.exec ?? []], env: [...declared.env ?? []],
+    envFrom: (declared.envFrom ?? []).map((entry) => `${entry.name} <- ${[entry.command, ...entry.args ?? []].join(' ')}`),
+    ...(declared.exception ? { exception: declared.exception } : {}),
+    dropped: resolveSandboxGrants(declared, { denyReadRoots }).dropped
+  };
+}
+
+const isInside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith('/') ? parent : `${parent}/`);
+
+/**
+ * Turn declared grants into canonical roots. Refuses what would defeat the sandbox: a root, HOME itself or any parent
+ * of HOME, anything overlapping a deny root (server data dir, token files), relative or `..` paths. A write root is also
+ * readable. `net` defaults to false once a block exists: declaring grants is opting in to a narrower profile.
+ */
+export function resolveSandboxGrants(
+  raw: RawSandboxGrants,
+  options: { homeDir?: string; denyReadRoots?: readonly string[]; pathEnv?: string; exists?: (path: string) => boolean } = {}
+): ResolvedSandboxGrants {
+  const home = canonicalPath(options.homeDir ?? homedir());
+  const denyRoots = (options.denyReadRoots ?? []).map(canonicalPath);
+  const exists = options.exists ?? existsSync;
+  const dropped: string[] = [];
+  const pathRoot = (entry: string): string | undefined => {
+    const expanded = entry === '~' ? home : entry.startsWith('~/') ? join(home, entry.slice(2)) : entry;
+    if (!expanded.startsWith('/') || expanded.split('/').includes('..')) { dropped.push(`${entry}: must be absolute or ~/-relative without ..`); return undefined; }
+    const canonical = canonicalPath(expanded);
+    if (canonical === parse(canonical).root || isInside(home, canonical)) { dropped.push(`${entry}: too broad (HOME or a parent of it)`); return undefined; }
+    if (denyRoots.some((deny) => isInside(canonical, deny) || isInside(deny, canonical))) { dropped.push(`${entry}: overlaps a protected root`); return undefined; }
+    return canonical;
+  };
+  const unique = (values: (string | undefined)[]): string[] => [...new Set(values.filter((value): value is string => value !== undefined))];
+  const writeRoots = unique((raw.fs?.write ?? []).map(pathRoot));
+  const readRoots = unique([...(raw.fs?.read ?? []).map(pathRoot), ...writeRoots]);
+  const dirs = (options.pathEnv ?? process.env.PATH ?? '').split(':').filter(Boolean);
+  const execPaths = unique((raw.exec ?? []).map((entry) => {
+    const candidates = entry.includes('/') ? [entry] : dirs.map((dir) => join(dir, entry));
+    if (entry.includes('/') && !entry.startsWith('/')) { dropped.push(`${entry}: exec path must be absolute or a bare name`); return undefined; }
+    const found = candidates.find((candidate) => exists(candidate));
+    if (!found) { dropped.push(`${entry}: executable not found`); return undefined; }
+    return canonicalPath(found);
+  }));
+  return { readRoots, writeRoots, execPaths, network: raw.net === true, dropped };
+}
+
 /** Escape a path for a Seatbelt string literal. */
 function sbString(path: string): string {
   return `"${path.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -130,7 +204,8 @@ export function isSandboxAvailable(probe: PluginSandboxProbe = {}): boolean {
 export function buildPluginWorkerProfile(spec: PluginSandboxSpec): string {
   const home = canonicalPath(spec.homeDir ?? homedir());
   const dataDir = canonicalPath(spec.dataDir);
-  const readAllowed = [spec.pluginRoot, dataDir, ...(spec.readRoots ?? [])].map(canonicalPath);
+  const grants = spec.grants;
+  const readAllowed = [spec.pluginRoot, dataDir, ...(spec.readRoots ?? []), ...(grants?.readRoots ?? [])].map(canonicalPath);
   const denyRoots = (spec.denyReadRoots ?? []).map(canonicalPath);
   const lines = [
     '(version 1)',
@@ -139,11 +214,14 @@ export function buildPluginWorkerProfile(spec: PluginSandboxSpec): string {
     ...denyRoots.map((root) => `(deny file-read-data (subpath ${sbString(root)}))`),
     ...readAllowed.map((root) => `(allow file-read-data (subpath ${sbString(root)}))`),
     '(deny file-write*)',
-    ...[dataDir, ...WRITABLE_SCRATCH].map((root) => `(allow file-write* (subpath ${sbString(root)}))`),
+    ...[dataDir, ...WRITABLE_SCRATCH, ...(grants?.writeRoots ?? [])].map((root) => `(allow file-write* (subpath ${sbString(root)}))`),
     '(deny process-exec*)',
     `(allow process-exec* (literal ${sbString(canonicalPath(spec.execPath))}))`,
-    '(deny process-fork)',
-    '(deny process-info* (target others))'
+    ...(grants?.execPaths ?? []).map((path) => `(allow process-exec* (literal ${sbString(path)}))`),
+    // A granted executable needs fork; its child inherits this profile, so it is confined the same way.
+    ...(grants?.execPaths.length ? [] : ['(deny process-fork)']),
+    '(deny process-info* (target others))',
+    ...(grants && !grants.network ? ['(deny network-outbound (remote ip))', '(deny network-inbound (local ip))'] : [])
   ];
   return lines.join('\n');
 }
@@ -202,7 +280,7 @@ export function buildBwrapArgs(spec: PluginSandboxSpec, probe: Pick<PluginSandbo
   const dataDir = canonicalPath(spec.dataDir);
   // The runtime binary's directory is bound too: under an AppImage it lives on a mount below /tmp, which the private
   // /tmp would otherwise hide.
-  const readAllowed = [spec.pluginRoot, dataDir, dirname(spec.execPath), ...(spec.readRoots ?? [])].map(canonicalPath);
+  const readAllowed = [spec.pluginRoot, dataDir, dirname(spec.execPath), ...(spec.readRoots ?? []), ...(spec.grants?.readRoots ?? [])].map(canonicalPath);
   const hide = (path: string): string[] => {
     if (!exists(path)) return [];
     return isDirectory(path) ? ['--tmpfs', path] : ['--ro-bind', '/dev/null', path];
@@ -220,7 +298,9 @@ export function buildBwrapArgs(spec: PluginSandboxSpec, probe: Pick<PluginSandbo
     ...denyRoots.flatMap(hide),
     ...readAllowed.flatMap((root) => ['--ro-bind-try', root, root]),
     ...nestedDeny.flatMap(hide),
-    '--bind-try', dataDir, dataDir
+    ...(spec.grants?.writeRoots ?? []).flatMap((root) => ['--bind-try', root, root]),
+    '--bind-try', dataDir, dataDir,
+    ...(spec.grants && !spec.grants.network ? ['--unshare-net'] : [])
   ];
 }
 

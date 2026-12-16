@@ -11,6 +11,7 @@ import {
   listBundledPluginCatalog,
   toPluginAppSnapshot
 } from './plugin-service.js';
+import { PluginAppSnapshotSchema } from '@zana-ai/zcc-contracts/runtime';
 import { containsNativeAddon } from './plugin-api.js';
 import { bridgeLaunchForProvider, getThreadProvider } from '../services/threads/thread-provider-catalog.js';
 import { buildThreadExecutionOptions } from '../services/threads/thread-execution-options.js';
@@ -191,6 +192,26 @@ describe('PluginService', () => {
     expect(rows.find((row) => row.id === 'plain')?.peers).toBe(false);
     expect(toPluginAppSnapshot(rows.find((row) => row.id === 'peerful')!)).toMatchObject({ peers: true });
     expect(toPluginAppSnapshot(rows.find((row) => row.id === 'plain')!)).not.toHaveProperty('peers');
+  });
+
+  it('publishes declared sandbox grants, the refused ones and an exception on the snapshot, and only when declared', async () => {
+    const dataDir = root();
+    const grantedDir = writePlugin(join(root(), 'granted'), 'granted', undefined, {
+      sandbox: { fs: { read: ['~/.config/gh', '/'] }, net: true, netHosts: ['api.github.com'], exec: ['gh'] }
+    });
+    const excusedDir = writePlugin(join(root(), 'excused'), 'excused', undefined, { sandbox: { exception: 'Runs a downloaded binary' } });
+    const plainDir = writePlugin(join(root(), 'plain-sandbox'), 'plain-sandbox');
+    const service = createPluginService({ dataDir, bundledRoot: root() });
+    for (const dir of [grantedDir, excusedDir, plainDir]) await service.install(dir);
+    const rows = service.snapshot();
+    const granted = toPluginAppSnapshot(rows.find((row) => row.id === 'granted')!);
+    expect(granted.sandboxAccess).toMatchObject({ declaresGrants: true, fsRead: ['~/.config/gh', '/'], net: true, netHosts: ['api.github.com'], exec: ['gh'] });
+    expect(granted.sandboxAccess?.dropped.some((entry) => entry.startsWith('/:'))).toBe(true);
+    expect(PluginAppSnapshotSchema.safeParse(granted).success).toBe(true);
+    const excused = toPluginAppSnapshot(rows.find((row) => row.id === 'excused')!);
+    expect(excused.sandboxAccess).toMatchObject({ declaresGrants: false, exception: 'Runs a downloaded binary', dropped: [] });
+    expect(PluginAppSnapshotSchema.safeParse(excused).success).toBe(true);
+    expect(toPluginAppSnapshot(rows.find((row) => row.id === 'plain-sandbox')!)).not.toHaveProperty('sandboxAccess');
   });
 
   it('falls back to peers=false when the installed manifest becomes unreadable', async () => {

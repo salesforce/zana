@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache,
+  ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
@@ -340,5 +340,124 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
     const stopped = readFileSync(beat, 'utf8');
     await sleep(500);
     expect(readFileSync(beat, 'utf8')).toBe(stopped);
+  });
+});
+
+// H7 S4: declared `zcc.sandbox` grants.
+describe.skipIf(process.platform === 'win32')('resolveSandboxGrants', () => {
+  const base = { homeDir: '/h', denyReadRoots: ['/h/.zcc'], exists: (path: string) => path === '/usr/bin/gh' || path === '/opt/x/tool' };
+  it('expands ~/, makes a write root readable too, and defaults net to false', () => {
+    const grants = resolveSandboxGrants({ fs: { read: ['~/.config/gh'], write: ['~/.codex'] } }, base);
+    expect(grants.readRoots).toEqual(['/h/.config/gh', '/h/.codex']);
+    expect(grants.writeRoots).toEqual(['/h/.codex']);
+    expect(grants.network).toBe(false);
+    expect(grants.dropped).toEqual([]);
+  });
+  it('keeps net only when declared true', () => {
+    expect(resolveSandboxGrants({ net: true }, base).network).toBe(true);
+  });
+  it('refuses relative and .. paths, the root, HOME, a parent of HOME, and anything overlapping a deny root', () => {
+    const grants = resolveSandboxGrants({ fs: { read: ['rel', '/a/../etc', '/', '~', '/h/.zcc/token', '/h'], write: ['/'] } }, base);
+    expect(grants.readRoots).toEqual([]);
+    expect(grants.writeRoots).toEqual([]);
+    expect(grants.dropped).toHaveLength(7);
+    expect(grants.dropped.join('\n')).toContain('protected root');
+    expect(grants.dropped.join('\n')).toContain('too broad');
+  });
+  it('refuses a parent of a deny root', () => {
+    expect(resolveSandboxGrants({ fs: { read: ['/h/.zcc/..'] } }, base).dropped).toHaveLength(1);
+    expect(resolveSandboxGrants({ fs: { read: ['/h/.zcc'] } }, { ...base, homeDir: '/x' }).dropped[0]).toContain('protected root');
+  });
+  it('de-duplicates roots', () => {
+    expect(resolveSandboxGrants({ fs: { read: ['/opt/a', '/opt/a'] } }, base).readRoots).toEqual(['/opt/a']);
+  });
+  it('resolves a bare name through PATH and an absolute path as given, and drops what it cannot find or a relative path', () => {
+    const grants = resolveSandboxGrants({ exec: ['gh', '/opt/x/tool', 'missing', './rel'] }, { ...base, pathEnv: '/bin:/usr/bin' });
+    expect(grants.execPaths).toEqual(['/usr/bin/gh', '/opt/x/tool']);
+    expect(grants.dropped.some((d) => d.startsWith('missing:'))).toBe(true);
+    expect(grants.dropped.some((d) => d.startsWith('./rel:'))).toBe(true);
+  });
+  it('reads PATH from the process when none is given', () => {
+    expect(resolveSandboxGrants({ exec: ['node'] }, { homeDir: '/h', exists: (p) => p.endsWith('/node') }).execPaths).toHaveLength(1);
+    expect(resolveSandboxGrants({}, { homeDir: '/h' })).toMatchObject({ readRoots: [], execPaths: [], network: false });
+  });
+  it('uses the real home and filesystem by default', () => {
+    expect(resolveSandboxGrants({ fs: { read: [process.execPath] } }).readRoots).toHaveLength(1);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('grants in profiles', () => {
+  const grants = { readRoots: ['/h/.codex'], writeRoots: ['/h/.codex'], execPaths: ['/usr/bin/gh'], network: false, dropped: [] };
+  it('seatbelt: allows granted reads, writes and exec, keeps fork on, and denies IP network', () => {
+    const lines = buildPluginWorkerProfile({ ...spec, grants }).split('\n');
+    expect(lines).toContain('(allow file-read-data (subpath "/h/.codex"))');
+    expect(lines).toContain('(allow file-write* (subpath "/h/.codex"))');
+    expect(lines).toContain('(allow process-exec* (literal "/usr/bin/gh"))');
+    expect(lines).not.toContain('(deny process-fork)');
+    expect(lines).toContain('(deny network-outbound (remote ip))');
+    expect(lines.indexOf('(allow file-write* (subpath "/h/.codex"))')).toBeGreaterThan(lines.indexOf('(deny file-write*)'));
+    expect(lines.indexOf('(allow process-exec* (literal "/usr/bin/gh"))')).toBeGreaterThan(lines.indexOf('(deny process-exec*)'));
+  });
+  it('seatbelt: net true leaves the network open; no grants keeps the old profile', () => {
+    expect(buildPluginWorkerProfile({ ...spec, grants: { ...grants, network: true } })).not.toContain('network');
+    const plain = buildPluginWorkerProfile(spec);
+    expect(plain).not.toContain('network');
+    expect(plain).toContain('(deny process-fork)');
+  });
+  it('bubblewrap: binds read roots, binds write roots writable last-but-data, and unshares the network', () => {
+    const exists = () => true;
+    const args = buildBwrapArgs({ ...spec, grants }, { exists, isDirectory: () => true });
+    expect(args).toContain('--unshare-net');
+    const ro = args.findIndex((a, i) => a === '--ro-bind-try' && args[i + 1] === '/h/.codex');
+    const rw = args.findIndex((a, i) => a === '--bind-try' && args[i + 1] === '/h/.codex');
+    expect(ro).toBeGreaterThan(-1);
+    expect(rw).toBeGreaterThan(ro);
+    expect(buildBwrapArgs({ ...spec, grants: { ...grants, network: true } }, { exists, isDirectory: () => true })).not.toContain('--unshare-net');
+    expect(buildBwrapArgs(spec, { exists, isDirectory: () => true })).not.toContain('--unshare-net');
+  });
+});
+
+describe.runIf(process.platform === 'darwin' && existsSync(SANDBOX_EXEC))('granted access under sandbox-exec', () => {
+  it('lets a granted executable run and write a granted dir, and still denies the rest', () => {
+    const root = tmp();
+    const home = join(root, 'home'); const pluginRoot = join(home, 'plugin'); const dataDir = join(home, 'data'); const granted = join(home, 'granted');
+    for (const dir of [pluginRoot, dataDir, granted]) mkdirSync(dir, { recursive: true });
+    // Outside the scratch roots (the tmp dir is writable by design), so the denial is about the grant.
+    const outside = join(process.cwd(), `.sandbox-grant-test-${process.pid}`);
+    const grants = resolveSandboxGrants({ fs: { write: [granted] }, exec: ['/bin/echo'] }, { homeDir: home });
+    const script = `
+      const fs = require('fs'), cp = require('child_process');
+      const t = (f) => { try { return f() ?? 'ok'; } catch (e) { return e.code || 'ERR'; } };
+      console.log(JSON.stringify({
+        echo: t(() => cp.execFileSync('/bin/echo', ['hi']).toString().trim()),
+        cat: t(() => cp.execFileSync('/bin/cat', ['/dev/null']).toString()),
+        writeGranted: t(() => fs.writeFileSync(${JSON.stringify(join(granted, 'w.txt'))}, 'x')),
+        writeOther: t(() => fs.writeFileSync(${JSON.stringify(outside)}, 'x'))
+      }));`;
+    const profile = buildPluginWorkerProfile({ pluginRoot, dataDir, homeDir: home, execPath: process.execPath, readRoots: [], grants });
+    const run = spawnSync(SANDBOX_EXEC, ['-p', profile, process.execPath, '-e', script], { encoding: 'utf8' });
+    try {
+      expect(run.status, run.stderr).toBe(0);
+      expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ echo: 'hi', cat: 'EPERM', writeGranted: 'ok', writeOther: 'EPERM' });
+    } finally { rmSync(outside, { force: true }); }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('sandbox access description', () => {
+  it('tells grants from an exception-only block', () => {
+    expect(declaresSandboxGrants(undefined)).toBe(false);
+    expect(declaresSandboxGrants({ exception: 'why' })).toBe(false);
+    for (const block of [{ fs: {} }, { net: false }, { netHosts: ['a.example'] }, { exec: ['gh'] }, { env: ['X'] }, { envFrom: [{ name: 'X', command: 'gh' }] }]) expect(declaresSandboxGrants(block)).toBe(true);
+  });
+  it('lists what was declared and what the launcher refuses, never silently', () => {
+    const access = describeSandboxAccess({ fs: { read: ['~/.config/gh', '/'], write: ['~/.codex'] }, net: true, netHosts: ['api.github.com'], exec: ['gh'], env: ['GH_HOST'] }, ['/srv/zcc']);
+    expect(access).toMatchObject({ fsRead: ['~/.config/gh', '/'], fsWrite: ['~/.codex'], net: true, netHosts: ['api.github.com'], exec: ['gh'], env: ['GH_HOST'], declaresGrants: true });
+    expect(access.dropped.some((entry) => entry.startsWith('/:'))).toBe(true);
+    expect(access).not.toHaveProperty('exception');
+  });
+  it('passes an exception through and defaults net to false', () => {
+    expect(describeSandboxAccess({ exception: 'Runs a downloaded binary' }, [])).toEqual({
+      declaresGrants: false, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], envFrom: [], exception: 'Runs a downloaded binary', dropped: []
+    });
   });
 });

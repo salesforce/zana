@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vitest";
+import { claudeChildEnv, claudeChildEnvLogged, claudeChildEnvReport, resetWithheldNotices, resetWithheldReports, warnWithheldOnce, withheldNoticeDeltas } from "./child-env.js";
+
+describe("claudeChildEnv", () => {
+  it("keeps what the Claude CLI needs to run and authenticate", () => {
+    const env = claudeChildEnv({
+      PATH: "/usr/bin", HOME: "/home/u", LANG: "en_US.UTF-8", LC_ALL: "C", HTTPS_PROXY: "http://p:1",
+      ANTHROPIC_API_KEY: "k", ANTHROPIC_BASE_URL: "https://gw", CLAUDE_CONFIG_DIR: "/c", CLAUDE_CODE_USE_BEDROCK: "1",
+      AWS_SECRET_ACCESS_KEY: "a", GOOGLE_APPLICATION_CREDENTIALS: "/g.json", SSH_AUTH_SOCK: "/s", GIT_AUTHOR_NAME: "n",
+      ZCC_SESSION_TOKEN: "s", ZCC_SERVER_URL: "http://x",
+    });
+    expect(Object.keys(env).sort()).toEqual([
+      "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CONFIG_DIR",
+      "GIT_AUTHOR_NAME", "GOOGLE_APPLICATION_CREDENTIALS", "HOME", "HTTPS_PROXY", "LANG", "LC_ALL", "PATH",
+      "SSH_AUTH_SOCK", "ZCC_SERVER_URL", "ZCC_SESSION_TOKEN",
+    ]);
+  });
+
+  it("drops unrelated secrets and Zana host credentials", () => {
+    const env = claudeChildEnv({
+      PATH: "/usr/bin", GH_TOKEN: "g", GITHUB_TOKEN: "g", NPM_TOKEN: "n", SLACK_BOT_TOKEN: "s", OPENAI_API_KEY: "o",
+      GIT_ASKPASS_TOKEN: "t", GIT_CONFIG_PARAMETERS: "x", ZCC_HOST_ENROLL_TOKEN: "h", ZCC_ASSET_TOKEN: "a",
+      zcc_product_server_credential: "p",
+    });
+    expect(env).toEqual({ PATH: "/usr/bin", GIT_CONFIG_PARAMETERS: "x" });
+  });
+
+  it("matches names case-insensitively and keeps original key casing", () => {
+    expect(claudeChildEnv({ Path: "C:\\x", SystemRoot: "C:\\Windows" })).toEqual({ Path: "C:\\x", SystemRoot: "C:\\Windows" });
+  });
+});
+
+describe("claudeChildEnvReport and warnWithheldOnce", () => {
+  const source = { PATH: "/usr/bin", GH_TOKEN: "ghp_SECRETVALUE", NPM_TOKEN: "npm_SECRETVALUE", SLACK_BOT_TOKEN: "xoxb-SECRET", GIT_ASKPASS_TOKEN: "t", ZCC_HOST_ENROLL_TOKEN: "z", FOO: "bar" };
+
+  it("lists withheld secret-looking names, sorted, without Zana credentials or plain vars", () => {
+    const { env, withheld } = claudeChildEnvReport(source);
+    expect(withheld).toEqual(["GH_TOKEN", "GIT_ASKPASS_TOKEN", "NPM_TOKEN", "SLACK_BOT_TOKEN"]);
+    expect(env.GH_TOKEN).toBeUndefined();
+    expect(claudeChildEnv(source)).toEqual(env);
+  });
+
+  it("warns once per distinct name set and never prints values", () => {
+    resetWithheldReports();
+    const lines: string[] = [];
+    const warn = (line: string) => lines.push(line);
+    expect(claudeChildEnvLogged(source, warn).PATH).toBe("/usr/bin");
+    claudeChildEnvLogged(source, warn);
+    claudeChildEnvLogged({ ...source, STRIPE_API_KEY: "k", PATH: "/p" }, warn);
+    claudeChildEnvLogged({ PATH: "/p" }, warn);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe("Claude child env: withheld GH_TOKEN, GIT_ASKPASS_TOKEN, NPM_TOKEN, SLACK_BOT_TOKEN. Add them to the provider's environment overrides to pass them through.");
+    expect(lines.join("\n")).not.toMatch(/SECRETVALUE|xoxb|=/u);
+  });
+
+  it("defaults to console.warn", () => {
+    resetWithheldReports();
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    warnWithheldOnce(["A_TOKEN"]);
+    expect(spy).toHaveBeenCalledOnce();
+    spy.mockRestore();
+  });
+});
+
+describe("withheldNoticeDeltas", () => {
+  it("shows one thread notice per distinct name set per thread, names only", () => {
+    resetWithheldNotices();
+    const first = withheldNoticeDeltas("t1", ["GH_TOKEN", "NPM_TOKEN"]);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.details).toBe("Zana withheld GH_TOKEN, NPM_TOKEN from this Claude session. To pass them through, add them under Settings > Harness > API keys and environment.");
+    expect(withheldNoticeDeltas("t1", ["GH_TOKEN", "NPM_TOKEN"])).toEqual([]);
+    expect(withheldNoticeDeltas("t1", ["GH_TOKEN"])).toHaveLength(1);
+    expect(withheldNoticeDeltas("t2", ["GH_TOKEN", "NPM_TOKEN"])).toHaveLength(1);
+    expect(withheldNoticeDeltas("t1", [])).toEqual([]);
+  });
+
+  it("never carries values", () => {
+    resetWithheldNotices();
+    const { withheld } = claudeChildEnvReport({ GH_TOKEN: "ghp_SECRETVALUE", GIT_X_TOKEN: "s3cr3t" });
+    expect(JSON.stringify(withheldNoticeDeltas("t", withheld))).not.toMatch(/SECRETVALUE|s3cr3t/u);
+  });
+});

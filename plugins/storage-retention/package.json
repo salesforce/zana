@@ -19,7 +19,10 @@
     "app": "./app.tsx",
     "skills": [
       "skills"
-    ]
+    ],
+    "sandbox": {
+      "exception": "Deletes and moves files under a root the host chooses at run time, so no fixed path can be declared."
+    }
   },
   "scripts": {
     "build": "zcc plugin build",

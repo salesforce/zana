@@ -16,8 +16,20 @@ function signedIn() {
   return vi.fn(async (args: string[]) => (args[0] === "auth" ? `${TOKEN}\n` : JSON.stringify(IDENTITY)));
 }
 
-async function activate(runGh: (args: string[]) => Promise<string>, overrides: { log?: Record<string, unknown> } = {}) {
+async function activate(
+  runGh: (args: string[]) => Promise<string>,
+  overrides: { log?: Record<string, unknown>; optedIn?: boolean } = {}
+) {
   const fake = createFakePluginHost({ pluginId: "github" });
+  if (overrides.optedIn !== false) {
+    // The shipped default is off; these tests model a user who already turned forwarding on.
+    const define = fake.zcc.settings.define.bind(fake.zcc.settings);
+    (fake.zcc.settings as { define: unknown }).define = (descriptors: Record<string, { default?: unknown }>) =>
+      define({
+        ...descriptors,
+        machineGitCredentialsEnabled: { ...descriptors.machineGitCredentialsEnabled, default: true }
+      } as never);
+  }
   const logs: string[] = [];
   const log = {
     debug: (m: string) => logs.push(m),
@@ -38,15 +50,30 @@ describe("github remote credentials", () => {
     expect(pkg.zcc.extra.remoteEnvironment).toEqual([...GITHUB_REMOTE_ENV_NAMES]);
   });
 
-  it("registers a provider and a default-on toggle without asking gh anything yet", async () => {
+  it("registers a provider and a default-off toggle without asking gh anything yet", async () => {
     const runGh = signedIn();
-    const { fake } = await activate(runGh);
+    const { fake } = await activate(runGh, { optedIn: false });
     expect(fake.harness.remoteEnvironment.provider).toBeTypeOf("function");
-    expect(fake.harness.settings.machineGitCredentialsEnabled).toMatchObject({ type: "boolean", default: true });
+    expect(fake.harness.settings.machineGitCredentialsEnabled).toMatchObject({ type: "boolean", default: false });
     expect(fake.harness.settings.machineGitCredentialsEnabled?.label).toMatch(/GitHub/);
     expect(fake.harness.settings.machineGitCommitIdentity).toMatchObject({ type: "boolean", default: false });
     expect(fake.harness.settings.machineGitSshRemotes).toMatchObject({ type: "boolean", default: false });
     expect(runGh).not.toHaveBeenCalled();
+  });
+
+  it("ships with forwarding off: the token never leaves until the user opts in", async () => {
+    const runGh = signedIn();
+    const { fake, resolve, settle } = await activate(runGh, { optedIn: false });
+    expect(fake.harness.settings.machineGitCredentialsEnabled).toMatchObject({ default: false });
+    expect(await resolve()).toEqual([]);
+    await settle();
+    expect(await resolve()).toEqual([]);
+    expect(runGh).not.toHaveBeenCalled();
+    fake.harness.setSettings({ machineGitCredentialsEnabled: true });
+    await resolve();
+    await settle();
+    await settle();
+    expect((await resolve()).some((entry) => entry.name === "GH_TOKEN")).toBe(true);
   });
 
   it("answers at once with nothing on first use, then forwards after the background lookup", async () => {

@@ -205,3 +205,32 @@ describe('readPluginManifest', () => {
     ).toThrow(/toolPolicy requires zcc.server/);
   });
 });
+
+describe('zcc.sandbox', () => {
+  it('parses grants and exposes them on the manifest', () => {
+    const sandbox = { fs: { read: ['~/.config/gh'], write: ['~/.codex'] }, net: true, netHosts: ['api.github.com'], exec: ['gh'], env: ['GH_HOST'] };
+    expect(readPluginManifest(baseZcc({ sandbox })).sandbox).toEqual(sandbox);
+  });
+  it('accepts an exception reason on its own and rejects an empty or oversized one', () => {
+    expect(readPluginManifest(baseZcc({ sandbox: { exception: 'runs a downloaded binary' } })).sandbox).toEqual({ exception: 'runs a downloaded binary' });
+    expect(() => readPluginManifest(baseZcc({ sandbox: { exception: '' } }))).toThrow();
+    expect(() => readPluginManifest(baseZcc({ sandbox: { exception: 'x'.repeat(501) } }))).toThrow();
+  });
+  it('is undefined when not declared', () => {
+    expect(readPluginManifest(baseZcc()).sandbox).toBeUndefined();
+  });
+  it('rejects unknown keys, bad env names, empty entries and oversized lists', () => {
+    expect(() => readPluginManifest(baseZcc({ sandbox: { network: true } }))).toThrow();
+  });
+  it('accepts envFrom as a bare program and argv, and refuses a shell string or a path', () => {
+    const entry = { name: 'GH_TOKEN', command: 'gh', args: ['auth', 'token'] };
+    expect(readPluginManifest(baseZcc({ sandbox: { envFrom: [entry] } })).sandbox?.envFrom).toEqual([entry]);
+    for (const bad of [{ ...entry, command: 'gh auth token' }, { ...entry, command: '/usr/bin/gh' }, { ...entry, command: '../gh' }, { ...entry, name: '1BAD' }, { ...entry, extra: 1 }, { ...entry, args: Array.from({ length: 9 }, () => 'a') }]) {
+      expect(() => readPluginManifest(baseZcc({ sandbox: { envFrom: [bad] } }))).toThrow();
+    }
+    expect(() => readPluginManifest(baseZcc({ sandbox: { env: ['bad name'] } }))).toThrow();
+    expect(() => readPluginManifest(baseZcc({ sandbox: { exec: [''] } }))).toThrow();
+    expect(() => readPluginManifest(baseZcc({ sandbox: { fs: { read: Array.from({ length: 33 }, (_, i) => `/p${i}`) } } }))).toThrow();
+    expect(() => readPluginManifest(baseZcc({ sandbox: { fs: { exec: ['/x'] } } }))).toThrow();
+  });
+});

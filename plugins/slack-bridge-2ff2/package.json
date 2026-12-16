@@ -22,6 +22,13 @@
         "src/capability-catalog.json",
         "assets/mermaid.min.js"
       ]
+    },
+    "sandbox": {
+      "net": true,
+      "netHosts": [
+        "slack.com",
+        "wss-primary.slack.com"
+      ]
     }
   },
   "scripts": {

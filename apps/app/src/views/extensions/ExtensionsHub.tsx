@@ -53,6 +53,7 @@ import { listNotificationSoundProviders } from '../../plugins/plugin-slots.js';
 import { soundProviderSettingsHref } from '../../plugins/notification-sounds.js';
 import { listSettingsSections, subscribePluginSlots } from '@/plugins/plugin-slots';
 import { PluginHubIncludes } from './PluginHubIncludes.js';
+import { PluginSandboxAccess } from './PluginSandboxAccess.js';
 import { PluginSubmissionAction } from './PluginSubmissionAction.js';
 import { canSubmitPlugin } from './plugin-submission.js';
 import { PluginBrowseSplit } from './PluginBrowseSplit.js';
@@ -596,6 +597,7 @@ function ExtensionDetail({ row }: { row: HubRow }) {
           />
         ) : null}
         {plugin ? <PluginHubIncludes plugin={plugin} /> : null}
+        {plugin ? <PluginSandboxAccess plugin={plugin} /> : null}
       </div>
       </div>
       <div id="plugin-detail-installation" role="tabpanel" aria-labelledby="plugin-detail-tab-installation" hidden={detailTab !== 'installation'}>

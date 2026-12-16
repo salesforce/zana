@@ -88,6 +88,13 @@ it('with declaredEnv the worker gets exactly the declared names, and still never
     keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
   }
 });
+it('with resolvedEnv the worker gets the host-filled values, never a denylisted name', async () => {
+  const f = await fixture(`export default async api => { api.rpc.method('env', async () => ({ ...process.env })); }`, { resolvedEnv: { ZCC_TEST_RESOLVED_VAR: 'resolved-value', ZCC_HOST_ENROLL_TOKEN: 'secret-value-0123456789' } });
+  await f.runtime.started;
+  const seen = await f.rpc.get('env')!({}) as Record<string, string>;
+  expect(seen.ZCC_TEST_RESOLVED_VAR).toBe('resolved-value');
+  expect(seen.ZCC_HOST_ENROLL_TOKEN).toBeUndefined();
+});
 it('bounds synchronous factory and top-level import CPU work without blocking the server', async () => {
   let ticks = 0; const timer = setInterval(() => ticks++, 10);
   try {

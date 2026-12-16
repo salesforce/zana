@@ -38,8 +38,8 @@ export default function plugin(zcc, deps = {}) {
       type: 'boolean',
       label: 'Forward the GitHub CLI login to remote machines',
       description:
-        'Lets git and gh work on your other machines without signing in there: sessions on a non-primary machine get a GH_TOKEN from this computer\'s `gh auth login`, and git uses it for github.com over HTTPS. Held in memory only, never saved. A GH_TOKEN already set on the machine always wins. Turning this off stops forwarding at once.',
-      default: true
+        'Lets git and gh work on your other machines without signing in there: sessions on a non-primary machine get a GH_TOKEN from this computer\'s `gh auth login`, and git uses it for github.com over HTTPS. Held in memory only, never saved. A GH_TOKEN already set on the machine always wins. Off until you turn it on; turning it off stops forwarding at once.',
+      default: false
     },
     machineGitCommitIdentity: {
       type: 'boolean',
@@ -184,7 +184,7 @@ function registerRemoteCredentials(zcc, settings, runGh) {
     },
     onChange: () => refreshRemoteEnvironment(zcc)
   });
-  const enabled = async () => (await settings.get()).machineGitCredentialsEnabled !== false;
+  const enabled = async () => (await settings.get()).machineGitCredentialsEnabled === true;
   try {
     zcc.remoteEnvironment.provide(async () => {
       if (!(await enabled())) {
@@ -198,6 +198,7 @@ function registerRemoteCredentials(zcc, settings, runGh) {
     credentials.dispose();
     return;
   }
+  void noticeDefaultOff(zcc, enabled);
   settings.onChange((next) => {
     // Disabling drops what is held at once; any other change rebuilds it with the new options.
     if (next?.machineGitCredentialsEnabled === false) credentials.clear();
@@ -205,6 +206,34 @@ function registerRemoteCredentials(zcc, settings, runGh) {
     refreshRemoteEnvironment(zcc);
   });
   zcc.onDispose(() => credentials.dispose());
+}
+
+export const DEFAULT_OFF_NOTICE_KEY = 'notice.machineCredentialsDefaultOff';
+export const DEFAULT_OFF_NOTICE =
+  "GitHub no longer forwards your GitHub login to your other machines by default. To restore it, open Plugins, choose GitHub, then Settings, and turn on 'Forward the GitHub CLI login to remote machines'.";
+
+/**
+ * One-time Inbox notice that forwarding is now off by default. The settings API returns the default for a value
+ * that was never saved, so a user who saved "off" on purpose cannot be told apart and also sees this once.
+ * Best effort: a missing sdk, no Project or a failed push is logged and never retried until the next start.
+ */
+async function noticeDefaultOff(zcc, enabled) {
+  try {
+    if (await enabled()) return;
+    if ((await zcc.storage.kv.get(DEFAULT_OFF_NOTICE_KEY)) === true) return;
+    const projects = await zcc.sdk.projects.list();
+    const projectId = projects?.[0]?.id;
+    if (!projectId) return;
+    await zcc.sdk.inbox.push({ projectId, comments: DEFAULT_OFF_NOTICE });
+    await zcc.storage.kv.set(DEFAULT_OFF_NOTICE_KEY, true);
+    zcc.log.info('told the user in the Inbox that remote machine credentials are now off by default');
+  } catch (error) {
+    try {
+      zcc.log.info(`default-off notice not delivered: ${error instanceof Error ? error.message : 'unavailable'}`);
+    } catch {
+      /* the plugin is shutting down */
+    }
+  }
 }
 
 function refreshRemoteEnvironment(zcc) {
