@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 const { load } = createRequire(import.meta.url)('js-yaml');
 const read = (name: string) => readFileSync(fileURLToPath(new URL(`../.github/workflows/${name}`, import.meta.url)), 'utf8');
 
-type Step = { uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string>; if?: string };
+type Step = { id?: string; name?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string>; if?: string };
 type Job = { name?: string; if?: string; permissions?: Record<string, string>; steps: Step[] };
 type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
 
@@ -177,13 +177,37 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(forkText).not.toContain('pull_request_target');
   });
 
-  it('republishes same-repo and dispatch conclusions, but not from a Dependabot-initiated PR run', () => {
+  it('republishes same-repo PR conclusions only (dispatches report themselves), not from a Dependabot-initiated PR run', () => {
     const cond = fork.jobs['report-same-repo'].if ?? '';
-    expect(cond).toContain('"pull_request","workflow_dispatch"');
+    expect(cond).toContain("workflow_run.event == 'pull_request'");
+    expect(cond).not.toContain('workflow_dispatch');
     expect(cond).toContain('"success","failure","timed_out"');
     expect(cond).toContain('head_repository.full_name == github.repository');
     expect(cond).toContain("workflow_run.actor.login == 'dependabot[bot]'");
     expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read', 'pull-requests': 'read' });
+  });
+
+  it('a dispatched scan reports its own result, from main, without relying on workflow_run', () => {
+    const job = pr.jobs['report-dispatch'];
+    expect(job.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(job.if).toContain('always()');
+    expect(job.if).toContain('"success","failure"');
+    expect((job as Job & { needs?: string }).needs).toBe('scan');
+    expect(job.permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read', 'pull-requests': 'read' });
+    const checkouts = job.steps.filter((s) => s.uses?.startsWith('actions/checkout'));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0].with?.ref).toBe('${{ github.event.repository.default_branch }}');
+    const report = job.steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
+    expect(report?.if).toBe("steps.moved.outputs.moved == '0'");
+    // The race lookup matches the scan job's guard step by name; keep the two in step.
+    const guardName = pr.jobs.scan.steps[0].name;
+    expect(guardName).toBe('Require the dispatched head to be the branch head');
+    expect(job.steps.find((s) => s.id === 'moved')?.run).toContain(`.name == "${guardName}"`);
+    expect(report?.env?.GH_TOKEN).toBe('${{ github.token }}');
+    expect(report?.env?.RESULT).toBe('${{ needs.scan.result }}');
+    expect(report?.env?.HEAD_SHA).toBe('${{ inputs.head_sha }}');
+    expect(JSON.stringify(job)).not.toContain('secrets.');
+    expect(runs(job)).not.toContain('${{');
   });
 
   it('the report script fails closed and posts a check run for a full sha', () => {

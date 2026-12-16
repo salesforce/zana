@@ -85,6 +85,47 @@ jobs:
           BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha }}
 
+  # A dispatched scan reports its own result. The workflow_run reporter in org-string-scan-fork.yml
+  # did not fire for runs started by the Dependabot sync (a workflow_dispatch made with the
+  # workflow token), which left every Dependabot PR without its required check. This job runs
+  # under the dispatching actor (github-actions), so its token can write checks. It checks out
+  # the default branch, never the PR head, so the report script is always main's.
+  report-dispatch:
+    name: Org string scan (dispatch report)
+    needs: scan
+    if: always() && github.event_name == 'workflow_dispatch' && contains(fromJSON('["success","failure"]'), needs.scan.result)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: write
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      # A dispatch that lost a race with a push fails the guard step and says nothing about the
+      # new head, so report nothing and let the next sync dispatch a scan for it.
+      - name: Detect a dispatch that lost a race with a push
+        id: moved
+        run: |
+          set -eu
+          moved="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" \
+            --jq '[.jobs[].steps[] | select(.name == "Require the dispatched head to be the branch head" and .conclusion == "failure")] | length')"
+          echo "moved=${moved}" >> "${GITHUB_OUTPUT}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+      - name: Report the result
+        if: steps.moved.outputs.moved == '0'
+        run: bash scripts/org-string-scan-report.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.scan.result }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+
   # No secrets and no fork code is run here. It only tells the privileged workflow which PR to scan.
   fork-handoff:
     name: Org string scan (fork handoff)
