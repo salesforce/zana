@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -13,7 +13,8 @@ const tmp = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), 'plugin-
 
 const spec = { pluginRoot: '/p/root', dataDir: '/p/data', homeDir: '/h', execPath: '/rt/node' };
 
-describe('profile', () => {
+// Path literals and the `/var` symlink are POSIX facts; `/var` canonicalises only on macOS.
+describe.skipIf(process.platform === 'win32')('profile', () => {
   it('denies HOME reads and writes, re-allows the worker needs, and orders deny before allow', () => {
     const profile = buildPluginWorkerProfile({ ...spec, readRoots: ['/rt/lib'], denyReadRoots: ['/h/.zcc'] });
     const lines = profile.split('\n');
@@ -46,11 +47,24 @@ describe('profile', () => {
   it('canonicalises a symlinked path', () => {
     const dir = tmp();
     expect(canonicalPath(dir)).toBe(dir);
+  });
+
+  it.runIf(process.platform === 'darwin')('resolves the /var symlink', () => {
     expect(canonicalPath('/var')).toBe('/private/var');
+  });
+
+  it('canonicalises a path that does not exist yet through its nearest existing ancestor', () => {
+    const dir = tmp();
+    const link = join(dir, 'link');
+    mkdirSync(join(dir, 'real'));
+    symlinkSync(join(dir, 'real'), link);
+    expect(canonicalPath(join(link, 'not', 'yet'))).toBe(join(dir, 'real', 'not', 'yet'));
+    const profile = buildPluginWorkerProfile({ ...spec, dataDir: join(link, 'data') });
+    expect(profile).toContain(`(allow file-write* (subpath "${join(dir, 'real', 'data')}"))`);
   });
 });
 
-describe('read roots', () => {
+describe.skipIf(process.platform === 'win32')('read roots', () => {
   it('finds each ancestor node_modules, nearest first', () => {
     const dir = tmp();
     mkdirSync(join(dir, 'a', 'b', 'node_modules'), { recursive: true });
@@ -86,6 +100,18 @@ describe('availability and launch plan', () => {
 
   it('refuses on macOS when sandbox-exec is missing', () => {
     expect(() => planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'darwin', exists: () => false } })).toThrow('Plugin sandbox unavailable');
+  });
+
+  it('computes extra read roots only when the profile is built', () => {
+    let calls = 0;
+    const resolveReadRoots = () => { calls++; return ['/extra/root']; };
+    planPluginWorkerLaunch({ ...base, enforce: false, resolveReadRoots });
+    planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'linux' } });
+    expect(() => planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'darwin', exists: () => false } })).toThrow();
+    expect(calls).toBe(0);
+    const plan = planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'darwin', exists: () => true } });
+    expect(calls).toBe(1);
+    expect(plan.args[1]).toContain('(allow file-read-data (subpath "/extra/root"))');
   });
 
   it('wraps the worker in sandbox-exec on macOS', () => {

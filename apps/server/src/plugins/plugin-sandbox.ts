@@ -51,9 +51,22 @@ export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 /** Scratch locations a Node process legitimately writes to. */
 const WRITABLE_SCRATCH: readonly string[] = ['/private/tmp', '/private/var/folders', '/dev'];
 
-/** Seatbelt matches canonical paths: resolve symlinks (`/var` is `/private/var`) and keep an unresolved path on failure. */
+/**
+ * Seatbelt matches canonical paths: resolve symlinks (`/var` is `/private/var`). A path that does not exist yet (a
+ * data dir at first launch) resolves its nearest existing ancestor and re-appends the missing tail, so the rule still
+ * matches once the directory is created.
+ */
 export function canonicalPath(path: string): string {
-  try { return realpathSync(path); } catch { return resolve(path); }
+  const absolute = resolve(path);
+  const tail: string[] = [];
+  let dir = absolute;
+  for (;;) {
+    try { return join(realpathSync(dir), ...tail.reverse()); } catch { /* missing or unreadable: try the parent */ }
+    const parent = dirname(dir);
+    if (parent === dir) return absolute;
+    tail.push(parse(dir).base);
+    dir = parent;
+  }
 }
 
 /** Escape a path for a Seatbelt string literal. */
@@ -134,6 +147,8 @@ export function planPluginWorkerLaunch(options: {
   entry: string;
   entryArgs: readonly string[];
   spec: Omit<PluginSandboxSpec, 'execPath'>;
+  /** Extra read roots, computed only when the profile is built (a filesystem walk the other states do not need). */
+  resolveReadRoots?: () => readonly string[];
   probe?: PluginSandboxProbe;
 }): PluginWorkerLaunch {
   const plain: Omit<PluginWorkerLaunch, 'state'> = { command: options.execPath, args: [...options.execArgv, options.entry, ...options.entryArgs] };
@@ -141,6 +156,7 @@ export function planPluginWorkerLaunch(options: {
   const platform = options.probe?.platform ?? osPlatform();
   if (platform !== 'darwin') return { ...plain, state: { mode: 'unavailable', reason: `plugin sandbox is not supported on ${platform} yet` } };
   if (!isSandboxAvailable(options.probe)) throw new Error('Plugin sandbox unavailable: /usr/bin/sandbox-exec not found');
-  const profile = buildPluginWorkerProfile({ ...options.spec, execPath: options.execPath });
+  const readRoots = [...options.spec.readRoots ?? [], ...options.resolveReadRoots?.() ?? []];
+  const profile = buildPluginWorkerProfile({ ...options.spec, readRoots, execPath: options.execPath });
   return { command: SANDBOX_EXEC, args: ['-p', profile, plain.command, ...plain.args], state: { mode: 'enforced' } };
 }

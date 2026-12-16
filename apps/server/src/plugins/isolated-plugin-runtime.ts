@@ -90,7 +90,8 @@ export function createIsolatedPluginRuntime(options: {
   const launch = planPluginWorkerLaunch({
     enforce: options.sandbox?.enforce === true,
     execPath: process.execPath, execArgv, entry, entryArgs: [PLUGIN_WORKER_PROCESS_FLAG],
-    spec: { ...options.sandbox?.spec ?? { pluginRoot: '', dataDir: '' }, readRoots: options.sandbox?.enforce ? sandboxReadRoots(entry) : [] },
+    spec: options.sandbox?.spec ?? { pluginRoot: '', dataDir: '' },
+    resolveReadRoots: () => sandboxReadRoots(entry),
     probe: options.sandbox?.probe
   });
   const sandboxState: PluginSandboxState = launch.state;
