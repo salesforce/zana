@@ -39343,8 +39343,10 @@ body.resizing-col .thread-secondary-resizer:active::after {
   line-height: 1.6;
 }
 
-.thread-file-preview .inbox-md {
-  max-width: 42rem;
+.thread-file-preview .inbox-md,
+.thread-file-preview .md-document .library-md-editor-surface {
+  /* Fill the preview pane so wide tables/diagrams grow with the panel (#886). */
+  max-width: none;
 }
 
 .thread-file-preview-lines {

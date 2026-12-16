@@ -5,6 +5,7 @@ import {
   activePinnedView,
   secondaryPanelShowsInspectorFooter,
   SECONDARY_PANEL_MIN_WIDTH_PX,
+  secondaryPanelWidthForShare,
   type ThreadSecondaryPanelState
 } from './threadSecondaryPanelState.js';
 import { startColumnResize } from './threadSecondaryPanelLogic.js';
@@ -175,6 +176,34 @@ export function ThreadSecondaryPanel({
       }
     }
   });
+
+  // Keep the open panel's share of its container whenever the container resizes (#886).
+  const widthRef = useRef(state.widthPx);
+  widthRef.current = state.widthPx;
+  const onResizeRef = useRef(onResize);
+  onResizeRef.current = onResize;
+  const scalable = state.isOpen && !state.isMaximized && dock?.side !== 'bottom';
+  useEffect(() => {
+    const container = panelRef.current?.parentElement;
+    if (!scalable || !container || typeof ResizeObserver === 'undefined') return undefined;
+    let last = container.clientWidth;
+    let share: number | null = null;
+    let applied = -1;
+    const observer = new ResizeObserver(() => {
+      const next = container.clientWidth;
+      if (!(next > 0)) return;
+      if (!(last > 0)) { last = next; return; }
+      if (next === last) return;
+      // A width we did not set (drag, reopen) resets the share; our own clamped width must not.
+      if (share === null || widthRef.current !== applied) share = widthRef.current / last;
+      last = next;
+      applied = secondaryPanelWidthForShare(share, next);
+      widthRef.current = applied;
+      onResizeRef.current(applied, next);
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [scalable]);
 
   const onResizeMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     startColumnResize(

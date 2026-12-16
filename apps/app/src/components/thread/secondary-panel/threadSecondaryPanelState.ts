@@ -224,6 +224,12 @@ export function clampWidth(widthPx: number, containerWidthPx = 1200): number {
   return Math.min(max, Math.max(SECONDARY_PANEL_MIN_WIDTH_PX, Math.round(widthPx)));
 }
 
+/** Pixel width for a panel that holds `share` (width / container) of a container, clamped (#886). */
+export function secondaryPanelWidthForShare(share: number, containerPx: number): number {
+  if (!(share > 0) || !(containerPx > 0)) return SECONDARY_PANEL_MIN_WIDTH_PX;
+  return clampWidth(share * containerPx, containerPx);
+}
+
 export function secondaryPanelOpenWidthPx(containerWidthPx: number, modal: boolean): number {
   const ratio = modal ? SECONDARY_PANEL_MODAL_OPEN_WIDTH_RATIO : SECONDARY_PANEL_OPEN_WIDTH_RATIO;
   return containerWidthPx * ratio;
