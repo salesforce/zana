@@ -7722,7 +7722,7 @@ const squadPlanCheckService = createSquadProposalService({
 });
 
 export const squadProposalNotifier = createSquadProposalNotifier({
-  hasActiveFollowUp: (executionId) => squadWorktreeHasActiveFollowUp(executionId),
+  hasActiveFollowUp: squadWorktreeHasActiveFollowUp,
   getRecord: (executionId) => executionStore.get(executionId),
   markReported: (executionId, attempt) => executionStore.markReported(executionId, attempt),
   listUnreported: () => executionStore.listUnreportedExecutions(),
@@ -7769,8 +7769,8 @@ const squadTerminalRetrier = createSquadWorktreeTerminalRetrier<SquadTerminalRec
   get: async (id) => (await executionStore.get(id)) as SquadTerminalRecord | undefined,
   run: (record) => runSquadTerminalWithReport(record),
   setTimer: (fn, ms) => setTimeout(fn, ms),
-  clearTimer: (handle) => clearTimeout(handle),
-  onError: (message, error) => logMainError(message, error),
+  clearTimer: clearTimeout,
+  onError: logMainError,
 });
 
 export async function handleSquadTerminalWithReport(record: SquadTerminalRecord): Promise<SquadWorktreeTerminalOutcome | undefined> {

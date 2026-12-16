@@ -890,6 +890,33 @@ describe('report-back wiring', () => {
     }
   });
 
+  it('re-runs a handler that applied nothing against the current record until its effects land (#1196)', async () => {
+    vi.useFakeTimers();
+    const pending = { ...record('pty'), state: 'COMPLETED', stateVersion: 3, squadWorktree: { path: '/wt', branch: 'sq' } } as never;
+    const fresh = { ...(pending as object), stateVersion: 4 } as never;
+    const applied = { ...(fresh as object), terminalWorktreeEffectsStateVersion: 4 } as never;
+    const reads = h.executionStores.map((created) => vi.spyOn(created, 'get').mockResolvedValueOnce(fresh).mockResolvedValue(applied));
+    const lifecycle = vi.spyOn(host.squadWorktreeRuntime, 'handleSquadWorktreeTerminal').mockResolvedValue(undefined);
+    const report = vi.spyOn(host.squadProposalNotifier, 'onTerminal').mockResolvedValue(undefined);
+    try {
+      expect(await host.handleSquadTerminalWithReport(pending)).toBeUndefined();
+      expect(lifecycle).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      // The retry refetched the CURRENT record (new state version), re-ran the handler and reported again.
+      expect(lifecycle).toHaveBeenCalledTimes(2);
+      expect(lifecycle).toHaveBeenLastCalledWith(fresh);
+      expect(report).toHaveBeenCalledTimes(2);
+      // The effects are now recorded as applied: no further retry is scheduled.
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(lifecycle).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      lifecycle.mockRestore();
+      report.mockRestore();
+      reads.forEach((spy) => spy.mockRestore());
+    }
+  });
+
   it('retires the run plan handoff after every terminal transition, even when the lifecycle throws', async () => {
     const lifecycle = vi.spyOn(host.squadWorktreeRuntime, 'handleSquadWorktreeTerminal')
       .mockResolvedValueOnce('merged')
