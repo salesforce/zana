@@ -4,6 +4,7 @@
 // External calls: node:fs readFileSync.
 // Updated: 2026-10-24 00:00Z
 
+/// <reference types="node" />
 import { readFileSync, type PathOrFileDescriptor } from 'node:fs';
 
 export function readSourceText(path: PathOrFileDescriptor): string {

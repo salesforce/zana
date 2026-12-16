@@ -5,6 +5,7 @@ import {
   activePinnedView,
   secondaryPanelShowsInspectorFooter,
   SECONDARY_PANEL_MIN_WIDTH_PX,
+  scaleSecondaryPanelWidth,
   type ThreadSecondaryPanelState
 } from './threadSecondaryPanelState.js';
 import { startColumnResize } from './threadSecondaryPanelLogic.js';
@@ -175,6 +176,27 @@ export function ThreadSecondaryPanel({
       }
     }
   });
+
+  // Keep the open panel's share of the window when the window resizes (#886).
+  const widthRef = useRef(state.widthPx);
+  widthRef.current = state.widthPx;
+  const onResizeRef = useRef(onResize);
+  onResizeRef.current = onResize;
+  const scalable = state.isOpen && !state.isMaximized && dock?.side !== 'bottom';
+  useEffect(() => {
+    if (!scalable) return undefined;
+    let last = panelRef.current?.parentElement?.clientWidth ?? 0;
+    const onWindowResize = () => {
+      const next = panelRef.current?.parentElement?.clientWidth ?? 0;
+      if (!(next > 0)) return;
+      const prev = last;
+      last = next;
+      if (!(prev > 0) || prev === next) return;
+      onResizeRef.current(scaleSecondaryPanelWidth(widthRef.current, prev, next), next);
+    };
+    window.addEventListener('resize', onWindowResize);
+    return () => window.removeEventListener('resize', onWindowResize);
+  }, [scalable]);
 
   const onResizeMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     startColumnResize(

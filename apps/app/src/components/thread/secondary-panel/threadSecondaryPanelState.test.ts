@@ -27,6 +27,7 @@ import {
   activePinnedView,
   applySecondaryPanelOpenWidth,
   secondaryPanelOpenWidthPx,
+  scaleSecondaryPanelWidth,
   secondaryPanelShowsInspectorFooter,
   setClosableTabState,
   MAX_TAB_STATE_BYTES
@@ -640,4 +641,19 @@ it('retains a local preview refresh revision through restoration and ignores mal
   for (const previewRevision of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, '2', null]) {
     expect(parseSecondaryPanelState({ ...state, tabs: [{ ...state.tabs[0], previewRevision }] }).tabs[0]?.previewRevision).toBeUndefined();
   }
+});
+
+describe('scaleSecondaryPanelWidth', () => {
+  it('keeps the panel share when the container grows or shrinks', () => {
+    expect(scaleSecondaryPanelWidth(600, 1200, 1800)).toBe(900);
+    expect(scaleSecondaryPanelWidth(600, 1200, 800)).toBe(400);
+  });
+  it('clamps to the min and max ratio', () => {
+    expect(scaleSecondaryPanelWidth(300, 1200, 600)).toBe(288);
+    expect(scaleSecondaryPanelWidth(840, 1200, 1000)).toBe(700);
+  });
+  it('returns the width unchanged for unusable container sizes', () => {
+    expect(scaleSecondaryPanelWidth(500, 0, 900)).toBe(500);
+    expect(scaleSecondaryPanelWidth(500, 900, 0)).toBe(500);
+  });
 });
