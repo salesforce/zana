@@ -19,6 +19,7 @@ import {
   readDoc,
   readTemplate,
   updateDoc,
+  deleteDoc,
   writeDoc,
   type OperationContext
 } from './operations.js';
@@ -65,6 +66,7 @@ export const CLI_COMMANDS = [
     usage: 'edit <doc> <path> --old <text> --new <text> [--replace-all] [--base-revision <n>] [--base-file-id <id|null>] [--note <text>]'
   },
   { name: 'rm', summary: 'Delete a file (kept in history)', usage: 'rm <doc> <path> [--base-revision <n>] [--base-file-id <id|null>] [--note <text>]' },
+  { name: 'delete', summary: 'Delete a whole doc with its history and comments; syncs to paired computers. Shows what goes, and deletes only with --yes', usage: 'delete <doc> [--yes]' },
   { name: 'mv', summary: 'Rename a file', usage: 'mv <doc> <from> <to> [--base-revision <n>] [--base-file-id <id|null>] [--note <text>]' },
   {
     name: 'update',
@@ -89,7 +91,7 @@ export const CLI_COMMANDS = [
   { name: 'preview', summary: 'Print the URL of an HTML page rendered like the published site', usage: 'preview <doc> [<page.html>]' }
 ] as const;
 
-const BOOLEAN_FLAGS = new Set(['json', 'all', 'all-projects', 'global', 'replace-all', 'diagnose', 'help']);
+const BOOLEAN_FLAGS = new Set(['json', 'all', 'all-projects', 'global', 'replace-all', 'diagnose', 'yes', 'help']);
 
 export interface ParsedArgs {
   positional: string[];
@@ -456,6 +458,8 @@ async function dispatch(deps: CliDeps, argv: string[], ctx: PluginCliContext): P
         { doc: need(positional, 0, 'doc'), path: need(positional, 1, 'path'), delete: true, baseRevision, baseFileId, note },
         caller.actor
       );
+    case 'delete':
+      return deleteDoc(operation, { doc: need(positional, 0, 'doc'), yes: flags.yes === true }, caller.actor);
     case 'mv':
       return writeDoc(
         operation,

@@ -17,6 +17,8 @@ Write design documents with your agents: specs, RFCs, ADRs, product briefs and A
 
 Every thread is told about the current project's active docs. Agents get `design_doc_*` tools to list, read, create, edit, update and comment on docs, and the same operations as `zcc design-docs` on the command line. New tools `design_doc_template_read` and `design_doc_add_from_template` let agents work with templates. Edits are exact-match replacements with revision checks, so a concurrent edit by you is reported as a conflict instead of being overwritten. Type `@` in the composer to attach a doc to a prompt.
 
+To delete a whole doc from a shell, run `zcc design-docs delete <doc>`. It prints the title and file count and changes nothing until you add `--yes`. The delete removes history and comments, and reaches paired computers like the panel's delete. Agents have no delete tool.
+
 ## Ask agent
 
 Each doc has an Ask agent menu. It can review the doc, fill gaps, add diagrams, check the design against the code, address open comments, or run your own prompt. The agent runs in the doc's project and opens in the side panel next to the doc, so you watch its edits land without leaving the page. The doc's Agents tab lists its conversations, and Open as thread moves one to your Agents list.
