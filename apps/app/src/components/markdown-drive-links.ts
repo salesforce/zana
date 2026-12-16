@@ -24,12 +24,25 @@ function closingParen(line: string, from: number): number {
  * without a space are left alone. "%" and "#" are legal in Windows names, so
  * they are encoded too (a bare "%" would be malformed, "#" would start a fragment).
  */
+/** True when the "]" at `close` ends the alt text of an image (`![alt](...)`). */
+function closesImageAlt(line: string, close: number): boolean {
+  let depth = 0;
+  for (let i = close; i >= 0; i -= 1) {
+    if (line[i] === ']') depth += 1;
+    else if (line[i] === '[') {
+      depth -= 1;
+      if (depth === 0) return line[i - 1] === '!';
+    }
+  }
+  return false;
+}
+
 function encodeDriveDestinations(line: string): string {
   let out = '';
   let last = 0;
   for (const match of line.matchAll(DRIVE_DESTINATION_START)) {
     const start = match.index + 2;
-    if (start < last) continue;
+    if (start < last || closesImageAlt(line, match.index)) continue;
     const end = closingParen(line, start);
     if (end < 0) break;
     const destination = line.slice(start, end);

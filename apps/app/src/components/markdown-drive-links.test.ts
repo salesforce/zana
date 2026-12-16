@@ -81,3 +81,15 @@ it('rewrites after a blockquote fence closes and keeps CRLF line endings', () =>
   expect(encode('> ```\n> x\n> ```\n[a](C:\\A B\\a.md)')).toBe('> ```\n> x\n> ```\n[a](C:/A%20B/a.md)');
   expect(encode('[a](C:\\A B\\a.md)\r\nnext')).toBe('[a](C:/A%20B/a.md)\r\nnext');
 });
+
+it.each([
+  '![shot](C:\\My Dir\\shot.png)',
+  '![a [b] c](C:\\My Dir\\shot.png)',
+  '[a](C:\\My Dir\\a.md "Title")'
+])('leaves images and titled links %j unchanged', (input) => {
+  expect(encode(input)).toBe(input);
+});
+
+it('still rewrites a link next to an image and names with an apostrophe or ampersand', () => {
+  expect(encode('![i](C:\\A B\\i.png) [a](C:\\A B\\it\'s & co.md)')).toBe("![i](C:\\A B\\i.png) [a](C:/A%20B/it's%20&%20co.md)");
+});
