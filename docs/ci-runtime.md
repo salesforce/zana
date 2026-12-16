@@ -14,7 +14,14 @@ Electron downloads and the existing ABI-specific SQLite cache are cached separat
 
 `scripts/ci-test-durations.json` records successful test durations from Actions run 40960457130. Longest-first packing spreads slow files across shards. Root unit projects are balanced separately, preserving Vitest's parallel-then-serial execution and normal sorting. Small or new root files use 500ms plus a 500ms per-file overhead; unknown Electron specs use 60 seconds. Whole Electron specs stay together. Empty shards do not build or provision runners.
 
-Refresh timing estimates from successful hosted runs when workloads change substantially; do not record timeout/retry durations as normal test cost. The initial timing replay reduced the serial test workload spread from 19–152 seconds to 93–99 seconds. This is a replay of test durations, not a hosted wall-clock benchmark: imports, instrumentation, startup and artifact transfer still contribute.
+Refresh timing estimates from successful hosted runs when workloads change substantially; do not record timeout/retry durations as normal test cost. Each `unit` shard writes a Vitest JSON report to `coverage/root-N/test-results.json`, uploaded with the `unit-coverage-root-N` artifact. To refresh the `unit` weights from a green run:
+
+```sh
+gh run download <run-id> --pattern 'unit-coverage-root-*' --dir /tmp/unit
+node scripts/ci-update-durations.mjs --run <run-id> /tmp/unit
+```
+
+The script keeps only files whose tests all passed, omits files under 1s (they use the default) and leaves the `e2e` weights alone. Review the diff, then commit `scripts/ci-test-durations.json`. Only the `unit` job emits the report; the Electron specs still need hand-measured numbers. The initial timing replay reduced the serial test workload spread from 19–152 seconds to 93–99 seconds. This is a replay of test durations, not a hosted wall-clock benchmark: imports, instrumentation, startup and artifact transfer still contribute.
 
 Focused verification:
 
