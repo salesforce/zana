@@ -9,8 +9,9 @@ name: Org string scan (fork PRs)
 #
 # This workflow is the single reporter of the required check "Org string scan (required)",
 # posted as a check run with the workflow's own token (no GitHub App needed). Fork PRs get
-# the result of the scan below; same-repo PRs and the Dependabot sync's dispatched scans get
-# the conclusion of the "Org string scan" run. A PR with no result yet (a fork PR awaiting
+# the result of the scan below; same-repo PRs get the conclusion of the "Org string scan" run.
+# The Dependabot sync's dispatched scans (org-string-scan-dispatch.yml) are not reported here:
+# their job is itself named "Org string scan (required)". A PR with no result yet (a fork PR awaiting
 # approval, a Dependabot PR waiting for the next sync) has no check and stays blocked, so a
 # skipped job can no longer read as a pass. If the fork scan job breaks after the handoff it
 # posts a failing check. If the handoff artifact is gone (expired, or a rerun of an old run), the
@@ -19,7 +20,7 @@ name: Org string scan (fork PRs)
 #
 # Dependabot-initiated runs get a read-only token, so the report is skipped for the
 # `pull_request` run of a Dependabot PR; dependabot-lockfile-sync.yml dispatches a scan on
-# every Dependabot PR head each hour, and that run (actor github-actions) reports.
+# every Dependabot PR head each hour, and that run (actor github-actions) is the required check.
 #
 # The check is pinned to GitHub Actions, not to a dedicated App, so a same-named job in a PR's
 # own workflow files would also satisfy it. The main-review ruleset requires a code-owner
@@ -143,8 +144,7 @@ jobs:
           HEAD_SHA: ${{ steps.pr.outputs.sha || github.event.workflow_run.head_sha }}
 
   # Same-repo PRs: the "Org string scan" run already did the scan. Re-publish its conclusion as the
-  # required check. Dispatched scans report through the report-dispatch job in org-string-scan.yml:
-  # this job reads the whole run's conclusion, which a failing report-dispatch would flip.
+  # required check. Dispatched scans are their own required check (org-string-scan-dispatch.yml).
   report-same-repo:
     name: Org string scan (report)
     if: >-
@@ -164,21 +164,7 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      # A dispatched scan fails closed when the branch moved after the sync chose its head
-      # (org-string-scan.yml). That failure says nothing about the new head, so report nothing
-      # and let the next sync dispatch a scan for it.
-      - name: Detect a dispatch that lost a race with a push
-        id: moved
-        run: |
-          set -eu
-          moved="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs" \
-            --jq '[.jobs[].steps[] | select(.name == "Require the dispatched head to be the branch head" and .conclusion == "failure")] | length')"
-          echo "moved=${moved}" >> "${GITHUB_OUTPUT}"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
       - name: Report the result
-        if: steps.moved.outputs.moved == '0'
         run: bash scripts/org-string-scan-report.sh
         env:
           GH_TOKEN: ${{ github.token }}

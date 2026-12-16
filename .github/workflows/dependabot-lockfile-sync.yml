@@ -74,7 +74,7 @@ jobs:
         include: ${{ fromJSON(needs.discover.outputs.prs) }}
     permissions:
       contents: write # push the lockfile commit to the Dependabot branch
-      actions: write # dispatch ci.yml, dependency-review.yml and org-string-scan.yml
+      actions: write # dispatch ci.yml, dependency-review.yml and org-string-scan-dispatch.yml
       checks: read # skip the org-string scan when the head already has a passing result
     env:
       BASE_SHA: ${{ github.sha }}
@@ -155,4 +155,4 @@ jobs:
             echo "already scanned"
             exit 0
           fi
-          gh workflow run org-string-scan.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA" -f head_sha="$head"
+          gh workflow run org-string-scan-dispatch.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA" -f head_sha="$head"

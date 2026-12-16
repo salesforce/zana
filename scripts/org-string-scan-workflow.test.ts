@@ -15,6 +15,8 @@ type Workflow = { on: Record<string, unknown>; permissions?: Record<string, stri
 
 const prText = read('org-string-scan.yml');
 const pr = load(prText) as Workflow;
+const dispatchText = read('org-string-scan-dispatch.yml');
+const dispatch = load(dispatchText) as Workflow;
 const fork = load(read('org-string-scan-fork.yml')) as Workflow;
 const sync = read('dependabot-lockfile-sync.yml');
 const forkText = read('org-string-scan-fork.yml');
@@ -22,31 +24,10 @@ const reportScript = readFileSync(fileURLToPath(new URL('./org-string-scan-repor
 const runs = (job: Job) => job.steps.map((s) => s.run ?? '').join('\n');
 
 describe('org-string-scan PR workflow (#1118)', () => {
-  it('uses pull_request and workflow_dispatch, never pull_request_target', () => {
-    expect(Object.keys(pr.on)).toEqual(['pull_request', 'workflow_dispatch']);
-  });
-
-  it('dispatch takes required base_sha and head_sha inputs and scans that head', () => {
-    const inputs = (pr.on.workflow_dispatch as { inputs: Record<string, { required: boolean }> }).inputs;
-    expect(Object.keys(inputs)).toEqual(['base_sha', 'head_sha']);
-    expect(inputs.base_sha.required).toBe(true);
-    expect(inputs.head_sha.required).toBe(true);
-    expect(pr.jobs.scan.if).toContain("github.event_name == 'workflow_dispatch'");
+  it('uses pull_request only, never pull_request_target or workflow_dispatch', () => {
+    expect(Object.keys(pr.on)).toEqual(['pull_request']);
+    expect(prText).not.toContain('workflow_dispatch');
     expect(pr.jobs['fork-handoff'].if).toContain("github.event_name == 'pull_request'");
-    const checkout = pr.jobs.scan.steps.find((s) => s.uses?.startsWith('actions/checkout'));
-    expect(checkout?.with?.ref).toContain('inputs.head_sha');
-    const env = pr.jobs.scan.steps.find((s) => s.run?.includes('--range'))?.env ?? {};
-    expect(env.BASE_SHA).toContain('inputs.base_sha');
-    expect(env.HEAD_SHA).toContain('inputs.head_sha');
-  });
-
-  it('fails a dispatched run whose head is not the branch head the check attaches to', () => {
-    const [guard] = pr.jobs.scan.steps;
-    expect(guard.if).toBe("github.event_name == 'workflow_dispatch'");
-    expect(guard.run).toMatch(/"\$\{GITHUB_SHA\}" != "\$\{DISPATCH_HEAD_SHA\}"/);
-    expect(guard.run).toContain('exit 1');
-    expect(guard.env?.DISPATCH_HEAD_SHA).toBe('${{ inputs.head_sha }}');
-    expect(pr.jobs.scan.steps.findIndex((s) => s.uses?.startsWith('actions/checkout'))).toBeGreaterThan(0);
   });
 
   it('is read-only at workflow level', () => {
@@ -54,7 +35,7 @@ describe('org-string-scan PR workflow (#1118)', () => {
   });
 
   it('scans only same-repo PRs with the secret; forks only hand off', () => {
-    expect(pr.jobs.scan.if).toContain('== github.repository');
+    expect(pr.jobs.scan.if).toBe('github.event.pull_request.head.repo.full_name == github.repository');
     expect(pr.jobs['fork-handoff'].if).toContain('!= github.repository');
     expect(JSON.stringify(pr.jobs['fork-handoff'])).not.toContain('secrets.');
     expect(runs(pr.jobs['fork-handoff'])).not.toMatch(/checkout|node |pnpm /);
@@ -83,6 +64,61 @@ describe('org-string-scan PR workflow (#1118)', () => {
 
   it('never interpolates event data into a shell script', () => {
     for (const job of Object.values(pr.jobs)) expect(runs(job)).not.toContain('${{');
+  });
+});
+
+describe('org-string-scan dispatch workflow: the Dependabot sync scan is itself the required check', () => {
+  const job = dispatch.jobs.scan;
+
+  it('runs on workflow_dispatch only, so no skipped job of the required name ever appears on a PR run', () => {
+    expect(Object.keys(dispatch.on)).toEqual(['workflow_dispatch']);
+    expect(dispatchText.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n')).not.toMatch(/pull_request/);
+    expect(job.if).toBeUndefined();
+    expect(Object.keys(dispatch.jobs)).toEqual(['scan']);
+  });
+
+  it('names its job exactly like the required check, and no other workflow job shares that name', () => {
+    expect(job.name).toBe('Org string scan (required)');
+    for (const w of [pr, fork]) {
+      for (const j of Object.values(w.jobs)) expect(j.name).not.toBe('Org string scan (required)');
+    }
+  });
+
+  it('takes required base_sha and head_sha inputs and scans that head from the merge base', () => {
+    const inputs = (dispatch.on.workflow_dispatch as { inputs: Record<string, { required: boolean }> }).inputs;
+    expect(Object.keys(inputs)).toEqual(['base_sha', 'head_sha']);
+    expect(inputs.base_sha.required).toBe(true);
+    expect(inputs.head_sha.required).toBe(true);
+    const checkout = job.steps.find((s) => s.uses?.startsWith('actions/checkout'));
+    expect(checkout?.with?.ref).toBe('${{ inputs.head_sha }}');
+    const scan = job.steps.find((s) => s.run?.includes('--range'));
+    expect(scan?.env?.BASE_SHA).toBe('${{ inputs.base_sha }}');
+    expect(scan?.env?.HEAD_SHA).toBe('${{ inputs.head_sha }}');
+    expect(scan?.run).toMatch(/git merge-base "\$\{BASE_SHA\}" "\$\{HEAD_SHA\}"/);
+    expect(scan?.run).toContain('ZANA_ORG_SCAN_STRICT=1');
+    expect(scan?.run).toMatch(/-z "\$\{PATTERNS_TEXT\}"/);
+  });
+
+  it('fails when the branch moved since the sync chose its head, before checking anything out', () => {
+    const [guard] = job.steps;
+    expect(guard.name).toBe('Require the dispatched head to be the branch head');
+    expect(guard.run).toMatch(/"\$\{GITHUB_SHA\}" != "\$\{DISPATCH_HEAD_SHA\}"/);
+    expect(guard.run).toContain('exit 1');
+    expect(guard.env?.DISPATCH_HEAD_SHA).toBe('${{ inputs.head_sha }}');
+    expect(job.steps.findIndex((s) => s.uses?.startsWith('actions/checkout'))).toBe(1);
+  });
+
+  it('is read-only, exposes the secret to one step only, and never interpolates event data into a script', () => {
+    expect(dispatch.permissions).toEqual({ contents: 'read' });
+    expect(job.permissions).toBeUndefined();
+    const withSecret = job.steps.filter((s) => JSON.stringify(s.env ?? {}).includes('secrets.ZANA_ORG_SCAN_PATTERNS_TEXT'));
+    expect(withSecret).toHaveLength(1);
+    expect(withSecret[0].run).toContain('umask 077');
+    expect(runs(job)).not.toContain('${{');
+  });
+
+  it('queues a second dispatch for the same head instead of cancelling a scan', () => {
+    expect(dispatchText).toMatch(/cancel-in-progress: false/);
   });
 });
 
@@ -177,7 +213,7 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(forkText).not.toContain('pull_request_target');
   });
 
-  it('republishes same-repo PR conclusions only (dispatches report themselves), not from a Dependabot-initiated PR run', () => {
+  it('republishes same-repo PR conclusions only (dispatches are their own required check), not from a Dependabot-initiated PR run', () => {
     const cond = fork.jobs['report-same-repo'].if ?? '';
     expect(cond).toContain("workflow_run.event == 'pull_request'");
     expect(cond).not.toContain('workflow_dispatch');
@@ -185,29 +221,6 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(cond).toContain('head_repository.full_name == github.repository');
     expect(cond).toContain("workflow_run.actor.login == 'dependabot[bot]'");
     expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read', 'pull-requests': 'read' });
-  });
-
-  it('a dispatched scan reports its own result, from main, without relying on workflow_run', () => {
-    const job = pr.jobs['report-dispatch'];
-    expect(job.if).toContain("github.event_name == 'workflow_dispatch'");
-    expect(job.if).toContain('always()');
-    expect(job.if).toContain('"success","failure"');
-    expect((job as Job & { needs?: string }).needs).toBe('scan');
-    expect(job.permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read', 'pull-requests': 'read' });
-    const checkouts = job.steps.filter((s) => s.uses?.startsWith('actions/checkout'));
-    expect(checkouts).toHaveLength(1);
-    expect(checkouts[0].with?.ref).toBe('${{ github.event.repository.default_branch }}');
-    const report = job.steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
-    expect(report?.if).toBe("steps.moved.outputs.moved == '0'");
-    // The race lookup matches the scan job's guard step by name; keep the two in step.
-    const guardName = pr.jobs.scan.steps[0].name;
-    expect(guardName).toBe('Require the dispatched head to be the branch head');
-    expect(job.steps.find((s) => s.id === 'moved')?.run).toContain(`.name == "${guardName}"`);
-    expect(report?.env?.GH_TOKEN).toBe('${{ github.token }}');
-    expect(report?.env?.RESULT).toBe('${{ needs.scan.result }}');
-    expect(report?.env?.HEAD_SHA).toBe('${{ inputs.head_sha }}');
-    expect(JSON.stringify(job)).not.toContain('secrets.');
-    expect(runs(job)).not.toContain('${{');
   });
 
   it('the report script fails closed and posts a check run for a full sha', () => {
@@ -232,7 +245,7 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(step).toContain("check_name='Org string scan (required)'");
     expect(step).toContain("'.check_runs | length'");
     expect(step).not.toContain('conclusion == "success"');
-    expect(step).toMatch(/gh workflow run org-string-scan\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$head"/);
+    expect(step).toMatch(/gh workflow run org-string-scan-dispatch\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$head"/);
     expect(step.slice(0, step.indexOf('run:'))).not.toMatch(/\bif:/);
     expect(sync).toContain('checks: read');
   });
@@ -397,7 +410,7 @@ function runStep(script: string, env: Record<string, string>, ghOut: string) {
 const stepScript = (steps: Step[] & { name?: string }[], name: string) =>
   (steps as Array<Step & { name?: string }>).find((s) => s.name === name)?.run ?? '';
 
-describe.skipIf(process.platform === 'win32')('Dependabot sync scan step and the moved-head guard', () => {
+describe.skipIf(process.platform === 'win32')('Dependabot sync scan step', () => {
   const syncSteps = (load(sync) as { jobs: { sync: { steps: Step[] } } }).jobs.sync.steps;
   const scan = stepScript(syncSteps, 'Scan the head commit for org strings');
   const base = { REPO: 'o/r', BRANCH: 'dependabot/x', BASE_SHA: 'b'.repeat(40), HEAD_SHA: 'a'.repeat(40) };
@@ -406,7 +419,7 @@ describe.skipIf(process.platform === 'win32')('Dependabot sync scan step and the
     const r = runStep(scan, { ...base, NEW_SHA: 'c'.repeat(40) }, '0');
     expect(r.status).toBe(0);
     expect(r.calls[0]).toContain(`repos/o/r/commits/${'c'.repeat(40)}/check-runs`);
-    expect(r.calls[1]).toContain('workflow run org-string-scan.yml');
+    expect(r.calls[1]).toContain('workflow run org-string-scan-dispatch.yml');
     expect(r.calls[1]).toContain(`head_sha=${'c'.repeat(40)}`);
   });
 
@@ -420,20 +433,5 @@ describe.skipIf(process.platform === 'win32')('Dependabot sync scan step and the
     const r = runStep(scan, { ...base, NEW_SHA: '' }, count);
     expect(r.status).toBe(0);
     expect(r.calls).toHaveLength(1);
-  });
-
-  it('the reporter ignores a dispatch whose branch moved, and reports otherwise', () => {
-    const reportSteps = fork.jobs['report-same-repo'].steps as Array<Step & { name?: string; id?: string }>;
-    const moved = reportSteps.find((x) => x.id === 'moved');
-    expect(moved?.run).toContain(`.name == "Require the dispatched head to be the branch head"`);
-    // The step name it matches must be the guard step's name in org-string-scan.yml.
-    expect(prText).toContain('name: Require the dispatched head to be the branch head');
-    const yes = runStep(moved?.run ?? '', { GITHUB_REPOSITORY: 'o/r', RUN_ID: '9' }, '1');
-    expect(yes.output).toBe('moved=1\n');
-    const no = runStep(moved?.run ?? '', { GITHUB_REPOSITORY: 'o/r', RUN_ID: '9' }, '0');
-    expect(no.output).toBe('moved=0\n');
-    const report = reportSteps.find((x) => x.run?.includes('org-string-scan-report.sh'));
-    expect(report?.if).toBe("steps.moved.outputs.moved == '0'");
-    expect(fork.jobs['report-same-repo'].permissions).toMatchObject({ actions: 'read', checks: 'write', 'pull-requests': 'read' });
   });
 });
