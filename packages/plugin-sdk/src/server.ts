@@ -1267,6 +1267,7 @@ export interface PluginProviderDeclaration {
     fallback?: readonly PluginProviderFallbackModel[];
     scope?: PluginProviderModelCatalogScope;
     refresh?: PluginProviderModelRefresh;
+    unavailableHint?: string;
   };
   env?: { passthrough: readonly string[] };
   experimental_nativeSkillRoots?: PluginProviderNativeRoots;

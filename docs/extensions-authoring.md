@@ -95,6 +95,15 @@ retries after a failed full probe stay full.
 invalid value fails provider registration with
 `models.refresh must be one of default, infrequent`.
 
+### Explaining a missing model
+
+A provider can hide models from its catalogue through its own settings (Pi's
+scoped models, for example). Set `models.unavailableHint` to a one-line string
+(1-300 characters, no control characters). When someone requests a model the
+catalogue does not contain, the `invalid-model` error appends it, so the
+message points at the setting instead of only saying the model is unavailable.
+Pi uses it to mention `/scoped-models`.
+
 ## package.json
 
 ```json

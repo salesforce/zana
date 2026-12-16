@@ -46,6 +46,10 @@ export default function plugin(zcc: ZccPluginApi) {
       reasoningLevels: ["none", "low", "medium", "high", "xhigh", "max"],
     },
     composerActions: [],
+    models: {
+      unavailableHint:
+        "If the model exists in your gateway, Pi's scoped models may exclude it; run /scoped-models in Pi to include it.",
+    },
     deriveProviderOptions(context) {
       return {
         trustSystemCertificates: booleanSetting(

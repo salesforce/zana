@@ -559,6 +559,31 @@ describe('conversation lifecycle', () => {
     }));
   });
 
+  it('starts the first turn with thread.start when the launch failed before a provider session existed', async () => {
+    vi.mocked(getConversationThread).mockReturnValue({ ...thread, status: 'error', providerThreadId: null });
+    const callHostOnlineRpc = vi.fn(async () => ({ threadId: thread.id, providerThreadId: 'prov-new' }));
+    const product = ctx(callHostOnlineRpc);
+    product.toProjects = (() => []) as unknown as ProductHttpContext['toProjects'];
+    await sendConversationTurn(product, thread.id, [{ type: 'text', text: 'retry' }], 'queue-if-active');
+    await vi.waitFor(() => expect(callHostOnlineRpc).toHaveBeenCalled());
+    const types = callHostOnlineRpc.mock.calls.map(([call]) => (call as { command: { type: string } }).command.type);
+    expect(types).toContain('thread.start');
+    expect(types).not.toContain('turn.submit');
+    expect(types).not.toContain('thread.resume');
+  });
+
+  it.each([
+    ['not ready', { ...environment, status: 'failed' as const }],
+    ['missing', null]
+  ])('keeps environment_not_ready when an errored thread without a session has an environment that is %s', async (_label, env) => {
+    vi.mocked(getConversationThread).mockReturnValue({ ...thread, status: 'error', providerThreadId: null });
+    vi.mocked(getEnvironment).mockReturnValueOnce(env as ReturnType<typeof getEnvironment>);
+    const callHostOnlineRpc = vi.fn(async () => ({}));
+    await expect(sendConversationTurn(ctx(callHostOnlineRpc), thread.id, [{ type: 'text', text: 'retry' }], 'queue-if-active'))
+      .rejects.toMatchObject({ code: 'environment_not_ready' });
+    expect(callHostOnlineRpc).not.toHaveBeenCalled();
+  });
+
   it('sends a follow-up through turn.submit using the provider permission default', async () => {
     const callHostOnlineRpc = vi.fn(async () => ({ threadId: thread.id, accepted: true }));
     await sendConversationTurn(ctx(callHostOnlineRpc), thread.id, [{ type: 'text', text: 'follow up' }], 'queue-if-active');

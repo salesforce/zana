@@ -37,3 +37,19 @@ describe('provider models.refresh validation', () => {
       .toThrow('models.refresh must be one of default, infrequent');
   });
 });
+
+describe('provider models.unavailableHint validation', () => {
+  it('leaves the hint absent when undeclared', () => {
+    expect(validatePluginProviderDeclaration(declaration({ scope: 'host' })).models).not.toHaveProperty('unavailableHint');
+  });
+
+  it('carries a trimmed hint through the normalized declaration', () => {
+    expect(validatePluginProviderDeclaration(declaration({ unavailableHint: '  Check /scoped-models.  ' })).models.unavailableHint)
+      .toBe('Check /scoped-models.');
+  });
+
+  it.each(['', '   ', 5, null, 'a'.repeat(301), 'two\nlines', 'bell\u0007'])('rejects invalid hint %j', (unavailableHint) => {
+    expect(() => validatePluginProviderDeclaration(declaration({ unavailableHint })))
+      .toThrow('models.unavailableHint must be a single-line string');
+  });
+});

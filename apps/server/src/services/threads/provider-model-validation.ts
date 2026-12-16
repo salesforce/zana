@@ -37,7 +37,12 @@ export async function validateProviderModelSelection(
   const row = [...overlaid.models, ...overlaid.selectedOnlyModels]
     .find((model) => model.id === input.model || model.model === input.model);
   if (!row) {
-    throw new ThreadCreateError(400, 'invalid-model', `model is not available for ${provider.displayName}: ${input.model}`);
+    const hint = provider.models?.unavailableHint;
+    throw new ThreadCreateError(
+      400,
+      'invalid-model',
+      `model is not available for ${provider.displayName}: ${input.model}${hint ? `. ${hint}` : ''}`
+    );
   }
   if (input.reasoningLevel && !row.supportedReasoningEfforts.some(
     (effort) => effort.reasoningEffort === input.reasoningLevel

@@ -1,5 +1,7 @@
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 type JsonRecord = Record<string, unknown>;
 type JsonRpcId = number | string;
@@ -744,6 +746,22 @@ function handleMessage(message: JsonRecord): void {
   }
 
   if (method === "thread/start") {
+    // E2E hook: while $HOME/.zcc/fake-fail-start-once exists, fail one thread/start and consume the file.
+    // A file (not an env var) because the bridge process gets a sanitized environment.
+    // Windows reports the home directory as USERPROFILE; the e2e fixture sets both.
+    const homeDir = process.env.HOME ?? process.env.USERPROFILE;
+    const failStartOnceFile = homeDir
+      ? join(homeDir, ".zcc", "fake-fail-start-once")
+      : undefined;
+    if (failStartOnceFile && existsSync(failStartOnceFile)) {
+      rmSync(failStartOnceFile, { force: true });
+      send({
+        jsonrpc: "2.0",
+        id: getJsonRpcId(message.id) ?? 0,
+        error: { code: -32000, message: "fake provider: scripted thread/start failure" },
+      });
+      return;
+    }
     startOrResumeThread(message, "start");
     return;
   }
