@@ -45,7 +45,7 @@
     "@zana-ai/zcc-thread-view": "workspace:*",
     "better-sqlite3": "^12.11.1",
     "jiti": "^2.6.1",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "ws": "^8.21.3",
     "@zana-ai/zcc-process-utils": "workspace:*"
   },
