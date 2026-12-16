@@ -22,6 +22,16 @@ describe('rendered markdown document width', () => {
     expect(ruleBody(documentCss, fill)).toMatch(/max-width:\s*none/);
   });
 
+  it('uses the thread prose type scale, which the preview rules out-rank', () => {
+    const thread = (selector: string) => ruleBody(globalCss, `.thread-timeline-row ${selector}`)?.match(/font-size:\s*(\d+px)/)?.[1];
+    const mine = (selector: string) => ruleBody(documentCss, `${fill}${selector}`)?.match(/font-size:\s*(\d+px)/)?.[1];
+    for (const selector of ['', ' h1', ' h2', ' h3', ' h4']) {
+      const inbox = `.inbox-md${selector}`;
+      expect(mine(selector)).toBeDefined();
+      expect(mine(selector)).toBe(thread(inbox));
+    }
+  });
+
   it('out-ranks both caps that would otherwise narrow it', () => {
     const caps = ['.thread-file-preview .inbox-md', '.explorer-md-preview .inbox-md'];
     for (const cap of caps) {
