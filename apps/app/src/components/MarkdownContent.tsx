@@ -23,6 +23,7 @@ import {
 } from '../lib/localhost-link-rewrite-preference.js';
 import { handleHttpLinkClick } from '../lib/in-app-browser-link-preference.js';
 import { parseInlineFileCodePath, resolveThreadFilePreviewPath } from './markdown-local-file.js';
+import { encodeDriveLinkDestinations } from './markdown-drive-links.js';
 import { classifyMarkdownFileTarget } from './markdown-file-target.js';
 import { MarkdownFileLink, UnavailableMarkdownFileLink } from './MarkdownFileLink.js';
 import { parseThreadMentionHref, remarkThreadMentions } from './markdown-thread-mentions.js';
@@ -353,8 +354,10 @@ export const MarkdownContent = memo(function MarkdownContent({
   const autoDirection = threadId !== undefined && documentPath === undefined;
   const body = useMemo(() => {
     if (oversized) return '';
-    return documentPath !== undefined ? text : unwrapBareFence(text);
-  }, [oversized, text, documentPath]);
+    const source = documentPath !== undefined ? text : unwrapBareFence(text);
+    // The rewrite shifts offsets, which editable task lists map back to the source.
+    return onTaskChange ? source : encodeDriveLinkDestinations(source);
+  }, [oversized, text, documentPath, onTaskChange]);
   const [rewriteLocalhost] = useBooleanPreference(
     REWRITE_LOCALHOST_LINKS_STORAGE_KEY,
     REWRITE_LOCALHOST_LINKS_DEFAULT
