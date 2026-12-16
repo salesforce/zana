@@ -93,21 +93,31 @@ it('preserves legacy host readiness and renderer failure boundaries', async () =
   expect(await screen.findByText(/Plugin settings are unavailable/)).toBeTruthy();
 });
 
+// Types into a field and returns the element that holds the value. The settings snapshot can land
+// after the field first renders and rebuild it, which on a loaded CI runner dropped the typed value
+// (expected '1' to be '7'); the change is re-applied to whatever element is current until it sticks.
+async function typeInto(role: 'spinbutton' | 'textbox', name: string, value: string) {
+  let field!: HTMLInputElement;
+  await waitFor(() => {
+    field = screen.getByRole(role, { name }) as HTMLInputElement;
+    fireEvent.change(field, { target: { value } });
+    expect(field.value).toBe(value);
+  }, { timeout: 5000 });
+  return field;
+}
+
 it('ignores an older save response after a newer field save completes', async () => {
   let finishFirst!: (value: typeof snapshot) => void;
   h.save.mockImplementationOnce(() => new Promise(done => { finishFirst = done; }))
     .mockResolvedValueOnce({ ...snapshot, values: { name: 'After', budget: 7 } });
   mount('/settings/plugins/sample?area=configuration');
-  const budget = await screen.findByRole('spinbutton', { name: 'Budget' });
-  fireEvent.change(budget, { target: { value: '7' } });
-  await waitFor(() => expect((budget as HTMLInputElement).value).toBe('7'));
-  fireEvent.blur(budget);
+  await screen.findByRole('spinbutton', { name: 'Budget' });
+  fireEvent.blur(await typeInto('spinbutton', 'Budget', '7'));
   await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1), { timeout: 5000 });
-  const name = await screen.findByRole('textbox', { name: 'Name' });
-  fireEvent.change(name, { target: { value: 'After' } });
-  await waitFor(() => expect((name as HTMLInputElement).value).toBe('After'));
+  const name = await typeInto('textbox', 'Name', 'After');
   fireEvent.blur(name);
   await waitFor(() => expect(h.save).toHaveBeenCalledTimes(2), { timeout: 5000 });
   await act(async () => finishFirst({ ...snapshot, values: { name: 'Before', budget: 7 } }));
-  expect((name as HTMLInputElement).value).toBe('After');
+  // Asserted once, after the stale response was applied: a retry loop would pass before a late overwrite.
+  expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('After');
 });

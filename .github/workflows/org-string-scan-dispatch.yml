@@ -1,0 +1,66 @@
+name: Org string scan (dispatch)
+
+# Scans a Dependabot PR head started by dependabot-lockfile-sync.yml (a workflow_dispatch made with
+# the workflow token). Dependabot-initiated pull_request runs get a read-only token and cannot post
+# the required check "Org string scan (required)" through the checks API.
+#
+# The job below is itself named "Org string scan (required)", so its own result is the required
+# check. A check run posted through the API lands in whichever GitHub Actions check suite the
+# commit has (on PR #1211 a cancelled one) and the merge box kept showing it as "Expected". A job
+# of a workflow run owns its suite, the way every other required check here does.
+#
+# This must stay a workflow that only runs on workflow_dispatch. A job with this name that is
+# skipped on pull_request events (including fork PRs) would register a skipped check of the same
+# name, and a skipped required check counts as passing.
+# Do NOT rename the job: a required check is matched by name. Guard: scripts/org-string-scan-workflow.test.ts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Base commit; the scan starts at its merge base with the dispatched branch head
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: org-string-scan-dispatch-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Org string scan (required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The check attaches to github.sha, the branch head when the run starts, so that is the commit
+      # scanned. If Dependabot pushed again after the sync chose its head, this run scans the newer
+      # head and the check lands on it; the older head is never reported and is not the PR head.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Scan commits added by this PR
+        run: |
+          set -eu
+          if [ -z "${PATTERNS_TEXT}" ]; then
+            echo "ZANA_ORG_SCAN_PATTERNS_TEXT is not set; refusing to pass an unscanned PR" >&2
+            exit 1
+          fi
+          # Outside the checkout, in a private directory: the scanner refuses anything else.
+          umask 077
+          dir="$(mktemp -d "${RUNNER_TEMP}/org-scan.XXXXXX")"
+          printf '%s\n' "${PATTERNS_TEXT}" > "${dir}/patterns.txt"
+          export ZANA_ORG_SCAN_PATTERNS="${dir}/patterns.txt"
+          export ZANA_ORG_SCAN_STRICT=1
+          range="$(git merge-base "${BASE_SHA}" "${HEAD_SHA}")..${HEAD_SHA}"
+          node scripts/org-string-scan.mjs --range "${range}"
+        env:
+          PATTERNS_TEXT: ${{ secrets.ZANA_ORG_SCAN_PATTERNS_TEXT }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ github.sha }}

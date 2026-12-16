@@ -74,7 +74,7 @@ jobs:
         include: ${{ fromJSON(needs.discover.outputs.prs) }}
     permissions:
       contents: write # push the lockfile commit to the Dependabot branch
-      actions: write # dispatch ci.yml, dependency-review.yml and org-string-scan.yml
+      actions: write # dispatch ci.yml, dependency-review.yml and org-string-scan-dispatch.yml
       checks: read # skip the org-string scan when the head already has a passing result
     env:
       BASE_SHA: ${{ github.sha }}
@@ -155,4 +155,10 @@ jobs:
             echo "already scanned"
             exit 0
           fi
-          gh workflow run org-string-scan.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA" -f head_sha="$head"
+          # A branch cut before org-string-scan-dispatch.yml reached main has no such workflow at its
+          # ref, and dispatching it would fail this job. Say so and leave the PR to be rebased.
+          if ! gh api -X GET "repos/$REPO/contents/.github/workflows/org-string-scan-dispatch.yml" -f ref="$BRANCH" --jq .name >/dev/null 2>&1; then
+            echo "::warning::$BRANCH has no org-string-scan-dispatch.yml; comment '@dependabot rebase' on the PR, then the next sync scans it"
+            exit 0
+          fi
+          gh workflow run org-string-scan-dispatch.yml --repo "$REPO" --ref "$BRANCH" -f base_sha="$BASE_SHA"
