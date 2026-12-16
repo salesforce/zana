@@ -18,6 +18,8 @@ const harnessVerify = vi.fn(async (_hub: unknown, _hostId?: string): Promise<Arr
 vi.mock('./harness-via-rpc.js', () => ({ harnessDescriptors, harnessVerify }));
 const validateProviderModelSelection = vi.fn(async (_ctx: unknown, _input: Record<string, unknown>) => undefined);
 vi.mock('../services/threads/provider-model-validation.js', () => ({ validateProviderModelSelection }));
+const discoverProjectCli = vi.fn(async (_ctx: unknown, request: { query: string }) => ({ query: request.query, version: '2026.11.22' }));
+vi.mock('../services/launch/cli-discovery.js', () => ({ discoverProjectCli }));
 const { ThreadCreateError } = await import('./thread-create.js');
 const {
   checkPluginHarnessRouting,
@@ -77,7 +79,76 @@ beforeEach(() => {
   harnessVerify.mockReset();
   harnessVerify.mockResolvedValue([]);
   getPrimaryHost.mockReset();
+  discoverProjectCli.mockClear();
   getPrimaryHost.mockReturnValue({ id: 'local-host' });
+});
+
+describe('productPluginSpawnRouting on a Cursor binary that is Grok Build', () => {
+  const args = { projectId: 'p1', providerId: 'acp-cursor', harness: { family: 'cursor' as const, profile: 'cursor' as const } };
+  const ctxFor = (settings: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+    threadProvider('acp-cursor', { displayName: 'Cursor' });
+    const made = makeCtx({ projects: [{ id: 'p1' }], settings: { harnessRouting: routing('cursor', settings) } });
+    return Object.assign(made.ctx as Record<string, unknown>, extra) as never;
+  };
+
+  it('applies no model for a level when the host reports Grok Build (engine default), asking the host for the version', async () => {
+    discoverProjectCli.mockResolvedValueOnce({ query: 'version', version: 'grok-engine:2.0.21' });
+    const routed = await productPluginSpawnRouting(ctxFor({ modelLevel: 'medium' }), args);
+    expect(routed?.model).toBeUndefined();
+    expect(discoverProjectCli).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ projectId: 'p1', profile: 'cursor', query: 'version' }), expect.any(Number));
+  });
+
+  it('keeps the static level mapping for legacy Cursor and when the version read fails', async () => {
+    await expect(productPluginSpawnRouting(ctxFor({ modelLevel: 'medium' }), args)).resolves.toMatchObject({ model: 'gpt-5.6-terra-medium' });
+    discoverProjectCli.mockRejectedValueOnce(new Error('host offline'));
+    await expect(productPluginSpawnRouting(ctxFor({ modelLevel: 'medium' }), args)).resolves.toMatchObject({ model: 'gpt-5.6-terra-medium' });
+    discoverProjectCli.mockResolvedValueOnce({ query: 'models' } as never);
+    await expect(productPluginSpawnRouting(ctxFor({ modelLevel: 'medium' }), args)).resolves.toMatchObject({ model: 'gpt-5.6-terra-medium' });
+  });
+
+  const hostReports = (version: string, models: readonly string[] | undefined) =>
+    discoverProjectCli.mockImplementation(async (_ctx: unknown, request: { query: string }) =>
+      request.query === 'models' ? { query: 'models', ...(models ? { models } : {}) } : { query: 'version', version });
+
+  it('refuses an explicit static id Grok does not list, asking the host for the engine listing', async () => {
+    hostReports('grok-engine:2.0.21', ['grok-build-high']);
+    await expect(productPluginSpawnRouting(ctxFor({ modelTargetId: 'claude-opus-5-high' }), args))
+      .rejects.toThrow('Grok Build 2.0.21 does not offer model claude-opus-5-high; available: auto, default, grok-build-high');
+    expect(discoverProjectCli).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ query: 'models' }), expect.any(Number));
+  });
+
+  it('accepts a sentinel or a live-listed explicit id on Grok', async () => {
+    for (const id of ['default', 'grok-build-high']) {
+      hostReports('grok-engine:2.0.21', ['grok-build-high']);
+      await expect(productPluginSpawnRouting(ctxFor({ modelTargetId: id }), args)).resolves.toMatchObject({ model: id });
+    }
+  });
+
+  it('keeps today\'s behaviour for an explicit id on legacy Cursor, an unavailable listing, or a failed listing', async () => {
+    hostReports('2026.11.22', ['grok-build-high']);
+    await expect(productPluginSpawnRouting(ctxFor({ modelTargetId: 'claude-opus-5-high' }), args)).resolves.toMatchObject({ model: 'claude-opus-5-high' });
+    expect(discoverProjectCli).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ query: 'models' }), expect.any(Number));
+    hostReports('grok-engine:2.0.21', undefined);
+    await expect(productPluginSpawnRouting(ctxFor({ modelTargetId: 'claude-opus-5-high' }), args)).resolves.toMatchObject({ model: 'claude-opus-5-high' });
+    discoverProjectCli.mockImplementation(async (_ctx: unknown, request: { query: string }) => {
+      if (request.query === 'models') throw new Error('host offline');
+      return { query: 'version', version: 'grok-engine:2.0.21' };
+    });
+    await expect(productPluginSpawnRouting(ctxFor({ modelTargetId: 'claude-opus-5-high' }), args)).resolves.toMatchObject({ model: 'claude-opus-5-high' });
+  });
+
+  it('cannot ask a host without a registered project, so it keeps the shared catalog', async () => {
+    threadProvider('acp-cursor', { displayName: 'Cursor' });
+    const { ctx } = makeCtx({ projects: [], config: { harnessRouting: routing('cursor', { modelLevel: 'medium' }) } });
+    await expect(productPluginSpawnRouting(ctx, { ...args, projectId: 'missing' })).resolves.toMatchObject({ model: 'gpt-5.6-terra-medium' });
+    expect(discoverProjectCli).not.toHaveBeenCalled();
+  });
+
+  it('skips the read when the context carries no database (partial test contexts)', async () => {
+    const ctx = ctxFor({ modelLevel: 'medium' }, { db: undefined });
+    await expect(productPluginSpawnRouting(ctx, args)).resolves.toMatchObject({ model: 'gpt-5.6-terra-medium' });
+    expect(discoverProjectCli).not.toHaveBeenCalled();
+  });
 });
 
 describe('productPluginSpawnRouting', () => {

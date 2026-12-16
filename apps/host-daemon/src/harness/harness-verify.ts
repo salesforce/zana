@@ -11,7 +11,9 @@ import { HARNESS_REGISTRATIONS } from './registry.js';
 import {
   UNVERSIONED_HARNESS,
   comparableCliVersion,
-  resolveProbedHarnessVersion
+  engineTaggedVersion,
+  resolveProbedHarnessVersion,
+  type HarnessEngine
 } from './version-floor.js';
 
 export { resolveHarnessCommand, verificationSearchPath, type ResolveHarnessCommandOptions } from './harness-command.js';
@@ -46,12 +48,14 @@ function runVersion(
  * the harness as present so CLI Agents are not blocked while threads work.
  */
 export function verifiableHarnessVersion(
-  row: Pick<HarnessVerifyResult, 'installed' | 'normalizedVersion' | 'version'> | undefined
+  row: Pick<HarnessVerifyResult, 'installed' | 'normalizedVersion' | 'version'> & { engine?: HarnessEngine } | undefined
 ): string | undefined {
   if (!row?.installed) return undefined;
-  return comparableCliVersion(row.normalizedVersion)
+  const version = comparableCliVersion(row.normalizedVersion)
     ?? comparableCliVersion(row.version)
     ?? UNVERSIONED_HARNESS;
+  // Keep the real number and name the engine, so each evidence floor is judged against that engine's own reviews.
+  return row.engine ? engineTaggedVersion(row.engine, version) : version;
 }
 
 /**
@@ -62,7 +66,7 @@ export async function installedHarnessVersion(
   config: AppConfig,
   adapterId: string
 ): Promise<string | undefined> {
-  return verifiableHarnessVersion(await verifyHarness(config, adapterId));
+  return verifiableHarnessVersion(await probeHarness(config, adapterId));
 }
 
 /** Share one in-flight/completed lookup per adapter for a single launch. */
@@ -96,11 +100,14 @@ export function harnessEnabledFromProbe(input: {
   return input.installed;
 }
 
-async function verifyHarnessRegistration(
+/** A roster row; `engine` names the product behind a binary that is not its family's own. */
+type ProbedHarness = HarnessVerifyResult;
+
+async function probeHarnessRegistration(
   registration: (typeof HARNESS_REGISTRATIONS)[number],
   config: AppConfig,
   searchPath: string
-): Promise<HarnessVerifyResult> {
+): Promise<ProbedHarness> {
   const verification = registration.verification!;
   const profile = registration.defaultProfileId ?? registration.profiles[0]!.id;
   const { command: launchCommand } = registration.implementation.resolveLaunch(profile, config, false);
@@ -117,7 +124,9 @@ async function verifyHarnessRegistration(
   const normalizedVersion = probe.ok
     ? resolveProbedHarnessVersion(probe.out, command, nodePrefixBinDirs())
     : undefined;
+  const engine = probe.ok ? registration.probeEngine?.(probe.out) : undefined;
   return {
+    ...(engine ? { engine } : {}),
     family: registration.id as HarnessFamily,
     label: registration.label,
     binary: command,
@@ -130,22 +139,23 @@ async function verifyHarnessRegistration(
   };
 }
 
-async function verifyHarness(
+async function probeHarness(
   config: AppConfig,
   adapterId: string
-): Promise<HarnessVerifyResult | undefined> {
+): Promise<ProbedHarness | undefined> {
   const registration = HARNESS_REGISTRATIONS.find(
     (candidate) => candidate.id === adapterId && candidate.verification !== undefined
   );
   if (!registration) return undefined;
-  return verifyHarnessRegistration(registration, config, verificationSearchPath());
+  return probeHarnessRegistration(registration, config, verificationSearchPath());
 }
 
 /** Verify every registered binary harness against its registration metadata. */
 export async function verifyHarnesses(config: AppConfig): Promise<HarnessVerifyResult[]> {
   const searchPath = verificationSearchPath();
   const registrations = HARNESS_REGISTRATIONS.filter((registration) => registration.verification !== undefined);
-  return Promise.all(
-    registrations.map((registration) => verifyHarnessRegistration(registration, config, searchPath))
+  const probed = await Promise.all(
+    registrations.map((registration) => probeHarnessRegistration(registration, config, searchPath))
   );
+  return probed;
 }

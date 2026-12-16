@@ -7,6 +7,8 @@ import { humanThreadModelLabel } from './pickers/thread-execution-labels.js';
 
 export type ThreadDetailContextAgent = {
   providerId: string | null;
+  /** Presented name for the provider (Grok Build behind cursor-agent); falls back to the registered name. */
+  providerLabel?: string;
   model: string | null;
   projectName: string | null;
   branchName: string | null;
@@ -21,7 +23,7 @@ export function ThreadDetailContext({ agent }: { agent: ThreadDetailContextAgent
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
-  const provider = agent.providerId ? fallbackProviderOption(agent.providerId).displayName : null;
+  const provider = agent.providerId ? agent.providerLabel ?? fallbackProviderOption(agent.providerId).displayName : null;
   const model = agent.model ? humanThreadModelLabel(agent.model, agent.providerId ?? undefined) : null;
   const identity = [provider, model].filter(Boolean).join(' · ');
   const rows = [

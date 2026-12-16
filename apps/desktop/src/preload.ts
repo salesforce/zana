@@ -343,8 +343,8 @@ const api: CcApi = {
     snapshot: (projectId, executionId, after) => ipcRenderer.invoke(IPC.executionBoard.snapshot, projectId, executionId, after),
     readArtifact: (projectId, executionId, artifactId) => ipcRenderer.invoke(IPC.executionBoard.readArtifact, projectId, executionId, artifactId),
     dismiss: (projectId, executionId) => ipcRenderer.invoke(IPC.executionBoard.dismiss, projectId, executionId),
-    stop: (projectId, executionId, expectedStateVersion) =>
-      ipcRenderer.invoke(IPC.executionBoard.stop, projectId, executionId, expectedStateVersion),
+    stop: (projectId, executionId, expectedStateVersion, force) =>
+      ipcRenderer.invoke(IPC.executionBoard.stop, projectId, executionId, expectedStateVersion, force),
     stopAndFixPlan: (projectId, executionId, blockerId) => ipcRenderer.invoke(IPC.executionBoard.stopAndFixPlan, projectId, executionId, blockerId),
     retry: (projectId, executionId, expectedStateVersion) =>
       ipcRenderer.invoke(IPC.executionBoard.retry, projectId, executionId, expectedStateVersion),

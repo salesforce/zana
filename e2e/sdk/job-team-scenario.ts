@@ -249,7 +249,8 @@ export async function teardownJobTeam(ctx: JobTeamContext): Promise<void> {
       try { await window.cc.projects.remove(projectId); } catch { /* best-effort */ }
     }, ctx.projectId).catch(() => undefined);
   }
-  rmSync(ctx.projectDir, { recursive: true, force: true });
+  // An abandoned (force-stopped) worker can still be writing under .git while the checkout is removed.
+  rmSync(ctx.projectDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   ctx.agent.cleanup();
 }
 

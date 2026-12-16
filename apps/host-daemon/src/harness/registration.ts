@@ -10,6 +10,7 @@ import type { HarnessRegistration as SdkHarnessRegistration, HarnessVerification
 import type { AppConfig, CreateTerminalRequest, HarnessFamily, LaunchProfileId, TerminalSession } from '@zana-ai/zcc-domain/product';
 import type { HarnessAgentDiscoveryResult } from '@zana-ai/zcc-domain/harness-adapter';
 import type { LaunchProvider, RemoteCommandInput, RemoteCommandResult } from './launch-provider.js';
+import type { HarnessEngine } from './version-floor.js';
 import type { HarnessTranscriptAdapter, NativeSessionPatch } from './session-adapter.js';
 
 export type NativeConversationResume = Pick<
@@ -33,6 +34,8 @@ export interface SkillSettings {
 export interface HarnessRegistration extends SdkHarnessRegistration<LaunchProfileId, LaunchProvider> {
   readonly id: HarnessFamily | 'shell';
   readonly verification?: HarnessVerificationDefinition;
+  /** Which other product's engine the `--version` output belongs to, when this family's binary can be one. */
+  readonly probeEngine?: (probeOut: string) => HarnessEngine | undefined;
   /** Picker discovery invalidates the corresponding native launch inventory. */
   readonly modelCatalog?: { readonly providerId: string; readonly invalidate: () => void };
   /** Refresh dynamic descriptor targets only after a successful binary probe. */

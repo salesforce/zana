@@ -22,6 +22,8 @@ import type {
   LaunchProfileId, OpenTarget, Persona, Project, TerminalSession, ScheduledTask
 } from '@zana-ai/zcc-domain/product';
 import { profileLabel } from '@zana-ai/zcc-domain/launch-provider';
+import type { HarnessAdapterDescriptor } from '@zana-ai/zcc-domain/harness-adapter';
+import { isHiddenProfile, shownProfileLabel } from '../../lib/harness-pickable.js';
 import { scheduleSummary } from '@zana-ai/zcc-domain/schedule-spec';
 import type { AppModule } from '@zana-ai/zcc-extension-sdk/renderer';
 import { getHost } from '../../modules/ModulePanelHost.js';
@@ -65,6 +67,8 @@ export interface PaletteBuildContext {
   scheduledTasks: ScheduledTask[];
   /** Personas surfaced for the selected project (builtin + global + own). */
   personas: Persona[];
+  /** Harness descriptors (presentation): a hidden duplicate profile is named as the entry shown in its place. */
+  descriptors?: readonly HarnessAdapterDescriptor[];
   modules: AppModule[];
   overviewOpen: boolean;
   /** Coarse, non-sensitive context for evaluating extension command `when`. */
@@ -149,6 +153,11 @@ function renderIcon(name: string): React.ReactNode {
   return <Icon size={14} />;
 }
 
+/** Raw profile id, except a profile pickers hide in favour of another entry, which is named as that entry. */
+export function paletteProfileName(profile: LaunchProfileId, descriptors: readonly HarnessAdapterDescriptor[] | undefined): string {
+  return descriptors && isHiddenProfile(profile, descriptors) ? shownProfileLabel(profile, descriptors) : profile;
+}
+
 /**
  * Build the full, ordered palette item list (projects → tabs → actions →
  * extensions). Pure: no store reads, no side effects until an item's `run` is
@@ -161,7 +170,7 @@ export function buildPaletteItems(ctx: PaletteBuildContext): PaletteItem[] {
     scheduledTasks, personas, overviewOpen, onClose, launch, launchPersona,
     addProject, setNav, selectProject, selectTab, setProjectView,
     setSettingsTab, setExtensionsTab, setOverviewOpen, setPinned, restartTerminal, closeTerminal,
-    reopenLastClosed, restoreLastDetached, pushToast
+    reopenLastClosed, restoreLastDetached, pushToast, descriptors
   } = ctx;
 
   const projectItems: PaletteItem[] = projects.map((p) => ({
@@ -562,7 +571,7 @@ export function buildPaletteItems(ctx: PaletteBuildContext): PaletteItem[] {
         key: 'action:duplicate-active',
         icon: <Copy size={14} />,
         label: `Duplicate "${activeTab.title}"`,
-        hint: `new ${activeTab.profile} tab`,
+        hint: `new ${paletteProfileName(activeTab.profile, descriptors)} tab`,
         category: 'Actions',
         source: 'core',
         run: () => {

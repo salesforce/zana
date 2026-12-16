@@ -1,5 +1,6 @@
 import { product } from '../lib/product-client.js';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { descriptorsForProject } from '../lib/harness-pickable.js';
 import { ChevronRight, Folder, Globe, Slash, CornerDownLeft, Star } from 'lucide-react';
 import { useData, useScheduler, usePersonas, useUi, useFavoriteAgents, visibleTerminals } from '../store.js';
 import type { LaunchProfileId, WalkedFile, SlashCommand, SshHostEntry, Project, Persona } from '@zana-ai/zcc-domain/product';
@@ -28,6 +29,7 @@ import { favoritePaletteKeys } from './palette/favoriteItems.js';
 import { paneCommandsAvailable } from '../lib/split-layout/paneCommands.js';
 import { platformShortcut } from '../lib/platformShortcut.js';
 import { FileIcon } from './FileIcon.js';
+import { useHarnessDescriptors } from '../hooks/useHarnessDescriptors.js';
 import { FairyEmpty } from './fairy/ZanaSpinner.js';
 
 interface Props {
@@ -344,9 +346,12 @@ export function CommandPalette({ onClose }: Props) {
     };
   }, [nav, selectedProject, activeTab, selectedProjectTabs.length, projectViewMap]);
 
+  const rawDescriptors = useHarnessDescriptors();
+  // Presentation describes this host's binary; a remote project keeps the raw families.
+  const descriptors = useMemo(() => descriptorsForProject(rawDescriptors, selectedProject), [rawDescriptors, selectedProject?.remote]);
   const coreItems = useMemo<PaletteItem[]>(() => buildPaletteItems({
     projects, terminals, selectedProject, selectedProjectTabs, activeTab,
-    scheduledTasks, personas, modules, overviewOpen, whenCtx, onClose, launch,
+    scheduledTasks, personas, descriptors, modules, overviewOpen, whenCtx, onClose, launch,
     launchPersona, addProject, setNav, selectProject, selectTab, setProjectView,
     setSettingsTab, setExtensionsTab, setOverviewOpen, setPinned, restartTerminal, closeTerminal,
     reopenLastClosed, restoreLastDetached, pushToast,
@@ -355,7 +360,7 @@ export function CommandPalette({ onClose }: Props) {
     projectId: route.focusedProjectId,
     splitPaneCommands: paneCommandsAvailable()
   }), [projects, terminals, selectedProject, selectedProjectTabs, activeTab,
-    scheduledTasks, personas, modules, overviewOpen, whenCtx, onClose, addProject, setNav,
+    scheduledTasks, personas, descriptors, modules, overviewOpen, whenCtx, onClose, addProject, setNav,
     selectProject, selectTab, setProjectView, setSettingsTab, setExtensionsTab, setOverviewOpen,
     setPinned, restartTerminal, closeTerminal, reopenLastClosed, restoreLastDetached, pushToast,
     commandPaletteActions, route.threadId, route.focusedProjectId]);

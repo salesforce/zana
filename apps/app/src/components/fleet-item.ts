@@ -1,5 +1,7 @@
 import type { AgentState, Project, ScheduledTask } from '@zana-ai/zcc-domain/product';
+import type { HarnessAdapterDescriptor } from '@zana-ai/zcc-domain/harness-adapter';
 import type { Host } from '@zana-ai/zcc-domain/thread-runtime';
+import { presentedFamilyLabel } from '../lib/harness-pickable.js';
 import { sessionLocation } from '../lib/session-location.js';
 import { isScratchWorkspaceProject } from './composer-project-default.js';
 import {
@@ -10,6 +12,7 @@ import {
   isPiProfile,
   isGrokProfile,
   isMastracodeProfile,
+  harnessFamilyOf,
   parseProfile
 } from '@zana-ai/zcc-domain/launch-provider';
 import type { AgentCard, LaneKey } from './AgentBoard.js';
@@ -267,9 +270,13 @@ export function threadCardRuntimeLabel(
  * (`claude` / `claude-yolo` → `Claude Code`). Does not change launcher
  * `profileLabel` copy.
  */
-export function cliHarnessLabel(profile: string): string {
+export function cliHarnessLabel(profile: string, descriptors?: readonly HarnessAdapterDescriptor[] | null): string {
   const parsed = parseProfile(profile);
   if (parsed && isClaudeProfile(parsed)) return 'Claude Code';
+  // A family's own name unless presentation shows another product in its place (Grok Build behind cursor-agent).
+  const family = parsed ? harnessFamilyOf(parsed) : null;
+  const presented = presentedFamilyLabel(family, descriptors);
+  if (presented) return presented;
   if (parsed && isCursorProfile(parsed)) return 'Cursor';
   if (parsed && isCodexProfile(parsed)) return 'Codex';
   if (parsed && isPiProfile(parsed)) return 'Pi';
@@ -287,9 +294,11 @@ export function agentCardRuntimeLabel(input: {
   remote?: boolean;
   remoteToolProxy?: boolean;
   machineName?: string;
+  /** Presented descriptors for this project (local only); relabels a product shown in place of its alias. */
+  descriptors?: readonly HarnessAdapterDescriptor[] | null;
 }): string {
   const name = input.personaName?.trim();
-  const harness = name || cliHarnessLabel(input.profile);
+  const harness = name || cliHarnessLabel(input.profile, input.descriptors);
   const runtime = input.remoteToolProxy
     ? `${input.machineName ?? 'Local agent'} · remote tools`
     : input.remote ? input.machineName ? `Remote · ${input.machineName}` : 'Remote host' : input.machineName ?? 'Local';

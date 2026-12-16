@@ -11,6 +11,7 @@ import { PopoverPicklist } from '@/components/ui/PopoverPicklist';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { profileIcon } from '@/lib/profileIcon';
 import { sortHarnessDisplayRows } from '@/lib/harness-display-order';
+import { pickableHarnessDescriptors, shownHarnessId } from '@/lib/harness-pickable';
 
 /** Descriptor shape the editor renders. Aliased until the SDK exports its own routing descriptor. */
 export type HarnessRoutingDescriptor = HarnessAdapterDescriptor;
@@ -114,7 +115,7 @@ export function HarnessRoutingEditor({
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [activeTabs, setActiveTabs] = useState<Record<string, HarnessEditorTab>>({});
   const options = sortHarnessDisplayRows(
-    descriptors.filter((entry) => entry.agentDefaultEligible),
+    pickableHarnessDescriptors(descriptors),
     (entry) => entry.label,
     (entry) => entry.id
   );
@@ -137,7 +138,7 @@ export function HarnessRoutingEditor({
           ) : (
             <PopoverPicklist
               ariaLabel={defaultHarness.label ?? 'Default harness'}
-              value={defaultHarness.value}
+              value={shownHarnessId(defaultHarness.value, descriptors)}
               onChange={defaultHarness.onChange}
               options={[
                 { value: '', label: inheritLabel },

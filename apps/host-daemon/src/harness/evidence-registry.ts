@@ -1,6 +1,7 @@
 import type { ExecutionState, HarnessExecutionTarget, HarnessExecutionRisk } from '@zana-ai/zcc-domain/harness-adapter';
 import type { LaunchProvider } from './launch-provider.js';
 import type { ExecutionEvidenceFixture } from './execution-evidence.js';
+import type { HarnessEngine } from './version-floor.js';
 
 const STATES: readonly ExecutionState[] = ['plan', 'interactive', 'accept-edits', 'autonomous'];
 
@@ -139,6 +140,31 @@ const APPROVED_EXECUTION_EVIDENCE: Readonly<Record<string, ExecutionEvidenceFixt
     exactObserved('Mastra Code native TUI prompts before tool execution')
   )
 });
+
+/**
+ * Execution evidence for Grok Build behind `cursor-agent`, keyed by the Cursor target id it covers. The Cursor
+ * argv (`--mode plan`, `--force`, and no flag for interactive / accept-edits) is accepted by Grok Build 2.0.21's
+ * parser (`--mode` is value-checked against `ask, plan`). The probe machine was not logged in, so the effect of each
+ * flag on a running session was not exercised; the entries claim only what the probe showed.
+ */
+const GROK_ENGINE_EXECUTION_EVIDENCE: Readonly<Record<string, ExecutionEvidenceFixture>> = Object.freeze(
+  Object.fromEntries((['plan', 'interactive', 'accept-edits', 'autonomous'] as const).map((state) => [
+    `cursor.execution.${state}`,
+    {
+      ...exactExecutionEvidence('cursor', state, '2.0.21', ['local'], exactObserved(`Grok Build behind cursor-agent, ${state}`)),
+      id: `cursor.execution.${state}`,
+      probe: 'cursor-agent --version (grok 2.0.21); cursor-agent --mode {ask,plan} / --force / --yolo accepted by the argv parser',
+      environmentAssumptions: ['registered project', 'cursor-agent is Grok Build', 'probe host not logged in: flags parsed, session not run'],
+      reviewedAt: '2026-12-15'
+    }
+  ]))
+);
+
+/** Floor-bearing execution evidence for an engine that runs behind the target's own binary name. */
+export function engineExecutionEvidenceFor(targetId: string): Partial<Record<HarnessEngine, ExecutionEvidenceFixture>> {
+  const grok = GROK_ENGINE_EXECUTION_EVIDENCE[targetId];
+  return grok ? { grok } : {};
+}
 
 export function executionEvidenceFor(targetId: string): ExecutionEvidenceFixture | undefined {
   return APPROVED_EXECUTION_EVIDENCE[targetId];

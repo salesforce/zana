@@ -24,3 +24,17 @@ it('rejects mismatched, malformed and failed responses without retrying another 
   const adapter = createHostCliDiscovery(invoke, identity);
   await expect(adapter.installedVersion()).rejects.toThrow('offline'); expect(invoke).toHaveBeenCalledTimes(1);
 });
+it('threads roleId into the roles request and coalesces per role id only', async () => {
+  const invoke = vi.fn(async (request: CliDiscoveryRequest): Promise<CliDiscoveryResult> => ({
+    query: 'roles', roles: request.roleId ? [{ id: request.roleId, label: request.roleId, scope: ['local'] }] : []
+  }));
+  const adapter = createHostCliDiscovery(invoke, identity);
+  expect(await Promise.all([adapter.discovery.roles('build'), adapter.discovery.roles('build')])).toEqual([
+    [{ id: 'build', label: 'build', scope: ['local'] }], [{ id: 'build', label: 'build', scope: ['local'] }]
+  ]);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenLastCalledWith({ ...identity, query: 'roles', roleId: 'build' });
+  await adapter.discovery.roles('plan'); expect(invoke).toHaveBeenCalledTimes(2);
+  expect(await adapter.discovery.roles()).toEqual([]);
+  expect(invoke.mock.lastCall![0]).not.toHaveProperty('roleId');
+});

@@ -12,6 +12,8 @@ const teamsList = vi.hoisted(() => vi.fn());
 const teamsPreview = vi.hoisted(() => vi.fn());
 const projectsList = vi.hoisted(() => vi.fn());
 const listWorktrees = vi.hoisted(() => vi.fn());
+const harnessDescriptors = vi.hoisted(() => vi.fn());
+const storeProjects = vi.hoisted(() => ({ value: [{ id: 'p1', name: 'Demo' }] as Array<{ id: string; name: string; remote?: unknown }> }));
 
 vi.mock('../../lib/product-client.js', () => ({
   product: {
@@ -24,13 +26,14 @@ vi.mock('../../lib/product-client.js', () => ({
       list: (...args: unknown[]) => teamsList(...args)
     },
     projects: { list: () => projectsList() },
+    harness: { descriptors: () => harnessDescriptors() },
     git: { listWorktrees: (...args: unknown[]) => listWorktrees(...args) }
   }
 }));
 
 vi.mock('../../store.js', () => ({
   useData: (selector: (s: { projects: Array<{ id: string; name: string }> }) => unknown) =>
-    selector({ projects: [{ id: 'p1', name: 'Demo' }] }),
+    selector({ projects: storeProjects.value }),
   useUi: (selector: (s: { schedulerTab: string; selectedProjectId: string | null; selectedGroupId: string | null }) => unknown) =>
     selector({ schedulerTab: 'global', selectedProjectId: null, selectedGroupId: null }),
   useScheduleGroups: (selector: (s: { groups: never[] }) => unknown) => selector({ groups: [] }),
@@ -72,9 +75,14 @@ vi.mock('../ui/PopoverPicklist.js', async (importOriginal) => {
 });
 
 import { ScheduleEditor } from './ScheduleEditor.js';
+import { invalidateHarnessDescriptors } from '../../hooks/useHarnessDescriptors.js';
 
 describe('ScheduleEditor', () => {
   beforeEach(() => {
+    invalidateHarnessDescriptors();
+    harnessDescriptors.mockReset();
+    harnessDescriptors.mockResolvedValue([]);
+    storeProjects.value = [{ id: 'p1', name: 'Demo' }];
     teamsPreview.mockReset();
     teamsPreview.mockResolvedValue({ ok: true, value: { location: { kind: 'project-root', projectId: 'p1' }, resolvedLaunch: {
       worktree: { value: false, source: 'default' }, onComplete: { value: 'leave', source: 'default' },
@@ -236,6 +244,33 @@ describe('ScheduleEditor', () => {
     fireEvent.click(screen.getByLabelText('Run as'));
     await vi.waitFor(() => expect(screen.getByLabelText('Launch profile')).toBeTruthy());
     expect(screen.queryByLabelText('Squad')).toBeNull();
+  });
+
+  describe('Cursor shown as Grok Build', () => {
+    const descriptors = [
+      { id: 'cursor', label: 'Cursor', supersededBy: 'grok' },
+      { id: 'grok', label: 'Grok Build' }
+    ];
+    const cursorTask = {
+      id: 'sched-1', name: 'N', enabled: true, projectId: 'p1', profile: 'cursor',
+      schedule: { every: '1h' }, overlap: 'skip', history: { retain: 10 },
+      status: { runCount: 0, runs: [] }, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z'
+    } as never;
+
+    it('shows a saved Cursor profile as Grok Build for a local project', async () => {
+      harnessDescriptors.mockResolvedValue(descriptors);
+      render(<ScheduleEditor task={cursorTask} />);
+      await vi.waitFor(() => expect(screen.getByLabelText('Launch profile').textContent).toBe('grok'));
+    });
+
+    it('keeps the raw Cursor profile for a remote project', async () => {
+      storeProjects.value = [{ id: 'p1', name: 'Demo', remote: { host: 'box' } }];
+      harnessDescriptors.mockResolvedValue(descriptors);
+      render(<ScheduleEditor task={cursorTask} />);
+      await vi.waitFor(() => expect(harnessDescriptors).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.getByLabelText('Launch profile').textContent).toBe('cursor');
+    });
   });
 
   describe('Claude config control', () => {

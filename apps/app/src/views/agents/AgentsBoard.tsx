@@ -19,6 +19,7 @@ import {
 } from '@/store';
 import { useThreads } from '@/thread-store';
 import { useEnsureThreads } from '@/hooks/useEnsureThreads';
+import { useHarnessDescriptors } from '@/hooks/useHarnessDescriptors';
 import { threadIdFromPath } from '@/lib/route-paths';
 import { inspectAgentSession, inspectRouteProjectId, inspectThread } from '@/lib/inspect-session';
 import { useOptionalPaneContext } from '@/views/thread-detail/PaneContext';
@@ -123,6 +124,11 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
 
   const terminals = useData((s) => s.terminals);
   const projects = useData((s) => s.projects);
+  const rawHarnessDescriptors = useHarnessDescriptors();
+  const harnessNames = useMemo(() => ({
+    descriptors: rawHarnessDescriptors,
+    isRemoteProject: (id: string) => Boolean(projects.find((p) => p.id === id)?.remote)
+  }), [rawHarnessDescriptors, projects]);
   const byId = useAgentStatus((s) => s.byId);
   const sinceById = useAgentStatus((s) => s.since);
   const triageById = useIdleTriage((s) => s.byId);
@@ -335,7 +341,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     : fleet;
   const visibleCards = fleetAgentCards(visibleFleet);
   const scopedExecutions = executions.filter((e) => projects.some((p) => p.id === e.projectId) && (!scopedProject || e.projectId === scopedProject.id));
-  const pluginPopulation = useMemo(() => pluginView ? projectAgentsView(fleet, scopedExecutions, sensitivity) : undefined, [pluginView, fleet, executions, projects, scopedProject, sensitivity]);
+  const pluginPopulation = useMemo(() => pluginView ? projectAgentsView(fleet, scopedExecutions, sensitivity, harnessNames) : undefined, [pluginView, fleet, executions, projects, scopedProject, sensitivity, harnessNames]);
   const visibleExecutions = scopedExecutions.filter((e) => !q || e.jobTitle.toLowerCase().includes(q)
     || projects.find((p) => p.id === e.projectId)?.name.toLowerCase().includes(q));
   let boardExecutions = visibleExecutions;
@@ -543,7 +549,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
           slot={pluginView}
           projectId={scopedProject?.id ?? null}
           projects={(scopedProject ? [scopedProject] : projects).map(({ id, name, color }) => ({ id, name, color }))}
-          {...projectAgentsView(visibleFleet, visibleExecutions, sensitivity)}
+          {...projectAgentsView(visibleFleet, visibleExecutions, sensitivity, harnessNames)}
           population={pluginPopulation}
           includeScheduled={includeScheduled}
           searchQuery={q}

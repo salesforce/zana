@@ -6,16 +6,17 @@ export function createHostCliDiscovery(
   invoke: (request: CliDiscoveryRequest) => Promise<CliDiscoveryResult>,
   identity: Omit<CliDiscoveryRequest, 'query'>
 ): { installedVersion: () => Promise<string | undefined>; discovery: TerminalExecutionDiscovery } {
-  const pending = new Map<CliDiscoveryRequest['query'], Promise<CliDiscoveryResult>>();
-  function query<K extends CliDiscoveryRequest['query']>(kind: K): Promise<Extract<CliDiscoveryResult, { query: K }>> {
-    const existing = pending.get(kind);
+  const pending = new Map<string, Promise<CliDiscoveryResult>>();
+  function query<K extends CliDiscoveryRequest['query']>(kind: K, roleId?: string): Promise<Extract<CliDiscoveryResult, { query: K }>> {
+    const key = roleId ? `${kind}:${roleId}` : kind;
+    const existing = pending.get(key);
     if (existing) return existing as Promise<Extract<CliDiscoveryResult, { query: K }>>;
-    const next = Promise.resolve().then(() => invoke({ ...identity, query: kind })).then(raw => {
+    const next = Promise.resolve().then(() => invoke({ ...identity, query: kind, ...(roleId ? { roleId } : {}) })).then(raw => {
       const result = CliDiscoveryResultSchema.parse(raw);
       if (result.query !== kind) throw new Error('CLI discovery reply does not match the request');
       return result;
     });
-    pending.set(kind, next);
+    pending.set(key, next);
     return next as Promise<Extract<CliDiscoveryResult, { query: K }>>;
   }
   return {
@@ -24,8 +25,8 @@ export function createHostCliDiscovery(
       return result.version;
     },
     discovery: {
-      roles: async () => {
-        const result = await query('roles');
+      roles: async (roleId?: string) => {
+        const result = await query('roles', roleId);
         return result.roles;
       },
       models: async () => {

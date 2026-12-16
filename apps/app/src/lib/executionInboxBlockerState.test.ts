@@ -21,6 +21,13 @@ describe('executionInboxBlockerState', () => {
     expect(executionInboxBlockerState(entry, execution(true, 'DELIVERED'), false)).toBe('resolved');
   });
 
+  it.each(['STOPPED', 'FAILED', 'COMPLETED'] as const)('treats an unresolved blocker on a %s run as closed, even with a pending or failed delivery', (state) => {
+    for (const delivery of ['PENDING', 'LEASED', 'FAILED', undefined] as const) {
+      expect(executionInboxBlockerState(entry, { ...execution(false, delivery), state } as ExecutionBoardProjection, false)).toBe('closed');
+    }
+    expect(executionInboxBlockerState(entry, { ...execution(true, 'DELIVERED'), state } as ExecutionBoardProjection, false)).toBe('resolved');
+  });
+
   it('uses local answered state only before authoritative execution state arrives', () => {
     expect(executionInboxBlockerState(entry, undefined, true)).toBe('queued');
     expect(executionInboxBlockerState(entry, undefined, false)).toBe('unknown');

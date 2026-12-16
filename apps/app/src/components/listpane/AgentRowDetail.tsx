@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useAgentStatus, useSubagents } from '../../store.js';
 import type { TerminalSession, AgentState } from '@zana-ai/zcc-domain/product';
 import { agentCardRuntimeLabel, agentRowStateClass } from '../fleet-item.js';
+import { useHarnessDescriptors } from '../../hooks/useHarnessDescriptors.js';
+import { descriptorsForProject } from '../../lib/harness-pickable.js';
 
 /** Compact state words for an agent's detail subtitle (the verbose
  *  AGENT_STATE_LABEL reads as a tooltip; the inline line stays terse). */
@@ -57,8 +59,11 @@ export function AgentRowDetail({
     : session.status === 'starting'
       ? 'starting…'
       : `started ${timeAgo(session.createdAt)}`;
+  const rawDescriptors = useHarnessDescriptors();
+  const descriptors = useMemo(() => descriptorsForProject(rawDescriptors, { remote: projectRemote || undefined }), [rawDescriptors, projectRemote]);
   const runtime = agentCardRuntimeLabel({
     profile: session.profile,
+    descriptors,
     remote: projectRemote,
     remoteToolProxy: Boolean(session.remoteToolProxy)
   });

@@ -290,11 +290,11 @@ export interface ExecutionServiceDeps {
   ) => Promise<{ ok: true; value: TeamLaunchAuthorizationResult } | { ok: false; code: string; message: string }> | { ok: true; value: TeamLaunchAuthorizationResult } | { ok: false; code: string; message: string };
   launchTeam: (teamId: string, projectId: string, request: TeamLaunchRequestInput) => Promise<{ ok: boolean; code?: string; message?: string; value?: { failedSlots?: unknown[] } }>;
   getTeamLaunch: (callerPrincipalId: string, launchRequestId: string) => Promise<unknown>;
-  cancelTeamLaunch: (callerPrincipalId: string, launchRequestId: string, opts?: { retainOrchestrator?: boolean }) => Promise<{
+  cancelTeamLaunch: (callerPrincipalId: string, launchRequestId: string, opts?: { retainOrchestrator?: boolean; force?: boolean }) => Promise<{
     ok: boolean;
     code?: string;
     message?: string;
-    value?: { canceledSessionIds: string[]; pendingSessionIds: string[]; lifecycleState?: string };
+    value?: { canceledSessionIds: string[]; pendingSessionIds: string[]; abandonedSessionIds?: string[]; forceIgnored?: boolean; lifecycleState?: string };
   }>;
   /** Bounded wait for sessions that are still closing after a cancel. Defaults to 4 checks 300ms apart. */
   cancelSettle?: { attempts?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> };
@@ -4064,10 +4064,10 @@ export class ExecutionService {
     }
   }
 
-  async stop(callerPrincipalId: string, projectId: string, executionId: string, expectedStateVersion: number) {
+  async stop(callerPrincipalId: string, projectId: string, executionId: string, expectedStateVersion: number, options?: { force?: boolean }) {
     const record = await this.getAuthorizedForControl(callerPrincipalId, projectId, executionId);
     if (!record) return { ok: false as const, code: 'NOT_FOUND', message: 'execution not found for caller' };
-    return this.stopOwned(record, expectedStateVersion);
+    return this.stopOwned(record, expectedStateVersion, options?.force === true);
   }
 
   /** Trusted host path for a rejected plan before any work may be registered. */
@@ -4670,14 +4670,19 @@ export class ExecutionService {
     return { ok: true as const, value: current };
   }
 
-  private async stopOwned(record: ExecutionRecord, expectedStateVersion: number) {
-    if (record.state === 'COMPLETED' || record.state === 'STOPPED') {
+  private async stopOwned(record: ExecutionRecord, expectedStateVersion: number, force = false) {
+    if (record.state === 'COMPLETED') {
       return { ok: false as const, code: 'TERMINAL', message: `execution is already ${record.state.toLowerCase()}` };
     }
-    if (record.state === 'FAILED') {
+    // A FAILED or STOPPED run can still own live sessions: the deadline/timeout path writes STOPPED before its
+    // non-forced teardown, and that teardown can give up. Stop re-runs (and with force finishes) the teardown.
+    if (record.state === 'FAILED' || record.state === 'STOPPED') {
+      // No launch was ever recorded (it failed before one existed): nothing can still be live, so this is final.
+      if (!record.teamLaunchRequestId) return { ok: false as const, code: 'TERMINAL', message: `execution is already ${record.state.toLowerCase()}` };
       if (record.stateVersion !== expectedStateVersion) return { ok: false as const, code: 'CONFLICT', message: 'stale execution state', current: record };
-      const canceled = await this.cancelLaunchVerified(record);
-      return canceled.ok
+      const canceled = await this.cancelLaunchVerified(record, force);
+      // NOT_FOUND: the launch record is already gone, so there is nothing left to tear down (as for a running stop).
+      return canceled.ok || canceled.code === 'NOT_FOUND'
         ? { ok: true as const, value: record, canceled: canceled.value }
         : { ok: false as const, code: canceled.code ?? 'CANCEL_FAILED', message: canceled.message ?? 'Team cancellation failed' };
     }
@@ -4686,7 +4691,7 @@ export class ExecutionService {
     const runChecks = this.runCheckCompletions.get(record.id);
     if (runChecks) { runChecks.controller.abort(); await runChecks.pending.catch(() => undefined); }
     for (const check of this.checkCompletions.values()) if (check.executionId === record.id) check.controller.abort();
-    const canceled = await this.cancelLaunchVerified(fenced.value);
+    const canceled = await this.cancelLaunchVerified(fenced.value, force);
     if (!canceled.ok && canceled.code !== 'NOT_FOUND') return { ok: false as const, code: canceled.code ?? 'CANCEL_FAILED', message: canceled.message ?? 'Team cancellation failed' };
     const stopped = await this.settleStopped(fenced.value);
     if (!isResumeGrantTerminal(stopped.state)) {
@@ -4851,7 +4856,8 @@ export class ExecutionService {
    * a launch the lifecycle no longer knows is reported as-is (NOT_FOUND) for the caller to accept.
    */
   private async cancelLaunchVerified(
-    record: Pick<ExecutionRecord, 'id' | 'callerPrincipalId' | 'teamLaunchRequestId'>
+    record: Pick<ExecutionRecord, 'id' | 'callerPrincipalId' | 'teamLaunchRequestId'>,
+    force = false
   ): Promise<Awaited<ReturnType<ExecutionServiceDeps['cancelTeamLaunch']>>> {
     const settle = this.deps.cancelSettle;
     const attempts = Math.max(1, settle?.attempts ?? 4);
@@ -4860,7 +4866,11 @@ export class ExecutionService {
     let last: Awaited<ReturnType<ExecutionServiceDeps['cancelTeamLaunch']>> = { ok: false, code: 'CANCEL_FAILED', message: 'Team cancellation failed' };
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       if (attempt > 0) await sleep(intervalMs);
-      last = await this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId);
+      // A forced stop ends the wait on the final check: sessions that still cannot be verified are abandoned and reported.
+      const finalCheck = attempt === attempts - 1;
+      last = await (force && finalCheck
+        ? this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { force: true })
+        : this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId));
       // A refused cancellation is the caller's to retry; only surviving sessions are waited on here.
       if (!last.ok) return last;
       const pending = last.value?.pendingSessionIds ?? [];

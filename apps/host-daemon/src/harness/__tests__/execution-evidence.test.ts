@@ -5,7 +5,7 @@ import {
   executionEvidenceDigest,
   type ExecutionEvidenceFixture
 } from '../execution-evidence.js';
-import { executionTargetFor, validateExecutionTargetCatalogs } from '../evidence-registry.js';
+import { engineExecutionEvidenceFor, executionEvidenceFor, executionTargetFor, validateExecutionTargetCatalogs } from '../evidence-registry.js';
 import { harnessAdapterDescriptors, registeredAdapters } from '../registry.js';
 
 const fixture = (patch: Partial<ExecutionEvidenceFixture> = {}): ExecutionEvidenceFixture => ({
@@ -190,5 +190,41 @@ describe('execution evidence', () => {
     expect(descriptors.find(({ id }) => id === 'cursor')?.targets?.models.every(({ scope }) => !scope.includes('remote'))).toBe(true);
     expect(descriptors.find(({ id }) => id === 'opencode')?.targets?.models.every(({ scope }) => scope.includes('local') && scope.includes('remote'))).toBe(true);
     expect(descriptors.find(({ id }) => id === 'opencode')?.targets?.roles.every(({ scope }) => scope.includes('local') && scope.includes('remote'))).toBe(true);
+  });
+
+  describe('Cursor binary that is Grok Build', () => {
+    const cursor = () => registeredAdapters().find(({ adapter }) => adapter.descriptor.id === 'cursor')!;
+    const evaluate = (state: 'plan' | 'interactive' | 'accept-edits' | 'autonomous', cliVersion: string, posture: 'default' | 'unrestricted' = 'default') => {
+      const target = executionTargetFor(cursor(), state)!;
+      return evaluateExecutionEvidence(target, executionEvidenceFor(target.id), { cliVersion, scope: 'local', profilePosture: posture });
+    };
+
+    it('approves every execution state at the Grok Build floor, not the Cursor date floor', () => {
+      for (const state of ['plan', 'interactive', 'accept-edits', 'autonomous'] as const) {
+        expect(evaluate(state, 'grok-engine:2.0.21')).toMatchObject({ classification: 'available' });
+        expect(evaluate(state, 'grok-engine:3.1.0')).toMatchObject({ classification: 'available' });
+        expect(evaluate(state, 'grok-engine:2.0.20')).toEqual({
+          classification: 'unavailable',
+          reason: 'CLI version below reviewed floor (installed Grok Build 2.0.20, requires >= 2.0.21)'
+        });
+      }
+    });
+
+    it('refuses a target that has no Grok Build evidence rather than claiming it', () => {
+      const claude = registeredAdapters().find(({ adapter }) => adapter.descriptor.id === 'claude')!;
+      const target = executionTargetFor(claude, 'plan')!;
+      expect(engineExecutionEvidenceFor(target.id)).toEqual({});
+      expect(evaluateExecutionEvidence(target, executionEvidenceFor(target.id), {
+        cliVersion: 'grok-engine:2.0.21', scope: 'local', profilePosture: 'default'
+      })).toEqual({ classification: 'unavailable', reason: 'no reviewed evidence for Grok Build (installed 2.0.21)' });
+    });
+
+    it('leaves legacy Cursor execution evidence on its own floor', () => {
+      expect(evaluate('plan', '2026.11.22')).toMatchObject({ classification: 'available' });
+      expect(evaluate('plan', '2.0.21')).toEqual({
+        classification: 'unavailable',
+        reason: 'CLI version below reviewed floor (installed 2.0.21, requires >= 2026.01.23)'
+      });
+    });
   });
 });

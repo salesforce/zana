@@ -41,6 +41,8 @@ import { squadPicklistOption } from '@/components/SquadTransportChip';
 import { SquadLaunchSettings } from '@/components/SquadLaunchSettings';
 import { useNowTick } from '@/hooks/useNowTick';
 import { VALID_PROFILES } from '@zana-ai/zcc-domain/launch-provider';
+import { useHarnessDescriptors } from '../../hooks/useHarnessDescriptors.js';
+import { descriptorsForProject, isHiddenProfile, shownProfileId, shownProfileLabel } from '../../lib/harness-pickable.js';
 import { useNavigate } from 'react-router-dom';
 import { finishedIteration, latestResumableRun } from '@zana-ai/zcc-domain/schedule-health';
 import { canResumeIteration, resumeGoalIteration } from '../../components/goals/resumeGoalIteration.js';
@@ -545,6 +547,11 @@ function GoalModal({
   const [statement, setStatement] = useState(goal?.statement ?? '');
   const [criteriaText, setCriteriaText] = useState((goal?.successCriteria ?? []).join('\n'));
   const [projectId, setProjectId] = useState(goal?.projectId ?? lockedProjectId ?? projects[0]?.id ?? '');
+  const rawDescriptors = useHarnessDescriptors();
+  const descriptors = useMemo(
+    () => descriptorsForProject(rawDescriptors, projects.find((candidate) => candidate.id === projectId)),
+    [rawDescriptors, projects, projectId]
+  );
   const [profile, setProfile] = useState<LaunchProfileId>(
     goal?.assignment.kind === 'profile' ? goal.assignment.profile ?? 'claude-yolo' : 'claude-yolo'
   );
@@ -746,10 +753,10 @@ function GoalModal({
                 <PopoverPicklist
                   id="goal-profile"
                   ariaLabel="Launch profile"
-                  value={profile}
+                  value={shownProfileId(profile, descriptors)}
                   searchable={false}
                   onChange={(nextProfile) => setProfile(nextProfile as LaunchProfileId)}
-                  options={PROFILES.map((profile) => ({ value: profile, label: PROFILE_LABEL[profile] }))}
+                  options={PROFILES.filter((row) => !isHiddenProfile(row, descriptors)).map((row) => ({ value: row, label: shownProfileLabel(row, descriptors) }))}
                 />
               </div>
             ) : null}

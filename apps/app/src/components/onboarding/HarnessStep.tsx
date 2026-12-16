@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppConfig, HarnessFamily, HarnessVerifyResult } from '@zana-ai/zcc-domain/product';
+import { harnessPresentation, presentedFamily } from '@zana-ai/zcc-domain/harness-adapter';
 import { product } from '../../lib/product-client.js';
 import { appNavigate } from '../../lib/app-navigate.js';
 import { getSettingsRoutePath } from '../../lib/route-paths.js';
@@ -17,6 +18,20 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 
 
 /**
+ * One product behind two entries shows once, under the product's name (Grok Build behind cursor-agent is not
+ * "Cursor"). Onboarding configures this computer, so the rule is the local one the pickers apply.
+ */
+export function presentHarnessRows(results: HarnessVerifyResult[]): { rows: HarnessVerifyResult[]; presented: (family: HarnessFamily) => HarnessFamily } {
+  const presentation = harnessPresentation(results);
+  return {
+    rows: results.flatMap((row) => presentation.supersededBy[row.family]
+      ? []
+      : [presentation.labels[row.family] ? { ...row, label: presentation.labels[row.family]! } : row]),
+    presented: (family) => presentedFamily(family, presentation)
+  };
+}
+
+/**
  * Step 1: confirm the default coding agent from real verify + login data.
  * Nothing is installed or signed in here: sign-in deep-links to the Harness settings row.
  */
@@ -24,6 +39,7 @@ export function HarnessStep({ onDone, onSkip }: { onDone: (label: string) => voi
   const [rows, setRows] = useState<HarnessVerifyResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<HarnessFamily>(DEFAULT_FAMILY);
+  const [saved, setSaved] = useState<HarnessFamily | null>(null);
   const [saving, setSaving] = useState<HarnessFamily | null>(null);
   const [hintFor, setHintFor] = useState<HarnessFamily | null>(null);
   const alive = useRef(true);
@@ -33,8 +49,12 @@ export function HarnessStep({ onDone, onSkip }: { onDone: (label: string) => voi
     setRows(null); setError(null);
     Promise.all([product.harness.verify(), product.config.get()]).then(([results, config]) => {
       if (!alive.current) return;
-      setRows(results);
-      setSelected((config as Pick<AppConfig, 'defaultHarness'>).defaultHarness ?? DEFAULT_FAMILY);
+      const view = presentHarnessRows(results);
+      setRows(view.rows);
+      const presentedDefault = view.presented((config as Pick<AppConfig, 'defaultHarness'>).defaultHarness ?? DEFAULT_FAMILY);
+      setSelected(presentedDefault);
+      // The saved default is what was stored, shown under its presented name; set with the selection, not after it.
+      setSaved(presentedDefault);
     }).catch(reason => {
       if (alive.current) setError(errorText(reason) || 'Could not check coding agents.');
     });
@@ -64,9 +84,7 @@ export function HarnessStep({ onDone, onSkip }: { onDone: (label: string) => voi
   const ordered = rows ? rows.map((row, index) => ({ row, index })).sort((a, b) => rank(a.row) - rank(b.row) || a.index - b.index).map(item => item.row) : null;
 
   // Picking a card only selects it; "Continue with …" is the one place that saves and moves on.
-  const [saved, setSaved] = useState<HarnessFamily | null>(null);
   const [showMissing, setShowMissing] = useState(false);
-  useEffect(() => { if (rows) setSaved(prev => prev ?? selected); }, [rows, selected]);
   const confirm = async () => {
     const choice = current;
     if (!choice?.installed || saving) return;

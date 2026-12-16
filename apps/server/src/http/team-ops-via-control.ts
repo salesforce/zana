@@ -8,6 +8,8 @@ import type {
 } from '@zana-ai/zcc-domain/product';
 
 const CONTROL_TIMEOUT_MS = 20_000;
+/** Must exceed the desktop control plane's LAUNCH_REQUEST_TIMEOUT_MS (30s) for `team.launch`. */
+const LAUNCH_CONTROL_TIMEOUT_MS = 40_000;
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
 interface ControlToken {
@@ -51,7 +53,7 @@ async function callControl(
       socket.destroy();
       resolve(value);
     };
-    const timer = setTimeout(() => done(disconnected('Team operation timed out')), CONTROL_TIMEOUT_MS);
+    const timer = setTimeout(() => done(disconnected('Team operation timed out')), op === 'team.launch' ? LAUNCH_CONTROL_TIMEOUT_MS : CONTROL_TIMEOUT_MS);
     socket.on('connect', () => {
       socket.write(JSON.stringify({
         token: token.token,
@@ -96,9 +98,10 @@ export function createTeamOpsViaControl(dataDir: string): ProductTeamOps {
     launch: (input, caller) => callControl(dataDir, 'team.launch', launchArgs(input), caller) as ReturnType<ProductTeamOps['launch']>,
     status: (id, caller) => callControl(dataDir, 'team.status', { id }, caller) as ReturnType<ProductTeamOps['status']>,
     answer: (input, caller) => callControl(dataDir, 'team.answer', { ...input }, caller) as ReturnType<ProductTeamOps['answer']>,
-    stop: (id, expectedStateVersion, caller) => callControl(dataDir, 'team.stop', {
+    stop: (id, expectedStateVersion, caller, options) => callControl(dataDir, 'team.stop', {
       id,
-      ...(expectedStateVersion !== undefined ? { expectedStateVersion } : {})
+      ...(expectedStateVersion !== undefined ? { expectedStateVersion } : {}),
+      ...(options?.force === true ? { force: true } : {})
     }, caller) as ReturnType<ProductTeamOps['stop']>
   };
 }

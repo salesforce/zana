@@ -24,6 +24,7 @@
  * reads `capabilities(profile)` + calls these methods.
  */
 
+import { ENGINE_LABEL, splitEngineVersion } from './version-floor.js';
 import type {
   AppConfig,
   HarnessModelRoutingV1,
@@ -380,8 +381,13 @@ export interface LaunchProvider {
   /** Emit the opaque native contribution for a resolved role target. */
   roleContribution?(roleId: string): import('./adapter-contract.js').HarnessNativeContribution;
 
-  /** Discover adapter-native role targets from main-authorized effective configuration. */
-  discoverRoleTargets?(context: { cwd: string; config: AppConfig }): Promise<readonly import('@zana-ai/zcc-domain/harness-adapter').HarnessRoleTarget[]>;
+  /**
+   * Discover adapter-native role targets from main-authorized effective configuration.
+   * With `roleId` (a launch validating one `--agent`), an adapter may resolve and
+   * return only that role (or none) instead of the whole catalog; adapters that
+   * cannot may ignore it and the caller still finds its role in the full list.
+   */
+  discoverRoleTargets?(context: { cwd: string; config: AppConfig; roleId?: string }): Promise<readonly import('@zana-ai/zcc-domain/harness-adapter').HarnessRoleTarget[]>;
 
   /**
    * Discover the adapter's LIVE model-id inventory from the CLI (`opencode
@@ -394,6 +400,19 @@ export interface LaunchProvider {
    * captured + cached, like {@link discoverRoleTargets}.
    */
   discoverModelTargets?(context: { cwd: string; config: AppConfig }): Promise<readonly string[] | undefined>;
+
+  /**
+   * The model ids the binary lists for the engine behind it, for providers that only expose them to an engine-aware
+   * check (`engineAdapter`). `undefined` (or empty) means the listing is unavailable: the caller keeps its pre-engine
+   * behaviour rather than refusing on a failed probe.
+   */
+  discoverEngineModelTargets?(context: { cwd: string; config: AppConfig }): Promise<readonly string[] | undefined>;
+
+  /**
+   * Model ids the family's binary always accepts on an engine without listing them (Cursor's `auto` / `default`
+   * sentinels, which emit no `--model`). The engine model check treats them as offered.
+   */
+  readonly engineSentinelModels?: readonly string[];
 
   /**
    * Pure: the adapter metadata a launch sees when `targets` is the live model
@@ -659,6 +678,20 @@ export interface LaunchProvider {
    */
   seatSessionNotResumable?(input?: SeatPluginInput): boolean;
 
+  /**
+   * Reviewed floors for one piece of this family's evidence, per other engine that can run behind the family's
+   * binary (Cursor's `cursor-agent` can be Grok Build). An engine absent here has no reviewed evidence for it, so it
+   * is reported unavailable; the family's own floor is never applied to another engine's version.
+   */
+  engineEvidenceFloors?(evidenceId: string): import('./version-floor.js').EngineFloors;
+
+  /**
+   * Pure: the adapter metadata a launch sees when the installed binary is `engine` (see {@link engineEvidenceFloors}).
+   * It must list only models that engine can run, so a portable level never resolves to an id it lacks. Callers get a
+   * launch-scoped view through {@link withHarnessEngine}; the shared provider is never mutated.
+   */
+  engineAdapter?(engine: import('./version-floor.js').HarnessEngine): TrustedHarnessAdapter;
+
   /** What a remote host needs for this harness's seat plugin; required alongside `squadSeat.remoteGate`. */
   seatRemoteRequirements?(): SeatRemoteRequirements;
 
@@ -814,4 +847,90 @@ export function withLiveModelTargets<P extends LaunchProvider>(provider: P, targ
   return Object.create(provider, {
     adapter: { value: adapter, enumerable: true, configurable: true }
   }) as P;
+}
+
+/** Launch-scoped view of `provider` for the engine behind its binary. No engine, or no engine support, returns it unchanged. */
+export function withHarnessEngine<P extends LaunchProvider>(provider: P, engine: import('./version-floor.js').HarnessEngine | undefined): P {
+  if (!engine || !provider.engineAdapter) return provider;
+  const adapter = provider.engineAdapter(engine);
+  return Object.create(provider, {
+    adapter: { value: adapter, enumerable: true, configurable: true }
+  }) as P;
+}
+
+/**
+ * {@link withHarnessEngine} for a caller that only has a way to read the installed (engine-tagged) version, as the
+ * Team, plugin-thread and Modern-squad level resolvers do. The version is read only for providers that declare
+ * `engineAdapter`. A read that fails or has no version keeps the shared catalog (the pre-engine behaviour).
+ */
+export async function withInstalledEngine<P extends LaunchProvider>(
+  provider: P,
+  installedVersion: ((adapterId: string) => Promise<string | undefined>) | undefined
+): Promise<P> {
+  if (!provider.engineAdapter || !installedVersion) return provider;
+  try {
+    return withHarnessEngine(provider, splitEngineVersion(await installedVersion(provider.adapter.descriptor.id)).engine);
+  } catch {
+    return provider;
+  }
+}
+
+/** What a launch-scoped engine check can read: the installed (engine-tagged) version and the engine's own model listing. */
+export interface EngineModelSources {
+  installedVersion?: (adapterId: string) => Promise<string | undefined>;
+  liveModelIds?: (adapterId: string) => Promise<readonly string[] | undefined>;
+}
+
+/**
+ * Pure. The one wording for an explicit model id the installed engine does not offer. Valid ids are exactly the
+ * provider's declared sentinel ids (`engineSentinelModels`) and the ids the engine itself lists. An unknown engine, an engine-less binary, or an
+ * unavailable listing refuses nothing (the pre-engine behaviour); the launch preflight still gates those ids.
+ */
+export function engineModelRejection(
+  installedVersion: string | undefined,
+  targetId: string | undefined,
+  liveIds: readonly string[] | undefined,
+  sentinels: readonly string[] = []
+): string | undefined {
+  const { engine, version } = splitEngineVersion(installedVersion);
+  if (!engine || !targetId || !liveIds?.length) return undefined;
+  if (sentinels.includes(targetId) || liveIds.includes(targetId)) return undefined;
+  const label = ENGINE_LABEL[engine];
+  const offered = [...sentinels, ...liveIds.filter((id) => !sentinels.includes(id))];
+  return `${label}${version ? ` ${version}` : ''} does not offer model ${targetId}; available: ${offered.join(', ')}. `
+    + `Pick one of those, or choose a level (low, medium, high) to launch on ${label}'s default model.`;
+}
+
+/**
+ * An explicit model id the installed engine does not offer. `safeMessage` is the fixed {@link engineModelRejection}
+ * wording (engine label, version, model id and the engine's own listing, nothing else), so Squad admission may show
+ * it to the user instead of its generic route-facts failure.
+ */
+export class UnofferedEngineModelError extends Error {
+  readonly safeMessage: string;
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnofferedEngineModelError';
+    this.safeMessage = message;
+  }
+}
+
+/**
+ * {@link engineModelRejection} for a caller that reads the version and listing lazily. Providers without engine
+ * support never read anything; a failed read keeps the pre-engine behaviour (no rejection).
+ */
+export async function unofferedEngineModel(
+  provider: LaunchProvider,
+  targetId: string | undefined,
+  sources: EngineModelSources | undefined
+): Promise<string | undefined> {
+  if (!targetId || !provider.engineAdapter || !sources?.installedVersion || !sources.liveModelIds) return undefined;
+  try {
+    const adapterId = provider.adapter.descriptor.id;
+    const installed = await sources.installedVersion(adapterId);
+    if (!splitEngineVersion(installed).engine) return undefined;
+    return engineModelRejection(installed, targetId, await sources.liveModelIds(adapterId), provider.engineSentinelModels);
+  } catch {
+    return undefined;
+  }
 }

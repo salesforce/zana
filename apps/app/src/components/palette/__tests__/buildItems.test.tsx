@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { buildPaletteItems, type PaletteBuildContext } from '../buildItems.js';
+import { buildPaletteItems, paletteProfileName, type PaletteBuildContext } from '../buildItems.js';
 import { useUi } from '../../../store.js';
 import type { WhenContext } from '../whenContext.js';
 import type { AppModule } from '@zana-ai/zcc-extension-sdk/renderer';
@@ -430,5 +430,29 @@ describe('buildPaletteItems — split pane commands', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('palette names a hidden duplicate profile as the entry shown in its place', () => {
+  const descriptors = [
+    { id: 'cursor', label: 'Cursor', agentDefaultEligible: true, supersededBy: 'grok' },
+    { id: 'grok', label: 'Grok Build', agentDefaultEligible: true }
+  ] as never;
+
+  it('shows Grok Build for a saved cursor tab, still duplicating it as cursor', () => {
+    expect(paletteProfileName('cursor-yolo', descriptors)).toBe('Grok Build YOLO');
+    const tab = { ...makeTab('t2'), profile: 'cursor' } as TerminalSession;
+    const launch = vi.fn();
+    const item = buildPaletteItems(baseCtx({ activeTab: tab, selectedProjectTabs: [tab], descriptors, launch }))
+      .find((entry) => entry.key === 'action:duplicate-active')!;
+    expect(item.hint).toBe('new Grok Build tab');
+    item.run();
+    expect(launch).toHaveBeenCalledWith('cursor');
+  });
+
+  it('keeps the raw id for legacy Cursor, other profiles and an unloaded roster', () => {
+    expect(paletteProfileName('cursor', [{ id: 'cursor', label: 'Cursor', agentDefaultEligible: true }] as never)).toBe('cursor');
+    expect(paletteProfileName('claude', descriptors)).toBe('claude');
+    expect(paletteProfileName('cursor', undefined)).toBe('cursor');
   });
 });

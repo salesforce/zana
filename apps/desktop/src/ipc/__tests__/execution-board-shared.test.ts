@@ -39,6 +39,10 @@ it('denies every shared execution operation for an unregistered project before r
   expect(stop).toHaveBeenCalledExactlyOnceWith('stored-owner', 'registered', 'execution', 3);
   expect(await state.shared.get(IPC.executionBoard.stop)!('registered', 'foreign-execution', 3)).toMatchObject({ code: 'NOT_FOUND' });
   expect(await state.shared.get(IPC.executionBoard.stop)!('registered', 'execution', '3')).toMatchObject({ code: 'INVALID' });
+  expect(await state.shared.get(IPC.executionBoard.stop)!('registered', 'execution', 3, 'yes')).toMatchObject({ code: 'INVALID' });
+  stop.mockClear();
+  await state.shared.get(IPC.executionBoard.stop)!('registered', 'execution', 3, true);
+  expect(stop).toHaveBeenCalledExactlyOnceWith('stored-owner', 'registered', 'execution', 3, { force: true });
   expect(stop).toHaveBeenCalledOnce();
     expect(await state.shared.get(IPC.executionBoard.listProject)!('registered')).toEqual({ executions: [], hasMore: false });
   });

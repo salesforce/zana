@@ -13,6 +13,7 @@ import {
   resolveHarnessCommand,
   resolveProbedHarnessVersion,
   UNVERSIONED_HARNESS,
+  comparableCliVersion,
   verifiableHarnessVersion,
   verifyHarnesses,
   versionFloorDecision
@@ -338,6 +339,56 @@ describe('installedHarnessVersion probes one family', () => {
     } as AppConfig;
     await expect(installedHarnessVersion(config, 'claude')).resolves.toBeUndefined();
     await expect(installedHarnessVersion(config, 'shell')).resolves.toBeUndefined();
+  });
+
+  describe('cursor-agent that is Grok Build', () => {
+    const cursorConfig = (banner: string): AppConfig => {
+      const dir = mkdtempSync(join(tmpdir(), 'zcc-harness-grok-cursor-'));
+      tmpDirs.push(dir);
+      const binary = join(dir, 'cursor-agent');
+      writeFileSync(binary, `#!/bin/sh\necho '${banner}'\n`);
+      chmodSync(binary, 0o755);
+      return { version: 1, theme: 'dark', shell: '/bin/sh', cursorBinary: binary, fontSize: 13, lastProjectId: null } as AppConfig;
+    };
+
+    it('stays installed with its true comparable version, tagged with the engine', async () => {
+      const config = cursorConfig('grok 2.0.21 (87734434fd21, public 1.0.112) [unified]');
+      const tagged = await installedHarnessVersion(config, 'cursor');
+      expect(tagged).toBe('grok-engine:2.0.21');
+      expect(comparableCliVersion(tagged)).toBe('2.0.21');
+      const row = (await verifyHarnesses(config)).find((candidate) => candidate.family === 'cursor')!;
+      expect(row).toMatchObject({ installed: true, version: '2.0.21', normalizedVersion: '2.0.21' });
+      expect(row.engine).toBe('grok');
+    });
+
+    it('is judged against the Grok floor, never the legacy Cursor date floor', async () => {
+      const tagged = await installedHarnessVersion(cursorConfig('grok 2.0.21 (abc) [unified]'), 'cursor');
+      expect(versionFloorDecision(tagged, '2026.01.23', { grok: '1.0.24' })).toEqual({ ok: true });
+      const old = await installedHarnessVersion(cursorConfig('grok 0.9.0 (abc)'), 'cursor');
+      expect(versionFloorDecision(old, '2026.01.23', { grok: '1.0.24' })).toEqual({
+        ok: false, reason: 'CLI version below reviewed floor (installed Grok Build 0.9.0, requires >= 1.0.24)'
+      });
+    });
+
+    it('is unavailable where the engine has no reviewed floor or no readable version', () => {
+      expect(versionFloorDecision('grok-engine:2.0.21', '2026.01.23')).toEqual({
+        ok: false, reason: 'no reviewed evidence for Grok Build (installed 2.0.21)'
+      });
+      expect(versionFloorDecision('grok-engine:unknown', '2026.01.23', { grok: '1.0.24' })).toEqual({
+        ok: false, reason: 'CLI version below reviewed floor (Grok Build version could not be determined)'
+      });
+      expect(verifiableHarnessVersion({ installed: true, version: 'grok (dev build)', engine: 'grok' })).toBe('grok-engine:unknown');
+    });
+
+    it('leaves the legacy Cursor date version and unknown banners untagged and unchanged', async () => {
+      const legacy = await installedHarnessVersion(cursorConfig('2026.11.22-e9042b2'), 'cursor');
+      expect(legacy).toBe('2026.11.22');
+      expect(versionFloorDecision(legacy, '2026.01.23', { grok: '1.0.24' })).toEqual({ ok: true });
+      expect(versionFloorDecision('2025.12.01', '2026.01.23')).toEqual({
+        ok: false, reason: 'CLI version below reviewed floor (installed 2025.12.01, requires >= 2026.01.23)'
+      });
+      expect(await installedHarnessVersion(cursorConfig('weird 9.9.9'), 'cursor')).toBe('9.9.9');
+    });
   });
 
   it('still probes the full roster for Settings verifyHarnesses', async () => {

@@ -14,6 +14,8 @@ export interface CliPeerSend {
 }
 
 const CONTROL_TIMEOUT_MS = 20_000;
+/** Must exceed the desktop control plane's LAUNCH_REQUEST_TIMEOUT_MS (30s) so the typed desktop TIMEOUT surfaces first. */
+const LAUNCH_CONTROL_TIMEOUT_MS = 40_000;
 const MAX_RESPONSE_BYTES = 256 * 1024;
 export const PRODUCT_SERVER_CREDENTIAL_ENV = 'ZCC_PRODUCT_SERVER_CREDENTIAL';
 let bootCredential: string | undefined;
@@ -167,7 +169,7 @@ export function createCliAgentOpsViaControl(dataDir: string): ProductCliAgentOps
       const result = asControlResult(await callControlAsProductServer(dataDir, 'harness.models.invalidate', { providerId }, 5_000));
       if (!result.ok) throw new Error(`Desktop model cache could not be refreshed: ${result.message}`);
     },
-    create: (input) => callControlAsProductServer(dataDir, 'term.create', { ...input }),
+    create: (input) => callControlAsProductServer(dataDir, 'term.create', { ...input }, LAUNCH_CONTROL_TIMEOUT_MS),
     status: (sessionId) => callControlAsProductServer(dataDir, 'session.status', { sessionId }),
     list: (projectId) => callControlAsProductServer(dataDir, 'term.list', projectId ? { projectId } : {}),
     get: (sessionId) => callControlAsProductServer(dataDir, 'term.get', { sessionId }),

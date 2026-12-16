@@ -256,6 +256,20 @@ describe('fleet items', () => {
     expect(threadCardShowsProject(false, false)).toBe(false);
   });
 
+  it('shows the product a presented descriptor names in place of Cursor, and only then (#1180)', () => {
+    const grokBehindCursor = [{ id: 'cursor', label: 'Grok Build' }, { id: 'grok', label: 'Grok Build', supersededBy: 'cursor' }] as never;
+    const hiddenAlias = [{ id: 'cursor', label: 'Cursor', supersededBy: 'grok' }, { id: 'grok', label: 'Grok Build' }] as never;
+    expect(cliHarnessLabel('cursor', grokBehindCursor)).toBe('Grok Build');
+    expect(cliHarnessLabel('cursor-yolo', grokBehindCursor)).toBe('Grok Build');
+    expect(cliHarnessLabel('cursor', hiddenAlias)).toBe('Grok Build');
+    expect(cliHarnessLabel('cursor', [{ id: 'cursor', label: 'Cursor' }] as never)).toBe('Cursor');
+    expect(cliHarnessLabel('cursor', [])).toBe('Cursor');
+    expect(cliHarnessLabel('claude', grokBehindCursor)).toBe('Claude Code');
+    expect(cliHarnessLabel('opencode', [{ id: 'opencode', label: 'Open Code' }, ...grokBehindCursor] as never)).toBe('OpenCode');
+    expect(agentCardRuntimeLabel({ profile: 'cursor', descriptors: grokBehindCursor })).toBe('Grok Build · Local');
+    expect(agentCardRuntimeLabel({ profile: 'cursor' })).toBe('Cursor · Local');
+  });
+
   it('labels a CLI agent card with the same family name threads use', () => {
     expect(cliHarnessLabel('claude')).toBe('Claude Code');
     expect(cliHarnessLabel('claude-yolo')).toBe('Claude Code');

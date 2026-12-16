@@ -5,6 +5,18 @@ import { CURSOR_EVIDENCE_VERSION } from './cursor/provider.js';
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const MODEL_LINE_PATTERN = /^(\S+) - (.+)$/;
+// Grok Build lists bullets: `  * default (default)`, `  - grok-4.6` and `  * grok-4.7 (default)`. A `-` or `*` marker is
+// required so a prose line ("Available models:", "Error (not logged in)") is never read as an id.
+const GROK_BULLET_LINE_PATTERN = /^[-*]\s+(\S+)(?: \((.+)\))?$/;
+
+function parseModelLine(line: string): { id: string; displayName: string } | undefined {
+  const text = line.trim();
+  const match = MODEL_LINE_PATTERN.exec(text) ?? GROK_BULLET_LINE_PATTERN.exec(text);
+  if (!match) return undefined;
+  const [, id, note] = match;
+  // `(default)` / `(current)` mark a row; they are not its name.
+  return { id, displayName: note && !/^(?:default|current)$/i.test(note) ? note : id };
+}
 const EFFORT_TOKENS = [
   'extra-high',
   'medium',
@@ -16,15 +28,27 @@ const EFFORT_TOKENS = [
 ] as const;
 const FAST_TAIL = '-fast';
 const THINKING_TOKEN = 'thinking';
-const cache = new ModelDiscoveryCache<HarnessModelTarget>();
-export const invalidateCursorModels = () => cache.clear();
+// One `--list-models` spawn per binary: the raw stdout is cached once and both the folded catalog and the id list
+// are derived from it (an empty or failed listing is never cached, so it stays retryable).
+const listingCache = new ModelDiscoveryCache<string>();
+export const invalidateCursorModels = () => { listingCache.clear(); };
+
+/** Every model id a `--list-models` listing names (the catalog above folds effort variants; an explicit id may be any of them). */
+export function cursorModelIdsFromListOutput(stdout: string): readonly string[] {
+  const ids = new Set<string>();
+  for (const line of stdout.split('\n')) {
+    const parsed = parseModelLine(line);
+    if (parsed) ids.add(parsed.id);
+  }
+  return [...ids];
+}
 
 export function cursorModelsFromListOutput(stdout: string): readonly HarnessModelTarget[] {
   const families = new Map<string, Array<{ id: string; label: string; effort: string | undefined }>>();
   for (const line of stdout.split('\n')) {
-    const match = MODEL_LINE_PATTERN.exec(line.trim());
-    if (!match) continue;
-    const [, id, displayName] = match;
+    const parsed = parseModelLine(line);
+    if (!parsed) continue;
+    const { id, displayName } = parsed;
     const { familyKey, effort } = splitCursorVariant(id);
     const members = families.get(familyKey) ?? [];
     members.push({ id, label: cleanCursorDisplayName(displayName, effort), effort });
@@ -46,32 +70,46 @@ export function cursorModelsFromListOutput(stdout: string): readonly HarnessMode
   });
 }
 
-export async function discoverCursorModels(binary: string, cacheKey = binary): Promise<readonly HarnessModelTarget[]> {
-  return cache.discover(cacheKey, async () => {
-    const models = await new Promise<readonly HarnessModelTarget[]>((resolve) => {
-      const { child } = spawnProbe(binary, ['--list-models'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-      if (!child) {
-        resolve([]);
-        return;
-      }
-      let stdout = '';
-      let settled = false;
-      const finish = (value: readonly HarnessModelTarget[]) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        child.kill();
-        resolve(value);
-      };
-      const timeout = setTimeout(() => finish([]), REQUEST_TIMEOUT_MS);
-      child.once('error', () => finish([]));
-      child.once('exit', () => finish(cursorModelsFromListOutput(stdout)));
-      child.stdout.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString();
-      });
+function listModelsOutput(binary: string): Promise<string> {
+  return new Promise<string>((resolve) => {
+    const { child } = spawnProbe(binary, ['--list-models'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    if (!child) {
+      resolve('');
+      return;
+    }
+    let stdout = '';
+    let settled = false;
+    const finish = (value: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      child.kill();
+      resolve(value);
+    };
+    const timeout = setTimeout(() => finish(''), REQUEST_TIMEOUT_MS);
+    child.once('error', () => finish(''));
+    child.once('exit', () => finish(stdout));
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
     });
-    return models;
   });
+}
+
+async function cachedListing(binary: string, cacheKey: string): Promise<string> {
+  const [stdout = ''] = await listingCache.discover(cacheKey, async () => {
+    const out = await listModelsOutput(binary);
+    return out ? [out] : [];
+  });
+  return stdout;
+}
+
+export async function discoverCursorModels(binary: string, cacheKey = binary): Promise<readonly HarnessModelTarget[]> {
+  return cursorModelsFromListOutput(await cachedListing(binary, cacheKey));
+}
+
+/** All ids the binary lists (empty when the listing is unavailable). */
+export async function discoverCursorModelIds(binary: string, cacheKey = binary): Promise<readonly string[]> {
+  return cursorModelIdsFromListOutput(await cachedListing(binary, cacheKey));
 }
 
 function splitCursorVariant(id: string): { familyKey: string; effort: string | undefined } {

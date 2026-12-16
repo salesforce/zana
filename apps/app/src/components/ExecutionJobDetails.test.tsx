@@ -502,6 +502,126 @@ describe('ExecutionJobDetails phase 5 projection', () => {
     expect(stop.closest('header')).toBe(screen.getByRole('button', { name: 'Close details' }).closest('header'));
     expect(screen.queryByRole('button', { name: 'Retry Squad run' })).toBeNull();
   });
+
+  it('offers Force stop only after Stop cannot verify the sessions closed, and confirms first (#1180)', async () => {
+    const stop = vi.mocked(window.cc.executionBoard.stop);
+    stop.mockResolvedValueOnce({ ok: false, code: 'CANCEL_INCOMPLETE', message: 'CANCEL_INCOMPLETE: Team sessions are still closing: worker-1' });
+    render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
+    expect(screen.queryByTestId('execution-stop-incomplete')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop Squad run', exact: true }));
+    const alert = await screen.findByTestId('execution-stop-incomplete');
+    expect(alert.textContent).toContain('worker-1');
+    expect(stop).toHaveBeenLastCalledWith('project-1', 'execution-1', 2);
+
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', confirm);
+    window.confirm = confirm;
+    stop.mockResolvedValueOnce({ ok: true, value: {} as never });
+    fireEvent.click(screen.getByRole('button', { name: 'Force stop' }));
+    expect(stop).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Force stop' }));
+    await waitFor(() => expect(stop).toHaveBeenLastCalledWith('project-1', 'execution-1', 2, true));
+    await waitFor(() => expect(screen.queryByTestId('execution-stop-incomplete')).toBeNull());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('clears the stop-incomplete banner when the details switch to another run (#1180)', async () => {
+    vi.mocked(window.cc.executionBoard.stop).mockResolvedValueOnce({ ok: false, code: 'CANCEL_INCOMPLETE', message: 'Team sessions are still closing: worker-1' });
+    const view = render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop Squad run', exact: true }));
+    await screen.findByTestId('execution-stop-incomplete');
+    view.rerender(<ExecutionJobDetails projectId="project-1" executionId="execution-2" onClose={() => {}} />);
+    await waitFor(() => expect(screen.queryByTestId('execution-stop-incomplete')).toBeNull());
+  });
+
+  it('lets a STOPPED or FAILED run re-run teardown and force stop, but not a COMPLETED one (#1180)', async () => {
+    const stop = vi.mocked(window.cc.executionBoard.stop);
+    for (const state of ['COMPLETED', 'STOPPED', 'FAILED'] as const) {
+      cleanup();
+      stop.mockReset();
+      const snapshot: ExecutionBoardSnapshot = structuredClone(baseSnapshot);
+      snapshot.execution.state = state;
+      snapshot.execution.currentBlocker = undefined;
+      (window.cc.executionBoard.snapshot as ReturnType<typeof vi.fn>).mockResolvedValue(snapshot);
+      render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
+      await screen.findByTestId('execution-run-state');
+      if (state === 'COMPLETED') {
+        expect(screen.queryByRole('button', { name: 'Close leftover sessions' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Stop Squad run' })).toBeNull();
+        continue;
+      }
+      stop.mockResolvedValueOnce({ ok: false, code: 'CANCEL_INCOMPLETE', message: 'Team sessions are still closing: worker-1' });
+      fireEvent.click(screen.getByRole('button', { name: 'Close leftover sessions' }));
+      await screen.findByTestId('execution-stop-incomplete');
+      expect(stop).toHaveBeenLastCalledWith('project-1', 'execution-1', snapshot.execution.stateVersion ?? 0);
+      window.confirm = vi.fn().mockReturnValue(true);
+      stop.mockResolvedValueOnce({ ok: true, value: {} as never });
+      fireEvent.click(screen.getByRole('button', { name: 'Force stop' }));
+      await waitFor(() => expect(stop).toHaveBeenLastCalledWith('project-1', 'execution-1', snapshot.execution.stateVersion ?? 0, true));
+    }
+  });
+
+  it('keeps the stop-incomplete panel on a CONFLICT from Force stop and retries once on the refreshed version (#1180)', async () => {
+    const stop = vi.mocked(window.cc.executionBoard.stop);
+    stop.mockResolvedValueOnce({ ok: false, code: 'CANCEL_INCOMPLETE', message: 'Team sessions are still closing: worker-1' });
+    render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop Squad run', exact: true }));
+    await screen.findByTestId('execution-stop-incomplete');
+    window.confirm = vi.fn().mockReturnValue(true);
+
+    const advanced: ExecutionBoardSnapshot = structuredClone(baseSnapshot);
+    advanced.execution.stateVersion = 9;
+    (window.cc.executionBoard.snapshot as ReturnType<typeof vi.fn>).mockResolvedValue(advanced);
+    stop.mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'stale execution state' });
+    stop.mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'stale execution state' });
+    fireEvent.click(screen.getByRole('button', { name: 'Force stop' }));
+    await waitFor(() => expect(stop).toHaveBeenLastCalledWith('project-1', 'execution-1', 9, true));
+    // One retry only: the first attempt on the stale version, one on the refreshed version.
+    expect(stop.mock.calls.filter((call) => call[3] === true).map((call) => call[2])).toEqual([2, 9]);
+    // A second CONFLICT is still not an answer about the sessions: the panel and its Force stop stay.
+    await waitFor(() => expect(useUi.getState().toasts.some((toast) => toast.message.includes('stale execution state'))).toBe(true));
+    expect(screen.getByTestId('execution-stop-incomplete')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Force stop' })).toBeTruthy();
+
+    // The retry that lands closes the panel.
+    stop.mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'stale execution state' });
+    stop.mockResolvedValueOnce({ ok: true, value: {} as never });
+    fireEvent.click(screen.getByRole('button', { name: 'Force stop' }));
+    await waitFor(() => expect(screen.queryByTestId('execution-stop-incomplete')).toBeNull());
+  });
+
+  it('says so when Close leftover sessions finds nothing to close (TERMINAL or ok) (#1180)', async () => {
+    const stop = vi.mocked(window.cc.executionBoard.stop);
+    const snapshot: ExecutionBoardSnapshot = structuredClone(baseSnapshot);
+    snapshot.execution.state = 'STOPPED';
+    snapshot.execution.currentBlocker = undefined;
+    (window.cc.executionBoard.snapshot as ReturnType<typeof vi.fn>).mockResolvedValue(snapshot);
+    render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
+    await screen.findByTestId('execution-run-state');
+    for (const result of [{ ok: false, code: 'TERMINAL', message: 'already stopped' }, { ok: true, value: {} }] as const) {
+      useUi.setState({ toasts: [] });
+      stop.mockResolvedValueOnce(result as never);
+      fireEvent.click(screen.getByRole('button', { name: 'Close leftover sessions' }));
+      await waitFor(() => expect(useUi.getState().toasts.filter((toast) => toast.message === 'No leftover sessions remain.')).toHaveLength(1));
+      // TERMINAL on a finished run is not an error.
+      expect(useUi.getState().toasts.some((toast) => toast.message.startsWith('Squad control failed'))).toBe(false);
+    }
+    // An incomplete teardown is not "nothing left".
+    useUi.setState({ toasts: [] });
+    stop.mockResolvedValueOnce({ ok: false, code: 'CANCEL_INCOMPLETE', message: 'Team sessions are still closing: worker-1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close leftover sessions' }));
+    await screen.findByTestId('execution-stop-incomplete');
+    expect(useUi.getState().toasts.some((toast) => toast.message === 'No leftover sessions remain.')).toBe(false);
+  });
+
+  it('does not offer Force stop for other stop failures', async () => {
+    vi.mocked(window.cc.executionBoard.stop).mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'Version changed' });
+    render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop Squad run', exact: true }));
+    await waitFor(() => expect(window.cc.executionBoard.stop).toHaveBeenCalled());
+    expect(screen.queryByTestId('execution-stop-incomplete')).toBeNull();
+  });
 });
 
 describe('ExecutionJobDetails copy diagnostics', () => {

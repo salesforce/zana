@@ -201,16 +201,18 @@ export function registerExecutionBoardIpc(): void {
   );
 
 
-  handleFromCaller<[string, string, number], Result<ExecutionBoardProjection>>(
+  handleFromCaller<[string, string, number, boolean?], Result<ExecutionBoardProjection>>(
     IPC.executionBoard.stop,
-    async (win, projectId, executionId, expectedStateVersion) => {
+    async (win, projectId, executionId, expectedStateVersion, force) => {
       if (!isExecutionProjectAllowed(win, projectId)) return { ok: false, code: 'NOT_FOUND', message: 'execution not found' };
-      if (!Number.isInteger(expectedStateVersion)) {
+      if (!Number.isInteger(expectedStateVersion) || (force !== undefined && typeof force !== 'boolean')) {
         return { ok: false, code: 'INVALID', message: 'invalid execution control request' };
       }
       const owner = await executionBoardOwner(projectId, executionId);
       if (!owner) return { ok: false, code: 'NOT_FOUND', message: 'execution not found' };
-      const result = await squadExecutionService.stop(owner, projectId, executionId, expectedStateVersion);
+      const result = force === true
+        ? await squadExecutionService.stop(owner, projectId, executionId, expectedStateVersion, { force: true })
+        : await squadExecutionService.stop(owner, projectId, executionId, expectedStateVersion);
       return result.ok
         ? { ok: true, value: executionProjection(result.value) }
         : { ok: false, code: result.code, message: result.message };

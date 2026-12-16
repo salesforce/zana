@@ -116,6 +116,20 @@ describe('captureBaseline', () => {
 describe('buildUnitCheckpoint (AC5)', () => {
   const baselineOf = async (root: string, claimId = 'c1'): Promise<UnitBaseline> => captureBaseline(root, claimId);
 
+  it('reports a path dirty at claim as pre-dirty even when its write signal was dropped and a sibling runs concurrently (#1180 race)', async () => repo(async (root) => {
+    await writeFile(join(root, 'a.txt'), 'user edit\n');     // the owner's edit, present before the claim
+    const base = await baselineOf(root, 'ca');
+    await writeFile(join(root, 'a.txt'), 'worker overwrote\n'); // the failing unit overwrote it, but the late hook event was dropped
+    await writeFile(join(root, 'made.txt'), 'created\n');
+    await writeFile(join(root, 'b.txt'), 'sibling edit\n');
+    const failed = { id: 'a', state: 'FAILED' as const, touched: [touch('made.txt', 'created\n')], baseline: base };
+    const sibling = { id: 'b', touched: [touch('b.txt', 'sibling edit\n')], concurrent: true };
+    const result = await buildUnitCheckpoint(root, failed, [sibling], { restore: true });
+    expect(result.checkpoint).toMatchObject({ state: 'partial', deleted: ['made.txt'], preDirty: ['a.txt'] });
+    expect(result.checkpoint.skipped).toEqual([{ path: 'a.txt', reason: 'pre-dirty' }]);
+    expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('worker overwrote\n');
+  }));
+
   it('one failing and one passing unit on the same worktree: both get patches, only the failed unit is reverted, git history is untouched', async () => repo(async (root) => {
     const before = gitState(root);
     const baseA = await baselineOf(root, 'ca');

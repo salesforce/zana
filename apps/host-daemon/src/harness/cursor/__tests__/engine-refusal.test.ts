@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CursorProvider, cursorEngineOf, cursorEngineRefusal } from '../provider.js';
+import { cursorHarness } from '../registration.js';
 import { describeRemoteSeatFailure } from '../../../remote-seat-delivery.js';
 
 describe('cursor engine detection (#804)', () => {
@@ -18,6 +19,19 @@ describe('cursor engine detection (#804)', () => {
     expect(cursorEngineRefusal('grok 2.0.6')).toBeUndefined();
     expect(cursorEngineRefusal('')).toContain('unknown');
     expect(cursorEngineRefusal('weird 9')).toContain('weird 9');
+  });
+  it('registers Grok Build as the probe engine behind cursor-agent and nothing else', () => {
+    const probe = cursorHarness.probeEngine!;
+    expect(probe('grok 2.0.21 (87734434fd21, public 1.0.112) [unified]')).toBe('grok');
+    expect(probe('2026.11.22-e9042b2')).toBeUndefined();
+    expect(probe('weird 9.9.9')).toBeUndefined();
+  });
+  it('does not record the probed engine on the shared provider', () => {
+    const shared = cursorHarness.implementation as CursorProvider;
+    const ids = () => shared.adapter.descriptor.targets!.models.map(({ id }) => id);
+    expect(shared).not.toHaveProperty('setEngine');
+    cursorHarness.probeEngine!('grok 2.0.21 (x) [unified]');
+    expect(ids()).toContain('claude-sonnet-5-high');
   });
 });
 

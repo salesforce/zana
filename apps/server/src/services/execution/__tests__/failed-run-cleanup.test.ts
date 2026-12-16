@@ -176,6 +176,41 @@ describe('cancel verifies the stop', () => {
     service.dispose();
   }));
 
+  it('force Stop abandons unverifiable sessions only on the final check and still lands STOPPED (#1180)', async () => fixture(async (filePath) => {
+    const cancel = vi.fn(async (_principal: string, _request: string, opts?: { force?: boolean }) => opts?.force
+      ? { ok: true, value: { canceledSessionIds: [], pendingSessionIds: [], abandonedSessionIds: ['worker-1'], lifecycleState: 'canceled' } }
+      : pending(['worker-1']));
+    const service = new ExecutionService(deps(filePath, { cancelTeamLaunch: cancel as Cancel }));
+    await service.start('owner', 'project-1', request);
+    const stopped = await service.stop('owner', 'project-1', 'execution-1', 4, { force: true });
+    expect(stopped).toMatchObject({ ok: true, value: { state: 'STOPPED' }, canceled: { abandonedSessionIds: ['worker-1'] } });
+    expect(cancel).toHaveBeenCalledTimes(3);
+    expect(cancel.mock.calls.map(call => call[2])).toEqual([undefined, undefined, { force: true }]);
+    service.dispose();
+  }));
+
+  it('force Stop does not force while a plain retry can still verify the close', async () => fixture(async (filePath) => {
+    const cancel = vi.fn()
+      .mockResolvedValueOnce(pending(['worker-1']))
+      .mockResolvedValue(done);
+    const service = new ExecutionService(deps(filePath, { cancelTeamLaunch: cancel as Cancel }));
+    await service.start('owner', 'project-1', request);
+    const stopped = await service.stop('owner', 'project-1', 'execution-1', 4, { force: true });
+    expect(stopped).toMatchObject({ ok: true, value: { state: 'STOPPED' } });
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(cancel.mock.calls.every(call => call[2] === undefined)).toBe(true);
+    service.dispose();
+  }));
+
+  it('a plain Stop never passes force', async () => fixture(async (filePath) => {
+    const cancel = vi.fn(async () => pending(['worker-1']));
+    const service = new ExecutionService(deps(filePath, { cancelTeamLaunch: cancel as Cancel }));
+    await service.start('owner', 'project-1', request);
+    expect(await service.stop('owner', 'project-1', 'execution-1', 4)).toMatchObject({ ok: false, code: 'CANCEL_INCOMPLETE' });
+    expect(cancel.mock.calls.every(call => (call as unknown[])[2] === undefined)).toBe(true);
+    service.dispose();
+  }));
+
   it('Stop on a FAILED run reports pending sessions instead of success', async () => fixture(async (filePath) => {
     const cancel = vi.fn()
       .mockResolvedValueOnce(done) // written-FAILED cleanup

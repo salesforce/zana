@@ -302,12 +302,13 @@ export async function runTeamCommand(
   }
 
   if (subcommand === 'stop') {
-    const id = rest[0];
+    const force = hasFlag(rest, '--force');
+    const id = rest.find((token) => !token.startsWith('--'));
     if (!id) return errResult('team stop requires <id>', 2);
     const stopped = await productRequest<unknown>(
       'POST',
       `/api/v1/executions/${encodeURIComponent(id)}/stop`,
-      { deps, body: {} }
+      { deps, body: force ? { force: true } : {} }
     );
     if (!stopped.ok) return stopped.result;
     return renderOrJson(json, stopped.data, `${id} stopped\n`);

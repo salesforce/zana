@@ -152,11 +152,16 @@ describe('team project and terminal result contracts', () => {
     const fetchImpl = router({
       'GET /api/v1/executions/ex-1': { value: { id: 'ex-1', kind: 'job', state: 'COMPLETED', teamId: 't1', result: 'done' } },
       'POST /api/v1/executions/ex%2F1/answer': body => { expect(body).toEqual({ message: 'yes', blockerId: 'b1' }); return { ok: true }; },
-      'POST /api/v1/executions/ex%2F1/stop': { ok: true }
+      'POST /api/v1/executions/ex%2F1/stop': body => { expect(body).toEqual({}); return { ok: true }; },
+      'POST /api/v1/executions/ex%2F2/stop': body => { expect(body).toEqual({ force: true }); return { ok: true }; }
     });
     expect((await runTeamCommand('status', ['ex-1'], false, { fetchImpl }))?.stdout).toBe('ex-1\tjob\tCOMPLETED\tt1\n');
     expect((await runTeamCommand('answer', ['ex/1', '--text', 'yes', '--blocker', 'b1'], false, { fetchImpl }))?.stdout).toBe('ok\n');
     expect((await runTeamCommand('stop', ['ex/1'], true, { fetchImpl }))?.stdout).toContain('true');
+    // --force rides in the body whichever side of the id it sits on (#1180).
+    expect((await runTeamCommand('stop', ['--force', 'ex/2'], true, { fetchImpl }))?.stdout).toContain('true');
+    expect((await runTeamCommand('stop', ['ex/2', '--force'], true, { fetchImpl }))?.stdout).toContain('true');
+    expect((await runTeamCommand('stop', ['--force'], false, { fetchImpl }))?.exitCode).toBe(2);
   });
 
   it('validates flags before registration and relays launch/status failures', async () => {

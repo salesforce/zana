@@ -341,6 +341,14 @@ export async function buildUnitCheckpoint(
         if (now.truncated) truncated = true;
         for (const entry of now.entries) {
           if (entries.has(entry.path) || dirtyAtClaim.get(entry.path) === entry.hash) continue;
+          // A path that was already dirty when the unit was claimed is the owner's, whoever wrote it since. A late
+          // write signal can arrive after the unit ended and be dropped, so the path may reach here unattributed:
+          // it must still be reported as pre-dirty (and never restored), not filed under a concurrent sibling.
+          if (dirtyAtClaim.has(entry.path)) {
+            if (entries.size >= MAX_CHECKPOINT_PATHS) { truncated = true; break; }
+            entries.set(entry.path, { path: entry.path, source: 'inferred', preDirty: true });
+            continue;
+          }
           if (otherTouched.has(entry.path) || concurrentSibling) {
             if (unattributed.length < MAX_CHECKPOINT_PATHS) unattributed.push(entry.path);
             continue;

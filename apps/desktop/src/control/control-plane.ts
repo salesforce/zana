@@ -74,6 +74,25 @@ import { PLUGIN_APPROVAL_TTL_MS, parsePluginToolApprovalRequest, type PluginAppr
 const MAX_REQUEST_BYTES = 256 * 1024;
 /** Slow-loris guard: a client that connects and dribbles is dropped. */
 const REQUEST_TIMEOUT_MS = 10_000;
+/**
+ * Ops that start an agent process and so run harness discovery before spawning
+ * (OpenCode role/model/version probes). Everything else keeps the 10s guard.
+ *
+ * Budget math: OPENCODE_DISCOVERY_BUDGET_MS (7s) bounds one role discovery; the model
+ * probe (6s) and version probe run CONCURRENTLY with it, so one discovery pass is <= ~7s.
+ * Preflight and the pre-spawn re-check share that pass (and a failed pass is briefly
+ * remembered), so a launch pays it once; the rest is spawn + registration headroom on a
+ * loaded machine with a slow telemetry shim. 30s leaves >4x the discovery budget.
+ * Callers must wait at least this long: the product server's control client uses 40s
+ * (apps/server/src/http/cli-agent-ops.ts, team-ops-via-control.ts) and `zcc run` 45s.
+ */
+export const LAUNCH_REQUEST_TIMEOUT_MS = 30_000;
+const LAUNCH_OPS: ReadonlySet<string> = new Set(['term.create', 'team.launch']);
+
+/** Whole-request deadline for an authenticated op: launch-class ops get the longer budget. */
+export function requestTimeoutMsForOp(op: string): number {
+  return LAUNCH_OPS.has(op) ? LAUNCH_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+}
 /** Authenticated plugin scripts/install preparation may take several minutes. */
 const PLUGIN_CLI_TIMEOUT_MS = 300_000;
 
@@ -865,8 +884,11 @@ export async function dispatchOp(
       if (expectedStateVersion !== undefined && (!Number.isInteger(expectedStateVersion) || (expectedStateVersion as number) < 0)) {
         return { ok: false, code: 'BAD_ARGS', message: 'expectedStateVersion must be a nonnegative integer' };
       }
+      if (args.force !== undefined && typeof args.force !== 'boolean') return { ok: false, code: 'BAD_ARGS', message: 'force must be a boolean' };
       if (!deps.teamOps) return { ok: false, code: 'host_disconnected', message: 'Host is not connected' };
-      return deps.teamOps.stop(id, typeof expectedStateVersion === 'number' ? expectedStateVersion : undefined);
+      return args.force === true
+        ? deps.teamOps.stop(id, typeof expectedStateVersion === 'number' ? expectedStateVersion : undefined, undefined, { force: true })
+        : deps.teamOps.stop(id, typeof expectedStateVersion === 'number' ? expectedStateVersion : undefined);
     }
     case 'plugin.install':
     case 'plugin.enable':
@@ -1167,6 +1189,10 @@ async function handleConnection(
       log(`[control] refused ${String(parsed.op)}: ${authd.code}`);
       finish(authd);
       return;
+    }
+    if (LAUNCH_OPS.has(authd.op)) {
+      clearTimeout(timer);
+      timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT', message: 'request timed out' }), requestTimeoutMsForOp(authd.op));
     }
     if (['plugin.cli', 'plugin.install', 'plugin.update', 'plugin.outdated'].includes(authd.op)) {
       clearTimeout(timer);

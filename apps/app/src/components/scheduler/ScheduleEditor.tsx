@@ -4,6 +4,8 @@ import { SquadLaunchSettings } from '../SquadLaunchSettings.js';
 import React, { useMemo, useState } from 'react';
 import { Sparkles, Copy } from 'lucide-react';
 import { VALID_PROFILES } from '@zana-ai/zcc-domain/launch-provider';
+import { useHarnessDescriptors } from '../../hooks/useHarnessDescriptors.js';
+import { descriptorsForProject, isHiddenProfile, shownProfileId, shownProfileLabel } from '../../lib/harness-pickable.js';
 import type {
   LaunchProfileId,
   ScheduledTask,
@@ -87,6 +89,12 @@ export function ScheduleEditor({
       ?? (schedulerTab === 'project' ? selectedProjectId : null)
       ?? projects[0]?.id
       ?? ''
+  );
+  const rawDescriptors = useHarnessDescriptors();
+  // A remote project launches on another machine's binary, so it keeps the raw family names.
+  const descriptors = useMemo(
+    () => descriptorsForProject(rawDescriptors, projects.find((project) => project.id === projectId)),
+    [rawDescriptors, projects, projectId]
   );
   const [profile, setProfile] = useState<LaunchProfileId>(
     task?.profile ?? seededTask?.profile ?? seededTemplate?.defaults.profile ?? 'claude'
@@ -391,10 +399,10 @@ export function ScheduleEditor({
             <PopoverPicklist
               id="sched-profile"
               ariaLabel="Launch profile"
-              value={profile}
+              value={shownProfileId(profile, descriptors)}
               searchable={false}
               onChange={(nextProfile) => setProfile(nextProfile as LaunchProfileId)}
-              options={PROFILES.map((row) => ({ value: row, label: PROFILE_LABEL[row] }))}
+              options={PROFILES.filter((row) => !isHiddenProfile(row, descriptors)).map((row) => ({ value: row, label: shownProfileLabel(row, descriptors) }))}
             />
           </div>
         ) : null}

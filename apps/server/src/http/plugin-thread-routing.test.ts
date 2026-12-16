@@ -8,6 +8,7 @@ import type {
 } from '@zana-ai/zcc-domain/product';
 import type { LaunchProvider } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { providerForFamily } from '@zana-ai/zcc-host-daemon/harness/registry';
+import { CursorProvider } from '@zana-ai/zcc-host-daemon/harness/cursor/provider';
 import { PluginSpawnHarnessError } from './plugin-thread-spawn.js';
 import {
   resolvePluginThreadRouting,
@@ -404,5 +405,72 @@ describe('slashPlanPromptInput', () => {
         }]
       }
     });
+  });
+});
+
+describe('resolvePluginThreadRouting — cursor-agent that is Grok Build', () => {
+  const grok = async () => 'grok-engine:2.0.21';
+  const level = (modelLevel: 'low' | 'medium' | 'high') => routing('cursor', { modelLevel });
+
+  it.each(['low', 'medium', 'high'] as const)('level %s runs on the engine default (no model applied)', async (tier) => {
+    const routed = await resolvePluginThreadRouting(input({
+      family: 'cursor', installedVersion: grok, provider: new CursorProvider(), projectSettings: proj(level(tier))
+    }));
+    expect(routed.model).toBeUndefined();
+    expect(routed.applied.filter((entry) => entry.field === 'model')).toEqual([]);
+  });
+
+  it('keeps legacy Cursor, a failed read and an absent reader on the static catalog', async () => {
+    const run = (installedVersion?: PluginThreadRoutingInput['installedVersion']) => resolvePluginThreadRouting(input({
+      family: 'cursor', provider: new CursorProvider(), projectSettings: proj(level('medium')),
+      ...(installedVersion ? { installedVersion } : {})
+    }));
+    await expect(run(async () => '2026.11.22')).resolves.toMatchObject({ model: 'gpt-5.6-terra-medium' });
+    await expect(run(async () => { throw new Error('host offline'); })).resolves.toMatchObject({ model: 'gpt-5.6-terra-medium' });
+    await expect(run()).resolves.toMatchObject({ model: 'gpt-5.6-terra-medium' });
+  });
+
+  const explicit = (id: string, extra: Partial<PluginThreadRoutingInput> = {}) => input({
+    family: 'cursor', installedVersion: grok, provider: new CursorProvider(),
+    projectSettings: proj(routing('cursor', { modelTargetId: id })), ...extra
+  });
+  const listing = async () => ['grok-build-high'];
+
+  it.each(['claude-opus-5-high', 'gpt-5.6-terra-medium', 'cursor-grok-4.6-high'])('refuses explicit static id %s, naming the engine', async (id) => {
+    await expect(resolvePluginThreadRouting(explicit(id, { liveModelIds: listing })))
+      .rejects.toThrow(`Grok Build 2.0.21 does not offer model ${id}; available: auto, default, grok-build-high`);
+  });
+
+  it('accepts the sentinels and a live-listed id', async () => {
+    for (const id of ['auto', 'default', 'grok-build-high']) {
+      await expect(resolvePluginThreadRouting(explicit(id, { liveModelIds: listing }))).resolves.toMatchObject({ model: id });
+    }
+  });
+
+  it('keeps today\'s behaviour with no engine, no listing reader, an empty listing or a failing reader', async () => {
+    const keep = (extra: Partial<PluginThreadRoutingInput>) =>
+      expect(resolvePluginThreadRouting(explicit('claude-opus-5-high', extra))).resolves.toMatchObject({ model: 'claude-opus-5-high' });
+    await keep({ installedVersion: async () => '2026.11.22', liveModelIds: listing });
+    await keep({});
+    await keep({ liveModelIds: async () => [] });
+    await keep({ liveModelIds: async () => undefined });
+    await keep({ liveModelIds: async () => { throw new Error('host offline'); } });
+  });
+
+  it('remote projects keep the shared catalog: the host engine neither scopes nor refuses (the shared remote rule decides)', async () => {
+    // A remote project runs on another machine's binary; the host's engine-tagged version does not describe it. The
+    // shared Cursor rule (no model target on a remote launch) answers, never the engine's "does not offer model".
+    const liveModelIds = vi.fn(listing);
+    const error = await failure(resolvePluginThreadRouting(explicit('claude-opus-5-high', { scope: 'remote', liveModelIds })));
+    expect(error.message).toContain('Cursor model target is unavailable for remote launches.');
+    expect(error.message).not.toContain('does not offer model');
+    expect(liveModelIds).not.toHaveBeenCalled();
+  });
+
+  it('an explicit Grok-listed id passes once the shared inventory is filled', async () => {
+    const provider = new CursorProvider();
+    provider.setDiscoveredModels([{ id: 'grok-4.6', label: 'Grok 4.6', scope: ['local'] }]);
+    await expect(resolvePluginThreadRouting(explicit('grok-4.6', { provider, liveModelIds: async () => ['grok-4.6'] })))
+      .resolves.toMatchObject({ model: 'grok-4.6' });
   });
 });

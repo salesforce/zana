@@ -22,6 +22,15 @@ export function workerSpawnFaultFor(slotId: string, env: NodeJS.ProcessEnv = pro
   return testFaultActive('worker-spawn-throw', env) && slotId.endsWith(':1');
 }
 
+/**
+ * `team-close-unverifiable` makes the team lifecycle see every CLI session as live and refuse to close it,
+ * so a Stop can never verify the worker sessions closed (#1180). Only the lifecycle's cancel seam is wrapped;
+ * the real session keeps running and every other consumer of the pty table is unaffected.
+ */
+export function teamCloseUnverifiableFault(env: NodeJS.ProcessEnv = process.env): boolean {
+  return testFaultActive('team-close-unverifiable', env);
+}
+
 const MAX_TEST_NO_TURN_WARN_MS = 10 * 60_000;
 
 /**

@@ -37,6 +37,14 @@ it('preserves absent optional discovery and an unavailable version without fabri
   expect(await f.run({ query: 'roles', nativeAgentDiscoveryEnabled: false })).toEqual({ query: 'roles', roles: [] });
   expect(await f.run({ query: 'models' })).toEqual({ query: 'models' });
 });
+it('answers the models query from the engine listing for a provider with no live inventory of its own', async () => {
+  const f = fixture(); delete f.provider.discoverModelTargets;
+  const listing = vi.fn(async () => ['grok-build-high']);
+  f.provider.discoverEngineModelTargets = listing;
+  expect(await f.run({ query: 'models' })).toEqual({ query: 'models', models: ['grok-build-high'] });
+  expect(listing).toHaveBeenCalledExactlyOnceWith({ cwd: f.cwd, config: { ...f.config, nativeAgentDiscoveryEnabled: true } });
+  expect(f.models).not.toHaveBeenCalled();
+});
 it('does not authorize a harness disabled on the machine that owns discovery', async () => {
   const f = fixture();
   f.config.harnessOpenCodeEnabled = false;
@@ -76,4 +84,13 @@ it('validates bounded returned inventory and never leaks extra provider metadata
   await expect(f.run({ query: 'models' })).rejects.toThrow();
   f.models.mockResolvedValueOnce(undefined as never);
   expect(await f.run({ query: 'models' })).toEqual({ query: 'models' });
+});
+it('passes roleId only to the roles query and rejects it elsewhere', async () => {
+  const f = fixture();
+  await f.run({ query: 'roles', roleId: 'build' });
+  expect(f.roles).toHaveBeenLastCalledWith({ cwd: f.cwd, config: { ...f.config, nativeAgentDiscoveryEnabled: true }, roleId: 'build' });
+  await f.run({ query: 'roles' });
+  expect(f.roles.mock.lastCall![0]).not.toHaveProperty('roleId');
+  await expect(f.run({ query: 'models', roleId: 'build' })).rejects.toThrow();
+  expect(f.models).not.toHaveBeenCalled();
 });

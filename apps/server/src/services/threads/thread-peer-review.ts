@@ -3,7 +3,7 @@ import { getConversationThread, isThreadQueueAutoSendPaused, listDeferredThreadM
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { ThreadCreateError } from '../../http/thread-create.js';
 import type { PeerCaller, ThreadPeer } from '../agents/peer-tool-contract.js';
-import { deferConversationSend, resumeConversationQueue } from './conversation-deferred-messages.js';
+import { deferConversationSend, deferredReviewId, resumeConversationQueue } from './conversation-deferred-messages.js';
 import { conversationThreadView } from './conversation-thread-view.js';
 import { PEER_RECEIVED_EVENT, writePeerEvent } from './thread-peer-directory.js';
 
@@ -18,9 +18,6 @@ const decode = (r: SqlRow): PeerReview => ({ id: r.id, ownerThreadId: r.owner_th
   sender: JSON.parse(r.sender), recipient: JSON.parse(r.recipient), body: r.body, transport: r.transport,
   status: r.status, revision: r.revision, configGeneration: r.config_generation, createdAt: r.created_at, updatedAt: r.updated_at });
 const failure = (message: string) => new ThreadCreateError(409, 'peer_review_required', message);
-function deferredReviewId(payload: string): string | undefined {
-  try { return JSON.parse(payload)?.peerReviewId; } catch { return undefined; }
-}
 export function peerCommunicationEnabled(ctx: ProductHttpContext): boolean {
   return ctx.config.getConfig().threadCommunicationEnabled !== false;
 }
@@ -132,6 +129,18 @@ export async function reviewPeerMessage(ctx: ProductHttpContext, threadId: strin
   const item = getPeerReview(ctx, id);
   if (!item || item.ownerThreadId !== threadId) throw new ThreadCreateError(404, 'unknown_peer_message', 'Peer message is unavailable.');
   if (item.status === 'delivered' && decision === 'deliver' || item.status === 'discarded' && decision === 'discard') return;
+  if (decision === 'discard' && item.status === 'approved' && item.revision === revision) {
+    // Approved but not yet read: the message is held in the recipient's queue. Remove that row, then close the review.
+    ctx.db.transaction(() => {
+      for (const row of listDeferredThreadMessages(ctx.db, threadId)) {
+        if (deferredReviewId(row.payload) !== id) continue;
+        if (row.status === 'dispatching') throw failure('This peer message is already being delivered.');
+        deleteDeferredThreadMessage(ctx.db, { id: row.id, threadId });
+      }
+      ctx.db.sqlite.prepare("UPDATE peer_review_messages SET status = 'discarded', revision = revision + 1, updated_at = ? WHERE id = ? AND status = 'approved'").run(Date.now(), id);
+    });
+    publish(ctx, threadId); return;
+  }
   if (item.status !== 'pending' || item.revision !== revision) throw failure('Peer message changed. Reopen it before reviewing.');
   if (decision === 'discard') {
     ctx.db.sqlite.prepare("UPDATE peer_review_messages SET status = 'discarded', revision = revision + 1, updated_at = ? WHERE id = ? AND status = 'pending'").run(Date.now(), id);

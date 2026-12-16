@@ -286,6 +286,8 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
   const snapshotRef = useRef<ExecutionBoardSnapshot | null>(null);
   const scopeRef = useRef({ key: '', live: false, inFlight: false });
   const [busy, setBusy] = useState(false);
+  /** Set when Stop could not verify the worker sessions closed; offers the explicit Force stop (#1180). */
+  const [stopIncomplete, setStopIncomplete] = useState<string | undefined>();
   const [submittedAnswer, setSubmittedAnswer] = useState<SubmittedBlockerAnswer>();
   const requestIdentityRef = useRef<{ blockerId: string; text: string; id: string } | undefined>(undefined);
   const blockerRef = useRef<HTMLElement>(null);
@@ -339,6 +341,7 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     setSnapshot(null); setLoaded(false); setUnavailable(false);
     setArtifactContent({});
     setBusy(false);
+    setStopIncomplete(undefined);
     setSubmittedAnswer(undefined);
     requestIdentityRef.current = undefined;
     scrolledBlockerRef.current = undefined;
@@ -358,6 +361,9 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
   );
   const execution = snapshot.execution;
   const isTerminal = terminal.has(execution.state);
+  // A stopped or failed run can still own worker sessions whose close was never confirmed (#1180). The snapshot does not
+  // say which, so offer the idempotent teardown on those states; a run that owns nothing answers TERMINAL and nothing changes.
+  const canRetryTeardown = execution.state === 'STOPPED' || execution.state === 'FAILED';
   const retainedRecovery = execution.recovery?.actions;
   const planCorrectionCancelled = execution.state === 'STOPPED'
     && execution.timeoutReason === 'plan-correction-cancelled' && !execution.successorExecutionId;
@@ -410,13 +416,38 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     try {
       const result = await action();
       if (!scope.live) return;
-      if (!result.ok) useUi.getState().pushToast(`Squad control failed: ${result.message ?? result.code}`, 'error');
+      // A CONFLICT is a stale stateVersion, not an answer about the sessions: the panel (and its Force stop) stays.
+      setStopIncomplete((previous) => result.ok ? undefined
+        : result.code === 'CANCEL_INCOMPLETE' ? result.message ?? 'Worker sessions are still closing.'
+        : result.code === 'CONFLICT' ? previous
+        : undefined);
+      // A finished run that owns no sessions answers TERMINAL: nothing to close, so no error toast.
+      if (!result.ok && !(result.code === 'TERMINAL' && terminal.has(snapshotRef.current?.execution.state ?? ''))) useUi.getState().pushToast(`Squad control failed: ${result.message ?? result.code}`, 'error');
       await refresh();
     } catch {
       if (scope.live) useUi.getState().pushToast('Squad control failed: response status unknown', 'error');
     } finally {
       if (scope.live) setBusy(false);
     }
+  };
+  const closeLeftoverSessions = () => void mutate(async () => {
+    const result = await window.cc.executionBoard.stop(projectId, executionId, execution.stateVersion ?? 0);
+    // Nothing left to close answers TERMINAL; a confirmed teardown answers ok. Either way no session remains, so say so
+    // instead of leaving a click that appears to do nothing.
+    if ((result.ok || result.code === 'TERMINAL') && scopeRef.current.live) useUi.getState().pushToast('No leftover sessions remain.', 'info');
+    return result;
+  });
+  const forceStop = () => {
+    if (!window.confirm('Force stop this Squad run?\n\nWorker sessions that cannot be confirmed closed are abandoned and may keep running. Their threads, worktrees and history are kept.')) return;
+    void mutate(async () => {
+      let result = await window.cc.executionBoard.stop(projectId, executionId, execution.stateVersion ?? 0, true);
+      if (!result.ok && result.code === 'CONFLICT') {
+        // The run moved on while the panel was open: re-read it and force once on the fresh version.
+        const fresh = await window.cc.executionBoard.snapshot(projectId, executionId, 0).catch(() => null);
+        if (fresh) result = await window.cc.executionBoard.stop(projectId, executionId, fresh.execution.stateVersion ?? 0, true);
+      }
+      return result;
+    });
   };
   const respond = (target: ExecutionBlocker, message: string) => {
     if (requestIdentityRef.current?.blockerId !== target.id || requestIdentityRef.current.text !== message) {
@@ -496,12 +527,24 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
         <div className="execution-run-title"><h3>{execution.jobTitle}</h3>{execution.teamName && <p>{execution.teamName}</p>}</div>
         <div className="execution-run-header-actions">
           <span className="execution-run-badge" data-state={execution.state} data-testid="execution-run-state">{runLabels[execution.state]}</span>
-          {!isTerminal && (
-            <button className="btn danger" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.stop(projectId, executionId, execution.stateVersion ?? 0))}>Stop Squad run</button>
+          {(!isTerminal || canRetryTeardown) && (
+            <button className="btn danger" type="button" disabled={busy} onClick={isTerminal ? closeLeftoverSessions : () => void mutate(() => window.cc.executionBoard.stop(projectId, executionId, execution.stateVersion ?? 0))}>{isTerminal ? 'Close leftover sessions' : 'Stop Squad run'}</button>
           )}
           <button className="btn execution-details-close" type="button" onClick={onClose}>Close details</button>
         </div>
       </header>
+      {(!isTerminal || canRetryTeardown) && stopIncomplete && (
+        <div className="execution-stop-incomplete" role="alert" data-testid="execution-stop-incomplete">
+          <p>Stop could not confirm every worker session closed. {stopIncomplete}</p>
+          <p>Force stop ends the run and releases its capacity. Threads, worktrees and history are kept.</p>
+          <button
+            className="btn danger"
+            type="button"
+            disabled={busy}
+            onClick={forceStop}
+          >Force stop</button>
+        </div>
+      )}
       <div className="execution-run-layout">
         <div className="execution-run-main">
           {visibleBlocker && (

@@ -81,3 +81,24 @@ describe('harnessDescriptors live model inventory', () => {
     expect(await harnessDescriptors(hub)).toEqual([]);
   });
 });
+
+describe('engine on verified rows', () => {
+  const entry = (family: string, engine?: 'grok') => ({
+    family, label: family, binary: family, enabled: true, alwaysEnabled: false, installed: true, installHint: 'x', ...(engine ? { engine } : {})
+  });
+
+  it('keeps the engine the host reported and adds none to other rows', async () => {
+    const { harnessVerify } = await import('./harness-via-rpc.js');
+    const hub = { resolveHostId: () => 'one', callHostOnlineRpc: vi.fn().mockResolvedValue({ providers: [entry('cursor', 'grok'), entry('codex')] }) } as any;
+    const rows = await harnessVerify(hub);
+    expect(rows.find((row) => row.family === 'cursor')?.engine).toBe('grok');
+    expect('engine' in rows.find((row) => row.family === 'codex')!).toBe(false);
+  });
+
+  it('makes the descriptors hide Cursor behind an installed standalone Grok Build', async () => {
+    const { harnessDescriptors } = await import('./harness-via-rpc.js');
+    const hub = { resolveHostId: () => 'one', callHostOnlineRpc: vi.fn().mockResolvedValue({ providers: [entry('cursor', 'grok'), entry('grok')] }) } as any;
+    const descriptors = await harnessDescriptors(hub);
+    expect(descriptors.find((descriptor) => descriptor.id === 'cursor')?.supersededBy).toBe('grok');
+  });
+});

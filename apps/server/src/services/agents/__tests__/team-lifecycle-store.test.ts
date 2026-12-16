@@ -691,6 +691,123 @@ describe('team lifecycle integration', () => {
     expect(await store.get(b.record.id)).toMatchObject({ state: 'active', workers: [{ process: 'running' }] });
   }));
 
+  it('force cancel abandons a close that never verifies, releases capacity and lands canceled without touching a live launch (#1180)', async () => fixture(async (filePath) => {
+    const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
+    const claimed = await store.claim(withIdentity(claimInput('principal-a'), 'a'));
+    await markClaimedWorkerRunning(store, claimed.record.id, 'slot-a');
+    await store.complete(claimed.record.id, { ok: true, value: claimed.record.launchResult });
+    const released: string[] = [];
+    const integration = createTeamLifecycleIntegration({
+      store,
+      isLiveSession: () => true,
+      closeSession: async () => false,
+      releaseCapacity: (authorizationId) => released.push(authorizationId)
+    });
+    integration.track((await store.get(claimed.record.id))!);
+
+    // A plain cancel can never finish: the close is not confirmed and no exit arrives.
+    expect(await integration.cancelTeamLaunch('principal-a', 'request-a')).toMatchObject({ pendingSessionIds: ['session-a'], lifecycleState: 'cancel-pending' });
+    expect(released).toEqual([]);
+
+    const forced = await integration.cancelTeamLaunch('principal-a', 'request-a', { force: true });
+    expect(forced).toMatchObject({ ok: true, pendingSessionIds: [], abandonedSessionIds: ['session-a'], lifecycleState: 'canceled' });
+    expect(released).toEqual(['authorization-a']);
+    expect(await store.get(claimed.record.id)).toMatchObject({ state: 'canceled', workers: [{ process: 'canceled', capacityReleased: true }] });
+    // Idempotent: a repeat force finds the run already canceled and releases nothing more.
+    expect(await integration.cancelTeamLaunch('principal-a', 'request-a', { force: true })).toMatchObject({ ok: true, lifecycleState: 'canceled' });
+    expect(released).toEqual(['authorization-a']);
+  }));
+
+  it('force cancel reports forceIgnored instead of abandoning when the orchestrator is retained', async () => fixture(async (filePath) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
+      const claimed = await store.claim(withIdentity(claimInput('principal-a'), 'a'));
+      await markClaimedWorkerRunning(store, claimed.record.id, 'slot-a');
+      await store.complete(claimed.record.id, { ok: true, value: claimed.record.launchResult });
+      const integration = createTeamLifecycleIntegration({
+        store, isLiveSession: () => true, closeSession: async () => false, releaseCapacity: () => undefined
+      });
+      integration.track((await store.get(claimed.record.id))!);
+      const result = await integration.cancelTeamLaunch('principal-a', 'request-a', { force: true, retainOrchestrator: true });
+      expect(result).toMatchObject({ ok: true, pendingSessionIds: ['session-a'], forceIgnored: true, lifecycleState: 'cancel-pending' });
+      expect(result).not.toHaveProperty('abandonedSessionIds');
+      // Without retain, force is honoured and the flag is absent.
+      const honoured = await integration.cancelTeamLaunch('principal-a', 'request-a', { force: true });
+      expect(honoured).toMatchObject({ lifecycleState: 'canceled' });
+      expect(honoured).not.toHaveProperty('forceIgnored');
+    } finally { warn.mockRestore(); }
+  }));
+
+  it('force cancel with nothing pending reports no abandoned sessions', async () => fixture(async (filePath) => {
+    const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
+    const claimed = await store.claim(withIdentity(claimInput('principal-a'), 'a'));
+    await markClaimedWorkerRunning(store, claimed.record.id, 'slot-a');
+    await store.complete(claimed.record.id, { ok: true, value: claimed.record.launchResult });
+    const integration = createTeamLifecycleIntegration({
+      store, isLiveSession: () => true, closeSession: async () => true, releaseCapacity: () => undefined
+    });
+    integration.track((await store.get(claimed.record.id))!);
+    const result = await integration.cancelTeamLaunch('principal-a', 'request-a', { force: true });
+    expect(result).toMatchObject({ ok: true, canceledSessionIds: ['session-a'], pendingSessionIds: [] });
+    expect(result).not.toHaveProperty('abandonedSessionIds');
+  }));
+
+  it('force cancel abandons a launch an earlier cancel left cancel-pending even when no session id is pending (#1180)', async () => fixture(async (filePath) => {
+    const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
+    const claimed = await store.claim(withIdentity(claimInput('principal-a'), 'a'));
+    await markClaimedWorkerRunning(store, claimed.record.id, 'slot-a');
+    await store.complete(claimed.record.id, { ok: true, value: claimed.record.launchResult });
+    const released: string[] = [];
+    let live = true;
+    const integration = createTeamLifecycleIntegration({
+      store, isLiveSession: () => live, closeSession: async () => true, releaseCapacity: (id) => released.push(id)
+    });
+    integration.track((await store.get(claimed.record.id))!);
+    // First cancel: close acknowledged, exit never seen, so the launch stays cancel-pending.
+    expect(await integration.cancelTeamLaunch('principal-a', 'request-a')).toMatchObject({ pendingSessionIds: [], lifecycleState: 'cancel-pending' });
+    // Session ids are no longer pending on the next look (closeRequested already holds it), yet the state is stuck.
+    const forced = await integration.cancelTeamLaunch('principal-a', 'request-a', { force: true });
+    expect(forced).toMatchObject({ ok: true, pendingSessionIds: [], lifecycleState: 'canceled' });
+    expect(forced).toHaveProperty('abandonedSessionIds', ['session-a']);
+    expect(released).toEqual(['authorization-a']);
+    live = false;
+  }));
+
+  it('abandonWorkers moves a cancel-pending record to canceled, so a forced stop does not end CANCEL_INCOMPLETE (#1180)', async () => fixture(async (filePath) => {
+    const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
+    const claimed = await store.claim(withIdentity(claimInput('principal-a'), 'a'));
+    await markClaimedWorkerRunning(store, claimed.record.id, 'slot-a');
+    await store.complete(claimed.record.id, { ok: true, value: claimed.record.launchResult });
+    const released: string[] = [];
+    const integration = createTeamLifecycleIntegration({
+      store, isLiveSession: () => true, closeSession: async () => false, releaseCapacity: (id) => released.push(id)
+    });
+    integration.track((await store.get(claimed.record.id))!);
+    // The fence leaves the record cancel-pending: the state a plain Stop reports as CANCEL_INCOMPLETE.
+    await integration.cancelTeamLaunch('principal-a', 'request-a');
+    expect((await store.get(claimed.record.id))?.state).toBe('cancel-pending');
+
+    const abandoned = await store.abandonWorkers(claimed.record.id);
+    expect(abandoned).toMatchObject({
+      abandonedSessionIds: ['session-a'], releasedAuthorizationIds: ['authorization-a'],
+      record: { state: 'canceled', workers: [{ process: 'canceled', capacityReleased: true }] }
+    });
+    expect(await store.get(claimed.record.id)).toMatchObject({ state: 'canceled' });
+    // Repeating it, or a later plain cancel, finds nothing pending and reports canceled, not cancel-pending.
+    expect(await store.abandonWorkers(claimed.record.id)).toMatchObject({ abandonedSessionIds: [], releasedAuthorizationIds: [], record: { state: 'canceled' } });
+    expect(await integration.cancelTeamLaunch('principal-a', 'request-a')).toMatchObject({ ok: true, pendingSessionIds: [], lifecycleState: 'canceled' });
+    expect(released).toEqual([]);
+  }));
+
+  it('abandonWorkers refuses an active launch', async () => fixture(async (filePath) => {
+    const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
+    const claimed = await store.claim(claimInput('principal-a'));
+    const result = await store.abandonWorkers(claimed.record.id);
+    expect(result).toMatchObject({ abandonedSessionIds: [], releasedAuthorizationIds: [], record: { state: 'active' } });
+    await expect(store.abandonWorkers('missing')).rejects.toThrow('unknown team lifecycle record');
+  }));
+
   it('atomically denies spawn after cancellation claims lifecycle state', async () => fixture(async (filePath) => {
     const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
     const claimed = await store.claim(claimInput('principal-a'));
@@ -944,6 +1061,40 @@ describe('team lifecycle integration', () => {
     expect(await integration.cancelTeamLaunch('principal-modern', 'request-1')).toMatchObject({ ok: true, canceledSessionIds: ['session-1'] });
     expect(checked).toEqual([]);
     expect(closed).toEqual([`${threadId}:4`]);
+  }));
+
+  it('force cancel retries the close of a Modern thread that never confirmed, then abandons it (#1180)', async () => fixture(async (filePath) => {
+    const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
+    const input = claimInput('principal-modern');
+    input.workers[0] = {
+      ...input.workers[0], transport: 'MODERN', threadId, generation: 4, bindingState: 'BOUND', process: 'running',
+      modernContext
+    };
+    input.capacity!.launched = 1;
+    const claimed = await store.claim(input);
+    await store.complete(claimed.record.id, { ok: true, value: claimed.record.launchResult });
+    const closed: string[] = [];
+    let closeThrows = false;
+    const integration = createTeamLifecycleIntegration({
+      store, isLiveSession: () => false, closeSession: async () => true,
+      closeModernThread: async (id, _projectId, generation) => {
+        closed.push(`${id}:${generation}`);
+        if (closeThrows) throw new Error('runtime unavailable');
+        return true;
+      },
+      releaseCapacity: () => undefined
+    });
+    integration.track((await store.get(claimed.record.id))!);
+
+    // The close is acknowledged but the thread never reports terminal, so the run stays pending.
+    expect(await integration.cancelTeamLaunch('principal-modern', 'request-1')).toMatchObject({ canceledSessionIds: ['session-1'], lifecycleState: 'cancel-pending' });
+    closeThrows = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const forced = await integration.cancelTeamLaunch('principal-modern', 'request-1', { force: true });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('forced close retry failed'), expect.objectContaining({ threadId, projectId: expect.any(String), generation: 4 }));
+    warn.mockRestore();
+    expect(closed).toEqual([`${threadId}:4`, `${threadId}:4`]);
+    expect(forced).toMatchObject({ ok: true, pendingSessionIds: [], abandonedSessionIds: ['session-1'], lifecycleState: 'canceled' });
   }));
 
   it('indexes acknowledged Modern workers by ACP thread identity for execution routing', async () => fixture(async (filePath) => {

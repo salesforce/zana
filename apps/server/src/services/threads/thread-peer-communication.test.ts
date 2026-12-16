@@ -146,6 +146,32 @@ describe('peer review authorization', () => {
     await reviewPeerMessage(ctx, target, id, 2, 'deliver');
     expect(listDeferredThreadMessages(db, target)).toHaveLength(1);
   });
+  it('discards an approved peer message and removes its held queue row before the agent reads it (#1180)', async () => {
+    const { id } = await call('agent_send', { to: target, message: 'held' }) as { id: string };
+    await reviewPeerMessage(ctx, target, id, 1, 'deliver');
+    expect(listDeferredThreadMessages(db, target)).toHaveLength(1);
+    await reviewPeerMessage(ctx, target, id, 1, 'discard');
+    expect(listDeferredThreadMessages(db, target)).toHaveLength(0);
+    expect(getPeerReview(ctx, id)).toMatchObject({ status: 'discarded' });
+    expect(listPeerReviews(ctx, target)).toHaveLength(0);
+    await reviewPeerMessage(ctx, target, id, 3, 'discard');
+  });
+  it('refuses to discard an approved peer message already being dispatched', async () => {
+    const { id } = await call('agent_send', { to: target, message: 'held' }) as { id: string };
+    await reviewPeerMessage(ctx, target, id, 1, 'deliver');
+    db.sqlite.prepare("UPDATE deferred_thread_messages SET status = 'dispatching' WHERE thread_id = ?").run(target);
+    await expect(reviewPeerMessage(ctx, target, id, 1, 'discard')).rejects.toThrow('already being delivered');
+    expect(getPeerReview(ctx, id)).toMatchObject({ status: 'approved' });
+  });
+  it('closes the review when the user cancels the queued row of an approved peer message (#1180)', async () => {
+    const { dropDeferredConversationMessage } = await import('./conversation-deferred-messages.js');
+    const { id } = await call('agent_send', { to: target, message: 'held' }) as { id: string };
+    await reviewPeerMessage(ctx, target, id, 1, 'deliver');
+    const [row] = listDeferredThreadMessages(db, target);
+    dropDeferredConversationMessage(ctx, target, row.id);
+    expect(getPeerReview(ctx, id)).toMatchObject({ status: 'discarded' });
+    expect(listPeerReviews(ctx, target)).toHaveLength(0);
+  });
   it('rejects an approval for a paused queue, archive or changed project', async () => {
     const { id } = await call('agent_send', { to: target, message: 'hold' }) as { id: string };
     db.sqlite.prepare('UPDATE threads SET archived_at = 1 WHERE id = ?').run(sender);

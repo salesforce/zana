@@ -93,6 +93,23 @@ const BUNDLED_PROVIDERS = [
   {
     pluginId: 'provider-acp',
     declaration: {
+      id: 'acp-grok',
+      displayName: 'Grok Build',
+      capabilities: {
+        supportsServiceTier: false,
+        fork: 'tip',
+        supportsManualCompaction: false,
+        supportsThreadArchive: false,
+        supportsThreadRename: false,
+        permissionModes: ['accept-edits', 'full'],
+        reasoningLevels: ['low', 'medium', 'high']
+      },
+      composerActions: []
+    }
+  },
+  {
+    pluginId: 'provider-acp',
+    declaration: {
       id: 'acp-opencode',
       displayName: 'OpenCode',
       visibility: 'installed' as const,
@@ -334,6 +351,52 @@ describe('buildThreadExecutionOptions', () => {
     }, provider);
     expect(result.models.map((row) => row.model)).toEqual(['live', 'custom/new']);
     expect(result.models[1]).toMatchObject({ displayName: 'Custom New', isDefault: false });
+  });
+});
+
+describe('one product behind two providers', () => {
+  const ids = (body: ReturnType<typeof buildThreadExecutionOptions>) => body.providers.map((row) => row.id);
+  const names = (body: ReturnType<typeof buildThreadExecutionOptions>) => Object.fromEntries(body.providers.map((row) => [row.id, row.displayName]));
+
+  it('offers only Grok Build when the grok binary is installed, even beside cursor-agent', () => {
+    const body = buildThreadExecutionOptions({ availability: [verify('claude'), verify('cursor', { engine: 'grok' }), verify('grok')] });
+    expect(ids(body)).toContain('acp-grok');
+    expect(ids(body)).not.toContain('acp-cursor');
+    expect(names(body)['acp-grok']).toBe('Grok Build');
+  });
+
+  it('offers cursor-agent as Grok Build, and not the absent standalone, when only cursor-agent is Grok', () => {
+    const body = buildThreadExecutionOptions({ availability: [verify('claude'), verify('cursor', { engine: 'grok' }), verify('grok', { installed: false })] });
+    expect(ids(body)).toContain('acp-cursor');
+    expect(ids(body)).not.toContain('acp-grok');
+    expect(names(body)['acp-cursor']).toBe('Grok Build');
+  });
+
+  it('keeps legacy Cursor as Cursor when there is no Grok binary', () => {
+    const body = buildThreadExecutionOptions({ availability: [verify('claude'), verify('cursor'), verify('grok', { installed: false })] });
+    expect(ids(body)).toContain('acp-cursor');
+    expect(names(body)['acp-cursor']).toBe('Cursor');
+  });
+
+  it('keeps a hidden provider selectable under the shown name when it is the requested one, and still launchable', () => {
+    const availability = [verify('claude'), verify('cursor', { engine: 'grok' }), verify('grok')];
+    const body = buildThreadExecutionOptions({ providerId: 'acp-cursor', availability });
+    expect(names(body)['acp-cursor']).toBe('Grok Build');
+    expect(isThreadProviderOffered({ id: 'acp-cursor' }, availability)).toBe(true);
+  });
+
+  it('picks the implicit default from the presented list, never a superseded provider', () => {
+    const availability = [verify('cursor', { engine: 'grok' }), verify('grok')];
+    const body = buildThreadExecutionOptions({ availability, listError: 'failed' });
+    expect(ids(body)).not.toContain('acp-cursor');
+    expect(body.modelLoadError?.providerId).toBeDefined();
+    expect(ids(body)).toContain(body.modelLoadError!.providerId);
+    expect(body.modelLoadError!.providerId).not.toBe('acp-cursor');
+  });
+
+  it('shows providers with no family untouched', () => {
+    const body = buildThreadExecutionOptions({ availability: [verify('claude'), verify('cursor')], extraInstalled: { 'acp-omp': true } });
+    expect(ids(body)).toContain('acp-omp');
   });
 });
 

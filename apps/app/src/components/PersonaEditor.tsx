@@ -20,6 +20,7 @@ import {
   providerUiSchema,
   VALID_PROFILES
 } from '@zana-ai/zcc-domain/launch-provider';
+import { isHiddenProfile, shownProfileId, shownProfileLabel } from '../lib/harness-pickable.js';
 import { useUi, useData } from '../store.js';
 import { ImprovePromptButton } from './ImprovePromptButton.js';
 import { PrecedenceStrip } from './PrecedenceStrip.js';
@@ -459,6 +460,14 @@ function PersonaDetail({
 }) {
   const isProject = sourceIsProject(persona.source);
   const isBuiltin = persona.source === 'builtin';
+  const [descriptors, setDescriptors] = useState<HarnessAdapterDescriptor[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    product.harness.descriptors()
+      .then((value) => { if (!cancelled) setDescriptors(value); })
+      .catch(() => { if (!cancelled) setDescriptors([]); });
+    return () => { cancelled = true; };
+  }, []);
 
   return (
     <>
@@ -479,7 +488,7 @@ function PersonaDetail({
           <PrecedenceStrip settingKey="harness.target" />
         </div>
         <dl className="persona-detail-grid">
-          <PersonaField label="Harness profile" value={persona.baseProfile ? profileLabel(persona.baseProfile) : 'Use launch harness (neutral)'} />
+          <PersonaField label="Harness profile" value={persona.baseProfile ? shownProfileLabel(persona.baseProfile, descriptors) : 'Use launch harness (neutral)'} />
           {persona.modelLevel && (
             <PersonaField label="Model level" value={persona.modelLevel} />
           )}
@@ -740,6 +749,10 @@ function PersonaForm({
     return () => { cancelled = true; };
   }, []);
 
+  // One product behind two entries shows once; a saved profile naming the hidden one still launches as saved.
+  const personaProfileOptions = PROFILES.flatMap((item) => (
+    isHiddenProfile(item.id, descriptors) ? [] : [{ value: item.id, label: shownProfileLabel(item.id, descriptors) }]
+  ));
   const selectedFamily = baseProfile ? harnessFamilyOf(baseProfile) : null;
   const selectedDescriptor = selectedFamily
     ? descriptors.find((descriptor) => descriptor.id === selectedFamily)
@@ -948,13 +961,13 @@ function PersonaForm({
             <label htmlFor="persona-profile">Harness profile</label>
             <PopoverPicklist
               id="persona-profile"
-              value={baseProfile}
+              value={baseProfile ? shownProfileId(baseProfile, descriptors) : baseProfile}
               ariaLabel="Harness profile"
               searchable={false}
               onChange={(profile) => setBaseProfile(profile as LaunchProfileId | '')}
               options={[
                 { value: '', label: 'Use launch harness (neutral)' },
-                ...PROFILES.map((item) => ({ value: item.id, label: item.label }))
+                ...personaProfileOptions
               ]}
             />
           </div>
@@ -1011,7 +1024,7 @@ function PersonaForm({
 
         {baseProfile && isCursorProfile(baseProfile) && baseProfile !== 'cursor-yolo' && (
           <p className="settings-help persona-form-hint persona-form-hint--warning" role="status" data-testid="persona-cursor-seat-hint">
-            <strong>Cannot run as a Squad seat.</strong> {profileLabel(baseProfile)} asks for approval on every tool call, so it cannot run unattended. A Squad launch with this persona is refused. Choose {profileLabel('cursor-yolo')} to use it in a Squad.
+            <strong>Cannot run as a Squad seat.</strong> {shownProfileLabel(baseProfile, descriptors)} asks for approval on every tool call, so it cannot run unattended. A Squad launch with this persona is refused. Choose {shownProfileLabel('cursor-yolo', descriptors)} to use it in a Squad.
           </p>
         )}
 

@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useHarnessDescriptors } from '../hooks/useHarnessDescriptors.js';
+import { descriptorsForProject, presentedSessionTitle } from '../lib/harness-pickable.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, X, Pin } from 'lucide-react';
 import type { LaunchProfileId, TerminalSession } from '@zana-ai/zcc-domain/product';
 import { useData, useUi, useAgentStatus, usePersonas } from '../store.js';
@@ -43,6 +45,8 @@ function AgentStatusDot({ sessionId }: { sessionId: string }) {
 }
 
 interface Props {
+  /** Remote projects keep the raw harness names; a local one shows a product in place of its alias (Grok Build for Cursor). */
+  remote?: boolean;
   /** Project these tabs belong to; decides whether Archive can promise History. Absent ⇒ neutral wording. */
   projectId?: string;
   tabs: TerminalSession[];
@@ -91,7 +95,10 @@ interface TabContextMenu {
   y: number;
 }
 
-export function TabBar({ projectId, tabs, activeTabId, onSelect, onClose, onDetach, onNewTerminal, onReorder, onRename, onDuplicate, onRestart, onReconnect, onPin, splitTabIds, splitActive, onOpenInSplit, onRemoveFromSplit, onCloseSplit }: Props) {
+export function TabBar({ projectId, remote, tabs, activeTabId, onSelect, onClose, onDetach, onNewTerminal, onReorder, onRename, onDuplicate, onRestart, onReconnect, onPin, splitTabIds, splitActive, onOpenInSplit, onRemoveFromSplit, onCloseSplit }: Props) {
+  const rawDescriptors = useHarnessDescriptors();
+  const descriptors = useMemo(() => descriptorsForProject(rawDescriptors, { remote: remote || undefined }), [rawDescriptors, remote]);
+  const shownTitle = (t: TerminalSession) => presentedSessionTitle(t.title, t.profile, descriptors);
   const splitSet = new Set((splitTabIds ?? []).filter((x): x is string => !!x));
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -231,7 +238,7 @@ export function TabBar({ projectId, tabs, activeTabId, onSelect, onClose, onDeta
           aria-selected={activeTabId === t.id}
           title={
             t.status === 'exited'
-              ? `${t.title} · exited${t.exitCode != null ? ` (code ${t.exitCode})` : ''}`
+              ? `${shownTitle(t)} · exited${t.exitCode != null ? ` (code ${t.exitCode})` : ''}`
               : undefined
           }
           onClick={() => onSelect(t.id)}
@@ -318,7 +325,7 @@ export function TabBar({ projectId, tabs, activeTabId, onSelect, onClose, onDeta
             />
           ) : (
             <span className="tab-title" onDoubleClick={() => startRename(t)}>
-              {t.title}
+              {shownTitle(t)}
               {t.status === 'exited' && (
                 <span className="tab-exit-marker">
                   {(t.exitCode ?? 0) !== 0 ? ` ✗${t.exitCode}` : ' ·exited'}
@@ -334,7 +341,7 @@ export function TabBar({ projectId, tabs, activeTabId, onSelect, onClose, onDeta
             <button
               type="button"
               className="tab-close"
-              aria-label={t.status === 'exited' ? `Dismiss ${t.title}` : `Close ${t.title}`}
+              aria-label={t.status === 'exited' ? `Dismiss ${shownTitle(t)}` : `Close ${shownTitle(t)}`}
               title={
                 t.status === 'exited'
                   ? 'Dismiss tab'

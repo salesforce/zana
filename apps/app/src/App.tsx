@@ -25,6 +25,8 @@ import { TitlebarControls } from './components/TitlebarControls.js';
 import { HelpProvider } from './components/help/HelpProvider.js';
 import { HelpToggle } from './components/help/HelpToggle.js';
 import { HelpVideoLibrary } from './components/help/HelpVideoLibrary.js';
+import { useHarnessDescriptors } from './hooks/useHarnessDescriptors.js';
+import { descriptorsForProject, presentedSessionTitle } from './lib/harness-pickable.js';
 import { useHelpVideos } from './components/help/help-videos-store.js';
 import { isBasicShortcut, isBasicViewPage, resolveBasicHome } from './lib/basic-view-page.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -389,6 +391,7 @@ function AppShell() {
     }
   }, [focusedProjectId, projects, projectsLoaded]);
 
+  const harnessDescriptors = useHarnessDescriptors();
   // Reflect the current project + active tab into the OS window title so
   // ⌘-Tab / Mission Control disambiguates Zana across projects.
   useEffect(() => {
@@ -399,7 +402,7 @@ function AppShell() {
     if (scopedProject) {
       const tabs = visibleTerminals(terminals[scopedProject.id]);
       const active = tabs.find((t) => t.id === selectedTabId[scopedProject.id]);
-      const view = nav === 'inbox' ? 'Inbox' : active?.title;
+      const view = nav === 'inbox' ? 'Inbox' : active && presentedSessionTitle(active.title, active.profile, descriptorsForProject(harnessDescriptors, scopedProject));
       document.title = `${inboxBadge}${scopedProject.name}${view ? ` · ${view}` : ''} — ${base}`;
       return;
     }
@@ -433,9 +436,9 @@ function AppShell() {
     const activeId = selectedTabId[project.id];
     const active = tabs.find((t) => t.id === activeId);
     document.title = active
-      ? `${inboxBadge}${active.title} · ${project.name} — ${base}`
+      ? `${inboxBadge}${presentedSessionTitle(active.title, active.profile, descriptorsForProject(harnessDescriptors, project))} · ${project.name} — ${base}`
       : `${inboxBadge}${project.name} — ${base}`;
-  }, [nav, selectedProjectId, selectedTabId, projects, terminals, unreadInbox, modules, scopedProject]);
+  }, [nav, selectedProjectId, selectedTabId, projects, terminals, unreadInbox, modules, scopedProject, harnessDescriptors]);
 
   // Tell main which session is the foreground/active tab so auto-close-idle can
   // spare it. Advisory only (main can never authorize a close off this) — so a

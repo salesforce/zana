@@ -104,7 +104,9 @@ import {
 // that request as unsupported, so the bridge denies every tool; the bump makes it self-update.
 // 52: machine-local encrypted environment settings and secret-free status.
 // 53: restore an existing environment on a deferred thread start after a daemon restart.
-export const HOST_RPC_PROTOCOL_VERSION = 53;
+// 54: provider.cli_discovery `roles` accepts an optional roleId so a launch resolves only the
+// requested native role; the command schema is strict, so a pre-54 daemon would reject the key.
+export const HOST_RPC_PROTOCOL_VERSION = 54;
 export const HOST_HEARTBEAT_INTERVAL_MS = 5_000;
 export const HOST_LEASE_TIMEOUT_MS = 30_000;
 const ProtocolVersionSchema = z.literal(HOST_RPC_PROTOCOL_VERSION);
@@ -1251,6 +1253,7 @@ const ProviderStatusEntrySchema = z.object({
   installed: z.boolean(),
   version: z.string().optional(),
   normalizedVersion: z.string().optional(),
+  engine: z.enum(['grok']).optional(),
   installHint: z.string().min(1),
   defaultProfileId: z.string().optional(),
   agentDefaultEligible: z.boolean().optional()

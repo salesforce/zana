@@ -132,6 +132,11 @@ export interface HarnessVerifyResult {
   version?: string;
   /** Exact normalized numeric CLI version, when the output contains one. */
   normalizedVersion?: string;
+  /**
+   * The product behind the binary when it is not the one the family is named for (Cursor's `cursor-agent` can be
+   * Grok Build). Absent means the binary is what its family says. Drives which duplicate entry pickers show.
+   */
+  engine?: 'grok';
   /** Where to get the CLI — a convenience hint for the Settings card. */
   installHint: string;
 }
@@ -5311,6 +5316,8 @@ export interface LaunchTeamResult {
 export interface CancelTeamLaunchResult {
   canceledSessionIds: string[];
   pendingSessionIds: string[];
+  /** Sessions a forced stop gave up on without runtime evidence (#1180). Their threads and worktrees are untouched. */
+  abandonedSessionIds?: string[];
   lifecycleState: 'cancel-pending' | 'canceled';
 }
 
@@ -7475,7 +7482,8 @@ export interface ProductTeamOps {
     blockerId?: string;
     expectedStateVersion?: number;
   }, caller?: ProductTeamCaller): Promise<Result<ProductTeamStatus>>;
-  stop(id: string, expectedStateVersion?: number, caller?: ProductTeamCaller): Promise<Result<ProductTeamStatus | true>>;
+  /** `force` ends a run whose sessions cannot be verified closed; abandoned sessions are reported, never deleted (#1180). */
+  stop(id: string, expectedStateVersion?: number, caller?: ProductTeamCaller, options?: { force?: boolean }): Promise<Result<ProductTeamStatus | true>>;
 }
 
 export interface ExecutionBoardSnapshot {

@@ -6,8 +6,9 @@ import {
   type PermissionMode,
   type ProviderInfo
 } from '@zana-ai/zcc-domain/thread-runtime';
-import type { AppConfig, HarnessVerifyResult } from '@zana-ai/zcc-domain/product';
+import type { AppConfig, HarnessFamily, HarnessVerifyResult } from '@zana-ai/zcc-domain/product';
 import { harnessFamilyForThreadProviderId } from '@zana-ai/zcc-domain/launch-provider';
+import { harnessPresentation, presentedFamily } from '@zana-ai/zcc-domain/harness-adapter';
 import {
   getThreadProvider,
   listThreadProviders,
@@ -61,12 +62,12 @@ function parsePermissionModes(values: readonly string[]): PermissionMode[] {
   return modes.length > 0 ? modes : ['full'];
 }
 
-function toProviderInfo(provider: ThreadProviderRecord, available: boolean): ThreadExecutionProviderInfo {
+function toProviderInfo(provider: ThreadProviderRecord, available: boolean, displayName = provider.displayName): ThreadExecutionProviderInfo {
   const fork = provider.capabilities.fork;
   return {
     id: provider.id,
     pluginId: provider.pluginId,
-    displayName: provider.displayName,
+    displayName,
     logoUrl: null,
     available,
     maintenance: { health: false, usage: false, installation: false },
@@ -218,7 +219,23 @@ export function buildThreadExecutionOptions(input: {
 }): ThreadExecutionOptionsResponse {
   const catalog = listThreadProviders();
   const offered = catalog.filter((provider) => provider.unavailableReason || isThreadProviderOffered(provider, input.availability, input.extraInstalled));
-  const requested = input.providerId ? getThreadProvider(input.providerId) : offered.find((provider) => !provider.unavailableReason);
+  // One product behind two providers shows once. A hidden provider stays launchable (spawn gating is
+  // isThreadProviderOffered, not this list) and is listed only when it is the selected one, under the shown name.
+  const presentation = harnessPresentation(input.availability);
+  const shownName = (provider: ThreadProviderRecord): string => {
+    const family = threadProviderFamily(provider.id) as HarnessFamily | null;
+    if (!family) return provider.displayName;
+    const shown = presentedFamily(family, presentation);
+    if (shown === family) return presentation.labels[family] ?? provider.displayName;
+    return presentation.labels[shown] ?? catalog.find((entry) => threadProviderFamily(entry.id) === shown)?.displayName ?? provider.displayName;
+  };
+  const isHidden = (provider: ThreadProviderRecord): boolean => {
+    const family = threadProviderFamily(provider.id) as HarnessFamily | null;
+    return !!family && presentedFamily(family, presentation) !== family;
+  };
+  // The implicit default comes from the list clients can select from, so it is never a hidden (superseded) provider.
+  const presented = offered.filter((provider) => !isHidden(provider) || provider.id === input.providerId);
+  const requested = input.providerId ? getThreadProvider(input.providerId) : presented.find((provider) => !provider.unavailableReason);
   const staticModels = requested ? modelsForThreadProvider(requested.id, requested.capabilities.reasoningLevels ?? []) : [];
   const useListed = Boolean(input.listed && input.listed.models.length > 0);
   const modelLoadError = requested?.unavailableReason
@@ -229,8 +246,8 @@ export function buildThreadExecutionOptions(input: {
       ? { providerId: requested.id, code: input.listError, detail: input.listErrorDetail ?? null }
       : null;
   return {
-    providers: offered.map((provider) => {
-      const info = toProviderInfo(provider, !provider.unavailableReason);
+    providers: presented.map((provider) => {
+      const info = toProviderInfo(provider, !provider.unavailableReason, shownName(provider));
       if (input.providerServiceTiersDisabled) info.serviceTiers = [];
       return info;
     }),

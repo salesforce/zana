@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DeferredAdmissionWait,
   deferConversationSend,
+  deferredReviewId,
   dropDeferredConversationMessage,
   dropDeferredConversationMessages,
   flushDeferredConversationMessages,
@@ -125,6 +126,7 @@ vi.mock('@zana-ai/zcc-db', async (importOriginal) => {
       }
       return count;
     }),
+    getDeferredThreadMessage: vi.fn((_db, args: { id: string }) => rows.find((row) => row.id === args.id) ?? null),
     deleteDeferredThreadMessage: vi.fn((_db, args: { id: string }) => {
       const index = rows.findIndex((row) => row.id === args.id);
       if (index < 0) return false;
@@ -463,5 +465,56 @@ describe('deferred conversation messages', () => {
     expect(() => dropDeferredConversationMessage(ctx(false), 'thr-1', 'missing')).toThrow(
       /queued send was not found/
     );
+  });
+
+  it('discards the peer review behind a dropped queued send', () => {
+    rows.length = 0;
+    rows.push({
+      id: 'dmsg_peer', threadId: 'thr-1', kind: 'send', payload: JSON.stringify({ peerReviewId: 'rev-1' }),
+      createdAt: 1, status: 'queued', paused: false, sendAfter: null, failureReason: null, groupBoundaryId: null, updatedAt: 1
+    });
+    const run = vi.fn();
+    const prepare = vi.fn(() => ({ run }));
+    const c = { ...ctx(false), db: { transaction: (fn: () => unknown) => fn(), sqlite: { prepare } } } as unknown as ProductHttpContext;
+    dropDeferredConversationMessage(c, 'thr-1', 'dmsg_peer');
+    expect(prepare).toHaveBeenCalledWith(expect.stringContaining("SET status = 'discarded'"));
+    expect(run).toHaveBeenCalledWith(expect.any(Number), 'rev-1', 'thr-1');
+    expect(rows).toEqual([]);
+  });
+
+  it('leaves peer reviews alone when the dropped send has no review id or an unparseable payload', () => {
+    rows.length = 0;
+    for (const [id, payload] of [['dmsg_a', '{"input":"x"}'], ['dmsg_b', 'not json']] as const) {
+      rows.push({
+        id, threadId: 'thr-1', kind: 'send', payload, createdAt: 1, status: 'queued', paused: false,
+        sendAfter: null, failureReason: null, groupBoundaryId: null, updatedAt: 1
+      });
+    }
+    const prepare = vi.fn();
+    const c = { ...ctx(false), db: { transaction: (fn: () => unknown) => fn(), sqlite: { prepare } } } as unknown as ProductHttpContext;
+    dropDeferredConversationMessage(c, 'thr-1', 'dmsg_a');
+    dropDeferredConversationMessage(c, 'thr-1', 'dmsg_b');
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('still drops a send whose row vanished between lookup and delete without touching reviews', async () => {
+    rows.length = 0;
+    rows.push({
+      id: 'dmsg_gone', threadId: 'thr-1', kind: 'send', payload: '{}', createdAt: 1, status: 'queued', paused: false,
+      sendAfter: null, failureReason: null, groupBoundaryId: null, updatedAt: 1
+    });
+    const db = await import('@zana-ai/zcc-db');
+    vi.mocked(db.getDeferredThreadMessage).mockReturnValueOnce(null as never);
+    const prepare = vi.fn();
+    const c = { ...ctx(false), db: { transaction: (fn: () => unknown) => fn(), sqlite: { prepare } } } as unknown as ProductHttpContext;
+    dropDeferredConversationMessage(c, 'thr-1', 'dmsg_gone');
+    expect(prepare).not.toHaveBeenCalled();
+    expect(rows).toEqual([]);
+  });
+
+  it('reads the review id from a payload, tolerating junk', () => {
+    expect(deferredReviewId('{"peerReviewId":"r"}')).toBe('r');
+    expect(deferredReviewId('null')).toBeUndefined();
+    expect(deferredReviewId('{oops')).toBeUndefined();
   });
 });

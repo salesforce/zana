@@ -109,6 +109,14 @@ main.
 | `cleanup({ runId?, stale? })` | Stop journaled ids for this run, or all stale journals. |
 | `close()` | Cleanup then stop an isolated stack. |
 
+**Request deadlines.** `launchCliAgent` sets no client-side timeout of its own, so the
+desktop control plane decides. Launch-class operations (`term.create` behind
+`cliAgents.launch` and `zcc run`, and `team.launch`) get 30 seconds
+(`LAUNCH_REQUEST_TIMEOUT_MS`) because a cold OpenCode role launch runs discovery
+(up to the 7 second `OPENCODE_DISCOVERY_BUDGET_MS`, probes concurrent) before spawning.
+Every other control request keeps the 10 second guard. A launch that exceeds its deadline
+fails with `TIMEOUT: request timed out`.
+
 ### `ThreadHandle`
 
 | Method | Notes |

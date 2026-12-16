@@ -271,7 +271,8 @@ export interface CcApi {
     snapshot(projectId: string, executionId: string, after?: number): Promise<ExecutionBoardSnapshot | undefined>;
     readArtifact(projectId: string, executionId: string, artifactId: string): Promise<Result<{ content: string }>>;
     dismiss(projectId: string, executionId: string): Promise<Result<{ dismissedSessionIds: string[] }>>;
-    stop(projectId: string, executionId: string, expectedStateVersion: number): Promise<Result<ExecutionBoardProjection>>;
+    /** `force` ends a run whose sessions cannot be verified closed; abandoned sessions keep their threads and worktrees (#1180). */
+    stop(projectId: string, executionId: string, expectedStateVersion: number, force?: boolean): Promise<Result<ExecutionBoardProjection>>;
     /** "Stop and fix the plan" on a step no worker can run: stops the run, keeps the work already done and opens a plan-fix card in the Inbox. Main re-validates the blocker; the renderer's hint is advisory. */
     stopAndFixPlan(projectId: string, executionId: string, blockerId: string): Promise<Result<ExecutionBoardProjection>>;
     retry(projectId: string, executionId: string, expectedStateVersion: number): Promise<Result<ExecutionBoardProjection>>;

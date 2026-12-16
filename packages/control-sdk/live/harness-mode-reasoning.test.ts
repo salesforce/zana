@@ -153,10 +153,22 @@ describe.skipIf(!enabled)('live thread/settings transitions', () => {
             console.warn(`[live] skip ${providerId} widening: threadSettings unsupported`);
             return;
           }
-          // Claude cannot widen to bypassPermissions without a restart, and a restart would discard the
-          // active turn, so the provider refuses until the user confirms (designed `restart-required`).
+          // Claude arms bypassPermissions only at launch, and a restart would discard the active turn, so
+          // the provider refuses until the user confirms (designed `restart-required`). That is a PASS on
+          // a separate path: nothing applied now; confirming = stop, then re-post (the app's "Restart and
+          // apply", useThreadPermissionMode.ts) records the mode for the next launch; the next write succeeds.
           if (result.status === 'restart-required') {
-            console.warn(`[live] skip ${providerId} widening: restart-required (${JSON.stringify(reply.body).slice(0, 300)})`);
+            expect(JSON.stringify(reply.body)).toContain('restart-discards-active-turn');
+            expect((await thread.interactions()).length).toBeGreaterThanOrEqual(1);
+            expect(existsSync(blocked)).toBe(false);
+            await thread.stop();
+            const confirmed = await postThreadSettings(zcc, thread.id, 'full', await mint(thread.id, 'full'));
+            expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+            expect(['applied', 'applied-next-turn'], JSON.stringify(confirmed.body)).toContain(settingsResult(confirmed).status);
+            expect(existsSync(blocked)).toBe(false);
+            await thread.send(writeProbePrompt(allowed));
+            await pollUntil(zcc, 'the write after restart under full', async () => (existsSync(allowed) ? true : undefined), 90_000, () => dumpThreadState(thread));
+            expect(await thread.interactions()).toEqual([]);
             return;
           }
           expect(result.status, JSON.stringify(reply.body)).toBe('applied');
