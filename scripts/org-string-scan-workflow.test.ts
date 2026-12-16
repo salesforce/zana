@@ -186,6 +186,25 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read', 'pull-requests': 'read' });
   });
 
+  it('a dispatched scan reports its own result, from main, without relying on workflow_run', () => {
+    const job = pr.jobs['report-dispatch'];
+    expect(job.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(job.if).toContain('always()');
+    expect(job.if).toContain('"success","failure"');
+    expect((job as Job & { needs?: string }).needs).toBe('scan');
+    expect(job.permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read', 'pull-requests': 'read' });
+    const checkouts = job.steps.filter((s) => s.uses?.startsWith('actions/checkout'));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0].with?.ref).toBe('${{ github.event.repository.default_branch }}');
+    const report = job.steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
+    expect(report?.if).toBe("steps.moved.outputs.moved == '0'");
+    expect(report?.env?.GH_TOKEN).toBe('${{ github.token }}');
+    expect(report?.env?.RESULT).toBe('${{ needs.scan.result }}');
+    expect(report?.env?.HEAD_SHA).toBe('${{ inputs.head_sha }}');
+    expect(JSON.stringify(job)).not.toContain('secrets.');
+    expect(runs(job)).not.toContain('${{');
+  });
+
   it('the report script fails closed and posts a check run for a full sha', () => {
     expect(reportScript).toContain('${GH_TOKEN:?');
     expect(reportScript).toContain('^[0-9a-f]{40}$');
