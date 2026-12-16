@@ -13,7 +13,9 @@ name: Org string scan (fork PRs)
 # the conclusion of the "Org string scan" run. A PR with no result yet (a fork PR awaiting
 # approval, a Dependabot PR waiting for the next sync) has no check and stays blocked, so a
 # skipped job can no longer read as a pass. If the fork scan job breaks after the handoff it
-# posts a failing check.
+# posts a failing check. If the handoff artifact is gone (expired, or a rerun of an old run), the
+# job posts nothing: a fresh scan is needed, the PR stays blocked, and an earlier result for the
+# same commit stays in force. A missing handoff is not a scan result, so it never overwrites one.
 #
 # Dependabot-initiated runs get a read-only token, so the report is skipped for the
 # `pull_request` run of a Dependabot PR; dependabot-lockfile-sync.yml dispatches a scan on
@@ -55,7 +57,30 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Check the handoff artifact exists
+        id: handoff
+        run: |
+          set -eu
+          # Skip only when the API answers and lists no usable artifact. If the call itself fails
+          # (rate limit, 5xx), carry on: the download below then decides, and a real download
+          # failure still posts a failing check instead of vanishing.
+          if ! count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
+            --jq '[.artifacts[] | select(.name == "org-string-scan-handoff" and .expired == false)] | length')"; then
+            echo "::warning::Could not list artifacts; trying the download anyway."
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [ "${count}" -ge 1 ]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Handoff artifact is missing or expired. No result posted. Push a commit or close and reopen the PR to scan again."
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
       - uses: actions/download-artifact@v7
+        if: steps.handoff.outputs.present == 'true'
         with:
           name: org-string-scan-handoff
           path: ${{ runner.temp }}/handoff
@@ -63,6 +88,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Resolve the PR
         id: pr
+        if: steps.handoff.outputs.present == 'true'
         run: |
           set -eu
           file="${RUNNER_TEMP}/handoff/pr.json"
@@ -86,7 +112,7 @@ jobs:
           RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       - name: Scan
         id: scan
-        if: steps.pr.outputs.skip != 'true'
+        if: steps.handoff.outputs.present == 'true' && steps.pr.outputs.skip != 'true'
         run: |
           set -u
           if [ -z "${PATTERNS_TEXT}" ]; then
@@ -109,7 +135,7 @@ jobs:
           PATTERNS_TEXT: ${{ secrets.ZANA_ORG_SCAN_PATTERNS_TEXT }}
           RANGE: ${{ steps.pr.outputs.range }}
       - name: Report the result
-        if: always() && steps.pr.outputs.skip != 'true'
+        if: always() && steps.handoff.outputs.present == 'true' && steps.pr.outputs.skip != 'true'
         run: bash scripts/org-string-scan-report.sh
         env:
           GH_TOKEN: ${{ github.token }}

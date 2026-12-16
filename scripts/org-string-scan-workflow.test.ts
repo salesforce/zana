@@ -115,6 +115,35 @@ describe('org-string-scan fork workflow (#1118)', () => {
     expect(script).toContain('refs/pull/${number}/head');
   });
 
+  it('posts nothing when the handoff artifact is missing, and never turns that into a pass', () => {
+    const steps = fork.jobs['scan-fork'].steps;
+    const check = steps.find((s) => s.run?.includes('org-string-scan-handoff'));
+    expect(check?.run).toContain('.expired == false');
+    expect(check?.run).toContain('present=false');
+    expect(check?.run).not.toMatch(/result=success|org-string-scan-report/);
+    const gate = "steps.handoff.outputs.present == 'true'";
+    const download = steps.find((s) => s.uses?.startsWith('actions/download-artifact'));
+    expect(download?.if).toBe(gate);
+    expect(steps.find((s) => s.run?.includes('Resolve') || s.run?.includes('handoff too large'))?.if).toBe(gate);
+    expect(steps.find((s) => s.run?.includes('org-string-scan.mjs'))?.if).toContain(gate);
+    const report = steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
+    expect(report?.if).toContain('always()');
+    expect(report?.if).toContain(gate);
+  });
+
+  it('still fails closed when the scan cannot run (missing patterns) or the download itself breaks', () => {
+    const script = runs(fork.jobs['scan-fork']);
+    expect(script).toContain('refusing to pass an unscanned PR');
+    expect(script).toMatch(/refusing to pass an unscanned PR[\s\S]*result=failure/);
+    const download = fork.jobs['scan-fork'].steps.find((s) => s.uses?.startsWith('actions/download-artifact')) as Step & { 'continue-on-error'?: boolean };
+    expect(download['continue-on-error']).toBeUndefined();
+  });
+
+  it('keeps the handoff artifact for 7 days so an older run can be re-run', () => {
+    const upload = pr.jobs['fork-handoff'].steps.find((s) => s.uses?.startsWith('actions/upload-artifact'));
+    expect(upload?.with?.['retention-days']).toBe(7);
+  });
+
   it('never interpolates event data into a shell script', () => {
     expect(runs(fork.jobs['scan-fork'])).not.toContain('${{');
   });
@@ -182,6 +211,45 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(step).toMatch(/gh workflow run org-string-scan\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$head"/);
     expect(step.slice(0, step.indexOf('run:'))).not.toMatch(/\bif:/);
     expect(sync).toContain('checks: read');
+  });
+});
+
+// Runs the real "Check the handoff artifact exists" step with a gh stub that applies the step's own
+// jq filter to canned API JSON, so a typo in the field or artifact name fails here, not silently in CI.
+describe.skipIf(process.platform === 'win32')('handoff artifact check step behaviour', () => {
+  const step = fork.jobs['scan-fork'].steps.find((s) => s.run?.includes('org-string-scan-handoff'));
+  const art = (name: string, expired: boolean) => ({ name, expired });
+  const run = (json: unknown | null) => {
+    const dir = mkdtempSync(join(tmpdir(), 'osh-'));
+    const out = join(dir, 'out');
+    writeFileSync(out, '');
+    // gh api <path> --jq <filter>: apply the filter with real jq, or fail like a rate-limited call.
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\n[ -n "$STUB_JSON" ] || { echo 'HTTP 403' >&2; exit 1; }\nprintf '%s' "$STUB_JSON" | jq -r "$4"\n`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    const r = spawnSync('bash', ['-c', step?.run ?? ''], {
+      env: { PATH: `${dir}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin`, GITHUB_REPOSITORY: 'o/r', RUN_ID: '1', GITHUB_OUTPUT: out, STUB_JSON: json === null ? '' : JSON.stringify(json) },
+      encoding: 'utf8',
+    });
+    return { status: r.status, output: readFileSync(out, 'utf8').trim(), stdout: r.stdout };
+  };
+
+  it.each([
+    ['no artifacts', { artifacts: [] }, 'present=false'],
+    ['the handoff has expired', { artifacts: [art('org-string-scan-handoff', true)] }, 'present=false'],
+    ['only an unrelated artifact', { artifacts: [art('other', false)] }, 'present=false'],
+    ['a live handoff', { artifacts: [art('other', false), art('org-string-scan-handoff', false)] }, 'present=true'],
+  ])('%s -> %s', (_label, json, expected) => {
+    const r = run(json);
+    expect(r.status).toBe(0);
+    expect(r.output).toBe(expected);
+    if (expected === 'present=false') expect(r.stdout).toContain('::notice::');
+  });
+
+  it('lets the download decide when the artifact listing itself fails, rather than skipping', () => {
+    const r = run(null);
+    expect(r.status).toBe(0);
+    expect(r.output).toBe('present=true');
+    expect(r.stdout).toContain('::warning::');
   });
 });
 

@@ -104,5 +104,5 @@ jobs:
         with:
           name: org-string-scan-handoff
           path: handoff/pr.json
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
