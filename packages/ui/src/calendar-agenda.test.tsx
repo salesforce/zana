@@ -36,7 +36,7 @@ it('shows events from a custom source with the shared timeline and details', asy
   const client: CalendarAgendaClient = { listSources: () => [{ id: 'team', label: 'Team schedule' }], readAgenda };
   render(<CalendarAgenda client={client} serviceName="Team calendar" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Calendar source' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Team schedule' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Team schedule' }));
   const meeting = await screen.findByRole('button', { name: /^Team stand-up/ });
   expect(readAgenda).toHaveBeenLastCalledWith('team', {
     start: expect.any(Number), end: expect.any(Number)
@@ -122,7 +122,7 @@ it('combines independent sources on one day and can hide the primary without cha
   fireEvent.click(screen.getByRole('button', { name: 'Close event details' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: 'Calendar source' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Calendar off' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Calendar off' }));
   expect(window.localStorage.getItem('test-calendar-source')).toBe('team');
   expect(screen.queryByRole('button', { name: /^Stand-up/ })).toBeNull();
   expect(screen.getByRole('button', { name: /^Discovery · CRM/ })).toBeTruthy();
@@ -134,7 +134,7 @@ it('combines independent sources on one day and can hide the primary without cha
   await screen.findByRole('button', { name: /^Discovery · CRM/ });
   expect(screen.getByRole('heading', { name: 'Today’s agenda' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Calendar source' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Team schedule' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Team schedule' }));
   expect(await screen.findByRole('button', { name: /^Stand-up/ })).toBeTruthy();
 });
 
