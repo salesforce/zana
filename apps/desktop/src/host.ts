@@ -8716,7 +8716,8 @@ function createWindow(projectId?: string, repairOnly = false, options: {
     saved,
     useMainBounds ? config.windowMaximized : undefined,
     screen.getAllDisplays(),
-    screen.getPrimaryDisplay()
+    screen.getPrimaryDisplay(),
+    useMainBounds ? config.windowDisplay : undefined
   );
   // A plugin view window keeps its own geometry per tab and project.
   const viewKey = view ? pluginViewKey(view) : undefined;
@@ -8925,11 +8926,16 @@ function createWindow(projectId?: string, repairOnly = false, options: {
           initialBounds: restored.bounds,
           initialMaximized: config.windowMaximized,
           restorePending: true,
+          getDisplay: () => {
+            const display = screen.getDisplayMatching(win.getBounds());
+            return { id: display.id, bounds: display.bounds };
+          },
           write: (state) => store.setConfig(state)
         });
     boundsControllers.set(win.id, controller);
     win.on('resize', controller.scheduleBounds);
     win.on('move', controller.scheduleBounds);
+    win.on('move', controller.scheduleDisplay);
     win.on('maximize', () => controller.setMaximized(true));
     win.on('unmaximize', () => controller.setMaximized(false));
     // `close` can be cancelled; retain controller until `closed` so a later close still flushes.

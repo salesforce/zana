@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Ordinary UI tests must never run a real CLI: omp writes runtime files under $HOME and outlives the app.
+process.stderr.write('Real omp is disabled in deterministic E2E tests. Configure a fake binary path or explicitly opt into a live test.\n');
+process.exitCode = 78;

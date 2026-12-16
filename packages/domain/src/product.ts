@@ -2211,6 +2211,8 @@ export interface AppConfig {
   windowBounds?: { x?: number; y?: number; width: number; height: number };
   /** macOS Option-green zoom/maximize state; native fullscreen is never restored. */
   windowMaximized?: boolean;
+  /** Display the main window was last on (id + full bounds). Lets a zoomed window reopen on its own monitor. */
+  windowDisplay?: { id: number; bounds: { x: number; y: number; width: number; height: number } };
   /**
    * Plugin view window geometry, keyed `pluginId/tabId@projectId`. Main owns
    * it; the newest 24 entries are kept.

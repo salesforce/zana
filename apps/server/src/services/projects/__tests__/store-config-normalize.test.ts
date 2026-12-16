@@ -215,6 +215,21 @@ describe('normalizeConfig — window state', () => {
     expect(normalizeConfig({ windowMaximized: true })).toMatchObject({ windowMaximized: true });
   });
 
+  it('keeps a well-formed saved display and rounds its bounds', () => {
+    expect(normalizeConfig({ windowDisplay: { id: 20, bounds: { x: -436.4, y: -1440, width: 2560, height: 1440 } } }).windowDisplay)
+      .toEqual({ id: 20, bounds: { x: -436, y: -1440, width: 2560, height: 1440 } });
+  });
+
+  it.each([
+    ['non-object', 'x'],
+    ['missing bounds', { id: 1 }],
+    ['non-numeric id', { id: 'a', bounds: { x: 0, y: 0, width: 1, height: 1 } }],
+    ['non-finite bound', { id: 1, bounds: { x: Infinity, y: 0, width: 1, height: 1 } }],
+    ['empty size', { id: 1, bounds: { x: 0, y: 0, width: 0, height: 1 } }]
+  ])('drops a malformed saved display (%s)', (_name, value) => {
+    expect(normalizeConfig({ windowDisplay: value as never }).windowDisplay).toBeUndefined();
+  });
+
   it('retains saved window state through unrelated config writes', () => {
     store.setConfig({
       windowBounds: { x: 10, y: 20, width: 1000, height: 700 }
