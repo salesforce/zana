@@ -350,6 +350,7 @@ function isReservedOriginPluginId(id: string | null | undefined): boolean {
 async function assertProviderModelBeforeCreate(
   ctx: ProductHttpContext,
   args: {
+    projectId: string;
     hostId: string;
     providerId: string;
     input: CreateConversationInput;
@@ -359,12 +360,22 @@ async function assertProviderModelBeforeCreate(
   }
 ): Promise<void> {
   if (!getThreadProvider(args.providerId)) {
-    throw new ThreadCreateError(400, 'invalid-provider', `unknown thread provider: ${args.input.providerId}`);
+    throw new ThreadCreateError(400, 'invalid-provider', `unknown thread provider: ${args.providerId}`);
   }
-  const reused = args.choice.kind === 'reuse' ? getEnvironment(ctx.db, args.choice.environmentId) : null;
-  const environment = reused ?? (args.choice.kind === 'unmanaged'
-    ? { path: null, workspaceProvisionType: 'unmanaged' as const }
-    : { path: args.workspacePath, workspaceProvisionType: 'managed-worktree' as const });
+  let environment: Pick<EnvironmentRow, 'path' | 'workspaceProvisionType'>;
+  if (args.choice.kind === 'reuse') {
+    const reused = getEnvironment(ctx.db, args.choice.environmentId);
+    // A missing or foreign environment is refused with its own error below; do not read
+    // its catalogue or let a bad model change that error.
+    if (!reused || reused.projectId !== args.projectId || reused.hostId !== args.hostId) return;
+    environment = reused;
+  } else {
+    // Mirrors what provisioning stores: an unmanaged attach resolves to workspacePath.
+    environment = {
+      path: args.workspacePath,
+      workspaceProvisionType: args.choice.kind === 'unmanaged' ? 'unmanaged' : 'managed-worktree'
+    };
+  }
   const cwd = modelCatalogCwd(environment, threadStartCwd(environment, args.input.cwd), args.hostOwnsCwd);
   await validateProviderModelSelection(ctx, {
     hostId: args.hostId,
@@ -572,7 +583,7 @@ export async function createConversationFromRequest(
   // Validate before any row, environment or plugin event exists; launch failures
   // after this point still keep the errored thread and its history.
   await assertProviderModelBeforeCreate(ctx, {
-    hostId, providerId, input, workspacePath, choice, hostOwnsCwd: Boolean(dropCwd || (project.remote && !remoteToolProxy))
+    projectId: project.id, hostId, providerId, input, workspacePath, choice, hostOwnsCwd: Boolean(dropCwd || (project.remote && !remoteToolProxy))
   });
 
   if (choice.kind === 'reuse') {
