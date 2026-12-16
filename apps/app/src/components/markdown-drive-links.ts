@@ -1,6 +1,6 @@
 const DRIVE_DESTINATION_START = /\]\(([A-Za-z]:[\\/])/gu;
 // A backtick fence's info string cannot contain a backtick (that is an inline span).
-const FENCE_OPEN = /^\s*(?:(`{3,})(?!.*`)|(~{3,}))/u;
+const FENCE_OPEN = /^(?:\s*>)*\s*(?:(`{3,})(?!.*`)|(~{3,}))/u;
 const INDENTED = /^(?: {4}|\t)/u;
 
 /**
@@ -74,7 +74,7 @@ function encodeParagraph(text: string): string {
 }
 
 function fenceClosed(line: string, fence: { char: string; length: number }): boolean {
-  const closing = new RegExp(`^\\s*${fence.char}{${fence.length},}\\s*$`, 'u');
+  const closing = new RegExp(`^(?:\\s*>)*\\s*${fence.char}{${fence.length},}\\s*$`, 'u');
   return closing.test(line);
 }
 

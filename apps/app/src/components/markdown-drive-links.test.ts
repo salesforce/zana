@@ -68,3 +68,16 @@ it.each([
 ])('encodes percent and hash in %s', (input, expected) => {
   expect(encode(input)).toBe(expected);
 });
+
+it.each([
+  '> ```\n> [a](C:\\My Dir\\a.md)\n> ```',
+  '> - item\n> ~~~\n> [a](C:\\My Dir\\a.md)\n> ~~~',
+  '```\r\n[a](C:\\My Dir\\a.md)\r\n```\r\n'
+])('leaves fenced code %j unchanged (blockquote, CRLF)', (input) => {
+  expect(encode(input)).toBe(input);
+});
+
+it('rewrites after a blockquote fence closes and keeps CRLF line endings', () => {
+  expect(encode('> ```\n> x\n> ```\n[a](C:\\A B\\a.md)')).toBe('> ```\n> x\n> ```\n[a](C:/A%20B/a.md)');
+  expect(encode('[a](C:\\A B\\a.md)\r\nnext')).toBe('[a](C:/A%20B/a.md)\r\nnext');
+});
