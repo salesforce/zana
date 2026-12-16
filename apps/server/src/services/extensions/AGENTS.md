@@ -109,3 +109,11 @@ Why: Plugin panels mount inside `.split-workspace` (`z-index: 0`, a stacking con
 Guard: `apps/app/src/__tests__/plugin-fullscreen-overlay-portal.guard.test.ts` scans every plugin folder, per file, for CSS rules, style objects and Tailwind `fixed inset-0` overlays that neither portal nor carry a marker. It also pins the marker list to the `global.css` rule.
 
 When changing: Keep the guard's markers and the `global.css` lift rule in sync; verify the dim covers the sidebar and titlebar in the built app. Rebuild a plugin's committed bundle (`app.js`) after editing its source.
+
+## Plugin worker OS sandbox (H7, macOS Seatbelt)
+
+Rule: `apps/server/src/plugins/plugin-sandbox.ts` builds a Seatbelt profile and `planPluginWorkerLaunch` decides how the plugin worker starts. `AppConfig.pluginSandbox` is `'off'` (default, user builds) or `'enforce'` (dev and e2e only; config file, no UI; read when a worker next starts). Enforced on macOS means the worker is spawned through `/usr/bin/sandbox-exec` instead of `fork`; a missing `sandbox-exec` refuses the plugin (no unsandboxed fallback). Other OSes report `unavailable` with a reason and run unsandboxed. State reaches the UI as `PluginAppEntry.sandbox`.
+
+Why: Seatbelt has no log-only mode, so gaps are found by running an enforcing profile in `e2e/plugin-sandbox-harness.spec.ts` and checking that every shipped plugin starts and reloads with no EPERM in worker stderr. Do not rely on the unified log: denials from `sandbox-exec -p` profiles are not logged on managed Macs. The harness cannot see a plugin that swallows EPERM, and it covers startup and reload only. Enforcing for users waits on wider runtime coverage. Profiles match canonical paths, so every path is `realpath`-ed first (`/var` is `/private/var`).
+
+When changing: Run `plugin-sandbox.test.ts` (it exercises real `sandbox-exec` on macOS) and the packaged plugin runtime trigger in `docs/live-zana-verification.md`.

@@ -1,0 +1,95 @@
+import { mkdirSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test, expect, launchApp, closeApp } from './fixtures/app.js';
+
+/**
+ * H7 S2 dev harness (macOS only). Starts the built app with `pluginSandbox: 'enforce'`, installs every shipped plugin
+ * that runs a server worker, reloads each one, and reports what broke.
+ *
+ * Seatbelt denials from profile-wrapped processes do not reach the unified log on managed machines (verified with
+ * plain `ls` under a deny profile: EPERM, no log entry), so this is behavioral: a plugin that needs a path the profile
+ * withholds degrades, or logs EPERM/EACCES from its worker (stderr is inherited by the app). The report lists
+ * plugins that are not running, and EPERM-style stderr grouped by plugin. It goes in the PR body. It reports, and
+ * fails only when no worker was enforced at all.
+ */
+test.skip(process.platform !== 'darwin', 'Seatbelt sandbox is macOS only');
+
+type Row = { id: string; status: string; statusDetail?: string | null; sandbox?: { mode: string; reason?: string } };
+const BLOCKED = /EPERM|EACCES|operation not permitted|permission denied|sandbox/i;
+
+test('bundled plugin workers start and reload under the enforcing sandbox', async ({ home }, testInfo) => {
+  test.setTimeout(420_000);
+  // Plugins that run a server worker (the only thing the sandbox wraps), from the app's own bundled catalog so their
+  // dependencies resolve exactly as they do for users.
+  const source = process.env.ZCC_E2E_APP_ROOT ?? fileURLToPath(new URL('../', import.meta.url));
+  const ids = readdirSync(join(source, 'plugins'), { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && ['server.ts', 'server.mjs'].some(file => existsSync(join(source, 'plugins', entry.name, file)))).map(entry => entry.name);
+  const app = await launchApp(home, { env: {
+    ZCC_OFFICIAL_MARKETPLACE_URL: 'off', ZCC_INTERNAL_MARKETPLACE_SOURCE: 'off', ZCC_COMMUNITY_MARKETPLACE_SOURCE: 'off'
+  }, initialConfig: { sponsorPromptDismissed: true, pluginSandbox: 'enforce' } });
+  let stderr = '';
+  app.electron.process()?.stderr?.on('data', (chunk: Buffer | string) => { stderr = (stderr + String(chunk)).slice(-4 * 1024 * 1024); });
+  try {
+    const win = app.window;
+    const list = (): Promise<Row[]> => win.evaluate(async () => (await (await fetch('/api/v1/plugin-apps')).json()).apps as Row[]);
+
+    const installFailures: string[] = [];
+    for (const id of ids) {
+      const result = await win.evaluate(id => window.cc.extensions.install({ kind: 'bundled', id }), id) as { ok?: boolean; error?: string };
+      if (!result?.ok) installFailures.push(`${id}: ${result?.error ?? 'install failed'}`);
+    }
+
+    // Bounded wait for the list to stop changing; never throws, so the report is written even when plugins stay unsettled.
+    const settle = async (): Promise<Row[]> => {
+      let previous = '', rows: Row[] = [];
+      const deadline = Date.now() + 90_000;
+      while (Date.now() < deadline) {
+        rows = await list();
+        const key = JSON.stringify(rows.map(row => [row.id, row.status]));
+        if (key === previous && ids.every(id => rows.some(row => row.id === id))) break;
+        previous = key;
+        await win.waitForTimeout(3_000);
+      }
+      return rows;
+    };
+    const started = await settle();
+
+    // Exercise: reloading restarts the worker, which re-reads the plugin and its dependencies under the profile.
+    const reloadFailures: string[] = [];
+    for (const id of ids) {
+      const result = await win.evaluate(id => window.cc.pluginApps.reload(id), id) as { ok?: boolean; error?: string };
+      if (!result?.ok) reloadFailures.push(`${id}: ${result?.error ?? 'reload failed'}`);
+    }
+    const reloaded = await settle();
+
+    // Stderr from the workers, grouped by the `[plugin:<id>]` tag when a line carries one.
+    const blocked = new Map<string, { plugin: string; message: string; count: number }>();
+    for (const line of stderr.split('\n').filter(line => BLOCKED.test(line))) {
+      const plugin = /\[plugin:([^\]]+)\]/.exec(line)?.[1] ?? 'unattributed';
+      const message = line.replace(/\[plugin:[^\]]+\]\s*/, '').replace(/\d{2,}/g, 'N').trim().slice(0, 240);
+      const key = `${plugin}\0${message}`;
+      const row = blocked.get(key);
+      if (row) row.count++; else blocked.set(key, { plugin, message, count: 1 });
+    }
+
+    const notRunning = (rows: Row[]) => rows.filter(row => row.status !== 'running').map(row => ({ id: row.id, status: row.status, detail: row.statusDetail ?? null }));
+    const enforced = reloaded.filter(row => row.sandbox?.mode === 'enforced');
+    const report = {
+      plugins: reloaded.length, runningAtStart: started.filter(row => row.status === 'running').length,
+      runningAfterReload: reloaded.filter(row => row.status === 'running').length, enforced: enforced.length,
+      sandboxModes: [...new Set(reloaded.map(row => row.sandbox?.mode ?? 'none'))],
+      notRunningAtStart: notRunning(started), notRunningAfterReload: notRunning(reloaded),
+      installFailures, reloadFailures, missing: ids.filter(id => !reloaded.some(row => row.id === id)),
+      blockedStderr: [...blocked.values()].sort((a, b) => b.count - a.count).slice(0, 60)
+    };
+    mkdirSync(testInfo.outputDir, { recursive: true });
+    const file = join(testInfo.outputDir, 'sandbox-report.json');
+    writeFileSync(file, JSON.stringify(report, null, 2));
+    await testInfo.attach('sandbox-report', { path: file, contentType: 'application/json' });
+    console.log(`sandbox harness: ${report.runningAfterReload}/${report.plugins} running after reload (${report.runningAtStart} at start), ${report.enforced} enforced, ${report.blockedStderr.length} distinct blocked-stderr lines -> ${file}`);
+
+    // The profile must actually have been applied; a silent `off` would make the report meaningless.
+    expect(enforced.length).toBeGreaterThan(0);
+  } finally { await closeApp(app.electron); }
+});

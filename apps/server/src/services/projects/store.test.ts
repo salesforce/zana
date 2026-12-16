@@ -424,6 +424,15 @@ describe('harness compatibility projection persistence', () => {
   });
 });
 
+describe('config — pluginSandbox normalization', () => {
+  it('keeps the two known modes and drops anything else', () => {
+    expect(normalizeConfig({ pluginSandbox: 'enforce' })).toMatchObject({ pluginSandbox: 'enforce' });
+    expect(normalizeConfig({ pluginSandbox: 'off' })).toMatchObject({ pluginSandbox: 'off' });
+    for (const bad of ['audit', '', true, 1, null]) expect(normalizeConfig({ pluginSandbox: bad } as never)).not.toHaveProperty('pluginSandbox');
+    expect(normalizeConfig({})).not.toHaveProperty('pluginSandbox');
+  });
+});
+
 describe('config — idle-triage dwell + sensitivity normalization', () => {
   // idleTriageDelaySeconds mirrors the heartbeatDelaySeconds idiom: a finite
   // number, rounded and clamped to [10, 600]. The renderer is untrusted, so a

@@ -1,0 +1,162 @@
+import { existsSync, realpathSync } from 'node:fs';
+import { dirname, join, parse, resolve } from 'node:path';
+import { homedir, platform as osPlatform } from 'node:os';
+
+/**
+ * macOS Seatbelt launcher for the plugin worker process (H7, S2).
+ *
+ * A worker thread cannot be sandboxed by the OS; since S1 the worker is its own process, so it can be started under
+ * `sandbox-exec`. This module only builds the profile and the argv. It names no plugin (Rule 6).
+ *
+ * States, always visible, never a silent fallback:
+ *   - `off`         enforcement was not requested; the worker runs as before.
+ *   - `enforced`    the worker runs under the profile below; a denied operation fails with EPERM.
+ *   - `unavailable` enforcement was requested on an OS with no backend yet; the worker runs unsandboxed.
+ * On macOS, enforcement requested without a usable `sandbox-exec` throws: the plugin is refused (decision D2).
+ *
+ * Seatbelt has no log-only mode, so user builds ship with `off`. Enforcement is switched on in a dev and e2e harness
+ * (`AppConfig.pluginSandbox`; `e2e/plugin-sandbox-harness.spec.ts`). Denials from `sandbox-exec -p` profiles do not
+ * reach the unified log on managed machines, so the harness looks for degraded plugins and EPERM in worker stderr.
+ */
+
+export type PluginSandboxMode = 'off' | 'enforced' | 'unavailable';
+
+export interface PluginSandboxState {
+  mode: PluginSandboxMode;
+  /** Why the worker is not enforced, when the mode is not `off`'s default meaning. */
+  reason?: string;
+}
+
+export interface PluginSandboxSpec {
+  /** Plugin install root (read-only). */
+  pluginRoot: string;
+  /** The plugin's own data directory (read and write). */
+  dataDir: string;
+  /** Extra read-only roots: the worker entry's package, its `node_modules`, the SQLite addon, the runtime binary. */
+  readRoots?: readonly string[];
+  /** Roots whose contents must stay unreadable even inside HOME (server data dir, host token files). */
+  denyReadRoots?: readonly string[];
+  /** The binary the profile must let `sandbox-exec` execute (the worker runtime). */
+  execPath: string;
+  homeDir?: string;
+}
+
+export interface PluginSandboxProbe {
+  platform?: NodeJS.Platform;
+  exists?: (path: string) => boolean;
+}
+
+export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+
+/** Scratch locations a Node process legitimately writes to. */
+const WRITABLE_SCRATCH: readonly string[] = ['/private/tmp', '/private/var/folders', '/dev'];
+
+/**
+ * Seatbelt matches canonical paths: resolve symlinks (`/var` is `/private/var`). A path that does not exist yet (a
+ * data dir at first launch) resolves its nearest existing ancestor and re-appends the missing tail, so the rule still
+ * matches once the directory is created.
+ */
+export function canonicalPath(path: string): string {
+  const absolute = resolve(path);
+  const tail: string[] = [];
+  let dir = absolute;
+  for (;;) {
+    try { return join(realpathSync(dir), ...tail.reverse()); } catch { /* missing or unreadable: try the parent */ }
+    const parent = dirname(dir);
+    if (parent === dir) return absolute;
+    tail.push(parse(dir).base);
+    dir = parent;
+  }
+}
+
+/** Escape a path for a Seatbelt string literal. */
+function sbString(path: string): string {
+  return `"${path.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** Every existing `node_modules` directory on the way up from `from`, nearest first. */
+export function ancestorNodeModules(from: string, exists: (path: string) => boolean = existsSync): string[] {
+  const found: string[] = [];
+  let dir = resolve(from);
+  const { root } = parse(dir);
+  for (;;) {
+    const candidate = join(dir, 'node_modules');
+    if (exists(candidate)) found.push(candidate);
+    if (dir === root) break;
+    dir = dirname(dir);
+  }
+  return found;
+}
+
+/** Read roots the worker runtime needs: the entry's directory, every ancestor `node_modules`, the addon, the runtime. */
+export function workerRuntimeReadRoots(entry: string, extra: readonly string[] = [], exists: (path: string) => boolean = existsSync): string[] {
+  return [dirname(entry), ...ancestorNodeModules(dirname(entry), exists), ...extra];
+}
+
+export function isSandboxAvailable(probe: PluginSandboxProbe = {}): boolean {
+  return (probe.platform ?? osPlatform()) === 'darwin' && (probe.exists ?? existsSync)(SANDBOX_EXEC);
+}
+
+/**
+ * Seatbelt profile text for one worker. Later rules win in Seatbelt, so the order is: allow everything, remove the
+ * dangerous capabilities, then add back exactly what the worker needs.
+ *
+ *   reads    file contents (and directory listings) under HOME are denied, then the listed roots are allowed back.
+ *            Metadata stays readable so `realpath` works on the ancestors of an allowed root; names leak, contents do not.
+ *   writes   denied everywhere except the plugin's data dir and scratch locations.
+ *   exec     denied except the runtime binary `sandbox-exec` starts; a worker has no `child_process` need (plugin
+ *            children go through the host's `api.process.spawn`).
+ *   process  other processes' info (`ps eww` style environment reads) is denied.
+ *   network  stays allowed: plugins call plain `fetch`.
+ */
+export function buildPluginWorkerProfile(spec: PluginSandboxSpec): string {
+  const home = canonicalPath(spec.homeDir ?? homedir());
+  const dataDir = canonicalPath(spec.dataDir);
+  const readAllowed = [spec.pluginRoot, dataDir, ...(spec.readRoots ?? [])].map(canonicalPath);
+  const denyRoots = (spec.denyReadRoots ?? []).map(canonicalPath);
+  const lines = [
+    '(version 1)',
+    '(allow default)',
+    `(deny file-read-data (subpath ${sbString(home)}))`,
+    ...denyRoots.map((root) => `(deny file-read-data (subpath ${sbString(root)}))`),
+    ...readAllowed.map((root) => `(allow file-read-data (subpath ${sbString(root)}))`),
+    '(deny file-write*)',
+    ...[dataDir, ...WRITABLE_SCRATCH].map((root) => `(allow file-write* (subpath ${sbString(root)}))`),
+    '(deny process-exec*)',
+    `(allow process-exec* (literal ${sbString(canonicalPath(spec.execPath))}))`,
+    '(deny process-fork)',
+    '(deny process-info* (target others))'
+  ];
+  return lines.join('\n');
+}
+
+export interface PluginWorkerLaunch {
+  command: string;
+  args: string[];
+  state: PluginSandboxState;
+}
+
+/**
+ * Decide how to start the worker. `command` and `args` are the program and argv (for `spawn`); with `off` or
+ * `unavailable` they are the runtime itself.
+ */
+export function planPluginWorkerLaunch(options: {
+  enforce: boolean;
+  execPath: string;
+  execArgv: readonly string[];
+  entry: string;
+  entryArgs: readonly string[];
+  spec: Omit<PluginSandboxSpec, 'execPath'>;
+  /** Extra read roots, computed only when the profile is built (a filesystem walk the other states do not need). */
+  resolveReadRoots?: () => readonly string[];
+  probe?: PluginSandboxProbe;
+}): PluginWorkerLaunch {
+  const plain: Omit<PluginWorkerLaunch, 'state'> = { command: options.execPath, args: [...options.execArgv, options.entry, ...options.entryArgs] };
+  if (!options.enforce) return { ...plain, state: { mode: 'off' } };
+  const platform = options.probe?.platform ?? osPlatform();
+  if (platform !== 'darwin') return { ...plain, state: { mode: 'unavailable', reason: `plugin sandbox is not supported on ${platform} yet` } };
+  if (!isSandboxAvailable(options.probe)) throw new Error('Plugin sandbox unavailable: /usr/bin/sandbox-exec not found');
+  const readRoots = [...options.spec.readRoots ?? [], ...options.resolveReadRoots?.() ?? []];
+  const profile = buildPluginWorkerProfile({ ...options.spec, readRoots, execPath: options.execPath });
+  return { command: SANDBOX_EXEC, args: ['-p', profile, plain.command, ...plain.args], state: { mode: 'enforced' } };
+}

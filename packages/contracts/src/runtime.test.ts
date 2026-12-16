@@ -346,6 +346,22 @@ describe('native tool policy runtime contract', () => {
   });
 });
 
+describe('PluginAppSnapshotSchema sandbox state', () => {
+  const base = {
+    id: 'sample', name: 'Sample', description: '', icon: 'Puzzle', enabled: true,
+    provenance: 'direct', status: 'running', appUrl: null
+  };
+  it('accepts each sandbox mode with an optional reason', () => {
+    for (const mode of ['off', 'enforced', 'unavailable'])
+      expect(PluginAppSnapshotSchema.safeParse({ ...base, sandbox: { mode } }).success).toBe(true);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandbox: { mode: 'unavailable', reason: 'linux' } }).success).toBe(true);
+  });
+  it('rejects an unknown mode or extra key', () => {
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandbox: { mode: 'audit' } }).success).toBe(false);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandbox: { mode: 'off', x: 1 } }).success).toBe(false);
+  });
+});
+
 describe('PluginAppSnapshotSchema peers flag', () => {
   const base = {
     id: 'sample', name: 'Sample', description: '', icon: 'Puzzle', enabled: true,

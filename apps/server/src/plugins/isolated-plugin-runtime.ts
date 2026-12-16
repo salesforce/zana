@@ -1,4 +1,4 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -8,6 +8,7 @@ import { createPluginWorkerBridge, PEER_WORKER_COMMIT_TIMEOUT_MS } from './plugi
 import { pluginWorkerEnv } from './plugin-env.js';
 import { childProcessPort } from './plugin-process-port.js';
 import { PLUGIN_WORKER_PROCESS_FLAG } from './plugin-process-port.js';
+import { planPluginWorkerLaunch, workerRuntimeReadRoots, type PluginSandboxSpec, type PluginSandboxState, type PluginSandboxProbe } from './plugin-sandbox.js';
 
 /**
  * Silence tolerated from a ready plugin worker before it is declared hung. The worker runs off the server thread, so
@@ -51,6 +52,12 @@ export function pluginWorkerProcessEnv(source: Readonly<Record<string, string | 
   return { ...pluginWorkerEnv(source, { legacy, declared }), ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
 }
 
+/** Paths the sandboxed worker reads besides its plugin: the entry's package, every `node_modules`, the SQLite addon. */
+function sandboxReadRoots(entry: string): string[] {
+  const sqlite = sqliteWorkerConfiguration();
+  return workerRuntimeReadRoots(entry, [sqlite.modulePath, sqlite.nativeBinding].filter((path): path is string => typeof path === 'string'));
+}
+
 export function createIsolatedPluginRuntime(options: {
   api: ZccPluginApi; entry: string; generation: number; databasePath: string;
   onFailure(error: Error): void; startupTimeoutMs?: number; heartbeatTimeoutMs?: number;
@@ -59,6 +66,13 @@ export function createIsolatedPluginRuntime(options: {
   localHttpBase?: string;
   /** Test seam: replaces `child_process.fork`. */
   fork?: typeof fork;
+  /** Test seam: replaces `child_process.spawn`, used when the worker starts under the sandbox launcher. */
+  spawn?: typeof spawn;
+  /**
+   * H7 sandbox. `enforce` is off for users; a dev and e2e harness turns it on (`AppConfig.pluginSandbox`). The spec
+   * names the paths this worker may read and write; the launcher adds the runtime and `node_modules` roots itself.
+   */
+  sandbox?: { enforce: boolean; spec: Omit<PluginSandboxSpec, 'execPath' | 'readRoots'>; probe?: PluginSandboxProbe };
   /** Opt-in: give the worker the server environment minus the credential denylist instead of the allowlist. */
   legacyEnv?: boolean;
   /** Extra exact variable names for the worker (bundled plugins only; see `parseDeclaredEnvNames`). */
@@ -70,9 +84,20 @@ export function createIsolatedPluginRuntime(options: {
   // Encode without exposing filesystem access or authority from a caller's free text.
   // The proxy binds each function to this already authenticated API instance.
   let bridge!: ReturnType<typeof createPluginWorkerBridge>;
-  const worker: ChildProcess = (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], {
-    execArgv, env: pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true, options.declaredEnv), serialization: 'advanced', stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true
+  const workerEnv = pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true, options.declaredEnv);
+  const workerStdio: ['ignore', 'inherit', 'inherit', 'ipc'] = ['ignore', 'inherit', 'inherit', 'ipc'];
+  // A refused sandbox throws before anything is spawned, so no slot is taken and the plugin fails visibly (D2).
+  const launch = planPluginWorkerLaunch({
+    enforce: options.sandbox?.enforce === true,
+    execPath: process.execPath, execArgv, entry, entryArgs: [PLUGIN_WORKER_PROCESS_FLAG],
+    spec: options.sandbox?.spec ?? { pluginRoot: '', dataDir: '' },
+    resolveReadRoots: () => sandboxReadRoots(entry),
+    probe: options.sandbox?.probe
   });
+  const sandboxState: PluginSandboxState = launch.state;
+  const worker: ChildProcess = launch.state.mode === 'enforced'
+    ? (options.spawn ?? spawn)(launch.command, launch.args, { env: workerEnv, serialization: 'advanced', stdio: workerStdio, windowsHide: true })
+    : (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], { execArgv, env: workerEnv, serialization: 'advanced', stdio: workerStdio, windowsHide: true });
   active++;
   // A failed spawn emits `error` then `close` and never `exit`, so the slot is released on whichever ends the process first.
   let slotReleased = false;
@@ -159,5 +184,5 @@ export function createIsolatedPluginRuntime(options: {
     entry: options.entry, generation: options.generation, databasePath: options.databasePath, sqlite: sqliteWorkerConfiguration(),
     ...(options.localHttpBase ? { localHttpBase: options.localHttpBase } : {})
   }}); } catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }
-  return { started, dispose, isAlive: () => !stopped && (bridge.fault as { code?: string } | undefined)?.code !== 'PLUGIN_TERMINATION_FAILED', isBusy: () => bridge.isBusy(), get retainedFunctions() { return bridge.retainedFunctions; } };
+  return { sandbox: sandboxState, started, dispose, isAlive: () => !stopped && (bridge.fault as { code?: string } | undefined)?.code !== 'PLUGIN_TERMINATION_FAILED', isBusy: () => bridge.isBusy(), get retainedFunctions() { return bridge.retainedFunctions; } };
 }
