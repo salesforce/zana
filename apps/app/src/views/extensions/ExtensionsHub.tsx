@@ -597,7 +597,7 @@ function ExtensionDetail({ row }: { row: HubRow }) {
           />
         ) : null}
         {plugin ? <PluginHubIncludes plugin={plugin} /> : null}
-        {plugin ? <PluginSandboxAccess plugin={plugin} /> : null}
+        <PluginSandboxAccess plugin={plugin} />
       </div>
       </div>
       <div id="plugin-detail-installation" role="tabpanel" aria-labelledby="plugin-detail-tab-installation" hidden={detailTab !== 'installation'}>

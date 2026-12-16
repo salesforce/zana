@@ -18,6 +18,10 @@ describe('PluginSandboxAccess', () => {
     const { container } = render(<PluginSandboxAccess plugin={plugin()} />);
     expect(container.innerHTML).toBe('');
   });
+  it('renders nothing when there is no installed plugin row', () => {
+    const { container } = render(<PluginSandboxAccess plugin={undefined} />);
+    expect(container.innerHTML).toBe('');
+  });
   it('lists each declared grant and states network is blocked by default', () => {
     render(<PluginSandboxAccess plugin={plugin({ ...base, fsRead: ['~/.config/gh'], fsWrite: ['~/.codex'], exec: ['gh'], env: ['GH_HOST'], envFrom: ['GH_TOKEN <- gh auth token'] })} />);
     expect(screen.getByRole('heading', { name: 'Sandbox access' })).toBeTruthy();

@@ -9,8 +9,8 @@ const join = (items: readonly string[]): string => items.join(', ');
  * launcher refused. Host names are what the plugin says it talks to: neither OS backend can restrict by host, so only
  * the on/off network switch is enforced.
  */
-export function PluginSandboxAccess({ plugin }: { plugin: PluginAppEntry }) {
-  const access: Access | undefined = plugin.sandboxAccess;
+export function PluginSandboxAccess({ plugin }: { plugin: PluginAppEntry | null | undefined }) {
+  const access: Access | undefined = plugin?.sandboxAccess;
   if (!access) return null;
   const rows: Array<{ label: string; value: string }> = [];
   if (access.fsRead.length) rows.push({ label: 'Read files', value: join(access.fsRead) });
@@ -18,7 +18,7 @@ export function PluginSandboxAccess({ plugin }: { plugin: PluginAppEntry }) {
   if (access.exec.length) rows.push({ label: 'Run programs', value: join(access.exec) });
   if (access.env.length) rows.push({ label: 'Environment variables', value: join(access.env) });
   if (access.envFrom?.length) rows.push({ label: 'Filled by Zana before start', value: join(access.envFrom) });
-  const mode = plugin.sandbox?.mode;
+  const mode = plugin?.sandbox?.mode;
   if (access.declaresGrants) {
     rows.push({
       label: 'Network',
@@ -29,7 +29,7 @@ export function PluginSandboxAccess({ plugin }: { plugin: PluginAppEntry }) {
   }
   // What is declared is not always what is enforced: the sandbox is off by default and unavailable on some machines.
   const state = mode === 'enforced' ? 'On: the access above is enforced'
-    : mode === 'unavailable' ? `Unavailable on this machine${plugin.sandbox?.reason ? ` (${plugin.sandbox.reason})` : ''}: the access above is declared, not enforced`
+    : mode === 'unavailable' ? `Unavailable on this machine${plugin?.sandbox?.reason ? ` (${plugin.sandbox.reason})` : ''}: the access above is declared, not enforced`
     : 'Off: the access above is declared, not enforced';
   rows.unshift({ label: 'Sandbox', value: state });
   return (
