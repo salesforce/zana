@@ -142,12 +142,13 @@ jobs:
           RESULT: ${{ steps.scan.outputs.result }}
           HEAD_SHA: ${{ steps.pr.outputs.sha || github.event.workflow_run.head_sha }}
 
-  # Same-repo PRs and Dependabot dispatches: the "Org string scan" run already did the scan.
-  # Re-publish its conclusion as the required check.
+  # Same-repo PRs: the "Org string scan" run already did the scan. Re-publish its conclusion as the
+  # required check. Dispatched scans report through the report-dispatch job in org-string-scan.yml:
+  # this job reads the whole run's conclusion, which a failing report-dispatch would flip.
   report-same-repo:
     name: Org string scan (report)
     if: >-
-      contains(fromJSON('["pull_request","workflow_dispatch"]'), github.event.workflow_run.event) &&
+      github.event.workflow_run.event == 'pull_request' &&
       contains(fromJSON('["success","failure","timed_out"]'), github.event.workflow_run.conclusion) &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       !(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.actor.login == 'dependabot[bot]')
