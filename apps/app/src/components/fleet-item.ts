@@ -1,6 +1,7 @@
 import type { AgentState, Project, ScheduledTask } from '@zana-ai/zcc-domain/product';
 import type { HarnessAdapterDescriptor } from '@zana-ai/zcc-domain/harness-adapter';
 import type { Host } from '@zana-ai/zcc-domain/thread-runtime';
+import { presentedFamilyLabel } from '../lib/harness-pickable.js';
 import { sessionLocation } from '../lib/session-location.js';
 import { isScratchWorkspaceProject } from './composer-project-default.js';
 import {
@@ -11,6 +12,7 @@ import {
   isPiProfile,
   isGrokProfile,
   isMastracodeProfile,
+  harnessFamilyOf,
   parseProfile
 } from '@zana-ai/zcc-domain/launch-provider';
 import type { AgentCard, LaneKey } from './AgentBoard.js';
@@ -271,12 +273,11 @@ export function threadCardRuntimeLabel(
 export function cliHarnessLabel(profile: string, descriptors?: readonly HarnessAdapterDescriptor[] | null): string {
   const parsed = parseProfile(profile);
   if (parsed && isClaudeProfile(parsed)) return 'Claude Code';
-  // Cursor's own name unless presentation shows its product (Grok Build behind cursor-agent) in its place.
-  if (parsed && isCursorProfile(parsed)) {
-    const entry = descriptors?.find((candidate) => candidate.id === 'cursor');
-    const shown = entry?.supersededBy ? descriptors?.find((candidate) => candidate.id === entry.supersededBy) : entry;
-    return shown?.label ?? 'Cursor';
-  }
+  // A family's own name unless presentation shows another product in its place (Grok Build behind cursor-agent).
+  const family = parsed ? harnessFamilyOf(parsed) : null;
+  const presented = presentedFamilyLabel(family, descriptors);
+  if (presented) return presented;
+  if (parsed && isCursorProfile(parsed)) return 'Cursor';
   if (parsed && isCodexProfile(parsed)) return 'Codex';
   if (parsed && isPiProfile(parsed)) return 'Pi';
   if (parsed && isOpenCodeProfile(parsed)) return 'OpenCode';

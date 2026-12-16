@@ -294,7 +294,7 @@ export interface ExecutionServiceDeps {
     ok: boolean;
     code?: string;
     message?: string;
-    value?: { canceledSessionIds: string[]; pendingSessionIds: string[]; abandonedSessionIds?: string[]; lifecycleState?: string };
+    value?: { canceledSessionIds: string[]; pendingSessionIds: string[]; abandonedSessionIds?: string[]; forceIgnored?: boolean; lifecycleState?: string };
   }>;
   /** Bounded wait for sessions that are still closing after a cancel. Defaults to 4 checks 300ms apart. */
   cancelSettle?: { attempts?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> };

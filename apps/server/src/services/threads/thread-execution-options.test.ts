@@ -385,6 +385,15 @@ describe('one product behind two providers', () => {
     expect(isThreadProviderOffered({ id: 'acp-cursor' }, availability)).toBe(true);
   });
 
+  it('picks the implicit default from the presented list, never a superseded provider', () => {
+    const availability = [verify('cursor', { engine: 'grok' }), verify('grok')];
+    const body = buildThreadExecutionOptions({ availability, listError: 'failed' });
+    expect(ids(body)).not.toContain('acp-cursor');
+    expect(body.modelLoadError?.providerId).toBeDefined();
+    expect(ids(body)).toContain(body.modelLoadError!.providerId);
+    expect(body.modelLoadError!.providerId).not.toBe('acp-cursor');
+  });
+
   it('shows providers with no family untouched', () => {
     const body = buildThreadExecutionOptions({ availability: [verify('claude'), verify('cursor')], extraInstalled: { 'acp-omp': true } });
     expect(ids(body)).toContain('acp-omp');

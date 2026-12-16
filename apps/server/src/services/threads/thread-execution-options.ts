@@ -233,7 +233,9 @@ export function buildThreadExecutionOptions(input: {
     const family = threadProviderFamily(provider.id) as HarnessFamily | null;
     return !!family && presentedFamily(family, presentation) !== family;
   };
-  const requested = input.providerId ? getThreadProvider(input.providerId) : offered.find((provider) => !provider.unavailableReason);
+  // The implicit default comes from the list clients can select from, so it is never a hidden (superseded) provider.
+  const presented = offered.filter((provider) => !isHidden(provider) || provider.id === input.providerId);
+  const requested = input.providerId ? getThreadProvider(input.providerId) : presented.find((provider) => !provider.unavailableReason);
   const staticModels = requested ? modelsForThreadProvider(requested.id, requested.capabilities.reasoningLevels ?? []) : [];
   const useListed = Boolean(input.listed && input.listed.models.length > 0);
   const modelLoadError = requested?.unavailableReason
@@ -244,7 +246,7 @@ export function buildThreadExecutionOptions(input: {
       ? { providerId: requested.id, code: input.listError, detail: input.listErrorDetail ?? null }
       : null;
   return {
-    providers: offered.filter((provider) => !isHidden(provider) || provider.id === input.providerId).map((provider) => {
+    providers: presented.map((provider) => {
       const info = toProviderInfo(provider, !provider.unavailableReason, shownName(provider));
       if (input.providerServiceTiersDisabled) info.serviceTiers = [];
       return info;

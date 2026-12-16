@@ -1,5 +1,5 @@
 import { presentedProfile, unpresentDescriptor, type HarnessAdapterDescriptor, type HarnessPresentation } from '@zana-ai/zcc-domain/harness-adapter';
-import { harnessFamilyOf, profileLabel } from '@zana-ai/zcc-domain/launch-provider';
+import { harnessFamilyForThreadProviderId, harnessFamilyOf, profileLabel } from '@zana-ai/zcc-domain/launch-provider';
 import type { LaunchProfileId } from '@zana-ai/zcc-domain/product';
 
 /** Descriptors a harness picker offers: default-eligible and not shown in place of another entry for the same product. */
@@ -62,15 +62,17 @@ export function shownProfileLabel(
 }
 
 /**
- * Family ids a launch can use: the available ones plus any family a picker hides in favour of an available one.
- * A saved value naming the hidden family (remembered pick, project default) keeps resolving and launching.
+ * Family ids a launch can use: the available ones plus any family a picker hides in favour of an available one,
+ * provided the hidden family's own binary is installed. A saved value naming it (remembered pick, project default)
+ * keeps resolving and launching; the replacement being available is not evidence the hidden binary exists.
  */
 export function withSupersededFamilies(
   available: readonly string[],
   descriptors: readonly HarnessAdapterDescriptor[]
 ): string[] {
   const extra = descriptors
-    .filter((entry) => entry.supersededBy && available.includes(entry.supersededBy) && !available.includes(entry.id))
+    .filter((entry) => entry.supersededBy && entry.availability?.installed === true
+      && available.includes(entry.supersededBy) && !available.includes(entry.id))
     .map((entry) => entry.id);
   return [...available, ...extra];
 }
@@ -109,15 +111,28 @@ export function presentedSessionTitle(
 }
 
 /**
- * Presented provider name for a thread whose provider is a Cursor one (`acp-cursor`, `cursor`, `cursor-*`):
- * "Grok Build" when presentation shows that product in Cursor's place, else undefined so the caller keeps the
- * registered name. Other providers are never relabelled.
+ * Name a family's own label gives way to when presentation shows another entry for the same product ("Grok Build" in
+ * Cursor's place), else undefined. Only a family in a superseded pair is ever relabelled, so a descriptor label that
+ * merely differs from the registered one (a family's long display name) is left to the caller.
+ */
+export function presentedFamilyLabel(
+  family: string | null | undefined,
+  descriptors: readonly HarnessAdapterDescriptor[] | null | undefined
+): string | undefined {
+  if (!family || !descriptors?.length) return undefined;
+  if (!descriptors.some((entry) => entry.supersededBy && (entry.id === family || entry.supersededBy === family))) return undefined;
+  const label = shownProfileLabel(family as LaunchProfileId, descriptors);
+  return label === profileLabel(family as LaunchProfileId) ? undefined : label;
+}
+
+/**
+ * Presented provider name for a thread whose provider (or profile) belongs to a family that presentation shows under
+ * another name (Cursor -> "Grok Build"), else undefined so the caller keeps the registered name.
  */
 export function presentedProviderLabel(
   providerId: string | null | undefined,
   descriptors: readonly HarnessAdapterDescriptor[] | null | undefined
 ): string | undefined {
-  if (!providerId || !descriptors?.length || !/^(acp-)?cursor(-|$)/.test(providerId)) return undefined;
-  const label = shownProfileLabel('cursor' as LaunchProfileId, descriptors);
-  return label === profileLabel('cursor' as LaunchProfileId) ? undefined : label;
+  if (!providerId) return undefined;
+  return presentedFamilyLabel(harnessFamilyForThreadProviderId(providerId) ?? harnessFamilyOf(providerId as LaunchProfileId), descriptors);
 }

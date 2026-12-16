@@ -100,7 +100,7 @@ export async function preflightTerminalExecution(
     if (engineLevel || engineExplicit) versionProbe.start();
     if (preflight.requested || levelProbe) {
       versionProbe.start();
-      if (preflight.role.targetId) void roleProbe.read(preflight.role.targetId).catch(() => {});
+      if (preflight.role.targetId && roleProbe.available) void roleProbe.read(preflight.role.targetId).catch(() => {});
     }
     // A portable level must follow the currently installed gateway catalog. Probe
     // after the initial resolution tells us a level was selected, then resolve

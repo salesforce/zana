@@ -69,7 +69,7 @@ test('global Help is saved, is reachable through More controls, and keeps New Ch
   await guide.getByRole('button', { name: /Done/ }).click();
   await expect(help).toHaveClass(/is-active/);
   await expect(invitation).toBeFocused();
-  await expect(guide.getByRole('region')).toHaveCount(0);
+  await expect(guide.locator('.contextual-help-tip-card')).toHaveCount(0);
   await invitation.click();
   await window.getByTestId('nav-inbox').click();
   await window.getByTestId('nav-home').click();

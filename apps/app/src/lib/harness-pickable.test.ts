@@ -4,6 +4,7 @@ import {
   descriptorsForProject,
   isHiddenFamily,
   isHiddenProfile,
+  presentedFamilyLabel,
   presentedProviderLabel,
   presentedSessionTitle,
   pickableHarnessDescriptors,
@@ -72,14 +73,24 @@ describe('profiles', () => {
 });
 
 describe('withSupersededFamilies', () => {
-  it('lets a saved hidden family resolve while the shown one is available', () => {
-    expect(withSupersededFamilies(['claude', 'grok'], bothPresent)).toEqual(['claude', 'grok', 'cursor']);
-    expect(withSupersededFamilies(['cursor'], cursorIsGrok)).toEqual(['cursor', 'grok']);
+  const installed = { availability: { enabled: true, installed: true } };
+  const hiddenCursor = [d('cursor', 'Cursor', { supersededBy: 'grok', ...installed }), d('grok', 'Grok Build')];
+  const hiddenGrok = [d('cursor', 'Grok Build'), d('grok', 'Grok Build', { supersededBy: 'cursor', ...installed })];
+  it('lets a saved hidden family resolve while the shown one is available and its own binary is installed', () => {
+    expect(withSupersededFamilies(['claude', 'grok'], hiddenCursor)).toEqual(['claude', 'grok', 'cursor']);
+    expect(withSupersededFamilies(['cursor'], hiddenGrok)).toEqual(['cursor', 'grok']);
+  });
+
+  it('does not treat the replacement as proof the hidden family can launch (Grok installed, cursor-agent missing)', () => {
+    const missing = [d('cursor', 'Cursor', { supersededBy: 'grok', availability: { enabled: true, installed: false } }), d('grok', 'Grok Build')];
+    expect(withSupersededFamilies(['claude', 'grok'], missing)).toEqual(['claude', 'grok']);
+    expect(withSupersededFamilies(['claude', 'grok'], bothPresent)).toEqual(['claude', 'grok']);
   });
 
   it('adds nothing when the shown family is unavailable, for legacy Cursor, or for an unloaded roster', () => {
-    expect(withSupersededFamilies(['claude'], bothPresent)).toEqual(['claude']);
+    expect(withSupersededFamilies(['claude'], hiddenCursor)).toEqual(['claude']);
     expect(withSupersededFamilies(['cursor', 'grok'], legacy)).toEqual(['cursor', 'grok']);
+    expect(withSupersededFamilies(['cursor', 'grok'], hiddenCursor)).toEqual(['cursor', 'grok']);
     expect(withSupersededFamilies(['grok'], [])).toEqual(['grok']);
   });
 });
@@ -129,6 +140,20 @@ describe('presentedSessionTitle', () => {
     expect(presentedSessionTitle('Cursor', 'cursor', null)).toBe('Cursor');
     expect(presentedSessionTitle('Claude Code', 'claude', cursorIsGrok)).toBe('Claude Code');
     expect(presentedSessionTitle('Cursor', undefined, cursorIsGrok)).toBe('Cursor');
+  });
+});
+
+describe('presentedFamilyLabel', () => {
+  it('relabels only a family in a superseded pair, from the registry rather than a hardcoded id', () => {
+    expect(presentedFamilyLabel('cursor', cursorIsGrok)).toBe('Grok Build');
+    expect(presentedFamilyLabel('cursor', bothPresent)).toBe('Grok Build');
+    expect(presentedFamilyLabel('cursor', legacy)).toBeUndefined();
+    // A long display name that merely differs from the registered one is not a presentation.
+    expect(presentedFamilyLabel('claude', [d('claude', 'Claude Code'), ...cursorIsGrok])).toBeUndefined();
+    // Another pair is handled by the same data.
+    expect(presentedFamilyLabel('pi', [d('pi', 'Pi', { supersededBy: 'codex' }), d('codex', 'Codex')])).toBe('Codex');
+    expect(presentedFamilyLabel(null, cursorIsGrok)).toBeUndefined();
+    expect(presentedFamilyLabel('cursor', undefined)).toBeUndefined();
   });
 });
 

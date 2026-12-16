@@ -1372,7 +1372,11 @@ export function createTeamLifecycleIntegration(opts: TeamLifecycleIntegrationOpt
               // A forced stop gives a thread whose earlier close never confirmed one more close attempt before the
               // worker is abandoned. The outcome is best effort: it stays pending and is abandoned either way.
               if (cancelOpts?.force === true && worker.threadId && worker.generation !== undefined) {
-                try { await opts.closeModernThread?.(worker.threadId, worker.projectId, worker.generation); } catch { /* abandoned below */ }
+                try { await opts.closeModernThread?.(worker.threadId, worker.projectId, worker.generation); } catch (error) {
+                  console.warn('[team-lifecycle] forced close retry failed; worker stays pending', {
+                    threadId: worker.threadId, projectId: worker.projectId, generation: worker.generation, error
+                  });
+                }
               }
               pendingSessionIds.push(worker.sessionId);
               continue;
@@ -1445,6 +1449,8 @@ export function createTeamLifecycleIntegration(opts: TeamLifecycleIntegrationOpt
           canceledSessionIds,
           pendingSessionIds,
           ...(abandonedSessionIds ? { abandonedSessionIds } : {}),
+          // force abandons the whole launch, orchestrator included, so it is not applied while the orchestrator is retained.
+          ...(forced && retainOrchestrator ? { forceIgnored: true as const } : {}),
           lifecycleState: current?.state === 'canceled' ? 'canceled' as const : 'cancel-pending' as const
         };
       });

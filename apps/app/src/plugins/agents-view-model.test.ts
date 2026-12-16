@@ -45,6 +45,18 @@ describe('Live fleet projection', () => {
     expect(result.members.map((m) => m.harness)).toEqual(['OpenCode', 'Codex']);
     expect(result.schedules[0].harness).toBe('Cursor');
   });
+  it('names the product presented in place of Cursor for local projects and keeps remote ones raw', () => {
+    const descriptors = [{ id: 'cursor', label: 'Grok Build' }, { id: 'grok', label: 'Grok Build', supersededBy: 'cursor' }] as never;
+    const local = card('l', 'idle', { profile: 'cursor' });
+    const remote = { ...card('r', 'idle', { profile: 'cursor' }), projectId: 'remote' };
+    const schedule = scheduleFleetItem({ id: 's', name: 'Plan', projectId: 'p', profile: 'cursor-yolo', enabled: true } as ScheduledTask);
+    const remoteSchedule = scheduleFleetItem({ id: 'rs', name: 'Plan', projectId: 'remote', profile: 'cursor', enabled: true } as ScheduledTask);
+    const names = { descriptors, isRemoteProject: (id: string) => id === 'remote' };
+    const result = projectAgentsView([local, remote, schedule, remoteSchedule], [], 'medium', names);
+    expect(result.members.map((m) => m.harness)).toEqual(['Grok Build', 'Cursor']);
+    expect(result.schedules.map((m) => m.harness)).toEqual(['Grok Build', 'Cursor']);
+    expect(projectAgentsView([local], [], 'medium').members[0].harness).toBe('Cursor');
+  });
   it('keeps unknown, idle, exited and failed distinct; background blockers never nag the user', () => {
     const result = projectAgentsView([
       card('work'), card('ask', 'blocked'), card('background', 'blocked', { headless: true }),

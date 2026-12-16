@@ -46,9 +46,8 @@ export const cursorHarness: HarnessRegistration = {
   // Pure: reports the engine behind this probe's output. The launch catalog never reads process state; each launch
   // scopes it from the installed (engine-tagged) version with `withInstalledEngine` / `withHarnessEngine`.
   probeEngine: (probeOut) => (cursorEngineOf(probeOut) === 'grok' ? 'grok' : undefined),
-  async refreshCatalog({ binary, normalizedVersion }) {
-    implementation.setDiscoveredModels(
-      await discoverCursorModels(binary, `${binary}:${normalizedVersion ?? ''}`)
-    );
+  async refreshCatalog({ binary }) {
+    // Keyed by binary alone so the engine model check (`discoverCursorModelIds`) shares this one listing spawn.
+    implementation.setDiscoveredModels(await discoverCursorModels(binary));
   }
 };

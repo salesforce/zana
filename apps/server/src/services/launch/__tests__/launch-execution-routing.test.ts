@@ -90,6 +90,17 @@ describe('production execution routing preflight', () => {
     );
   });
 
+  it('does not start the early role probe when role discovery is unavailable (no project path)', async () => {
+    const provider = new OpenCodeProvider();
+    const discovery = { roles: vi.fn(async () => []), models: vi.fn(async () => []) };
+    await preflightTerminalExecution({
+      config: config(), profile: 'opencode', projectId: 'p', scope: 'local',
+      mode: 'interactive', idempotencyKey: 'role-probe-unavailable',
+      harnessRouting: { schemaVersion: 1, byAdapter: { opencode: { roleTargetId: 'build' } } }
+    }, { ...deps(), provider, discovery }).catch(() => undefined);
+    expect(discovery.roles).not.toHaveBeenCalled();
+  });
+
   it('does not leave an unhandled rejection when a blocked launch abandons its early probes', async () => {
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);

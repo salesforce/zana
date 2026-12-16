@@ -265,6 +265,7 @@ describe('fleet items', () => {
     expect(cliHarnessLabel('cursor', [{ id: 'cursor', label: 'Cursor' }] as never)).toBe('Cursor');
     expect(cliHarnessLabel('cursor', [])).toBe('Cursor');
     expect(cliHarnessLabel('claude', grokBehindCursor)).toBe('Claude Code');
+    expect(cliHarnessLabel('opencode', [{ id: 'opencode', label: 'Open Code' }, ...grokBehindCursor] as never)).toBe('OpenCode');
     expect(agentCardRuntimeLabel({ profile: 'cursor', descriptors: grokBehindCursor })).toBe('Grok Build · Local');
     expect(agentCardRuntimeLabel({ profile: 'cursor' })).toBe('Cursor · Local');
   });

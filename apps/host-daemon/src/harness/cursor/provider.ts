@@ -179,7 +179,11 @@ const VERSION_PROBE_TTL_MS = 5_000;
 /** Adapters built by `engineAdapter('grok')`: the only ones whose listed models count as Grok-reviewed evidence. */
 const GROK_SCOPED_ADAPTERS = new WeakSet<TrustedHarnessAdapter>();
 
+/** Ids `cursor-agent` accepts without listing them (no `--model` is emitted for either). */
+const CURSOR_SENTINEL_MODELS = ['auto', 'default'] as const;
+
 export class CursorProvider extends BaseLaunchProvider {
+  readonly engineSentinelModels: readonly string[] = CURSOR_SENTINEL_MODELS;
   readonly id = 'cursor-agent';
   /**
    * Squad seat contract (#804). Persona text goes through the per-session plugin's sessionStart hook, denies
@@ -223,7 +227,7 @@ export class CursorProvider extends BaseLaunchProvider {
 
   private catalogAdapter(grokOnly = false): TrustedHarnessAdapter {
     const targets = CURSOR_ADAPTER.descriptor.targets!;
-    const sentinels = targets.models.filter(({ id }) => id === 'auto' || id === 'default');
+    const sentinels = targets.models.filter(({ id }) => CURSOR_SENTINEL_MODELS.some((sentinel) => sentinel === id));
     if (!this.discoveredModels.length) {
       return grokOnly
         ? { ...CURSOR_ADAPTER, descriptor: { ...CURSOR_ADAPTER.descriptor, targets: { ...targets, models: sentinels } } }
@@ -238,7 +242,7 @@ export class CursorProvider extends BaseLaunchProvider {
         scope
       })
     );
-    const kept = grokOnly ? [...sentinels, ...models.filter(({ id }) => id !== 'auto' && id !== 'default')] : models;
+    const kept = grokOnly ? [...sentinels, ...models.filter(({ id }) => !CURSOR_SENTINEL_MODELS.some((sentinel) => sentinel === id))] : models;
     return {
       ...CURSOR_ADAPTER,
       evidence,
@@ -253,7 +257,7 @@ export class CursorProvider extends BaseLaunchProvider {
   async discoverEngineModelTargets(context: { cwd: string; config: AppConfig }): Promise<readonly string[] | undefined> {
     // Loaded on demand: the catalog module imports this one for its evidence version.
     const { discoverCursorModelIds } = await import('../cursor-model-catalog.js');
-    const ids = (await discoverCursorModelIds(cursorBinary(context.config))).filter((id) => id !== 'auto' && id !== 'default');
+    const ids = (await discoverCursorModelIds(cursorBinary(context.config))).filter((id) => !CURSOR_SENTINEL_MODELS.some((sentinel) => sentinel === id));
     return ids.length ? ids : undefined;
   }
 
@@ -394,7 +398,7 @@ export class CursorProvider extends BaseLaunchProvider {
     const listed = GROK_SCOPED_ADAPTERS.has(this.adapter)
       && this.adapter.descriptor.targets!.models.some(({ id }) => id === evidenceId);
     const known = evidenceId === 'cursor.facet.opening-prompt'
-      || evidenceId === 'auto' || evidenceId === 'default'
+      || CURSOR_SENTINEL_MODELS.some((sentinel) => sentinel === evidenceId)
       || listed;
     return known ? { grok: GROK_ENGINE_FLOOR } : {};
   }

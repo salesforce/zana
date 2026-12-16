@@ -718,6 +718,27 @@ describe('team lifecycle integration', () => {
     expect(released).toEqual(['authorization-a']);
   }));
 
+  it('force cancel reports forceIgnored instead of abandoning when the orchestrator is retained', async () => fixture(async (filePath) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
+      const claimed = await store.claim(withIdentity(claimInput('principal-a'), 'a'));
+      await markClaimedWorkerRunning(store, claimed.record.id, 'slot-a');
+      await store.complete(claimed.record.id, { ok: true, value: claimed.record.launchResult });
+      const integration = createTeamLifecycleIntegration({
+        store, isLiveSession: () => true, closeSession: async () => false, releaseCapacity: () => undefined
+      });
+      integration.track((await store.get(claimed.record.id))!);
+      const result = await integration.cancelTeamLaunch('principal-a', 'request-a', { force: true, retainOrchestrator: true });
+      expect(result).toMatchObject({ ok: true, pendingSessionIds: ['session-a'], forceIgnored: true, lifecycleState: 'cancel-pending' });
+      expect(result).not.toHaveProperty('abandonedSessionIds');
+      // Without retain, force is honoured and the flag is absent.
+      const honoured = await integration.cancelTeamLaunch('principal-a', 'request-a', { force: true });
+      expect(honoured).toMatchObject({ lifecycleState: 'canceled' });
+      expect(honoured).not.toHaveProperty('forceIgnored');
+    } finally { warn.mockRestore(); }
+  }));
+
   it('force cancel with nothing pending reports no abandoned sessions', async () => fixture(async (filePath) => {
     const store = createTeamLifecycleStore({ filePath, id: () => 'record-1' });
     const claimed = await store.claim(withIdentity(claimInput('principal-a'), 'a'));
@@ -1068,7 +1089,10 @@ describe('team lifecycle integration', () => {
     // The close is acknowledged but the thread never reports terminal, so the run stays pending.
     expect(await integration.cancelTeamLaunch('principal-modern', 'request-1')).toMatchObject({ canceledSessionIds: ['session-1'], lifecycleState: 'cancel-pending' });
     closeThrows = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const forced = await integration.cancelTeamLaunch('principal-modern', 'request-1', { force: true });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('forced close retry failed'), expect.objectContaining({ threadId, projectId: expect.any(String), generation: 4 }));
+    warn.mockRestore();
     expect(closed).toEqual([`${threadId}:4`, `${threadId}:4`]);
     expect(forced).toMatchObject({ ok: true, pendingSessionIds: [], abandonedSessionIds: ['session-1'], lifecycleState: 'canceled' });
   }));

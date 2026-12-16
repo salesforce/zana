@@ -215,7 +215,7 @@ describe('CLI Agent project-owned discovery', () => {
     h.catalog = catalog(['acp-grok', 'codex']);
     h.remembered = 'acp-cursor';
     h.descriptors = [
-      { id: 'cursor', label: 'Cursor', defaultProfileId: 'cursor', supersededBy: 'grok', profiles: [], targets: { models: [] } },
+      { id: 'cursor', label: 'Cursor', defaultProfileId: 'cursor', supersededBy: 'grok', availability: { enabled: true, installed: true }, profiles: [], targets: { models: [] } },
       { id: 'grok', label: 'Grok Build', defaultProfileId: 'grok', profiles: [], targets: { models: [] } },
       { id: 'codex', label: 'Codex', defaultProfileId: 'codex', profiles: [], targets: { models: [] } }
     ] as unknown as HarnessAdapterDescriptor[];

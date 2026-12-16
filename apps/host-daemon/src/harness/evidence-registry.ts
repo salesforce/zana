@@ -1,6 +1,7 @@
 import type { ExecutionState, HarnessExecutionTarget, HarnessExecutionRisk } from '@zana-ai/zcc-domain/harness-adapter';
 import type { LaunchProvider } from './launch-provider.js';
 import type { ExecutionEvidenceFixture } from './execution-evidence.js';
+import type { HarnessEngine } from './version-floor.js';
 
 const STATES: readonly ExecutionState[] = ['plan', 'interactive', 'accept-edits', 'autonomous'];
 
@@ -160,7 +161,7 @@ const GROK_ENGINE_EXECUTION_EVIDENCE: Readonly<Record<string, ExecutionEvidenceF
 );
 
 /** Floor-bearing execution evidence for an engine that runs behind the target's own binary name. */
-export function engineExecutionEvidenceFor(targetId: string): { readonly grok?: ExecutionEvidenceFixture } {
+export function engineExecutionEvidenceFor(targetId: string): Partial<Record<HarnessEngine, ExecutionEvidenceFixture>> {
   const grok = GROK_ENGINE_EXECUTION_EVIDENCE[targetId];
   return grok ? { grok } : {};
 }

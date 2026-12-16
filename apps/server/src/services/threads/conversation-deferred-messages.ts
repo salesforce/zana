@@ -125,6 +125,11 @@ export function deferConversationSend(
   });
 }
 
+/** The peer review a queued send belongs to, if any. */
+export function deferredReviewId(payload: string): string | undefined {
+  try { return JSON.parse(payload)?.peerReviewId; } catch { return undefined; }
+}
+
 export function pauseConversationQueue(ctx: ProductHttpContext, threadId: string): number {
   return pauseDeferredThreadMessagesForThread(ctx.db, threadId);
 }
@@ -151,8 +156,7 @@ export function dropDeferredConversationMessage(
   }
   // An approved peer message lives in the queue only through this row. Cancelling the row must also close the
   // review, or it stays "approved" with nothing left to deliver and can never be removed.
-  let peerReviewId: unknown;
-  try { peerReviewId = row ? JSON.parse(row.payload)?.peerReviewId : undefined; } catch { peerReviewId = undefined; }
+  const peerReviewId = row ? deferredReviewId(row.payload) : undefined;
   if (typeof peerReviewId === 'string') {
     ctx.db.sqlite.prepare(
       "UPDATE peer_review_messages SET status = 'discarded', revision = revision + 1, updated_at = ? WHERE id = ? AND owner_thread_id = ? AND status IN ('approved','pending')"

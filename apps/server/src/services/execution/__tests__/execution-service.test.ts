@@ -963,7 +963,7 @@ describe('execution admission', () => {
   }));
 
   it('surfaces the engine refusal text when a seat model is not offered by the installed engine', async () => fixture(async (filePath) => {
-    const refusal = engineModelRejection('grok-engine:2.0.21', 'claude-opus-5-high', ['grok-4.7', 'grok-4.6'])!;
+    const refusal = engineModelRejection('grok-engine:2.0.21', 'claude-opus-5-high', ['grok-4.7', 'grok-4.6'], ['auto', 'default'])!;
     const service = new ExecutionService(deps(filePath, {
       resolveTeamModelSnapshots: () => { throw new UnofferedEngineModelError(refusal); }
     }));
@@ -5819,6 +5819,21 @@ describe('SquadExecutionService', () => {
     if (!record) throw new Error('missing execution');
     record = await store.transition(record.id, record.stateVersion, 'STOPPED', 'info', 'stopped');
     await expect(service.stop('owner', 'project-1', record.id, record.stateVersion)).resolves.toEqual({ ok: false, code: 'CANCEL_FAILED', message: 'Team cancellation failed' });
+  }));
+
+  it('re-stop of an already STOPPED run is idempotent when the lifecycle record is already canceled', async () => fixture(async (filePath) => {
+    const store = createExecutionStore({ filePath, id: () => 'execution-1' });
+    const cancelTeamLaunch = vi.fn(async () => ({ ok: true as const, value: { canceledSessionIds: [], pendingSessionIds: [], lifecycleState: 'canceled' } }));
+    const service = new SquadExecutionService(deps(filePath, { store, cancelTeamLaunch }));
+    await service.start('owner', 'project-1', request);
+    let record = await store.get('execution-1');
+    if (!record) throw new Error('missing execution');
+    record = await store.transition(record.id, record.stateVersion, 'STOPPED', 'info', 'stopped');
+    for (let i = 0; i < 2; i += 1) {
+      await expect(service.stop('owner', 'project-1', record.id, record.stateVersion)).resolves.toMatchObject({
+        ok: true, value: { state: 'STOPPED' }, canceled: { canceledSessionIds: [], lifecycleState: 'canceled' }
+      });
+    }
   }));
 
   it('re-runs teardown for a STOPPED run left with live sessions, and force abandons the unverifiable ones', async () => fixture(async (filePath) => {

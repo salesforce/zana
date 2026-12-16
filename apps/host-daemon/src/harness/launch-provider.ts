@@ -409,6 +409,12 @@ export interface LaunchProvider {
   discoverEngineModelTargets?(context: { cwd: string; config: AppConfig }): Promise<readonly string[] | undefined>;
 
   /**
+   * Model ids the family's binary always accepts on an engine without listing them (Cursor's `auto` / `default`
+   * sentinels, which emit no `--model`). The engine model check treats them as offered.
+   */
+  readonly engineSentinelModels?: readonly string[];
+
+  /**
    * Pure: the adapter metadata a launch sees when `targets` is the live model
    * inventory of ITS project. Never mutates the (process-wide, shared) provider —
    * callers obtain a launch-scoped view through {@link withLiveModelTargets}.
@@ -877,19 +883,20 @@ export interface EngineModelSources {
 
 /**
  * Pure. The one wording for an explicit model id the installed engine does not offer. Valid ids are exactly the
- * `auto` / `default` sentinels and the ids the engine itself lists. An unknown engine, an engine-less binary, or an
+ * provider's declared sentinel ids (`engineSentinelModels`) and the ids the engine itself lists. An unknown engine, an engine-less binary, or an
  * unavailable listing refuses nothing (the pre-engine behaviour); the launch preflight still gates those ids.
  */
 export function engineModelRejection(
   installedVersion: string | undefined,
   targetId: string | undefined,
-  liveIds: readonly string[] | undefined
+  liveIds: readonly string[] | undefined,
+  sentinels: readonly string[] = []
 ): string | undefined {
   const { engine, version } = splitEngineVersion(installedVersion);
   if (!engine || !targetId || !liveIds?.length) return undefined;
-  if (targetId === 'auto' || targetId === 'default' || liveIds.includes(targetId)) return undefined;
+  if (sentinels.includes(targetId) || liveIds.includes(targetId)) return undefined;
   const label = ENGINE_LABEL[engine];
-  const offered = ['auto', 'default', ...liveIds.filter((id) => id !== 'auto' && id !== 'default')];
+  const offered = [...sentinels, ...liveIds.filter((id) => !sentinels.includes(id))];
   return `${label}${version ? ` ${version}` : ''} does not offer model ${targetId}; available: ${offered.join(', ')}. `
     + `Pick one of those, or choose a level (low, medium, high) to launch on ${label}'s default model.`;
 }
@@ -922,7 +929,7 @@ export async function unofferedEngineModel(
     const adapterId = provider.adapter.descriptor.id;
     const installed = await sources.installedVersion(adapterId);
     if (!splitEngineVersion(installed).engine) return undefined;
-    return engineModelRejection(installed, targetId, await sources.liveModelIds(adapterId));
+    return engineModelRejection(installed, targetId, await sources.liveModelIds(adapterId), provider.engineSentinelModels);
   } catch {
     return undefined;
   }

@@ -4,7 +4,7 @@ import type {
   HarnessScope
 } from '@zana-ai/zcc-domain/harness-adapter';
 import { createHash } from 'node:crypto';
-import { versionFloorDecision } from './version-floor.js';
+import { versionFloorDecision, type EngineFloors, type HarnessEngine } from './version-floor.js';
 import { engineExecutionEvidenceFor } from './evidence-registry.js';
 
 export interface ExecutionEvidenceFixture {
@@ -77,10 +77,11 @@ export function evaluateExecutionEvidence(
   }
   // An engine behind this family's binary (Grok Build behind cursor-agent) is held to that engine's own reviewed
   // evidence for the same target; a target with none has no floor and is refused.
-  const { grok } = engineExecutionEvidenceFor(target.id);
-  const floor = versionFloorDecision(
-    input.cliVersion, evidence.cliVersion, grok?.status === 'approved' ? { grok: grok.cliVersion } : {}
-  );
+  const engineFloors: EngineFloors = {};
+  for (const [engine, fixture] of Object.entries(engineExecutionEvidenceFor(target.id)) as [HarnessEngine, ExecutionEvidenceFixture][]) {
+    if (fixture.status === 'approved') engineFloors[engine] = fixture.cliVersion;
+  }
+  const floor = versionFloorDecision(input.cliVersion, evidence.cliVersion, engineFloors);
   if (!floor.ok) return { classification: 'unavailable', reason: floor.reason };
   if (!target.scopes.includes(input.scope) || !evidence.scopes.includes(input.scope)) {
     return { classification: 'unavailable', reason: 'scope mismatch' };

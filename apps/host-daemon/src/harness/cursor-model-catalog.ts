@@ -28,9 +28,10 @@ const EFFORT_TOKENS = [
 ] as const;
 const FAST_TAIL = '-fast';
 const THINKING_TOKEN = 'thinking';
-const cache = new ModelDiscoveryCache<HarnessModelTarget>();
-const idCache = new ModelDiscoveryCache<{ id: string }>();
-export const invalidateCursorModels = () => { cache.clear(); idCache.clear(); };
+// One `--list-models` spawn per binary: the raw stdout is cached once and both the folded catalog and the id list
+// are derived from it (an empty or failed listing is never cached, so it stays retryable).
+const listingCache = new ModelDiscoveryCache<string>();
+export const invalidateCursorModels = () => { listingCache.clear(); };
 
 /** Every model id a `--list-models` listing names (the catalog above folds effort variants; an explicit id may be any of them). */
 export function cursorModelIdsFromListOutput(stdout: string): readonly string[] {
@@ -94,14 +95,21 @@ function listModelsOutput(binary: string): Promise<string> {
   });
 }
 
+async function cachedListing(binary: string, cacheKey: string): Promise<string> {
+  const [stdout = ''] = await listingCache.discover(cacheKey, async () => {
+    const out = await listModelsOutput(binary);
+    return out ? [out] : [];
+  });
+  return stdout;
+}
+
 export async function discoverCursorModels(binary: string, cacheKey = binary): Promise<readonly HarnessModelTarget[]> {
-  return cache.discover(cacheKey, async () => cursorModelsFromListOutput(await listModelsOutput(binary)));
+  return cursorModelsFromListOutput(await cachedListing(binary, cacheKey));
 }
 
 /** All ids the binary lists (empty when the listing is unavailable). */
 export async function discoverCursorModelIds(binary: string, cacheKey = binary): Promise<readonly string[]> {
-  return (await idCache.discover(cacheKey, async () => cursorModelIdsFromListOutput(await listModelsOutput(binary)).map((id) => ({ id }))))
-    .map(({ id }) => id);
+  return cursorModelIdsFromListOutput(await cachedListing(binary, cacheKey));
 }
 
 function splitCursorVariant(id: string): { familyKey: string; effort: string | undefined } {
