@@ -115,6 +115,35 @@ describe('org-string-scan fork workflow (#1118)', () => {
     expect(script).toContain('refs/pull/${number}/head');
   });
 
+  it('posts nothing when the handoff artifact is missing, and never turns that into a pass', () => {
+    const steps = fork.jobs['scan-fork'].steps;
+    const check = steps.find((s) => s.run?.includes('org-string-scan-handoff'));
+    expect(check?.run).toContain('.expired == false');
+    expect(check?.run).toContain('present=false');
+    expect(check?.run).not.toMatch(/result=success|org-string-scan-report/);
+    const gate = "steps.handoff.outputs.present == 'true'";
+    const download = steps.find((s) => s.uses?.startsWith('actions/download-artifact'));
+    expect(download?.if).toBe(gate);
+    expect(steps.find((s) => s.run?.includes('Resolve') || s.run?.includes('handoff too large'))?.if).toBe(gate);
+    expect(steps.find((s) => s.run?.includes('org-string-scan.mjs'))?.if).toContain(gate);
+    const report = steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
+    expect(report?.if).toContain('always()');
+    expect(report?.if).toContain(gate);
+  });
+
+  it('still fails closed when the scan cannot run (missing patterns) or the download itself breaks', () => {
+    const script = runs(fork.jobs['scan-fork']);
+    expect(script).toContain('refusing to pass an unscanned PR');
+    expect(script).toMatch(/refusing to pass an unscanned PR[\s\S]*result=failure/);
+    const download = fork.jobs['scan-fork'].steps.find((s) => s.uses?.startsWith('actions/download-artifact')) as Step & { 'continue-on-error'?: boolean };
+    expect(download['continue-on-error']).toBeUndefined();
+  });
+
+  it('keeps the handoff artifact for 7 days so an older run can be re-run', () => {
+    const upload = pr.jobs['fork-handoff'].steps.find((s) => s.uses?.startsWith('actions/upload-artifact'));
+    expect(upload?.with?.['retention-days']).toBe(7);
+  });
+
   it('never interpolates event data into a shell script', () => {
     expect(runs(fork.jobs['scan-fork'])).not.toContain('${{');
   });
