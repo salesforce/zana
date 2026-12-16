@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ExecutionBoardProjection, InboxEntry } from '@zana-ai/zcc-domain/product';
 
-export type ExecutionInboxBlockerState = 'actionable' | 'queued' | 'resolved' | 'unknown';
+export type ExecutionInboxBlockerState = 'actionable' | 'queued' | 'closed' | 'resolved' | 'unknown';
 
 export function executionInboxBlockerState(
   entry: Pick<InboxEntry, 'blockerId'>,
@@ -12,6 +12,8 @@ export function executionInboxBlockerState(
   const blocker = execution.blockers?.find((candidate) => candidate.id === entry.blockerId);
   if (!blocker) return locallyAnswered ? 'queued' : 'unknown';
   if (blocker.resolved || blocker.deliveryState === 'DELIVERED') return 'resolved';
+  // A finished run never drains deliveries or takes an answer: an unresolved blocker on it is closed, not queued or actionable.
+  if (execution.state === 'COMPLETED' || execution.state === 'FAILED' || execution.state === 'STOPPED') return 'closed';
   if (blocker.deliveryState === 'PENDING' || blocker.deliveryState === 'LEASED') return 'queued';
   return 'actionable';
 }

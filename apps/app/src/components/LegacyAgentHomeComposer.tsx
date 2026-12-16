@@ -1,4 +1,5 @@
 import { product } from '../lib/product-client.js';
+import { descriptorsForProject, isHiddenFamily, shownHarnessId, withSupersededFamilies } from '../lib/harness-pickable.js';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowUp, Folder, Paperclip } from 'lucide-react';
@@ -179,7 +180,9 @@ export function LegacyAgentHomeComposer({
   // both surfaces show an identical, plain-named list. Non-opencode harnesses
   // have no role axis.
   const [roleTargetId, setRoleTargetId] = useComposerSetting<string | undefined>(session, 'cli.role', undefined);
-  const [descriptors, setDescriptors] = useState<HarnessAdapterDescriptor[]>([]);
+  const [rawDescriptors, setDescriptors] = useState<HarnessAdapterDescriptor[]>([]);
+  // A saved pick for a family the roster hides must resolve against the roster, so selection waits for its first load.
+  const [descriptorsLoaded, setDescriptorsLoaded] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -204,6 +207,8 @@ export function LegacyAgentHomeComposer({
   familyIdRef.current = familyId;
   selectionProvenanceRef.current = selectionProvenance;
   const project = pinnedProject ?? launchProjects.find((candidate) => candidate.id === projectId);
+  // The one-product presentation describes this host's binary: a remote project keeps the raw families.
+  const descriptors = useMemo(() => descriptorsForProject(rawDescriptors, project), [rawDescriptors, project?.remote]);
   const hosts = useHosts();
   const catalogScope = cliAgentCatalogScope(project, hosts);
   const executionHostId = catalogScope.executionHostId;
@@ -346,9 +351,11 @@ export function LegacyAgentHomeComposer({
     void product.harness.descriptors().then((next) => {
       if (generation !== descriptorGeneration.current) return;
       setDescriptors(next);
+      setDescriptorsLoaded(true);
     }).catch(() => {
       if (generation !== descriptorGeneration.current) return;
       setDescriptors([]);
+      setDescriptorsLoaded(true);
     });
   }, [harnessCursorEnabled, harnessCodexEnabled, harnessPiEnabled, harnessOpenCodeEnabled, harnessGrokEnabled, harnessMastracodeEnabled, harnessAfcodeEnabled]);
 
@@ -471,12 +478,12 @@ export function LegacyAgentHomeComposer({
   useEffect(() => {
     if (!projectId) return;
     const generation = ++selectionGeneration.current;
-    if (!catalogScope.ready) {
+    if (!catalogScope.ready || !descriptorsLoaded) {
       setSelectionState('loading');
       setSelectionMessage(null);
       return;
     }
-    const availableFamilyIds = cliAgentFamilyIdsFromCatalog(catalog.providers);
+    const availableFamilyIds = withSupersededFamilies(cliAgentFamilyIdsFromCatalog(catalog.providers), descriptors);
     const rememberedFamily = familyForThreadProviderId(rememberedProviderId() ?? '');
     const currentFamilyId = familyIdRef.current;
     const stickyFamilyId = selectionProvenanceRef.current === 'explicit' ? currentFamilyId : '';
@@ -519,7 +526,7 @@ export function LegacyAgentHomeComposer({
     if (!currentFamilyId && !kept) setSelectionState('loading');
     void product.harness.effectiveDefault(projectId).then((result: EffectiveHarnessDefaultResult) => {
       if (generation !== selectionGeneration.current) return;
-      const liveIds = cliAgentFamilyIdsFromCatalog(catalog.providers);
+      const liveIds = withSupersededFamilies(cliAgentFamilyIdsFromCatalog(catalog.providers), descriptors);
       const currentFamily = familyIdRef.current;
       const remembered = familyForThreadProviderId(rememberedProviderId() ?? '');
       const stickyFamily = selectionProvenanceRef.current === 'explicit' ? currentFamily : '';
@@ -578,7 +585,9 @@ export function LegacyAgentHomeComposer({
     harnessMastracodeEnabled,
     harnessAfcodeEnabled,
     catalogScope.ready,
-    catalog.providers
+    catalog.providers,
+    descriptors,
+    descriptorsLoaded
   ]);
 
   const spawnProfile = resolveCliAgentSpawnProfile({
@@ -591,7 +600,7 @@ export function LegacyAgentHomeComposer({
     ?? selectedHarness?.defaultProfileId
     ?? (familyId ? PROFILE_BY_FAMILY[familyId] : 'claude');
   const remoteHarnessReady = !project?.remote || (catalogScope.ready
-    && cliAgentFamilyIdsFromCatalog(catalog.providers).includes(familyId)
+    && withSupersededFamilies(cliAgentFamilyIdsFromCatalog(catalog.providers), descriptors).includes(familyId)
     && Boolean(catalogEntry));
   const canLaunch = Boolean(
     project
@@ -752,7 +761,8 @@ export function LegacyAgentHomeComposer({
     cliAgentCatalogProviders(catalog.providers),
     false,
     'claude-code'
-  ).filter((row) => !project?.remote || (catalogScope.ready && catalog.providers.some(provider => provider.id === row.id)))
+  ).filter((row) => !isHiddenFamily(familyForThreadProviderId(row.id) ?? '', descriptors))
+    .filter((row) => !project?.remote || (catalogScope.ready && catalog.providers.some(provider => provider.id === row.id)))
     .map((row) => ({ value: row.id, label: row.displayName }));
   const personaOptions = useMemo(
     () => [{ value: '', label: 'None' }, ...sortCatalogueByName(personas).map((persona) => ({ value: persona.id, label: persona.name }))],
@@ -836,7 +846,7 @@ export function LegacyAgentHomeComposer({
                 <ModelReasoningPicker
                   providerOptions={harnessProviderOptions}
                   selectedProviderId={
-                    (familyId && threadProviderIdForFamily(familyId)) || ''
+                    (familyId && threadProviderIdForFamily(shownHarnessId(familyId, descriptors))) || ''
                   }
                   onSelectedProviderChange={(nextProviderId) => {
                     const nextFamilyId = familyForThreadProviderId(nextProviderId);

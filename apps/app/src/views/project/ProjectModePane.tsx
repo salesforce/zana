@@ -165,6 +165,7 @@ export function ProjectModePane({
             {isTerminals ? (
               <TabBar
                 projectId={project.id}
+                remote={Boolean(project.remote)}
                 tabs={terminalTabs}
                 activeTabId={activeTab?.id}
                 onSelect={(id) => selectTab(project.id, id)}

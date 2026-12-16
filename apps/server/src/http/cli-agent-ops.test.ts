@@ -166,3 +166,27 @@ it.each([true, false])('awaits desktop model invalidation and reports failure (o
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('waits longer than the desktop launch deadline for term.create but not for other ops', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zcc-cli-ops-timeout-'));
+  const socketPath = join(dir, 's');
+  const server = createServer(socket => socket.once('data', () => socket.end('{"ok":true,"value":true}\n')));
+  await new Promise<void>(resolve => server.listen(socketPath, resolve));
+  writeFileSync(join(dir, 'control.token'), JSON.stringify({ token: 't', nonce: 'n', socket: socketPath }));
+  const delays: number[] = [];
+  const native = globalThis.setTimeout;
+  const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+    if (typeof args[1] === 'number' && args[1] >= 20_000) delays.push(args[1]);
+    return native(...args);
+  }) as typeof setTimeout);
+  try {
+    const ops = createCliAgentOpsViaControl(dir);
+    await ops.create({ projectId: 'p', profile: 'opencode' } as any);
+    await ops.get('s1');
+    expect(delays).toEqual([40_000, 20_000]);
+  } finally {
+    spy.mockRestore();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

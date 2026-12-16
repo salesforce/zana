@@ -1,3 +1,5 @@
+import { useHarnessDescriptors } from '../hooks/useHarnessDescriptors.js';
+import { descriptorsForProject } from '../lib/harness-pickable.js';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Kanban, KanbanColumn } from '@zana-ai/zcc-ui/kanban';
@@ -825,6 +827,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
   const dismissedWorkerExits = useUi((s) => s.dismissedWorkerExits);
   const dismissWorkerExit = useUi((s) => s.dismissWorkerExit);
   const projects = useData((s) => s.projects);
+  const rawHarnessDescriptors = useHarnessDescriptors();
   const projectOrder = useMemo(() => sortProjectsForDisplay(projects).map((project) => project.id), [projects]);
   // Schedules, indexed by the session ids they've fired, so a scheduled card
   // can surface its next-run countdown. Memoized off the raw list so the 1s
@@ -1037,6 +1040,7 @@ export function AgentBoardLanes({ cards, activeId, onInspect, showProject, mobil
     const location = sessionLocation(c.modernThread?.hostId ?? t.hostId, projects.find(project => project.id === c.projectId), hosts);
     const subtitle = agentCardRuntimeLabel({
       profile: t.profile,
+      descriptors: descriptorsForProject(rawHarnessDescriptors, { remote: location.remote || Boolean(c.projectRemote) || undefined }),
       personaName: persona?.name,
       remote: location.remote || Boolean(c.projectRemote),
       remoteToolProxy: Boolean(t.remoteToolProxy),

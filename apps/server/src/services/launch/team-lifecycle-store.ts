@@ -833,6 +833,42 @@ export function createTeamLifecycleStore(opts: TeamLifecycleStoreOptions) {
     });
   }
 
+  /**
+   * Operator-forced end of a cancellation that cannot be verified (#1180). Every worker still short of terminal is
+   * marked canceled, its capacity released and its binding closed, and the record lands `canceled`. Only a fenced
+   * (`cancel-pending`/`canceled`) record is touched, so a live launch can never be force-ended. Returns the
+   * session ids that were abandoned without runtime evidence, so the caller can report them. Nothing is deleted:
+   * threads, worktrees and history stay as they are.
+   */
+  async function abandonWorkers(recordId: string): Promise<{
+    record: TeamLifecycleRecord; releasedAuthorizationIds: string[]; abandonedSessionIds: string[];
+  }> {
+    const safeRecordId = boundedString(recordId, 'record id');
+    return runExclusive(async () => {
+      const snapshot = readState();
+      const record = snapshot.state.records.find((candidate) => candidate.id === safeRecordId);
+      if (!record) throw new Error(`unknown team lifecycle record "${safeRecordId}"`);
+      const releasedAuthorizationIds: string[] = [];
+      const abandonedSessionIds: string[] = [];
+      if (record.state !== 'cancel-pending') return { record: clone(record), releasedAuthorizationIds, abandonedSessionIds };
+      for (const worker of record.workers) {
+        if (!terminalProcesses.has(worker.process) && worker.sessionId !== undefined) abandonedSessionIds.push(worker.sessionId);
+        if (terminalProcesses.has(worker.process) && worker.capacityReleased) continue;
+        if (!terminalProcesses.has(worker.process)) worker.process = 'canceled';
+        if (worker.transport === 'MODERN') worker.bindingState = 'TERMINAL';
+        if (!worker.capacityReleased) {
+          worker.capacityReleased = true;
+          releasedAuthorizationIds.push(worker.authorizationId);
+        }
+      }
+      record.state = 'canceled';
+      record.revision += 1;
+      record.updatedAt = now();
+      persist(snapshot.state, snapshot.hash);
+      return { record: clone(record), releasedAuthorizationIds, abandonedSessionIds };
+    });
+  }
+
   async function workerMaySpawn(recordId: string, slotId: string): Promise<boolean> {
     const safeRecordId = boundedString(recordId, 'record id');
     const safeSlotId = boundedString(slotId, 'slot id');
@@ -1156,7 +1192,7 @@ export function createTeamLifecycleStore(opts: TeamLifecycleStoreOptions) {
     });
   }
 
-  return { claim, complete, setLaunchResult, addWorker, addDeferredWorker, neverStartedSlotsSync, claimDeferredSpawn, reopenDeferredSpawn, failDeferredSeat, bindDeferredWorker, detachWorkerForRecycle, reopenExitedWorker, recordUnitDelivered, updateWorker, finishSessionlessWorkers, workerMaySpawn, launchIsClosing, claimWorkerRunning,
+  return { claim, complete, setLaunchResult, addWorker, addDeferredWorker, neverStartedSlotsSync, claimDeferredSpawn, reopenDeferredSpawn, failDeferredSeat, bindDeferredWorker, detachWorkerForRecycle, reopenExitedWorker, recordUnitDelivered, updateWorker, finishSessionlessWorkers, abandonWorkers, workerMaySpawn, launchIsClosing, claimWorkerRunning,
     reserveModernWorker, acknowledgeModernWorker, markModernWorkerUncertain, modernWorkerMayClose, reconcileModernWorkers,
     fenceCancel: cancel, cancel, reconcileStartup, list, get, findRequest, findModernWorkerBinding };
 }
@@ -1282,13 +1318,15 @@ export function createTeamLifecycleIntegration(opts: TeamLifecycleIntegrationOpt
     async cancelTeamLaunch(
       callerPrincipalId: string,
       launchRequestId: string,
-      cancelOpts?: { retainOrchestrator?: boolean }
+      cancelOpts?: { retainOrchestrator?: boolean; force?: boolean }
     ) {
       // Write the closing marker before queueing behind other lifecycle work, so no spawn path can commit a
       // session while this cancellation waits its turn. The serialized body fences again (idempotent).
       const early = (await opts.store.list()).find((candidate) =>
         candidate.callerPrincipalId === callerPrincipalId && candidate.launchRequestId === launchRequestId
       );
+      // Whether a previous cancel already left this launch cancel-pending (read before this call fences it).
+      const priorCancelPending = early?.state === 'cancel-pending';
       if (early?.state === 'active') {
         const fenced = await opts.store.fenceCancel(early.id);
         track(fenced);
@@ -1330,7 +1368,15 @@ export function createTeamLifecycleIntegration(opts: TeamLifecycleIntegrationOpt
           const alreadyClosing = closeRequested.has(worker.sessionId);
           const isModern = (worker.transport ?? 'CLI') === 'MODERN';
           if (isModern) {
-            if (alreadyClosing) { pendingSessionIds.push(worker.sessionId); continue; }
+            if (alreadyClosing) {
+              // A forced stop gives a thread whose earlier close never confirmed one more close attempt before the
+              // worker is abandoned. The outcome is best effort: it stays pending and is abandoned either way.
+              if (cancelOpts?.force === true && worker.threadId && worker.generation !== undefined) {
+                try { await opts.closeModernThread?.(worker.threadId, worker.projectId, worker.generation); } catch { /* abandoned below */ }
+              }
+              pendingSessionIds.push(worker.sessionId);
+              continue;
+            }
             if (!worker.threadId || worker.generation === undefined
               || !await opts.store.modernWorkerMayClose(record.id, worker.slotId, worker.generation, worker.threadId)) {
               pendingSessionIds.push(worker.sessionId);
@@ -1376,11 +1422,29 @@ export function createTeamLifecycleIntegration(opts: TeamLifecycleIntegrationOpt
           for (const authorizationId of finished.releasedAuthorizationIds) opts.releaseCapacity(authorizationId);
           track(finished.record);
         }
+        // Operator-forced end (#1180): a close that cannot be verified would otherwise leave the run unstoppable.
+        // The launch is already fenced above, so abandoning stays safe; each abandoned session is reported, never hidden.
+        // A launch an earlier cancel already left `cancel-pending` that still has not finished (even with no pending
+        // session ids, e.g. closes acknowledged but exits never seen) is abandoned too, or a forced stop could never end it.
+        // A launch first fenced by this very call keeps the normal wait for the exits it just requested.
+        const stillPending = pendingSessionIds.length > 0
+          || (priorCancelPending && (await opts.store.get(record.id))?.state === 'cancel-pending');
+        const forced = cancelOpts?.force === true && stillPending;
+        let abandonedSessionIds: string[] | undefined;
+        if (forced && !retainOrchestrator) {
+          const abandoned = await opts.store.abandonWorkers(record.id);
+          for (const authorizationId of abandoned.releasedAuthorizationIds) opts.releaseCapacity(authorizationId);
+          for (const sessionId of abandoned.abandonedSessionIds) closeRequested.delete(sessionId);
+          track(abandoned.record);
+          abandonedSessionIds = abandoned.abandonedSessionIds;
+          pendingSessionIds.length = 0;
+        }
         const current = await opts.store.get(record.id);
         return {
           ok: true as const,
           canceledSessionIds,
           pendingSessionIds,
+          ...(abandonedSessionIds ? { abandonedSessionIds } : {}),
           lifecycleState: current?.state === 'canceled' ? 'canceled' as const : 'cancel-pending' as const
         };
       });

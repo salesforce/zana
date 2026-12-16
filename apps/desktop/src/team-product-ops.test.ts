@@ -227,6 +227,9 @@ describe('createTeamProductOps', () => {
       respondToBlocker: vi.fn()
     });
     await expect(ops.stop('ex-1')).resolves.toMatchObject({ ok: true, value: { kind: 'job', state: 'STOPPED' } });
+    expect(stopJob).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), 'ex-1', expect.any(Number));
+    await expect(ops.stop('ex-1', undefined, undefined, { force: true })).resolves.toMatchObject({ ok: true });
+    expect(stopJob).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), 'ex-1', expect.any(Number), { force: true });
   });
 
   it('returns reconciled status and distinguishes a missing open blocker', async () => {

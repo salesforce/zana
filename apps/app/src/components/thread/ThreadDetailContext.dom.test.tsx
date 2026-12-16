@@ -133,3 +133,18 @@ describe('balanced thread metadata', () => {
     expect(drag).not.toHaveBeenCalled();
   });
 });
+
+describe('presented provider name', () => {
+  it('shows the presented label in place of the registered provider name, and the registered one without it', () => {
+    const cursor = { ...agent, providerId: 'cursor', model: 'grok-4.6' };
+    const identity = (container: HTMLElement) => container.querySelector('.thread-context-identity')!;
+    const { container, rerender } = render(<ThreadDetailContext agent={{ ...cursor, providerLabel: 'Grok Build' }} />);
+    expect(identity(container).textContent).toMatch(/^Grok Build · /);
+    expect(trigger().getAttribute('title')).toMatch(/^Grok Build · .* — Thread context$/);
+    fireEvent.click(trigger());
+    expect(within(dialog()).getByText('Grok Build')).toBeTruthy();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Close thread context' }));
+    rerender(<ThreadDetailContext agent={cursor} />);
+    expect(identity(container).textContent).not.toMatch(/Grok Build/);
+  });
+});

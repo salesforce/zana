@@ -6,6 +6,9 @@ import {
   OpenCodeProvider,
   classifyOpenCodePaneCommand,
   enrichOpenCodeAgentDescriptors,
+  openCodeDebugConcurrency,
+  runOpenCodeAgentDiscovery,
+  runOpenCodeRoleDiscovery,
   parseOpenCodeAgentDescriptors,
   parseOpenCodeAgentDebugOutput,
   parseOpenCodeAgentDiscoveryOutput,
@@ -16,7 +19,7 @@ import { withLiveModelTargets } from '../launch-provider.js';
 import { resolveModelTarget } from '../target-resolution.js';
 import type { AppConfig, ProjectRemote } from '@zana-ai/zcc-domain/product';
 import { shellQuote, shellQuoteArgv } from '../shell-quote.js';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -149,7 +152,7 @@ describe('parseOpenCodeAgentDescriptors', () => {
       { id: 'visible-primary', label: 'visible-primary', mode: 'primary', hidden: false, directLaunchAllowed: true },
       { id: 'visible-all', label: 'visible-all', mode: 'all', hidden: false, directLaunchAllowed: true },
       { id: 'worker', label: 'worker', mode: 'subagent', hidden: false, directLaunchAllowed: false }
-    ], loadDebug);
+    ], loadDebug, 2);
     await vi.waitFor(() => expect(loadDebug).toHaveBeenCalledTimes(2));
     expect(peak).toBe(2);
     release.splice(0).forEach((done) => done());
@@ -163,6 +166,207 @@ describe('parseOpenCodeAgentDescriptors', () => {
       { id: 'worker', label: 'worker', mode: 'subagent', hidden: false, directLaunchAllowed: false }
     ]);
     expect(loadDebug).not.toHaveBeenCalledWith('worker');
+  });
+
+  it('scales debug concurrency with cores inside [2, 4]', () => {
+    expect([1, 4, 8].map((cores) => openCodeDebugConcurrency(cores))).toEqual([2, 2, 2]);
+    expect([12, 16, 64].map((cores) => openCodeDebugConcurrency(cores))).toEqual([3, 4, 4]);
+  });
+
+  it('uses the scaled default concurrency when none is passed', async () => {
+    let active = 0;
+    let peak = 0;
+    const descriptors = Array.from({ length: 12 }, (_, i) => ({
+      id: `a${i}`, label: `a${i}`, mode: 'primary' as const, hidden: false, directLaunchAllowed: true
+    }));
+    await enrichOpenCodeAgentDescriptors(descriptors, async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      return '{"hidden": false}';
+    });
+    expect(peak).toBe(openCodeDebugConcurrency());
+  });
+
+  describe.skipIf(process.platform === 'win32')('discovery budget (real child processes)', () => {
+    const makeBin = (debugBody: string) => {
+      const dir = mkdtempSync(join(tmpdir(), 'zcc-oc-budget-'));
+      const bin = join(dir, 'opencode');
+      writeFileSync(bin, `#!/bin/sh
+if [ "$1" = "agent" ]; then printf 'build (primary)\nplan (primary)\nworker (subagent)\n'; exit 0; fi
+${debugBody}
+`);
+      chmodSync(bin, 0o755);
+      return { dir, bin };
+    };
+
+    it('resolves every primary agent within budget', async () => {
+      const { dir, bin } = makeBin(`printf '{"name":"%s","hidden":%s,\n  "permission": []}' "$3" "$([ "$3" = plan ] && echo true || echo false)"`);
+      try {
+        const out = await runOpenCodeAgentDiscovery(bin, dir, 5_000);
+        expect(out.map(({ id, hidden, directLaunchAllowed }) => [id, hidden, directLaunchAllowed])).toEqual([
+          ['build', false, true], ['plan', true, false], ['worker', false, false]
+        ]);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+
+    it('fails typed (debug-failed) instead of overrunning when debug commands outlast the budget', async () => {
+      const { dir, bin } = makeBin('exec sleep 30');
+      const started = Date.now();
+      try {
+        // Generous budget: the instant `agent list` must always finish inside it, so
+        // only the hung debug phase can trip the typed failure (never a loaded host).
+        await expect(runOpenCodeAgentDiscovery(bin, dir, 3_000)).rejects.toMatchObject({ code: 'debug-failed' });
+        expect(Date.now() - started).toBeLessThan(15_000);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+
+    it('fails typed (list-failed) when `agent list` itself hangs past the budget', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'zcc-oc-list-'));
+      const bin = join(dir, 'opencode');
+      writeFileSync(bin, '#!/bin/sh\nexec sleep 30\n');
+      chmodSync(bin, 0o755);
+      const started = Date.now();
+      try {
+        const error = await runOpenCodeAgentDiscovery(bin, dir, 400).catch((cause) => cause);
+        expect(error).toBeInstanceOf(OpenCodeAgentDiscoveryError);
+        expect(error).toMatchObject({ code: 'list-failed' });
+        expect(error.agentId).toBeUndefined();
+        expect(Date.now() - started).toBeLessThan(15_000);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+
+    it('types every `agent list` failure mode as list-failed', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'zcc-oc-list-'));
+      const script = (name: string, body: string) => {
+        const bin = join(dir, name);
+        writeFileSync(bin, `#!/bin/sh\n${body}\n`);
+        chmodSync(bin, 0o755);
+        return bin;
+      };
+      try {
+        for (const bin of [
+          join(dir, 'does-not-exist'),
+          script('exit1', 'exit 1'),
+          script('garbage', 'echo "totally unrecognized output"')
+        ]) {
+          await expect(runOpenCodeAgentDiscovery(bin, dir, 5_000)).rejects.toMatchObject({ code: 'list-failed' });
+          await expect(runOpenCodeRoleDiscovery(bin, dir, 'build', 5_000)).rejects.toMatchObject({ code: 'list-failed' });
+        }
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+
+    describe('single-role resolution (launch path)', () => {
+      const debugJson = `printf '{"name":"%s","hidden":%s,\n  "permission": []}' "$3" "$([ "$3" = secret ] && echo true || echo false)"`;
+      const withBin = async (debugBody: string, run: (bin: string, dir: string) => Promise<void>, listBody?: string) => {
+        const { dir, bin } = makeBin(debugBody);
+        if (listBody) {
+          writeFileSync(bin, `#!/bin/sh
+if [ "$1" = "agent" ]; then ${listBody}; fi
+${debugBody}
+`);
+        }
+        try { await run(bin, dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+      };
+
+      it('resolves a visible primary role with one debug call and never touches other agents', async () => {
+        await withBin(`echo "$3" >> "$(dirname "$0")/debug.log"; ${debugJson}`, async (bin, dir) => {
+          const out = await runOpenCodeRoleDiscovery(bin, dir, 'build', 5_000);
+          expect(out).toEqual([{ id: 'build', label: 'build', mode: 'primary', hidden: false, directLaunchAllowed: true }]);
+          expect(readFileSync(join(dir, 'debug.log'), 'utf8').trim().split('\n')).toEqual(['build']);
+        });
+      });
+
+      it('marks a hidden primary as not directly launchable', async () => {
+        await withBin(debugJson, async (bin, dir) => {
+          const out = await runOpenCodeRoleDiscovery(bin, dir, 'secret', 5_000);
+          expect(out).toEqual([{ id: 'secret', label: 'secret', mode: 'primary', hidden: true, directLaunchAllowed: false }]);
+        }, `printf 'secret (primary)\\n'; exit 0`);
+      });
+
+      it('returns the subagent descriptor (not launchable) even though the speculative debug fails', async () => {
+        await withBin('exit 1', async (bin, dir) => {
+          const out = await runOpenCodeRoleDiscovery(bin, dir, 'worker', 5_000);
+          expect(out).toEqual([{ id: 'worker', label: 'worker', mode: 'subagent', hidden: false, directLaunchAllowed: false }]);
+        });
+      });
+
+      it('returns nothing for an unknown role; its failed speculative debug is not an error', async () => {
+        await withBin('exit 1', async (bin, dir) => {
+          expect(await runOpenCodeRoleDiscovery(bin, dir, 'nope', 5_000)).toEqual([]);
+        });
+      });
+
+      it('never spawns for an id that is not a plain agent id (flag injection)', async () => {
+        await withBin(`touch "$(dirname "$0")/spawned"; exit 1`, async (bin, dir) => {
+          for (const id of ['--help', '-x', '', 'a b', 'a;b', '../x', 'x'.repeat(300)]) {
+            expect(await runOpenCodeRoleDiscovery(bin, dir, id, 5_000)).toEqual([]);
+          }
+          expect(existsSync(join(dir, 'spawned'))).toBe(false);
+        }, `touch "$(dirname "$0")/spawned"; exit 1`);
+      });
+
+      it('types a failing debug as debug-failed and bad metadata as invalid-debug-metadata with the role id', async () => {
+        await withBin('exit 3', async (bin, dir) => {
+          await expect(runOpenCodeRoleDiscovery(bin, dir, 'build', 5_000))
+            .rejects.toMatchObject({ code: 'debug-failed', agentId: 'build' });
+        });
+        await withBin('echo not-json', async (bin, dir) => {
+          await expect(runOpenCodeRoleDiscovery(bin, dir, 'build', 5_000))
+            .rejects.toMatchObject({ code: 'invalid-debug-metadata', agentId: 'build' });
+        });
+      });
+
+      it('runs `agent list` and `debug agent <id>` concurrently (one CLI call of latency, not two)', async () => {
+        // List refuses to answer until debug has started, so it only passes when the
+        // two overlap; sequential execution would fail the list typed.
+        await withBin(`touch "$(dirname "$0")/debug-started"; ${debugJson}`, async (bin, dir) => {
+          const out = await runOpenCodeRoleDiscovery(bin, dir, 'build', 10_000);
+          expect(out.map(({ id }) => id)).toEqual(['build']);
+        }, `i=0; while [ ! -e "$(dirname "$0")/debug-started" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; [ -e "$(dirname "$0")/debug-started" ] || exit 9; printf 'build (primary)\\n'; exit 0`);
+      });
+
+      it('fails typed (debug-failed) when only the debug phase outlasts the budget', async () => {
+        await withBin('exec sleep 30', async (bin, dir) => {
+          await expect(runOpenCodeRoleDiscovery(bin, dir, 'build', 3_000)).rejects.toMatchObject({ code: 'debug-failed', agentId: 'build' });
+        });
+      });
+
+      it('provider.discoverRoleTargets({ roleId }) returns only that role and scopes its cache per cwd + role', async () => {
+        await withBin(`echo "$3" >> "$(dirname "$0")/debug.log"; ${debugJson}`, async (bin, dir) => {
+          const config = { ...CONFIG, opencodeBinary: bin, nativeAgentDiscoveryEnabled: true };
+          const provider = new OpenCodeProvider();
+          expect(await provider.discoverRoleTargets({ cwd: dir, config, roleId: 'build' })).toEqual([
+            { id: 'build', label: 'build', scope: ['local', 'remote'] }
+          ]);
+          expect(await provider.discoverRoleTargets({ cwd: dir, config, roleId: 'secret' })).toEqual([]);
+          expect(await provider.discoverRoleTargets({ cwd: dir, config, roleId: 'worker' })).toEqual([]);
+          // cached: a second lookup must not spawn debug for it again
+          await provider.discoverRoleTargets({ cwd: dir, config, roleId: 'build' });
+          const calls = readFileSync(join(dir, 'debug.log'), 'utf8').trim().split('\n');
+          expect(calls.filter((id) => id === 'build')).toHaveLength(1);
+          // a completed FULL catalog answers later role lookups with no new CLI call
+          const full = await provider.discoverAgentDescriptors({ cwd: dir, config });
+          expect(full.status).toBe('success');
+          const before = readFileSync(join(dir, 'debug.log'), 'utf8');
+          expect(await provider.discoverRoleTargets({ cwd: dir, config, roleId: 'plan' })).toEqual([
+            { id: 'plan', label: 'plan', scope: ['local', 'remote'] }
+          ]);
+          expect(await provider.discoverRoleTargets({ cwd: dir, config, roleId: 'nope' })).toEqual([]);
+          expect(readFileSync(join(dir, 'debug.log'), 'utf8')).toBe(before);
+        }, `printf 'build (primary)\\nplan (primary)\\nsecret (primary)\\nworker (subagent)\\n'; exit 0`);
+      });
+
+      it('falls back to static roles when single-role discovery fails', async () => {
+        await withBin('exit 3', async (bin, dir) => {
+          const provider = new OpenCodeProvider();
+          const config = { ...CONFIG, opencodeBinary: bin, nativeAgentDiscoveryEnabled: true };
+          expect(await provider.discoverRoleTargets({ cwd: dir, config, roleId: 'build' }))
+            .toEqual(provider.adapter.descriptor.targets?.roles ?? []);
+        });
+      });
+    });
   });
 
   it('fails enrichment closed when any primary debug command fails', async () => {
@@ -239,6 +443,121 @@ describe('parseOpenCodeAgentDescriptors', () => {
     }
     await expect(new ThrowingOpenCodeProvider().discoverRoleTargets({ cwd: '/repo', config: CONFIG }))
       .resolves.toEqual(new ThrowingOpenCodeProvider().adapter.descriptor.targets?.roles);
+  });
+});
+
+describe('OpenCodeAgentDiscoveryCache role scope', () => {
+  const d = (id: string) => ({ id, label: id, mode: 'primary' as const, hidden: false, directLaunchAllowed: true });
+  it('caches per (command, cwd, role) apart from the full catalog and exposes only completed full entries via peek', async () => {
+    const cache = new OpenCodeAgentDiscoveryCache();
+    const role = vi.fn(async () => [d('build')]);
+    expect(await cache.discover('oc', '/p', role, {}, 'build')).toEqual([d('build')]);
+    await cache.discover('oc', '/p', role, {}, 'build');
+    expect(role).toHaveBeenCalledTimes(1);
+    expect(cache.peek('oc', '/p')).toBeUndefined();
+    await cache.discover('oc', '/p', role, {}, 'plan');
+    expect(role).toHaveBeenCalledTimes(2);
+    const full = vi.fn(async () => [d('build'), d('plan')]);
+    await cache.discover('oc', '/p', full);
+    expect(cache.peek('oc', '/p')).toEqual([d('build'), d('plan')]);
+    expect(cache.peek('oc', '/other')).toBeUndefined();
+  });
+
+  it('expires peek with the entry TTL', async () => {
+    let now = 0;
+    const cache = new OpenCodeAgentDiscoveryCache(1_000, 8, () => now);
+    await cache.discover('oc', '/p', async () => [d('build')]);
+    expect(cache.peek('oc', '/p')).toEqual([d('build')]);
+    now = 2_000;
+    expect(cache.peek('oc', '/p')).toBeUndefined();
+  });
+
+  it('a full refresh drops that cwd\'s scoped entries but not another cwd\'s', async () => {
+    const cache = new OpenCodeAgentDiscoveryCache();
+    const a = vi.fn(async () => [d('build')]);
+    const b = vi.fn(async () => [d('build')]);
+    await cache.discover('oc', '/p', a, {}, 'build');
+    await cache.discover('oc', '/q', b, {}, 'build');
+    await cache.discover('oc', '/p', async () => [d('build'), d('x')], { bypassCache: true });
+    await cache.discover('oc', '/p', a, {}, 'build');
+    await cache.discover('oc', '/q', b, {}, 'build');
+    expect(a).toHaveBeenCalledTimes(2);
+    expect(b).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OpenCodeAgentDiscoveryCache role failure memory', () => {
+  const d = (id: string) => ({ id, label: id, mode: 'primary' as const, hidden: false, directLaunchAllowed: true });
+  it('replays a role failure to the next caller without re-running the CLI, until the TTL lapses', async () => {
+    let now = 0;
+    const cache = new OpenCodeAgentDiscoveryCache(Infinity, 8, () => now, 2, 128, 30_000);
+    const boom = new Error('budget exhausted');
+    const load = vi.fn().mockRejectedValueOnce(boom).mockResolvedValue([d('build')]);
+    await expect(cache.discover('oc', '/p', load, {}, 'build')).rejects.toBe(boom);
+    await expect(cache.discover('oc', '/p', load, {}, 'build')).rejects.toBe(boom);
+    expect(load).toHaveBeenCalledTimes(1);
+    // another role and another cwd are independent
+    await expect(cache.discover('oc', '/p', async () => [d('plan')], {}, 'plan')).resolves.toEqual([d('plan')]);
+    await expect(cache.discover('oc', '/q', async () => [d('build')], {}, 'build')).resolves.toEqual([d('build')]);
+    now = 30_001;
+    await expect(cache.discover('oc', '/p', load, {}, 'build')).resolves.toEqual([d('build')]);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one in-flight role discovery between concurrent preflight and re-check, and both see the same failure', async () => {
+    const cache = new OpenCodeAgentDiscoveryCache();
+    let reject!: (e: Error) => void;
+    const load = vi.fn(() => new Promise<never>((_, r) => { reject = r; }));
+    const a = cache.discover('oc', '/p', load, {}, 'build');
+    const b = cache.discover('oc', '/p', load, {}, 'build');
+    expect(load).toHaveBeenCalledTimes(1);
+    const err = new Error('slow');
+    reject(err);
+    await expect(a).rejects.toBe(err);
+    await expect(b).rejects.toBe(err);
+    await expect(cache.discover('oc', '/p', load, {}, 'build')).rejects.toBe(err);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('explicit refresh and clearFailures drop remembered failures; full catalog failures are not remembered', async () => {
+    const cache = new OpenCodeAgentDiscoveryCache();
+    const load = vi.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValue([d('build')]);
+    await expect(cache.discover('oc', '/p', load, {}, 'build')).rejects.toThrow('x');
+    await expect(cache.discover('oc', '/p', load, { bypassCache: true }, 'build')).resolves.toEqual([d('build')]);
+
+    const again = vi.fn().mockRejectedValueOnce(new Error('y')).mockResolvedValue([d('build')]);
+    await expect(cache.discover('oc', '/r', again, {}, 'plan')).rejects.toThrow('y');
+    cache.clearFailures();
+    await expect(cache.discover('oc', '/r', again, {}, 'plan')).resolves.toEqual([d('build')]);
+
+    const full = vi.fn().mockRejectedValueOnce(new Error('z')).mockResolvedValue([]);
+    await expect(cache.discover('oc', '/s', full)).rejects.toThrow('z');
+    await expect(cache.discover('oc', '/s', full)).resolves.toEqual([]);
+
+    const fullFail = vi.fn().mockRejectedValue(new Error('w'));
+    await expect(cache.discover('oc', '/t', fullFail, {}, 'build')).rejects.toThrow('w');
+    await expect(cache.discover('oc', '/t', async () => [d('x')], { bypassCache: true })).resolves.toEqual([d('x')]);
+    await expect(cache.discover('oc', '/t', async () => [d('build')], {}, 'build')).resolves.toEqual([d('build')]);
+  });
+
+  it('bounds the failure map and does not remember a queue-full rejection', async () => {
+    const cache = new OpenCodeAgentDiscoveryCache(Infinity, 8, () => 0, 2, 128, 30_000, 2);
+    const fail = vi.fn().mockRejectedValue(new Error('f'));
+    for (const cwd of ['/1', '/2', '/3']) await expect(cache.discover('oc', cwd, fail, {}, 'build')).rejects.toThrow('f');
+    expect(fail).toHaveBeenCalledTimes(3);
+    await expect(cache.discover('oc', '/1', fail, {}, 'build')).rejects.toThrow('f'); // evicted: re-run
+    expect(fail).toHaveBeenCalledTimes(4);
+    await expect(cache.discover('oc', '/3', fail, {}, 'build')).rejects.toThrow('f'); // retained: replay
+    expect(fail).toHaveBeenCalledTimes(4);
+
+    const tiny = new OpenCodeAgentDiscoveryCache(Infinity, 8, () => 0, 1, 0);
+    let release!: () => void;
+    const hold = tiny.discover('oc', '/h', () => new Promise((r) => { release = () => r([]); }), {}, 'build');
+    await expect(tiny.discover('oc', '/h2', async () => [], {}, 'build')).rejects.toThrow('queue is full');
+    const ok = vi.fn(async () => [d('build')]);
+    release();
+    await hold;
+    await expect(tiny.discover('oc', '/h2', ok, {}, 'build')).resolves.toEqual([d('build')]);
   });
 });
 
@@ -847,6 +1166,47 @@ describe('OpenCodeProvider.discoverModelTargets', () => {
   it('returns undefined when the CLI exits non-zero without inventing models', async () => {
     const bin = fakeBinary('echo "boom" >&2\nexit 1');
     const cfg: AppConfig = { ...CONFIG, opencodeBinary: bin };
+    await expect(p.discoverModelTargets({ cwd: tmpdir(), config: cfg })).resolves.toBeUndefined();
+  });
+
+  it('remembers a failed probe so preflight and commit agree and the timeout is paid once', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcc-oc-flaky-'));
+    scripts.push(dir);
+    const marker = join(dir, 'seen');
+    // Fails the first run, would succeed on any later run.
+    const bin = fakeBinary(`if [ ! -e "${marker}" ]; then : > "${marker}"; exit 1; fi\nprintf "custom/retry-a\\n"`);
+    const cfg: AppConfig = { ...CONFIG, opencodeBinary: bin };
+    const input = { cwd: dir, config: cfg };
+    await expect(p.discoverModelTargets(input)).resolves.toBeUndefined();
+    // Commit-time re-check inside the TTL: same answer, no second probe.
+    await expect(p.discoverModelTargets(input)).resolves.toBeUndefined();
+    expect(existsSync(marker)).toBe(true);
+    // Invalidation drops the failure record; the next probe sees the healthy CLI.
+    invalidateOpenCodeModels();
+    await expect(p.discoverModelTargets(input)).resolves.toEqual(['custom/retry-a']);
+  });
+
+  it('re-probes once the failure record expires', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zcc-oc-expire-'));
+    scripts.push(dir);
+    const marker = join(dir, 'seen');
+    const bin = fakeBinary(`if [ ! -e "${marker}" ]; then : > "${marker}"; exit 1; fi\nprintf "custom/after-ttl\\n"`);
+    const input = { cwd: dir, config: { ...CONFIG, opencodeBinary: bin } as AppConfig };
+    const now = Date.now();
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      await expect(p.discoverModelTargets(input)).resolves.toBeUndefined();
+      spy.mockReturnValue(now + 31_000);
+      await expect(p.discoverModelTargets(input)).resolves.toEqual(['custom/after-ttl']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('caches an empty parse as a failure, then reports undefined', async () => {
+    const bin = fakeBinary('printf "nothing usable\\n"');
+    const cfg: AppConfig = { ...CONFIG, opencodeBinary: bin };
+    await expect(p.discoverModelTargets({ cwd: tmpdir(), config: cfg })).resolves.toBeUndefined();
     await expect(p.discoverModelTargets({ cwd: tmpdir(), config: cfg })).resolves.toBeUndefined();
   });
 

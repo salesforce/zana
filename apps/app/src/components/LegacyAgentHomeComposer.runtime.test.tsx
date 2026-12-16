@@ -182,6 +182,7 @@ describe('CLI Agent project-owned discovery', () => {
     render(composer(h.projects[1]));
     await waitFor(() => expect(screen.getByTestId('selected-provider').textContent).toBe('codex'));
     expect(h.effectiveDefault).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch agent' }).hasAttribute('disabled')).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Launch agent' }));
     await waitFor(() => expect(h.createTerminal).toHaveBeenCalledWith('remote', 'codex', 80, 24, expect.objectContaining({ hostId: 'primary-host' })));
   });
@@ -208,6 +209,38 @@ describe('CLI Agent project-owned discovery', () => {
     expect(screen.getByTestId('selected-provider').textContent).toBe('codex');
     fireEvent.click(screen.getByRole('button', { name: 'Launch agent' }));
     await waitFor(() => expect(h.createTerminal).toHaveBeenCalledWith('local', 'codex', 80, 24, expect.objectContaining({ hostId: 'primary-host' })));
+  });
+
+  it('shows a saved Cursor pick as Grok Build, hides the Cursor entry, and still launches Cursor', async () => {
+    h.catalog = catalog(['acp-grok', 'codex']);
+    h.remembered = 'acp-cursor';
+    h.descriptors = [
+      { id: 'cursor', label: 'Cursor', defaultProfileId: 'cursor', supersededBy: 'grok', profiles: [], targets: { models: [] } },
+      { id: 'grok', label: 'Grok Build', defaultProfileId: 'grok', profiles: [], targets: { models: [] } },
+      { id: 'codex', label: 'Codex', defaultProfileId: 'codex', profiles: [], targets: { models: [] } }
+    ] as unknown as HarnessAdapterDescriptor[];
+    render(composer(h.projects[0]));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch agent' }).hasAttribute('disabled')).toBe(false));
+    expect(screen.getByTestId('selected-provider').textContent).toBe('acp-grok');
+    expect(h.modelProps!.providerOptions.map((option) => option.value)).toEqual(['acp-grok', 'codex']);
+    fireEvent.click(screen.getByRole('button', { name: 'Launch agent' }));
+    await waitFor(() => expect(h.createTerminal).toHaveBeenCalledWith('local', 'cursor', 80, 24, expect.anything()));
+  });
+
+  it('keeps Cursor and the standalone Grok entries unchanged on a remote project', async () => {
+    h.catalog = catalog(['acp-cursor', 'acp-grok', 'codex']);
+    h.remembered = 'acp-cursor'; h.rememberedModel = 'cursor-live';
+    h.descriptors = [
+      { id: 'cursor', label: 'Grok Build', defaultProfileId: 'cursor', profiles: [], targets: { models: [] } },
+      { id: 'grok', label: 'Grok Build', defaultProfileId: 'grok', supersededBy: 'cursor', profiles: [], targets: { models: [] } },
+      { id: 'codex', label: 'Codex', defaultProfileId: 'codex', profiles: [], targets: { models: [] } }
+    ] as unknown as HarnessAdapterDescriptor[];
+    render(composer(h.projects[1]));
+    await waitFor(() => expect(screen.getByTestId('selected-provider').textContent).toBe('acp-cursor'));
+    expect(h.modelProps!.providerOptions.map((option) => option.value)).toEqual(['acp-cursor', 'acp-grok', 'codex']);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Launch agent' }).hasAttribute('disabled')).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Launch agent' }));
+    await waitFor(() => expect(h.createTerminal).toHaveBeenCalledWith('remote', 'cursor', 80, 24, expect.objectContaining({ hostId: 'primary-host' })));
   });
 
   it('refreshes the OpenCode provider catalog from the mode picker', async () => {

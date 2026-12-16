@@ -1068,7 +1068,21 @@ describe('product HTTP', () => {
       body: '{}'
     });
     expect(stopped.status).toBe(200);
-    expect(stop).toHaveBeenCalledWith('ex-1', undefined, undefined);
+    expect(stop).toHaveBeenCalledWith('ex-1', undefined, undefined, undefined);
+
+    const forced = await fetch(`${server.url}api/v1/executions/ex-1/stop`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ force: true })
+    });
+    expect(forced.status).toBe(200);
+    expect(stop).toHaveBeenLastCalledWith('ex-1', undefined, undefined, { force: true });
+    const badForce = await fetch(`${server.url}api/v1/executions/ex-1/stop`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ force: 'yes' })
+    });
+    expect(badForce.status).toBe(400);
 
     // A Stop whose STOPPED write never landed is a retryable state conflict, not a server error.
     stop.mockResolvedValueOnce({ ok: false, code: 'STOP_INCOMPLETE', message: 'not stopped yet' });

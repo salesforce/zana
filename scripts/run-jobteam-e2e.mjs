@@ -21,6 +21,7 @@ const JOBTEAM_SPECS = [
   'e2e/job-team-cli-plan-input.spec.ts',
   'e2e/job-team-failed-slots.spec.ts',
   'e2e/job-team-launch-complete-fault.spec.ts',
+  'e2e/job-team-force-stop.spec.ts',
   'e2e/job-team-worker-exit.spec.ts',
   'e2e/job-team-worker-respawn.spec.ts',
   'e2e/squad-checkpoints-resplit.spec.ts',

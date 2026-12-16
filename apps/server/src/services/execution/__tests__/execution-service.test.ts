@@ -1,4 +1,5 @@
 import { answerReceipt } from '../answer-receipt.js';
+import { engineModelRejection, UnofferedEngineModelError } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -959,6 +960,16 @@ describe('execution admission', () => {
     }));
     await expect(service.start('owner', 'project-1', request)).resolves.toEqual({ ok: false, code: 'ADMISSION_FAILED', message: safeMessage });
     expect(logError).toHaveBeenCalledWith(expect.stringContaining('route facts failed'), expect.any(Error));
+  }));
+
+  it('surfaces the engine refusal text when a seat model is not offered by the installed engine', async () => fixture(async (filePath) => {
+    const refusal = engineModelRejection('grok-engine:2.0.21', 'claude-opus-5-high', ['grok-4.7', 'grok-4.6'])!;
+    const service = new ExecutionService(deps(filePath, {
+      resolveTeamModelSnapshots: () => { throw new UnofferedEngineModelError(refusal); }
+    }));
+    const result = await service.start('owner', 'project-1', request);
+    expect(result).toEqual({ ok: false, code: 'ADMISSION_FAILED', message: refusal });
+    expect(refusal).toContain('Grok Build 2.0.21 does not offer model claude-opus-5-high; available: auto, default, grok-4.7, grok-4.6.');
   }));
 
   it('keeps the generic route-facts message when the error carries no safe text', async () => fixture(async (filePath) => {
@@ -5807,7 +5818,57 @@ describe('SquadExecutionService', () => {
     record = await store.get(record.id);
     if (!record) throw new Error('missing execution');
     record = await store.transition(record.id, record.stateVersion, 'STOPPED', 'info', 'stopped');
-    await expect(service.stop('owner', 'project-1', record.id, record.stateVersion)).resolves.toMatchObject({ ok: false, code: 'TERMINAL' });
+    await expect(service.stop('owner', 'project-1', record.id, record.stateVersion)).resolves.toEqual({ ok: false, code: 'CANCEL_FAILED', message: 'Team cancellation failed' });
+  }));
+
+  it('re-runs teardown for a STOPPED run left with live sessions, and force abandons the unverifiable ones', async () => fixture(async (filePath) => {
+    const store = createExecutionStore({ filePath, id: () => 'execution-1' });
+    const calls: Array<{ force?: boolean } | undefined> = [];
+    let unverifiable = true;
+    const cancelTeamLaunch = vi.fn(async (_principal: string, _request: string, opts?: { force?: boolean }) => {
+      calls.push(opts);
+      if (unverifiable && opts?.force !== true) return { ok: true as const, value: { canceledSessionIds: [], pendingSessionIds: ['stuck-session'], lifecycleState: 'cancel-pending' } };
+      return { ok: true as const, value: { canceledSessionIds: [], pendingSessionIds: [], abandonedSessionIds: unverifiable ? ['stuck-session'] : [] } };
+    });
+    const service = new SquadExecutionService(deps(filePath, { store, cancelTeamLaunch, cancelSettle: { attempts: 2, intervalMs: 0, sleep: async () => undefined } }));
+    await service.start('owner', 'project-1', request);
+    let record = await store.get('execution-1');
+    if (!record) throw new Error('missing execution');
+    // Deadline path: STOPPED is written first, then a non-forced teardown that gave up.
+    record = await store.transition(record.id, record.stateVersion, 'STOPPED', 'warning', 'Execution timed out with unresolved blocker');
+    calls.length = 0;
+
+    await expect(service.stop('owner', 'project-1', record.id, record.stateVersion - 1)).resolves.toMatchObject({ ok: false, code: 'CONFLICT' });
+    await expect(service.stop('owner', 'project-1', record.id, record.stateVersion)).resolves.toMatchObject({ ok: false, code: 'CANCEL_INCOMPLETE' });
+    expect(calls.every((opts) => opts?.force !== true)).toBe(true);
+
+    calls.length = 0;
+    await expect(service.stop('owner', 'project-1', record.id, record.stateVersion, { force: true })).resolves.toMatchObject({
+      ok: true,
+      value: { state: 'STOPPED' },
+      canceled: { abandonedSessionIds: ['stuck-session'] }
+    });
+    expect(calls.at(-1)).toEqual({ force: true });
+    unverifiable = false;
+  }));
+
+  it('treats NOT_FOUND on a STOPPED/FAILED re-stop as nothing left to tear down, and short-circuits a run with no launch', async () => fixture(async (filePath) => {
+    const store = createExecutionStore({ filePath, id: () => 'execution-1' });
+    const cancelTeamLaunch = vi.fn(async () => ({ ok: false as const, code: 'NOT_FOUND', message: 'launch not found' }));
+    const service = new SquadExecutionService(deps(filePath, { store, cancelTeamLaunch }));
+    await service.start('owner', 'project-1', request);
+    let record = await store.get('execution-1');
+    if (!record) throw new Error('missing execution');
+    record = await store.transition(record.id, record.stateVersion, 'STOPPED', 'info', 'stopped');
+    cancelTeamLaunch.mockClear();
+    await expect(service.stop('owner', 'project-1', record.id, record.stateVersion)).resolves.toMatchObject({ ok: true, value: { state: 'STOPPED' } });
+    expect(cancelTeamLaunch).toHaveBeenCalled();
+
+    const launchless = { ...store, get: async (id: string) => { const found = await store.get(id); return found && { ...found, teamLaunchRequestId: '' }; } };
+    const noLaunch = new SquadExecutionService(deps(filePath, { store: launchless as never, cancelTeamLaunch }));
+    cancelTeamLaunch.mockClear();
+    await expect(noLaunch.stop('owner', 'project-1', record.id, record.stateVersion)).resolves.toEqual({ ok: false, code: 'TERMINAL', message: 'execution is already stopped' });
+    expect(cancelTeamLaunch).not.toHaveBeenCalled();
   }));
 
   it('covers failed-state cancellation defaults', async () => fixture(async (filePath) => {

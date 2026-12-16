@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppConfig, HarnessFamily, HarnessVerifyResult } from '@zana-ai/zcc-domain/product';
+import { harnessPresentation, presentedFamily } from '@zana-ai/zcc-domain/harness-adapter';
 import { product } from '../../lib/product-client.js';
 import { appNavigate } from '../../lib/app-navigate.js';
 import { getSettingsRoutePath } from '../../lib/route-paths.js';
@@ -15,6 +16,20 @@ const BRAND: Partial<Record<HarnessFamily, string>> = {
 export const LOGIN_CHECK_TIMEOUT_MS = 6000;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+
+/**
+ * One product behind two entries shows once, under the product's name (Grok Build behind cursor-agent is not
+ * "Cursor"). Onboarding configures this computer, so the rule is the local one the pickers apply.
+ */
+export function presentHarnessRows(results: HarnessVerifyResult[]): { rows: HarnessVerifyResult[]; presented: (family: HarnessFamily) => HarnessFamily } {
+  const presentation = harnessPresentation(results);
+  return {
+    rows: results.flatMap((row) => presentation.supersededBy[row.family]
+      ? []
+      : [presentation.labels[row.family] ? { ...row, label: presentation.labels[row.family]! } : row]),
+    presented: (family) => presentedFamily(family, presentation)
+  };
+}
 
 /**
  * Step 1: confirm the default coding agent from real verify + login data.
@@ -33,8 +48,9 @@ export function HarnessStep({ onDone, onSkip }: { onDone: (label: string) => voi
     setRows(null); setError(null);
     Promise.all([product.harness.verify(), product.config.get()]).then(([results, config]) => {
       if (!alive.current) return;
-      setRows(results);
-      setSelected((config as Pick<AppConfig, 'defaultHarness'>).defaultHarness ?? DEFAULT_FAMILY);
+      const view = presentHarnessRows(results);
+      setRows(view.rows);
+      setSelected(view.presented((config as Pick<AppConfig, 'defaultHarness'>).defaultHarness ?? DEFAULT_FAMILY));
     }).catch(reason => {
       if (alive.current) setError(errorText(reason) || 'Could not check coding agents.');
     });

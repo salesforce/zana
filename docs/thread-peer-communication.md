@@ -41,6 +41,12 @@ so its mailbox cannot deliver the body a second time. Discard never starts a
 turn. Transport errors leave the durable review available for inspection;
 approved native sends also use the ordinary queue's failure/retry UI.
 
+An approved message the recipient has not read yet can still be discarded:
+Discard removes its held queue row and closes the review. Cancelling that row
+from the recipient's queue closes the review the same way, so neither path
+leaves an approved message stuck in the session. A message already being
+dispatched cannot be discarded.
+
 Stop pauses the native recipient even when its queue is empty and revokes
 pending approvals. Resume or an ordinary user send does not approve peer
 content. Turning the experiment off blocks new native participation and

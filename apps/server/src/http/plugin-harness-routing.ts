@@ -34,14 +34,43 @@ import {
 } from '../services/threads/thread-provider-catalog.js';
 import { validateProviderModelSelection } from '../services/threads/provider-model-validation.js';
 import type { ProductHttpContext } from './product-context.js';
+import { discoverProjectCli, type CliDiscoveryContext } from '../services/launch/cli-discovery.js';
 import { ThreadCreateError } from './thread-create.js';
-import { resolvePluginThreadRouting, type PluginThreadRouting } from './plugin-thread-routing.js';
+import { resolvePluginThreadRouting, type PluginThreadRouting, type PluginThreadRoutingInput } from './plugin-thread-routing.js';
 import { PLUGIN_AI_HARNESS_SETTINGS_HINT, PluginSpawnHarnessError } from './plugin-thread-spawn.js';
 
 export type PluginHarnessRoutingCtx = Pick<
   ProductHttpContext,
-  'toProjects' | 'projectSettings' | 'config' | 'hostHub' | 'modelCatalogs' | 'pluginHostArtifacts'
+  'db' | 'toProjects' | 'projectSettings' | 'config' | 'hostHub' | 'modelCatalogs' | 'pluginHostArtifacts'
 >;
+
+/**
+ * Reads the project's host's engine-tagged CLI version through the same `provider.cli_discovery` query the launch
+ * preflight uses. Without a registered project (global save-time checks) or a database there is no host to ask, so
+ * the shared catalog applies, as before.
+ */
+function installedVersionReader(
+  ctx: Partial<Pick<ProductHttpContext, 'db' | 'toProjects' | 'hostHub' | 'config'>>,
+  project: Project | undefined,
+  profile: LaunchProfileId
+): Pick<PluginThreadRoutingInput, 'installedVersion' | 'liveModelIds'> {
+  if (!project || !ctx.db || !ctx.toProjects || !ctx.hostHub || !ctx.config) return {};
+  const discoveryCtx = ctx as CliDiscoveryContext;
+  return {
+    installedVersion: async () => {
+      const result = await discoverProjectCli(discoveryCtx, {
+        projectId: project.id, profile, query: 'version', nativeAgentDiscoveryEnabled: false
+      }, Date.now() + 10_000);
+      return result.query === 'version' ? result.version : undefined;
+    },
+    liveModelIds: async () => {
+      const result = await discoverProjectCli(discoveryCtx, {
+        projectId: project.id, profile, query: 'models', nativeAgentDiscoveryEnabled: false
+      }, Date.now() + 10_000);
+      return result.query === 'models' ? result.models : undefined;
+    }
+  };
+}
 
 function threadProviderLabel(provider: Pick<ThreadProviderRecord, 'id' | 'displayName'> | undefined, fallback: string): string {
   return provider?.displayName?.trim() || fallback;
@@ -106,6 +135,7 @@ export async function productPluginSpawnRouting(
     permissionModes: threadProvider?.capabilities.permissionModes ?? [],
     ...(threadProvider?.composerActions ? { composerActions: threadProvider.composerActions } : {}),
     acpModeOptions: acpModeReader(ctx, args.providerId, project, args.hostId),
+    ...installedVersionReader(ctx, project, profile),
     ...(args.provider ? { provider: args.provider } : {})
   };
   if (!pluginRow) {
@@ -223,7 +253,7 @@ export type PluginHarnessOverrideCtx = Pick<
   'db' | 'toProjects' | 'projectSettings' | 'config' | 'hostHub' | 'modelCatalogs' | 'pluginHostArtifacts'
 >;
 
-type PluginHarnessCheckCtx = Pick<PluginHarnessOverrideCtx, 'toProjects' | 'config' | 'hostHub' | 'modelCatalogs' | 'pluginHostArtifacts'>;
+type PluginHarnessCheckCtx = Pick<PluginHarnessOverrideCtx, 'db' | 'toProjects' | 'config' | 'hostHub' | 'modelCatalogs' | 'pluginHostArtifacts'>;
 
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._@/-]{0,199}$/;
 
@@ -291,6 +321,7 @@ async function checkThreadRow(
       permissionModes: threadProvider.capabilities.permissionModes ?? [],
       ...(threadProvider.composerActions ? { composerActions: threadProvider.composerActions } : {}),
       acpModeOptions: acpModeReader(ctx, providerId, project, undefined),
+      ...installedVersionReader(ctx, project, profile),
       provider
     });
     if (routing.model) {

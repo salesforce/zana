@@ -1066,7 +1066,11 @@ export async function handleProductHttp(
 
     const executionStop = routeParams(path, '/api/v1/executions/:id/stop');
     if (executionStop && method === 'POST') {
-      const body = (await readJsonBody(request)) as { expectedStateVersion?: unknown };
+      const body = (await readJsonBody(request)) as { expectedStateVersion?: unknown; force?: unknown };
+      if (body?.force !== undefined && typeof body.force !== 'boolean') {
+        sendJson(response, 400, { ok: false, code: 'INVALID', message: 'force must be a boolean' });
+        return true;
+      }
       if (
         body?.expectedStateVersion !== undefined &&
         (!Number.isInteger(body.expectedStateVersion) || (body.expectedStateVersion as number) < 0)
@@ -1086,7 +1090,8 @@ export async function handleProductHttp(
         const result = await ctx.teamOps.stop(
           executionStop.id,
           typeof body?.expectedStateVersion === 'number' ? body.expectedStateVersion : undefined,
-          teamCaller(request)
+          teamCaller(request),
+          body?.force === true ? { force: true } : undefined
         );
         sendTeamOpResult(response, result, 200);
       } catch (error) {

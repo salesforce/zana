@@ -32,6 +32,8 @@ import {
 } from '../../components/thread/thread-timeline-model.js';
 import { ThreadDetailActions, ThreadDetailHeading, ThreadPromptModeCard, ThreadStatusBadge, ThreadTodoCard } from '../../components/thread/timeline/ThreadBanners.js';
 import { ThreadDetailContext } from '../../components/thread/ThreadDetailContext.js';
+import { useHarnessDescriptors } from '../../hooks/useHarnessDescriptors.js';
+import { descriptorsForProject, presentedProviderLabel } from '../../lib/harness-pickable.js';
 import { ThreadParentLink } from '../../components/thread/ThreadParentLink.js';
 import { useLiveThreadContext } from '../../components/thread/useLiveThreadContext.js';
 import {
@@ -280,6 +282,12 @@ function ThreadDetailBody({
   const { displayedBranch, pullRequest } = useLiveThreadContext({ threadId, environmentId, branchName });
   const [archivedAt, setArchivedAt] = useState<number | null>(null);
   const [threadProviderId, setThreadProviderId] = useState<string | null>(null);
+  const rawHarnessDescriptors = useHarnessDescriptors();
+  // Local threads show a product in place of its alias (Grok Build behind cursor-agent); remote ones keep raw names.
+  const threadProviderLabel = useMemo(
+    () => presentedProviderLabel(threadProviderId, descriptorsForProject(rawHarnessDescriptors, { remote: executionLocation.remote || undefined })),
+    [threadProviderId, rawHarnessDescriptors, executionLocation.remote]
+  );
   const [threadModel, setThreadModel] = useState<string | null>(null);
   const [threadReasoning, setThreadReasoning] = useState<string | null>(null);
   const [threadServiceTier, setThreadServiceTier] = useState<string | null>(null);
@@ -1180,6 +1188,7 @@ function ThreadDetailBody({
               <span className="basic-thread-advanced-chrome" hidden={basic} inert={basic || undefined}>
                 <ThreadDetailContext key={threadId} agent={{
                   providerId: threadProviderId,
+                  providerLabel: threadProviderLabel,
                   model: threadModel,
                   projectName: botChat.isPrimaryAssistant ? null : project?.name ?? null,
                   machineName: executionLocation.machineName,

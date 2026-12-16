@@ -10,7 +10,7 @@ import { validateHarnessRegistrations } from '@zcc/harness-sdk';
 import type { AppConfig, LaunchProfileId, HarnessVerifyResult } from '@zana-ai/zcc-domain/product';
 import type { HarnessFamily } from '@zana-ai/zcc-domain/product';
 import type { HarnessAdapterDescriptor, HarnessAdapterId, HarnessAvailability } from '@zana-ai/zcc-domain/harness-adapter';
-import { availabilityFromVerify } from '@zana-ai/zcc-domain/harness-adapter';
+import { availabilityFromVerify, harnessPresentation, presentDescriptor } from '@zana-ai/zcc-domain/harness-adapter';
 import { executionTargetsFor } from './evidence-registry.js';
 import { validateConfigFiles } from './adapter-contract.js';
 import { LeastCapableProvider } from './least-capable-provider.js';
@@ -179,6 +179,7 @@ export function harnessAdapterDescriptorsFromVerify(
   results: readonly HarnessVerifyResult[],
   inventories: readonly HarnessModelInventory[] = []
 ): HarnessAdapterDescriptor[] {
+  const presentation = harnessPresentation(results);
   return harnessAdapterDescriptors(
     new Map(registeredAdapters().map(({ adapter }) => [
       adapter.descriptor.id,
@@ -188,7 +189,7 @@ export function harnessAdapterDescriptorsFromVerify(
       )
     ])),
     inventories
-  );
+  ).map((descriptor) => presentDescriptor(descriptor, presentation));
 }
 
 /** Refresh only the registrations that declare dynamic catalogs after a successful probe. */

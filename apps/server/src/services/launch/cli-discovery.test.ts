@@ -103,3 +103,21 @@ it('serializes probes per host and fences an owner changed while queued', async 
   expect(f.rpc).toHaveBeenCalledTimes(2);
   await f.run({ hostId: remote }); expect(f.rpc).toHaveBeenCalledTimes(3);
 });
+it('forwards roleId to the host and rejects it on a non-roles query', async () => {
+  const f = fixture();
+  f.rpc.mockResolvedValueOnce({ query: 'roles', roles: [] });
+  await f.run({ query: 'roles', roleId: 'build' });
+  expect(f.rpc).toHaveBeenLastCalledWith(expect.objectContaining({ command: expect.objectContaining({ query: 'roles', roleId: 'build' }) }));
+  f.rpc.mockResolvedValueOnce({ query: 'roles', roles: [] });
+  await f.run({ query: 'roles' });
+  expect(f.rpc.mock.lastCall![0].command).not.toHaveProperty('roleId');
+  await expect(f.run({ query: 'version', roleId: 'build' })).rejects.toThrow();
+});
+it('runs different queries for one host concurrently so a launch pays max(), not sum()', async () => {
+  const f = fixture(); const finish: Array<(value: unknown) => void> = [];
+  f.rpc.mockImplementation(() => new Promise(resolve => { finish.push(resolve); }));
+  const all = [f.run({ query: 'version' }), f.run({ query: 'roles', roleId: 'build' }), f.run({ query: 'models' })];
+  await vi.waitFor(() => expect(f.rpc).toHaveBeenCalledTimes(3));
+  finish[0]!({ query: 'version' }); finish[1]!({ query: 'roles', roles: [] }); finish[2]!({ query: 'models' });
+  expect((await Promise.all(all)).map(result => result.query)).toEqual(['version', 'roles', 'models']);
+});

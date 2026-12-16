@@ -206,12 +206,13 @@ import { expandTeamSlots } from '@zana-ai/zcc-server/services/agents/team-slot-e
 import { bindLaunchPrincipal, type LaunchAuthorizationBinding, type LaunchPrincipal, type LaunchPrincipalRef } from '@zana-ai/zcc-server/services/launch/types';
 import type { TerminalLaunchOptions } from '@zana-ai/zcc-server/services/launch/terminal-launcher';
 import * as testTap from './test-tap.js';
-import { testFaultActive, testNoTurnWarnWindowMs, testVisibilityWindowMs, workerSpawnFaultFor } from './test-faults.js';
+import { teamCloseUnverifiableFault, testFaultActive, testNoTurnWarnWindowMs, testVisibilityWindowMs, workerSpawnFaultFor } from './test-faults.js';
 import { AgentStatusTracker } from '@zana-ai/zcc-server/services/agents/agent-status';
 import { OutputActivityMonitor } from '@zana-ai/zcc-host-daemon/output-activity';
 import { ScreenScanBlockedDetector } from '@zana-ai/zcc-server/services/agents/screen-scan-blocked-detector';
 import { HARNESS_REGISTRATIONS, providerFor, registrationFor, harnessAdapterDescriptorsFromVerify, refreshDynamicHarnessCatalogs } from '@zana-ai/zcc-host-daemon/harness/registry';
-import { liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel } from './team-model-routing.js';
+import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel } from './team-model-routing.js';
+import { UnofferedEngineModelError, unofferedEngineModel, withInstalledEngine } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { resolveRoutingEnforcement, routingPolicyOf } from './team-routing-enforcement.js';
 import { extraArgsPinSession } from '@zana-ai/zcc-spawn-plan';
 import { createExecutionConsentStore } from '@zana-ai/zcc-host-daemon/harness/execution-consent-store';
@@ -1392,10 +1393,11 @@ export function sanitizeRendererTerminalRequest(req: CreateTerminalRequest): Cre
 const teamLifecycleIntegration = createTeamLifecycleIntegration({
   store: teamLifecycle,
   isLiveSession: (sessionId) => {
+    if (teamCloseUnverifiableFault()) return true;
     const session = ptys.getSession(sessionId);
     return !!session && session.status !== 'exited';
   },
-  closeSession: (sessionId) => terminateSession(sessionId),
+  closeSession: (sessionId) => (teamCloseUnverifiableFault() ? Promise.resolve(false) : terminateSession(sessionId)),
   isLiveModernThread: (threadId, projectId, generation) =>
     squadRuntime().isSquadMemberLive(threadId, projectId, generation),
   closeModernThread: async (threadId, projectId, generation) => {
@@ -6085,6 +6087,8 @@ async function resolveTeamModelSnapshots(
   if (missingPersonas.length > 0) throw new UnknownPersonaError(missingPersonas);
   const verified = await verifyHarnesses(config);
   const observedAt = Date.now();
+  // One engine-tagged version read per harness for the whole snapshot, shared by every slot.
+  const installedVersionOf = memoizeInstalledVersion((adapterId) => installedHarnessVersion(config, adapterId));
   return Promise.all(slots.map(async (slot, index) => {
     const persona = personaSnapshot.find((candidate) => candidate.id === slot.personaId);
     if (!persona) throw new Error(`unknown persona: ${slot.personaId}`);
@@ -6093,7 +6097,7 @@ async function resolveTeamModelSnapshots(
     const input = { config, persona, projectSettings, profile, extraArgs: [], scope: launchExecutionScope(project, {}, config) };
     // Slots resolve concurrently: each gets its own live-inventory view.
     const provider = team.transport === 'MODERN' ? sharedProvider : await liveScopedProviderFor(sharedProvider, { cwd: project.path, config });
-    const { model, provider: routedProvider } = await resolveSlotModel(provider, input, { cwd: project.path, config });
+    const { model, provider: routedProvider } = await resolveSlotModel(provider, input, { cwd: project.path, config }, undefined, engineModelSources(sharedProvider, installedVersionOf, { cwd: project.path, config }, project));
     const role = resolveRoleTarget(routedProvider, input);
     const roleOwnedModel = !!role.targetId && routedProvider.nativeRolePinsModel;
     const target = routedProvider.adapter.descriptor.targets?.models.find((candidate) => candidate.id === model.targetId);
@@ -6789,11 +6793,13 @@ export async function launchTeam(
     try {
       if (project.remote) throw new Error('Modern squad runtime requires a local project');
       const projectSettings = await getAuthoritativeProjectSettings(targetProjectId);
+      const modernInstalledVersion = memoizeInstalledVersion((adapterId) => installedHarnessVersion(currentConfig, adapterId));
       for (const slot of expectedSlots) {
         const persona = personaSnapshot.find(candidate => candidate.id === slot.personaId);
         if (!persona) throw new Error(`unknown persona: ${slot.personaId}`);
         const profile = profileFor(slot.personaId);
-        const provider = providerFor(profile);
+        // The slot's thread model resolves through the installed engine's catalog (Grok Build has no static Cursor ids).
+        const provider = await withInstalledEngine(providerFor(profile), modernInstalledVersion);
         const input = { config: currentConfig, projectSettings, persona, profile, extraArgs: [], scope: 'local' as const };
         if (resolveRoleTarget(provider, input).targetId) throw new Error('Modern squad native role selection is not supported');
         if (persona.allowedTools?.length || persona.deniedTools?.length || persona.addDirs?.length
@@ -6809,8 +6815,13 @@ export async function launchTeam(
         const supportsAuto = getThreadProvider(providerId)?.capabilities.permissionModes.includes('auto') === true;
         const permissionMode = unrestricted || persona.permissionMode === 'bypassPermissions' ? 'full' as const
           : wantsAuto && supportsAuto ? 'auto' as const : 'accept-edits' as const;
+        const modernResolved = resolveModelTarget(provider, input);
+        const modernRefusal = modernResolved.level ? undefined : await unofferedEngineModel(provider, modernResolved.targetId,
+          engineModelSources(provider, modernInstalledVersion, { cwd: project.path, config: currentConfig }, project));
+        if (modernRefusal) throw new UnofferedEngineModelError(modernRefusal);
+        const modernModel = modernResolved.targetId;
         modernSlots.set(slot.slotId, { providerId,
-          model: resolveModelTarget(provider, input).targetId, reasoningLevel: personaEffortForProvider(providerId, persona.reasoningLevel), permissionMode, systemPrompt: persona.appendSystemPrompt,
+          model: modernModel, reasoningLevel: personaEffortForProvider(providerId, persona.reasoningLevel), permissionMode, systemPrompt: persona.appendSystemPrompt,
           skills: resolvePersonaSkillSelection(electronZccDataDir(), team, persona, slot.role),
           mcpAllowlist: resolveModernMcpAllowlist(persona, slot.role) });
       }
@@ -7465,7 +7476,7 @@ export async function launchTeam(
 export async function cancelTeamLaunch(
   callerPrincipalId: string,
   launchRequestId: string,
-  opts?: { retainOrchestrator?: boolean }
+  opts?: { retainOrchestrator?: boolean; force?: boolean }
 ): Promise<Result<CancelTeamLaunchResult>> {
   if (!callerPrincipalId.trim() || !launchRequestId.trim()) {
     return { ok: false, code: 'INVALID', message: 'callerPrincipalId and launchRequestId are required' };
@@ -7481,6 +7492,7 @@ export async function cancelTeamLaunch(
     ? { ok: true, value: {
         canceledSessionIds: canceled.canceledSessionIds,
         pendingSessionIds: canceled.pendingSessionIds,
+        ...(canceled.abandonedSessionIds ? { abandonedSessionIds: canceled.abandonedSessionIds } : {}),
         lifecycleState: canceled.lifecycleState
       } }
     : { ok: false, code: canceled.code, message: 'team launch request not found for caller' };
@@ -8134,10 +8146,12 @@ const squadExecutionService = new SquadExecutionService({
     const requiredProviders = [...providers.keys()].sort();
     // One live listing per harness for the whole admission, however many slots share it.
     const liveView = memoizedLiveScopedProviderFor();
+    const installedVersionOf = memoizeInstalledVersion((adapterId) => installedHarnessVersion(config, adapterId));
     const requiredModels = (await Promise.all(slotPersonas.map(async (persona) => {
       const profile = profileForAdmission(persona);
       const resolutionInput = { config, persona, projectSettings, profile, extraArgs: [], scope: project ? launchExecutionScope(project, {}, config) : 'local' as const };
-      const { model, provider } = await resolveSlotModel(providerFor(profile), resolutionInput, { cwd: project?.path ?? process.cwd(), config }, liveView);
+      const { model, provider } = await resolveSlotModel(providerFor(profile), resolutionInput, { cwd: project?.path ?? process.cwd(), config }, liveView,
+        engineModelSources(providerFor(profile), installedVersionOf, { cwd: project?.path ?? process.cwd(), config }, project));
       const role = resolveRoleTarget(provider, resolutionInput);
       return model.targetId && !(role.targetId && provider.nativeRolePinsModel)
         ? [{ id: model.targetId, provider: provider.adapter.descriptor.id }]
@@ -8616,8 +8630,8 @@ function createMainTeamProductOps() {
     startTeamJobFromUi: (input) => startTeamJobFromUi(input),
     getExecution: (executionId) => executionStore.get(executionId),
     status: (owner, projectId, executionId) => squadExecutionService.status(owner, projectId, executionId),
-    stopJob: (owner, projectId, executionId, expectedStateVersion) =>
-      squadExecutionService.stop(owner, projectId, executionId, expectedStateVersion),
+    stopJob: (owner, projectId, executionId, expectedStateVersion, options) =>
+      squadExecutionService.stop(owner, projectId, executionId, expectedStateVersion, options),
     respondToBlocker: (owner, projectId, executionId, expectedStateVersion, blockerId, clientRequestId, message) =>
       squadExecutionService.respondToBlocker(owner, projectId, executionId, expectedStateVersion, blockerId, clientRequestId, message)
   });

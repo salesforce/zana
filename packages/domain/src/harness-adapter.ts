@@ -184,6 +184,11 @@ export interface HarnessAdapterDescriptor {
   id: HarnessAdapterId;
   label: string;
   agentDefaultEligible: boolean;
+  /**
+   * Another family stands in for this one in pickers on this host (the same product behind two names). Pickers hide
+   * this entry and show the named family; saved values naming this family still launch and display as that family.
+   */
+  supersededBy?: HarnessAdapterId;
   terminalEligible: boolean;
   defaultProfileId?: LaunchProfileId;
   /** Adapter-owned legacy fallback used only when no launch selection is configured. */
@@ -218,4 +223,81 @@ export function availabilityFromVerify(
   if (!result.enabled) return { enabled: false, installed: result.installed, version: result.version, reason: 'Disabled' };
   if (!result.installed) return { enabled: true, installed: false, reason: 'Binary not found' };
   return { enabled: true, installed: true, version: result.version };
+}
+
+/**
+ * One product reachable through two families: `standalone` is its own CLI, `alias` is a family whose binary can be that
+ * same product (`engine`). Data, not logic, so adding a pair never touches the rule below.
+ */
+const ENGINE_PRODUCTS: ReadonlyArray<{
+  engine: NonNullable<HarnessVerifyResult['engine']>;
+  label: string;
+  standalone: HarnessFamily;
+  alias: HarnessFamily;
+  /** The alias family's own registered name, restored when the presentation does not apply. */
+  aliasLabel: string;
+}> = [{ engine: 'grok', label: 'Grok Build', standalone: 'grok', alias: 'cursor', aliasLabel: 'Cursor' }];
+
+export interface HarnessPresentation {
+  /** Family hidden from pickers -> family shown in its place. */
+  supersededBy: Partial<Record<HarnessFamily, HarnessFamily>>;
+  /** Display label that replaces the registered one. */
+  labels: Partial<Record<HarnessFamily, string>>;
+}
+
+/**
+ * Decide which of two entries for one product the pickers show, from the verified roster.
+ * - The standalone CLI installed: it is the entry; the alias is hidden (it resolves to the same product).
+ * - Otherwise the alias binary is the product: it is the entry, labelled with the product name, and the unusable
+ *   standalone is hidden.
+ * - Otherwise nothing changes (a legacy alias with no standalone keeps its own name).
+ * Hiding is presentation only: saved values, launch and resolution still use the real family.
+ */
+export function harnessPresentation(
+  rows: readonly Pick<HarnessVerifyResult, 'family' | 'installed' | 'engine'>[]
+): HarnessPresentation {
+  const out: HarnessPresentation = { supersededBy: {}, labels: {} };
+  for (const product of ENGINE_PRODUCTS) {
+    const standalone = rows.find((row) => row.family === product.standalone);
+    const alias = rows.find((row) => row.family === product.alias);
+    if (standalone?.installed) {
+      if (alias) out.supersededBy[product.alias] = product.standalone;
+    } else if (alias?.installed && alias.engine === product.engine) {
+      out.labels[product.alias] = product.label;
+      if (standalone) out.supersededBy[product.standalone] = product.alias;
+    }
+  }
+  return out;
+}
+
+/** The family a picker should display for a saved family value (itself unless superseded). */
+export function presentedFamily<T extends string>(family: T, presentation: Pick<HarnessPresentation, 'supersededBy'>): T {
+  return ((presentation.supersededBy as Partial<Record<string, string>>)[family] ?? family) as T;
+}
+
+/** The profile a picker should display for a saved profile value: `<family>[-suffix]` re-homed on the shown family. */
+export function presentedProfile(profile: LaunchProfileId, presentation: Pick<HarnessPresentation, 'supersededBy'>): LaunchProfileId {
+  for (const [hidden, shown] of Object.entries(presentation.supersededBy)) {
+    if (profile === hidden || profile.startsWith(`${hidden}-`)) return `${shown}${profile.slice(hidden.length)}` as LaunchProfileId;
+  }
+  return profile;
+}
+
+/** Apply a presentation to a descriptor: relabel it and mark it superseded. Other descriptors are returned as is. */
+export function presentDescriptor(descriptor: HarnessAdapterDescriptor, presentation: HarnessPresentation): HarnessAdapterDescriptor {
+  const label = presentation.labels[descriptor.id as HarnessFamily];
+  const supersededBy = presentation.supersededBy[descriptor.id as HarnessFamily];
+  if (!label && !supersededBy) return descriptor;
+  return { ...descriptor, ...(label ? { label } : {}), ...(supersededBy ? { supersededBy } : {}) };
+}
+
+/**
+ * Undo {@link presentDescriptor}: the descriptor as registered (own label, nothing hidden). For a surface where the
+ * presentation does not apply, e.g. a remote project whose binary is not this host's.
+ */
+export function unpresentDescriptor(descriptor: HarnessAdapterDescriptor): HarnessAdapterDescriptor {
+  const product = ENGINE_PRODUCTS.find((entry) => entry.alias === descriptor.id && entry.label === descriptor.label);
+  if (!descriptor.supersededBy && !product) return descriptor;
+  const { supersededBy: _hidden, ...rest } = descriptor;
+  return product ? { ...rest, label: product.aliasLabel } : rest;
 }

@@ -5,7 +5,8 @@ import { executionEvidenceFor, executionTargetFor } from '@zana-ai/zcc-host-daem
 import type { ExecutionConsentService } from '@zana-ai/zcc-host-daemon/harness/execution-consent';
 import type { ExecutionConsentScope, createExecutionConsentStore } from '@zana-ai/zcc-host-daemon/harness/execution-consent-store';
 import type { LaunchProvider } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
-import { withLiveModelTargets } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
+import { unofferedEngineModel, withHarnessEngine, withLiveModelTargets } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
+import { splitEngineVersion } from '@zana-ai/zcc-host-daemon/harness/version-floor';
 import { providerFor, registrationFor } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { harnessEnabledFromProbe } from '@zana-ai/zcc-host-daemon/harness/harness-verify';
 import {
@@ -23,7 +24,8 @@ import { preflightExecutionAuthorization } from './preflight.js';
 type ExecutionConsentStore = ReturnType<typeof createExecutionConsentStore>;
 
 export interface TerminalExecutionDiscovery {
-  roles(): Promise<readonly HarnessRoleTarget[]>;
+  /** With `roleId`, resolve only that role (launch path); without, the full catalog. */
+  roles(roleId?: string): Promise<readonly HarnessRoleTarget[]>;
   models(): Promise<readonly string[] | undefined>;
 }
 
@@ -69,19 +71,66 @@ export async function preflightTerminalExecution(
   // level resolves to travels in the decision (`modelPin`), is bound into the
   // authorized launch digest, and is used verbatim by the spawn.
   const liveModels = liveModelProbe(sharedProvider, input, deps.discovery);
+  const roleProbe = roleTargetProbe(sharedProvider, input, deps.discovery);
+  const versionProbe = memoProbe(() => deps.installedVersion(adapterId));
   let provider: LaunchProvider = sharedProvider;
   let resolved: ReturnType<typeof resolveExecutionState>;
   let preflight: ReturnType<typeof resolveStructuredRouting>;
   try {
     resolved = resolveExecutionState(provider, executionResolutionInput(input, effectiveProfile));
     preflight = resolveStructuredRouting(provider, input);
+    // Launch budget: the version, role and model probes are independent and each can
+    // cost seconds on a slow CLI shim, yet the whole launch rides one 10s control
+    // request. Start every probe the first resolution says is needed NOW so the worst
+    // case is max(probe), not sum(probe): model probe <= 6s, role discovery <= 7s
+    // (OPENCODE_DISCOVERY_BUDGET_MS), version one CLI call; all concurrent, ~7s worst
+    // case. The host serves them in parallel because the server queue is keyed per
+    // host AND query.
+    // A portable level becomes a structured model selection once resolved, so it
+    // needs the version too even though the first resolution is not yet `requested`.
+    const levelProbe = !!preflight.model.level && liveModels.available;
+    // A portable level must resolve to a model the installed ENGINE can run (cursor-agent can be Grok Build, which
+    // lacks Cursor's static ids), so the level is re-resolved through the engine's own catalog.
+    // Remote launches run on another machine's binary: they keep the shared catalog and are never engine-refused
+    // (desktop parity, `engineModelSources`).
+    const engineLevel = input.scope !== 'remote' && !!preflight.model.level && !!sharedProvider.engineAdapter;
+    // An explicit model id must be one the installed engine offers, so it needs the version (and listing) too.
+    const engineExplicit = input.scope !== 'remote' && !preflight.model.level && !!preflight.model.targetId
+      && preflight.model.structuredSelected && !!sharedProvider.engineAdapter;
+    if (engineLevel || engineExplicit) versionProbe.start();
+    if (preflight.requested || levelProbe) {
+      versionProbe.start();
+      if (preflight.role.targetId) void roleProbe.read(preflight.role.targetId).catch(() => {});
+    }
     // A portable level must follow the currently installed gateway catalog. Probe
     // after the initial resolution tells us a level was selected, then resolve
     // again against this launch's live view before authorization or spawn.
-    if (preflight.model.level && liveModels.available) {
+    if (levelProbe) {
       provider = withLiveModelTargets(sharedProvider, await liveModels.read());
       resolved = resolveExecutionState(provider, executionResolutionInput(input, effectiveProfile));
       preflight = resolveStructuredRouting(provider, input);
+    }
+    // Any engine-tagged version scopes the launch's catalog and evidence to that engine, for an explicit id as well as
+    // a level: the shared (Cursor) catalog and evidence know nothing of what Grok Build lists, so an explicit
+    // `grok-4.6` would otherwise read "no reviewed evidence for Grok Build" once the shared inventory is filled.
+    if (engineLevel || engineExplicit) {
+      const { engine } = splitEngineVersion(await versionProbe.read().catch(() => undefined));
+      if (engine) {
+        provider = withHarnessEngine(provider, engine);
+        resolved = resolveExecutionState(provider, executionResolutionInput(input, effectiveProfile));
+        preflight = resolveStructuredRouting(provider, input);
+      }
+    }
+    if (engineExplicit) {
+      const unoffered = await unofferedEngineModel(sharedProvider, preflight.model.targetId, {
+        installedVersion: () => versionProbe.read(),
+        liveModelIds: async () => deps.discovery
+          ? deps.discovery.models()
+          : input.projectPath
+            ? sharedProvider.discoverEngineModelTargets?.({ cwd: input.projectPath, config: input.config })
+            : undefined
+      });
+      if (unoffered) return { decision: 'blocked', reason: unoffered };
     }
   } catch (error) {
     return {
@@ -100,8 +149,8 @@ export async function preflightTerminalExecution(
     decision.decision === 'allowed' && modelPin ? { ...decision, modelPin } : decision;
   let installedVersion: string | undefined;
   if (preflight.requested) {
-    installedVersion = await deps.installedVersion(adapterId);
-    const unavailable = await preflightStructuredRouting(provider, input, installedVersion, preflight, deps.discovery, liveModels);
+    installedVersion = await versionProbe.read();
+    const unavailable = await preflightStructuredRouting(provider, input, installedVersion, preflight, roleProbe, liveModels, !!deps.discovery);
     if (unavailable) return { decision: 'blocked', reason: unavailable };
   }
   if (resolved.origin === 'inherited-native-default' || (resolved.origin === 'explicit-native' && !resolved.targetId)) {
@@ -133,7 +182,7 @@ export async function preflightTerminalExecution(
     provenance: resolved.origin,
     target,
     evidence: target ? executionEvidenceFor(target.id) : undefined,
-    installedVersion: installedVersion ?? await deps.installedVersion(adapterId),
+    installedVersion: installedVersion ?? await versionProbe.read(),
     scope: input.scope,
     profilePosture: provider.adapter.descriptor.profiles.find(({ id }) => id === effectiveProfile)?.posture ?? 'other',
     projectId: input.projectId,
@@ -165,8 +214,9 @@ async function preflightStructuredRouting(
   input: TerminalExecutionPreflightInput,
   installedVersion: string | undefined,
   resolved: ReturnType<typeof resolveStructuredRouting>,
-  discovery: TerminalExecutionDiscovery | undefined,
-  liveModels: LiveModelProbe
+  roleProbe: RoleTargetProbe,
+  liveModels: LiveModelProbe,
+  hostDiscovery: boolean
 ): Promise<string | undefined> {
   if (!installedVersion) return 'selected harness is unavailable or has no verifiable version';
   const registration = registrationFor(provider.adapter.descriptor.defaultProfileId ?? input.profile);
@@ -181,7 +231,7 @@ async function preflightStructuredRouting(
   });
   // A remote daemon supplies a version only for its own enabled harnesses.
   // The coordinator's local toggle does not describe that remote installation.
-  if (!enabled && !(input.scope === 'remote' && discovery)) return 'selected harness is disabled';
+  if (!enabled && !(input.scope === 'remote' && hostDiscovery)) return 'selected harness is disabled';
   for (const facet of resolved.facets) {
     const evaluated = evaluateFacetEvidence(provider, facet, input.scope, installedVersion);
     if (evaluated.classification === 'unavailable') return `${facet}: ${evaluated.reason}`;
@@ -189,9 +239,7 @@ async function preflightStructuredRouting(
   const { role, model } = resolved;
   if (role.targetId) {
     const authoritativeDynamicRoles = !!(provider.acceptsDynamicRoleTargets && provider.discoverRoleTargets && input.projectPath);
-    const dynamicRoles = provider.discoverRoleTargets && input.projectPath
-      ? await (discovery ? discovery.roles() : provider.discoverRoleTargets({ cwd: input.projectPath, config: input.config }))
-      : [];
+    const dynamicRoles = roleProbe.available ? await roleProbe.read(role.targetId) : [];
     const roleTargets = authoritativeDynamicRoles
       ? dynamicRoles
       : [...(provider.adapter.descriptor.targets?.roles ?? []), ...dynamicRoles];
@@ -231,6 +279,41 @@ async function preflightStructuredRouting(
     }
   }
   return undefined;
+}
+
+function memoProbe<T>(load: () => Promise<T>): { start(): void; read(): Promise<T> } {
+  let pending: Promise<T> | undefined;
+  const read = () => pending ??= Promise.resolve().then(load);
+  return { start() { void read().catch(() => {}); }, read };
+}
+
+interface RoleTargetProbe {
+  readonly available: boolean;
+  /** Only the requested role is resolved (a launch needs nothing else). One probe per role id. */
+  read(roleId: string): Promise<readonly HarnessRoleTarget[]>;
+}
+
+function roleTargetProbe(
+  provider: LaunchProvider,
+  input: TerminalExecutionPreflightInput,
+  discovery: TerminalExecutionDiscovery | undefined
+): RoleTargetProbe {
+  const projectPath = input.projectPath;
+  const available = !!(provider.discoverRoleTargets && projectPath);
+  const pending = new Map<string, Promise<readonly HarnessRoleTarget[]>>();
+  return {
+    available,
+    read(roleId) {
+      let next = pending.get(roleId);
+      if (!next) {
+        next = Promise.resolve().then(() => discovery
+          ? discovery.roles(roleId)
+          : provider.discoverRoleTargets!({ cwd: projectPath!, config: input.config, roleId }));
+        pending.set(roleId, next);
+      }
+      return next;
+    }
+  };
 }
 
 interface LiveModelProbe {

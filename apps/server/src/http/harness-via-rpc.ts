@@ -28,6 +28,7 @@ function asVerifyResults(result: ProviderStatusResult): HarnessVerifyResult[] {
       installed: entry.installed,
       version: entry.version,
       normalizedVersion: entry.normalizedVersion,
+      ...(entry.engine ? { engine: entry.engine } : {}),
       installHint: entry.installHint
     }];
   });

@@ -19,7 +19,7 @@ export interface TeamProductOpDeps {
   startTeamJobFromUi(input: TeamJobLaunchInput): Promise<Result<{ executionId: string; state: string }>>;
   getExecution(executionId: string): Promise<ExecutionRecord | undefined>;
   status(owner: string, projectId: string, executionId: string): Promise<ExecutionRecord | undefined>;
-  stopJob(owner: string, projectId: string, executionId: string, expectedStateVersion: number): Promise<Result<ExecutionRecord>>;
+  stopJob(owner: string, projectId: string, executionId: string, expectedStateVersion: number, options?: { force?: boolean }): Promise<Result<ExecutionRecord>>;
   respondToBlocker(
     owner: string,
     projectId: string,
@@ -144,7 +144,7 @@ export function createTeamProductOps(deps: TeamProductOpDeps): ProductTeamOps {
         : { ok: false, code: result.code, message: result.message };
     },
 
-    async stop(id, expectedStateVersion) {
+    async stop(id, expectedStateVersion, _caller, options) {
       const found = await find(id);
       if (!found) return { ok: false, code: 'NOT_FOUND', message: 'execution not found' };
       const expected = expectedStateVersion ?? found.execution.stateVersion;
@@ -152,7 +152,8 @@ export function createTeamProductOps(deps: TeamProductOpDeps): ProductTeamOps {
         found.execution.callerPrincipalId,
         found.execution.projectId,
         found.execution.id,
-        expected
+        expected,
+        ...(options?.force === true ? [{ force: true }] as const : [])
       );
       return result.ok
         ? { ok: true, value: jobStatus(result.value) }

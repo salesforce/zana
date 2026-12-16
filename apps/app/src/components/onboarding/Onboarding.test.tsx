@@ -173,6 +173,39 @@ describe('harness step', () => {
     expect(names).toEqual(['Claude Code', 'Codex', 'Cursor']);
   });
 
+  it('shows Grok Build once, not Cursor, when cursor-agent runs the Grok engine, and keeps a saved Cursor default selected', async () => {
+    api.get.mockResolvedValue({ defaultHarness: 'cursor' });
+    api.verify.mockResolvedValue([
+      { ...verifyRows[0] },
+      { family: 'cursor', label: 'Cursor', binary: 'cursor-agent', enabled: true, alwaysEnabled: false, installed: true, version: '2.0.21', installHint: 'x', engine: 'grok' },
+      { family: 'grok', label: 'Grok Build', binary: 'grok', enabled: false, alwaysEnabled: false, installed: false, installHint: 'curl grok' }
+    ]);
+    render(<OnboardingCompanion profile={null} />);
+    await screen.findByRole('radio', { name: /Grok Build/ });
+    const names = Array.from(document.querySelectorAll('.onb-hc-name')).map(el => el.textContent);
+    expect(names).toEqual(['Claude Code', 'Grok Build']);
+    expect(screen.queryByText('Cursor')).toBeNull();
+    expect(screen.getByRole('radio', { name: /Grok Build/ }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('leaves Cursor as Cursor when the engine is not Grok, and hides it behind an installed standalone Grok', async () => {
+    api.verify.mockResolvedValue([
+      { family: 'cursor', label: 'Cursor', binary: 'cursor-agent', enabled: true, alwaysEnabled: false, installed: true, version: '1', installHint: 'x' },
+      { family: 'grok', label: 'Grok Build', binary: 'grok', enabled: true, alwaysEnabled: false, installed: false, installHint: 'y' }
+    ]);
+    const first = render(<OnboardingCompanion profile={null} />);
+    await screen.findByText('Cursor');
+    expect(Array.from(document.querySelectorAll('.onb-hc-name')).map(el => el.textContent).sort()).toEqual(['Cursor', 'Grok Build']);
+    first.unmount();
+    api.verify.mockResolvedValue([
+      { family: 'cursor', label: 'Cursor', binary: 'cursor-agent', enabled: true, alwaysEnabled: false, installed: true, version: '1', installHint: 'x' },
+      { family: 'grok', label: 'Grok Build', binary: 'grok', enabled: true, alwaysEnabled: false, installed: true, version: '2', installHint: 'y' }
+    ]);
+    render(<OnboardingCompanion profile={null} />);
+    await screen.findByText('Grok Build');
+    expect(Array.from(document.querySelectorAll('.onb-hc-name')).map(el => el.textContent)).toEqual(['Grok Build']);
+  });
+
   it('puts ready agents before ones whose sign-in is still unknown', async () => {
     api.catalog = { byProvider: {}, inflight: new Set() };
     api.verify.mockResolvedValue([{ ...verifyRows[1] }, { ...verifyRows[0] }]);

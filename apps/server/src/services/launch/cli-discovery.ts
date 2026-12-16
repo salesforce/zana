@@ -7,9 +7,12 @@ import { BoundedKeyedQueue } from '../bounded-keyed-queue.js';
 import { resolveHarnessWorkspacePath } from '../threads/remote-tool-proxy.js';
 import { toRemoteStartPathHost } from '../hosts/host-public.js';
 
-const queues = new WeakMap<ProductHttpContext, BoundedKeyedQueue>();
+/** The context slice discovery reads, so routing code with a narrower context can ask for a version. */
+export type CliDiscoveryContext = Pick<ProductHttpContext, 'db' | 'toProjects' | 'hostHub' | 'config'>;
 
-async function location(ctx: ProductHttpContext, request: CliDiscoveryRequest) {
+const queues = new WeakMap<CliDiscoveryContext, BoundedKeyedQueue>();
+
+async function location(ctx: CliDiscoveryContext, request: CliDiscoveryRequest) {
   const project = ctx.toProjects().find(row => row.id === request.projectId);
   if (!project) throw new Error('CLI discovery requires a registered machine checkout');
   if (project.remote) {
@@ -48,7 +51,7 @@ async function location(ctx: ProductHttpContext, request: CliDiscoveryRequest) {
 }
 
 /** Main retains consent/evidence decisions; the selected host owns discovery. */
-export async function discoverProjectCli(ctx: ProductHttpContext, raw: unknown, deadline: number): Promise<CliDiscoveryResult> {
+export async function discoverProjectCli(ctx: CliDiscoveryContext, raw: unknown, deadline: number): Promise<CliDiscoveryResult> {
   const request = CliDiscoveryRequestSchema.parse(raw);
   const owner = await location(ctx, request);
   let queue = queues.get(ctx);
@@ -56,7 +59,10 @@ export async function discoverProjectCli(ctx: ProductHttpContext, raw: unknown, 
     queue = new BoundedKeyedQueue(4, 100, 'CLI discovery is busy');
     queues.set(ctx, queue);
   }
-  return queue.run(owner.hostId, async () => {
+  // Keyed per host AND query: one launch asks version, roles and models together, and
+  // serializing them behind a single host key stacked their worst cases past the 10s
+  // control request. Same-query work for one host still serializes.
+  return queue.run(`${owner.hostId}:${request.query}`, async () => {
     const current = async () => {
       if (JSON.stringify(await location(ctx, request)) !== JSON.stringify(owner)) {
         throw new Error('CLI checkout changed during discovery');
@@ -69,7 +75,8 @@ export async function discoverProjectCli(ctx: ProductHttpContext, raw: unknown, 
     const result = CliDiscoveryResultSchema.parse(await ctx.hostHub.callHostOnlineRpc({
       hostId: owner.hostId, timeoutMs,
       command: { type: 'provider.cli_discovery', root: owner.root, cwd: owner.cwd,
-        profile: request.profile, query: request.query, nativeAgentDiscoveryEnabled: request.nativeAgentDiscoveryEnabled }
+        profile: request.profile, query: request.query, nativeAgentDiscoveryEnabled: request.nativeAgentDiscoveryEnabled,
+        ...(request.roleId ? { roleId: request.roleId } : {}) }
     }));
     await current();
     if (Date.now() >= deadline) throw new Error('CLI discovery timed out');

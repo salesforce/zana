@@ -8,6 +8,7 @@ import type { HarnessAdapterDescriptor } from '@zana-ai/zcc-domain/harness-adapt
 import type { ProviderCliInstallActionKind, ProviderCliKey, ProviderCliStatusResponse } from '@zana-ai/zcc-contracts/host-rpc';
 import { useData } from '@/store';
 import { sortHarnessDisplayRows } from '@/lib/harness-display-order';
+import { pickableHarnessDescriptors, shownHarnessId } from '@/lib/harness-pickable';
 import { useHosts, primaryHost } from '../../hooks/useHosts.js';
 import { getSettingsRoutePath } from '../../lib/route-paths.js';
 import {
@@ -683,7 +684,7 @@ export function HarnessView({
   };
   const descriptorsById = new Map((descriptors ?? []).map((descriptor) => [descriptor.id, descriptor]));
   const defaultHarnessOptions = sortHarnessDisplayRows(
-    (descriptors ?? []).filter((descriptor) => descriptor.agentDefaultEligible),
+    pickableHarnessDescriptors(descriptors ?? []),
     (descriptor) => descriptor.label,
     (descriptor) => descriptor.id
   );
@@ -815,7 +816,7 @@ export function HarnessView({
               <Skeleton width="180px" height="28px" />
             ) : (
               <PopoverPicklist
-                value={config.defaultHarness ?? 'claude'}
+                value={shownHarnessId(config.defaultHarness ?? 'claude', descriptors)}
                 ariaLabel="Default for CLI agents"
                 onChange={(nextHarness) => {
                   const defaultHarness = nextHarness as AppConfig['defaultHarness'];

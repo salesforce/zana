@@ -2,7 +2,8 @@ import { useContext, useEffect, useMemo, useState, useSyncExternalStore, type Re
 import { Link } from 'react-router-dom';
 import { ChevronDown, ExternalLink, Plus, RefreshCw, Search } from 'lucide-react';
 import type { AppConfig, HarnessVerifyResult } from '@zana-ai/zcc-domain/product';
-import { THREAD_PROVIDER_ID_BY_HARNESS_FAMILY } from '@zana-ai/zcc-domain/launch-provider';
+import { THREAD_PROVIDER_ID_BY_HARNESS_FAMILY, harnessFamilyForThreadProviderId } from '@zana-ai/zcc-domain/launch-provider';
+import { harnessPresentation } from '@zana-ai/zcc-domain/harness-adapter';
 import { ProviderIcon } from '../../components/thread/pickers/ProviderIcon.js';
 import { threadModelCatalogForHost, type ThreadModelCatalogSnapshot } from '../../components/thread/pickers/thread-model-catalog.js';
 import { useRegisteredThreadProviders, type RegisteredThreadProvider } from '../../hooks/useRegisteredThreadProviders.js';
@@ -42,7 +43,16 @@ function groupHarnesses(registrations: readonly RegisteredThreadProvider[], rost
     const { id, displayName } = registration;
     rows.set(id, { ...rows.get(id), id, displayName, threads: true, registration });
   }
-  return sortHarnessDisplayRows([...rows.values()], row => row.displayName, row => row.id);
+  // One product behind two entries shows once, under the product's name; the hidden family stays launchable.
+  const presentation = harnessPresentation(status);
+  const shown = [...rows.values()].flatMap((row): HarnessEntry[] => {
+    const family = harnessFamilyForThreadProviderId(row.id);
+    if (!family) return [row];
+    if (presentation.supersededBy[family]) return [];
+    const label = presentation.labels[family];
+    return [label ? { ...row, displayName: label } : row];
+  });
+  return sortHarnessDisplayRows(shown, row => row.displayName, row => row.id);
 }
 
 export function RegisteredHarnesses({ config, status, hostId, hostName, onUpdate, onRefreshStatus, checkingStatus, cliDefault, machineSummary, machineActions, machinesLink, renderCliSettings }: {

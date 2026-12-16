@@ -1,4 +1,4 @@
-import { withLiveModelTargets, type LaunchProvider } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
+import { UnofferedEngineModelError, unofferedEngineModel, withInstalledEngine, withLiveModelTargets, type EngineModelSources, type LaunchProvider } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { resolveModelTarget, UnsupportedModelLevelError } from '@zana-ai/zcc-host-daemon/harness/target-resolution';
 
 /**
@@ -40,22 +40,45 @@ export function memoizedLiveScopedProviderFor(live: LiveView = liveScopedProvide
   };
 }
 
+/** The engine reads a slot's resolution uses: the (memoized) installed version, and the engine's own model listing from this host. */
+export function engineModelSources(
+  provider: LaunchProvider,
+  installedVersion: EngineModelSources['installedVersion'],
+  scope: DiscoveryScope,
+  project?: { remote?: unknown }
+): EngineModelSources | undefined {
+  // The engine reads (this host's installed binary and its model listing) describe a LOCAL launch only. A remote
+  // project launches on another machine's binary, so it keeps the shared catalog and is never refused here.
+  if (project?.remote) return undefined;
+  return { installedVersion, liveModelIds: async () => provider.discoverEngineModelTargets?.({ cwd: scope.cwd, config: scope.config }) };
+}
+
 /**
  * Resolve a slot's model. A tier with no built-in mapping on the given provider can still
  * resolve through the user's tier rules over the live model inventory, so retry once on a
- * launch-scoped view before falling back to the harness default.
+ * launch-scoped view before falling back to the harness default. `engine` (the engine-tagged installed version and
+ * the engine's own model listing, as the launch preflight reads them) scopes the catalog to the installed engine
+ * first, and refuses an explicit model id that engine does not offer.
  */
 export async function resolveSlotModel<P extends LaunchProvider>(
   provider: P,
   input: Parameters<typeof resolveModelTarget>[1],
   scope: DiscoveryScope,
-  live: LiveView = liveScopedProviderFor
+  live: LiveView = liveScopedProviderFor,
+  engine?: EngineModelSources
 ): Promise<{ model: ReturnType<typeof resolveModelTarget>; provider: P }> {
+  // cursor-agent can be Grok Build: a level must resolve through the installed engine's catalog, not Cursor's static ids.
+  provider = await withInstalledEngine(provider, engine?.installedVersion);
+  const accepted = async (model: ReturnType<typeof resolveModelTarget>, routed: P) => {
+    const refusal = model.level ? undefined : await unofferedEngineModel(routed, model.targetId, engine);
+    if (refusal) throw new UnofferedEngineModelError(refusal);
+    return { model, provider: routed };
+  };
   try {
-    return { model: resolveModelTarget(provider, { ...input, strictTier: true }), provider };
+    return await accepted(resolveModelTarget(provider, { ...input, strictTier: true }), provider);
   } catch (error) {
     if (!(error instanceof UnsupportedModelLevelError)) throw error;
     const view = await live(provider, scope);
-    return { model: resolveModelTarget(view, input), provider: view };
+    return accepted(resolveModelTarget(view, input), view);
   }
 }

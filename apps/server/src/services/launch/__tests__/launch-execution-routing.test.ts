@@ -33,6 +33,80 @@ describe('production execution routing preflight', () => {
     expect(provider.discoverRoleTargets).not.toHaveBeenCalled(); expect(provider.discoverModelTargets).not.toHaveBeenCalled();
   });
 
+  it('starts the version and role probes together (max, not sum) and asks only for the picked role', async () => {
+    const provider = new OpenCodeProvider();
+    const gates: Array<() => void> = [];
+    const started: string[] = [];
+    const slow = <T,>(name: string, value: T) => vi.fn((..._args: unknown[]) => new Promise<T>(resolve => {
+      started.push(name); gates.push(() => resolve(value));
+    }));
+    const discovery = {
+      roles: slow('roles', [{ id: 'build', label: 'build', scope: ['local' as const] }]),
+      models: slow('models', ['fixture/model'])
+    };
+    const installedVersion = slow('version', '1.18.10');
+    const run = preflightTerminalExecution({
+      config: config(), profile: 'opencode', projectId: 'p', projectPath: '/owned/checkout', scope: 'local',
+      mode: 'interactive', idempotencyKey: 'concurrent-probes', persona: { id: 'p', name: 'P', modelLevel: 'low' as const },
+      harnessRouting: { schemaVersion: 1, byAdapter: { opencode: { roleTargetId: 'build' } } }
+    }, { consentStore: { reserve: vi.fn() }, installedVersion, provider, discovery });
+    await vi.waitFor(() => expect(started).toContain('roles'));
+    await vi.waitFor(() => expect(started).toContain('version'));
+    expect(discovery.roles).toHaveBeenCalledExactlyOnceWith('build');
+    gates.splice(0).forEach(done => done());
+    await expect(run).resolves.toEqual({ decision: 'allowed', scope: 'local' });
+    expect(discovery.roles).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the version probe while a portable-level model probe is still pending', async () => {
+    const provider = new OpenCodeProvider();
+    let releaseModels!: () => void;
+    const discovery = {
+      roles: vi.fn(async () => []),
+      models: vi.fn(() => new Promise<string[]>(resolve => { releaseModels = () => resolve(['fixture/model']); }))
+    };
+    const installedVersion = vi.fn(async () => '1.18.10');
+    const run = preflightTerminalExecution({
+      config: config(), profile: 'opencode', projectId: 'p', projectPath: '/owned/checkout', scope: 'local',
+      mode: 'interactive', idempotencyKey: 'level-concurrent', persona: { id: 'p', name: 'P', modelLevel: 'low' as const }
+    }, { consentStore: { reserve: vi.fn() }, installedVersion, provider, discovery });
+    await vi.waitFor(() => expect(discovery.models).toHaveBeenCalledTimes(1));
+    expect(installedVersion).toHaveBeenCalledTimes(1);
+    releaseModels();
+    await run.catch(() => undefined);
+    expect(installedVersion).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes roleId to the in-process provider and lets a rejected early probe surface exactly once', async () => {
+    const provider = new OpenCodeProvider();
+    provider.discoverRoleTargets = vi.fn(async () => { throw new Error('role probe exploded'); });
+    await expect(preflightTerminalExecution({
+      config: config(), profile: 'opencode', projectId: 'p', projectPath: '/owned/checkout', scope: 'local',
+      mode: 'interactive', idempotencyKey: 'role-probe-rejects',
+      harnessRouting: { schemaVersion: 1, byAdapter: { opencode: { roleTargetId: 'build' } } }
+    }, { ...deps(), provider })).rejects.toThrow('role probe exploded');
+    expect(provider.discoverRoleTargets).toHaveBeenCalledExactlyOnceWith(
+      { cwd: '/owned/checkout', config: expect.any(Object), roleId: 'build' }
+    );
+  });
+
+  it('does not leave an unhandled rejection when a blocked launch abandons its early probes', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const provider = new OpenCodeProvider();
+      provider.discoverRoleTargets = vi.fn(async () => { throw new Error('abandoned role probe'); });
+      const decision = await preflightTerminalExecution({
+        config: config(), profile: 'opencode', projectId: 'p', projectPath: '/owned/checkout', scope: 'local',
+        mode: 'interactive', idempotencyKey: 'abandoned-probe',
+        harnessRouting: { schemaVersion: 1, byAdapter: { opencode: { roleTargetId: 'build', providerTargetId: 'x' } } }
+      }, { ...deps(), installedVersion: vi.fn(async () => { throw new Error('abandoned version probe'); }), provider }).catch(error => error);
+      expect(decision).toBeDefined();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally { process.off('unhandledRejection', unhandled); }
+  });
+
   it('maps an OpenCode portable level through the seeded name rules, not a static table', async () => {
     const provider = new OpenCodeProvider();
     const discovery = { roles: vi.fn(async () => []), models: vi.fn(async () => [
@@ -297,7 +371,7 @@ describe('production execution routing preflight', () => {
       harnessRouting: { schemaVersion: 1, byAdapter: { opencode: { roleTargetId: 'build' } } }
     }, { ...services, provider })).resolves.toEqual({ decision: 'blocked', reason: 'role target unavailable' });
     expect(provider.discoverAgentDescriptors).toHaveBeenCalledWith(
-      { cwd: '/tmp/p1', config: expect.any(Object) }
+      { cwd: '/tmp/p1', config: expect.any(Object), roleId: 'build' }
     );
   });
 
@@ -655,5 +729,150 @@ describe('production execution routing preflight', () => {
       harnessRouting: { schemaVersion: 1, byAdapter: { grok: { executionState: 'accept-edits' } } }
     }, services)).resolves.toMatchObject({ decision: 'allowed', scope: 'local' });
     expect(services.consentStore.reserve).not.toHaveBeenCalled();
+  });
+
+  describe('portable model level on a Cursor binary that is Grok Build', () => {
+    const levelInput = (level: 'low' | 'medium' | 'high') => ({
+      config: { version: 1, theme: 'dark', harnessCursorEnabled: true } as AppConfig,
+      profile: 'cursor' as const, projectId: 'p1', scope: 'local' as const, mode: 'interactive' as const,
+      idempotencyKey: `cursor-level-${level}`, persona: { id: 'p', name: 'P', modelLevel: level }
+    });
+
+    it.each(['low', 'medium', 'high'] as const)('runs level %s on the engine default instead of denying a static Cursor id', async (level) => {
+      const services = deps();
+      services.installedVersion = vi.fn(async () => 'grok-engine:2.0.21');
+      const decision = await preflightTerminalExecution(levelInput(level), { ...services, provider: new CursorProvider() });
+      expect(decision).toEqual({ decision: 'allowed', scope: 'local' });
+      expect(decision).not.toHaveProperty('modelPin');
+    });
+
+    it('keeps the legacy Cursor level mapping byte-identical (pins the static id)', async () => {
+      const services = deps();
+      services.installedVersion = vi.fn(async () => '2026.08.15');
+      await expect(preflightTerminalExecution(levelInput('medium'), { ...services, provider: new CursorProvider() }))
+        .resolves.toMatchObject({ decision: 'allowed', modelPin: { adapterId: 'cursor', level: 'medium', targetId: 'gpt-5.6-terra-medium' } });
+    });
+
+    it('pins a level to a live-listed Grok model whose id carries the tier', async () => {
+      const services = deps();
+      services.installedVersion = vi.fn(async () => 'grok-engine:2.0.21');
+      const provider = new CursorProvider();
+      provider.setDiscoveredModels([{ id: 'grok-build-high', label: 'Grok Build High', scope: ['local'] }]);
+      await expect(preflightTerminalExecution(levelInput('high'), { ...services, provider }))
+        .resolves.toMatchObject({ decision: 'allowed', modelPin: { adapterId: 'cursor', level: 'high', targetId: 'grok-build-high' } });
+    });
+
+    const explicitInput = (modelTargetId: string) => ({
+      ...levelInput('medium'), persona: undefined,
+      harnessRouting: { schemaVersion: 1 as const, byAdapter: { cursor: { modelTargetId } } }
+    });
+    const grokDeps = (models: readonly string[] | undefined | Error) => {
+      const services = deps();
+      services.installedVersion = vi.fn(async () => 'grok-engine:2.0.21');
+      const discovery = { roles: vi.fn(async () => []), models: vi.fn(async () => { if (models instanceof Error) throw models; return models; }) };
+      return { ...services, discovery, provider: new CursorProvider() };
+    };
+
+    it.each(['claude-opus-5-high', 'gpt-5.6-terra-medium', 'cursor-grok-4.6-high'])('refuses explicit static id %s with the shared wording', async (id) => {
+      await expect(preflightTerminalExecution(explicitInput(id), grokDeps(['grok-build-high']))).resolves.toEqual({
+        decision: 'blocked',
+        reason: `Grok Build 2.0.21 does not offer model ${id}; available: auto, default, grok-build-high. `
+          + "Pick one of those, or choose a level (low, medium, high) to launch on Grok Build's default model."
+      });
+    });
+
+    it('does not refuse the sentinels or a live-listed id on that ground', async () => {
+      for (const id of ['default', 'grok-build-high']) {
+        const decision = await preflightTerminalExecution(explicitInput(id), grokDeps(['grok-build-high']));
+        expect(JSON.stringify(decision)).not.toContain('does not offer model');
+      }
+    });
+
+    it('keeps the evidence gate when the engine listing is unavailable or fails (probe-failed behaviour)', async () => {
+      for (const models of [undefined, [] as string[], new Error('host offline')]) {
+        const decision = await preflightTerminalExecution(explicitInput('claude-opus-5-high'), grokDeps(models));
+        expect(JSON.stringify(decision)).not.toContain('does not offer model');
+      }
+    });
+
+    it('reads the listing in process when no host discovery is supplied', async () => {
+      const provider = new CursorProvider();
+      vi.spyOn(provider, 'discoverEngineModelTargets').mockResolvedValue(['grok-build-high']);
+      const services = deps();
+      services.installedVersion = vi.fn(async () => 'grok-engine:2.0.21');
+      await expect(preflightTerminalExecution({ ...explicitInput('claude-opus-5-high'), projectPath: '/repo' }, { ...services, provider }))
+        .resolves.toMatchObject({ decision: 'blocked', reason: expect.stringContaining('does not offer model claude-opus-5-high') });
+      expect(provider.discoverEngineModelTargets).toHaveBeenCalledWith({ cwd: '/repo', config: expect.anything() });
+      // No project path: nothing to list in, so the pre-engine behaviour stands.
+      await expect(preflightTerminalExecution(explicitInput('claude-opus-5-high'), { ...services, provider }))
+        .resolves.not.toMatchObject({ reason: expect.stringContaining('does not offer model') });
+    });
+
+    it('leaves an explicit static id on legacy Cursor to the existing gates', async () => {
+      const services = deps();
+      services.installedVersion = vi.fn(async () => '2026.08.15');
+      const discovery = { roles: vi.fn(async () => []), models: vi.fn(async () => ['grok-build-high']) };
+      const decision = await preflightTerminalExecution(explicitInput('claude-opus-5-high'), { ...services, discovery, provider: new CursorProvider() });
+      expect(JSON.stringify(decision)).not.toContain('does not offer model');
+      expect(discovery.models).not.toHaveBeenCalled();
+    });
+
+    describe('with the shared Cursor inventory already filled by a Grok --list-models refresh', () => {
+      // `registration.refreshCatalog` lands the binary's listing on the shared provider via `setDiscoveredModels`.
+      const filled = () => {
+        const provider = new CursorProvider();
+        provider.setDiscoveredModels([
+          { id: 'grok-4.6', label: 'Grok 4.6', scope: ['local'] },
+          { id: 'grok-build-high', label: 'Grok Build High', scope: ['local'] }
+        ]);
+        return provider;
+      };
+      const withShared = (models: readonly string[]) => {
+        const services = deps();
+        services.installedVersion = vi.fn(async () => 'grok-engine:2.0.21');
+        const discovery = { roles: vi.fn(async () => []), models: vi.fn(async () => models) };
+        return { ...services, discovery, provider: filled() };
+      };
+
+      it('allows an explicit Grok-listed model (no "no reviewed evidence for Grok Build")', async () => {
+        await expect(preflightTerminalExecution(explicitInput('grok-4.6'), withShared(['grok-4.6', 'grok-build-high'])))
+          .resolves.toEqual({ decision: 'allowed', scope: 'local' });
+      });
+
+      it('allows an explicit Grok-listed model when the listing is read in process (no host discovery)', async () => {
+        const services = deps();
+        services.installedVersion = vi.fn(async () => 'grok-engine:2.0.21');
+        const provider = filled();
+        vi.spyOn(provider, 'discoverEngineModelTargets').mockResolvedValue(['grok-4.6']);
+        await expect(preflightTerminalExecution({ ...explicitInput('grok-4.6'), projectPath: '/repo' }, { ...services, provider }))
+          .resolves.toEqual({ decision: 'allowed', scope: 'local' });
+      });
+
+      it('still allows a level, pinned to the listed Grok model that carries the tier', async () => {
+        await expect(preflightTerminalExecution(levelInput('high'), withShared(['grok-4.6', 'grok-build-high'])))
+          .resolves.toMatchObject({ decision: 'allowed', modelPin: { adapterId: 'cursor', level: 'high', targetId: 'grok-build-high' } });
+      });
+
+      it('does not widen: an id the engine does not list is still refused, and the shared provider is not mutated', async () => {
+        const services = withShared(['grok-build-high']);
+        await expect(preflightTerminalExecution(explicitInput('grok-4.6'), services))
+          .resolves.toMatchObject({ decision: 'blocked', reason: expect.stringContaining('does not offer model grok-4.6') });
+        expect(services.provider.adapter.descriptor.targets!.models.some(({ id }) => id === 'grok-4.6')).toBe(true);
+      });
+
+      it('remote launches keep the shared catalog: no engine refusal and no engine listing read', async () => {
+        const services = withShared(['grok-build-high']);
+        const decision = await preflightTerminalExecution({ ...explicitInput('claude-opus-5-high'), scope: 'remote' }, services);
+        expect(JSON.stringify(decision)).not.toContain('does not offer model');
+        expect(services.discovery.models).not.toHaveBeenCalled();
+      });
+    });
+
+    it('falls back to the shared catalog when the version probe fails', async () => {
+      const services = deps();
+      services.installedVersion = vi.fn(async () => { throw new Error('host offline'); });
+      await expect(preflightTerminalExecution(levelInput('medium'), { ...services, provider: new CursorProvider() }))
+        .rejects.toThrow('host offline');
+    });
   });
 });

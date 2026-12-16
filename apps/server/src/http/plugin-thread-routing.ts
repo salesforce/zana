@@ -17,7 +17,7 @@ import type {
 } from '@zana-ai/zcc-domain/product';
 import type { HarnessScope } from '@zana-ai/zcc-domain/harness-adapter';
 import { portableWorkIntent } from '@zana-ai/zcc-domain/thread-runtime';
-import type { LaunchProvider } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
+import { unofferedEngineModel, withInstalledEngine, type LaunchProvider } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
 import { providerFor } from '@zana-ai/zcc-host-daemon/harness/registry';
 import {
   resolveExecutionState,
@@ -44,6 +44,13 @@ export interface PluginThreadRoutingInput {
   acpModeOptions(): Promise<readonly { value: string; name?: string }[]>;
   /** Test seam; defaults to the registered provider for `profile`. */
   provider?: LaunchProvider;
+  /**
+   * The installed (engine-tagged) CLI version, as the launch preflight reads it. When given, a level resolves through
+   * the installed engine's catalog (cursor-agent can be Grok Build); absent or failing keeps the shared catalog.
+   */
+  installedVersion?: (adapterId: string) => Promise<string | undefined>;
+  /** The model ids the installed engine lists; with `installedVersion`, an explicit model id outside them is refused. */
+  liveModelIds?: (adapterId: string) => Promise<readonly string[] | undefined>;
 }
 
 export type PluginThreadRoutingField = 'model' | 'role' | 'execution';
@@ -137,7 +144,10 @@ function permissionForState(
 }
 
 export async function resolvePluginThreadRouting(input: PluginThreadRoutingInput): Promise<PluginThreadRouting> {
-  const provider = input.provider ?? providerFor(input.profile);
+  // The installed engine (this host's cursor-agent binary and its model listing) describes a LOCAL launch only. A remote
+  // project runs on another machine's binary, so it keeps the shared catalog and is never refused here (desktop parity).
+  const engineReads = input.scope === 'remote' ? undefined : input;
+  const provider = await withInstalledEngine(input.provider ?? providerFor(input.profile), engineReads?.installedVersion);
   const resolutionInput = {
     config: input.config,
     ...(input.projectSettings ? { projectSettings: input.projectSettings } : {}),
@@ -151,6 +161,10 @@ export async function resolvePluginThreadRouting(input: PluginThreadRoutingInput
   };
   const role = resolve(input, () => resolveRoleTarget(provider, resolutionInput));
   const model = resolve(input, () => resolveModelTarget(provider, resolutionInput));
+  // An explicit model id the installed engine does not offer fails here, not at spawn.
+  const unoffered = model.level ? undefined : await unofferedEngineModel(provider, model.targetId,
+    { installedVersion: engineReads?.installedVersion, liveModelIds: engineReads?.liveModelIds });
+  if (unoffered) fail(input, unoffered);
   const execution = resolve(input, () => resolveExecutionState(provider, resolutionInput));
   const combination = provider.validateRoutingCombination?.({
     roleTargetId: role.targetId,

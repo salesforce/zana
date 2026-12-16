@@ -38,9 +38,10 @@ export async function discoverCliOnHost(raw: unknown, config: AppConfig, deps = 
     });
     result = { query: 'version', version: enabled ? version : undefined };
   } else if (request.query === 'roles') {
-    result = { query: 'roles', roles: [...await provider.discoverRoleTargets?.({ cwd, config: localConfig }) ?? []] };
+    result = { query: 'roles', roles: [...await provider.discoverRoleTargets?.({ cwd, config: localConfig, ...(request.roleId ? { roleId: request.roleId } : {}) }) ?? []] };
   } else {
-    const models = await provider.discoverModelTargets?.({ cwd, config: localConfig });
+    // A provider with no live inventory of its own may still list the models its engine offers.
+    const models = await (provider.discoverModelTargets ?? provider.discoverEngineModelTargets)?.call(provider, { cwd, config: localConfig });
     result = { query: 'models', ...(models ? { models: [...models] } : {}) };
   }
   const currentRoot = await stat(request.root), currentCwd = await stat(request.cwd);

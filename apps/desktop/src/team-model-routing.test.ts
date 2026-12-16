@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { CursorProvider } from '@zana-ai/zcc-host-daemon/harness/cursor/provider';
 import { OpenCodeProvider } from '@zana-ai/zcc-host-daemon/harness/opencode/provider';
 import { providerFor } from '@zana-ai/zcc-host-daemon/harness/registry';
-import { withLiveModelTargets } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
-import { liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel } from './team-model-routing.js';
+import { UnofferedEngineModelError, withLiveModelTargets } from '@zana-ai/zcc-host-daemon/harness/launch-provider';
+import { engineModelSources, liveScopedProviderFor, memoizedLiveScopedProviderFor, resolveSlotModel } from './team-model-routing.js';
 
 const config = {} as never;
 const modelsOf = (provider: OpenCodeProvider) => provider.adapter.descriptor.targets?.models.map(model => model.id);
@@ -95,5 +96,115 @@ describe('resolveSlotModel', () => {
     const bad = { ...input, perTabRouting: { schemaVersion: 1 as const, byAdapter: { opencode: { modelTargetId: '-bad' } } } };
     await expect(resolveSlotModel(shared, bad as never, { cwd: '/a', config: tierConfig }, live as never)).rejects.toThrow();
     expect(live).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveSlotModel on a Cursor binary that is Grok Build', () => {
+  const level = (modelLevel: 'low' | 'medium' | 'high') => ({
+    config: {} as never, profile: 'cursor' as const, extraArgs: [], scope: 'local' as const, persona: { id: 'p', name: 'P', modelLevel }
+  });
+  const grokVersion = { installedVersion: vi.fn(async () => 'grok-engine:2.0.21'), liveModelIds: vi.fn(async () => ['grok-build-high', 'grok-build-medium']) };
+  const withVersion = (installedVersion: (id: string) => Promise<string | undefined>) => ({ installedVersion, liveModelIds: async () => ['grok-build-high'] });
+
+  it.each(['low', 'medium', 'high'] as const)('runs level %s on the engine default, never a static Cursor id', async (tier) => {
+    const routed = await resolveSlotModel(new CursorProvider(), level(tier), { cwd: '/a', config }, undefined, grokVersion);
+    expect(routed.model.targetId).toBeUndefined();
+    expect(routed.model.contribution).toEqual({});
+    expect(routed.model.tierFallback).toBe(tier);
+  });
+
+  it('pins a level to a live-listed Grok model whose id carries the tier', async () => {
+    const shared = new CursorProvider();
+    shared.setDiscoveredModels([{ id: 'grok-build-high', label: 'Grok Build High', scope: ['local'] }]);
+    const routed = await resolveSlotModel(shared, level('high'), { cwd: '/a', config }, undefined, grokVersion);
+    expect(routed.model.targetId).toBe('grok-build-high');
+  });
+
+  it('keeps legacy Cursor byte-identical and the shared provider unmutated', async () => {
+    const shared = new CursorProvider();
+    const legacy = await resolveSlotModel(shared, level('medium'), { cwd: '/a', config }, undefined, withVersion(async () => '2026.11.22'));
+    expect(legacy.model.targetId).toBe('gpt-5.6-terra-medium');
+    expect(legacy.model.contribution).toEqual({ args: ['--model', 'gpt-5.6-terra-medium'] });
+    expect(legacy.provider).toBe(shared);
+    await resolveSlotModel(shared, level('medium'), { cwd: '/a', config }, undefined, grokVersion);
+    expect(shared.adapter.descriptor.targets!.models.map(({ id }) => id)).toContain('gpt-5.6-terra-medium');
+  });
+
+  it('keeps the shared catalog when the version read fails or is not supplied', async () => {
+    const failing = vi.fn(async () => { throw new Error('host offline'); });
+    const failed = await resolveSlotModel(new CursorProvider(), level('medium'), { cwd: '/a', config }, undefined, withVersion(failing));
+    expect(failed.model.targetId).toBe('gpt-5.6-terra-medium');
+    const none = await resolveSlotModel(new CursorProvider(), level('medium'), { cwd: '/a', config });
+    expect(none.model.targetId).toBe('gpt-5.6-terra-medium');
+    const unknown = await resolveSlotModel(new CursorProvider(), level('medium'), { cwd: '/a', config }, undefined, withVersion(async () => undefined));
+    expect(unknown.model.targetId).toBe('gpt-5.6-terra-medium');
+  });
+
+  const explicit = (modelTargetId: string, profile: 'cursor' = 'cursor') => ({ config: {} as never, profile, extraArgs: [], scope: 'local' as const,
+    perTabRouting: { schemaVersion: 1 as const, byAdapter: { cursor: { modelTargetId } } } }) as never;
+
+  it.each(['claude-opus-5-high', 'gpt-5.6-terra-medium', 'cursor-grok-4.6-high'])('refuses explicit static id %s on Grok, naming the engine and what is offered', async (id) => {
+    await expect(resolveSlotModel(new CursorProvider(), explicit(id), { cwd: '/a', config }, undefined, grokVersion))
+      .rejects.toThrow(`Grok Build 2.0.21 does not offer model ${id}; available: auto, default, grok-build-high, grok-build-medium. Pick one of those`);
+  });
+
+  it('throws an error that declares the refusal as its user-safe admission text', async () => {
+    const error = await resolveSlotModel(new CursorProvider(), explicit('claude-opus-5-high'), { cwd: '/a', config }, undefined, grokVersion).catch((e) => e);
+    expect(error).toBeInstanceOf(UnofferedEngineModelError);
+    expect(error.safeMessage).toBe(error.message);
+    expect(error.safeMessage).toContain('Grok Build 2.0.21 does not offer model claude-opus-5-high');
+  });
+
+  it('accepts the sentinels and a live-listed explicit id on Grok', async () => {
+    for (const id of ['auto', 'default', 'grok-build-medium']) {
+      await expect(resolveSlotModel(new CursorProvider(), explicit(id), { cwd: '/a', config }, undefined, grokVersion)).resolves.toBeDefined();
+    }
+  });
+
+  it('keeps today\'s behaviour when the engine is unknown or its listing is unavailable', async () => {
+    const id = 'claude-opus-5-high';
+    for (const sources of [
+      withVersion(async () => '2026.11.22'),
+      withVersion(async () => { throw new Error('host offline'); }),
+      { installedVersion: async () => 'grok-engine:2.0.21', liveModelIds: async () => undefined },
+      { installedVersion: async () => 'grok-engine:2.0.21', liveModelIds: async () => [] },
+      { installedVersion: async () => 'grok-engine:2.0.21', liveModelIds: async () => { throw new Error('list failed'); } },
+      { installedVersion: async () => 'grok-engine:2.0.21' }
+    ]) {
+      await expect(resolveSlotModel(new CursorProvider(), explicit(id), { cwd: '/a', config }, undefined, sources))
+        .resolves.toMatchObject({ model: { targetId: id } });
+    }
+    await expect(resolveSlotModel(new CursorProvider(), explicit(id), { cwd: '/a', config })).resolves.toMatchObject({ model: { targetId: id } });
+  });
+
+  it('engineModelSources reads the provider listing for the scope, or nothing for a provider without one', async () => {
+    const provider = new CursorProvider();
+    const listed = vi.spyOn(provider, 'discoverEngineModelTargets').mockResolvedValue(['grok-build-high']);
+    const sources = engineModelSources(provider, grokVersion.installedVersion, { cwd: '/a', config });
+    await expect(sources!.liveModelIds!('cursor')).resolves.toEqual(['grok-build-high']);
+    expect(listed).toHaveBeenCalledWith({ cwd: '/a', config });
+    await expect(engineModelSources(providerFor('claude'), undefined, { cwd: '/a', config })!.liveModelIds!('claude')).resolves.toBeUndefined();
+  });
+
+  it('applies engine checks to local projects only: a remote project gets no sources and keeps the shared catalog', async () => {
+    const provider = new CursorProvider();
+    const listed = vi.spyOn(provider, 'discoverEngineModelTargets').mockResolvedValue(['grok-build-high']);
+    const local = engineModelSources(provider, grokVersion.installedVersion, { cwd: '/a', config }, { remote: undefined });
+    expect(local).toBeDefined();
+    const remote = engineModelSources(provider, grokVersion.installedVersion, { cwd: '/a', config }, { remote: { host: 'devbox' } });
+    expect(remote).toBeUndefined();
+    expect(listed).not.toHaveBeenCalled();
+    // With no sources the explicit static Cursor id and a level resolve exactly as before (no refusal, shared catalog).
+    await expect(resolveSlotModel(new CursorProvider(), explicit('claude-opus-5-high'), { cwd: '/a', config }, undefined, remote))
+      .resolves.toMatchObject({ model: { targetId: 'claude-opus-5-high' } });
+    await expect(resolveSlotModel(new CursorProvider(), explicit('claude-opus-5-high'), { cwd: '/a', config }, undefined, local))
+      .rejects.toBeInstanceOf(UnofferedEngineModelError);
+  });
+
+  it('does not read the version for a harness without engine support', async () => {
+    const read = vi.fn(async () => 'grok-engine:2.0.21');
+    const plain = providerFor('claude');
+    await resolveSlotModel(plain, { config: {} as never, profile: 'claude' as const, extraArgs: [], scope: 'local' as const }, { cwd: '/a', config }, undefined, withVersion(read));
+    expect(read).not.toHaveBeenCalled();
   });
 });

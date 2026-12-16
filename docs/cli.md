@@ -95,7 +95,7 @@ PRODUCT API (app must be running — ZCC_SERVER_URL, default http://127.0.0.1:87
   settings show|general|experiment|appearance
   terminal list|create|show|output|wait|send|close
   team launch --team <id> --project <id> --goal "..." [--mode freeform|structured] [--plan-file <path>] [--dry-run]
-  team status|wait|answer|stop <id>
+  team status|wait|answer|stop <id> [--force]
   environment status|diff|diff-files|pull-request|processes <id>
   browser instances|tabs|create|acquire|connection|release|reveal|capture|close|watch|import-sources|import-cookies
   file read <path> --host <id> [--root <path>]
@@ -291,8 +291,23 @@ zcc team launch --team <id> --project <id|path> --goal "ship it" [--mode freefor
 zcc team status <executionId>
 zcc team wait <id> [--timeout 5m]
 zcc team answer <id> --text "yes" [--blocker <blockerId>]
-zcc team stop <id>
+zcc team stop <id> [--force]
 ```
+
+`team stop` waits briefly for every worker session to confirm it closed. If a session cannot be
+confirmed, it exits with `CANCEL_INCOMPLETE` and the run stays active, so nothing is falsely
+reported stopped. `--force` is the explicit way out for a run that stays stuck, for example a
+blocked run whose worker seat never started: it ends the run as `STOPPED`, releases its
+capacity, and lists the sessions it abandoned in `abandonedSessionIds`. Abandoned sessions may
+still be running on their host. Their threads, worktrees and history are never deleted. In the
+app, the same choice appears as **Force stop** in the Squad run details after a Stop that could
+not be confirmed.
+
+A run that already shows `STOPPED` (for example one that timed out on an unresolved blocker)
+can still own live sessions if its automatic cleanup gave up. Run `zcc team stop <id>` again,
+with `--force` if it reports `CANCEL_INCOMPLETE`, to finish the cleanup. Stopping a `COMPLETED`
+run is still refused. In the app, the details of a `STOPPED` or `FAILED` run show **Close leftover sessions** for the same re-run, and **Force stop** when it cannot be confirmed; a run that owns no sessions answers that it is already finished and nothing changes. An Inbox question left open by a run that is `COMPLETED`, `FAILED` or
+`STOPPED` reads "Squad run closed" and no longer offers an answer box or a queued answer.
 
 `--plan-file <path>` supplies the plan as a separate document, read locally by the
 CLI and sent as `planText` (at most 64,000 characters; the goal keeps its 4,000-character

@@ -51,6 +51,7 @@ import type { HarnessModelTarget, ModelLevel } from "@zana-ai/zcc-domain/harness
 import { cursorNativeToolGateArgs, cursorNativeToolGateFiles } from './native-tool-gate.js';
 import { cursorSeatPlugin } from './seat-plugin.js';
 import { grokSeatPlugin } from '../grok/seat-delivery.js';
+import type { EngineFloors, HarnessEngine } from '../version-floor.js';
 import { grokSeatToolCall } from '../grok/seat-tools.js';
 import { facetSupport, type TrustedHarnessAdapter } from '../adapter-contract.js';
 import { overlayDiscoveredModels } from '../discovered-model-evidence.js';
@@ -161,8 +162,22 @@ export function cursorEngineRefusal(versionOutput: string): string | undefined {
   return `cursor-agent here is "${first.slice(0, 60) || 'unknown'}", an engine whose seat delivery is not known; a Cursor seat cannot enforce its persona denies on it (#804).`;
 }
 
+/**
+ * Grok Build behind `cursor-agent` is the current Cursor CLI; the date-versioned CLI is the older one. Both are
+ * supported. Grok Build's version scheme is its own (`grok 2.0.21`), so its evidence floor is a Grok version, not
+ * Cursor's date. 2.0.21 is the earliest build probed (read-only, see GROK_ENGINE_PROBE): its parser accepts every
+ * argv shape this provider emits and its help documents the opening prompt as a positional argument.
+ */
+export const GROK_ENGINE_FLOOR = '2.0.21';
+export const GROK_ENGINE_PROBE =
+  'cursor-agent --version (grok 2.0.21 ... [unified]); cursor-agent --help; --mode {ask,plan}, --force, --yolo, --trust, ' +
+  '--resume [id], --model, --plugin-dir accepted with --version; cursor-agent --list-models';
+
 /** How long one `--version` answer is reused. */
 const VERSION_PROBE_TTL_MS = 5_000;
+
+/** Adapters built by `engineAdapter('grok')`: the only ones whose listed models count as Grok-reviewed evidence. */
+const GROK_SCOPED_ADAPTERS = new WeakSet<TrustedHarnessAdapter>();
 
 export class CursorProvider extends BaseLaunchProvider {
   readonly id = 'cursor-agent';
@@ -195,8 +210,25 @@ export class CursorProvider extends BaseLaunchProvider {
   }
   private discoveredModels: readonly HarnessModelTarget[] = [];
 
-  get adapter(): TrustedHarnessAdapter {
-    if (!this.discoveredModels.length) return CURSOR_ADAPTER;
+  /**
+   * Catalog for a binary that is Grok Build. Cursor's static ids (`claude-sonnet-5-high`, ...) are not models Grok
+   * lists, so none is offered: only the `auto` / `default` sentinels, plus whatever `--list-models` returned. A portable
+   * level therefore matches nothing and the launch runs on Grok's own default model (explicit tier fallback, no `--model`).
+   */
+  engineAdapter(engine: HarnessEngine): TrustedHarnessAdapter {
+    const adapter = this.catalogAdapter(engine === 'grok');
+    if (engine === 'grok') GROK_SCOPED_ADAPTERS.add(adapter);
+    return adapter;
+  }
+
+  private catalogAdapter(grokOnly = false): TrustedHarnessAdapter {
+    const targets = CURSOR_ADAPTER.descriptor.targets!;
+    const sentinels = targets.models.filter(({ id }) => id === 'auto' || id === 'default');
+    if (!this.discoveredModels.length) {
+      return grokOnly
+        ? { ...CURSOR_ADAPTER, descriptor: { ...CURSOR_ADAPTER.descriptor, targets: { ...targets, models: sentinels } } }
+        : CURSOR_ADAPTER;
+    }
     const { models, evidence } = overlayDiscoveredModels(
       this.discoveredModels,
       CURSOR_ADAPTER.evidence,
@@ -206,17 +238,31 @@ export class CursorProvider extends BaseLaunchProvider {
         scope
       })
     );
+    const kept = grokOnly ? [...sentinels, ...models.filter(({ id }) => id !== 'auto' && id !== 'default')] : models;
     return {
       ...CURSOR_ADAPTER,
       evidence,
-      descriptor: {
-        ...CURSOR_ADAPTER.descriptor,
-        targets: {
-          ...CURSOR_ADAPTER.descriptor.targets!,
-          models,
-        }
-      }
+      descriptor: { ...CURSOR_ADAPTER.descriptor, targets: { ...targets, models: kept } }
     };
+  }
+
+  /**
+   * Every id the binary's `--list-models` names (what the Grok engine accepts as an explicit model, including effort
+   * variants the picker folds away); empty or `undefined` when the listing is unavailable.
+   */
+  async discoverEngineModelTargets(context: { cwd: string; config: AppConfig }): Promise<readonly string[] | undefined> {
+    // Loaded on demand: the catalog module imports this one for its evidence version.
+    const { discoverCursorModelIds } = await import('../cursor-model-catalog.js');
+    const ids = (await discoverCursorModelIds(cursorBinary(context.config))).filter((id) => id !== 'auto' && id !== 'default');
+    return ids.length ? ids : undefined;
+  }
+
+  /**
+   * Always the Cursor catalog. The engine behind the binary is launch-scoped, never process state: a launch that
+   * knows the installed engine reads {@link engineAdapter} through `withHarnessEngine` / `withInstalledEngine`.
+   */
+  get adapter(): TrustedHarnessAdapter {
+    return this.catalogAdapter();
   }
 
   setDiscoveredModels(models: readonly HarnessModelTarget[]): void {
@@ -335,6 +381,22 @@ export class CursorProvider extends BaseLaunchProvider {
     // A binary that cannot run is refused here: guessing an engine would deliver the wrong seat files and the seat would start without its tools and denies.
     if (out === undefined) return `Cursor seat cannot start: "${binary}" is missing or does not run. Install cursor-agent, or set the Cursor binary path in Settings (#804).`;
     return cursorEngineRefusal(out);
+  }
+
+  /**
+   * Evidence on the Grok engine: the opening prompt, and the models the live `--list-models` catalog returned (plus
+   * the `auto` / `default` sentinels, which emit no `--model`). Cursor's static model ids that the Grok engine did
+   * not list stay unreviewed there. Execution states carry their own evidence in `evidence-registry.ts`.
+   */
+  engineEvidenceFloors(evidenceId: string): EngineFloors {
+    // Listed models come from the adapter this launch resolved through (`withHarnessEngine(provider, 'grok')`),
+    // never from the shared provider's last-probed inventory. The shared (Cursor-catalog) adapter lists nothing.
+    const listed = GROK_SCOPED_ADAPTERS.has(this.adapter)
+      && this.adapter.descriptor.targets!.models.some(({ id }) => id === evidenceId);
+    const known = evidenceId === 'cursor.facet.opening-prompt'
+      || evidenceId === 'auto' || evidenceId === 'default'
+      || listed;
+    return known ? { grok: GROK_ENGINE_FLOOR } : {};
   }
 
   /** On Grok Build the seat's sessions live in its per-seat home, so a later launch cannot reopen them. */

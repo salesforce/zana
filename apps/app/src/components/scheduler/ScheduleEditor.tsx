@@ -4,6 +4,8 @@ import { SquadLaunchSettings } from '../SquadLaunchSettings.js';
 import React, { useMemo, useState } from 'react';
 import { Sparkles, Copy } from 'lucide-react';
 import { VALID_PROFILES } from '@zana-ai/zcc-domain/launch-provider';
+import { useHarnessDescriptors } from '../../hooks/useHarnessDescriptors.js';
+import { isHiddenProfile, shownProfileId, shownProfileLabel } from '../../lib/harness-pickable.js';
 import type {
   LaunchProfileId,
   ScheduledTask,
@@ -88,6 +90,7 @@ export function ScheduleEditor({
       ?? projects[0]?.id
       ?? ''
   );
+  const descriptors = useHarnessDescriptors();
   const [profile, setProfile] = useState<LaunchProfileId>(
     task?.profile ?? seededTask?.profile ?? seededTemplate?.defaults.profile ?? 'claude'
   );
@@ -391,10 +394,10 @@ export function ScheduleEditor({
             <PopoverPicklist
               id="sched-profile"
               ariaLabel="Launch profile"
-              value={profile}
+              value={shownProfileId(profile, descriptors)}
               searchable={false}
               onChange={(nextProfile) => setProfile(nextProfile as LaunchProfileId)}
-              options={PROFILES.map((row) => ({ value: row, label: PROFILE_LABEL[row] }))}
+              options={PROFILES.filter((row) => !isHiddenProfile(row, descriptors)).map((row) => ({ value: row, label: shownProfileLabel(row, descriptors) }))}
             />
           </div>
         ) : null}

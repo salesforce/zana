@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:net';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,6 +39,22 @@ describe('createTeamOpsViaControl', () => {
     return { dataDir, seen };
   }
 
+  it('allows team.launch a longer control deadline than other verbs', async () => {
+    const { dataDir } = await boot();
+    const delays: number[] = [];
+    const native = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+      if (typeof args[1] === 'number' && args[1] >= 20_000) delays.push(args[1]);
+      return native(...args);
+    }) as typeof setTimeout);
+    try {
+      const ops = createTeamOpsViaControl(dataDir);
+      await ops.launch({ teamId: 't1', projectId: 'p1', goal: 'ship', mode: 'structured' });
+      await ops.status('ex-1');
+      expect(delays).toEqual([40_000, 20_000]);
+    } finally { spy.mockRestore(); }
+  });
+
   it('forwards all Team verbs over the authenticated control socket', async () => {
     const { dataDir, seen } = await boot();
     const ops = createTeamOpsViaControl(dataDir);
@@ -50,9 +66,12 @@ describe('createTeamOpsViaControl', () => {
     await ops.answer({ id: 'ex-1', message: 'yes', expectedStateVersion: 2 });
     await ops.stop('ex-1', 3);
     await ops.preview!({ teamId: 't1', projectId: 'p1', goal: 'ship', mode: 'freeform', push: false });
+    await ops.stop('ex-1', undefined, undefined, { force: true });
     expect(seen.map((request) => request.op)).toEqual([
-      'team.launch', 'team.status', 'team.answer', 'team.stop', 'team.preview'
+      'team.launch', 'team.status', 'team.answer', 'team.stop', 'team.preview', 'team.stop'
     ]);
+    expect(seen[3]?.args).toEqual({ id: 'ex-1', expectedStateVersion: 3 });
+    expect(seen[5]?.args).toEqual({ id: 'ex-1', force: true });
     expect(seen[0]).toMatchObject({
       token: 'secret',
       nonce: 'boot',

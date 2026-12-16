@@ -636,7 +636,9 @@ async function runCommand(dataDir: string, rest: string[], json: boolean): Promi
   const spawn = await callControlPlane({
     dataDir,
     op: 'term.create',
-    args: { projectId: project.id, profile, personaId, prompt }
+    args: { projectId: project.id, profile, personaId, prompt },
+    // Launch ops get a 30s deadline in the control plane (LAUNCH_REQUEST_TIMEOUT_MS); wait longer than that.
+    timeoutMs: 45_000
   });
   if (!spawn.ok) {
     return { exitCode: exitCodeForControl(spawn.code), stdout: '', stderr: `Error: ${spawn.message ?? spawn.code}\n` };

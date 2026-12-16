@@ -1,6 +1,6 @@
 import { createCursorHistory } from './history.js';
 import type { HarnessRegistration } from '../registration.js';
-import { CursorProvider } from './provider.js';
+import { CursorProvider, cursorEngineOf } from './provider.js';
 import { discoverCursorModels, invalidateCursorModels } from '../cursor-model-catalog.js';
 import { stripSessionResumeFlags } from '../argv-utils.js';
 import { cursorChatMinter } from './create-chat.js';
@@ -43,6 +43,9 @@ export const cursorHarness: HarnessRegistration = {
     installHint: 'https://cursor.com/cli',
     versionArgs: ['--version']
   },
+  // Pure: reports the engine behind this probe's output. The launch catalog never reads process state; each launch
+  // scopes it from the installed (engine-tagged) version with `withInstalledEngine` / `withHarnessEngine`.
+  probeEngine: (probeOut) => (cursorEngineOf(probeOut) === 'grok' ? 'grok' : undefined),
   async refreshCatalog({ binary, normalizedVersion }) {
     implementation.setDiscoveredModels(
       await discoverCursorModels(binary, `${binary}:${normalizedVersion ?? ''}`)

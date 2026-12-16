@@ -181,7 +181,7 @@ export function QuestionBlock({
         <span className="inbox-reply-answered-label">
           <CornerDownLeft size={13} strokeWidth={1.75} />
           {executionLinked
-            ? blockerState === 'resolved' ? 'Resolved' : 'Answer queued for'
+            ? blockerState === 'resolved' ? 'Resolved' : blockerState === 'closed' ? 'Squad run closed for' : 'Answer queued for'
             : 'Answered'}{' '}
           <span className="strong">{sessionTitle}</span>
         </span>

@@ -4,7 +4,7 @@ import { product } from '../../lib/product-client.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
 import { precedenceHelp } from '@zana-ai/zcc-domain/setting-precedence';
 import { PrecedenceStrip } from '../../components/PrecedenceStrip.js';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type {
   Project,
   ProjectSettings,
@@ -28,6 +28,7 @@ import { HarnessOptionSelect } from '@/components/HarnessOptionSelect';
 import { PopoverPicklist } from '@/components/ui/PopoverPicklist';
 import { StencilForm } from '@/components/ui/Skeleton';
 import { sortHarnessDisplayRows } from '@/lib/harness-display-order';
+import { descriptorsForProject, pickableHarnessDescriptors } from '@/lib/harness-pickable';
 import { HarnessRoutingEditor, applyHarnessRoutingPatch, type HarnessRoutingPatch } from './HarnessRoutingEditor.js';
 import { useRegisteredThreadProviders } from '../../hooks/useRegisteredThreadProviders.js';
 import { ThreadProviderDefaultField } from './ThreadProviderDefaultField.js';
@@ -621,7 +622,11 @@ export function ProjectHarnessSettings({
   const globalThreadDefault = useData((s) => s.defaultThreadProviderId);
   const threadProviders = useRegisteredThreadProviders();
   const pushToast = useUi((s) => s.pushToast);
-  const [descriptors, setDescriptors] = useState<HarnessAdapterDescriptor[] | null>(null);
+  const [rawDescriptors, setDescriptors] = useState<HarnessAdapterDescriptor[] | null>(null);
+  const descriptors = useMemo(
+    () => (rawDescriptors === null ? null : descriptorsForProject(rawDescriptors, project)),
+    [rawDescriptors, project.remote]
+  );
   const [settingsState, setSettingsState] = useState<{ projectId: string; value: ProjectSettings } | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const writeSequence = useRef(0);
@@ -670,7 +675,7 @@ export function ProjectHarnessSettings({
     ? project.launchDefault.adapterId
     : '';
   const options = sortHarnessDisplayRows(
-    (descriptors ?? []).filter((entry) => entry.agentDefaultEligible),
+    pickableHarnessDescriptors(descriptors ?? []),
     (entry) => entry.label,
     (entry) => entry.id
   );

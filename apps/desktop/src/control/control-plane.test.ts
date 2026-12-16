@@ -13,6 +13,8 @@ import { join } from 'node:path';
 import {
   authorizeRequest,
   classifyCaller,
+  LAUNCH_REQUEST_TIMEOUT_MS,
+  requestTimeoutMsForOp,
   dispatchOp,
   startControlPlane,
   controlSocketAddress,
@@ -665,6 +667,9 @@ describe('dispatchOp', () => {
     }, deps)).resolves.toMatchObject({ ok: true });
     expect(deps.teamOps?.answer).toHaveBeenCalledWith({ id: 'ex-1', message: 'yes', expectedStateVersion: 2 });
     expect(deps.teamOps?.stop).toHaveBeenCalledWith('ex-1', 3);
+    await expect(dispatchOp('team.stop', { id: 'ex-1', force: true }, deps)).resolves.toMatchObject({ ok: true });
+    expect(deps.teamOps?.stop).toHaveBeenLastCalledWith('ex-1', undefined, undefined, { force: true });
+    await expect(dispatchOp('team.stop', { id: 'ex-1', force: 'yes' }, deps)).resolves.toMatchObject({ ok: false, code: 'BAD_ARGS' });
   });
   it('forwards trusted operator preview/options/token and denies agent preview', async () => {
     const deps = makeDeps();
@@ -1138,6 +1143,61 @@ describe('startControlPlane (real socket)', () => {
       expect(work).toHaveBeenCalledOnce();
       complete({ id: 'fixture' });
     } finally { timers.mockRestore(); }
+  });
+
+  it('gives launch-class ops a longer deadline than everything else', () => {
+    expect(LAUNCH_REQUEST_TIMEOUT_MS).toBe(30_000);
+    expect(requestTimeoutMsForOp('term.create')).toBe(30_000);
+    expect(requestTimeoutMsForOp('team.launch')).toBe(30_000);
+    for (const op of ['status', 'term.list', 'team.status', 'team.preview', 'product.invoke', 'agent.send']) {
+      expect(requestTimeoutMsForOp(op)).toBe(10_000);
+    }
+  });
+
+  function shortenTimers(map: Record<number, number>) {
+    const nativeTimeout = globalThis.setTimeout;
+    const delays: number[] = [];
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+      delays.push(args[1] as number);
+      if (typeof args[1] === 'number' && map[args[1]] !== undefined) args[1] = map[args[1]];
+      return nativeTimeout(...args);
+    }) as typeof setTimeout);
+    return { delays, nativeTimeout, restore: () => spy.mockRestore() };
+  }
+
+  it('lets term.create outlive the 10s guard and arms the launch deadline', async () => {
+    const t = shortenTimers({ 10_000: 25 });
+    try {
+      const createTerminal = vi.fn(async () => { await new Promise(resolve => t.nativeTimeout(resolve, 100)); return { ok: true as const, value: { id: 'slow' } as any }; });
+      const { socketPath, tokenPath } = await boot({ createTerminal: createTerminal as any });
+      const { token, nonce } = JSON.parse(readFileSync(tokenPath, 'utf8'));
+      const result = await rawRequest(socketPath, [JSON.stringify({ token, nonce, op: 'term.create', args: { projectId: 'p1', profile: 'claude' } }) + '\n']);
+      expect(result).toEqual({ ok: true, value: { id: 'slow' } });
+      expect(t.delays).toContain(30_000);
+    } finally { t.restore(); }
+  });
+
+  it('still enforces a finite deadline for term.create', async () => {
+    const t = shortenTimers({ 30_000: 25 });
+    try {
+      const createTerminal = vi.fn(() => new Promise(() => {}));
+      const { socketPath, tokenPath } = await boot({ createTerminal: createTerminal as any });
+      const { token, nonce } = JSON.parse(readFileSync(tokenPath, 'utf8'));
+      const result = await rawRequest(socketPath, [JSON.stringify({ token, nonce, op: 'term.create', args: { projectId: 'p1', profile: 'claude' } }) + '\n']);
+      expect(result).toMatchObject({ ok: false, code: 'TIMEOUT', message: 'request timed out' });
+    } finally { t.restore(); }
+  });
+
+  it('keeps the 10s guard for non-launch ops', async () => {
+    const t = shortenTimers({ 10_000: 25 });
+    try {
+      const status = vi.fn(() => new Promise(() => {}));
+      const { socketPath, tokenPath } = await boot({ teamOps: { status } as any });
+      const { token, nonce } = JSON.parse(readFileSync(tokenPath, 'utf8'));
+      const result = await rawRequest(socketPath, [JSON.stringify({ token, nonce, op: 'team.status', args: { id: 't1' } }) + '\n']);
+      expect(result).toMatchObject({ ok: false, code: 'TIMEOUT', message: 'request timed out' });
+      expect(t.delays).not.toContain(30_000);
+    } finally { t.restore(); }
   });
 
   it('removes the socket + token file on close', async () => {

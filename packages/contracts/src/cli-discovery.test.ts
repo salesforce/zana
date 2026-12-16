@@ -18,6 +18,19 @@ it('validates the closed private request and host RPC surface', () => {
     expect(CliDiscoveryRequestSchema.safeParse({ ...request, ...patch }).success).toBe(false);
   }
 });
+it('accepts roleId only on the roles query and keeps the command strict', () => {
+  const roleRequest = { ...request, roleId: 'build' };
+  expect(CliDiscoveryRequestSchema.parse(roleRequest).roleId).toBe('build');
+  expect(CliDiscoveryRequestSchema.safeParse({ ...roleRequest, query: 'models' }).success).toBe(false);
+  expect(CliDiscoveryRequestSchema.safeParse({ ...roleRequest, roleId: '' }).success).toBe(false);
+  expect(CliDiscoveryRequestSchema.safeParse({ ...roleRequest, roleId: 'x'.repeat(257) }).success).toBe(false);
+  const { projectId, ...params } = roleRequest;
+  const command = { ...params, type: 'provider.cli_discovery', root: '/root', cwd: '/root/src' };
+  expect(HostRpcCommandSchema.parse(command)).toEqual(command);
+  expect(CliDiscoveryCommandSchema.safeParse({ ...command, query: 'version' }).success).toBe(false);
+  // Absent roleId stays valid (catalog/settings full-list path).
+  expect(CliDiscoveryCommandSchema.safeParse({ ...command, roleId: undefined }).success).toBe(true);
+});
 it('bounds result metadata and rejects secrets, control paths and unknown queries', () => {
   expect(parseHostRpcResult('provider.cli_discovery', { query: 'models' })).toEqual({ query: 'models' });
   const role = { id: 'r', label: 'Role', scope: ['local'] };

@@ -132,6 +132,18 @@ export async function reviewPeerMessage(ctx: ProductHttpContext, threadId: strin
   const item = getPeerReview(ctx, id);
   if (!item || item.ownerThreadId !== threadId) throw new ThreadCreateError(404, 'unknown_peer_message', 'Peer message is unavailable.');
   if (item.status === 'delivered' && decision === 'deliver' || item.status === 'discarded' && decision === 'discard') return;
+  if (decision === 'discard' && item.status === 'approved' && item.revision === revision) {
+    // Approved but not yet read: the message is held in the recipient's queue. Remove that row, then close the review.
+    ctx.db.transaction(() => {
+      for (const row of listDeferredThreadMessages(ctx.db, threadId)) {
+        if (deferredReviewId(row.payload) !== id) continue;
+        if (row.status === 'dispatching') throw failure('This peer message is already being delivered.');
+        deleteDeferredThreadMessage(ctx.db, { id: row.id, threadId });
+      }
+      ctx.db.sqlite.prepare("UPDATE peer_review_messages SET status = 'discarded', revision = revision + 1, updated_at = ? WHERE id = ? AND status = 'approved'").run(Date.now(), id);
+    });
+    publish(ctx, threadId); return;
+  }
   if (item.status !== 'pending' || item.revision !== revision) throw failure('Peer message changed. Reopen it before reviewing.');
   if (decision === 'discard') {
     ctx.db.sqlite.prepare("UPDATE peer_review_messages SET status = 'discarded', revision = revision + 1, updated_at = ? WHERE id = ? AND status = 'pending'").run(Date.now(), id);

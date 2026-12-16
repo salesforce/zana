@@ -125,6 +125,7 @@ vi.mock('@zana-ai/zcc-db', async (importOriginal) => {
       }
       return count;
     }),
+    getDeferredThreadMessage: vi.fn((_db, args: { id: string }) => rows.find((row) => row.id === args.id) ?? null),
     deleteDeferredThreadMessage: vi.fn((_db, args: { id: string }) => {
       const index = rows.findIndex((row) => row.id === args.id);
       if (index < 0) return false;
