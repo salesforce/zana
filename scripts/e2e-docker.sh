@@ -67,14 +67,17 @@ tar \
   --exclude='.zcc' \
   --exclude='.claude' \
   -C "$ROOT" -cf - . | docker exec -i "$CONTAINER" tar -C /workspace -xf -
+# The repo is a pnpm workspace (pnpm-lock.yaml only); install the pinned pnpm, then use the same
+# scripts CI uses.
+PNPM_VERSION=$(node -p "require('$ROOT/package.json').packageManager.split('@')[1]")
 docker exec "$CONTAINER" bash -lc '
+  npm install -g "pnpm@'"$PNPM_VERSION"'"
   for attempt in 1 2 3; do
-    npm ci && break
+    pnpm install --frozen-lockfile && break
     if [ "$attempt" -eq 3 ]; then exit 1; fi
-    rm -rf node_modules
     sleep "$((attempt * 5))"
   done
   npx playwright install-deps chromium
-  npm run build
-  xvfb-run -a npm run test:e2e:only -- "$@"
+  pnpm run build
+  xvfb-run -a pnpm run test:e2e:only -- "$@"
 ' bash "$@"
