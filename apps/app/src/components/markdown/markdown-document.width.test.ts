@@ -32,6 +32,12 @@ describe('rendered markdown document width', () => {
     }
   });
 
+  it('uses the thread line height', () => {
+    const lineHeight = (body?: string) => body?.match(/line-height:\s*([\d.]+)/)?.[1];
+    expect(lineHeight(ruleBody(documentCss, fill))).toBeDefined();
+    expect(lineHeight(ruleBody(documentCss, fill))).toBe(lineHeight(ruleBody(globalCss, '.thread-timeline-row .inbox-md')));
+  });
+
   it('out-ranks both caps that would otherwise narrow it', () => {
     const caps = ['.thread-file-preview .inbox-md', '.explorer-md-preview .inbox-md'];
     for (const cap of caps) {
