@@ -572,6 +572,18 @@ describe('conversation lifecycle', () => {
     expect(types).not.toContain('thread.resume');
   });
 
+  it.each([
+    ['not ready', { ...environment, status: 'failed' as const }],
+    ['missing', null]
+  ])('keeps environment_not_ready when an errored thread without a session has an environment that is %s', async (_label, env) => {
+    vi.mocked(getConversationThread).mockReturnValue({ ...thread, status: 'error', providerThreadId: null });
+    vi.mocked(getEnvironment).mockReturnValueOnce(env as ReturnType<typeof getEnvironment>);
+    const callHostOnlineRpc = vi.fn(async () => ({}));
+    await expect(sendConversationTurn(ctx(callHostOnlineRpc), thread.id, [{ type: 'text', text: 'retry' }], 'queue-if-active'))
+      .rejects.toMatchObject({ code: 'environment_not_ready' });
+    expect(callHostOnlineRpc).not.toHaveBeenCalled();
+  });
+
   it('sends a follow-up through turn.submit using the provider permission default', async () => {
     const callHostOnlineRpc = vi.fn(async () => ({ threadId: thread.id, accepted: true }));
     await sendConversationTurn(ctx(callHostOnlineRpc), thread.id, [{ type: 'text', text: 'follow up' }], 'queue-if-active');

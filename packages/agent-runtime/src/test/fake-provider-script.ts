@@ -748,8 +748,10 @@ function handleMessage(message: JsonRecord): void {
   if (method === "thread/start") {
     // E2E hook: while $HOME/.zcc/fake-fail-start-once exists, fail one thread/start and consume the file.
     // A file (not an env var) because the bridge process gets a sanitized environment.
-    const failStartOnceFile = process.env.HOME
-      ? join(process.env.HOME, ".zcc", "fake-fail-start-once")
+    // Windows reports the home directory as USERPROFILE; the e2e fixture sets both.
+    const homeDir = process.env.HOME ?? process.env.USERPROFILE;
+    const failStartOnceFile = homeDir
+      ? join(homeDir, ".zcc", "fake-fail-start-once")
       : undefined;
     if (failStartOnceFile && existsSync(failStartOnceFile)) {
       rmSync(failStartOnceFile, { force: true });
