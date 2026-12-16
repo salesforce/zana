@@ -3615,6 +3615,9 @@ async function handleThreadNameSet(
   }
   const attachment = threadAttachments.get(params.threadId);
   const threadSession = attachment?.residentSession;
+  // Without an attached session the offline rename builds its own env; filter it and tell the thread what was left out.
+  const offlineEnv = attachment?.sessionOptions.env ?? filteredBridgeEnv();
+  if (!attachment?.sessionOptions.env) sendThreadDeltas(params.threadId, withheldNoticeDeltas(params.threadId, pendingWithheldNames));
   try {
     const renamedLive = threadSession != null && !threadSession.closing
       && await threadSession.session.rename(title);
@@ -3624,18 +3627,16 @@ async function handleThreadNameSet(
         sessionId: params.providerThreadId,
         title,
         ...(attachment
-          ? {
-              cwd: attachment.sessionOptions.cwd,
-              ...(attachment.sessionOptions.env !== undefined
-                ? { env: attachment.sessionOptions.env }
-                : {}),
-            }
+          ? { cwd: attachment.sessionOptions.cwd }
           : {}),
+        env: offlineEnv,
       });
     }
     sendResult(id, { ok: true });
   } catch (error) {
     sendError(id, -32000, error instanceof Error ? error.message : String(error));
+  } finally {
+    pendingWithheldNames = [];
   }
 }
 

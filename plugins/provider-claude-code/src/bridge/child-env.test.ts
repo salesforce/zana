@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { claudeChildEnv, claudeChildEnvLogged, claudeChildEnvReport, resetWithheldNotices, resetWithheldReports, warnWithheldOnce, withheldNoticeDeltas } from "./child-env.js";
+import { claudeChildEnv, claudeChildEnvLogged, claudeChildEnvReport, resetWithheldNotices, resetWithheldReports, warnWithheldOnce, withheldNoticeDeltas, withheldProbeNote } from "./child-env.js";
 
 describe("claudeChildEnv", () => {
   it("keeps what the Claude CLI needs to run and authenticate", () => {
@@ -78,5 +78,42 @@ describe("withheldNoticeDeltas", () => {
     resetWithheldNotices();
     const { withheld } = claudeChildEnvReport({ GH_TOKEN: "ghp_SECRETVALUE", GIT_X_TOKEN: "s3cr3t" });
     expect(JSON.stringify(withheldNoticeDeltas("t", withheld))).not.toMatch(/SECRETVALUE|s3cr3t/u);
+  });
+});
+
+describe("documented Claude Code auth environment", () => {
+  const documented = [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_VERTEX_PROJECT_ID",
+    "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+    "CLAUDE_CODE_SKIP_VERTEX_AUTH", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH", "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_API_KEY_HELPER_TTL_MS", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "AWS_PROFILE", "AWS_REGION",
+    "AWS_DEFAULT_REGION", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+    "CLOUD_ML_REGION", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "CLOUDSDK_CONFIG",
+    "VERTEX_REGION_CLAUDE_3_5_HAIKU", "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID", "AZURE_CLIENT_ID",
+    "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "DISABLE_PROMPT_CACHING", "DISABLE_COST_WARNINGS",
+    "API_TIMEOUT_MS", "MAX_THINKING_TOKENS", "MAX_MCP_OUTPUT_TOKENS",
+  ];
+
+  it("passes every documented Bedrock, Vertex, Foundry, gateway and settings name through, none withheld", () => {
+    const source = Object.fromEntries(documented.map((name) => [name, "v"]));
+    const { env, withheld } = claudeChildEnvReport(source);
+    expect(withheld).toEqual([]);
+    expect(Object.keys(env).sort()).toEqual([...documented].sort());
+  });
+
+  it("passes lowercase proxy names through", () => {
+    expect(claudeChildEnv({ https_proxy: "http://p", no_proxy: "x" })).toEqual({ https_proxy: "http://p", no_proxy: "x" });
+  });
+});
+
+describe("withheldProbeNote", () => {
+  it("is empty when nothing was withheld and names variables, never values, otherwise", () => {
+    expect(withheldProbeNote([])).toBe("");
+    const note = withheldProbeNote(["GH_TOKEN", "NPM_TOKEN"]);
+    expect(note).toContain("GH_TOKEN, NPM_TOKEN");
+    expect(note).toContain("Settings > Harness > API keys and environment");
   });
 });

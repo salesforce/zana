@@ -1,5 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -311,6 +312,46 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
     expect(['EROFS', 'EACCES', 'EPERM']).toContain(result.outside);
     expect(result.pids).toBeLessThan(6);
     expect(existsSync(join(dirs.dataDir, 'ok'))).toBe(true);
+  });
+
+  it('enforces declared grants: granted read and write binds, hidden rest, deny roots, and net on or off', async () => {
+    const dirs = dirsFor();
+    const zcc = tmp();
+    const [read, write, other] = ['gr', 'gw', 'other'].map((name) => { const dir = join(dirs.home, name); mkdirSync(dir); return dir; });
+    writeFileSync(join(read, 'r.txt'), 'r'); writeFileSync(join(other, 'o.txt'), 'o'); writeFileSync(join(zcc, 'auth.json'), 'z');
+    const server = createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    const script = `const fs = require('fs'), net = require('net'); const out = {};
+      const t = (key, fn) => { try { out[key] = fn(); } catch (e) { out[key] = e.code; } };
+      t('read', () => fs.readFileSync(${JSON.stringify(join(read, 'r.txt'))}, 'utf8'));
+      t('other', () => fs.readFileSync(${JSON.stringify(join(other, 'o.txt'))}, 'utf8'));
+      t('write', () => { fs.writeFileSync(${JSON.stringify(join(write, 'w'))}, 'x'); return 'ok'; });
+      t('writeOther', () => { fs.writeFileSync(${JSON.stringify(join(other, 'w'))}, 'x'); return 'ok'; });
+      t('deny', () => fs.readFileSync(${JSON.stringify(join(zcc, 'auth.json'))}, 'utf8'));
+      const done = () => { console.log(JSON.stringify(out)); process.exit(0); };
+      const socket = net.connect(Number(process.argv[2]), '127.0.0.1');
+      socket.on('connect', () => { out.net = 'connected'; done(); }); socket.on('error', (e) => { out.net = e.code; done(); });`;
+    const run = (network: boolean) => {
+      const grants = resolveSandboxGrants({ fs: { read: [read], write: [write] }, net: network }, { homeDir: dirs.home, denyReadRoots: [zcc] });
+      writeFileSync(join(dirs.root, 'worker.js'), script);
+      const plan = planPluginWorkerLaunch({
+        enforce: true, execPath: process.execPath, execArgv: [], entry: join(dirs.root, 'worker.js'), entryArgs: [String(port)],
+        spec: { pluginRoot: dirs.root, dataDir: dirs.dataDir, homeDir: dirs.home, denyReadRoots: [zcc], grants }, resolveReadRoots: () => [dirs.root]
+      });
+      return new Promise<Record<string, string>>((resolve, reject) => {
+        let stdout = '';
+        const child = spawn(plan.command, plan.args, { stdio: ['ignore', 'pipe', 'inherit'] });
+        child.stdout.on('data', (chunk) => { stdout += chunk; });
+        child.once('error', reject);
+        child.once('exit', () => resolve(JSON.parse(stdout.trim().split('\n').at(-1)!)));
+      });
+    };
+    try {
+      expect(await run(false)).toEqual({ read: 'r', other: 'ENOENT', write: 'ok', writeOther: 'ENOENT', deny: 'ENOENT', net: 'ECONNREFUSED' });
+      expect((await run(true)).net).toBe('connected');
+      expect(existsSync(join(write, 'w'))).toBe(true);
+    } finally { server.close(); }
   });
 
   it('keeps the IPC channel to the parent working through the wrapper', async () => {

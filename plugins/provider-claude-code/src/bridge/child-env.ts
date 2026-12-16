@@ -19,6 +19,11 @@ const BASE_NAMES = new Set([
   "EDITOR", "VISUAL", "PAGER", "DISPLAY", "WAYLAND_DISPLAY", "CI", "FORCE_COLOR", "NO_COLOR",
   "JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "PNPM_HOME", "VOLTA_HOME", "NVM_DIR", "NVM_BIN",
   "ELECTRON_RUN_AS_NODE", "API_TIMEOUT_MS", "MAX_THINKING_TOKENS", "MAX_MCP_OUTPUT_TOKENS", "DISABLE_TELEMETRY",
+  // Documented non-prefixed Claude Code settings.
+  "DISABLE_AUTOUPDATER", "DISABLE_BUG_COMMAND", "DISABLE_COST_WARNINGS", "DISABLE_ERROR_REPORTING",
+  "DISABLE_NON_ESSENTIAL_MODEL_CALLS", "DISABLE_PROMPT_CACHING", "DISABLE_PROMPT_CACHING_HAIKU",
+  "DISABLE_PROMPT_CACHING_SONNET", "DISABLE_PROMPT_CACHING_OPUS", "DISABLE_INTERLEAVED_THINKING",
+  "USE_BUILTIN_RIPGREP", "SLASH_COMMAND_TOOL_CHAR_BUDGET", "ENABLE_TOOL_SEARCH",
 ]);
 /** Families that are the CLI's own configuration or the auth route it can be pointed at. */
 const OWN_PREFIXES = [
@@ -112,4 +117,10 @@ export function withheldNoticeDeltas(
 
 export function resetWithheldNotices(): void {
   noticedByThread.clear();
+}
+
+/** Non-thread notice (health, usage, model list): one sentence naming withheld variables, never values. */
+export function withheldProbeNote(withheld: readonly string[]): string {
+  if (withheld.length === 0) return "";
+  return ` Zana withheld ${withheld.join(", ")} from this Claude check. To pass them through, add them under Settings > Harness > API keys and environment.`;
 }

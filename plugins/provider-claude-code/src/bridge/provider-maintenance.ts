@@ -1,5 +1,6 @@
 import type { ClaudeQuery } from "./claude-cli-query.js";
 import type { ClaudeAccountInfo as AccountInfo } from "./claude-wire-types.js";
+import { claudeChildEnvReport, withheldProbeNote } from "./child-env.js";
 import { withInitializedClaude } from "./initialization-probe.js";
 import {
   type ProviderHealthResult,
@@ -292,6 +293,10 @@ function healthResult(
   };
 }
 
+function withheldNote(): string {
+  return withheldProbeNote(claudeChildEnvReport(process.env).withheld);
+}
+
 export async function getClaudeProviderHealth(): Promise<ProviderHealthResult> {
   const command = claudeExecutable();
   if ((await resolveExecutablePath(command)) === null) {
@@ -325,7 +330,7 @@ export async function getClaudeProviderHealth(): Promise<ProviderHealthResult> {
   } catch {
     return healthResult("unknown", {
       installedVersion: version,
-      statusMessage: "Could not verify Claude credentials. Existing provider settings are unchanged.",
+      statusMessage: `Could not verify Claude credentials. Existing provider settings are unchanged.${withheldNote()}`,
     });
   }
 }
@@ -460,7 +465,7 @@ export async function getClaudeProviderUsage(): Promise<ProviderUsageResult> {
     });
   } catch {
     return { supported: true, usage: {
-      status: "error", message: "Claude Code could not read account usage. Try checking again later.",
+      status: "error", message: `Claude Code could not read account usage. Try checking again later.${withheldNote()}`,
       accountEmail: null, planLabel: null,
     } };
   }

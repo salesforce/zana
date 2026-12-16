@@ -196,7 +196,8 @@ describe("Claude native tool veto", () => {
     expect(identityIndex).toBeGreaterThanOrEqual(0);
     expect(identityIndex).toBeLessThan(requestIndex);
     const request = bridge.messages[requestIndex];
-    expect(request.params?.providerThreadId).toBe(bridge.messages[identityIndex].params?.providerThreadId);
+    const paramsOf = (message: { params?: unknown }) => message.params as Record<string, unknown> | undefined;
+    expect(paramsOf(request)?.providerThreadId).toBe(paramsOf(bridge.messages[identityIndex])?.providerThreadId);
     reply(request.id!, { action: "allow" });
     await expect(bootstrapOutput).resolves.toEqual({ continue: true });
   });
@@ -489,7 +490,7 @@ describe("Claude native tool veto", () => {
         threadId, providerThreadId, callId: "native-call-1", toolName: "Bash", state: "succeeded",
         exitCode: 0, outputBytes: 4, output: "done",
       });
-      expect(Number.isInteger(event.params!.durationMs)).toBe(true);
+      expect(Number.isInteger((event.params as Record<string, unknown>).durationMs)).toBe(true);
       expect(event).not.toHaveProperty("id");
     });
 

@@ -260,7 +260,9 @@ it('interrupts endless synchronous commit off server thread and rolls back', asy
   try { expect(db.prepare('SELECT value FROM receipts').all()).toEqual([]); } finally { db.close(); }
   expect(Date.now() - started).toBeLessThan(PEER_WORKER_COMMIT_TIMEOUT_MS);
   await expect(f.pairs.revoke('pair')).resolves.toBeUndefined();
-});
+  // The endless loop is only cut by the worker's vm timeout (PEER_WORKER_EXECUTION_TIMEOUT_MS = 8 s), so the
+  // work is inherently > vitest's 5 s default (apps/server config sets none); 30 s leaves load headroom.
+}, 30_000);
 
 // V8 coverage instrumentation inflates worker heap use for 24MiB payloads; the uninstrumented run and
 // uninstrumented CI/release runs and e2e/peer-data-boundary exercise this same fence.
