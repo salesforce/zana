@@ -19,8 +19,9 @@ const fixtures = vi.hoisted(() => ({
   menuEvent: null as null | ((event: string) => void),
   recoverCatalogs: vi.fn(), recoverStale: vi.fn(), recoverAfterWake: vi.fn(), offWake: vi.fn(),
   onWake: null as null | (() => void), reconcilePlugins: vi.fn().mockResolvedValue(undefined),
-  unsubscribePlugins: vi.fn()
+  unsubscribePlugins: vi.fn(), descriptors: [] as unknown[]
 }));
+vi.mock('./hooks/useHarnessDescriptors.js', () => ({ useHarnessDescriptors: () => fixtures.descriptors }));
 vi.mock('./lib/product-client.js', () => ({ product: new Proxy({}, { get: (_target, surface) => new Proxy({}, {
   get: (_target, method) => String(surface) === 'pluginApps' && String(method) === 'onChanged' ? (callback: (entries: unknown[]) => void) => {
     fixtures.pluginChanged = callback;
@@ -670,5 +671,56 @@ it('holds an unresolved plugin deep link until bundle reconciliation and redirec
     fixtures.nav = 'home';
     store.useData.setState(previous);
     setNav.mockRestore();
+  }
+});
+
+it('titles the window with the product name for an unrenamed alias tab, in scoped, local and remote shells', async () => {
+  fixtures.compact = false;
+  fixtures.descriptors = [
+    { id: 'cursor', label: 'Grok Build', agentDefaultEligible: true },
+    { id: 'grok', label: 'Grok Build', agentDefaultEligible: true, supersededBy: 'cursor' }
+  ];
+  const scope = await import('./lib/windowScope.js');
+  const project = { id: 'p-title', name: 'Titled', path: '/tmp/titled', createdAt: 0, lastActiveAt: 0 };
+  const tab = (over: object) => ({ id: 't1', projectId: 'p-title', title: 'Cursor', profile: 'cursor', status: 'running', ...over });
+  const spy = vi.spyOn(scope, 'getScopedProjectId').mockReturnValue(null);
+  const base = () => document.title;
+  try {
+    store.useData.setState({ projects: [project], terminals: { 'p-title': [tab({})] } as never });
+    store.useUi.setState({ selectedProjectId: 'p-title', selectedTabId: { 'p-title': 't1' } });
+    // Main window, last-branch title.
+    let view = render(<MemoryRouter><App /></MemoryRouter>);
+    await waitFor(() => expect(base()).toContain('Grok Build · Titled'));
+    view.unmount();
+    // A user-renamed tab keeps its title.
+    store.useData.setState({ terminals: { 'p-title': [tab({ title: 'My notes' })] } as never });
+    view = render(<MemoryRouter><App /></MemoryRouter>);
+    await waitFor(() => expect(base()).toContain('My notes · Titled'));
+    view.unmount();
+    // Remote project keeps the raw name.
+    store.useData.setState({ projects: [{ ...project, remote: { host: 'h' } }] as never, terminals: { 'p-title': [tab({})] } as never });
+    view = render(<MemoryRouter><App /></MemoryRouter>);
+    await waitFor(() => expect(base()).toContain('Cursor · Titled'));
+    view.unmount();
+    // Project window: presented title, no active tab, and the inbox view.
+    spy.mockReturnValue('p-title');
+    store.useData.setState({ projects: [project] });
+    view = render(<MemoryRouter><App /></MemoryRouter>);
+    await waitFor(() => expect(base()).toContain('Titled · Grok Build'));
+    view.unmount();
+    store.useUi.setState({ selectedTabId: {} });
+    view = render(<MemoryRouter><App /></MemoryRouter>);
+    await waitFor(() => expect(base()).toMatch(/^Titled — /));
+    view.unmount();
+    fixtures.nav = 'inbox';
+    view = render(<MemoryRouter><App /></MemoryRouter>);
+    await waitFor(() => expect(base()).toContain('Titled · Inbox'));
+    view.unmount();
+  } finally {
+    spy.mockRestore();
+    fixtures.nav = 'home';
+    fixtures.descriptors = [];
+    store.useData.setState({ projects: [], terminals: {} });
+    store.useUi.setState({ selectedProjectId: null, selectedTabId: {} });
   }
 });

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const markAnswered = vi.fn();
 const ENTRY_ID = vi.hoisted(() => 'question');
-const mockState = vi.hoisted(() => ({ answered: false }));
+const mockState = vi.hoisted(() => ({ answered: false, blocker: 'actionable' as string }));
 
 vi.mock('../store.js', () => ({
   replyToInboxEntry: vi.fn(),
@@ -13,12 +13,12 @@ vi.mock('../store.js', () => ({
     { getState: () => ({ markAnswered }) }
   )
 }));
-vi.mock('../lib/executionInboxBlockerState.js', () => ({ useExecutionInboxBlockerState: () => 'actionable' }));
+vi.mock('../lib/executionInboxBlockerState.js', () => ({ useExecutionInboxBlockerState: () => mockState.blocker }));
 vi.mock('./MarkdownContent.js', () => ({ MarkdownContent: ({ text }: { text: string }) => <span>{text}</span> }));
 
 import { QuestionBlock } from './InboxQuestionBlock.js';
 
-beforeEach(() => { mockState.answered = false; markAnswered.mockClear(); });
+beforeEach(() => { mockState.answered = false; mockState.blocker = 'actionable'; markAnswered.mockClear(); });
 afterEach(cleanup);
 
 describe('QuestionBlock host action metadata', () => {
@@ -177,5 +177,27 @@ describe('QuestionBlock host actions', () => {
     fireEvent.click(cont());
     await waitFor(() => expect(cont().hasAttribute('disabled')).toBe(false));
     expect(onHostAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('QuestionBlock execution-linked collapsed label', () => {
+  const linked = { id: 'question', ts: 1, projectId: 'project', executionId: 'exec', blockerId: 'blk' };
+  const labelFor = (blocker: string) => {
+    mockState.blocker = blocker;
+    mockState.answered = true;
+    const view = render(
+      <QuestionBlock entry={linked} questions={[{ options: [{ id: 'a', label: 'A' }] }]} sessionTitle="Seat" onReply={vi.fn()} />
+    );
+    const text = view.container.querySelector('.inbox-reply-answered-label')?.textContent;
+    view.unmount();
+    return text;
+  };
+
+  it('says the Squad run closed when the blocker is closed', () => {
+    expect(labelFor('closed')).toContain('Squad run closed for Seat');
+  });
+  it('says resolved or queued for the other settled blocker states', () => {
+    expect(labelFor('resolved')).toContain('Resolved Seat');
+    expect(labelFor('queued')).toContain('Answer queued for Seat');
   });
 });

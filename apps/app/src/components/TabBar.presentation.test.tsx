@@ -38,4 +38,21 @@ describe('TabBar harness presentation', () => {
     show(tab({}));
     expect(screen.getByText('Cursor', { selector: '.tab-title' })).toBeTruthy();
   });
+
+  it('shows the product name in an exited tab tooltip and Dismiss label, with or without an exit code', () => {
+    descriptors.value = [d('cursor', 'Grok Build'), d('grok', 'Grok Build', { supersededBy: 'cursor' })];
+    const { container } = show(tab({ status: 'exited', exitCode: 3 } as Partial<TerminalSession>));
+    expect(container.querySelector('[title="Grok Build · exited (code 3)"]')).toBeTruthy();
+    expect(screen.getByLabelText('Dismiss Grok Build')).toBeTruthy();
+    cleanup();
+    const noCode = show(tab({ status: 'exited', exitCode: undefined } as Partial<TerminalSession>));
+    expect(noCode.container.querySelector('[title="Grok Build · exited"]')).toBeTruthy();
+  });
+
+  it('keeps the raw title in an exited remote tab', () => {
+    descriptors.value = [d('cursor', 'Grok Build'), d('grok', 'Grok Build', { supersededBy: 'cursor' })];
+    const { container } = show(tab({ status: 'exited', exitCode: 0 } as Partial<TerminalSession>), true);
+    expect(container.querySelector('[title="Cursor · exited (code 0)"]')).toBeTruthy();
+    expect(screen.getByLabelText('Dismiss Cursor')).toBeTruthy();
+  });
 });

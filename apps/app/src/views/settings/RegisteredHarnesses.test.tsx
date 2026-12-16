@@ -198,3 +198,35 @@ it('refreshes the selected machine provider catalogue when native sign-in become
   fireEvent.click(screen.getByRole('button', { name: 'Finish Codex sign-in' }));
   expect(state.refresh).toHaveBeenCalledWith('codex');
 });
+it('shows one product once: relabels the alias and hides the superseded family, keeping launchable ids', () => {
+  state.inventory.providers = [
+    { id: 'acp-cursor', displayName: 'Cursor', pluginId: 'owner' },
+    { id: 'acp-grok', displayName: 'Grok', pluginId: 'owner' },
+    { id: 'codex', displayName: 'Codex', pluginId: 'owner' }
+  ];
+  state.snapshot.byProvider = { 'acp-cursor': entry(), 'acp-grok': entry(), codex: entry() };
+  const status = [
+    { family: 'cursor', label: 'Cursor', installed: true, engine: 'grok' },
+    { family: 'grok', label: 'Grok', installed: false },
+    probe
+  ] as HarnessVerifyResult[];
+  const { container } = render(<View status={status} />);
+  const names = [...container.querySelectorAll('.registered-harness h4')].map(n => n.textContent);
+  expect(names).toContain('Grok Build');
+  expect(names).not.toContain('Cursor');
+  expect(names).not.toContain('Grok');
+  expect(names).toContain('Codex');
+});
+it('hides the alias when the standalone family is installed', () => {
+  state.inventory.providers = [
+    { id: 'acp-cursor', displayName: 'Cursor', pluginId: 'owner' },
+    { id: 'acp-grok', displayName: 'Grok', pluginId: 'owner' }
+  ];
+  state.snapshot.byProvider = { 'acp-cursor': entry(), 'acp-grok': entry() };
+  const status = [
+    { family: 'cursor', label: 'Cursor', installed: true },
+    { family: 'grok', label: 'Grok', installed: true }
+  ] as HarnessVerifyResult[];
+  const { container } = render(<View status={status} />);
+  expect([...container.querySelectorAll('.registered-harness h4')].map(n => n.textContent)).toEqual(['Grok']);
+});

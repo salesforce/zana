@@ -43,6 +43,7 @@ const h = vi.hoisted(() => {
     lifecycleStore: undefined as any,
     lifecycleIntegration: undefined as any,
     lifecycleOverride: {} as Record<string, (...a: any[]) => any>,
+    installedVersions: {} as Record<string, string>,
     runtimeOverride: {} as Record<string, (...a: any[]) => any>,
     controlPlaneDeps: undefined as any,
     browserManager: undefined as any,
@@ -241,7 +242,7 @@ vi.mock('@zana-ai/zcc-host-daemon/harness/harness-verify', async () => {
     // Launch preflight otherwise probes the real CLI on PATH: a framework-persona claude launch needs a
     // verifiable version, so it was DENIED on CI runners with no `claude` binary. Pin a version above
     // every evidence floor for claude (matching verifyHarnesses above); other families stay absent.
-    installedHarnessVersion: async (_config: unknown, adapterId: string) => (adapterId === 'claude' ? '999.0.0' : undefined)
+    installedHarnessVersion: async (_config: unknown, adapterId: string) => h.installedVersions[adapterId] ?? (adapterId === 'claude' ? '999.0.0' : undefined)
   };
 });
 // The per-principal launch budget derives from machine RAM, and the mocked spawns never drain it. A small CI
@@ -1149,6 +1150,81 @@ describe('host bootstrap wiring', () => {
       vi.mocked(c.teams.list).mockRestore();
       vi.mocked(c.personas.list).mockRestore();
     }
+  });
+
+  describe('Grok Build engine model resolution (#1180)', () => {
+    const grokTeam = () => {
+      const c = ctx();
+      vi.spyOn(c.teams, 'list').mockReturnValue([{ id: 'tm', transport: 'MODERN', slots: [{ personaId: 'ca' }], orchestratorPersonaId: 'mo' }]);
+      vi.spyOn(c.personas, 'list').mockReturnValue([
+        { id: 'ca', name: 'C', baseProfile: 'cursor', harnessRouting: { schemaVersion: 1, byAdapter: { cursor: { modelTargetId: 'grok-4' } } } },
+        { id: 'mo', name: 'O', baseProfile: 'claude' }
+      ]);
+      const cursor = registry.providerFor('cursor' as never) as any;
+      const listing = vi.spyOn(cursor, 'discoverEngineModelTargets').mockResolvedValue(['grok-4', 'grok-3']);
+      const versions = registry.HARNESS_REGISTRATIONS.map((registration: any) => registration.descriptor?.id ?? registration.id).filter(Boolean);
+      for (const id of new Set<string>([cursor.adapter.descriptor.id, ...versions])) h.installedVersions[id] = 'grok-engine:1.2.3';
+      return { c, listing };
+    };
+    const restore = (c: any) => {
+      vi.mocked(c.teams.list).mockRestore();
+      vi.mocked(c.personas.list).mockRestore();
+      h.installedVersions = {};
+    };
+    const slots = [{ initialTask: 'a' }, { initialTask: 'o' }];
+
+    it('snapshots an offered model, reading the engine listing from this host', async () => {
+      const { c, listing } = grokTeam();
+      try {
+        const snapshots = await h.squadOpts.resolveTeamModelSnapshots(project.id, { teamId: 'tm', slots });
+        expect(snapshots[0]).toMatchObject({ model: 'grok-4' });
+        expect(listing).toHaveBeenCalled();
+      } finally { restore(c); }
+    });
+
+    it('snapshots a CLI-transport Team through the live-scoped provider on the same engine listing', async () => {
+      const { c, listing } = grokTeam();
+      vi.mocked(c.teams.list).mockReturnValue([{ id: 'tm', transport: 'CLI', slots: [{ personaId: 'ca' }], orchestratorPersonaId: 'mo' }]);
+      // An earlier test leaves a failing live listing on the shared provider; this one needs the live view to resolve.
+      const cursor = registry.providerFor('cursor' as never) as any;
+      const priorDiscover = cursor.discoverModelTargets;
+      cursor.discoverModelTargets = vi.fn().mockResolvedValue(['grok-4']);
+      try {
+        const snapshots = await h.squadOpts.resolveTeamModelSnapshots(project.id, { teamId: 'tm', slots });
+        expect(snapshots[0]).toMatchObject({ model: 'grok-4' });
+        expect(listing).toHaveBeenCalled();
+      } finally { cursor.discoverModelTargets = priorDiscover; restore(c); }
+    });
+
+    it('refuses a model the installed Grok Build engine does not offer, naming what it does', async () => {
+      const { c, listing } = grokTeam();
+      listing.mockResolvedValue(['grok-3']);
+      try {
+        await expect(h.squadOpts.resolveTeamModelSnapshots(project.id, { teamId: 'tm', slots }))
+          .rejects.toThrow(/does not offer model grok-4.*grok-3/);
+      } finally { restore(c); }
+    });
+
+    it('resolves admission models for an unregistered project on the default profile and working directory', async () => {
+      const { c } = grokTeam();
+      h.runtimeOverride.preflightSquadRuntime = vi.fn(async () => ({ ready: true, providers: [] }));
+      try {
+        const result = await h.squadOpts.admissionInput('no-such-project', { teamId: 'tm', workUnits: [], slots, coordinationMode: 'durable' });
+        expect(result).toMatchObject({ slotCount: 2, requiredProviders: ['claude'] });
+      } finally { restore(c); h.runtimeOverride = {}; }
+    });
+
+    it('forwards force from the Team stop operation to the execution service', async () => {
+      const execution = (await h.squadOpts.store.claim({
+        callerPrincipalId: 'force-owner', projectId: project.id, teamId: 'tm', jobTitle: 'Work', requestDigest: 'digest-force',
+        launchRequestId: 'force-launch', resolvedModels: [], request: { version: 1, slots: [{ initialTask: 'Work' }], resolvedModels: [] }
+      })).record as { id: string };
+      const forced = await h.controlPlaneDeps.teamOps.stop(execution.id, undefined, 'force-owner', { force: true });
+      const plain = await h.controlPlaneDeps.teamOps.stop(execution.id, undefined, 'force-owner');
+      expect(forced).toBeDefined();
+      expect(plain).toBeDefined();
+      expect((forced as { code?: string }).code).not.toBe('NOT_FOUND');
+    });
   });
 
   it('fences Modern execution bindings and route identities to the exact live member generation', async () => {

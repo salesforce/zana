@@ -8,6 +8,7 @@ import type {
   SquadRuntimePreflightResult
 } from '@zana-ai/zcc-contracts/runtime';
 import type { TeamLifecycleRecord } from '@zana-ai/zcc-server/services/launch/team-lifecycle-store';
+import { providerFor } from '@zana-ai/zcc-host-daemon/harness/registry';
 import { registerThreadProvider } from '@zana-ai/zcc-server/services/threads/thread-provider-catalog';
 
 /**
@@ -37,6 +38,7 @@ const h = vi.hoisted(() => {
     reserveOverride: null as null | ((reservation: any) => any),
     afterModernAck: null as null | ((recordId: string, slotId: string, acknowledged: boolean) => Promise<void>),
     squadOpts: undefined as any,
+    installedVersions: {} as Record<string, string>,
     drainOpts: undefined as any,
     runtime: {
       preflightSquadRuntime: vi.fn<(request: SquadRuntimePreflightRequest) => Promise<SquadRuntimePreflightResult>>(),
@@ -171,6 +173,15 @@ vi.mock('@zana-ai/zcc-server/services/execution/execution-delivery-drain', async
 
 // These suites drive launches, not plugin admission (covered in dispatch-admission tests): admit everything.
 vi.mock('../runtime/dispatch-admission.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../runtime/dispatch-admission.js')>()), createMainDispatchAdmission: () => async (...args: unknown[]) => (h.admit ? h.admit(...args) : null) }));
+// Pin the engine-tagged installed version per adapter; unset adapters keep the real probe.
+vi.mock('@zana-ai/zcc-host-daemon/harness/harness-verify', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@zana-ai/zcc-host-daemon/harness/harness-verify')>();
+  return {
+    ...actual,
+    installedHarnessVersion: async (...args: Parameters<typeof actual.installedHarnessVersion>) =>
+      h.installedVersions[args[1]] ?? actual.installedHarnessVersion(...args)
+  };
+});
 vi.mock('electron', () => ({
   safeStorage: { isEncryptionAvailable: () => false },
   app: {
@@ -235,6 +246,7 @@ beforeEach(() => {
   h.createImpl = null;
   h.afterModernAck = null;
   h.reserveOverride = null;
+  h.installedVersions = {};
 });
 
 afterAll(() => {
@@ -1437,6 +1449,40 @@ describe('launchTeam Modern structured path', () => {
     });
   });
 
+  describe('Modern slot models on the installed Grok Build engine (#1180)', () => {
+    const grok = (extra: Record<string, unknown>, listed: string[] = ['grok-4', 'grok-3']) => {
+      const cursor = providerFor('cursor' as never) as any;
+      h.installedVersions[cursor.adapter.descriptor.id] = 'grok-engine:1.2.3';
+      const listing = vi.spyOn(cursor, 'discoverEngineModelTargets').mockResolvedValue(listed);
+      h.personas[1] = persona('w1', { baseProfile: 'cursor', ...extra });
+      return listing;
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it('launches a slot whose explicit model the engine lists', async () => {
+      const listing = grok({ harnessRouting: { schemaVersion: 1, byAdapter: { cursor: { modelTargetId: 'grok-4' } } } });
+      const result = await launchTeam('team1', 'p1', structuredReq());
+      expect(result.ok).toBe(true);
+      expect(listing).toHaveBeenCalled();
+      expect(h.runtime.createSquadMember.mock.calls.map(([request]) => request.model)).toContain('grok-4');
+    });
+
+    it('refuses a slot whose explicit model the engine does not list, before preflight or create', async () => {
+      grok({ harnessRouting: { schemaVersion: 1, byAdapter: { cursor: { modelTargetId: 'composer-9' } } } }, ['grok-3']);
+      const result = await launchTeam('team1', 'p1', structuredReq());
+      expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/does not offer model composer-9.*grok-3/) });
+      expect(h.runtime.preflightSquadRuntime).not.toHaveBeenCalled();
+      expect(h.runtime.createSquadMember).not.toHaveBeenCalled();
+    });
+
+    it('does not consult the engine listing for a portable level', async () => {
+      const listing = grok({ modelLevel: 'high' });
+      const result = await launchTeam('team1', 'p1', structuredReq());
+      expect(result.ok).toBe(true);
+      expect(listing).not.toHaveBeenCalled();
+    });
+  });
+
   describe('Modern execution wiring callbacks', () => {
     const claimExecution = async (launchRequestId: string) => (await h.squadOpts.store.claim({
       callerPrincipalId: `exec-owner-${seq}`, projectId: 'p1', teamId: 'team1', jobTitle: 'Work', requestDigest: `digest-${launchRequestId}`,
@@ -1819,5 +1865,42 @@ describe('slotSkillAllowlistFact', () => {
   });
   it('lean workers restrict worker slots to the always-allowed list', () => {
     expect(slotSkillAllowlistFact({ leanWorkers: true }, personas, 'u', '0:u:0').skillAllowlist).toEqual(['zcc-inbox']);
+  });
+});
+
+describe('Stop when a session close cannot be verified (#1180)', () => {
+  const structuredReq = () => ({
+    callerPrincipalId: 'owner', launchRequestId: reqId(),
+    slots: SLOT_IDS.map((slotId) => ({ slotId, initialTask: `task ${slotId}` }))
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.stubEnv('ZCC_DATA_DIR', h.root); vi.stubEnv('ZCC_EXECUTION_STORE', 'json'); });
+
+  it('holds the sessions pending under the fault, then abandons and reports them when forced', async () => {
+    const req = structuredReq();
+    expect((await launchTeam('team1', 'p1', req as never)).ok).toBe(true);
+    vi.stubGlobal('__ZCC_TEST_FAULTS__', true);
+    vi.stubEnv('ZCC_TEST_FAULT', 'team-close-unverifiable');
+
+    const stuck = await host.cancelTeamLaunch(req.callerPrincipalId, req.launchRequestId);
+    expect(stuck).toMatchObject({ ok: true, value: { lifecycleState: 'cancel-pending' } });
+    if (!stuck.ok) return;
+    expect(stuck.value.pendingSessionIds.length).toBeGreaterThan(0);
+    expect(stuck.value.abandonedSessionIds).toBeUndefined();
+    // The real session table is untouched: nothing was actually closed.
+    expect(h.closed).toEqual([]);
+
+    const forced = await host.cancelTeamLaunch(req.callerPrincipalId, req.launchRequestId, { force: true });
+    expect(forced).toMatchObject({ ok: true, value: { pendingSessionIds: [] } });
+    if (!forced.ok) return;
+    expect(forced.value.abandonedSessionIds).toEqual(expect.arrayContaining(stuck.value.pendingSessionIds));
+  });
+
+  it('closes the sessions normally when no fault is injected', async () => {
+    const req = structuredReq();
+    expect((await launchTeam('team1', 'p1', req as never)).ok).toBe(true);
+    const canceled = await host.cancelTeamLaunch(req.callerPrincipalId, req.launchRequestId);
+    expect(canceled).toMatchObject({ ok: true });
+    if (canceled.ok) expect(canceled.value.abandonedSessionIds).toBeUndefined();
+    expect(h.closed.length).toBeGreaterThan(0);
   });
 });
