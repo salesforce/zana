@@ -17,12 +17,13 @@
 .md-document-notice { font-size:12px; color:var(--text-muted); margin:8px 12px; }
 .md-document-preview { flex:1; min-height:0; overflow:auto; }
 /* Rendered text fills the pane. Three classes beat the 42rem thread-preview cap and the 900px explorer cap regardless of load order. */
-.md-document .md-document-preview .inbox-md { max-width:none; font-size:15px; line-height:1.55; }
-/* Same type scale as thread prose (.thread-timeline-row .inbox-md), so a document reads at the size of the conversation. */
-.md-document .md-document-preview .inbox-md h1 { font-size:20px; }
-.md-document .md-document-preview .inbox-md h2 { font-size:18px; }
-.md-document .md-document-preview .inbox-md h3 { font-size:16px; }
-.md-document .md-document-preview .inbox-md h4 { font-size:15px; }
+.md-document .md-document-preview .inbox-md { max-width:none; }
+/* Same type scale as thread prose (.thread-timeline-row .inbox-md), so a document reads at the size of the conversation. The compact Library keeps its own 16px scale (mobile-library.css, same specificity as a plain three-class rule), so these rules never match inside it instead of racing it on bundle order. */
+.md-document:not(.library-view[data-mobile-pane] *) .md-document-preview .inbox-md { font-size:15px; line-height:1.55; }
+.md-document:not(.library-view[data-mobile-pane] *) .md-document-preview .inbox-md h1 { font-size:20px; }
+.md-document:not(.library-view[data-mobile-pane] *) .md-document-preview .inbox-md h2 { font-size:18px; }
+.md-document:not(.library-view[data-mobile-pane] *) .md-document-preview .inbox-md h3 { font-size:16px; }
+.md-document:not(.library-view[data-mobile-pane] *) .md-document-preview .inbox-md h4 { font-size:15px; }
 .md-document-source { flex:1; min-height:180px; overflow:hidden; }
 .md-document-reading-pane { display:flex; flex:1; min-height:0; }
 .md-document-reading-pane[hidden], .md-document [hidden] { display:none !important; }
