@@ -206,7 +206,20 @@ describe('harness step', () => {
     expect(Array.from(document.querySelectorAll('.onb-hc-name')).map(el => el.textContent)).toEqual(['Grok Build']);
   });
 
-  it('confirming a saved Cursor default shown as Grok Build does not rewrite the saved default', async () => {
+  it('confirming a saved Cursor default that runs the Grok engine does not rewrite it', async () => {
+    api.get.mockResolvedValue({ defaultHarness: 'cursor' });
+    api.verify.mockResolvedValue([
+      { family: 'cursor', label: 'Cursor', binary: 'cursor-agent', enabled: true, alwaysEnabled: false, installed: true, version: 'grok-engine:2.0.21', engine: 'grok', installHint: 'x' },
+      { family: 'grok', label: 'Grok Build', binary: 'grok', enabled: true, alwaysEnabled: false, installed: false, installHint: 'y' }
+    ]);
+    render(<OnboardingCompanion profile={null} />);
+    await screen.findByRole('radio', { name: /Grok Build/ });
+    click(/Continue with Grok Build/);
+    await waitFor(() => expect(savedProgress().steps.harness).toBe('done'));
+    expect(api.set.mock.calls.some(([arg]) => arg && 'defaultHarness' in arg)).toBe(false);
+  });
+
+  it('confirming the Grok Build shown over a hidden plain Cursor default leaves the saved default alone', async () => {
     api.get.mockResolvedValue({ defaultHarness: 'cursor' });
     api.verify.mockResolvedValue([
       { family: 'cursor', label: 'Cursor', binary: 'cursor-agent', enabled: true, alwaysEnabled: false, installed: true, version: '1', installHint: 'x' },
@@ -216,8 +229,6 @@ describe('harness step', () => {
     await screen.findByRole('radio', { name: /Grok Build/ });
     click(/Continue with Grok Build/);
     await waitFor(() => expect(savedProgress().steps.harness).toBe('done'));
-    expect(api.set).not.toHaveBeenCalledWith({ defaultHarness: 'grok' });
-    expect(api.set).not.toHaveBeenCalledWith({ defaultHarness: 'cursor' });
     expect(api.set.mock.calls.some(([arg]) => arg && 'defaultHarness' in arg)).toBe(false);
   });
 

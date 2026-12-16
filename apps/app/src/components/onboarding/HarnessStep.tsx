@@ -39,6 +39,7 @@ export function HarnessStep({ onDone, onSkip }: { onDone: (label: string) => voi
   const [rows, setRows] = useState<HarnessVerifyResult[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<HarnessFamily>(DEFAULT_FAMILY);
+  const [saved, setSaved] = useState<HarnessFamily | null>(null);
   const [saving, setSaving] = useState<HarnessFamily | null>(null);
   const [hintFor, setHintFor] = useState<HarnessFamily | null>(null);
   const alive = useRef(true);
@@ -50,7 +51,10 @@ export function HarnessStep({ onDone, onSkip }: { onDone: (label: string) => voi
       if (!alive.current) return;
       const view = presentHarnessRows(results);
       setRows(view.rows);
-      setSelected(view.presented((config as Pick<AppConfig, 'defaultHarness'>).defaultHarness ?? DEFAULT_FAMILY));
+      const presentedDefault = view.presented((config as Pick<AppConfig, 'defaultHarness'>).defaultHarness ?? DEFAULT_FAMILY);
+      setSelected(presentedDefault);
+      // The saved default is what was stored, shown under its presented name; set with the selection, not after it.
+      setSaved(presentedDefault);
     }).catch(reason => {
       if (alive.current) setError(errorText(reason) || 'Could not check coding agents.');
     });
@@ -80,9 +84,7 @@ export function HarnessStep({ onDone, onSkip }: { onDone: (label: string) => voi
   const ordered = rows ? rows.map((row, index) => ({ row, index })).sort((a, b) => rank(a.row) - rank(b.row) || a.index - b.index).map(item => item.row) : null;
 
   // Picking a card only selects it; "Continue with …" is the one place that saves and moves on.
-  const [saved, setSaved] = useState<HarnessFamily | null>(null);
   const [showMissing, setShowMissing] = useState(false);
-  useEffect(() => { if (rows) setSaved(prev => prev ?? selected); }, [rows, selected]);
   const confirm = async () => {
     const choice = current;
     if (!choice?.installed || saving) return;
