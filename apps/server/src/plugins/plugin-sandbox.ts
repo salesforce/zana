@@ -1,9 +1,10 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
 import { homedir, platform as osPlatform } from 'node:os';
 
 /**
- * macOS Seatbelt launcher for the plugin worker process (H7, S2).
+ * OS sandbox launcher for the plugin worker process (H7): macOS Seatbelt (S2) and Linux bubblewrap (S3).
  *
  * A worker thread cannot be sandboxed by the OS; since S1 the worker is its own process, so it can be started under
  * `sandbox-exec`. This module only builds the profile and the argv. It names no plugin (Rule 6).
@@ -12,7 +13,9 @@ import { homedir, platform as osPlatform } from 'node:os';
  *   - `off`         enforcement was not requested; the worker runs as before.
  *   - `enforced`    the worker runs under the profile below; a denied operation fails with EPERM.
  *   - `unavailable` enforcement was requested on an OS with no backend yet; the worker runs unsandboxed.
- * On macOS, enforcement requested without a usable `sandbox-exec` throws: the plugin is refused (decision D2).
+ * On macOS, enforcement requested without a usable `sandbox-exec` throws: the plugin is refused (decision D2). On Linux
+ * a failed bubblewrap probe reports `unavailable` with the reason and runs the worker unsandboxed (D2: visible
+ * unsandboxed state until the probe is proven in CI; the flip to refuse is tracked in #1214).
  *
  * Seatbelt has no log-only mode, so user builds ship with `off`. Enforcement is switched on in a dev and e2e harness
  * (`AppConfig.pluginSandbox`; `e2e/plugin-sandbox-harness.spec.ts`). Denials from `sandbox-exec -p` profiles do not
@@ -44,9 +47,24 @@ export interface PluginSandboxSpec {
 export interface PluginSandboxProbe {
   platform?: NodeJS.Platform;
   exists?: (path: string) => boolean;
+  /** Linux: result of starting a real bubblewrap sandbox. Tests inject it; production runs and caches `probeBwrap`. */
+  bwrap?: () => BwrapProbeResult;
+  /** Linux: whether a path to hide is a directory (hidden with a tmpfs) or a file (hidden with /dev/null). */
+  isDirectory?: (path: string) => boolean;
+}
+
+export interface BwrapProbeResult {
+  ok: boolean;
+  /** Absolute path of the `bwrap` binary, set when `ok`. */
+  path?: string;
+  /** Why the sandbox cannot start, set when not `ok`. */
+  reason?: string;
 }
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+/** Fixed locations only, like `SANDBOX_EXEC`: a PATH lookup would let a planted `bwrap` run as the sandbox. */
+export const BWRAP_CANDIDATES: readonly string[] = ['/usr/bin/bwrap', '/bin/bwrap', '/usr/local/bin/bwrap'];
+const BWRAP_PROBE_TIMEOUT_MS = 5_000;
 
 /** Scratch locations a Node process legitimately writes to. */
 const WRITABLE_SCRATCH: readonly string[] = ['/private/tmp', '/private/var/folders', '/dev'];
@@ -137,6 +155,76 @@ export interface PluginWorkerLaunch {
 }
 
 /**
+ * Start a real, minimal sandbox of the shape the worker uses. A binary-exists check is not enough: containers with the
+ * default seccomp profile and hosts that block unprivileged user namespaces have `bwrap` but cannot create the
+ * namespaces (it is the failure that matters, so its first stderr line becomes the visible reason).
+ */
+export function probeBwrap(candidates: readonly string[] = BWRAP_CANDIDATES, exists: (path: string) => boolean = existsSync): BwrapProbeResult {
+  const path = candidates.find((candidate) => exists(candidate));
+  if (!path) return { ok: false, reason: 'bubblewrap (bwrap) not found; install the bubblewrap package' };
+  const run = spawnSync(path, ['--unshare-user', '--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', 'true'], { encoding: 'utf8', timeout: BWRAP_PROBE_TIMEOUT_MS, windowsHide: true });
+  if (run.error) return { ok: false, reason: `bubblewrap probe could not run: ${run.error.message}` };
+  if (run.status !== 0) {
+    const line = String(run.stderr ?? '').split('\n').map((text) => text.trim()).find(Boolean);
+    return { ok: false, reason: `bubblewrap cannot create a sandbox here: ${line ?? `exit ${run.status}`}` };
+  }
+  return { ok: true, path };
+}
+
+let cachedBwrapProbe: BwrapProbeResult | undefined;
+/** The probe runs once per server process; a host's namespace policy does not change while it runs. */
+function cachedProbeBwrap(): BwrapProbeResult {
+  return cachedBwrapProbe ??= probeBwrap();
+}
+/** Test seam: forget the cached probe. */
+export function resetBwrapProbeCache(): void {
+  cachedBwrapProbe = undefined;
+}
+
+/**
+ * bubblewrap argv (without the program and the worker command) for one worker. Mounts apply in order, later ones over
+ * earlier ones, which mirrors the Seatbelt order:
+ *
+ *   reads    the root is read-only; HOME and every deny root are replaced by an empty tmpfs (a file by /dev/null), then
+ *            the allowed roots are bound back and any deny root nested inside one is hidden again. Names under HOME disappear as well, not only contents.
+ *   writes   everything is read-only except the plugin's data dir and a private /tmp.
+ *   process  `--unshare-pid` with a fresh /proc hides the server's `/proc/<pid>/environ` and every other process.
+ *   network  stays shared: plugins call plain `fetch`.
+ *   exec     NOT restricted: bubblewrap has no exec or fork filter (that needs a seccomp program), so unlike Seatbelt
+ *            a worker can still start binaries visible in the read-only root. Known gap, documented in the plan.
+ *
+ * `-try` binds skip a source that does not exist instead of failing the whole launch.
+ */
+export function buildBwrapArgs(spec: PluginSandboxSpec, probe: Pick<PluginSandboxProbe, 'exists' | 'isDirectory'> = {}): string[] {
+  const exists = probe.exists ?? existsSync;
+  const isDirectory = probe.isDirectory ?? ((path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } });
+  const home = canonicalPath(spec.homeDir ?? homedir());
+  const dataDir = canonicalPath(spec.dataDir);
+  // The runtime binary's directory is bound too: under an AppImage it lives on a mount below /tmp, which the private
+  // /tmp would otherwise hide.
+  const readAllowed = [spec.pluginRoot, dataDir, dirname(spec.execPath), ...(spec.readRoots ?? [])].map(canonicalPath);
+  const hide = (path: string): string[] => {
+    if (!exists(path)) return [];
+    return isDirectory(path) ? ['--tmpfs', path] : ['--ro-bind', '/dev/null', path];
+  };
+  const denyRoots = (spec.denyReadRoots ?? []).map(canonicalPath);
+  // Binding an allowed root back would otherwise re-expose a deny root nested inside it, so those are hidden again.
+  const inside = (child: string, parent: string): boolean => child !== parent && child.startsWith(parent.endsWith('/') ? parent : `${parent}/`);
+  const nestedDeny = denyRoots.filter((deny) => readAllowed.some((root) => inside(deny, root)));
+  return [
+    '--unshare-user', '--unshare-pid', '--die-with-parent', '--new-session',
+    '--ro-bind', '/', '/',
+    '--dev', '/dev', '--proc', '/proc',
+    '--tmpfs', '/tmp',
+    ...hide(home),
+    ...denyRoots.flatMap(hide),
+    ...readAllowed.flatMap((root) => ['--ro-bind-try', root, root]),
+    ...nestedDeny.flatMap(hide),
+    '--bind-try', dataDir, dataDir
+  ];
+}
+
+/**
  * Decide how to start the worker. `command` and `args` are the program and argv (for `spawn`); with `off` or
  * `unavailable` they are the runtime itself.
  */
@@ -154,6 +242,13 @@ export function planPluginWorkerLaunch(options: {
   const plain: Omit<PluginWorkerLaunch, 'state'> = { command: options.execPath, args: [...options.execArgv, options.entry, ...options.entryArgs] };
   if (!options.enforce) return { ...plain, state: { mode: 'off' } };
   const platform = options.probe?.platform ?? osPlatform();
+  if (platform === 'linux') {
+    const found = (options.probe?.bwrap ?? cachedProbeBwrap)();
+    if (!found.ok || !found.path) return { ...plain, state: { mode: 'unavailable', reason: found.reason ?? 'bubblewrap is not usable' } };
+    const readRoots = [...options.spec.readRoots ?? [], ...options.resolveReadRoots?.() ?? []];
+    const bwrapArgs = buildBwrapArgs({ ...options.spec, readRoots, execPath: options.execPath }, options.probe);
+    return { command: found.path, args: [...bwrapArgs, '--', plain.command, ...plain.args], state: { mode: 'enforced' } };
+  }
   if (platform !== 'darwin') return { ...plain, state: { mode: 'unavailable', reason: `plugin sandbox is not supported on ${platform} yet` } };
   if (!isSandboxAvailable(options.probe)) throw new Error('Plugin sandbox unavailable: /usr/bin/sandbox-exec not found');
   const readRoots = [...options.spec.readRoots ?? [], ...options.resolveReadRoots?.() ?? []];

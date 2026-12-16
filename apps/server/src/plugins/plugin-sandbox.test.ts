@@ -1,10 +1,11 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  ancestorNodeModules, buildPluginWorkerProfile, canonicalPath, isSandboxAvailable, planPluginWorkerLaunch, SANDBOX_EXEC, workerRuntimeReadRoots
+  ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache,
+  SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
 const dirs: string[] = [];
@@ -93,8 +94,8 @@ describe('availability and launch plan', () => {
   });
 
   it('reports an unsupported OS visibly and runs the worker unsandboxed', () => {
-    const plan = planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'linux' } });
-    expect(plan.state).toEqual({ mode: 'unavailable', reason: 'plugin sandbox is not supported on linux yet' });
+    const plan = planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'win32' } });
+    expect(plan.state).toEqual({ mode: 'unavailable', reason: 'plugin sandbox is not supported on win32 yet' });
     expect(plan.command).toBe('/rt/node');
   });
 
@@ -106,7 +107,8 @@ describe('availability and launch plan', () => {
     let calls = 0;
     const resolveReadRoots = () => { calls++; return ['/extra/root']; };
     planPluginWorkerLaunch({ ...base, enforce: false, resolveReadRoots });
-    planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'linux' } });
+    planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'win32' } });
+    planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'linux', bwrap: () => ({ ok: false, reason: 'no userns' }) } });
     expect(() => planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'darwin', exists: () => false } })).toThrow();
     expect(calls).toBe(0);
     const plan = planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'darwin', exists: () => true } });
@@ -157,5 +159,186 @@ describe.runIf(process.platform === 'darwin' && existsSync(SANDBOX_EXEC))('enfor
 
   it('does not deny anything without the wrapper', () => {
     expect(execFileSync(process.execPath, ['-e', 'console.log(1)'], { encoding: 'utf8' }).trim()).toBe('1');
+  });
+});
+
+// Linux bubblewrap. The argv and the states are pure and run everywhere; only the last block needs a working bwrap.
+describe('bubblewrap argv', () => {
+  const linuxSpec = { pluginRoot: '/p/root', dataDir: '/p/data', homeDir: '/h', execPath: '/rt/node', readRoots: ['/p/node_modules'], denyReadRoots: ['/srv/zcc', '/srv/token'] };
+  const present = new Set(['/h', '/srv/zcc', '/srv/token']);
+  const probe = { exists: (path: string) => present.has(path), isDirectory: (path: string) => path !== '/srv/token' };
+
+  it('isolates pid and user, starts from a read-only root, and ends with the data dir the only writable bind', () => {
+    const args = buildBwrapArgs(linuxSpec, probe);
+    expect(args.slice(0, 4)).toEqual(['--unshare-user', '--unshare-pid', '--die-with-parent', '--new-session']);
+    expect(args).not.toContain('--unshare-net');
+    expect(args.join(' ')).toContain('--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp');
+    expect(args.slice(-3)).toEqual(['--bind-try', '/p/data', '/p/data']);
+    expect(args.filter((arg) => arg === '--bind-try')).toHaveLength(1);
+  });
+
+  it('hides HOME and deny roots (a directory with a tmpfs, a file with /dev/null) before binding the allowed roots back', () => {
+    const joined = buildBwrapArgs(linuxSpec, probe).join(' ');
+    expect(joined).toContain('--tmpfs /h --tmpfs /srv/zcc --ro-bind /dev/null /srv/token --ro-bind-try /p/root /p/root');
+    expect(joined).toContain('--ro-bind-try /rt /rt');
+    expect(joined).toContain('--ro-bind-try /p/node_modules /p/node_modules');
+  });
+
+  it('hides a deny root nested inside an allowed root again after the allowed roots are bound back', () => {
+    const spec = { ...linuxSpec, denyReadRoots: ['/p/root/.secrets', '/srv/zcc'] };
+    const args = buildBwrapArgs(spec, { exists: () => true, isDirectory: () => true });
+    const rebind = args.indexOf('/p/root');
+    const hides = args.map((arg, i) => (arg === '/p/root/.secrets' ? i : -1)).filter((i) => i >= 0);
+    expect(hides).toHaveLength(2);
+    expect(hides[1]).toBeGreaterThan(rebind);
+    expect(args.slice(hides[1] - 1, hides[1] + 1)).toEqual(['--tmpfs', '/p/root/.secrets']);
+    expect(args.filter((arg) => arg === '/srv/zcc')).toHaveLength(1);
+    expect(args.slice(-3)).toEqual(['--bind-try', '/p/data', '/p/data']);
+  });
+
+  it('skips hiding paths that do not exist', () => {
+    const joined = buildBwrapArgs(linuxSpec, { exists: () => false, isDirectory: () => true }).join(' ');
+    expect(joined).not.toContain('--tmpfs /h');
+    expect(joined).not.toContain('/dev/null');
+  });
+
+  it('decides file or directory from the real filesystem by default', () => {
+    const home = tmp();
+    const file = join(home, 'token');
+    writeFileSync(file, 'x');
+    const args = buildBwrapArgs({ ...linuxSpec, homeDir: home, denyReadRoots: [file, join(home, 'missing')] });
+    expect(args.join(' ')).toContain(`--tmpfs ${home} --ro-bind /dev/null ${file} --ro-bind-try`);
+    expect(args.join(' ')).not.toContain('missing');
+  });
+});
+
+describe('bubblewrap launch plan', () => {
+  const base = { execPath: '/rt/node', execArgv: ['--max-old-space-size=384'], entry: '/w/worker.js', entryArgs: ['--flag'], spec: { pluginRoot: '/p/root', dataDir: '/p/data', homeDir: '/h' } };
+  const probe = { platform: 'linux' as const, exists: () => false };
+
+  it('reports the probe reason and runs the worker unsandboxed when bubblewrap cannot start', () => {
+    const plan = planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: false, reason: 'bwrap: No permissions to create a new namespace' }) } });
+    expect(plan).toEqual({ command: '/rt/node', args: ['--max-old-space-size=384', '/w/worker.js', '--flag'], state: { mode: 'unavailable', reason: 'bwrap: No permissions to create a new namespace' } });
+  });
+
+  it('gives a reason even when the probe omitted one', () => {
+    const plan = planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: false }) } });
+    expect(plan.state).toEqual({ mode: 'unavailable', reason: 'bubblewrap is not usable' });
+  });
+
+  it('treats an ok probe with no binary path as unavailable', () => {
+    expect(planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: true }) } }).state.mode).toBe('unavailable');
+  });
+
+  it('wraps the worker in bwrap with the probed path and puts the worker command after --', () => {
+    let calls = 0;
+    const plan = planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots: () => { calls++; return ['/extra/root']; }, probe: { ...probe, bwrap: () => ({ ok: true, path: '/usr/bin/bwrap' }) } });
+    expect(plan.state).toEqual({ mode: 'enforced' });
+    expect(plan.command).toBe('/usr/bin/bwrap');
+    expect(calls).toBe(1);
+    expect(plan.args.join(' ')).toContain('--ro-bind-try /extra/root /extra/root');
+    expect(plan.args.slice(plan.args.indexOf('--') + 1)).toEqual(['/rt/node', '--max-old-space-size=384', '/w/worker.js', '--flag']);
+  });
+
+  it('runs the real probe once per process when none is injected', () => {
+    resetBwrapProbeCache();
+    const first = planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'linux' } });
+    const second = planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'linux' } });
+    expect(['enforced', 'unavailable']).toContain(first.state.mode);
+    expect(second).toEqual(first);
+    resetBwrapProbeCache();
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('bubblewrap probe', () => {
+  const fakeBwrap = (body: string) => {
+    const path = join(tmp(), 'bwrap');
+    writeFileSync(path, `#!/bin/sh\n${body}\n`);
+    chmodSync(path, 0o755);
+    return path;
+  };
+
+  it('reports a missing binary with the install hint', () => {
+    expect(probeBwrap(['/nope/bwrap'], () => false)).toEqual({ ok: false, reason: 'bubblewrap (bwrap) not found; install the bubblewrap package' });
+  });
+
+  it('passes with the first candidate that exists', () => {
+    const path = fakeBwrap('exit 0');
+    expect(probeBwrap(['/nope/bwrap', path])).toEqual({ ok: true, path });
+  });
+
+  it('turns the first stderr line of a failed probe into the reason', () => {
+    const path = fakeBwrap('echo >&2; echo "bwrap: No permissions to create new namespace" >&2; echo more >&2; exit 1');
+    expect(probeBwrap([path])).toEqual({ ok: false, reason: 'bubblewrap cannot create a sandbox here: bwrap: No permissions to create new namespace' });
+  });
+
+  it('falls back to the exit status when the probe printed nothing', () => {
+    expect(probeBwrap([fakeBwrap('exit 3')]).reason).toBe('bubblewrap cannot create a sandbox here: exit 3');
+  });
+
+  it('reports a binary that cannot be started', () => {
+    const path = join(tmp(), 'bwrap');
+    writeFileSync(path, 'not executable');
+    chmodSync(path, 0o644);
+    expect(probeBwrap([path]).reason).toMatch(/^bubblewrap probe could not run: /);
+  });
+});
+
+// Real bubblewrap: the kernel must hide what the argv says. Linux with usable user namespaces only.
+const realBwrap = process.platform === 'linux' ? probeBwrap() : { ok: false };
+describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
+  const launch = (script: string, entryArgs: string[], extra: { home: string; dataDir: string; root: string }) => {
+    const entry = join(extra.root, 'worker.js');
+    writeFileSync(entry, script);
+    return planPluginWorkerLaunch({
+      enforce: true, execPath: process.execPath, execArgv: [], entry, entryArgs,
+      spec: { pluginRoot: extra.root, dataDir: extra.dataDir, homeDir: extra.home }, resolveReadRoots: () => [extra.root]
+    });
+  };
+  const dirsFor = () => { const home = tmp(), dataDir = tmp(), root = tmp(); writeFileSync(join(home, 'secret.txt'), 'secret'); return { home, dataDir, root }; };
+
+  it('lets the worker use its own dirs and hides HOME, other writes and other processes', () => {
+    const dirs = dirsFor();
+    const plan = launch(`const fs = require('fs'); const out = {};
+      try { fs.readFileSync(process.argv[2] + '/secret.txt'); out.secret = 'readable'; } catch (e) { out.secret = e.code; }
+      try { fs.writeFileSync(process.argv[3] + '/ok', 'x'); out.data = 'written'; } catch (e) { out.data = e.code; }
+      try { fs.writeFileSync('/usr/zz-plugin', 'x'); out.outside = 'written'; } catch (e) { out.outside = e.code; }
+      out.pids = fs.readdirSync('/proc').filter((name) => /^\\d+$/.test(name)).length;
+      console.log(JSON.stringify(out));`, [dirs.home, dirs.dataDir], dirs);
+    const run = spawnSync(plan.command, plan.args, { encoding: 'utf8', timeout: 30_000 });
+    const result = JSON.parse(run.stdout.trim().split('\n').at(-1)!);
+    expect(result).toMatchObject({ secret: 'ENOENT', data: 'written' });
+    expect(['EROFS', 'EACCES', 'EPERM']).toContain(result.outside);
+    expect(result.pids).toBeLessThan(6);
+    expect(existsSync(join(dirs.dataDir, 'ok'))).toBe(true);
+  });
+
+  it('keeps the IPC channel to the parent working through the wrapper', async () => {
+    const dirs = dirsFor();
+    const plan = launch(`process.send({ hello: 'from worker' }); setTimeout(() => process.exit(0), 50);`, [], dirs);
+    const child = spawn(plan.command, plan.args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'advanced' });
+    const message = await new Promise((resolve, reject) => { child.once('message', resolve); child.once('error', reject); setTimeout(() => reject(new Error('no IPC message')), 15_000); });
+    expect(message).toEqual({ hello: 'from worker' });
+    child.kill('SIGKILL');
+  });
+
+  it('dies with the wrapper: killing bwrap stops the worker heartbeat', async () => {
+    const dirs = dirsFor();
+    // The worker is in its own pid namespace, so watch it from outside: it rewrites a heartbeat file in its data dir.
+    const plan = launch(`const fs = require('fs'); setInterval(() => fs.writeFileSync(process.argv[2] + '/beat', String(process.hrtime.bigint())), 50);`, [dirs.dataDir], dirs);
+    const beat = join(dirs.dataDir, 'beat');
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const child = spawn(plan.command, plan.args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    await sleep(1000);
+    const alive = readFileSync(beat, 'utf8');
+    await sleep(300);
+    expect(readFileSync(beat, 'utf8')).not.toBe(alive); // the worker is running and beating
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.kill('SIGKILL');
+    await exited;
+    await sleep(500); // allow the worker to die and any in-flight write to land
+    const stopped = readFileSync(beat, 'utf8');
+    await sleep(500);
+    expect(readFileSync(beat, 'utf8')).toBe(stopped);
   });
 });
