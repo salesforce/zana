@@ -86,7 +86,8 @@ export function createIsolatedPluginRuntime(options: {
   let bridge!: ReturnType<typeof createPluginWorkerBridge>;
   const workerEnv = pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true, options.declaredEnv);
   const workerStdio: ['ignore', 'inherit', 'inherit', 'ipc'] = ['ignore', 'inherit', 'inherit', 'ipc'];
-  // A refused sandbox throws before anything is spawned, so no slot is taken and the plugin fails visibly (D2).
+  // macOS: a refused sandbox throws before anything is spawned, so no slot is taken and the plugin fails visibly (D2).
+  // Linux: an unusable bwrap reports `unavailable` and the worker starts unsandboxed through the fork path (#1214).
   const launch = planPluginWorkerLaunch({
     enforce: options.sandbox?.enforce === true,
     execPath: process.execPath, execArgv, entry, entryArgs: [PLUGIN_WORKER_PROCESS_FLAG],

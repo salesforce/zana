@@ -186,7 +186,7 @@ export function resetBwrapProbeCache(): void {
  * earlier ones, which mirrors the Seatbelt order:
  *
  *   reads    the root is read-only; HOME and every deny root are replaced by an empty tmpfs (a file by /dev/null), then
- *            the allowed roots are bound back. Names under HOME disappear as well, not only contents.
+ *            the allowed roots are bound back and any deny root nested inside one is hidden again. Names under HOME disappear as well, not only contents.
  *   writes   everything is read-only except the plugin's data dir and a private /tmp.
  *   process  `--unshare-pid` with a fresh /proc hides the server's `/proc/<pid>/environ` and every other process.
  *   network  stays shared: plugins call plain `fetch`.
@@ -207,14 +207,19 @@ export function buildBwrapArgs(spec: PluginSandboxSpec, probe: Pick<PluginSandbo
     if (!exists(path)) return [];
     return isDirectory(path) ? ['--tmpfs', path] : ['--ro-bind', '/dev/null', path];
   };
+  const denyRoots = (spec.denyReadRoots ?? []).map(canonicalPath);
+  // Binding an allowed root back would otherwise re-expose a deny root nested inside it, so those are hidden again.
+  const inside = (child: string, parent: string): boolean => child !== parent && child.startsWith(parent.endsWith('/') ? parent : `${parent}/`);
+  const nestedDeny = denyRoots.filter((deny) => readAllowed.some((root) => inside(deny, root)));
   return [
     '--unshare-user', '--unshare-pid', '--die-with-parent', '--new-session',
     '--ro-bind', '/', '/',
     '--dev', '/dev', '--proc', '/proc',
     '--tmpfs', '/tmp',
     ...hide(home),
-    ...(spec.denyReadRoots ?? []).map(canonicalPath).flatMap(hide),
+    ...denyRoots.flatMap(hide),
     ...readAllowed.flatMap((root) => ['--ro-bind-try', root, root]),
+    ...nestedDeny.flatMap(hide),
     '--bind-try', dataDir, dataDir
   ];
 }

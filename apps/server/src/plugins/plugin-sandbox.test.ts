@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -184,6 +184,18 @@ describe('bubblewrap argv', () => {
     expect(joined).toContain('--ro-bind-try /p/node_modules /p/node_modules');
   });
 
+  it('hides a deny root nested inside an allowed root again after the allowed roots are bound back', () => {
+    const spec = { ...linuxSpec, denyReadRoots: ['/p/root/.secrets', '/srv/zcc'] };
+    const args = buildBwrapArgs(spec, { exists: () => true, isDirectory: () => true });
+    const rebind = args.indexOf('/p/root');
+    const hides = args.map((arg, i) => (arg === '/p/root/.secrets' ? i : -1)).filter((i) => i >= 0);
+    expect(hides).toHaveLength(2);
+    expect(hides[1]).toBeGreaterThan(rebind);
+    expect(args.slice(hides[1] - 1, hides[1] + 1)).toEqual(['--tmpfs', '/p/root/.secrets']);
+    expect(args.filter((arg) => arg === '/srv/zcc')).toHaveLength(1);
+    expect(args.slice(-3)).toEqual(['--bind-try', '/p/data', '/p/data']);
+  });
+
   it('skips hiding paths that do not exist', () => {
     const joined = buildBwrapArgs(linuxSpec, { exists: () => false, isDirectory: () => true }).join(' ');
     expect(joined).not.toContain('--tmpfs /h');
@@ -310,13 +322,23 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
     child.kill('SIGKILL');
   });
 
-  it('dies with the wrapper: killing bwrap ends the worker', async () => {
+  it('dies with the wrapper: killing bwrap stops the worker heartbeat', async () => {
     const dirs = dirsFor();
-    const plan = launch(`setInterval(() => {}, 1000);`, [], dirs);
+    // The worker is in its own pid namespace, so watch it from outside: it rewrites a heartbeat file in its data dir.
+    const plan = launch(`const fs = require('fs'); setInterval(() => fs.writeFileSync(process.argv[2] + '/beat', String(process.hrtime.bigint())), 50);`, [dirs.dataDir], dirs);
+    const beat = join(dirs.dataDir, 'beat');
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
     const child = spawn(plan.command, plan.args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await sleep(1000);
+    const alive = readFileSync(beat, 'utf8');
+    await sleep(300);
+    expect(readFileSync(beat, 'utf8')).not.toBe(alive); // the worker is running and beating
     const exited = new Promise((resolve) => child.once('exit', resolve));
     child.kill('SIGKILL');
-    await expect(Promise.race([exited, new Promise((resolve) => setTimeout(() => resolve('timeout'), 10_000))])).resolves.not.toBe('timeout');
+    await exited;
+    await sleep(500); // allow the worker to die and any in-flight write to land
+    const stopped = readFileSync(beat, 'utf8');
+    await sleep(500);
+    expect(readFileSync(beat, 'utf8')).toBe(stopped);
   });
 });

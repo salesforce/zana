@@ -48,7 +48,7 @@ it('spawns the worker through sandbox-exec when enforcement is on', async () => 
 
 it('runs unsandboxed with a visible reason where the OS has no sandbox yet', async () => {
   const fork = launcher(); const spawn = launcher();
-  const runtime = createIsolatedPluginRuntime({ ...base, fork: fork as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: { platform: 'linux' } } });
+  const runtime = createIsolatedPluginRuntime({ ...base, fork: fork as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: { platform: 'win32' } } });
   expect(runtime.sandbox.mode).toBe('unavailable');
   expect(fork).toHaveBeenCalledOnce();
   await runtime.dispose();

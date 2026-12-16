@@ -2616,8 +2616,9 @@ export interface AppConfig {
    */
   pluginLegacyEnv?: boolean;
   /**
-   * Dev and e2e harness only (H7 S2): run plugin workers under the macOS Seatbelt profile. `'off'` (default) is what
-   * users get. There is no Settings control; set it in the config file. Applies when a worker next starts.
+   * Dev and e2e harness only (H7 S2): run plugin workers under the macOS Seatbelt profile or the Linux bubblewrap
+   * profile. On Linux, an unusable `bwrap` reports `unavailable` and the worker runs unsandboxed. `'off'` (default) is
+   * what users get. There is no Settings control; set it in the config file. Applies when a worker next starts.
    */
   pluginSandbox?: 'off' | 'enforce';
   /** Allow local bundled-plugin overrides and source watching. Saved choices override the startup flag. */
