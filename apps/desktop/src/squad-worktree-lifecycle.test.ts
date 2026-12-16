@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   claimSquadWorktreeFollowUp,
+  createSquadWorktreeTerminalRetrier,
   ineligibleSquadWorktreeFallback,
   mayReleaseSquadWorktreeGuard,
   releaseSquadWorktreeFollowUp,
@@ -215,5 +216,71 @@ describe('squad worktree lifecycle', () => {
     await followUpExit;
     await expect(staleDelete).resolves.toBe(true);
     expect(steps).toEqual(['delete']);
+  });
+});
+
+describe('createSquadWorktreeTerminalRetrier', () => {
+  type Rec = { id: string; state: string; stateVersion: number; squadWorktree?: unknown; terminalWorktreeEffectsStateVersion?: number };
+  const pending = (stateVersion = 1): Rec => ({ id: 'e1', state: 'COMPLETED', stateVersion, squadWorktree: { path: '/wt' } });
+  const make = (get: (id: string) => Promise<Rec | undefined>, run: (r: Rec) => Promise<unknown>, onError = vi.fn()) => {
+    vi.useFakeTimers();
+    const retrier = createSquadWorktreeTerminalRetrier<Rec>({
+      get, run, onError, delaysMs: [10, 20, 40],
+      setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (h) => clearTimeout(h as never),
+    });
+    return { retrier, onError };
+  };
+
+  it('re-runs against the fresh record until effects are applied', async () => {
+    let current = pending(1);
+    const run = vi.fn(async (r: Rec) => { if (run.mock.calls.length === 2) current = { ...r, terminalWorktreeEffectsStateVersion: r.stateVersion }; });
+    const { retrier } = make(async () => current, run);
+    current = pending(5);
+    retrier.schedule(pending(1));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ stateVersion: 5 }));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledTimes(2);
+    retrier.dispose();
+    vi.useRealTimers();
+  });
+
+  it('does not schedule for settled records, duplicates, or after dispose', async () => {
+    const run = vi.fn(async () => undefined);
+    const { retrier } = make(async () => undefined, run);
+    retrier.schedule({ ...pending(), terminalWorktreeEffectsStateVersion: 1 });
+    retrier.schedule({ id: 'e2', state: 'COMPLETED', stateVersion: 1 });
+    retrier.schedule(pending());
+    retrier.schedule(pending());
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).not.toHaveBeenCalled(); // record gone
+    retrier.dispose();
+    retrier.schedule(pending());
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('logs errors, keeps retrying, and stops after the last delay', async () => {
+    const run = vi.fn(async () => { throw new Error('boom'); });
+    const { retrier, onError } = make(async () => pending(), run);
+    retrier.schedule(pending());
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(onError).toHaveBeenCalledTimes(3);
+    retrier.dispose();
+    vi.useRealTimers();
+  });
+
+  it('dispose cancels pending timers', async () => {
+    const run = vi.fn(async () => undefined);
+    const { retrier } = make(async () => pending(), run);
+    retrier.schedule(pending());
+    retrier.dispose();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });
