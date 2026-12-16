@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -77,35 +77,30 @@ describe('org-string-scan dispatch workflow: the Dependabot sync scan is itself 
     expect(Object.keys(dispatch.jobs)).toEqual(['scan']);
   });
 
-  it('names its job exactly like the required check, and no other workflow job shares that name', () => {
+  it('names its job exactly like the required check, and no job in any other workflow shares that name', () => {
     expect(job.name).toBe('Org string scan (required)');
-    for (const w of [pr, fork]) {
-      for (const j of Object.values(w.jobs)) expect(j.name).not.toBe('Org string scan (required)');
-    }
+    const dir = fileURLToPath(new URL('../.github/workflows/', import.meta.url));
+    const files = readdirSync(dir).filter((f) => /\.ya?ml$/u.test(f));
+    expect(files).toContain('ci.yml');
+    const owners = files.filter((f) => Object.values((load(read(f)) as Workflow).jobs ?? {}).some((j) => j.name === 'Org string scan (required)'));
+    expect(owners).toEqual(['org-string-scan-dispatch.yml']);
   });
 
-  it('takes required base_sha and head_sha inputs and scans that head from the merge base', () => {
+  it('takes a required base_sha input and scans the commit it runs on, so the check and the scan share one sha', () => {
     const inputs = (dispatch.on.workflow_dispatch as { inputs: Record<string, { required: boolean }> }).inputs;
-    expect(Object.keys(inputs)).toEqual(['base_sha', 'head_sha']);
+    expect(Object.keys(inputs)).toEqual(['base_sha']);
     expect(inputs.base_sha.required).toBe(true);
-    expect(inputs.head_sha.required).toBe(true);
     const checkout = job.steps.find((s) => s.uses?.startsWith('actions/checkout'));
-    expect(checkout?.with?.ref).toBe('${{ inputs.head_sha }}');
+    expect(checkout?.with?.ref).toBe('${{ github.sha }}');
     const scan = job.steps.find((s) => s.run?.includes('--range'));
     expect(scan?.env?.BASE_SHA).toBe('${{ inputs.base_sha }}');
-    expect(scan?.env?.HEAD_SHA).toBe('${{ inputs.head_sha }}');
+    expect(scan?.env?.HEAD_SHA).toBe('${{ github.sha }}');
     expect(scan?.run).toMatch(/git merge-base "\$\{BASE_SHA\}" "\$\{HEAD_SHA\}"/);
     expect(scan?.run).toContain('ZANA_ORG_SCAN_STRICT=1');
     expect(scan?.run).toMatch(/-z "\$\{PATTERNS_TEXT\}"/);
-  });
-
-  it('fails when the branch moved since the sync chose its head, before checking anything out', () => {
-    const [guard] = job.steps;
-    expect(guard.name).toBe('Require the dispatched head to be the branch head');
-    expect(guard.run).toMatch(/"\$\{GITHUB_SHA\}" != "\$\{DISPATCH_HEAD_SHA\}"/);
-    expect(guard.run).toContain('exit 1');
-    expect(guard.env?.DISPATCH_HEAD_SHA).toBe('${{ inputs.head_sha }}');
-    expect(job.steps.findIndex((s) => s.uses?.startsWith('actions/checkout'))).toBe(1);
+    expect(JSON.stringify(dispatch)).not.toContain('inputs.head_sha');
+    // No moved-head guard: a branch that moved is scanned at its new head, never failed on it.
+    expect(job.steps.some((s) => s.run?.includes('DISPATCH_HEAD_SHA'))).toBe(false);
   });
 
   it('is read-only, exposes the secret to one step only, and never interpolates event data into a script', () => {
@@ -245,7 +240,7 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(step).toContain("check_name='Org string scan (required)'");
     expect(step).toContain("'.check_runs | length'");
     expect(step).not.toContain('conclusion == "success"');
-    expect(step).toMatch(/gh workflow run org-string-scan-dispatch\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA" -f head_sha="\$head"/);
+    expect(step).toMatch(/gh workflow run org-string-scan-dispatch\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA"\n/);
     expect(step.slice(0, step.indexOf('run:'))).not.toMatch(/\bif:/);
     expect(sync).toContain('checks: read');
   });
@@ -398,10 +393,10 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh merge-b
 });
 
 // Runs a workflow step's shell script with a stub `gh` that records its argv and prints `ghOut`.
-function runStep(script: string, env: Record<string, string>, ghOut: string) {
+function runStep(script: string, env: Record<string, string>, ghOut: string, failOn = '') {
   const dir = mkdtempSync(join(tmpdir(), 'step-'));
   const log = join(dir, 'gh.log');
-  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf '%s\\n' "${ghOut}"\n`);
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n${failOn ? `case "$*" in *${failOn}*) exit 1;; esac\n` : ''}printf '%s\\n' "${ghOut}"\n`);
   chmodSync(join(dir, 'gh'), 0o755);
   const r = spawnSync('bash', ['-c', script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_OUTPUT: join(dir, 'out'), ...env }, encoding: 'utf8' });
   const read = (f: string) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -419,14 +414,21 @@ describe.skipIf(process.platform === 'win32')('Dependabot sync scan step', () =>
     const r = runStep(scan, { ...base, NEW_SHA: 'c'.repeat(40) }, '0');
     expect(r.status).toBe(0);
     expect(r.calls[0]).toContain(`repos/o/r/commits/${'c'.repeat(40)}/check-runs`);
-    expect(r.calls[1]).toContain('workflow run org-string-scan-dispatch.yml');
-    expect(r.calls[1]).toContain(`head_sha=${'c'.repeat(40)}`);
+    expect(r.calls.at(-1)).toContain('workflow run org-string-scan-dispatch.yml');
+    expect(r.calls.at(-1)).not.toContain('head_sha');
   });
 
   it('falls back to the PR head when nothing was pushed', () => {
     const r = runStep(scan, { ...base, NEW_SHA: '' }, '0');
     expect(r.calls[0]).toContain(`commits/${'a'.repeat(40)}/check-runs`);
-    expect(r.calls[1]).toContain(`head_sha=${'a'.repeat(40)}`);
+    expect(r.calls.at(-1)).toContain('workflow run org-string-scan-dispatch.yml');
+  });
+
+  it('warns and skips, without failing the job, when the branch has no dispatch workflow yet', () => {
+    const r = runStep(scan, { ...base, NEW_SHA: '' }, '0', 'contents/.github/workflows/org-string-scan-dispatch.yml');
+    expect(r.status).toBe(0);
+    expect(r.calls.some((c) => c.includes('workflow run'))).toBe(false);
+    expect(r.calls.some((c) => c.includes('ref=dependabot/x'))).toBe(true);
   });
 
   it.each(['1', '2'])('does not dispatch again when the head already has %s result(s), pass or fail', (count) => {

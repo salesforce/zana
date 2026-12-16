@@ -118,5 +118,6 @@ it('ignores an older save response after a newer field save completes', async ()
   fireEvent.blur(name);
   await waitFor(() => expect(h.save).toHaveBeenCalledTimes(2), { timeout: 5000 });
   await act(async () => finishFirst({ ...snapshot, values: { name: 'Before', budget: 7 } }));
-  await waitFor(() => expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('After'));
+  // Asserted once, after the stale response was applied: a retry loop would pass before a late overwrite.
+  expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('After');
 });

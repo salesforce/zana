@@ -49,9 +49,10 @@ describe('dependabot-lockfile-sync workflow trust boundary', () => {
     expect(workflow.jobs.sync.permissions).toEqual({ contents: 'write', actions: 'write', checks: 'read' });
   });
 
-  it('dispatches the org-string scan with the base sha and the head it just resolved', () => {
+  it('dispatches the org-string scan with the base sha, on the branch head', () => {
     const step = (steps as Array<Step & { name?: string }>).find((s) => s.name === 'Scan the head commit for org strings');
     expect(step?.run).toContain('gh workflow run org-string-scan-dispatch.yml');
-    expect(step?.run).toContain('-f head_sha="$head"');
+    expect(step?.run).toContain('-f base_sha="$BASE_SHA"');
+    expect(step?.run).not.toContain('head_sha');
   });
 });

@@ -18,11 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       base_sha:
-        description: Base commit; the scan starts at its merge base with head_sha
-        required: true
-        type: string
-      head_sha:
-        description: Head commit to scan
+        description: Base commit; the scan starts at its merge base with the dispatched branch head
         required: true
         type: string
 
@@ -30,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: org-string-scan-dispatch-${{ inputs.head_sha }}
+  group: org-string-scan-dispatch-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -39,22 +35,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # The check attaches to github.sha (the branch head when the run starts) but this run scans
-      # inputs.head_sha. If the branch moved in between, fail rather than report a pass on a
-      # commit that was never scanned. The failure lands on the old commit only.
-      - name: Require the dispatched head to be the branch head
-        run: |
-          set -eu
-          if [ "${GITHUB_SHA}" != "${DISPATCH_HEAD_SHA}" ]; then
-            echo "Branch head ${GITHUB_SHA} is not the dispatched head ${DISPATCH_HEAD_SHA}; the branch moved. Re-dispatch." >&2
-            exit 1
-          fi
-        env:
-          DISPATCH_HEAD_SHA: ${{ inputs.head_sha }}
+      # The check attaches to github.sha, the branch head when the run starts, so that is the commit
+      # scanned. If Dependabot pushed again after the sync chose its head, this run scans the newer
+      # head and the check lands on it; the older head is never reported and is not the PR head.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ inputs.head_sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -76,4 +63,4 @@ jobs:
         env:
           PATTERNS_TEXT: ${{ secrets.ZANA_ORG_SCAN_PATTERNS_TEXT }}
           BASE_SHA: ${{ inputs.base_sha }}
-          HEAD_SHA: ${{ inputs.head_sha }}
+          HEAD_SHA: ${{ github.sha }}
