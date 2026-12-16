@@ -993,6 +993,18 @@ async function doUnit(unitId) {
         fs.writeFileSync(path.join(CWD, name), wrote[name]);
         hooks.run('PostToolUse', { hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: path.join(CWD, name) }, tool_response: { success: true }, cwd: CWD });
       });
+      // Main records each hook's write asynchronously, and a write that lands after the unit ends is dropped by
+      // design. Wait until every path is recorded so the failure cannot outrun the last hook (a flake otherwise).
+      const names = Object.keys(wrote);
+      const settleBy = Date.now() + 8000;
+      for (;;) {
+        const snap = await status();
+        const unit = snap && snap.workUnits ? snap.workUnits.find(function (u) { return u.id === unitId; }) : null;
+        const recorded = unit && unit.touched ? unit.touched.map(function (t) { return t.path; }) : null;
+        if (recorded && names.every(function (n) { return recorded.some(function (r) { return r === n || r.endsWith('/' + n); }); })) break;
+        if (Date.now() > settleBy) { log('ckpt touched not confirmed', JSON.stringify(recorded)); break; }
+        await sleep(100);
+      }
       if (unitId === 'ckpt-fail') {
         await mcp('execution.work.fail', { executionId: EXECUTION_ID, workUnitId: unitId, failureCode: 'VALIDATION_FAILED', failure: 'Deterministic checkpoint failure', ...outcomeFence });
       } else {

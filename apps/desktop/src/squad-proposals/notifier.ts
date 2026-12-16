@@ -10,8 +10,17 @@ type Blocker = NonNullable<ExecutionRecord['blockers']>[number];
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'STOPPED']);
 /** Blocker ids are remembered per execution; this bounds how many executions are tracked at once. */
 const MAX_TRACKED_EXECUTIONS = 256;
+/**
+ * A live terminal report waits this long for the run's worktree effects (merge, removal, keep) to be applied,
+ * polling at this interval. Past the cap it reports the worktree as kept (or missing) instead of staying silent:
+ * a run's result must never depend on cleanup that could not finish. Boot replay never waits.
+ */
+export const WORKTREE_SETTLE_POLL_MS = 1_000;
+export const WORKTREE_SETTLE_MAX_MS = 60_000;
 export interface SquadProposalNotifierDeps extends PtyReportQueueDeps {
   getRecord(executionId: string): Promise<ExecutionRecord | undefined>;
+  /** True while a follow-up session holds the run's worktree: the report keeps waiting for it, without the cap. */
+  hasActiveFollowUp?(executionId: string): boolean;
   markReported(executionId: string, attempt: number): Promise<unknown>;
   listUnreported(): Promise<ExecutionRecord[]>;
   /** Remember that a human blocker was reported, so a restart neither repeats nor drops it. */
@@ -72,6 +81,13 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
   const claimed = new Set<string>();
   /** Local Composer attempts whose Inbox result is posted or in flight (`id:attempt`). */
   const localClaimed = new Set<string>();
+  /** Outcomes handed to `onTerminal` while that attempt's report was already waiting for its worktree effects. */
+  const lateOutcomes = new Map<string, SquadWorktreeOutcome>();
+  /** Attempts (`id:attempt`) whose report is currently waiting for their worktree effects. */
+  const waitingForWorktree = new Set<string>();
+  const offerLateOutcome = (key: string, given: SquadWorktreeOutcome | undefined) => {
+    if (given && waitingForWorktree.has(key)) lateOutcomes.set(key, given);
+  };
   const seenBlockers = new Map<string, Set<string>>();
   let disposed = false;
   let ready = false;
@@ -114,6 +130,40 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
     // Without the handler's own result, a missing checkout is reported as removed: a merge is
     // never inferred from a path that is gone.
     return deps.pathExists(record.squadWorktree.path) ? 'kept' : 'missing';
+  }
+
+  /**
+   * The worktree outcome of a live terminal report. While the run's worktree effects are still pending it
+   * re-reads the record (and any outcome a later `onTerminal` supplied) until they settle; after
+   * {@link WORKTREE_SETTLE_MAX_MS} it falls back to kept/missing so the report is never dropped. Without `wait`
+   * (boot replay) a pending run is left unreported, as the effects replay at boot first.
+   */
+  async function settledWorktreeOutcome(
+    record: ExecutionRecord, key: string, given: SquadWorktreeOutcome | undefined, wait: boolean
+  ): Promise<{ record: ExecutionRecord; outcome: SquadWorktreeOutcome | 'none' } | undefined> {
+    let current = record;
+    let waitingSince = deps.now();
+    try {
+      for (;;) {
+        const outcome = worktreeOutcome(current, lateOutcomes.get(key) ?? given);
+        if (outcome !== undefined) return { record: current, outcome };
+        if (!wait || disposed) return undefined;
+        waitingForWorktree.add(key);
+        // A follow-up session can outlive the cap; its exit applies the effects, so the cap starts when it ends.
+        if (deps.hasActiveFollowUp?.(current.id)) waitingSince = deps.now();
+        else if (deps.now() - waitingSince >= WORKTREE_SETTLE_MAX_MS) {
+          const path = current.squadWorktree?.path;
+          const fallback = path && deps.pathExists(path) ? 'kept' as const : 'missing' as const;
+          safeLog(`squad worktree effects of ${current.id} still pending after ${WORKTREE_SETTLE_MAX_MS}ms; reporting its worktree as ${fallback}`);
+          return { record: current, outcome: fallback };
+        }
+        await new Promise<void>((resolve) => { deps.setTimer(resolve, WORKTREE_SETTLE_POLL_MS); });
+        if (disposed) return undefined;
+        current = (await deps.getRecord(current.id)) ?? current;
+      }
+    } finally {
+      waitingForWorktree.delete(key);
+    }
   }
 
   /** An Inbox entry carrying a report's text for the run's project; false when it could not be written. */
@@ -197,17 +247,20 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
    * One Inbox result for a local Composer run. Idempotent per execution attempt (in-process set plus
    * the Inbox dedupe key); waits for worktree settlement; a failed post releases the claim for replay.
    */
-  async function reportLocal(record: ExecutionRecord, given: SquadWorktreeOutcome | undefined): Promise<void> {
+  async function reportLocal(record: ExecutionRecord, given: SquadWorktreeOutcome | undefined, wait = false): Promise<void> {
     if (disposed || !record || !isLocalComposerRun(record)) return;
     const key = `${record.id}:${record.attempt}`;
-    if (localClaimed.has(key)) return;
+    if (localClaimed.has(key)) { offerLateOutcome(key, given); return; }
     localClaimed.add(key);
     let posted = false;
     try {
-      const fresh = (await deps.getRecord(record.id)) ?? record;
+      const first = (await deps.getRecord(record.id)) ?? record;
+      if (!isLocalComposerRun(first) || first.attempt !== record.attempt) return;
+      const settled = await settledWorktreeOutcome(first, key, given, wait);
+      if (!settled) return;
+      const { outcome } = settled;
+      const fresh = settled.record;
       if (!isLocalComposerRun(fresh) || fresh.attempt !== record.attempt) return;
-      const outcome = worktreeOutcome(fresh, given);
-      if (outcome === undefined) return;
       const text = buildSquadInboxReport(fresh, outcome === 'none' ? {} : { worktree: outcome });
       // A retained Zana-managed checkout is not a finished hand-off: say so instead of calling it completed.
       // A user-owned target (project root or linked worktree) was never created here, so nothing is "kept".
@@ -220,24 +273,30 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
     } catch (error) {
       safeLog(`squad local report failed for ${record.id}`, error);
     } finally {
+      lateOutcomes.delete(key);
       if (!posted) localClaimed.delete(key);
     }
   }
 
-  async function report(record: ExecutionRecord, given: SquadWorktreeOutcome | undefined, targetLive: boolean | undefined): Promise<void> {
+  async function report(record: ExecutionRecord, given: SquadWorktreeOutcome | undefined, targetLive: boolean | undefined, wait = false): Promise<void> {
     if (disposed || !record) return;
-    if (!executionReportTarget(record)) { await reportLocal(record, given); return; }
+    if (!executionReportTarget(record)) { await reportLocal(record, given, wait); return; }
     if (!unreported(record)) return;
     const key = `${record.id}:${record.attempt}`;
-    if (claimed.has(key)) return;
+    // A report already waiting for the worktree effects picks up the outcome this later call carries.
+    if (claimed.has(key)) { offerLateOutcome(key, given); return; }
     claimed.add(key);
     let handedOff = false;
     try {
-      const fresh = (await deps.getRecord(record.id)) ?? record;
+      const first = (await deps.getRecord(record.id)) ?? record;
+      if (!executionReportTarget(first) || !unreported(first)) return;
+      const settled = await settledWorktreeOutcome(first, key, given, wait);
+      if (!settled) return;
+      const { outcome } = settled;
+      const fresh = settled.record;
       const target = executionReportTarget(fresh);
+      // Waiting for the worktree let the run be reported elsewhere (boot replay) or lose its target.
       if (!target || !unreported(fresh)) return;
-      const outcome = worktreeOutcome(fresh, given);
-      if (outcome === undefined) return;
       const text = buildSquadReport(fresh, { ...(outcome === 'none' ? {} : { worktree: outcome }), role: target.role });
       // The Inbox row is for the person: same facts, none of the prompt addressed to the agent.
       const inboxText = buildSquadInboxReport(fresh, outcome === 'none' ? {} : { worktree: outcome });
@@ -255,6 +314,7 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
     } catch (error) {
       safeLog(`squad proposal report failed for ${record.id}`, error);
     } finally {
+      lateOutcomes.delete(key);
       if (!handedOff) claimed.delete(key);
     }
   }
@@ -276,7 +336,7 @@ export function createSquadProposalNotifier(deps: SquadProposalNotifierDeps): Sq
   async function onTerminal(record: ExecutionRecord, opts?: { worktree?: SquadWorktreeOutcome }): Promise<void> {
     // Before boot replay, proposers have not been restored yet; leave the record unreported.
     if (!ready) return;
-    await report(record, opts?.worktree, undefined);
+    await report(record, opts?.worktree, undefined, true);
   }
 
   async function onHumanBlocker(record: ExecutionRecord, blocker: Blocker): Promise<void> {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentState } from '@zana-ai/zcc-domain/product';
 import type { ExecutionRecord } from '@zana-ai/zcc-server/services/execution/store';
-import { createSquadProposalNotifier, type SquadProposalNotifierDeps } from './notifier.js';
+import { createSquadProposalNotifier, WORKTREE_SETTLE_MAX_MS, WORKTREE_SETTLE_POLL_MS, type SquadProposalNotifierDeps } from './notifier.js';
 
 function record(over: Partial<ExecutionRecord> = {}): ExecutionRecord {
   return {
@@ -88,13 +88,105 @@ describe('onTerminal', () => {
     const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
     const { deps, notifier } = setup({}, () => pending);
     // Team teardown still pending: the handler applied nothing and passed no outcome.
-    await notifier.onTerminal(pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
     expect(deps.appendInbox).not.toHaveBeenCalled();
     expect(deps.markReported).not.toHaveBeenCalled();
-    // The last session's exit applies the effects and passes the outcome.
+    // The last session's exit applies the effects and passes the outcome to the waiting report.
     await notifier.onTerminal(pending, { worktree: 'kept' });
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
+    await waiting;
     expect(deps.reply).toHaveBeenCalledWith('s1', expect.stringContaining('worktree kept at /wt'));
     expect(deps.markReported).toHaveBeenCalledWith('e1', 1);
+  });
+
+  it('reports once the record shows the effects applied, with no second call', async () => {
+    let current = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    const { deps, notifier } = setup({}, () => current);
+    const waiting = notifier.onTerminal(current);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
+    expect(deps.appendInbox).not.toHaveBeenCalled();
+    current = { ...current, terminalWorktreeEffectsStateVersion: 7 } as never;
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
+    await waiting;
+    expect(deps.appendInbox).toHaveBeenCalledOnce();
+    expect(deps.reply).toHaveBeenCalledWith('s1', expect.stringContaining('worktree kept at /wt'));
+    expect(deps.markReported).toHaveBeenCalledWith('e1', 1);
+  });
+
+  it('reports the worktree as kept when its effects never settle, and says so in the log', async () => {
+    const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    const { deps, notifier } = setup({}, () => pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS + WORKTREE_SETTLE_POLL_MS);
+    await waiting;
+    expect(deps.appendInbox).toHaveBeenCalledOnce();
+    expect(deps.reply).toHaveBeenCalledWith('s1', expect.stringContaining('worktree kept at /wt'));
+    expect(deps.markReported).toHaveBeenCalledWith('e1', 1);
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('still pending'));
+  });
+
+  it('reports a pending worktree whose checkout is gone as missing after the wait', async () => {
+    const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    const { deps, notifier } = setup({ pathExists: vi.fn(() => false) }, () => pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS + WORKTREE_SETTLE_POLL_MS);
+    await waiting;
+    expect(deps.reply).toHaveBeenCalledWith('s1', expect.stringContaining('its worktree was already removed'));
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('as missing'));
+  });
+
+  it('keeps waiting past the cap while a follow-up holds the worktree, and reports the outcome it applies', async () => {
+    const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    let followUp = true;
+    const { deps, notifier } = setup({ hasActiveFollowUp: vi.fn(() => followUp) }, () => pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS * 3);
+    expect(deps.appendInbox).not.toHaveBeenCalled();
+    expect(deps.markReported).not.toHaveBeenCalled();
+    // The follow-up exits and applies the merge: its outcome reaches the waiting report.
+    followUp = false;
+    await notifier.onTerminal(pending, { worktree: 'merged' });
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
+    await waiting;
+    expect(deps.appendInbox).toHaveBeenCalledOnce();
+    expect(deps.log).not.toHaveBeenCalledWith(expect.stringContaining('still pending'));
+    expect(deps.markReported).toHaveBeenCalledWith('e1', 1);
+  });
+
+  it('starts the cap only once the follow-up has ended', async () => {
+    const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    let followUp = true;
+    const { deps, notifier } = setup({ hasActiveFollowUp: vi.fn(() => followUp) }, () => pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS * 2);
+    followUp = false;
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_MAX_MS - WORKTREE_SETTLE_POLL_MS * 5);
+    expect(deps.appendInbox).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS * 10);
+    await waiting;
+    expect(deps.appendInbox).toHaveBeenCalledOnce();
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('as kept'));
+  });
+
+  it('stops waiting when disposed and leaves the run unreported', async () => {
+    const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    const { deps, notifier } = setup({}, () => pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
+    notifier.dispose();
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
+    await waiting;
+    expect(deps.appendInbox).not.toHaveBeenCalled();
+    expect(deps.markReported).not.toHaveBeenCalled();
+  });
+
+  it('does not make boot replay wait for a pending worktree', async () => {
+    const pending = record({ stateVersion: 7, squadWorktree: { path: '/wt', branch: 'sq' } } as never);
+    const { deps, notifier } = setup({ listUnreported: vi.fn(async () => [pending]) }, () => pending);
+    await notifier.replayUnreported();
+    expect(deps.appendInbox).not.toHaveBeenCalled();
+    expect(deps.markReported).not.toHaveBeenCalled();
   });
 
   it('works the outcome out from the record when effects were applied earlier', async () => {
@@ -1005,9 +1097,12 @@ describe('local Composer runs (no reportTo, no proposal)', () => {
   it('waits while worktree terminal effects are pending, then reports with the outcome', async () => {
     const pending = local({ stateVersion: 4, squadWorktree: { path: '/wt', branch: 'sq', baseBranch: 'main' } } as never);
     const { deps, notifier } = setup({}, () => pending);
-    await notifier.onTerminal(pending);
+    const waiting = notifier.onTerminal(pending);
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
     expect(deps.appendInbox).not.toHaveBeenCalled();
     await notifier.onTerminal(pending, { worktree: 'merged' });
+    await vi.advanceTimersByTimeAsync(WORKTREE_SETTLE_POLL_MS);
+    await waiting;
     expect(deps.appendInbox).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Squad completed: Ship it', comments: expect.stringContaining('merged') }));
   });
 

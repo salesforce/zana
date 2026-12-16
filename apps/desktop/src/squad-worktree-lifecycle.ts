@@ -77,6 +77,57 @@ export function shouldReplaySquadWorktreeTerminalEffects(record: {
     && record.terminalWorktreeEffectsStateVersion !== record.stateVersion;
 }
 
+/** Backoff between re-runs of a terminal handler whose effects were not applied (the total, 63 s, covers the notifier's 60 s wait cap). */
+export const SQUAD_WORKTREE_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000, 16_000, 16_000];
+
+/**
+ * Re-runs the terminal worktree handler for a run whose handler returned without applying its
+ * effects (teardown still settling). Each attempt refetches the CURRENT record so the store's
+ * state-version guard still holds; it stops once the effects are applied or the record is gone.
+ */
+export function createSquadWorktreeTerminalRetrier<R extends { id: string; stateVersion: number; squadWorktree?: unknown; state: string; dismissedAt?: number; terminalWorktreeEffectsStateVersion?: number }>(deps: {
+  get: (id: string) => Promise<R | undefined>;
+  run: (record: R) => Promise<unknown>;
+  setTimer: (fn: () => void, ms: number) => { unref?: () => void } | unknown;
+  clearTimer: (handle: never) => void;
+  onError: (message: string, error: unknown) => void;
+  delaysMs?: readonly number[];
+}): { schedule(record: R): void; dispose(): void } {
+  const delays = deps.delaysMs ?? SQUAD_WORKTREE_RETRY_DELAYS_MS;
+  const active = new Map<string, unknown>();
+  let disposed = false;
+  const step = (id: string, attempt: number): void => {
+    if (disposed || attempt >= delays.length) { active.delete(id); return; }
+    const handle = deps.setTimer(() => {
+      void (async () => {
+        try {
+          const fresh = await deps.get(id);
+          if (disposed || !fresh || !shouldReplaySquadWorktreeTerminalEffects(fresh)) { active.delete(id); return; }
+          await deps.run(fresh);
+          const after = await deps.get(id);
+          if (!after || !shouldReplaySquadWorktreeTerminalEffects(after)) { active.delete(id); return; }
+        } catch (error) {
+          deps.onError(`terminal worktree effects retry ${attempt + 1} for ${id} failed`, error);
+        }
+        step(id, attempt + 1);
+      })();
+    }, delays[attempt]);
+    (handle as { unref?: () => void } | undefined)?.unref?.();
+    active.set(id, handle);
+  };
+  return {
+    schedule(record) {
+      if (disposed || active.has(record.id) || !shouldReplaySquadWorktreeTerminalEffects(record)) return;
+      step(record.id, 0);
+    },
+    dispose() {
+      disposed = true;
+      for (const handle of active.values()) deps.clearTimer(handle as never);
+      active.clear();
+    },
+  };
+}
+
 /**
  * Resolves shared squad isolation without changing project or global worktree
  * semantics. An explicit launch request wins, then squad policy; an unset squad

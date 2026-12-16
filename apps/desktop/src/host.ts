@@ -199,7 +199,7 @@ import { createInboxActionRegistry } from './inbox-actions/registry.js';
 import { createSquadWorkerRestarter } from './squad-worker-restart.js';
 import { restartSquadWorkerForOwner } from './squad-worker-card-restart.js';
 import { lifecycleClaimOps } from './terminal-restore-launch.js';
-import { squadWorktreeHasActiveFollowUp, withSquadWorktreeLifecycleLock, type SquadWorktreeTerminalOutcome } from './squad-worktree-lifecycle.js';
+import { createSquadWorktreeTerminalRetrier, squadWorktreeHasActiveFollowUp, withSquadWorktreeLifecycleLock, type SquadWorktreeTerminalOutcome } from './squad-worktree-lifecycle.js';
 import { relaunchExecutionMonitor } from '@zana-ai/zcc-server/services/execution/relaunch-monitor';
 import { preflightWorkflowProfile } from '@zana-ai/zcc-server/services/agents/squad-bundle';
 import { expandTeamSlots } from '@zana-ai/zcc-server/services/agents/team-slot-expansion';
@@ -7734,6 +7734,7 @@ const squadPlanCheckService = createSquadProposalService({
 });
 
 export const squadProposalNotifier = createSquadProposalNotifier({
+  hasActiveFollowUp: squadWorktreeHasActiveFollowUp,
   getRecord: (executionId) => executionStore.get(executionId),
   markReported: (executionId, attempt) => executionStore.markReported(executionId, attempt),
   listUnreported: () => executionStore.listUnreportedExecutions(),
@@ -7772,9 +7773,25 @@ async function releaseDeferredSeatsOf(record: { callerPrincipalId: string; teamL
   if (lifecycle) releaseRunSeats(lifecycle.id);
 }
 
-export async function handleSquadTerminalWithReport(
-  record: Parameters<typeof squadWorktreeRuntime.handleSquadWorktreeTerminal>[0]
-): Promise<SquadWorktreeTerminalOutcome | undefined> {
+type SquadTerminalRecord = Parameters<typeof squadWorktreeRuntime.handleSquadWorktreeTerminal>[0];
+
+// A handler that returns without applying its effects (team teardown still settling) is re-run on a
+// backoff against the current record, so the run is reported once the effects land (#1196).
+const squadTerminalRetrier = createSquadWorktreeTerminalRetrier<SquadTerminalRecord>({
+  get: async (id) => (await executionStore.get(id)) as SquadTerminalRecord | undefined,
+  run: (record) => runSquadTerminalWithReport(record),
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: clearTimeout,
+  onError: logMainError,
+});
+
+export async function handleSquadTerminalWithReport(record: SquadTerminalRecord): Promise<SquadWorktreeTerminalOutcome | undefined> {
+  const outcome = await runSquadTerminalWithReport(record);
+  if (outcome === undefined) squadTerminalRetrier.schedule(record);
+  return outcome;
+}
+
+async function runSquadTerminalWithReport(record: SquadTerminalRecord): Promise<SquadWorktreeTerminalOutcome | undefined> {
   let worktree: SquadWorktreeTerminalOutcome | undefined;
   let failed = false;
   try {
@@ -11782,6 +11799,7 @@ app.on('before-quit', (event) => {
   squadWorkerRestarter.dispose();
   squadExecutionService.dispose();
   squadProposalNotifier.dispose();
+  squadTerminalRetrier.dispose();
   executionStorage.close();
   if (executionClaimReconcileTimer) {
     clearInterval(executionClaimReconcileTimer);

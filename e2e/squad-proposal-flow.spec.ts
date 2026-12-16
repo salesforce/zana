@@ -9,6 +9,7 @@
  * Zero model spend: the proposer, orchestrator and workers are the deterministic
  * fake coordinator (e2e/sdk/harness.ts); the Modern proposer is the fake ACP agent.
  */
+import { execFileSync } from 'node:child_process';
 import { test, expect } from './fixtures/app.js';
 import { captureElectronScreenshot } from './fixtures/native-screenshot.js';
 import { makeJobTeamCoordinatorBinary } from './sdk/harness.js';
@@ -130,7 +131,8 @@ async function reviewAndLaunch(
   const send = modal.getByTestId('team-command-send');
   await expect(send).toBeEnabled({ timeout: 15_000 });
   await send.click();
-  await expect(modal).toBeHidden();
+  // A worktree-backed launch prepares its checkout first, which is slow under a loaded suite.
+  await expect(modal).toBeHidden({ timeout: 60_000 });
 }
 
 type Electron = Parameters<typeof captureElectronScreenshot>[0];
@@ -164,14 +166,16 @@ async function expectProposalCard(window: Page, electron: Electron, outputPath: 
 }
 
 /** The plan's question reaches the proposer before anyone answers it; then the user answers and the run writes its result. */
-async function expectBlockerReportThenAnswer(ctx: JobTeamContext, projectId: string, executionId: string): Promise<void> {
+async function expectBlockerReportThenAnswer(ctx: JobTeamContext, projectId: string, executionId: string, opts: { inWorktree?: boolean } = {}): Promise<void> {
   await expect.poll(() => readCoordinatorLog(ctx), { timeout: 120_000, intervals: [1_000] })
     .toMatch(/\[Squad report\] .*is waiting for an answer in the Inbox: .*Which label should result\.txt use\?/);
-  await answerAndExpectResult(ctx.window, ctx.projectDir, projectId, executionId);
+  await answerAndExpectResult(ctx.window, ctx.projectDir, projectId, executionId, opts);
 }
 
-async function answerAndExpectResult(window: Page, projectDir: string, projectId: string, executionId: string): Promise<void> {
+async function answerAndExpectResult(window: Page, projectDir: string, projectId: string, executionId: string, opts: { inWorktree?: boolean } = {}): Promise<void> {
   await answerJobBlockerThroughUi({ window, projectId, executionId, jobTitle: TITLE });
+  // A worktree-backed run writes result.txt into its own checkout, not the project root.
+  if (opts.inWorktree) return;
   await expect.poll(() => existsSync(join(projectDir, 'result.txt')), { timeout: 15_000 }).toBe(true);
   expect(readFileSync(join(projectDir, 'result.txt'), 'utf8')).toContain('LABEL: About Atlas');
 }
@@ -345,6 +349,42 @@ test.describe('CLI Agent proposer', () => {
       await expectBlockerReportThenAnswer(ctx, projectId, executionId);
       await expectCompletionReported(ctx);
       await expectLaunchedCardAndOrigin(ctx.window, app.electron, outputPath, 'E2E propose Squad');
+    } catch (error) {
+      throw jobTeamFailure(ctx, error);
+    } finally {
+      await teardownJobTeam(ctx);
+    }
+  });
+
+  // #1196: a worktree-backed Squad's terminal handler can return before the team teardown settles;
+  // the proposer must still get the completion report and the Inbox row.
+  test('reports completion of a worktree-backed Squad to the proposer and the Inbox', async ({ app }, testInfo) => {
+    const ctx = createJobTeamContext(app, { tmpPrefix: 'zcc-squad-proposal-wt-', scenario: undefined });
+    const outputPath: OutputPath = (name) => testInfo.outputPath(name);
+    try {
+      writeProjectFiles(ctx.projectDir);
+      for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['-c', 'user.email=e2e@example.com', '-c', 'user.name=e2e', 'commit', '-q', '-m', 'init']]) {
+        execFileSync('git', args, { cwd: ctx.projectDir });
+      }
+      writeFileSync(join(ctx.projectDir, '.e2e-proposal.json'), JSON.stringify({
+        planPath: PLAN,
+        proposals: [{ label: 'main', input: {
+          teamId: 'e2e-job-team', goal: GOAL, sources: [DESIGN, PLAN], title: TITLE,
+          summary: 'Two pages, a navigation label, one assembled result.'
+        } }]
+      }));
+      const projectId = await launchJobTeamCliOwner(ctx, {
+        workerQuantity: 2,
+        prompt: 'E2E propose Squad',
+        orchestratorExtra: { deniedTools: ['Write', 'Edit'] },
+        teamExtra: { defaultPlanning: 'provided', worktreeIsolation: true }
+      });
+      await expectPlanCheckedAndProposed(ctx);
+      await expectProposalCard(ctx.window, app.electron, outputPath);
+      await reviewAndLaunch(ctx.window, outputPath, app.electron, 'E2E propose Squad');
+      const executionId = await findJobExecutionId(ctx.window, projectId, TITLE);
+      await expectBlockerReportThenAnswer(ctx, projectId, executionId, { inWorktree: true });
+      await expectCompletionReported(ctx);
     } catch (error) {
       throw jobTeamFailure(ctx, error);
     } finally {
