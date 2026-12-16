@@ -230,6 +230,16 @@ describe('normalizeConfig — window state', () => {
     expect(normalizeConfig({ windowDisplay: value as never }).windowDisplay).toBeUndefined();
   });
 
+  it('keeps the saved display across a store write that carries only bounds and maximize', () => {
+    const windowDisplay = { id: 20, bounds: { x: -436, y: -1440, width: 2560, height: 1440 } };
+    store.setConfig({ windowBounds: { x: 1, y: 2, width: 1000, height: 700 }, windowMaximized: true, windowDisplay });
+    expect(store.getConfig().windowDisplay).toEqual(windowDisplay);
+    // A write without the key (no display reported) must not drop the stored one.
+    store.setConfig({ windowBounds: { x: 3, y: 4, width: 1000, height: 700 }, windowMaximized: false });
+    store.setConfig({ theme: 'light' });
+    expect(store.getConfig()).toMatchObject({ windowBounds: { x: 3, y: 4, width: 1000, height: 700 }, windowDisplay });
+  });
+
   it('retains saved window state through unrelated config writes', () => {
     store.setConfig({
       windowBounds: { x: 10, y: 20, width: 1000, height: 700 }

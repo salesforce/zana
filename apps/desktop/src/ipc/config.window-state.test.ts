@@ -54,6 +54,7 @@ describe('config.set window state', () => {
       theme: 'light',
       windowBounds: { x: 0, y: 0, width: 1000, height: 700 },
       windowMaximized: true,
+      windowDisplay: { id: 1, bounds: { x: -436, y: -1440, width: 2560, height: 1440 } },
       pluginViewWindowBounds: { 'salesforce/salesforce@p-1': { bounds: { width: 1, height: 1 }, at: 1 } },
       threadViewWindowBounds: { bounds: { width: 1, height: 1 }, maximized: true }
     });
