@@ -936,6 +936,28 @@ function validateProviderModelRefresh(
   return value as PluginProviderModelRefresh;
 }
 
+const PROVIDER_MODEL_UNAVAILABLE_HINT_MAX = 300;
+
+function validateProviderModelUnavailableHint(
+  providerId: string,
+  value: unknown,
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value.length > PROVIDER_MODEL_UNAVAILABLE_HINT_MAX ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new Error(
+      `provider "${providerId}" models.unavailableHint must be a single-line string of 1-${PROVIDER_MODEL_UNAVAILABLE_HINT_MAX} characters`,
+    );
+  }
+  return value.trim();
+}
+
 /**
  * How far one `model/list` answer travels. Absent means `"workspace"`: a
  * bridge ZCC knows nothing about may read the workspace path, and probing per
@@ -1294,6 +1316,7 @@ export type NormalizedPluginProviderDeclaration = Omit<
     readonly fallback?: readonly PluginProviderFallbackModel[];
     readonly scope: PluginProviderModelCatalogScope;
     readonly refresh?: PluginProviderModelRefresh;
+    readonly unavailableHint?: string;
   };
 };
 
@@ -1584,6 +1607,10 @@ export function validatePluginProviderDeclaration(
     id,
     declaration.models?.refresh,
   );
+  const modelUnavailableHint = validateProviderModelUnavailableHint(
+    id,
+    declaration.models?.unavailableHint,
+  );
   const envPassthrough =
     declaration.env === undefined
       ? undefined
@@ -1644,6 +1671,9 @@ export function validatePluginProviderDeclaration(
       ...(fallbackModels === undefined ? {} : { fallback: fallbackModels }),
       scope: modelCatalogScope,
       ...(modelRefresh === undefined ? {} : { refresh: modelRefresh }),
+      ...(modelUnavailableHint === undefined
+        ? {}
+        : { unavailableHint: modelUnavailableHint }),
     }),
     ...(envPassthrough === undefined
       ? {}

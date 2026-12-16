@@ -257,6 +257,8 @@ export interface PluginProviderDeclaration {
     scope?: PluginProviderModelCatalogScope;
     /** `"infrequent"`: one model probe is expensive (e.g. creates a provider-side session); the host refreshes it about hourly. */
     refresh?: PluginProviderModelRefresh;
+    /** One-line hint appended to the "model is not available" error (at most 300 characters). */
+    unavailableHint?: string;
   };
   env?: { passthrough: readonly string[] };
   experimental_nativeSkillRoots?: PluginProviderNativeRoots;

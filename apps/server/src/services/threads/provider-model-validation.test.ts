@@ -6,11 +6,11 @@ import { validateProviderModelSelection } from './provider-model-validation.js';
 const handles: Array<{ unregister(): void }> = [];
 afterEach(() => handles.splice(0).forEach((handle) => handle.unregister()));
 
-function register(): ThreadProviderRecord {
+function register(hint?: string): ThreadProviderRecord {
   handles.push(registerThreadProvider('provider-validation', {
     id: 'validation-provider',
     displayName: 'Validation Provider',
-    models: { scope: 'workspace' },
+    models: { scope: 'workspace', ...(hint ? { unavailableHint: hint } : {}) },
     capabilities: {
       supportsServiceTier: false,
       fork: 'none',
@@ -75,6 +75,25 @@ describe('validateProviderModelSelection', () => {
     await expect(validateProviderModelSelection(ctx, {
       hostId: 'host-1', providerId: 'validation-provider', model: 'missing'
     })).rejects.toMatchObject({ code: 'invalid-model' });
+  });
+
+  it('appends the provider hint to the invalid-model message when declared', async () => {
+    register('Run /scoped-models to include it.');
+    const { ctx } = context();
+    await expect(validateProviderModelSelection(ctx, {
+      hostId: 'host-1', providerId: 'validation-provider', model: 'missing'
+    })).rejects.toMatchObject({
+      code: 'invalid-model',
+      message: 'model is not available for Validation Provider: missing. Run /scoped-models to include it.'
+    });
+  });
+
+  it('keeps the plain invalid-model message without a hint', async () => {
+    register();
+    const { ctx } = context();
+    await expect(validateProviderModelSelection(ctx, {
+      hostId: 'host-1', providerId: 'validation-provider', model: 'missing'
+    })).rejects.toMatchObject({ message: 'model is not available for Validation Provider: missing' });
   });
 
   it('does not call a model unavailable when the catalogue failed to load', async () => {

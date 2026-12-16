@@ -1257,6 +1257,13 @@ export interface PluginProviderDeclaration {
      * refresh window meant for cheap probes.
      */
     refresh?: PluginProviderModelRefresh;
+    /**
+     * Optional one-line hint appended to the "model is not available" error
+     * when a requested model is missing from this provider's catalogue. Use it
+     * to point at the provider-side setting that can hide a model (for example
+     * a scoped-models list). Plain text, at most 300 characters.
+     */
+    unavailableHint?: string;
   };
   /**
    * Daemon environment variables this provider's bridge may read. Provider

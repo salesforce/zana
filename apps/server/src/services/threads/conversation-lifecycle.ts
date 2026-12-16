@@ -349,7 +349,10 @@ async function sendConversationTurnWithLease(
   }
   const environment = getEnvironment(ctx.db, live.environmentId);
   let existingEnvironment: ExistingEnvironment | undefined;
+  // A launch that failed before the host reported a session (status `error`, no
+  // providerThreadId) never had a first turn: start it fresh instead of resuming.
   if (!live.providerThreadId && (live.originKind === 'fork'
+    || live.status === 'error'
     || (live.originPluginId && preparedThreadEvent(ctx, live.id)))) {
     if (!environment?.path || environment.status !== 'ready'
       || environment.projectId !== live.projectId || environment.hostId !== live.hostId) {
