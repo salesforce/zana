@@ -69,9 +69,19 @@ export function ExecutionWorktree({ tree, roster, busy, onAction }: Props) {
     setExpanded(false);
     requestAnimationFrame(() => trigger.current?.focus());
   };
+  const unknownStatus = 'Action status unknown. Check the worktree before trying again.';
+  const runAction = async (...args: Parameters<Props['onAction']>) => {
+    try {
+      return await onAction(...args);
+    } catch {
+      return undefined;
+    }
+  };
   const submit = async () => {
     if (!canSubmit) return;
-    const result = await onAction('instruct', appendAttachmentContext(draft.trim(), attachments), persona || undefined);
+    setError(undefined);
+    const result = await runAction('instruct', appendAttachmentContext(draft.trim(), attachments), persona || undefined);
+    if (!result) setError(unknownStatus);
     if (result?.ok) {
       setDraft('');
       setAttachments([]);
@@ -85,10 +95,10 @@ export function ExecutionWorktree({ tree, roster, busy, onAction }: Props) {
   };
   const confirm = async (action: Exclude<Action, 'instruct'>) => {
     if (!available || busy || (action === 'force-delete' && !acknowledged)) return;
-    const result = await onAction(action);
+    const result = await runAction(action);
     if (result?.ok) return changeDialog();
     changeDialog(action === 'delete' && result?.code === 'WORKTREE_HAS_WORK' ? 'blocked' : 'manage');
-    setError(result?.message ?? 'Action status unknown. Check the worktree before trying again.');
+    setError(result?.message ?? unknownStatus);
   };
 
   return <section className="execution-worktree" aria-label="Retained Squad worktree">
@@ -152,6 +162,7 @@ export function ExecutionWorktree({ tree, roster, busy, onAction }: Props) {
             Start agent <ArrowUp size={15} />
           </button>
         </ComposerToolbar>
+        {!dialog && error && <p role="alert">{error}</p>}
         {attachmentError && <p role="alert">{attachmentError}</p>}
         {selectedMissing && <p role="alert">This persona is no longer on the Squad. Choose another persona.</p>}
       </CommandComposer>}

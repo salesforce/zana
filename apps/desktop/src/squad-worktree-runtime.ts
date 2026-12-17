@@ -121,7 +121,7 @@ export interface SquadWorktreeRuntimeDeps {
   personas: { list(): Persona[] };
   config: { getConfig(): { worktreeIsolationDefault?: boolean } };
   getProjectSettings(projectId: string): Promise<Pick<ProjectSettings, 'worktreeIsolation'>>;
-  resolveTeamProfile(project: Project, personas: readonly Persona[], persona: Persona): LaunchProfileId;
+  resolveTeamProfile(project: Project, personas: readonly Persona[], persona: Persona, transport: 'CLI' | 'MODERN'): LaunchProfileId;
   cancelTeamLaunch(principalId: string, launchRequestId: string): Promise<Parameters<typeof mayReleaseSquadWorktreeGuard>[0]>;
   launchFollowUpTerminal(request: CreateTerminalRequest, lifecycle: SpawnLifecycle, executionId: string): Promise<Result<TerminalSession>>;
   git: GitOps;
@@ -518,7 +518,7 @@ export function createSquadWorktreeRuntime(deps: SquadWorktreeRuntimeDeps) {
    * that no longer resolves refuses rather than falling back to a bare profile,
    * which would drop the persona's restrictions.
    */
-  function followUpPersona(record: RetainedActionRecord, personaId: string | undefined): Persona | undefined {
+  function followUpPersona(record: RetainedActionRecord, personaId: string | undefined) {
     const team = deps.teams.list().find((candidate) => candidate.id === record.teamId);
     if (!team) throw new InboxActionOperatorError('This Squad is no longer configured, so its follow-up agent cannot be chosen.');
     const roster = new Set([team.orchestratorPersonaId, ...(team.slots ?? []).map((slot) => slot.personaId)].filter((id): id is string => Boolean(id)));
@@ -526,14 +526,15 @@ export function createSquadWorktreeRuntime(deps: SquadWorktreeRuntimeDeps) {
     if (personaId !== undefined && !roster.has(personaId)) {
       throw new InboxActionOperatorError('The selected persona is not a member of this Squad. Choose one of its personas.');
     }
-    if (!wanted) return undefined;
+    const transport = record.resolvedTransport?.transport ?? (team.transport === 'MODERN' ? 'MODERN' : 'CLI');
+    if (!wanted) return { persona: undefined, transport };
     const persona = deps.personas.list().find((candidate) => candidate.id === wanted);
     if (!persona) {
       throw new InboxActionOperatorError(personaId === undefined
         ? "This Squad's coordinator persona is no longer available. Choose another persona from the Squad for the follow-up."
         : 'The selected persona is no longer available. Choose another persona from the Squad.');
     }
-    return persona;
+    return { persona, transport };
   }
 
   async function instruct(
@@ -552,8 +553,8 @@ export function createSquadWorktreeRuntime(deps: SquadWorktreeRuntimeDeps) {
     } catch {
       throw new InboxActionOperatorError(RETAINED_UNAVAILABLE_MESSAGE, true);
     }
-    const persona = followUpPersona(record, personaId);
-    const profile = persona ? deps.resolveTeamProfile(project, deps.personas.list(), persona) : 'claude';
+    const { persona, transport } = followUpPersona(record, personaId);
+    const profile = persona ? deps.resolveTeamProfile(project, deps.personas.list(), persona, transport) : 'claude';
     const launched = await deps.launchFollowUpTerminal({
       projectId: project.id,
       profile,

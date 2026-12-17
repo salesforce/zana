@@ -4,6 +4,8 @@ The **Team** launch feature ships THREE owner surfaces that must all start a
 durable execution and drive it to `COMPLETED`. When someone says
 "run the Job Team E2E tests", run the deterministic suite below.
 
+The Job Team suite also runs `squad-overview.spec.ts`, `squad-launch-now.spec.ts` and `squad-follow-up.spec.ts` to check run controls, direct launch, and retained worktrees.
+
 ## The three surfaces (deterministic, always-on, no model spend)
 
 | Surface | Spec | What it drives |

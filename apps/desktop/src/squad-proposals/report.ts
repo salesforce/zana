@@ -73,7 +73,7 @@ export function buildSquadReport(record: ExecutionRecord, opts: { worktree?: Squ
   const middle = `${branchText(record, opts.worktree)}. Units: ${count('COMPLETED')} done, ${count('FAILED')} failed, ${count('SKIPPED')} skipped.`;
   const duration = formatSquadDuration((record.updatedAt ?? 0) - (record.createdAt ?? 0));
   const outcome = squadOutcomeLabel(record.state);
-  let title = oneLine(record.jobTitle);
+  let title = oneLine(record.jobTitle).replace(/"/g, "'");
   // A failed run's sanitized reason is the cause worth showing; the summary may be empty or absent.
   const failed = record.state === 'FAILED' && record.failureReason ? oneLine(record.failureReason) : '';
   const summarySource = failed && !oneLine(record.finalSummary) ? `Failed: ${failed}` : oneLine(record.finalSummary);
@@ -132,7 +132,7 @@ export function buildSquadInboxReport(record: ExecutionRecord, opts: { worktree?
  */
 export function buildSquadBlockerReport(record: ExecutionRecord, blocker: Blocker, role: 'owner' | 'proposer' = 'proposer', thread = false): string {
   const max = SQUAD_PROPOSAL_LIMITS.reportChars;
-  let title = oneLine(record.jobTitle);
+  let title = oneLine(record.jobTitle).replace(/"/g, "'");
   // A Squad worker wrote the question: it cannot close its own quotes, and the owner is told it is data.
   const question = trimTo(oneLine(blocker.question).replace(/"/g, "'"), QUESTION_CHARS);
   const ids = TYPEABLE_ID.test(record.id) && TYPEABLE_ID.test(blocker.id)

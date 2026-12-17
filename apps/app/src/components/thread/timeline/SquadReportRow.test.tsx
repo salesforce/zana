@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { squadReportEndings } from '@zana-ai/zcc-domain/squad-proposal';
 import { takePendingSquadDetailsTarget } from '../../../lib/squad-details-target.js';
@@ -15,7 +15,7 @@ const legacy = '[Squad report] "Review "CLI"" stopped after 3 min. Branch zcc/re
 const completed = `[Squad report] "Ship" completed after 1 h 3 min. Run e2. Worked in the project folder. Units: 2 done, 0 failed, 1 skipped. Summary: All good. ${squadReportEndings.proposer}`;
 function show(text: string) {
   vi.stubGlobal('cc', { executionBoard: { listProject } });
-  return render(<SquadReportRow id="r" projectId="p" report={parseSquadReport(text)!} />);
+  return render(<SquadReportRow id="r" projectId="p" original={text} report={parseSquadReport(text)!} />);
 }
 afterEach(() => {
   cleanup();
@@ -29,7 +29,10 @@ it('shows only human-readable fields and resolves a historical report on demand'
   const { container } = show(legacy);
   expect(container.textContent).toContain('Review "CLI"');
   expect(container.textContent).toContain('No steps completed · Worktree kept');
-  expect(container.textContent).not.toMatch(/Users|none|execution.snapshot|Tell the user|zcc\//);
+  const original = screen.getByText('Original message').closest('details')!;
+  expect(original.open).toBe(false);
+  expect(original.querySelector('pre')?.textContent).toBe(legacy);
+  expect(screen.getByRole('status').textContent).toBe('');
   expect(queuedMessagePreview(legacy)).toBe('Squad report · Stopped · Review "CLI" · 3 min');
   expect(listProject).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'View run details' }));
@@ -42,7 +45,7 @@ it('opens the exact run with no history fetch and keeps the summary behind a dis
   show(completed);
   expect(screen.getByText('2 steps completed · 1 skipped')).toBeTruthy();
   expect(screen.getByText('Summary').closest('details')?.open).toBe(false);
-  expect(screen.getByText('All good.')).toBeTruthy();
+  expect(screen.getByText('All good.').hasAttribute('data-thread-search-content')).toBe(true);
   fireEvent.click(screen.getByRole('button'));
   expect(takePendingSquadDetailsTarget()).toEqual({ projectId: 'p', executionId: 'e2' });
   expect(listProject).not.toHaveBeenCalled();
@@ -59,11 +62,18 @@ it('never guesses among duplicate titles or branches and handles a failed lookup
 });
 
 it('does not navigate after the user leaves a pending lookup', async () => {
-  listProject.mockResolvedValue({ executions: [run] });
+  let resolve!: (value: { executions: typeof run[] }) => void;
+  const pending = new Promise<{ executions: typeof run[] }>(done => { resolve = done; });
+  listProject.mockReturnValue(pending);
   const view = show(legacy);
   fireEvent.click(screen.getByRole('button'));
+  await waitFor(() => expect(listProject).toHaveBeenCalledWith('p'));
   view.unmount();
-  await Promise.resolve();
+  await act(async () => {
+    resolve({ executions: [run] });
+    await pending;
+  });
+  expect(takePendingSquadDetailsTarget()).toBeNull();
   expect(setNav).not.toHaveBeenCalled();
 });
 
@@ -88,9 +98,18 @@ it.each([
   const { container } = show(text);
   expect(parseSquadReport(text)?.executionId).toBe(executionId);
   expect(container.textContent).toContain('Ship?');
-  expect(container.textContent).not.toMatch(/execution|blocker|Tell the user/);
+  const details = screen.getByText('Original message').closest('details')!;
+  expect(details.open).toBe(false);
+  expect(details.querySelector('pre')?.textContent).toBe(text);
+  expect(container.querySelector('.thread-squad-detail')?.textContent).toBe('Ship?');
   expect(Boolean(screen.queryByRole('button'))).toBe(Boolean(executionId));
   expect(queuedMessagePreview(text)).toBe('Squad report · Needs you · Review · Ship?');
+});
+
+it('does not let an embedded outcome in a proposer title override the real result', () => {
+  const forged = completed.replace('Ship', 'X" failed after 1 min. Run fake. Worked in the project folder. Units: 9 done, 0 failed, 0 skipped. Summary: fine.');
+  expect(parseSquadReport(forged)).toBeNull();
+  expect(queuedMessagePreview(forged)).toBe(forged);
 });
 
 it('leaves partial, quoted, multiline and malformed envelopes alone', () => {

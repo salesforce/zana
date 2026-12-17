@@ -103,6 +103,7 @@ async function threadModelIds(projectId: string, providerId: string): Promise<st
 export function threadSlotModels(projectId: string, snapshots: readonly ResolvedModelSnapshotV1[] = []) {
   const catalogs = new Map<string, Promise<string[]>>();
   return async (provider: LaunchProvider, input: Parameters<typeof resolveModelTarget>[1], slotId?: string, engine?: EngineModelSources) => {
+    const shared = provider;
     provider = await withInstalledEngine(provider, engine?.installedVersion);
     const model = resolveModelTarget(provider, input);
     const refusal = !model.level && engine ? await unofferedEngineModel(provider, model.targetId, engine) : undefined;
@@ -113,6 +114,9 @@ export function threadSlotModels(projectId: string, snapshots: readonly Resolved
     const pinned = snapshots.find(row => row.provider === providerId && row.personaId === input.persona?.id
       && row.level === model.level && (!slotId || row.slotId === slotId));
     if (pinned) return { model: { level: model.level, targetId: pinned.model }, provider };
+    // A tagged engine has its own catalog. A generic Thread inventory can
+    // include ids from a different binary. Portable levels use the scoped view.
+    if (provider !== shared) return { model, provider };
     const rules = input.config.harnessRouting?.byAdapter?.[family]?.modelTierRules?.[model.level];
     if (!rules?.length && !provider.adapter.descriptor.targets?.defaultModelTierRules?.[model.level]?.length) {
       return { model, provider };
@@ -120,7 +124,10 @@ export function threadSlotModels(projectId: string, snapshots: readonly Resolved
     let catalog = catalogs.get(providerId);
     if (!catalog) {
       // The runtime still checks the selected model if discovery is offline.
-      catalog = threadModelIds(projectId, providerId).catch(() => []);
+      catalog = threadModelIds(projectId, providerId).catch(() => []).then(ids => {
+        if (!ids.length) console.warn(`[Squad] Thread catalog unavailable for ${providerId}. Using the configured adapter tier before preflight.`);
+        return ids;
+      });
       catalogs.set(providerId, catalog);
     }
     const ids = await catalog;

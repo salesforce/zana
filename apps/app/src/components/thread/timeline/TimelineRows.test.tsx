@@ -79,7 +79,9 @@ describe('Squad reports in a thread', () => {
     const output = html(row);
     expect(output).toContain('data-testid="thread-squad-report"');
     expect(output).toContain('No steps completed · Worktree kept');
-    expect(output).not.toMatch(/thread-timeline-item is-user|thread-user-text|execution.snapshot|\/work\/review/);
+    expect(output).not.toMatch(/thread-timeline-item is-user|thread-user-text/);
+    expect(output).toContain('<summary>Original message</summary>');
+    expect(output).toContain('execution.snapshot');
     expect(row).toMatchObject({ text });
     expect(html({ ...row, attachments: emptyFiles } as TimelineRow)).toContain('data-testid="thread-squad-report"');
   });

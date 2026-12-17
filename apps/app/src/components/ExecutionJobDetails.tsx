@@ -311,7 +311,7 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
   const personas = usePersonas((state) => state.personas);
   const recoveryReasonId = useId();
   const timeoutRecoveryReasonId = useId();
-  const [confirmation, setConfirmation] = useState<{ version: number; step?: Assignment }>();
+  const [confirmation, setConfirmation] = useState<{ version: number; attempt: number; step?: Assignment }>();
   const refresh = useCallback(async (after = 0) => {
     const scope = scopeRef.current;
     if (!scope.live || scope.key !== `${projectId}:${executionId}` || scope.inFlight) return;
@@ -435,6 +435,23 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
       if (scope.live) setBusy(false);
     }
   };
+  // Retry a stale confirmation only while it still refers to the same
+  // attempt and (for Release) the same claim. Never release a replacement.
+  const confirmRunAction = async ({ version, attempt, step }: NonNullable<typeof confirmation>) => {
+    const scope = scopeRef.current;
+    const send = (current: number) => step
+      ? window.cc.executionBoard.releaseWork(projectId, executionId, current, step.workUnitId)
+      : window.cc.executionBoard.stop(projectId, executionId, current);
+    const result = await send(version);
+    if (result.ok || result.code !== 'CONFLICT' || !scope.live) return result;
+    const fresh = (await window.cc.executionBoard.snapshot(projectId, executionId, 0))?.execution;
+    if (!scope.live || !fresh || fresh.stateVersion === undefined || fresh.attempt !== attempt
+      || terminal.has(fresh.state)) return result;
+    if (step && !fresh.work?.assignments.some(item => item.workUnitId === step.workUnitId
+      && item.state === 'CLAIMED' && item.slotId === step.slotId
+      && item.claimId === step.claimId && item.claimGeneration === step.claimGeneration)) return result;
+    return send(fresh.stateVersion);
+  };
   const closeLeftoverSessions = () => void mutate(async () => {
     const result = await window.cc.executionBoard.stop(projectId, executionId, execution.stateVersion ?? 0);
     // Nothing left to close answers TERMINAL; a confirmed teardown answers ok. Either way no session remains, so say so
@@ -550,7 +567,7 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
                       />
                       <button className="btn" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.retryWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId, assignedSlotId || undefined))}>Retry work</button>
                     </>}
-                    {assignment.state === 'CLAIMED' && <button className="btn" type="button" disabled={busy} onClick={() => setConfirmation({ version: execution.stateVersion ?? 0, step: assignment })}>Release work…</button>}
+                    {assignment.state === 'CLAIMED' && <button className="btn" type="button" disabled={busy} onClick={() => setConfirmation({ attempt: execution.attempt, version: execution.stateVersion ?? 0, step: assignment })}>Release work…</button>}
                     {assignment.state === 'READY' && <>
                       <PopoverPicklist ariaLabel={`Assignment for ${assignment.title}`} value={assignedSlotId}
                         onChange={next => setAssignmentDrafts(current => ({ ...current, [assignment.workUnitId]: next }))}
@@ -796,7 +813,7 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
           {canRetryTeardown && <button className="execution-run-link execution-run-stop" type="button" disabled={busy}
             onClick={closeLeftoverSessions}>Close leftover sessions</button>}
           {!isTerminal && <button className="execution-run-link execution-run-stop" type="button" disabled={busy}
-            onClick={() => setConfirmation({ version: execution.stateVersion ?? 0 })}>
+            onClick={() => setConfirmation({ attempt: execution.attempt, version: execution.stateVersion ?? 0 })}>
             <CircleStop size={15} /> Stop run…
           </button>}
         </aside>
@@ -805,11 +822,8 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
         onClose={() => setConfirmation(undefined)} footer={<>
           <button className="btn" type="button" onClick={() => setConfirmation(undefined)}>Cancel</button>
           <button className="btn danger" type="button" disabled={busy} onClick={() => {
-            const { step, version } = confirmation;
             setConfirmation(undefined);
-            void mutate(() => step
-              ? window.cc.executionBoard.releaseWork(projectId, executionId, version, step.workUnitId)
-              : window.cc.executionBoard.stop(projectId, executionId, version));
+            void mutate(() => confirmRunAction(confirmation));
           }}>{confirmation.step ? 'Release work' : 'Stop run'}</button>
         </>}>
         {confirmation.step

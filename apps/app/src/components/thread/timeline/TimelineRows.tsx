@@ -204,7 +204,7 @@ function renderSquadRow(row: ThreadTimelineViewRow, projectId?: string | null) {
       ? <SquadNoticeRow id={row.id} notice={source.squadNotice} original={row.text} /> : null;
   }
   const report = parseSquadReport(row.text);
-  return report ? <SquadReportRow id={row.id} projectId={projectId} report={report} /> : null;
+  return report ? <SquadReportRow id={row.id} projectId={projectId} report={report} original={row.text} /> : null;
 }
 
 function TimelineRowView({

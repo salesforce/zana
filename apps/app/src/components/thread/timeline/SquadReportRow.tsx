@@ -5,10 +5,11 @@ import { setPendingSquadDetailsTarget } from '../../../lib/squad-details-target.
 import { useUi } from '../../../store.js';
 import type { ThreadSquadReport } from './squad-report.js';
 
-export function SquadReportRow({ id, projectId, report }: {
+export function SquadReportRow({ id, projectId, report, original }: {
   id: string;
   projectId?: string | null;
   report: ThreadSquadReport;
+  original: string;
 }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -56,12 +57,13 @@ export function SquadReportRow({ id, projectId, report }: {
         </div>
         <strong data-thread-search-content="">{report.title}</strong>
         <div className="thread-squad-detail" data-thread-search-content="">{report.question || report.detail}</div>
-        {report.summary && <details><summary>Summary</summary>{report.summary}</details>}
+        {report.summary && <details><summary>Summary</summary><div data-thread-search-content="">{report.summary}</div></details>}
+        <details><summary>Original message</summary><pre>{original}</pre></details>
         {projectId && (report.executionId || report.branch) && hasDesktopBridge() && window.cc.executionBoard &&
           <button className="thread-squad-link" type="button" onClick={() => void open()} disabled={loading}>
             {loading ? 'Finding run…' : 'View run details'} <ChevronRight size={14} aria-hidden="true" />
           </button>}
-        {error && <div role="status">{error}</div>}
+        <div role="status">{error}</div>
       </div>
     </article>
   );

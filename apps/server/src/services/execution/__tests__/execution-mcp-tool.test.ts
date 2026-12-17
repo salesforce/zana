@@ -272,6 +272,26 @@ describe('execution MCP tools', () => {
     expect(execution.putBoundArtifact).not.toHaveBeenCalled();
   });
 
+  it('rejects whitespace-only completion without trimming code blocks or shortening the limit', async () => {
+    const execution = service();
+    Object.assign(execution, { workUnitDeclaresOutput: vi.fn(async () => false) });
+    const { server, tools, definitions } = fakeServer();
+    registerExecutionTools(server as never, {
+      sessionId: 'worker', projectId: 'project-1', service: execution as never, validateRouteIdentity: () => true,
+      resolveCohortBinding: () => ({ executionId: 'execution-1', projectId: 'project-1', role: 'worker', slotId: 'slot-1' })
+    });
+    const definition = definitions.get('execution.work.complete') as { inputSchema: Record<string, z.ZodType> };
+    const schema = z.object(definition.inputSchema);
+    const input = { executionId: 'execution-1', workUnitId: 'unit-1', result: '    npm test\n    npm build  ' };
+    expect(schema.safeParse({ ...input, result: ' \n\t ' }).success).toBe(false);
+    const complete = tools.get('execution.work.complete')!;
+    await complete(schema.parse(input));
+    expect(execution.completeWork).toHaveBeenCalledWith(expect.anything(), 'unit-1', input.result, undefined, true, undefined);
+    const tooLong = await complete(schema.parse({ ...input, result: ' ' + 'x'.repeat(2048) }));
+    expect(text(tooLong)).toContain('2049 chars');
+    expect(execution.completeWork).toHaveBeenCalledTimes(1);
+  });
+
   it('captures canonical strict schemas including requestPath without running service', () => {
     const descriptors = getExecutionToolDescriptors();
     expect(getExecutionToolDescriptors()).toBe(descriptors);

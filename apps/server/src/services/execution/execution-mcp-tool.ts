@@ -174,7 +174,7 @@ const executionWorkAssignSchema = { ...executionIdSchema, workUnitId: z.string()
 // A schema max never bounded memory (the transport parses the body before validation), and the
 // store keeps at most MAX_STRING characters, so dropping the old 64 KiB bound loses no protection.
 const EXECUTION_RESULT_MAX_CHARS = 2048;
-const executionWorkResultSchema = { ...executionWorkSchema, result: z.string().trim().min(1).describe('Summary of performed work, at most 2048 characters.'),
+const executionWorkResultSchema = { ...executionWorkSchema, result: z.string().regex(/\S/, 'A non-blank result is required.').describe('Summary of performed work, at most 2048 characters.'),
   structuredResult: z.unknown().optional().describe('Only for a declared work output schema.') };
 const executionWorkFailureSchema = {
   ...executionWorkSchema,

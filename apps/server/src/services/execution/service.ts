@@ -4884,7 +4884,8 @@ export class ExecutionService {
    */
   private async cancelLaunchVerified(
     record: Pick<ExecutionRecord, 'id' | 'callerPrincipalId' | 'teamLaunchRequestId'>,
-    force = false
+    force = false,
+    completion?: { retainOrchestrator: boolean }
   ): Promise<Awaited<ReturnType<ExecutionServiceDeps['cancelTeamLaunch']>>> {
     const settle = this.deps.cancelSettle;
     const attempts = Math.max(1, settle?.attempts ?? 4);
@@ -4895,10 +4896,21 @@ export class ExecutionService {
       if (attempt > 0) await sleep(intervalMs);
       // A forced stop ends the wait on the final check: sessions that still cannot be verified are abandoned and reported.
       const finalCheck = attempt === attempts - 1;
-      last = await (force && finalCheck
-        ? this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { force: true })
-        : this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId));
-      // A refused cancellation is the caller's to retry; only surviving sessions are waited on here.
+      // Detached completion has no waiting caller. Retry transient teardown
+      // failures here without replaying reports or dropping coordinator retention.
+      if (completion) {
+        try {
+          last = await this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, completion);
+        } catch (error) {
+          if (finalCheck || this.disposed) throw error;
+          continue;
+        }
+        if (!last.ok && !finalCheck && !this.disposed) continue;
+      } else {
+        last = await (force && finalCheck
+          ? this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { force: true })
+          : this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId));
+      }
       if (!last.ok) return last;
       const pending = last.value?.pendingSessionIds ?? [];
       if (pending.length === 0 && last.value?.lifecycleState !== 'cancel-pending') return last;
@@ -5121,8 +5133,13 @@ export class ExecutionService {
       this.deps.logError?.(`execution completion lifecycle lookup failed for ${record.id}`, error);
     }
     await this.cleanupTerminal(record);
-    if (isTurnActive) await this.waitForFinishingTurn(isTurnActive);
-    await this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { retainOrchestrator });
+    if (isTurnActive) {
+      await this.waitForFinishingTurn(isTurnActive);
+      const result = await this.cancelLaunchVerified(record, false, { retainOrchestrator });
+      if (!result.ok) this.deps.logError?.(`Squad completion cleanup failed for ${record.id}`, result);
+    } else {
+      await this.deps.cancelTeamLaunch(record.callerPrincipalId, record.teamLaunchRequestId, { retainOrchestrator });
+    }
   }
 
   private async appendCompletionInboxNotice(record: ExecutionRecord): Promise<void> {

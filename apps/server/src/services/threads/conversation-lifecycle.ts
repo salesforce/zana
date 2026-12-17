@@ -1,4 +1,4 @@
-import { squadDeliveryPending } from './squad-delivery-queue.js';
+import { squadDeliveryPending, stopDirectSquadDeliveries } from './squad-delivery-queue.js';
 import { MODERN_SQUAD_PRIVATE_NAMESPACE, MODERN_SQUAD_THREAD_ORIGIN } from '@zana-ai/zcc-domain/squad-origin';
 import { assertPeerDispatch, getPeerReview, markPeerDelivered, quarantineLegacyPeerMessages } from './thread-peer-review.js';
 import { assertRecordPageMatches, authorizeRecord, recordConversationInput } from '../../http/record-conversation.js';
@@ -420,6 +420,9 @@ async function sendConversationTurnWithLease(
     input,
     existingEnvironment,
     squadDeliveryKey: options.squadDeliveryKey,
+    messageSource: options.messageSource,
+    senderThreadId: options.senderThreadId,
+    peerReviewId: options.peerReviewId,
     ...(options.peerReviewId ? { onAccepted: () => markPeerDelivered(ctx, getPeerReview(ctx, options.peerReviewId!)!) } : {}),
     drain: options.drain === true
   });
@@ -464,6 +467,9 @@ async function dispatchTurnSubmit(
     existingEnvironment?: ExistingEnvironment;
     onAccepted?: () => void;
     squadDeliveryKey?: string;
+    messageSource?: MessageSource;
+    senderThreadId?: string;
+    peerReviewId?: string;
     drain: boolean;
   }
 ): Promise<void> {
@@ -554,6 +560,9 @@ async function recoverOrSettleTurnSubmit(
     input: unknown;
     onAccepted?: () => void;
     squadDeliveryKey?: string;
+    messageSource?: MessageSource;
+    senderThreadId?: string;
+    peerReviewId?: string;
     drain: boolean;
   },
   error: unknown,
@@ -580,7 +589,10 @@ async function recoverOrSettleTurnSubmit(
       input: args.input,
       mode: args.mode,
       execution: args.execution,
-      squadDeliveryKey: args.squadDeliveryKey
+      squadDeliveryKey: args.squadDeliveryKey,
+      messageSource: args.messageSource,
+      senderThreadId: args.senderThreadId,
+      peerReviewId: args.peerReviewId
     });
     return;
   }
@@ -624,6 +636,9 @@ async function stopConversationInternal(
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) {
     throw new ThreadCreateError(404, 'unknown-thread', 'thread is not registered');
+  }
+  if (thread.originPluginId === MODERN_SQUAD_THREAD_ORIGIN && options.reason !== 'squad-stop') {
+    stopDirectSquadDeliveries(ctx.db, thread.id);
   }
   pauseConversationQueue(ctx, thread.id);
   // Stop releases the provider session, so a restart must not bring it back.
@@ -767,6 +782,7 @@ async function archiveConversationInternal(
 ): Promise<boolean> {
   const thread = getConversationThread(ctx.db, threadId);
   if (!thread) return false;
+  if (thread.originPluginId === MODERN_SQUAD_THREAD_ORIGIN) stopDirectSquadDeliveries(ctx.db, thread.id);
   await revokeThreadDesktopBrowserControl(ctx, thread.id).catch(() => {});
   if (!options.skipEnvironmentCleanup) {
     const descendants = collectConversationArchiveDescendants(ctx, thread);

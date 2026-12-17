@@ -1,5 +1,5 @@
 import {
-  deleteDeferredThreadMessage, getThreadPluginMetadata, listDeferredThreadMessages, type ZccDatabase
+  deleteDeferredThreadMessage, getThreadPluginMetadata, patchThreadPluginMetadata, listDeferredThreadMessages, type ZccDatabase
 } from '@zana-ai/zcc-db';
 import { MODERN_SQUAD_PRIVATE_NAMESPACE } from '@zana-ai/zcc-domain/squad-origin';
 
@@ -22,4 +22,30 @@ export function retireSquadDeliveries(db: ZccDatabase, threadId: string, key?: s
     if (deleteDeferredThreadMessage(db, { threadId, id: row.id })) changed = true;
   }
   return changed;
+}
+
+// An edit replaces a host delivery with a user turn. Settle its original
+// receipt in the same transaction as the edit so replay cannot recreate it.
+export function settleRewrittenDelivery(db: ZccDatabase, threadId: string, key: string): void {
+  const { metadata } = getThreadPluginMetadata(db, threadId, MODERN_SQUAD_PRIVATE_NAMESPACE);
+  const receipt = metadata[key];
+  if (metadata.squadBinding !== threadId || !key.startsWith('delivery_') || !receipt
+    || typeof receipt !== 'object' || Array.isArray(receipt)) return;
+  const result = patchThreadPluginMetadata(db, {
+    threadId, pluginId: MODERN_SQUAD_PRIVATE_NAMESPACE, remove: [], set: { [key]: { ...receipt, state: 'completed' } }
+  });
+  if (!result.ok) throw new Error('Cannot settle the original Squad delivery');
+}
+
+/** A user can stop the member directly, outside the Squad control route. */
+export function stopDirectSquadDeliveries(db: ZccDatabase, threadId: string): void {
+  db.transaction(() => {
+    const { metadata } = getThreadPluginMetadata(db, threadId, MODERN_SQUAD_PRIVATE_NAMESPACE);
+    if (metadata.squadBinding !== threadId) return;
+    const result = patchThreadPluginMetadata(db, {
+      threadId, pluginId: MODERN_SQUAD_PRIVATE_NAMESPACE, remove: [], set: { squadStopRequested: true }
+    });
+    if (!result.ok) throw new Error('Cannot stop Squad delivery');
+    retireSquadDeliveries(db, threadId);
+  });
 }

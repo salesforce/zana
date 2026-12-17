@@ -685,12 +685,37 @@ describe('ExecutionJobDetails phase 5 projection', () => {
     expect(useUi.getState().toasts.some((toast) => toast.message === 'No leftover sessions remain.')).toBe(false);
   });
 
-  it('does not offer Force stop for other stop failures', async () => {
+  it.each([false, true])('retries Release only for the same claim (reassigned=%s)', async reassigned => {
+    const snap = structuredClone(baseSnapshot);
+    const assignment = snap.execution.work!.assignments[0]!;
+    Object.assign(assignment, { state: 'CLAIMED', claimId: 'c1', claimGeneration: 1 });
+    const fresh = structuredClone(snap);
+    fresh.execution.stateVersion = 4;
+    if (reassigned) fresh.execution.work!.assignments[0]!.claimId = 'c2';
+    vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValueOnce(snap).mockResolvedValue(fresh);
+    const release = vi.mocked(window.cc.executionBoard.releaseWork);
+    release.mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'Stale claim' })
+      .mockResolvedValue({ ok: true, value: fresh.execution });
+    mountJob();
+    fireEvent.click(await screen.findByText('Work steps', { selector: 'summary' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Release work…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Release work' }));
+    await waitFor(() => expect(vi.mocked(window.cc.executionBoard.snapshot).mock.calls.length).toBeGreaterThanOrEqual(3));
+    expect(release).toHaveBeenCalledTimes(reassigned ? 1 : 2);
+    if (!reassigned) expect(release).toHaveBeenLastCalledWith('project-1', 'execution-1', 4, 'unit-1');
+  });
+
+  it('retries a stale Stop once on the refreshed version without offering Force stop', async () => {
+    const fresh = structuredClone(baseSnapshot);
+    fresh.execution.stateVersion = 8;
+    vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValueOnce(baseSnapshot).mockResolvedValue(fresh);
+    vi.mocked(window.cc.executionBoard.stop).mockResolvedValue({ ok: false, code: 'CONFLICT', message: 'Version changed' });
     vi.mocked(window.cc.executionBoard.stop).mockResolvedValueOnce({ ok: false, code: 'CONFLICT', message: 'Version changed' });
     render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Stop run…', exact: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Stop run', exact: true }));
-    await waitFor(() => expect(window.cc.executionBoard.stop).toHaveBeenCalled());
+    await waitFor(() => expect(window.cc.executionBoard.stop).toHaveBeenCalledTimes(2));
+    expect(window.cc.executionBoard.stop).toHaveBeenLastCalledWith('project-1', 'execution-1', 8);
     expect(screen.queryByTestId('execution-stop-incomplete')).toBeNull();
   });
 });

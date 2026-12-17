@@ -44,7 +44,9 @@ export function parseSquadReport(text: string): ThreadSquadReport | null {
   const end = ' ' + (owner ? squadReportEndings.owner : squadReportEndings.proposer);
   if (!body.endsWith(end)) return null;
   const head = /^(.+?)" (completed|failed|stopped) after (under a minute|(?:\d+ h )?\d+ min)\. (?:Run ([\w.:-]+)\. )?/.exec(body);
-  if (!head) return null;
+  // Older producers allowed quotes in titles. If another outcome header
+  // follows, the real boundary is ambiguous. Leave the entire turn visible.
+  if (!head || /" (?:completed|failed|stopped) after /.test(body.slice(head[0].length))) return null;
   const rest = body.slice(head[0].length, -end.length);
   const counts = /\. Units: (\d+) done, (\d+) failed, (\d+) skipped\. /.exec(rest);
   if (!counts) return null;

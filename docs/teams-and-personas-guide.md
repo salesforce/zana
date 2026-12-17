@@ -562,7 +562,7 @@ security boundary against a hostile one. Bounds: a repeat launch
 within 10 minutes returns the same run, one launch is in flight per conversation,
 and an agent owns at most 3 active runs.
 
-In a Thread, a **Squad report** shows the run name, status and elapsed time. Expand **Summary** to read the result, or select **View run details** to inspect the steps and activity in Agents. A question shows **Needs you** and the question itself. Queued reports use a short preview above the composer. The agent still receives the full message. Older reports may lack a link if Zana cannot identify the run.
+In a Thread, a **Squad report** shows the run name, status and elapsed time. Expand **Summary** to read the result, or select **View run details** to inspect the steps and activity in Agents. A question shows **Needs you** and the question itself. Queued reports use a short preview above the composer. Expand **Original message** to inspect the exact text, including when someone pasted a report. The agent still receives the full message. Editing a queued notice turns it into your own instruction, which stays in the queue if the Squad stops. Older reports may lack a link if Zana cannot identify the run.
 
 An owner that starts the run with `notify: true` (the bundled skills do) gets the
 same `[Squad report]` when its run finishes or needs a human answer, so it doesn't

@@ -1,3 +1,4 @@
+import { settleRewrittenDelivery } from './squad-delivery-queue.js';
 import {
   DEFERRED_THREAD_MESSAGE_CAP,
   clearLapsedDeferredEditHolds,
@@ -255,13 +256,19 @@ export function saveDeferredConversationMessageEdit(
   }
   const edited = withEditedText(payload, args.text);
   // A user rewrite no longer represents the original coordinator notice.
+  const deliveryKey = edited.squadDeliveryKey;
   if (edited.messageSource?.squadNotice) delete edited.messageSource;
+  delete edited.squadDeliveryKey;
   if (typeof edited.input === 'string' ? edited.input.trim().length === 0 : Array.isArray(edited.input) && edited.input.every(isAgentOnlyPart)) {
     throw new ThreadCreateError(400, 'empty_queued_message', 'Queued message cannot be empty');
   }
-  const result = updateDeferredThreadMessagePayload(ctx.db, {
-    id: itemId, threadId, payload: JSON.stringify(edited),
-    ...(args.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: args.expectedUpdatedAt } : {})
+  const result = ctx.db.transaction(() => {
+    const saved = updateDeferredThreadMessagePayload(ctx.db, {
+      id: itemId, threadId, payload: JSON.stringify(edited),
+      ...(args.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: args.expectedUpdatedAt } : {})
+    });
+    if (saved.kind === 'updated' && deliveryKey) settleRewrittenDelivery(ctx.db, threadId, deliveryKey);
+    return saved;
   });
   if (result.kind === 'not_found') throw unknownQueuedSend();
   if (result.kind === 'claimed') throw queuedSendDispatching();
@@ -343,9 +350,19 @@ function groupedFlushPrefix(rows: DeferredThreadMessageRow[]): DeferredThreadMes
   const first = rows[0];
   if (!first) return [];
   if (!first.groupBoundaryId) return [first];
+  // Never merge another row under the first sender's identity or receipt.
+  const standalone = (row: DeferredThreadMessageRow) => {
+    try {
+      const payload = parseDeferredSendPayload(row);
+      return !!(payload.squadDeliveryKey || payload.messageSource || payload.senderThreadId || payload.peerReviewId);
+    } catch {
+      return true; // let the normal single-row failure path handle malformed input
+    }
+  };
+  if (standalone(first)) return [first];
   const grouped = [first];
   for (const row of rows.slice(1)) {
-    if (row.groupBoundaryId !== first.groupBoundaryId) break;
+    if (row.groupBoundaryId !== first.groupBoundaryId || standalone(row)) break;
     grouped.push(row);
   }
   return grouped;

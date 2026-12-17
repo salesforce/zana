@@ -5,6 +5,7 @@ import { choosePicklistValue } from '../../../../scripts/testing/picklist.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutionBoardSnapshot } from '@zana-ai/zcc-domain/product';
+import { ExecutionWorktree } from './ExecutionWorktree.js';
 import { ExecutionJobDetails } from './ExecutionJobDetails.js';
 import { useUi } from '../store';
 import { usePersonas, useTeams } from '../stores/live.js';
@@ -68,6 +69,19 @@ async function requestDelete() {
 }
 
 describe('on-demand follow-up', () => {
+  it('handles rejected callbacks for both launch and cleanup without losing the draft', async () => {
+    const action = vi.fn().mockRejectedValue(new Error('disconnected'));
+    render(<ExecutionWorktree tree={snapshot().execution.retainedWorktree!} roster={[]} busy={false} onAction={action} />);
+    await open();
+    type('Keep me');
+    click('Start agent');
+    await screen.findByText(/Action status unknown/);
+    expect(draft().value).toBe('Keep me');
+    await requestDelete();
+    await screen.findByText(/Action status unknown/);
+    expect(screen.getByRole('dialog', { name: 'Worktree details' })).toBeTruthy();
+    expect(action).toHaveBeenCalledTimes(2);
+  });
   it('starts collapsed, keeps a draft through Escape and clears only on success', async () => {
     mount();
     const section = await screen.findByLabelText('Retained Squad worktree');

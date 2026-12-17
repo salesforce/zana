@@ -6011,7 +6011,7 @@ const TEAM_AUTHORIZATION_TTL_MS = 2 * 60_000;
 const teamColdStarts = new KeyedColdStartSemaphore(1);
 
 function resolvedTeamProfile(
-  project: Project, personaSnapshot: readonly Persona[], persona: Persona, transport?: SquadTransport
+  project: Project, personaSnapshot: readonly Persona[], persona: Persona, transport: SquadTransport | undefined
 ): LaunchProfileId {
   if (persona.baseProfile) return persona.baseProfile;
   const config = store.getConfig();

@@ -113,6 +113,18 @@ describe('resolveSlotModel on a Cursor binary that is Grok Build', () => {
     expect(routed.model.tierFallback).toBe(tier);
   });
 
+  it('does not replace an engine-scoped Thread tier with a generic Cursor inventory', async () => {
+    const fetchCatalog = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ models: [{ id: 'composer-9' }] }));
+    try {
+      const provider = new CursorProvider();
+      provider.setDiscoveredModels([{ id: 'grok-build-high', label: 'Grok Build High', scope: ['local'] }]);
+      const config = { harnessRouting: { byAdapter: { cursor: { modelTierRules: { high: ['composer-9'] } } } } } as never;
+      const choice = await threadSlotModels('project')(provider, { ...level('high'), config }, 's', grokVersion);
+      expect(choice.model.targetId).toBe('grok-build-high');
+      expect(fetchCatalog).not.toHaveBeenCalled();
+    } finally { fetchCatalog.mockRestore(); }
+  });
+
   it('pins a level to a live-listed Grok model whose id carries the tier', async () => {
     const shared = new CursorProvider();
     shared.setDiscoveredModels([{ id: 'grok-build-high', label: 'Grok Build High', scope: ['local'] }]);

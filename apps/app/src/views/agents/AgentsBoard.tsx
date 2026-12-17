@@ -66,22 +66,14 @@ export type AgentsBoardScope =
   | { kind: 'global' }
   | { kind: 'project'; project: Project };
 
-/**
- * Merge a freshly-polled first page of executions with the previously known
- * list: fresh entries go first (so a brand-new execution that landed on the
- * first page shows up), then any prior entries — including ones brought in
- * via `loadMoreExecutions` beyond the first page — whose id is NOT present in
- * the fresh page, so paginated-in history survives a poll refresh instead of
- * being silently dropped. Exported (pure, no React) so it has direct unit
- * coverage without a render harness.
- */
+// The leading page wins overlaps. During polling it is the new first page.
+// When loading older history it is the list already visible on the board.
 export function mergeExecutionsPage(
-  prev: readonly ExecutionBoardProjection[],
-  freshFirstPage: readonly ExecutionBoardProjection[]
+  trailing: readonly ExecutionBoardProjection[],
+  leading: readonly ExecutionBoardProjection[]
 ): ExecutionBoardProjection[] {
-  const freshIds = new Set(freshFirstPage.map((e) => e.executionId));
-  const survivingOld = prev.filter((e) => !freshIds.has(e.executionId));
-  return [...freshFirstPage, ...survivingOld];
+  const leadingIds = new Set(leading.map(e => e.executionId));
+  return [...leading, ...trailing.filter(e => !leadingIds.has(e.executionId))];
 }
 
 type ExecutionPage = { executions: ExecutionBoardProjection[]; hasMore: boolean };

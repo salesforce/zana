@@ -451,7 +451,8 @@ it('includes Thread members, proposals and owner reports in the job-team E2E run
     await import('./run-jobteam-e2e.mjs');
     expect(main).toHaveBeenCalledOnce();
     expect(main.mock.calls[0]![0]).toEqual(expect.arrayContaining([
-      '--build', 'e2e/modern-member-squad.spec.ts', 'e2e/squad-proposal-flow.spec.ts', 'e2e/squad-direct-report.spec.ts'
+      '--build', 'e2e/modern-member-squad.spec.ts', 'e2e/squad-proposal-flow.spec.ts', 'e2e/squad-direct-report.spec.ts',
+      'e2e/squad-overview.spec.ts', 'e2e/squad-launch-now.spec.ts', 'e2e/squad-follow-up.spec.ts'
     ]));
   } finally {
     process.exitCode = previousExitCode;

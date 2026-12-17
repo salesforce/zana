@@ -303,6 +303,38 @@ describe('execution assignment transports', () => {
     expect((await store.get(coordinator.executionId))?.workUnits?.[0].state).toBe('READY');
   }));
 
+  it('retries detached cleanup without replaying the completion or forcing a stop', async () => fixture(async filePath => {
+    const cancelTeamLaunch = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ ok: false })
+      .mockResolvedValueOnce({ ok: true, value: { pendingSessionIds: ['worker'] } }).mockResolvedValue({ ok: true });
+    const { service, store } = await setup(filePath, { onWorkSettled: async () => ({ isTurnActive: async () => false }),
+      cancelTeamLaunch, cancelSettle: { attempts: 4, intervalMs: 0 } });
+    try {
+      await service.dispatchReady(coordinator);
+      const unit = (await store.get(coordinator.executionId))!.workUnits![0];
+      const result = await service.completeWork(worker, 'a', 'done', { claimId: unit.claimId!, claimGeneration: unit.claimGeneration! }, true);
+      expect(result.ok).toBe(true);
+      await vi.waitFor(() => expect(cancelTeamLaunch).toHaveBeenCalledTimes(4));
+      for (const args of cancelTeamLaunch.mock.calls) expect(args[2]).toEqual({ retainOrchestrator: false });
+      expect((await store.get(coordinator.executionId))?.state).toBe('COMPLETED');
+    } finally { service.dispose(); }
+  }));
+
+  it('reports exhausted cleanup retries and leaves the completed result intact', async () => fixture(async filePath => {
+    const cancelTeamLaunch = vi.fn().mockResolvedValue({ ok: true, value: { pendingSessionIds: ['worker'] } });
+    const logError = vi.fn();
+    const { service, store } = await setup(filePath, { onWorkSettled: async () => ({ isTurnActive: async () => false }),
+      cancelTeamLaunch, logError, cancelSettle: { attempts: 2, intervalMs: 0 } });
+    try {
+      await service.dispatchReady(coordinator);
+      const unit = (await store.get(coordinator.executionId))!.workUnits![0];
+      await service.completeWork(worker, 'a', 'done', { claimId: unit.claimId!, claimGeneration: unit.claimGeneration! }, true);
+      await vi.waitFor(() => expect(logError).toHaveBeenCalledWith(expect.stringContaining('Squad completion cleanup failed'),
+        expect.objectContaining({ code: 'CANCEL_INCOMPLETE' })));
+      expect(cancelTeamLaunch).toHaveBeenCalledTimes(2);
+      expect((await store.get(coordinator.executionId))?.state).toBe('COMPLETED');
+    } finally { service.dispose(); }
+  }));
+
   it('returns the saved result before the provider finishes and only then stops the Squad', async () => fixture(async filePath => {
     const isTurnActive = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
     const cancelTeamLaunch = vi.fn(async () => ({ ok: true as const }));
