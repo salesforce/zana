@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Posts the required check "Org string scan (required)" for a commit as a check run.
+# Posts a check run for a commit: CHECK_NAME, default "Org string scan (required)". The fork scan posts
+# "Org string scan (fork result)" with VERIFY_ATTEMPTS=0; the merge-box verification below only knows
+# the default name.
 # Run by .github/workflows/org-string-scan-fork.yml with the workflow token (GH_TOKEN, checks:
 # write). Reads RESULT (success, else failure), HEAD_SHA and GITHUB_REPOSITORY from the
 # environment. Never prints scanner output.
 set -eu
+check_name="${CHECK_NAME:-Org string scan (required)}"
 : "${GH_TOKEN:?no token; refusing to leave the PR without a result}"
 [[ "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "HEAD_SHA is not a full commit sha" >&2; exit 1; }
 case "${RESULT:-}" in
@@ -12,7 +15,7 @@ case "${RESULT:-}" in
 esac
 post() {
   gh api "repos/${GITHUB_REPOSITORY}/check-runs" \
-    -f name="Org string scan (required)" -f head_sha="${HEAD_SHA}" \
+    -f name="${check_name}" -f head_sha="${HEAD_SHA}" \
     -f status=completed -f conclusion="${conclusion}" \
     -f "output[title]=Org string scan" -f "output[summary]=${summary}" >/dev/null
 }

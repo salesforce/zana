@@ -1,0 +1,42 @@
+name: Org string scan handoff
+
+# Fork PRs never receive secrets, so nothing here can scan them. This workflow only tells the
+# privileged one (org-string-scan-fork.yml, a workflow_run job on the default branch) which PR to
+# scan. It is separate from org-string-scan.yml on purpose: the "Org string scan (required)" job in
+# that workflow waits for the fork scan, and a workflow_run trigger on that same workflow would only
+# fire after the wait ended. Do NOT rename the job. Guard: scripts/org-string-scan-workflow.test.ts.
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: org-string-scan-handoff-${{ github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
+
+jobs:
+  # No secrets and no fork code is run here.
+  fork-handoff:
+    name: Org string scan (fork handoff)
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record the PR number and head commit
+        run: |
+          set -eu
+          mkdir handoff
+          printf '{"number":%s,"headSha":"%s"}\n' "${PR_NUMBER}" "${HEAD_SHA}" > handoff/pr.json
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: org-string-scan-handoff
+          path: handoff/pr.json
+          retention-days: 7
+          if-no-files-found: error

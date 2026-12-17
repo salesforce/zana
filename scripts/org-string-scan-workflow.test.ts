@@ -10,11 +10,13 @@ const { load } = createRequire(import.meta.url)('js-yaml');
 const read = (name: string) => readFileSync(fileURLToPath(new URL(`../.github/workflows/${name}`, import.meta.url)), 'utf8');
 
 type Step = { id?: string; name?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string>; if?: string };
-type Job = { name?: string; if?: string; needs?: string; permissions?: Record<string, string>; steps: Step[] };
+type Job = { name?: string; 'timeout-minutes'?: number; if?: string; needs?: string; permissions?: Record<string, string>; steps: Step[] };
 type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
 
 const prText = read('org-string-scan.yml');
 const pr = load(prText) as Workflow;
+const handoffText = read('org-string-scan-handoff.yml');
+const handoff = load(handoffText) as Workflow;
 const dispatchText = read('org-string-scan-dispatch.yml');
 const dispatch = load(dispatchText) as Workflow;
 const fork = load(read('org-string-scan-fork.yml')) as Workflow;
@@ -26,20 +28,24 @@ const runs = (job: Job) => job.steps.map((s) => s.run ?? '').join('\n');
 describe('org-string-scan PR workflow (#1118)', () => {
   it('uses pull_request only, never pull_request_target or workflow_dispatch', () => {
     expect(Object.keys(pr.on)).toEqual(['pull_request']);
+    expect(Object.keys(handoff.on)).toEqual(['pull_request']);
     expect(prText).not.toContain('workflow_dispatch');
-    expect(pr.jobs['fork-handoff'].if).toContain("github.event_name == 'pull_request'");
+    expect(handoffText).not.toContain('pull_request_target');
+    expect(handoff.jobs['fork-handoff'].if).toContain("github.event_name == 'pull_request'");
   });
 
   it('is read-only at workflow level', () => {
     expect(pr.permissions).toEqual({ contents: 'read' });
+    expect(handoff.permissions).toEqual({ contents: 'read' });
+    expect(pr.jobs['fork-handoff']).toBeUndefined();
   });
 
   it('scans only same-repo PRs with the secret; forks only hand off', () => {
     expect(pr.jobs.scan.if).toBe('github.event.pull_request.head.repo.full_name == github.repository');
-    expect(pr.jobs['fork-handoff'].if).toContain('!= github.repository');
-    expect(JSON.stringify(pr.jobs['fork-handoff'])).not.toContain('secrets.');
-    expect(runs(pr.jobs['fork-handoff'])).not.toMatch(/checkout|node |pnpm /);
-    expect(pr.jobs['fork-handoff'].steps.some((s) => s.uses?.startsWith('actions/checkout'))).toBe(false);
+    expect(handoff.jobs['fork-handoff'].if).toContain('!= github.repository');
+    expect(JSON.stringify(handoff.jobs['fork-handoff'])).not.toContain('secrets.');
+    expect(runs(handoff.jobs['fork-handoff'])).not.toMatch(/checkout|node |pnpm /);
+    expect(handoff.jobs['fork-handoff'].steps.some((s) => s.uses?.startsWith('actions/checkout'))).toBe(false);
   });
 
   it('exposes the secret only to the scan step, outside the checkout, and fails when it is missing', () => {
@@ -75,27 +81,74 @@ describe('org-string-scan PR workflow: the required check is a job that owns its
     expect(job.needs).toBe('scan');
   });
 
-  it('passes only when the same-repo scan passed, and fails closed for forks', () => {
+  it('passes same-repo PRs only on a passing scan, and waits for the fork result on forks', () => {
     const run = runs(job);
-    expect(run).toContain('"${HEAD_REPO}" != "${REPO}"');
+    expect(run).toContain('"${HEAD_REPO}" = "${REPO}"');
     expect(run).toContain('"${SCAN_RESULT}" != "success"');
-    expect(run.match(/exit 1/g)).toHaveLength(2);
+    expect(run).toContain('check_name="Org string scan (fork result)"');
+    expect(run).toContain('.app.slug == "github-actions"');
     expect(job.steps.some((s) => s.uses?.startsWith('actions/checkout'))).toBe(false);
     expect(JSON.stringify(job)).not.toContain('secrets.');
     expect(job.steps[0].env?.SCAN_RESULT).toBe('${{ needs.scan.result }}');
+    expect(job.steps[0].env?.HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
+    expect(job.permissions).toEqual({ checks: 'read' });
+    expect(job['timeout-minutes']).toBeGreaterThan(20);
   });
 
-  it('is the only job of that name in the PR workflow, and passes in the script for a successful scan', () => {
+  it('is the only job of that name in the PR workflow', () => {
     expect(Object.values(pr.jobs).filter((j) => j.name === 'Org string scan (required)')).toHaveLength(1);
+  });
+
+  describe.skipIf(process.platform === 'win32')('script behaviour', () => {
     const script = runs(job);
-    const sh = (head: string, scan: string) =>
-      spawnSync('bash', ['-c', script], { env: { PATH: process.env.PATH ?? '', HEAD_REPO: head, REPO: 'o/r', SCAN_RESULT: scan }, encoding: 'utf8' }).status;
-    expect(sh('o/r', 'success')).toBe(0);
-    expect(sh('o/r', 'failure')).toBe(1);
-    expect(sh('o/r', 'skipped')).toBe(1);
-    expect(sh('o/r', 'cancelled')).toBe(1);
-    expect(sh('fork/r', 'skipped')).toBe(1);
-    expect(sh('fork/r', 'success')).toBe(1);
+    const sh = (head: string, scan: string, ghOut = '', extra: Record<string, string> = {}) => {
+      const dir = mkdtempSync(join(tmpdir(), 'req-'));
+      const log = join(dir, 'gh.log');
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nprintf '%s' "$STUB_OUT"\n`);
+      chmodSync(join(dir, 'gh'), 0o755);
+      const r = spawnSync('bash', ['-c', script], {
+        env: { PATH: `${dir}:/usr/bin:/bin`, HEAD_REPO: head, REPO: 'o/r', SCAN_RESULT: scan, HEAD_SHA: 'a'.repeat(40), POLL_SECONDS: '0', WAIT_SECONDS: '0', STUB_OUT: ghOut, ...extra },
+        encoding: 'utf8',
+      });
+      let calls = '';
+      try { calls = readFileSync(log, 'utf8'); } catch { /* gh never ran */ }
+      return { status: r.status, calls, stderr: r.stderr };
+    };
+
+    it('same-repo: passes only when the scan job succeeded, never calls the API', () => {
+      expect(sh('o/r', 'success').status).toBe(0);
+      expect(sh('o/r', 'success').calls).toBe('');
+      for (const scan of ['failure', 'skipped', 'cancelled']) expect(sh('o/r', scan).status).toBe(1);
+    });
+
+    it('fork: mirrors the fork scan result, ignoring the (skipped) scan job', () => {
+      expect(sh('fork/r', 'skipped', 'success').status).toBe(0);
+      expect(sh('fork/r', 'skipped', 'failure').status).toBe(1);
+      expect(sh('fork/r', 'skipped', 'cancelled').status).toBe(1);
+      const r = sh('fork/r', 'skipped', 'success');
+      expect(r.calls).toContain(`repos/o/r/commits/${'a'.repeat(40)}/check-runs`);
+      expect(r.calls).toContain('check_name=Org string scan (fork result)');
+    });
+
+    it('fork: no result within the wait fails closed', () => {
+      const r = sh('fork/r', 'skipped', '');
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('No fork scan result arrived in time');
+    });
+
+    it('fork: keeps polling until the result appears', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'req2-'));
+      const count = join(dir, 'n');
+      writeFileSync(count, '0');
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\nn=$(cat "${count}"); n=$((n+1)); echo $n > "${count}"\n[ "$n" -ge 3 ] && printf success\nexit 0\n`);
+      chmodSync(join(dir, 'gh'), 0o755);
+      const r = spawnSync('bash', ['-c', script], {
+        env: { PATH: `${dir}:/usr/bin:/bin`, HEAD_REPO: 'f/r', REPO: 'o/r', SCAN_RESULT: 'skipped', HEAD_SHA: 'a'.repeat(40), POLL_SECONDS: '0', WAIT_SECONDS: '60' },
+        encoding: 'utf8',
+      });
+      expect(r.status).toBe(0);
+      expect(readFileSync(count, 'utf8').trim()).toBe('3');
+    });
   });
 });
 
@@ -152,11 +205,11 @@ describe('org-string-scan dispatch workflow: the Dependabot sync scan is itself 
 
 describe('org-string-scan fork workflow (#1118)', () => {
   it('runs on workflow_run for the PR workflow, fork runs only', () => {
-    expect(fork.on).toEqual({ workflow_run: { workflows: ['Org string scan'], types: ['completed'] } });
+    expect(fork.on).toEqual({ workflow_run: { workflows: ['Org string scan handoff'], types: ['completed'] } });
     const cond = fork.jobs['scan-fork'].if ?? '';
     expect(cond).toContain("workflow_run.event == 'pull_request'");
-    // A fork PR run concludes `failure` (its required job cannot scan), and must still be scanned here.
-    expect(cond).toContain('"success","failure"');
+    // Triggered by the handoff workflow, not the PR workflow: the PR workflow's required job waits on this scan.
+    expect(cond).toContain("workflow_run.conclusion == 'success'");
     expect(cond).toContain('head_repository.full_name != github.repository');
   });
 
@@ -205,7 +258,7 @@ describe('org-string-scan fork workflow (#1118)', () => {
   });
 
   it('keeps the handoff artifact for 7 days so an older run can be re-run', () => {
-    const upload = pr.jobs['fork-handoff'].steps.find((s) => s.uses?.startsWith('actions/upload-artifact'));
+    const upload = handoff.jobs['fork-handoff'].steps.find((s) => s.uses?.startsWith('actions/upload-artifact'));
     expect(upload?.with?.['retention-days']).toBe(7);
   });
 
@@ -250,7 +303,8 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
   it('the report script fails closed and posts a check run for a full sha', () => {
     expect(reportScript).toContain('${GH_TOKEN:?');
     expect(reportScript).toContain('^[0-9a-f]{40}$');
-    expect(reportScript).toContain('name="Org string scan (required)"');
+    expect(reportScript).toContain('check_name="${CHECK_NAME:-Org string scan (required)}"');
+    expect(reportScript).toContain('-f name="${check_name}"');
     expect(reportScript).toContain('repos/${GITHUB_REPOSITORY}/check-runs');
     expect(reportScript).toMatch(/success\) conclusion=success/);
     expect(reportScript).toMatch(/\*\) conclusion=failure/);
@@ -259,7 +313,7 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
 
   it('keeps the existing job names that required checks match by name', () => {
     expect(pr.jobs.scan.name).toBe('Org string scan');
-    expect(pr.jobs['fork-handoff'].name).toBe('Org string scan (fork handoff)');
+    expect(handoff.jobs['fork-handoff'].name).toBe('Org string scan (fork handoff)');
     expect(pr.jobs.required.name).toBe('Org string scan (required)');
     expect(fork.jobs['scan-fork'].name).toBe('Org string scan (fork)');
   });
@@ -339,6 +393,14 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behavio
     expect(r.calls).toContain('name=Org string scan (required)');
     expect(r.calls).toContain(`head_sha=${sha}`);
     expect(r.calls).toContain('conclusion=success');
+  });
+
+  it('posts under CHECK_NAME when set, and the fork workflow uses the non-required fork result name without verification', () => {
+    const r = run({ GH_TOKEN: 't', HEAD_SHA: sha, RESULT: 'success', CHECK_NAME: 'Org string scan (fork result)' });
+    expect(r.calls).toContain('name=Org string scan (fork result)');
+    const report = fork.jobs['scan-fork'].steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
+    expect(report?.env?.CHECK_NAME).toBe('Org string scan (fork result)');
+    expect(report?.env?.VERIFY_ATTEMPTS).toBe('0');
   });
 
   it.each(['failure', '', 'cancelled'])('posts a failing check run and exits 1 for result %j', (result) => {
