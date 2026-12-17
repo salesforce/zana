@@ -308,6 +308,7 @@ import { workerRecoveryEvidence, type InspectWorkerLaunch } from '@zana-ai/zcc-s
 import { exportInboxPdf } from './native/inbox-pdf.js';
 import { createSavedStore, type ISavedStore } from '@zana-ai/zcc-server';
 import { ABOUT_CREDITS, REPORT_BUG_URL, isDurableCoordination, type SavedRecord, type SavedRecordInput } from '@zana-ai/zcc-domain/product';
+import type { SquadNotice } from '@zana-ai/zcc-domain/thread-runtime';
 import type { ExecutionBoardProjection, ExecutionBoardSnapshot, ExecutionSourceSnapshot, SquadTransport } from '@zana-ai/zcc-domain/product';
 import { isRestfulAgentState, decayUnreliableAgentState, validateSquadExecutionTarget } from '@zana-ai/zcc-domain/product';
 import type { TeamJobLaunchInput, TeamJobLaunchResponse } from '@zana-ai/zcc-domain/product';
@@ -3540,12 +3541,14 @@ export async function reconcileModernMembers(records?: readonly TeamLifecycleRec
   return modernReconcilePending;
 }
 
-async function replyToSquadMember(sessionId: string, text: string, correlation?: { assignmentId: string; idempotencyKey: string }): Promise<boolean> {
-  return (await replyToSquadMemberForDrain(sessionId, text, correlation)) !== false;
+type SquadDeliveryContext = { assignmentId: string; idempotencyKey: string } | SquadNotice;
+
+async function replyToSquadMember(sessionId: string, text: string, context?: SquadDeliveryContext): Promise<boolean> {
+  return (await replyToSquadMemberForDrain(sessionId, text, context)) !== false;
 }
 
 /** Same delivery as replyToSquadMember, but surfaces an 'uncertain' receipt so the delivery drain can retry and report a stall. */
-async function replyToSquadMemberForDrain(sessionId: string, text: string, correlation?: { assignmentId: string; idempotencyKey: string }): Promise<boolean | 'uncertain'> {
+async function replyToSquadMemberForDrain(sessionId: string, text: string, context?: SquadDeliveryContext): Promise<boolean | 'uncertain'> {
   const session = ptys.getSession(sessionId);
   if (session) {
     return replyJobTeamPty({ admit: admitPtyDispatch, reply: (id, body) => ptys.reply(id, body) }, { id: sessionId, projectId: session.projectId }, text);
@@ -3554,9 +3557,11 @@ async function replyToSquadMemberForDrain(sessionId: string, text: string, corre
     .find(worker => worker.transport === 'MODERN' && worker.threadId === sessionId && worker.bindingState === 'BOUND'
       && worker.process === 'running' && !worker.capacityReleased);
   if (!binding?.threadId || !binding.generation) return false;
+  const correlation = context && 'assignmentId' in context ? context : undefined;
+  const squadNotice = context && 'kind' in context ? context : undefined;
   const id = correlation?.assignmentId ?? randomUUID();
   const receipt = await squadRuntime().deliverSquadMember({ bindingId: binding.threadId, generation: binding.generation,
-    projectId: binding.projectId, assignmentId: id, idempotencyKey: correlation?.idempotencyKey ?? id, message: text });
+    projectId: binding.projectId, assignmentId: id, idempotencyKey: correlation?.idempotencyKey ?? id, message: text, ...(squadNotice ? { squadNotice } : {}) });
   return receipt.state === 'rejected' ? false : receipt.state === 'uncertain' ? 'uncertain' : true;
 }
 // Main's /hook/nativetool handler (OBL-004), wired into the MCP server in

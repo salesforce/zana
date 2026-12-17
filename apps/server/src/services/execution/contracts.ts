@@ -170,6 +170,7 @@ export interface ExecutionAssembledResultV1 {
 
 export type CoordinatorWakeCause = 'HUMAN_BLOCKER' | 'NO_PROGRESS_EXHAUSTED' | 'SEMANTIC_CONFLICT' | 'POLICY_ESCALATION' | 'TYPED_OUTPUT_REPAIR' | 'TERMINAL_SYNTHESIS';
 export interface CoordinatorWakeV1 {
+  notice?: import('@zana-ai/zcc-domain/thread-runtime').SquadNotice;
   version: 1;
   id: string;
   key: string;

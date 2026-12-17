@@ -299,7 +299,7 @@ export interface ExecutionServiceDeps {
   /** Bounded wait for sessions that are still closing after a cancel. Defaults to 4 checks 300ms apart. */
   cancelSettle?: { attempts?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> };
   revokeTeamAuthorizations?: (authorizationIds: readonly string[]) => void | Promise<void>;
-  replyToSession: (sessionId: string, text: string) => boolean | Promise<boolean>;
+  replyToSession: (sessionId: string, text: string, notice?: import('@zana-ai/zcc-domain/thread-runtime').SquadNotice) => boolean | Promise<boolean>;
   /**
    * Idle-gated variant of {@link replyToSession} used ONLY for engine-cascade
    * assignment pushes. The cascade dispatches a newly-ready unit the instant a
@@ -2600,7 +2600,7 @@ export class ExecutionService {
         error
       );
     }
-    await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', message: `HUMAN_BLOCKER: work unit ${workUnitId} requires human input.`, workUnitId, stateOrClaimGeneration });
+    await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', notice: { kind: 'human-input', workUnitId }, message: `HUMAN_BLOCKER: work unit ${workUnitId} requires human input.`, workUnitId, stateOrClaimGeneration });
   }
 
   /**
@@ -3119,7 +3119,11 @@ export class ExecutionService {
       try {
         const record = await this.deps.store.releaseUndelivered(executionId, assignments);
         if (record.coordinatorState === 'PARKED') {
-        await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', message: `HUMAN_BLOCKER: ${assignments.length} work assignment(s) could not be delivered; retry dispatch or recover workers.`, stateOrClaimGeneration: record.state });
+          await this.wakeCoordinator(record, {
+            cause: 'HUMAN_BLOCKER', notice: { kind: 'delivery-failed', count: assignments.length },
+            message: `HUMAN_BLOCKER: ${assignments.length} work assignment(s) could not be delivered; retry dispatch or recover workers.`,
+            stateOrClaimGeneration: record.state
+          });
         }
         return;
       } catch (error) {
@@ -3169,7 +3173,11 @@ export class ExecutionService {
         // The wake message is injected verbatim into the coordinator session
         // (drainCoordinatorWake), so it must carry the blockerId the coordinator
         // needs to answer, plus the worker's question.
-        await this.wakeCoordinator(record, { cause: 'SEMANTIC_CONFLICT', message: `SEMANTIC_CONFLICT: work unit ${workUnitId} needs a coordinator decision (blockerId=${blocker.id}). Answer with execution.work.answer. Worker asks: ${blocker.question}`, workUnitId, stateOrClaimGeneration: String(claim?.claimGeneration ?? record.state) });
+        await this.wakeCoordinator(record, {
+          cause: 'SEMANTIC_CONFLICT', notice: { kind: 'coordinator-question', workUnitId, question: blocker.question },
+          message: `SEMANTIC_CONFLICT: work unit ${workUnitId} needs a coordinator decision (blockerId=${blocker.id}). Answer with execution.work.answer. Worker asks: ${blocker.question}`,
+          workUnitId, stateOrClaimGeneration: String(claim?.claimGeneration ?? record.state)
+        });
       } else {
         // Human blockers must always accept a concrete typed value. Workers may
         // provide useful quick choices, but labels such as "Provide path" are
@@ -3180,7 +3188,7 @@ export class ExecutionService {
         const persistedBlocker = record.blockers?.find((candidate) => candidate.id === blocker.id);
         const generation = String(claim?.claimGeneration ?? record.state);
         if (persistedBlocker) await this.announceHumanBlocker(record, persistedBlocker, workUnitId, generation, questionData);
-        else await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', message: `HUMAN_BLOCKER: work unit ${workUnitId} requires human input.`, workUnitId, stateOrClaimGeneration: generation });
+        else await this.wakeCoordinator(record, { cause: 'HUMAN_BLOCKER', notice: { kind: 'human-input', workUnitId }, message: `HUMAN_BLOCKER: work unit ${workUnitId} requires human input.`, workUnitId, stateOrClaimGeneration: generation });
       }
     }
     return result;
@@ -3951,7 +3959,9 @@ export class ExecutionService {
         const confirm = !!pending && state !== undefined && isRestfulAgentState(state)
           && this.deps.confirmsWakeConsumption?.(sessionId) === true;
         if (confirm && !this.wakeConfirmations.beginDelivery(pending, sessionId, record.attempt)) return;
-        const delivered_ = await this.deps.replyToSession(sessionId, wake.message);
+        const delivered_ = wake.notice
+          ? await this.deps.replyToSession(sessionId, wake.message, wake.notice)
+          : await this.deps.replyToSession(sessionId, wake.message);
         if (!delivered_) {
           if (confirm) this.wakeConfirmations.abortDelivery(pending);
           return;

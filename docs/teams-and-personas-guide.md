@@ -166,6 +166,8 @@ Fresh Thread workers acknowledge standby and end their first turn so the queued 
 
 A worker can finish while a copy of its assignment is still queued. Zana removes that copy when it saves the result. After a successful run, Zana gives the final Thread worker up to eight seconds to finish its reply before closing the workers. Manual stops and failed runs skip this wait.
 
+In a Modern coordinator Thread, **For coordinator** shows a worker’s question for the coordinator to answer. **Delivery failed** means an assignment couldn’t reach a worker and is available to try again. **Needs you** points you to the Inbox for a human decision. Expand **Original message** to inspect the exact text sent to the coordinator, including any blocker ID and tool instructions. The queue shows a short preview of the same notice.
+
 When a Squad closes its workers, it clears pending Squad deliveries and preserves your own queued follow-ups. An active turn closed this way shows **Stopped by Squad**. Check the work unit in Squad details for the saved result. **Stopped manually** refers to a direct Thread stop.
 
 Only the coordinator can read Squad source attachments through the source tools. If a worker needs an excerpt, its assignment directs it to ask the coordinator through `execution.work.block` and keep the work open. Completion summaries are limited to 2,048 characters. Include `structuredResult` only when the work unit declares an output.

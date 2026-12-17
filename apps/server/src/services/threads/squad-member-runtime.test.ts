@@ -12,6 +12,7 @@ import {
 import { threadPluginMetadataQuerySchema, updateThreadPluginMetadataRequestSchema } from '@zana-ai/zcc-server-contract';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { PluginHostArtifactRegistry } from '../../plugins/plugin-host-artifact-registry.js';
+import { conversationNextTurnItemView } from './conversation-next-turn.js';
 import { deferConversationSend } from './conversation-deferred-messages.js';
 import { flushHeldConversationSends, reconcileStoppingConversationThreadsOnHostConnect } from './conversation-lifecycle.js';
 import { createConversationFromRequest } from './conversation-create.js';
@@ -710,6 +711,33 @@ describe('trusted Modern member runtime', () => {
     expect(commands.filter(command => command.type === 'thread.start')).toHaveLength(0);
     expect(getThreadPluginMetadata(db, bindingId, privateNamespace).metadata.squadStopped).toBeUndefined();
     expect(squadMemberStatus(ctx, control)).toMatchObject({ live: false, status: 'stopping' });
+  });
+
+  it('keeps notice attribution and exact prompt through a deferred coordinator delivery', async () => {
+    const coordinator = { ...member, role: 'orchestrator' as const };
+    await createSquadMemberConversation(ctx, coordinator);
+    await activateSquadMemberConversation(ctx, coordinator);
+    const squadNotice = { kind: 'coordinator-question' as const, workUnitId: 'a', question: 'Format?' };
+    const request = { ...delivery, message: 'Original instructions', squadNotice };
+    expect(await deliverSquadMemberConversation(ctx, request)).toMatchObject({ state: 'accepted' });
+    expect(await deliverSquadMemberConversation(ctx, request)).toMatchObject({ state: 'accepted' });
+    expect(await deliverSquadMemberConversation(ctx, { ...request, squadNotice: { ...squadNotice, question: 'Other?' } }))
+      .toMatchObject({ state: 'rejected' });
+    const rows = listDeferredThreadMessages(db, bindingId);
+    expect(rows).toHaveLength(1);
+    expect(conversationNextTurnItemView(rows[0]!)).toMatchObject({ text: request.message, squadNotice });
+    expect(JSON.parse(rows[0]!.payload)).toMatchObject({
+      messageSource: { pluginId: privateNamespace, kind: 'job', label: 'Squad', squadNotice },
+      input: [{ type: 'text', text: request.message }]
+    });
+  });
+
+  it('refuses to attach a coordinator notice to a worker assignment', async () => {
+    await createSquadMemberConversation(ctx, member);
+    await activateSquadMemberConversation(ctx, member);
+    expect(await deliverSquadMemberConversation(ctx, { ...delivery, squadNotice: { kind: 'delivery-failed', count: 1 } }))
+      .toMatchObject({ state: 'rejected' });
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
   });
 
   it('retires only the settled assignment, and removes remaining Squad rows on shutdown', async () => {

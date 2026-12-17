@@ -37139,7 +37139,17 @@ body.split-frame-guard webview {
   padding: 1px 6px;
 }
 .thread-squad-state[data-state="Completed"] { color: var(--success); }
-.thread-squad-state[data-state="Failed"] { color: var(--danger); }
+.thread-squad-state[data-state="Failed"], .thread-squad-state[data-state="Delivery failed"] { color: var(--danger); }
+.thread-squad-state[data-state="For coordinator"] { color: var(--settings-link); }
+.thread-squad-notice strong, .thread-squad-notice pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread-squad-notice details { margin-top: 6px; }
+.thread-squad-notice pre {
+  padding: 10px;
+  margin: 6px 0 0;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  font-size: inherit;
+}
 .thread-squad-state[data-state="Needs you"] { color: color-mix(in srgb, var(--accent-gold) 62%, var(--text-primary)); }
 .thread-squad-body summary { cursor: pointer; width: fit-content; }
 .thread-squad-link {

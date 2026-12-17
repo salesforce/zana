@@ -490,6 +490,43 @@ test('Modern member Job Team delivers assigned work through ACP, fences role and
   } finally { await probe.cleanup(); }
 });
 
+test('a worker question appears as a Squad notice and the coordinator receives the original instructions', async ({ app }) => {
+  const probe = await setup(app);
+  try {
+    const executionId = await probe.launch('Modern coordinator notice');
+    const { worker, coordinator } = await probe.members(executionId);
+    const bridge = await memberBridge(probe.page, worker);
+    // The bridge only accepts provider tool calls during the worker's active turn.
+    await send(probe.page, worker.threadId, 'hang');
+    await expect.poll(async () => (await readThread(probe.page, worker.threadId)).status).toBe('active');
+    const claim = await tool(bridge, 'execution_work_claim', { executionId, workUnitId: 'inspect' });
+    success(claim);
+    const { claimId, claimGeneration } = JSON.parse(toolText(claim)).workUnits[0];
+    const question = 'Which delay format should I use?';
+    success(await tool(bridge, 'execution_work_block', {
+      executionId, workUnitId: 'inspect', claimId, claimGeneration, blockerId: 'delay-format', audience: 'coordinator', question
+    }));
+    const original = `SEMANTIC_CONFLICT: work unit inspect needs a coordinator decision (blockerId=delay-format). Answer with execution.work.answer. Worker asks: ${question}`;
+    const nativeId = (await readThread(probe.page, coordinator.threadId)).providerThreadId;
+    await expect.poll(() => providerRequests(coordinator).some(request => request.method === 'session/prompt'
+      && request.params?.sessionId === nativeId && JSON.stringify(request.params.prompt).includes(original)), { timeout: 45_000 }).toBe(true);
+    await probe.page.evaluate(id => {
+      history.pushState({}, '', `/threads/${id}`);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, coordinator.threadId);
+    const notice = probe.page.getByTestId('thread-squad-notice');
+    await expect(notice).toBeVisible({ timeout: 30_000 });
+    await expect(notice.getByText('For coordinator')).toBeVisible();
+    await expect(notice.getByText(question, { exact: true })).toBeVisible();
+    await expect(notice.locator('pre')).toBeHidden();
+    await notice.getByText('Original message').click();
+    await expect(notice.locator('pre')).toBeVisible();
+    await expect(notice.locator('pre')).toHaveText(original);
+  } finally {
+    await probe.cleanup();
+  }
+});
+
 test.describe('preinstalled dispatch probe plugin', () => {
   test.use({ preinstallProbe: true });
 

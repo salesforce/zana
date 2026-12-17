@@ -1581,6 +1581,10 @@ describe('launchTeam Modern structured path', () => {
       expect(uncorrelated.idempotencyKey).toBe(uncorrelated.assignmentId);
       expect(await h.squadOpts.replyToSession(member.bindingId, 'again', { assignmentId: 'a-2', idempotencyKey: 'k-2' })).toBe(true);
       expect(h.runtime.deliverSquadMember.mock.calls.at(-1)![0]).toMatchObject({ assignmentId: 'a-2', idempotencyKey: 'k-2' });
+      expect(h.runtime.deliverSquadMember.mock.calls.at(-1)![0]).not.toHaveProperty('squadNotice');
+      const squadNotice = { kind: 'delivery-failed', count: 1 };
+      expect(await h.squadOpts.replyToSession(member.bindingId, 'original', squadNotice)).toBe(true);
+      expect(h.runtime.deliverSquadMember.mock.calls.at(-1)![0]).toMatchObject({ message: 'original', squadNotice });
       expect(await h.squadOpts.deliverToWorker(member.bindingId, 'via worker')).toBe(true);
 
       h.runtime.deliverSquadMember.mockImplementation(async request => ({ ...request, state: 'rejected' } as never));

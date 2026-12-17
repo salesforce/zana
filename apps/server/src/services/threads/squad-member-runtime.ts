@@ -363,7 +363,8 @@ export async function deliverSquadMemberConversation(
   try { member = boundMember(ctx, request); }
   catch (error) { return result('rejected', error instanceof Error ? error.message : 'invalid squad binding'); }
   const key = `delivery_${hash(request.idempotencyKey)}`;
-  const fingerprint = hash([request.assignmentId, request.message]);
+  if (request.squadNotice && member.metadata.squadRole !== 'orchestrator') return result('rejected', 'Squad notices require a coordinator');
+  const fingerprint = hash([request.assignmentId, request.message, ...(request.squadNotice ? [request.squadNotice] : [])]);
   const receipt = member.metadata[key];
   if (receipt !== undefined) {
     if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return result('rejected', 'invalid delivery receipt');
@@ -386,7 +387,12 @@ export async function deliverSquadMemberConversation(
   };
   persist('uncertain');
   try {
-    await timeSquadLaunchPhase('member-deliver-send', () => sendConversationTurn(ctx, request.bindingId, [{ type: 'text', text: request.message, mentions: [] }], 'queue-if-active', undefined, { squadDeliveryKey: key }));
+    await timeSquadLaunchPhase('member-deliver-send', () => sendConversationTurn(ctx, request.bindingId, [{ type: 'text', text: request.message, mentions: [] }], 'queue-if-active', undefined, {
+      squadDeliveryKey: key,
+      ...(request.squadNotice ? { messageSource: {
+        pluginId: MODERN_SQUAD_PRIVATE_NAMESPACE, kind: 'job', label: 'Squad', squadNotice: request.squadNotice
+      } } : {})
+    }));
     return result(persist('accepted'));
   } catch (error) {
     // Admission rejection proves no send; other failures may follow queue/host side effects.

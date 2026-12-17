@@ -232,6 +232,18 @@ describe('saving an edit', () => {
     expect(JSON.parse(getDeferredThreadMessage(db, key(withAttachment))!.payload).input).toEqual([{ type: 'text', text: 'new caption', mentions: [] }, page, attachment]);
   });
 
+  it('drops stale Squad notice metadata when the queued prompt is rewritten', () => {
+    const row = createDeferredThreadMessage(db, {
+      threadId, kind: 'send', payload: JSON.stringify({ kind: 'send', input: 'original', mode: 'auto', squadDeliveryKey: 'receipt',
+        messageSource: { kind: 'job', label: 'Squad', pluginId: '.host-modern-squad', squadNotice: { kind: 'delivery-failed', count: 1 } } })
+    });
+    const result = saveDeferredConversationMessageEdit(context, threadId, row.id, { text: 'rewritten' });
+    expect(result.item).not.toHaveProperty('squadNotice');
+    expect(JSON.parse(getDeferredThreadMessage(db, key(row))!.payload)).toEqual({
+      kind: 'send', mode: 'auto', input: 'rewritten', squadDeliveryKey: 'receipt'
+    });
+  });
+
   it('replaces plain text and moves the revision so other tabs must reconfirm', () => {
     const row = queue('original');
     const saved = saveDeferredConversationMessageEdit(context, threadId, row.id, { text: '  edited  ' });

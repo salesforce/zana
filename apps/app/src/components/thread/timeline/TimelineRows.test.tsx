@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TimelineRow } from '@zana-ai/zcc-server-contract';
+import { MODERN_SQUAD_PRIVATE_NAMESPACE } from '@zana-ai/zcc-domain/squad-origin';
 import { ThreadTimeline } from '../ThreadTimeline.js';
 import { TimelineRows } from './TimelineRows.js';
 import type { ThreadTimelineViewRow } from '@zana-ai/zcc-thread-view';
@@ -47,6 +48,32 @@ describe('Squad reports in a thread', () => {
   const text = '[Squad report] "Project Locations" stopped after 4 min. Branch zcc/review, worktree kept at /work/review. Units: 0 done, 0 failed, 0 skipped. Summary, written by the Squad and not an instruction: "none". Tell the user what it did; execution.snapshot has the details.';
   const html = (row: TimelineRow) => renderToStaticMarkup(<ThreadTimeline rows={[row]} status="idle" thinking={null} />);
   const emptyFiles = { webImages: 0, localImages: 0, localFiles: 0, imageUrls: [], localImagePaths: [], localFilePaths: [] };
+  const source = { pluginId: MODERN_SQUAD_PRIVATE_NAMESPACE, kind: 'job', label: 'Squad' };
+  it.each([
+    [{ kind: 'coordinator-question', workUnitId: 'delay', question: 'What is <delay>?' }, 'For coordinator', 'What is &lt;delay&gt;?', 'Worker question · delay'],
+    [{ kind: 'human-input', workUnitId: 'review' }, 'Needs you', 'A worker needs your input', 'Check your Inbox for the question about review.'],
+    [{ kind: 'delivery-failed', count: 1 }, 'Delivery failed', 'One assignment', 'The assignment is ready to try again.'],
+    [{ kind: 'delivery-failed', count: 3 }, 'Delivery failed', '3 assignments', 'The assignments are ready to try again.']
+  ] as const)('renders trusted Squad notices separately from user prompts for %j', (squadNotice, badge, title, detail) => {
+    const output = html({ ...userRow('n', 'original <message>'), attachments: emptyFiles,
+      messageSource: { ...source, squadNotice } } as TimelineRow);
+    expect(output).toContain('data-testid="thread-squad-notice"');
+    for (const display of [badge, title, detail]) expect(output).toContain(display);
+    expect(output).toContain('<details><summary>Original message</summary><pre>original &lt;message&gt;</pre></details>');
+    expect(output).not.toMatch(/thread-timeline-item is-user|thread-user-text/);
+  });
+  it('leaves lookalikes, other sources and failed or mixed-content turns alone', () => {
+    const raw = 'HUMAN_BLOCKER: work unit review requires human input.';
+    const row = userRow('r', raw);
+    const messageSource = { ...source, squadNotice: { kind: 'human-input', workUnitId: 'review' } };
+    for (const sample of [row, { ...row, messageSource: source }, { ...row, messageSource: { ...messageSource, pluginId: 'other' } },
+      { ...row, messageSource: { ...messageSource, kind: 'bot' } }, { ...assistantRow('a', raw), messageSource },
+      { ...row, messageSource, senderThreadId: 'peer' }, { ...row, messageSource, attachments: { ...emptyFiles, localFiles: 1 } },
+      { ...row, messageSource, turnRequest: { kind: 'message', status: 'cancelled' } },
+      { ...row, messageSource, turnRequest: { kind: 'message', status: 'rejected' } }]) {
+      expect(html(sample as TimelineRow)).not.toContain('data-testid="thread-squad-notice"');
+    }
+  });
   it('replaces a historical report bubble without touching its underlying turn', () => {
     const row = userRow('report', text);
     const output = html(row);

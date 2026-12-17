@@ -4,6 +4,8 @@ import type { GitHostPullRequest } from '@zana-ai/zcc-domain';
 import {
   isBackgroundAgentTaskType,
   LOCAL_WORKFLOW_TASK_TYPE,
+  squadNoticeSchema,
+  type SquadNotice,
   type ThreadTimelineModelFallback
 } from '@zana-ai/zcc-domain/thread-runtime';
 import type { TimelineViewWorkflowWorkRow } from '@zana-ai/zcc-thread-view';
@@ -22,6 +24,7 @@ interface NextTurnItemView {
   retryAt: number | null;
   status: string;
   senderThreadId: string | null;
+  squadNotice?: SquadNotice;
   updatedAt: number | undefined;
 }
 
@@ -65,6 +68,7 @@ export function QueuedMessagesCard({ threadId }: { threadId: string }) {
           retryAt?: unknown;
           status?: unknown;
           senderThreadId?: unknown;
+          squadNotice?: unknown;
           updatedAt?: unknown;
         };
         const text = typeof record.text === 'string' && record.text.trim()
@@ -73,6 +77,7 @@ export function QueuedMessagesCard({ threadId }: { threadId: string }) {
         return {
           id: typeof record.id === 'string' ? record.id : '',
           text,
+          squadNotice: record.squadNotice ? squadNoticeSchema.safeParse(record.squadNotice).data : undefined,
           failureReason: typeof record.failureReason === 'string' ? record.failureReason : null,
           status: typeof record.status === 'string' ? record.status : 'queued',
           retryAt: typeof record.retryAt === 'number' ? record.retryAt : null,
@@ -243,7 +248,7 @@ export function QueuedMessagesCard({ threadId }: { threadId: string }) {
         ) : (
           <li key={item.id} className="thread-queued-ghost" data-status={item.status}>
             <div className="thread-queued-ghost-body">
-              <p className="thread-queued-item-text">{queuedMessagePreview(item.text, item.senderThreadId) || '(queued message)'}</p>
+              <p className="thread-queued-item-text">{queuedMessagePreview(item.text, item.senderThreadId, item.squadNotice) || '(queued message)'}</p>
               {item.senderThreadId ? (
                 <p className="thread-queued-sender" data-testid="thread-queued-sender">
                   From {item.senderThreadId}

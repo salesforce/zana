@@ -5,7 +5,7 @@ import { LibraryAgentRequestSchema } from './library-agent.js';
 import { LibraryDocumentRequestSchema } from './library-documents.js';
 import { SHARED_PRODUCT_EVENTS } from './shared-product.js';
 import { z } from 'zod';
-import { pendingInteractionUserQuestionQuestionSchema, USER_QUESTION_MAX_QUESTIONS } from '@zana-ai/zcc-domain/thread-runtime';
+import { squadNoticeSchema, pendingInteractionUserQuestionQuestionSchema, USER_QUESTION_MAX_QUESTIONS } from '@zana-ai/zcc-domain/thread-runtime';
 import { ProjectIdSchema, SessionIdSchema, PROJECT_ICONS } from '@zana-ai/zcc-domain';
 import { pluginPackIdentitySchema, pluginPackInstallRequestSchema } from '@zana-ai/zcc-domain';
 import { TerminalRequestCommandSchema, TerminalHostEventSchema } from './terminal-execution.js';
@@ -27,8 +27,8 @@ export const PRODUCT_EVENT_SNAPSHOT_CHANNELS: ReadonlySet<string> = new Set([
   'config:onChanged', 'scheduler:onChanged', 'scheduler:groups:onChanged', 'scheduler:onTemplatesChanged', 'goals:onChanged',
   'followups:onChanged', 'personas:onChanged', 'teams:onChanged', 'quickPrompts:onChanged', 'extensions:onChanged'
 ]);
-// Desktop enrollment now carries server-owned identity evidence over private IPC.
-export const SERVER_RUNTIME_PROTOCOL_VERSION = 19;
+// Coordinator deliveries can carry a structured Squad notice for the timeline.
+export const SERVER_RUNTIME_PROTOCOL_VERSION = 20;
 /** Private desktop/server/daemon IPC only. Carries no host key material. */
 export const DesktopHostEnrollmentSchema = z.object({
   serverInstanceId: z.string().uuid(),
@@ -467,6 +467,7 @@ export type SquadRuntimePreflightResult = z.infer<typeof SquadRuntimePreflightRe
 
 /** Main-attested assignment delivery. Acceptance never implies task completion. */
 export const SquadMemberDeliveryRequestSchema = SquadMemberControlRequestSchema.extend({
+  squadNotice: squadNoticeSchema.optional(),
   assignmentId: z.string().min(1).max(256),
   idempotencyKey: z.string().min(1).max(256),
   message: z.string().min(1).max(64 * 1024)

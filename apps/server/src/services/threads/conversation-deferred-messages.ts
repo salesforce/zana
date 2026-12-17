@@ -254,6 +254,8 @@ export function saveDeferredConversationMessageEdit(
     throw new ThreadCreateError(422, 'malformed-queued-send', 'Queued message cannot be edited');
   }
   const edited = withEditedText(payload, args.text);
+  // A user rewrite no longer represents the original coordinator notice.
+  if (edited.messageSource?.squadNotice) delete edited.messageSource;
   if (typeof edited.input === 'string' ? edited.input.trim().length === 0 : Array.isArray(edited.input) && edited.input.every(isAgentOnlyPart)) {
     throw new ThreadCreateError(400, 'empty_queued_message', 'Queued message cannot be empty');
   }

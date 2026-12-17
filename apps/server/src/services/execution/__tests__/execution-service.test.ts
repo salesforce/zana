@@ -126,8 +126,12 @@ describe('execution assignment transports', () => {
   }));
 
   it('releases legacy assignment after rejected delivery promise', async () => fixture(async (filePath) => {
-    const { service, store } = await setup(filePath, { deliverToWorker: async () => { throw new Error('queue unavailable'); } });
+    const replyToSession = vi.fn(() => true);
+    const { service, store } = await setup(filePath, { replyToSession, deliverToWorker: async () => { throw new Error('queue unavailable'); } });
     await service.dispatchReady(coordinator);
+    expect(replyToSession).toHaveBeenCalledWith('coordinator',
+      'HUMAN_BLOCKER: 1 work assignment(s) could not be delivered; retry dispatch or recover workers.',
+      { kind: 'delivery-failed', count: 1 });
     expect((await store.get(coordinator.executionId))?.workUnits?.[0].state).toBe('READY');
   }));
 
@@ -2567,7 +2571,7 @@ describe('SquadExecutionService', () => {
     await service.dispatchReady(coordinator);
     replyToSession.mockClear();
     await service.blockWork({ ...coordinator, slotId: 'slot-1', role: 'worker' }, 'a', { id: 'blocker', question: 'Choose?' });
-    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('HUMAN_BLOCKER'));
+    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('HUMAN_BLOCKER'), { kind: 'human-input', workUnitId: 'a' });
     expect((await store.get('execution-1'))?.coordinatorWakes).toEqual([]);
   }));
 
@@ -2615,7 +2619,7 @@ describe('SquadExecutionService', () => {
     await service.dispatchReady(coordinator);
     replyToSession.mockClear();
     await service.blockWork({ ...coordinator, slotId: 'slot-1', role: 'worker' }, 'a', { id: 'blocker', question: 'Choose?' });
-    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('HUMAN_BLOCKER'));
+    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('HUMAN_BLOCKER'), { kind: 'human-input', workUnitId: 'a' });
     expect((await store.get('execution-1'))?.coordinatorWakes).toEqual([]);
   }));
 
@@ -2638,12 +2642,12 @@ describe('SquadExecutionService', () => {
     replyToSession.mockClear();
     // Coordinator is busy: the wake must NOT be wedged into its TUI, and must stay queued.
     await service.blockWork({ ...coordinator, slotId: 'slot-1', role: 'worker' }, 'a', { id: 'blocker', question: 'Choose?' });
-    expect(replyToSession).not.toHaveBeenCalledWith('coordinator', expect.anything());
+    expect(replyToSession).not.toHaveBeenCalled();
     expect((await store.get('execution-1'))?.coordinatorWakes?.[0]?.message).toContain('HUMAN_BLOCKER');
     // Coordinator returns to rest: the idle-edge retry delivers the queued wake and acks it.
     coordinatorState = 'idle';
     await service.drainCoordinatorWake('project-1', 'execution-1', 'coordinator');
-    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('HUMAN_BLOCKER'));
+    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('HUMAN_BLOCKER'), { kind: 'human-input', workUnitId: 'a' });
     expect((await store.get('execution-1'))?.coordinatorWakes).toEqual([]);
   }));
 
@@ -2682,17 +2686,17 @@ describe('SquadExecutionService', () => {
     const { store, service, replyToSession } = meshlessWakeFixture(filePath, () => now, () => 'unknown');
     await seedCoordinatorSelfHealWake(service, replyToSession);
     // Fresh wake vs an unknown coordinator: held (could be a transient startup `unknown`).
-    expect(replyToSession).not.toHaveBeenCalledWith('coordinator', expect.anything());
+    expect(replyToSession).not.toHaveBeenCalled();
     expect((await store.get('execution-1'))?.coordinatorWakes?.[0]?.message).toContain('SEMANTIC_CONFLICT');
     // Just before the bound: still held.
     now += 19_000;
     await service.drainCoordinatorWake('project-1', 'execution-1', 'coordinator');
-    expect(replyToSession).not.toHaveBeenCalledWith('coordinator', expect.anything());
+    expect(replyToSession).not.toHaveBeenCalled();
     expect((await store.get('execution-1'))?.coordinatorWakes).toHaveLength(1);
     // Past the bound: delivered + acked so the meshless coordinator is never stranded.
     now += 2_000;
     await service.drainCoordinatorWake('project-1', 'execution-1', 'coordinator');
-    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('SEMANTIC_CONFLICT'));
+    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('SEMANTIC_CONFLICT'), { kind: 'coordinator-question', workUnitId: 'a', question: 'Which target file?' });
     expect((await store.get('execution-1'))?.coordinatorWakes).toEqual([]);
   }));
 
@@ -2703,15 +2707,15 @@ describe('SquadExecutionService', () => {
     await seedCoordinatorSelfHealWake(service, replyToSession);
     now += 10 * 60_000; // long past any staleness bound
     await service.drainCoordinatorWake('project-1', 'execution-1', 'coordinator');
-    expect(replyToSession).not.toHaveBeenCalledWith('coordinator', expect.anything());
+    expect(replyToSession).not.toHaveBeenCalled();
     state = 'blocked';
     await service.drainCoordinatorWake('project-1', 'execution-1', 'coordinator');
-    expect(replyToSession).not.toHaveBeenCalledWith('coordinator', expect.anything());
+    expect(replyToSession).not.toHaveBeenCalled();
     expect((await store.get('execution-1'))?.coordinatorWakes).toHaveLength(1);
     // Only a genuinely at-rest coordinator receives the wake (no mid-turn wedge).
     state = 'idle';
     await service.drainCoordinatorWake('project-1', 'execution-1', 'coordinator');
-    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('SEMANTIC_CONFLICT'));
+    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('SEMANTIC_CONFLICT'), { kind: 'coordinator-question', workUnitId: 'a', question: 'Which target file?' });
     expect((await store.get('execution-1'))?.coordinatorWakes).toEqual([]);
   }));
 
@@ -2723,12 +2727,12 @@ describe('SquadExecutionService', () => {
     // Before the bound the poll is a no-op.
     now += 10_000;
     await service.drainPendingCoordinatorWakes();
-    expect(replyToSession).not.toHaveBeenCalledWith('coordinator', expect.anything());
+    expect(replyToSession).not.toHaveBeenCalled();
     expect((await store.get('execution-1'))?.coordinatorWakes).toHaveLength(1);
     // Past the bound the reconcile poll — NOT a raw idle edge — gets the self-heal ask delivered.
     now += 15_000;
     await service.drainPendingCoordinatorWakes();
-    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('SEMANTIC_CONFLICT'));
+    expect(replyToSession).toHaveBeenCalledWith('coordinator', expect.stringContaining('SEMANTIC_CONFLICT'), { kind: 'coordinator-question', workUnitId: 'a', question: 'Which target file?' });
     expect((await store.get('execution-1'))?.coordinatorWakes).toEqual([]);
   }));
 

@@ -15,6 +15,8 @@ import { TIMELINE_WINDOW_SIZE, windowTimelineRows } from './timeline-window.js';
 import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { ExpandableTimelineRow } from './ExpandableTimelineRow.js';
 import { ConversationRow } from './ConversationRow.js';
+import { MODERN_SQUAD_PRIVATE_NAMESPACE } from '@zana-ai/zcc-domain/squad-origin';
+import { SquadNoticeRow } from './SquadNoticeRow.js';
 import { SquadReportRow } from './SquadReportRow.js';
 import { parseSquadReport } from './squad-report.js';
 import { ThreadActivityLabel } from './ThreadActivityLabel.js';
@@ -136,18 +138,18 @@ export function TimelineRows(props: TimelineRowsProps) {
   const renderItems = (slice: readonly ThreadTimelineViewRow[]) =>
     slice.map((row) => {
       const title = titles.get(row.id)!;
-      const report = squadReportForRow(row);
+      const squadRow = renderSquadRow(row, props.projectId);
       return (
         <div
           key={row.id}
-          className={`thread-timeline-item${row.kind === 'conversation' && !report ? ` is-${row.role}` : ''}`}
+          className={`thread-timeline-item${row.kind === 'conversation' && !squadRow ? ` is-${row.role}` : ''}`}
         >
           {unreadRowId === row.id ? (
             <div className="thread-unread-divider" data-testid="thread-unread-divider">
               New
             </div>
           ) : null}
-          {report ? <SquadReportRow id={row.id} projectId={props.projectId} report={report} /> : <TimelineRowView
+          {squadRow ?? <TimelineRowView
             {...rowProps}
             {...(props.botPostActions && row.id.startsWith('bot-post/') && {onFork: undefined, threadId: undefined, includePluginMessageActions: false})}
             row={row}
@@ -188,15 +190,21 @@ export function TimelineRows(props: TimelineRowsProps) {
   return <div ref={windowRef} className="thread-timeline-window">{boundedList}</div>;
 }
 
-function squadReportForRow(row: ThreadTimelineViewRow) {
-  if (row.kind !== 'conversation' || row.role !== 'user' || row.messageSource || row.senderThreadId
+function renderSquadRow(row: ThreadTimelineViewRow, projectId?: string | null) {
+  if (row.kind !== 'conversation' || row.role !== 'user' || row.senderThreadId
     || row.references?.length || row.mentions?.length || row.turnRequest.status === 'rejected'
     || row.turnRequest.status === 'cancelled') return null;
   // The event projection supplies zero counts and empty arrays even for plain text.
   const files = row.attachments;
   if (files && (files.webImages || files.localImages || files.localFiles
     || files.imageUrls?.length || files.localImagePaths?.length || files.localFilePaths?.length)) return null;
-  return parseSquadReport(row.text);
+  const source = row.messageSource;
+  if (source) {
+    return source.pluginId === MODERN_SQUAD_PRIVATE_NAMESPACE && source.kind === 'job' && source.squadNotice
+      ? <SquadNoticeRow id={row.id} notice={source.squadNotice} original={row.text} /> : null;
+  }
+  const report = parseSquadReport(row.text);
+  return report ? <SquadReportRow id={row.id} projectId={projectId} report={report} /> : null;
 }
 
 function TimelineRowView({

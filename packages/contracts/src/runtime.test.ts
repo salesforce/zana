@@ -157,6 +157,14 @@ describe('server runtime contract', () => {
   it('requires correlated delivery and distinguishes admission from completion', () => {
     const delivery = { bindingId: request.id, projectId: 'p', generation: 1, assignmentId: 'a', idempotencyKey: 'i', message: 'work' };
     expect(SquadMemberDeliveryRequestSchema.safeParse(delivery).success).toBe(true);
+    for (const squadNotice of [{ kind: 'human-input', workUnitId: 'a' }, { kind: 'delivery-failed', count: 2 },
+      { kind: 'coordinator-question', workUnitId: 'a', question: 'Which file?' }]) {
+      expect(SquadMemberDeliveryRequestSchema.safeParse({ ...delivery, squadNotice }).success).toBe(true);
+    }
+    for (const squadNotice of [{ kind: 'human-input', workUnitId: '' }, { kind: 'delivery-failed', count: 0 },
+      { kind: 'coordinator-question', workUnitId: 'a', question: 'x'.repeat(2049) }, { kind: 'unknown' }]) {
+      expect(SquadMemberDeliveryRequestSchema.safeParse({ ...delivery, squadNotice }).success).toBe(false);
+    }
     for (const patch of [{ assignmentId: undefined }, { idempotencyKey: '' }, { message: 'x'.repeat(65537) }]) {
       expect(SquadMemberDeliveryRequestSchema.safeParse({ ...delivery, ...patch }).success).toBe(false);
     }
