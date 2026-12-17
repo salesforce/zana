@@ -88,11 +88,11 @@ it('combines availability, marketplace, category and search filters', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
   expect(screen.queryByText('Useful tool')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Filter by marketplace' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Official', exact: true }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Official', exact: true }));
   expect(screen.getByText('No plugins match these filters.')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'All', exact: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Filter by category' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Workflow management', exact: true }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Workflow management', exact: true }));
   expect(screen.getByTestId('plugin-card-Available')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Search plugins'), { target: { value: 'absent' } });
   expect(screen.getByText('No plugins match “absent”.')).toBeTruthy();
