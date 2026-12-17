@@ -111,3 +111,21 @@ it('Linux: a plugin that declares exec gets the four plain stdio entries and no 
   expect(options.stdio).toEqual(['ignore', 'inherit', 'inherit', 'ipc']);
   expect(args).not.toContain('--seccomp');
 });
+
+it('asks an enforced worker for denial reports and records them; an unsandboxed worker is never asked and its reports are ignored', async () => {
+  const spawn = launcher(); const fork = launcher();
+  const sent = vi.spyOn(FakeChild.prototype, 'send');
+  const enforced = createIsolatedPluginRuntime({ ...base, fork: fork as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: { platform: 'darwin', exists: () => true } } });
+  expect(sent.mock.calls[0][0]).toMatchObject({ kind: 'initialize', data: { denialReport: true } });
+  expect(enforced.sandbox.denials).toBeUndefined();
+  state.workers[0].emit('message', { kind: 'denial', op: 'fs.readFile', code: 'EPERM', path: '/secret' });
+  state.workers[0].emit('message', { kind: 'denial', op: 'fs.readFile', code: 'ENOENT', path: '/ignored' });
+  expect(enforced.sandbox.denials).toEqual({ total: 1, samples: [{ op: 'fs.readFile', code: 'EPERM', path: '/secret' }] });
+  await enforced.dispose();
+  const off = createIsolatedPluginRuntime({ ...base, fork: fork as never, spawn: spawn as never });
+  state.workers[1].emit('message', { kind: 'denial', op: 'fs.readFile', code: 'EPERM' });
+  expect(off.sandbox).toEqual({ mode: 'off' });
+  expect(sent.mock.calls[1][0]).not.toHaveProperty('data.denialReport');
+  await off.dispose();
+  sent.mockRestore();
+});

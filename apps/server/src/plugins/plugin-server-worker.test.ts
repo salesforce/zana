@@ -14,6 +14,8 @@ vi.mock('./plugin-worker-bridge.js', () => ({ PEER_WORKER_EXECUTION_TIMEOUT_MS: 
   transport.commitSync = options.commitSync; transport.exitProcess = options.exitProcess; transport.onDeferredFailure = options.onDeferredFailure;
   return { decode: (value: unknown) => value, dispose: transport.dispose, drainDeferred: async () => transport.drain };
 } }));
+const shim = vi.hoisted(() => ({ install: vi.fn<(sink: (denial: { op: string; code: string }) => void) => void>() }));
+vi.mock('./plugin-denial-shim.js', () => ({ installDenialShim: shim.install }));
 import { runPluginWorker } from './plugin-server-worker';
 import type { ProcessPort } from './plugin-process-port';
 
@@ -269,4 +271,19 @@ it('returns a synchronous unsubscribe for peer connection subscriptions and logs
 it('leaves peer connection members alone when the host does not provide them', async () => {
   const f = await fixture(`export default api => { api.rpc.method('has', () => api.sdk?.peers?.connections === undefined); }`, 'mjs', { sdk: {} });
   expect(f.handlers.get('has')!({})).toBe(true);
+});
+
+it('installs the denial shim before the plugin loads only when the host asks, and forwards each denial to the host', async () => {
+  shim.install.mockClear();
+  const quiet = await fixture('export default () => {};');
+  expect(shim.install).not.toHaveBeenCalled();
+  expect(quiet.port.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'denial' }));
+  let installedBeforeLoad = false;
+  shim.install.mockImplementation(() => { installedBeforeLoad = !(globalThis as { __pluginLoaded?: boolean }).__pluginLoaded; });
+  const loud = await fixture('globalThis.__pluginLoaded = true; export default () => {};', 'mjs', {}, { denialReport: true });
+  delete (globalThis as { __pluginLoaded?: boolean }).__pluginLoaded;
+  expect(shim.install).toHaveBeenCalledOnce();
+  expect(installedBeforeLoad).toBe(true);
+  shim.install.mock.calls[0][0]({ op: 'fs.readFile', code: 'EPERM' });
+  expect(loud.port.postMessage).toHaveBeenCalledWith({ kind: 'denial', op: 'fs.readFile', code: 'EPERM' });
 });

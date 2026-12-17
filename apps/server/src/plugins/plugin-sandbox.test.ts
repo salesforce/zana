@@ -452,6 +452,30 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
     } finally { server.close(); }
   });
 
+  // #1214 PR 4: the shim inside a real bubblewrap worker. bubblewrap withholds HOME by not mounting it (ENOENT, not a
+  // denial) and makes the rest of the root read-only (EROFS, a denial).
+  it('the denial shim reports a read-only-root write but not a withheld path', async () => {
+    const dirs = dirsFor();
+    const { transformSync } = await import('esbuild');
+    writeFileSync(join(dirs.root, 'shim.mjs'), transformSync(readFileSync(new URL('./plugin-denial-shim.ts', import.meta.url), 'utf8'), { loader: 'ts', format: 'esm', target: 'node22' }).code);
+    const plan = launch(`import('./shim.mjs').then(async ({ installDenialShim }) => {
+      const fs = require('fs'); const reports = []; const seen = {};
+      installDenialShim((d) => reports.push(d));
+      const t = (key, fn) => { try { fn(); seen[key] = 'ok'; } catch (e) { seen[key] = e.code; } };
+      t('home', () => fs.readFileSync(process.argv[2] + '/secret.txt'));
+      t('root', () => fs.writeFileSync('/usr/zz-plugin', 'x'));
+      try { await fs.promises.writeFile('/usr/zz-plugin2', 'x'); } catch (e) { seen.promise = e.code; }
+      console.log(JSON.stringify({ seen, reports }));
+    });`, [dirs.home, dirs.dataDir], dirs);
+    const run = spawnSync(plan.command, plan.args, { encoding: 'utf8', timeout: 30_000, stdio: seccompStdio(plan, ['pipe', 'pipe', 'pipe']) as never });
+    const { seen, reports } = JSON.parse(run.stdout.trim().split('\n').at(-1)!) as { seen: Record<string, string>; reports: Array<{ op: string; code: string; path?: string }> };
+    expect(seen.home).toBe('ENOENT');
+    expect(['EROFS', 'EACCES', 'EPERM']).toContain(seen.root);
+    expect(reports.map(r => r.op)).toEqual(['fs.writeFileSync', 'fs.promises.writeFile']);
+    expect(reports.map(r => r.path)).toEqual(['/usr/zz-plugin', '/usr/zz-plugin2']);
+    expect(reports.every(r => r.code === seen.root)).toBe(true);
+  });
+
   it('keeps the IPC channel to the parent working through the wrapper', async () => {
     const dirs = dirsFor();
     const plan = launch(`process.send({ hello: 'from worker' }); setTimeout(() => process.exit(0), 50);`, [], dirs);
@@ -629,6 +653,50 @@ describe('swallowed denials under sandbox-exec', () => {
       expect(exit).toEqual({ code: 0, signal: null });
       expect(stdout).toBe('');
       expect(stderr).toBe('');
+    } finally { rmSync(outside, { force: true }); }
+  });
+
+  // #1214 PR 4: the in-worker shim closes the gap above. The same swallowing script, run with the real shim installed
+  // inside the real Seatbelt profile, reports each denial to the host while the plugin still sees (and ignores) EPERM.
+  it('the denial shim reports swallowed denials from a real sandboxed process', async (context) => {
+    if (!available) context.skip();
+    const root = tmp();
+    const home = join(root, 'home'); const pluginRoot = join(home, 'plugin'); const dataDir = join(home, 'data'); const secret = join(home, 'secret.txt');
+    mkdirSync(pluginRoot, { recursive: true }); mkdirSync(dataDir); writeFileSync(secret, 'secret');
+    const outside = join(process.cwd(), `.sandbox-shim-test-${process.pid}`);
+    const shimDir = join(root, 'shim'); mkdirSync(shimDir);
+    const { transformSync } = await import('esbuild');
+    const source = readFileSync(new URL('./plugin-denial-shim.ts', import.meta.url), 'utf8');
+    writeFileSync(join(shimDir, 'shim.mjs'), transformSync(source, { loader: 'ts', format: 'esm', target: 'node22' }).code);
+    const reportFile = join(root, 'report.json');
+    const script = `
+      import { installDenialShim } from ${JSON.stringify(join(shimDir, 'shim.mjs'))};
+      import fs from 'node:fs';
+      const reports = [];
+      installDenialShim((d) => reports.push(d));
+      const seen = {};
+      const swallow = (name, f) => { try { f(); seen[name] = 'ok'; } catch (e) { seen[name] = e.code; } };
+      swallow('read', () => fs.readFileSync(${JSON.stringify(secret)}, 'utf8'));
+      swallow('write', () => fs.writeFileSync(${JSON.stringify(outside)}, 'x'));
+      swallow('missing', () => fs.readFileSync(${JSON.stringify(join(home, 'nope'))}));
+      try { await fs.promises.readFile(${JSON.stringify(secret)}); } catch (e) { seen.promise = e.code; }
+      fs.writeFileSync(${JSON.stringify(reportFile)}, JSON.stringify({ seen, reports }));
+      `;
+    const profile = buildPluginWorkerProfile({ pluginRoot, dataDir, homeDir: home, execPath: process.execPath, readRoots: [shimDir] });
+    const child = spawn(SANDBOX_EXEC, ['-p', profile, process.execPath, '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = ''; child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const exit = await new Promise<number | null>((resolveExit) => child.on('exit', (code) => resolveExit(code)));
+    try {
+      expect(stderr).toBe('');
+      expect(exit).toBe(0);
+      const { seen, reports } = JSON.parse(readFileSync(reportFile, 'utf8')) as { seen: Record<string, string>; reports: Array<{ op: string; code: string; path?: string }> };
+      // The plugin still sees the original errors; ENOENT is not reported.
+      expect(seen).toEqual({ read: 'EPERM', write: 'EPERM', missing: 'ENOENT', promise: 'EPERM' });
+      expect(reports).toEqual([
+        { op: 'fs.readFileSync', code: 'EPERM', path: secret },
+        { op: 'fs.writeFileSync', code: 'EPERM', path: outside },
+        { op: 'fs.promises.readFile', code: 'EPERM', path: secret }
+      ]);
     } finally { rmSync(outside, { force: true }); }
   });
 
