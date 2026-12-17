@@ -516,7 +516,17 @@ test.describe('Modern launcher', () => {
       const completed = reports.filter({ hasText: 'Completed' });
       await expect(completed).toContainText('Atlas site build');
       await expect(window.getByTestId('thread-user-text').filter({ hasText: '[Squad report]' })).toHaveCount(0);
-      await expect(reports.filter({ hasText: /execution\.(respond|snapshot)|Tell the user/ })).toHaveCount(0);
+      // The exact payload is available on demand. A textContent filter also
+      // matches closed details, so check what the reader actually sees.
+      expect((await reports.allInnerTexts()).join('\n')).not.toMatch(/execution\.(respond|snapshot)|Tell the user/);
+      const original = completed.getByText('Original message', { exact: true });
+      const prompt = completed.locator('pre');
+      await expect(prompt).toBeHidden();
+      await original.click();
+      await expect(prompt).toBeVisible();
+      await expect(prompt).toContainText('execution.snapshot');
+      await original.click();
+      await expect(prompt).toBeHidden();
       await completed.getByRole('button', { name: 'View run details' }).click();
       await expect(window.getByRole('region', { name: 'Squad details' }).getByRole('heading', { name: 'Atlas site build' })).toBeVisible();
 
