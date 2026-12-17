@@ -430,7 +430,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
         bullets: [
           '`rpc.method` for renderer calls; `http.route` for authenticated routes (bodies up to 25 MiB).',
           '`realtime.publish` pushes events your UI receives; `storage.kv` persists per-plugin state.',
-          '`process.spawn` starts host-tracked children (no shell, at most 8 live) that are reaped on stop.',
+          '`process.spawn` starts host-tracked children (no shell, at most 8 live) that are reaped on stop. With the plugin sandbox enforced it only starts programs in your `zcc.sandbox` `exec` list, and they run outside the sandbox.',
           '`status.needsConfiguration` marks the plugin until it is set up; `onDispose` runs LIFO teardown.'
         ],
         apiSymbols: ['ZccPluginApi.rpc', 'ZccPluginApi.http', 'ZccPluginApi.realtime', 'ZccPluginApi.storage', 'ZccPluginApi.process']
