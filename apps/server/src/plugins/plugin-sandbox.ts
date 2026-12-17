@@ -13,10 +13,10 @@ import type { PluginSandboxGrants } from '@zana-ai/zcc-domain';
  * States, always visible, never a silent fallback:
  *   - `off`         enforcement was not requested; the worker runs as before.
  *   - `enforced`    the worker runs under the profile below; a denied operation fails with EPERM.
- *   - `unavailable` enforcement was requested on an OS with no backend yet; the worker runs unsandboxed.
+ *   - `unavailable` enforcement was requested on an OS with no backend yet (not Linux or macOS); the worker runs unsandboxed.
  * On macOS, enforcement requested without a usable `sandbox-exec` throws: the plugin is refused (decision D2). On Linux
- * a failed bubblewrap probe reports `unavailable` with the reason and runs the worker unsandboxed (D2: visible
- * unsandboxed state until the probe is proven in CI; the flip to refuse is tracked in #1214).
+ * a failed bubblewrap probe throws the same way, carrying the probe's first stderr line (#1214). Only OSes with no
+ * backend at all (Windows, until S5) report `unavailable` and run unsandboxed.
  *
  * Seatbelt has no log-only mode, so user builds ship with `off`. Enforcement is switched on in a dev and e2e harness
  * (`AppConfig.pluginSandbox`; `e2e/plugin-sandbox-harness.spec.ts`). Denials from `sandbox-exec -p` profiles do not
@@ -325,7 +325,8 @@ export function planPluginWorkerLaunch(options: {
   const platform = options.probe?.platform ?? osPlatform();
   if (platform === 'linux') {
     const found = (options.probe?.bwrap ?? cachedProbeBwrap)();
-    if (!found.ok || !found.path) return { ...plain, state: { mode: 'unavailable', reason: found.reason ?? 'bubblewrap is not usable' } };
+    // Refuse, as on macOS: no unsandboxed fallback once enforcement is requested (#1214).
+    if (!found.ok || !found.path) throw new Error(`Plugin sandbox unavailable: ${found.reason ?? 'bubblewrap is not usable'}. Plugin workers cannot start without a working bubblewrap and unprivileged user namespaces (see the extensions SDK reference, Sandbox grants).`);
     const readRoots = [...options.spec.readRoots ?? [], ...options.resolveReadRoots?.() ?? []];
     const bwrapArgs = buildBwrapArgs({ ...options.spec, readRoots, execPath: options.execPath }, options.probe);
     return { command: found.path, args: [...bwrapArgs, '--', plain.command, ...plain.args], state: { mode: 'enforced' } };

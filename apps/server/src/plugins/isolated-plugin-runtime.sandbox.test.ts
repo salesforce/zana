@@ -54,6 +54,13 @@ it('runs unsandboxed with a visible reason where the OS has no sandbox yet', asy
   await runtime.dispose();
 });
 
+it('refuses to start, spawning nothing, when Linux bubblewrap is unusable', () => {
+  const fork = launcher(); const spawn = launcher();
+  expect(() => createIsolatedPluginRuntime({ ...base, fork: fork as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: { platform: 'linux', bwrap: () => ({ ok: false, reason: 'bwrap: denied' }) } } })).toThrow('bwrap: denied');
+  expect(fork).not.toHaveBeenCalled();
+  expect(spawn).not.toHaveBeenCalled();
+});
+
 it('refuses to start, spawning nothing, when macOS has no sandbox-exec', () => {
   const fork = launcher(); const spawn = launcher();
   expect(() => createIsolatedPluginRuntime({ ...base, fork: fork as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: { platform: 'darwin', exists: () => false } } })).toThrow('Plugin sandbox unavailable');

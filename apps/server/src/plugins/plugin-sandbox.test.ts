@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
   SANDBOX_EXEC, workerRuntimeReadRoots
@@ -109,7 +109,7 @@ describe('availability and launch plan', () => {
     const resolveReadRoots = () => { calls++; return ['/extra/root']; };
     planPluginWorkerLaunch({ ...base, enforce: false, resolveReadRoots });
     planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'win32' } });
-    planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'linux', bwrap: () => ({ ok: false, reason: 'no userns' }) } });
+    expect(() => planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'linux', bwrap: () => ({ ok: false, reason: 'no userns' }) } })).toThrow('no userns');
     expect(() => planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'darwin', exists: () => false } })).toThrow();
     expect(calls).toBe(0);
     const plan = planPluginWorkerLaunch({ ...base, enforce: true, resolveReadRoots, probe: { platform: 'darwin', exists: () => true } });
@@ -156,6 +156,31 @@ describe.runIf(process.platform === 'darwin' && existsSync(SANDBOX_EXEC))('enfor
       });
       expect(existsSync(outside)).toBe(false);
     } finally { rmSync(outside, { force: true }); }
+  });
+
+  it('cannot read or rewrite the config file that holds pluginSandbox (server data dir is a deny root)', () => {
+    const root = tmp();
+    const home = join(root, 'home'); const pluginRoot = join(home, 'plugin'); const dataDir = join(home, 'data');
+    // Outside the temp scratch the profile leaves writable, like the real data dir under the user's home.
+    const serverData = join(process.cwd(), `.sandbox-test-cfg-${process.pid}`);
+    mkdirSync(pluginRoot, { recursive: true }); mkdirSync(dataDir); mkdirSync(serverData, { recursive: true });
+    const config = join(serverData, 'config.json');
+    writeFileSync(config, '{"pluginSandbox":"enforce"}');
+    const script = `
+      const fs = require('fs');
+      const t = (f) => { try { return f() ?? 'ok'; } catch (e) { return e.code || 'ERR'; } };
+      console.log(JSON.stringify({
+        read: t(() => fs.readFileSync(${JSON.stringify(config)}, 'utf8')),
+        write: t(() => fs.writeFileSync(${JSON.stringify(config)}, '{"pluginSandbox":"off"}')),
+        replace: t(() => { fs.writeFileSync(${JSON.stringify(config + '.tmp')}, '{}'); fs.renameSync(${JSON.stringify(config + '.tmp')}, ${JSON.stringify(config)}); })
+      }));`;
+    const profile = buildPluginWorkerProfile({ pluginRoot, dataDir, homeDir: home, execPath: process.execPath, readRoots: [], denyReadRoots: [serverData] });
+    const run = spawnSync(SANDBOX_EXEC, ['-p', profile, process.execPath, '-e', script], { encoding: 'utf8' });
+    try {
+      expect(run.status, run.stderr).toBe(0);
+      expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ read: 'EPERM', write: 'EPERM', replace: 'EPERM' });
+      expect(readFileSync(config, 'utf8')).toBe('{"pluginSandbox":"enforce"}');
+    } finally { rmSync(serverData, { recursive: true, force: true }); }
   });
 
   it('does not deny anything without the wrapper', () => {
@@ -217,18 +242,23 @@ describe('bubblewrap launch plan', () => {
   const base = { execPath: '/rt/node', execArgv: ['--max-old-space-size=384'], entry: '/w/worker.js', entryArgs: ['--flag'], spec: { pluginRoot: '/p/root', dataDir: '/p/data', homeDir: '/h' } };
   const probe = { platform: 'linux' as const, exists: () => false };
 
-  it('reports the probe reason and runs the worker unsandboxed when bubblewrap cannot start', () => {
-    const plan = planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: false, reason: 'bwrap: No permissions to create a new namespace' }) } });
-    expect(plan).toEqual({ command: '/rt/node', args: ['--max-old-space-size=384', '/w/worker.js', '--flag'], state: { mode: 'unavailable', reason: 'bwrap: No permissions to create a new namespace' } });
+  it('refuses with the probe reason when bubblewrap cannot start', () => {
+    expect(() => planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: false, reason: 'bwrap: No permissions to create a new namespace' }) } }))
+      .toThrow('Plugin sandbox unavailable: bwrap: No permissions to create a new namespace');
   });
 
   it('gives a reason even when the probe omitted one', () => {
-    const plan = planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: false }) } });
-    expect(plan.state).toEqual({ mode: 'unavailable', reason: 'bubblewrap is not usable' });
+    expect(() => planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: false }) } })).toThrow('bubblewrap is not usable');
   });
 
-  it('treats an ok probe with no binary path as unavailable', () => {
-    expect(planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: true }) } }).state.mode).toBe('unavailable');
+  it('refuses an ok probe with no binary path', () => {
+    expect(() => planPluginWorkerLaunch({ ...base, enforce: true, probe: { ...probe, bwrap: () => ({ ok: true }) } })).toThrow('Plugin sandbox unavailable');
+  });
+
+  it('does not probe or refuse when enforcement is off', () => {
+    const bwrap = vi.fn(() => ({ ok: false }));
+    expect(planPluginWorkerLaunch({ ...base, enforce: false, probe: { ...probe, bwrap } }).state).toEqual({ mode: 'off' });
+    expect(bwrap).not.toHaveBeenCalled();
   });
 
   it('wraps the worker in bwrap with the probed path and puts the worker command after --', () => {
@@ -243,9 +273,10 @@ describe('bubblewrap launch plan', () => {
 
   it('runs the real probe once per process when none is injected', () => {
     resetBwrapProbeCache();
-    const first = planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'linux' } });
-    const second = planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'linux' } });
-    expect(['enforced', 'unavailable']).toContain(first.state.mode);
+    const run = () => { try { return planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'linux' } }); } catch (error) { return (error as Error).message; } };
+    const first = run();
+    const second = run();
+    expect(typeof first === 'string' ? first : first.state.mode).toMatch(/enforced|Plugin sandbox unavailable/);
     expect(second).toEqual(first);
     resetBwrapProbeCache();
   });
