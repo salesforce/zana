@@ -92,7 +92,7 @@ export function createIsolatedPluginRuntime(options: {
   };
   const workerStdio: ['ignore', 'inherit', 'inherit', 'ipc'] = ['ignore', 'inherit', 'inherit', 'ipc'];
   // macOS: a refused sandbox throws before anything is spawned, so no slot is taken and the plugin fails visibly (D2).
-  // Linux: an unusable bwrap reports `unavailable` and the worker starts unsandboxed through the fork path (#1214).
+  // Linux: an unusable bwrap throws the same way (#1214). Only an OS with no backend (Windows) starts unsandboxed via fork.
   const launch = planPluginWorkerLaunch({
     enforce: options.sandbox?.enforce === true,
     execPath: process.execPath, execArgv, entry, entryArgs: [PLUGIN_WORKER_PROCESS_FLAG],
