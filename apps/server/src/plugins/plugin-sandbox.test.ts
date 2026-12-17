@@ -1,10 +1,11 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache,
+  ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
@@ -313,6 +314,46 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
     expect(existsSync(join(dirs.dataDir, 'ok'))).toBe(true);
   });
 
+  it('enforces declared grants: granted read and write binds, hidden rest, deny roots, and net on or off', async () => {
+    const dirs = dirsFor();
+    const zcc = tmp();
+    const [read, write, other] = ['gr', 'gw', 'other'].map((name) => { const dir = join(dirs.home, name); mkdirSync(dir); return dir; });
+    writeFileSync(join(read, 'r.txt'), 'r'); writeFileSync(join(other, 'o.txt'), 'o'); writeFileSync(join(zcc, 'auth.json'), 'z');
+    const server = createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    const script = `const fs = require('fs'), net = require('net'); const out = {};
+      const t = (key, fn) => { try { out[key] = fn(); } catch (e) { out[key] = e.code; } };
+      t('read', () => fs.readFileSync(${JSON.stringify(join(read, 'r.txt'))}, 'utf8'));
+      t('other', () => fs.readFileSync(${JSON.stringify(join(other, 'o.txt'))}, 'utf8'));
+      t('write', () => { fs.writeFileSync(${JSON.stringify(join(write, 'w'))}, 'x'); return 'ok'; });
+      t('writeOther', () => { fs.writeFileSync(${JSON.stringify(join(other, 'w'))}, 'x'); return 'ok'; });
+      t('deny', () => fs.readFileSync(${JSON.stringify(join(zcc, 'auth.json'))}, 'utf8'));
+      const done = () => { console.log(JSON.stringify(out)); process.exit(0); };
+      const socket = net.connect(Number(process.argv[2]), '127.0.0.1');
+      socket.on('connect', () => { out.net = 'connected'; done(); }); socket.on('error', (e) => { out.net = e.code; done(); });`;
+    const run = (network: boolean) => {
+      const grants = resolveSandboxGrants({ fs: { read: [read], write: [write] }, net: network }, { homeDir: dirs.home, denyReadRoots: [zcc] });
+      writeFileSync(join(dirs.root, 'worker.js'), script);
+      const plan = planPluginWorkerLaunch({
+        enforce: true, execPath: process.execPath, execArgv: [], entry: join(dirs.root, 'worker.js'), entryArgs: [String(port)],
+        spec: { pluginRoot: dirs.root, dataDir: dirs.dataDir, homeDir: dirs.home, denyReadRoots: [zcc], grants }, resolveReadRoots: () => [dirs.root]
+      });
+      return new Promise<Record<string, string>>((resolve, reject) => {
+        let stdout = '';
+        const child = spawn(plan.command, plan.args, { stdio: ['ignore', 'pipe', 'inherit'] });
+        child.stdout.on('data', (chunk) => { stdout += chunk; });
+        child.once('error', reject);
+        child.once('exit', () => resolve(JSON.parse(stdout.trim().split('\n').at(-1)!)));
+      });
+    };
+    try {
+      expect(await run(false)).toEqual({ read: 'r', other: 'ENOENT', write: 'ok', writeOther: 'ENOENT', deny: 'ENOENT', net: 'ECONNREFUSED' });
+      expect((await run(true)).net).toBe('connected');
+      expect(existsSync(join(write, 'w'))).toBe(true);
+    } finally { server.close(); }
+  });
+
   it('keeps the IPC channel to the parent working through the wrapper', async () => {
     const dirs = dirsFor();
     const plan = launch(`process.send({ hello: 'from worker' }); setTimeout(() => process.exit(0), 50);`, [], dirs);
@@ -340,5 +381,221 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
     const stopped = readFileSync(beat, 'utf8');
     await sleep(500);
     expect(readFileSync(beat, 'utf8')).toBe(stopped);
+  });
+});
+
+// H7 S4: declared `zcc.sandbox` grants.
+describe.skipIf(process.platform === 'win32')('resolveSandboxGrants', () => {
+  const base = { homeDir: '/h', denyReadRoots: ['/h/.zcc'], exists: (path: string) => path === '/usr/bin/gh' || path === '/opt/x/tool' };
+  it('expands ~/, makes a write root readable too, and defaults net to false', () => {
+    const grants = resolveSandboxGrants({ fs: { read: ['~/.config/gh'], write: ['~/.codex'] } }, base);
+    expect(grants.readRoots).toEqual(['/h/.config/gh', '/h/.codex']);
+    expect(grants.writeRoots).toEqual(['/h/.codex']);
+    expect(grants.network).toBe(false);
+    expect(grants.dropped).toEqual([]);
+  });
+  it('keeps net only when declared true', () => {
+    expect(resolveSandboxGrants({ net: true }, base).network).toBe(true);
+  });
+  it('refuses relative and .. paths, the root, HOME, a parent of HOME, and anything overlapping a deny root', () => {
+    const grants = resolveSandboxGrants({ fs: { read: ['rel', '/a/../etc', '/', '~', '/h/.zcc/token', '/h'], write: ['/'] } }, base);
+    expect(grants.readRoots).toEqual([]);
+    expect(grants.writeRoots).toEqual([]);
+    expect(grants.dropped).toHaveLength(7);
+    expect(grants.dropped.join('\n')).toContain('protected root');
+    expect(grants.dropped.join('\n')).toContain('too broad');
+  });
+  it('refuses a parent of a deny root', () => {
+    expect(resolveSandboxGrants({ fs: { read: ['/h/.zcc/..'] } }, base).dropped).toHaveLength(1);
+    expect(resolveSandboxGrants({ fs: { read: ['/h/.zcc'] } }, { ...base, homeDir: '/x' }).dropped[0]).toContain('protected root');
+  });
+  it('de-duplicates roots', () => {
+    expect(resolveSandboxGrants({ fs: { read: ['/opt/a', '/opt/a'] } }, base).readRoots).toEqual(['/opt/a']);
+  });
+  it('resolves a bare name through PATH and an absolute path as given, and drops what it cannot find or a relative path', () => {
+    const grants = resolveSandboxGrants({ exec: ['gh', '/opt/x/tool', 'missing', './rel'] }, { ...base, pathEnv: '/bin:/usr/bin' });
+    expect(grants.execPaths).toEqual(['/usr/bin/gh', '/opt/x/tool']);
+    expect(grants.dropped.some((d) => d.startsWith('missing:'))).toBe(true);
+    expect(grants.dropped.some((d) => d.startsWith('./rel:'))).toBe(true);
+  });
+  it('reads PATH from the process when none is given', () => {
+    expect(resolveSandboxGrants({ exec: ['node'] }, { homeDir: '/h', exists: (p) => p.endsWith('/node') }).execPaths).toHaveLength(1);
+    expect(resolveSandboxGrants({}, { homeDir: '/h' })).toMatchObject({ readRoots: [], execPaths: [], network: false });
+  });
+  it('uses the real home and filesystem by default', () => {
+    expect(resolveSandboxGrants({ fs: { read: [process.execPath] } }).readRoots).toHaveLength(1);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('grants in profiles', () => {
+  const grants = { readRoots: ['/h/.codex'], writeRoots: ['/h/.codex'], execPaths: ['/usr/bin/gh'], network: false, dropped: [] };
+  it('seatbelt: allows granted reads, writes and exec, keeps fork on, and denies IP network', () => {
+    const lines = buildPluginWorkerProfile({ ...spec, grants }).split('\n');
+    expect(lines).toContain('(allow file-read-data (subpath "/h/.codex"))');
+    expect(lines).toContain('(allow file-write* (subpath "/h/.codex"))');
+    expect(lines).toContain('(allow process-exec* (literal "/usr/bin/gh"))');
+    expect(lines).not.toContain('(deny process-fork)');
+    expect(lines).toContain('(deny network-outbound (remote ip))');
+    expect(lines.indexOf('(allow file-write* (subpath "/h/.codex"))')).toBeGreaterThan(lines.indexOf('(deny file-write*)'));
+    expect(lines.indexOf('(allow process-exec* (literal "/usr/bin/gh"))')).toBeGreaterThan(lines.indexOf('(deny process-exec*)'));
+  });
+  it('seatbelt: net true leaves the network open; no grants keeps the old profile', () => {
+    expect(buildPluginWorkerProfile({ ...spec, grants: { ...grants, network: true } })).not.toContain('network');
+    const plain = buildPluginWorkerProfile(spec);
+    expect(plain).not.toContain('network');
+    expect(plain).toContain('(deny process-fork)');
+  });
+  it('bubblewrap: binds read roots, binds write roots writable last-but-data, and unshares the network', () => {
+    const exists = () => true;
+    const args = buildBwrapArgs({ ...spec, grants }, { exists, isDirectory: () => true });
+    expect(args).toContain('--unshare-net');
+    const ro = args.findIndex((a, i) => a === '--ro-bind-try' && args[i + 1] === '/h/.codex');
+    const rw = args.findIndex((a, i) => a === '--bind-try' && args[i + 1] === '/h/.codex');
+    expect(ro).toBeGreaterThan(-1);
+    expect(rw).toBeGreaterThan(ro);
+    expect(buildBwrapArgs({ ...spec, grants: { ...grants, network: true } }, { exists, isDirectory: () => true })).not.toContain('--unshare-net');
+    expect(buildBwrapArgs(spec, { exists, isDirectory: () => true })).not.toContain('--unshare-net');
+  });
+});
+
+describe.runIf(process.platform === 'darwin' && existsSync(SANDBOX_EXEC))('granted access under sandbox-exec', () => {
+  it('lets a granted executable run and write a granted dir, and still denies the rest', () => {
+    const root = tmp();
+    const home = join(root, 'home'); const pluginRoot = join(home, 'plugin'); const dataDir = join(home, 'data'); const granted = join(home, 'granted');
+    for (const dir of [pluginRoot, dataDir, granted]) mkdirSync(dir, { recursive: true });
+    // Outside the scratch roots (the tmp dir is writable by design), so the denial is about the grant.
+    const outside = join(process.cwd(), `.sandbox-grant-test-${process.pid}`);
+    const grants = resolveSandboxGrants({ fs: { write: [granted] }, exec: ['/bin/echo'] }, { homeDir: home });
+    const script = `
+      const fs = require('fs'), cp = require('child_process');
+      const t = (f) => { try { return f() ?? 'ok'; } catch (e) { return e.code || 'ERR'; } };
+      console.log(JSON.stringify({
+        echo: t(() => cp.execFileSync('/bin/echo', ['hi']).toString().trim()),
+        cat: t(() => cp.execFileSync('/bin/cat', ['/dev/null']).toString()),
+        writeGranted: t(() => fs.writeFileSync(${JSON.stringify(join(granted, 'w.txt'))}, 'x')),
+        writeOther: t(() => fs.writeFileSync(${JSON.stringify(outside)}, 'x'))
+      }));`;
+    const profile = buildPluginWorkerProfile({ pluginRoot, dataDir, homeDir: home, execPath: process.execPath, readRoots: [], grants });
+    const run = spawnSync(SANDBOX_EXEC, ['-p', profile, process.execPath, '-e', script], { encoding: 'utf8' });
+    try {
+      expect(run.status, run.stderr).toBe(0);
+      expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ echo: 'hi', cat: 'EPERM', writeGranted: 'ok', writeOther: 'EPERM' });
+    } finally { rmSync(outside, { force: true }); }
+  });
+});
+
+// Characterisation of today's behaviour, not a requirement. Skipped only when sandbox-exec is absent (non-macOS).
+describe('swallowed denials under sandbox-exec', () => {
+  const available = process.platform === 'darwin' && existsSync(SANDBOX_EXEC);
+
+  // Plan item 7 (detecting swallowed denials): this documents the gap that detection has to close. A plugin that catches
+  // every error sees EPERM, carries on and exits 0; nothing in the exit status, stdout or stderr tells the host.
+  it('swallowed denial is invisible to the host today', async (context) => {
+    if (!available) context.skip();
+    const root = tmp();
+    const home = join(root, 'home'); const pluginRoot = join(home, 'plugin'); const dataDir = join(home, 'data'); const secret = join(home, 'secret.txt');
+    mkdirSync(pluginRoot, { recursive: true }); mkdirSync(dataDir); writeFileSync(secret, 'secret');
+    const outside = join(process.cwd(), `.sandbox-swallow-test-${process.pid}`);
+    const sock = join(root, 's.sock');
+    const listener = createServer((conn) => conn.end()); // unix socket reachable from the host: only the sandbox stops the connect
+    await new Promise<void>((done) => listener.listen(sock, done));
+    // Worker-like: every failure is caught and ignored; no log line, no rethrow, no non-zero exit.
+    const script = `
+      const fs = require('fs'), cp = require('child_process'), net = require('net');
+      const seen = {};
+      const swallow = (name, f) => { try { f(); seen[name] = 'ok'; } catch (e) { seen[name] = e.code || String(e); } };
+      swallow('read', () => fs.readFileSync(${JSON.stringify(secret)}, 'utf8'));
+      swallow('write', () => fs.writeFileSync(${JSON.stringify(outside)}, 'x'));
+      swallow('exec', () => cp.execFileSync('/bin/echo', ['hi']));
+      const done = () => { require('fs').writeSync(3, JSON.stringify(seen)); };
+      const c = net.connect(${JSON.stringify(sock)});
+      c.on('connect', () => { seen.connect = 'ok'; c.destroy(); done(); });
+      c.on('error', (e) => { seen.connect = e.code || String(e); done(); });
+      `;
+    const profile = buildPluginWorkerProfile({ pluginRoot, dataDir, homeDir: home, execPath: process.execPath, readRoots: [] });
+    const probeFile = join(root, 'seen.json');
+    const wrapped = script.replace("require('fs').writeSync(3, JSON.stringify(seen))", `require('fs').writeFileSync(${JSON.stringify(probeFile)}, JSON.stringify(seen))`);
+    const child = spawn(SANDBOX_EXEC, ['-p', profile, process.execPath, '-e', wrapped], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = ''; let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; }); child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit) => child.on('exit', (code, signal) => resolveExit({ code, signal })));
+    listener.close();
+    try {
+      // The operations really were denied (the sandbox did its job) ...
+      const seen = JSON.parse(readFileSync(probeFile, 'utf8')) as Record<string, string>;
+      expect(seen).toEqual({ read: 'EPERM', write: 'EPERM', exec: 'EPERM', connect: seen.connect });
+      // ... a unix-socket connect outside the allowed roots is not part of today's profile: network stays open, so it succeeds.
+      expect(seen.connect).toBe('ok');
+      expect(existsSync(outside)).toBe(false);
+      // ... and the host sees nothing: clean exit, no signal, empty stdout and stderr.
+      expect(exit).toEqual({ code: 0, signal: null });
+      expect(stdout).toBe('');
+      expect(stderr).toBe('');
+    } finally { rmSync(outside, { force: true }); }
+  });
+
+  // Plan item 8 (herdr design): herdr-preview declares an exception-only block, which keeps this legacy profile (no grants).
+  // These are the things it does today that the legacy profile denies if enforcement were switched on for it.
+  it('legacy profile denies exec under HOME and ~/.config / ~/.local/state writes, allows /tmp scratch, and does NOT block a HOME unix-socket connect', async (context) => {
+    if (!available) context.skip();
+    const realHome = canonicalPath(homedir());
+    const probeDir = realpathSync(mkdtempSync(join(realHome, '.zcc-s4-probe-')));
+    dirs.push(probeDir);
+    const bin = join(probeDir, 'bin'); mkdirSync(bin);
+    // Stand-ins for herdr, a python3 shim (pyenv-style) and pi, located under HOME like a user-chosen install.
+    for (const name of ['herdr', 'python3', 'pi']) { writeFileSync(join(bin, name), '#!/bin/sh\necho stub\n'); chmodSync(join(bin, name), 0o755); }
+    const sock = join(probeDir, 'herdr.sock');
+    const listener = createServer((conn) => conn.end());
+    await new Promise<void>((done) => listener.listen(sock, done));
+    const configFile = join(realHome, '.config', `.zcc-s4-probe-${process.pid}`);
+    const stateFile = join(realHome, '.local', 'state', `.zcc-s4-probe-${process.pid}`);
+    const scratch = join(tmp(), 'scratch.txt');
+    const dataDir = join(tmp(), 'data'); mkdirSync(dataDir);
+    const script = `
+      const fs = require('fs'), cp = require('child_process'), net = require('net');
+      const t = (f) => { try { f(); return 'ok'; } catch (e) { return (e.code || 'ERR') + ': ' + e.message.split('\\n')[0]; } };
+      const out = {};
+      for (const name of ['herdr', 'python3', 'pi']) out['exec ' + name] = t(() => cp.execFileSync(${JSON.stringify(bin)} + '/' + name));
+      out.writeConfig = t(() => fs.writeFileSync(${JSON.stringify(configFile)}, 'x'));
+      out.writeState = t(() => fs.writeFileSync(${JSON.stringify(stateFile)}, 'x'));
+      out.writeTmp = t(() => fs.writeFileSync(${JSON.stringify(scratch)}, 'x'));
+      const c = net.connect(${JSON.stringify(sock)});
+      c.on('connect', () => { out.connect = 'ok'; c.destroy(); fs.writeFileSync(${JSON.stringify(join(dataDir, 'out.json'))}, JSON.stringify(out)); });
+      c.on('error', (e) => { out.connect = (e.code || 'ERR') + ': ' + e.message; fs.writeFileSync(${JSON.stringify(join(dataDir, 'out.json'))}, JSON.stringify(out)); });`;
+    // The runtime lives under HOME (nvm); its install dir is a read root, as the real launcher adds the runtime's roots.
+    const profile = buildPluginWorkerProfile({ pluginRoot: probeDir, dataDir, homeDir: realHome, execPath: process.execPath, readRoots: [join(process.execPath, '..', '..')] });
+    const run = spawnSync(SANDBOX_EXEC, ['-p', profile, process.execPath, '-e', script], { encoding: 'utf8' });
+    listener.close();
+    try {
+      expect(run.status, run.stderr).toBe(0);
+      const out = JSON.parse(readFileSync(join(dataDir, 'out.json'), 'utf8')) as Record<string, string>;
+      for (const name of ['herdr', 'python3', 'pi']) expect(out[`exec ${name}`], name).toMatch(/^EPERM/);
+      expect(out.writeConfig).toMatch(/^EPERM/);
+      expect(out.writeState).toMatch(/^EPERM/);
+      expect(out.writeTmp).toBe('ok');
+      // Observed on macOS: network stays open in the legacy profile and the HOME read deny does not cover connect(2), so the socket works.
+      expect(out.connect).toBe('ok');
+      console.info('herdr-shape observations', JSON.stringify(out));
+    } finally { rmSync(configFile, { force: true }); rmSync(stateFile, { force: true }); }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('sandbox access description', () => {
+  it('tells grants from an exception-only block', () => {
+    expect(declaresSandboxGrants(undefined)).toBe(false);
+    expect(declaresSandboxGrants({ exception: 'why' })).toBe(false);
+    for (const block of [{ fs: {} }, { net: false }, { netHosts: ['a.example'] }, { exec: ['gh'] }, { env: ['X'] }, { envFrom: [{ name: 'X', command: 'gh' }] }]) expect(declaresSandboxGrants(block)).toBe(true);
+  });
+  it('lists what was declared and what the launcher refuses, never silently', () => {
+    const access = describeSandboxAccess({ fs: { read: ['~/.config/gh', '/'], write: ['~/.codex'] }, net: true, netHosts: ['api.github.com'], exec: ['gh'], env: ['GH_HOST'] }, ['/srv/zcc']);
+    expect(access).toMatchObject({ fsRead: ['~/.config/gh', '/'], fsWrite: ['~/.codex'], net: true, netHosts: ['api.github.com'], exec: ['gh'], env: ['GH_HOST'], declaresGrants: true });
+    expect(access.dropped.some((entry) => entry.startsWith('/:'))).toBe(true);
+    expect(access).not.toHaveProperty('exception');
+  });
+  it('passes an exception through and defaults net to false', () => {
+    expect(describeSandboxAccess({ fs: { read: ['~/.config/gh'] }, exec: ['gh'] }, [], 'win32').dropped).toEqual([]);
+    expect(describeSandboxAccess({ exception: 'Runs a downloaded binary' }, [])).toEqual({
+      declaresGrants: false, fsRead: [], fsWrite: [], net: false, netHosts: [], exec: [], env: [], envFrom: [], exception: 'Runs a downloaded binary', dropped: []
+    });
   });
 });

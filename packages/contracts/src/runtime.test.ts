@@ -362,6 +362,30 @@ describe('PluginAppSnapshotSchema sandbox state', () => {
   });
 });
 
+describe('PluginAppSnapshotSchema sandbox access', () => {
+  const base = {
+    id: 'sample', name: 'Sample', description: '', icon: 'Puzzle', enabled: true,
+    provenance: 'direct', status: 'running', appUrl: null
+  };
+  const access = { fsRead: ['~/.config/gh'], fsWrite: [], net: true, netHosts: ['api.github.com'], exec: ['gh'], env: [], declaresGrants: true, dropped: [] };
+  it('is optional and accepts the declared grants with an exception and refusals', () => {
+    expect(PluginAppSnapshotSchema.safeParse(base).success).toBe(true);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: access }).success).toBe(true);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, exception: 'why', dropped: ['/: too broad'] } }).success).toBe(true);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, envFrom: ['GH_TOKEN <- gh auth token'] } }).success).toBe(true);
+    const longest = `${'N'.repeat(64)} <- ${'c'.repeat(64)} ${Array.from({ length: 8 }, () => 'a'.repeat(200)).join(' ')}`;
+    expect(longest.length).toBeGreaterThan(512);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, envFrom: [longest] } }).success).toBe(true);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, envFrom: Array.from({ length: 9 }, () => 'A <- b') } }).success).toBe(false);
+  });
+  it('rejects a missing field, an extra key and an oversized list', () => {
+    const { declaresGrants: _omit, ...missing } = access;
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: missing }).success).toBe(false);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, extra: 1 } }).success).toBe(false);
+    expect(PluginAppSnapshotSchema.safeParse({ ...base, sandboxAccess: { ...access, exec: Array.from({ length: 33 }, (_, i) => `b${i}`) } }).success).toBe(false);
+  });
+});
+
 describe('PluginAppSnapshotSchema peers flag', () => {
   const base = {
     id: 'sample', name: 'Sample', description: '', icon: 'Puzzle', enabled: true,

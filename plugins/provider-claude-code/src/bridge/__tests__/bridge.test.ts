@@ -7248,6 +7248,32 @@ describe("thread/name/set", () => {
     }
   });
 
+  it("filters the offline rename env and tells the thread which variables were withheld", async () => {
+    const saved = process.env.ZANA_RENAME_TEST_TOKEN;
+    process.env.ZANA_RENAME_TEST_TOKEN = "rename-secret-value";
+    const bridge = createBridgeJsonRpcTestHarness(handleLine);
+    try {
+      for (const id of [3, 4]) {
+        const response = await renameRequest(bridge, id, { threadId: "thread-unattached", title: "Plain title" });
+        expect(response.result).toEqual({ ok: true });
+      }
+      const call = renameSessionMock.mock.calls[0]![0] as { env: NodeJS.ProcessEnv };
+      expect(call.env.ZANA_RENAME_TEST_TOKEN).toBeUndefined();
+      const warnings = bridge.messages
+        .filter((m) => m.method === "thread/delta")
+        .map((m) => m.params as unknown as { threadId: string; deltas: Array<{ kind: string; details: string }> })
+        .filter((p) => p.threadId === "thread-unattached")
+        .flatMap((p) => p.deltas)
+        .filter((d) => d.kind === "provider.warning");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]!.details).toContain("ZANA_RENAME_TEST_TOKEN");
+      expect(JSON.stringify(bridge.messages)).not.toContain("rename-secret-value");
+    } finally {
+      if (saved === undefined) delete process.env.ZANA_RENAME_TEST_TOKEN; else process.env.ZANA_RENAME_TEST_TOKEN = saved;
+      bridge.restore();
+    }
+  });
+
   it("renames the transcript of a session whose query was released", async () => {
     vi.useFakeTimers();
     const bridge = createBridgeJsonRpcTestHarness(handleLine);
@@ -7318,6 +7344,7 @@ describe("thread/name/set", () => {
       expect(renameSessionMock).toHaveBeenCalledExactlyOnceWith({
         sessionId: providerThreadId,
         title: "Tester: smoke",
+        env: expect.any(Object),
       });
       expect(response.result).toEqual({ ok: true });
     } finally {

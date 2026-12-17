@@ -57,7 +57,8 @@ describe('session move dialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(api.move).toHaveBeenCalledExactlyOnceWith('t1', { projectId: 'p2', expectedProjectId: 'p1', stop: false });
     expect(useThreads.getState().threads[0]?.projectId).toBe('p2');
-    expect(screen.getByTestId('path').textContent).toBe('/projects/p2/threads/t1');
+    // The route change lands after the dialog closes; wait for it instead of reading it synchronously.
+    await waitFor(() => expect(screen.getByTestId('path').textContent).toBe('/projects/p2/threads/t1'));
     expect(useUi.getState().projectExpanded.p2).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(api.move).toHaveBeenCalledTimes(2));

@@ -39,6 +39,9 @@
     "host": "./src/host.ts",
     "extra": {
       "threadProvider": true
+    },
+    "sandbox": {
+      "exception": "Runs the Claude CLI and its installer or updater; needs its home config and network, and receives a filtered environment (its own ANTHROPIC_*/CLAUDE_*/cloud-auth variables, PATH, proxy and locale) rather than every variable."
     }
   }
 }

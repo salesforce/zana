@@ -3,12 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "zcc": ">=2.7.0", "zccPluginSdk": ">=0.1.0" },
+  "engines": {
+    "zcc": ">=2.7.0",
+    "zccPluginSdk": ">=0.1.0"
+  },
   "zcc": {
     "name": "Zana Google Connector",
     "description": "Authorize Google Calendar for your agenda and agents.",
-    "branding": { "icon": "CalendarDays" },
+    "branding": {
+      "icon": "CalendarDays"
+    },
     "server": "./server.mjs",
-    "app": "./app.js"
+    "app": "./app.js",
+    "sandbox": {
+      "exception": "Reads the loopback port and token the desktop app writes to google-calendar-desktop.json in the Zana data directory, which the sandbox protects, then calls that loopback address."
+    }
   }
 }

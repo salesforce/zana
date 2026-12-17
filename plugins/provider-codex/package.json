@@ -40,6 +40,9 @@
     "host": "./src/native-host.ts",
     "extra": {
       "threadProvider": true
+    },
+    "sandbox": {
+      "exception": "Runs the Codex CLI and its updater; reads your Codex login from ~/.codex/auth.json and sends it only to chatgpt.com and api.openai.com to call OpenAI as you."
     }
   }
 }

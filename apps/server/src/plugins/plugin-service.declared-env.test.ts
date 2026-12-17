@@ -10,13 +10,13 @@ const roots: string[] = [];
 const services: ReturnType<typeof createPluginService>[] = [];
 function root() { const dir = mkdtempSync(join(tmpdir(), 'declared-env-')); roots.push(dir); return dir; }
 /** A plugin whose manifest declares `serverEnv` and whose worker reports what it can see. */
-function plugin(dir: string, id: string) {
+function plugin(dir: string, id: string, sandbox?: unknown) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({
     name: `zcc-plugin-${id}`, version: '1.0.0', engines: { zcc: '>=1.0.0', zccPluginSdk: '>=0.1.0' },
-    zcc: { name: id, description: 'Declared env fixture', branding: { icon: 'Puzzle' }, server: './server.mjs', extra: { serverEnv: [DECLARED, 'ZCC_HOST_ENROLL_TOKEN'] } }
+    zcc: { name: id, description: 'Declared env fixture', branding: { icon: 'Puzzle' }, server: './server.mjs', extra: { serverEnv: [DECLARED, 'ZCC_HOST_ENROLL_TOKEN'] }, ...(sandbox ? { sandbox } : {}) }
   }));
-  writeFileSync(join(dir, 'server.mjs'), `export default zcc => { zcc.rpc.method('env', async () => ({ declared: process.env.${DECLARED} ?? null, token: process.env.ZCC_HOST_ENROLL_TOKEN ?? null })); };`);
+  writeFileSync(join(dir, 'server.mjs'), `export default zcc => { zcc.rpc.method('env', async () => ({ declared: process.env.${DECLARED} ?? null, token: process.env.ZCC_HOST_ENROLL_TOKEN ?? null, filled: process.env.ZCC_TEST_FILLED ?? null })); };`);
   return dir;
 }
 async function seed(dataDir: string, dir: string, sourceKind: PluginSourceKind) {
@@ -42,7 +42,7 @@ describe('declared worker environment through PluginService', () => {
     plugin(join(bundled, 'tasks'), 'tasks');
     const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
     await subject.install('builtin:tasks', { enable: true });
-    await expect(subject.callRpc('tasks', 'env', {})).resolves.toEqual({ declared: 'declared-value', token: null });
+    await expect(subject.callRpc('tasks', 'env', {})).resolves.toEqual({ declared: 'declared-value', token: null, filled: null });
   });
 
   it('ignores the same declaration from a user-added (non-builtin) plugin', async () => {
@@ -50,6 +50,23 @@ describe('declared worker environment through PluginService', () => {
     await seed(dataDir, plugin(root(), 'tasks'), 'git');
     const subject = createPluginService({ dataDir, bundledRoot: root() }); services.push(subject);
     await subject.start();
-    await expect(subject.callRpc('tasks', 'env', {})).resolves.toEqual({ declared: null, token: null });
+    await expect(subject.callRpc('tasks', 'env', {})).resolves.toEqual({ declared: null, token: null, filled: null });
+  });
+
+  const fill = { envFrom: [{ name: 'ZCC_TEST_FILLED', command: 'echo', args: ['filled-by-host'] }] };
+  it('fills envFrom for a bundled plugin by running the command in the host', async () => {
+    const dataDir = root(), bundled = root();
+    plugin(join(bundled, 'tasks'), 'tasks', fill);
+    const subject = createPluginService({ dataDir, bundledRoot: bundled }); services.push(subject);
+    await subject.install('builtin:tasks', { enable: true });
+    await expect(subject.callRpc('tasks', 'env', {})).resolves.toMatchObject({ filled: 'filled-by-host' });
+  });
+
+  it('ignores envFrom from a user-added plugin', async () => {
+    const dataDir = root();
+    await seed(dataDir, plugin(root(), 'tasks', fill), 'git');
+    const subject = createPluginService({ dataDir, bundledRoot: root() }); services.push(subject);
+    await subject.start();
+    await expect(subject.callRpc('tasks', 'env', {})).resolves.toMatchObject({ filled: null });
   });
 });

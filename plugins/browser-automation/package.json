@@ -19,7 +19,10 @@
     "app": "./app.tsx",
     "skills": [
       "skills"
-    ]
+    ],
+    "sandbox": {
+      "exception": "Installs a pinned npm package, runs its binary, and launches Chrome; no fixed file or network profile fits."
+    }
   },
   "scripts": {
     "build": "zcc plugin build",

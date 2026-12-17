@@ -18,7 +18,13 @@
       "icon": "Bot"
     },
     "server": "./server.ts",
-    "app": "./app.tsx"
+    "app": "./app.tsx",
+    "sandbox": {
+      "net": true,
+      "netHosts": [
+        "api.coinbase.com"
+      ]
+    }
   },
   "dependencies": {
     "croner": "^10.0.1"

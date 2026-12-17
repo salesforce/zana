@@ -88,6 +88,13 @@ it('with declaredEnv the worker gets exactly the declared names, and still never
     keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
   }
 });
+it('with resolvedEnv the worker gets the host-filled values, never a denylisted name', async () => {
+  const f = await fixture(`export default async api => { api.rpc.method('env', async () => ({ ...process.env })); }`, { resolvedEnv: { ZCC_TEST_RESOLVED_VAR: 'resolved-value', ZCC_HOST_ENROLL_TOKEN: 'secret-value-0123456789' } });
+  await f.runtime.started;
+  const seen = await f.rpc.get('env')!({}) as Record<string, string>;
+  expect(seen.ZCC_TEST_RESOLVED_VAR).toBe('resolved-value');
+  expect(seen.ZCC_HOST_ENROLL_TOKEN).toBeUndefined();
+});
 it('bounds synchronous factory and top-level import CPU work without blocking the server', async () => {
   let ticks = 0; const timer = setInterval(() => ticks++, 10);
   try {
@@ -253,7 +260,9 @@ it('interrupts endless synchronous commit off server thread and rolls back', asy
   try { expect(db.prepare('SELECT value FROM receipts').all()).toEqual([]); } finally { db.close(); }
   expect(Date.now() - started).toBeLessThan(PEER_WORKER_COMMIT_TIMEOUT_MS);
   await expect(f.pairs.revoke('pair')).resolves.toBeUndefined();
-});
+  // The endless loop is only cut by the worker's vm timeout (PEER_WORKER_EXECUTION_TIMEOUT_MS = 8 s), so the
+  // work is inherently > vitest's 5 s default (apps/server config sets none); 30 s leaves load headroom.
+}, 30_000);
 
 // V8 coverage instrumentation inflates worker heap use for 24MiB payloads; the uninstrumented run and
 // uninstrumented CI/release runs and e2e/peer-data-boundary exercise this same fence.

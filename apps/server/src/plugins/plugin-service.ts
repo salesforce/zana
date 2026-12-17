@@ -9,7 +9,8 @@ import { resolveZccDataDir } from '@zana-ai/zcc-host-daemon/host-config';
 import { fileURLToPath } from 'node:url';
 import { scanPluginFiles } from './plugin-file-scan.js';
 import { createIsolatedPluginRuntime } from './isolated-plugin-runtime.js';
-import type { PluginSandboxState } from './plugin-sandbox.js';
+import { formatFinding, scanPluginSource, undeclaredFindings } from './plugin-source-scan.js';
+import { declaresSandboxGrants, describeSandboxAccess, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
 import { canonicalPluginPath, createPluginActivationStore, type PluginActivationJournal } from './plugin-activation-store.js';
 import { marketplaceInstallSpec, type MarketplaceEntry } from './marketplace.js';
 import {
@@ -48,6 +49,7 @@ import {
   type ParsedPluginSource,
   type PluginMcpServerContribution,
   type PluginManifest,
+  type PluginSandboxGrants,
   marketplaceCatalogFreshness,
   marketplaceCatalogNeedsAutoRefresh
 } from '@zana-ai/zcc-domain';
@@ -70,6 +72,7 @@ import {
 import { createStarterEvaluator, type ConversationStarterRow } from './plugin-starters.js';
 import { callPluginHostRpc, disposePluginHostWorkers } from './plugin-host-rpc.js';
 import { parseDeclaredEnvNames } from './plugin-env.js';
+import { resolvePluginEnvFrom } from './plugin-env-from.js';
 import { parseRemoteEnvironmentNames } from '../services/hosts/remote-environment.js';
 import { PluginHostArtifactRegistry } from './plugin-host-artifact-registry.js';
 import { loadPluginHostArtifactSnapshot } from './plugin-host-artifact.js';
@@ -357,6 +360,7 @@ export interface PluginUiSnapshot {
   statusDetail: string | null;
   /** Worker sandbox state (H7); absent when the plugin has no running server worker. */
   sandbox?: PluginSandboxState;
+  sandboxAccess?: import('@zana-ai/zcc-domain/product').PluginAppEntry['sandboxAccess'];
   cliNames: string[];
   availableVersion?: string;
   updateCheck?: import('@zana-ai/zcc-domain/product').PluginUpdateStatus;
@@ -390,6 +394,7 @@ export function toPluginAppSnapshot(row: PluginUiSnapshot) {
     status: row.status,
     statusDetail: row.statusDetail,
     ...(row.sandbox ? { sandbox: row.sandbox } : {}),
+    ...(row.sandboxAccess ? { sandboxAccess: row.sandboxAccess } : {}),
     appUrl: row.appUrl,
     ...(row.hasSettings !== undefined ? { hasSettings: row.hasSettings } : {}),
     ...(row.sourceRecovery ? { sourceRecovery: row.sourceRecovery } : {}),
@@ -1797,6 +1802,8 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     let serverEntry = row.serverEntry;
     let remoteEnvironmentNames: string[] = [];
     let declaredEnv: string[] = [];
+    let sandboxGrants: PluginSandboxGrants | undefined;
+    let resolvedEnv: Record<string, string> = {};
     let promptAccess = false;
     let toolPolicyTimeoutMs = clampToolPolicyHandlerMs(undefined);
     let toolResults: 'preview' | undefined;
@@ -1809,7 +1816,14 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (manifest.serverEntry) serverEntry = manifest.serverEntry;
       remoteEnvironmentNames = parseRemoteEnvironmentNames(manifest.extra);
       // Bundled plugins are reviewed in this repository; a user-added plugin cannot widen its own environment.
-      if (row.sourceKind === 'builtin') declaredEnv = parseDeclaredEnvNames(manifest.extra);
+      if (row.sourceKind === 'builtin') declaredEnv = [...new Set([...parseDeclaredEnvNames(manifest.extra), ...parseDeclaredEnvNames({ serverEnv: manifest.sandbox?.env })])];
+      sandboxGrants = manifest.sandbox;
+      // Bundled plugins only. The host runs each fixed command outside the sandbox so the worker never needs the keychain.
+      if (row.sourceKind === 'builtin' && manifest.sandbox?.envFrom?.length) {
+        const filled = await resolvePluginEnvFrom(manifest.sandbox.envFrom);
+        resolvedEnv = filled.env;
+        for (const reason of filled.skipped) console.warn(`[plugins] ${row.id}: envFrom skipped, ${reason}`);
+      }
     } catch {
       hostEntry = null;
     }
@@ -1957,7 +1971,8 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
           ...(opts.productContext?.origins?.serverPort ? { localHttpBase: `http://127.0.0.1:${opts.productContext.origins.serverPort}/api/v1/plugins/${encodeURIComponent(row.id)}/http` } : {}),
           legacyEnv: legacyEnvFor(row),
           declaredEnv,
-          sandbox: sandboxFor(row),
+          resolvedEnv,
+          sandbox: sandboxFor(row, sandboxGrants),
           onFailure: error => {
             const transaction = activating.get(row.id);
             if (transaction) { transaction.failure = error; return; }
@@ -2343,6 +2358,23 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     return materialize({ kind: 'git', url: git.url, spec, selector }, { kind: 'git', url: git.url, selector, subdir: git.subdir });
   }
 
+  /**
+   * H7 S6: refuse a local folder whose server code uses exec, fs, net, dynamic code or native addons its `zcc.sandbox` block does not declare.
+   * A plugin with no block keeps the legacy profile and is not checked here (enforcement is off by default and an existing local
+   * plugin must still install); `pnpm lint:plugin-sandbox` holds repository plugins to the stricter bar.
+   */
+  async function assertSourceWithinGrants(path: string): Promise<void> {
+    const rootDir = resolve(path);
+    if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) return; // materialize reports the bad path
+    const sandbox = loadManifestFromDir(rootDir).sandbox;
+    if (sandbox === undefined) return;
+    const undeclared = undeclaredFindings(await scanPluginSource(rootDir, sandbox));
+    if (undeclared.length === 0) return;
+    const shown = undeclared.slice(0, 20).map((finding) => `  ${formatFinding(finding)}`).join('\n');
+    const more = undeclared.length > 20 ? `\n  ... and ${undeclared.length - 20} more` : '';
+    throw new Error(`Plugin source uses access its zcc.sandbox block does not declare (${undeclared.length}):\n${shown}${more}\nDeclare it in package.json "zcc.sandbox" or remove it.`);
+  }
+
   async function installParsed(
     source: ParsedPluginSource,
     enable: boolean,
@@ -2624,6 +2656,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       let peers = false;
       let toolPolicyTimeoutMs: number | undefined;
       let themes: PluginThemeSnapshot[] = [];
+      let sandboxAccess: PluginUiSnapshot['sandboxAccess'];
       let name = row.name;
       let description = row.description;
       let icon = row.icon;
@@ -2636,6 +2669,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         extra = manifest.extra;
         projectTab = manifest.projectTab;
         peers = manifest.peers;
+        if (manifest.sandbox) sandboxAccess = describeSandboxAccess(manifest.sandbox, sandboxDenyRoots());
         if (manifest.toolPolicy === true) toolPolicyTimeoutMs = manifest.toolPolicyTimeoutMs;
         mcpServers = manifest.mcpServers.map((server) => ({
           name: server.name,
@@ -2692,6 +2726,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         themes,
         statusDetail,
         ...(sandboxStates.has(row.id) ? { sandbox: sandboxStates.get(row.id)! } : {}),
+        ...(sandboxAccess ? { sandboxAccess } : {}),
         cliNames: live.get(row.id)?.handle?.cli.registration
           ? [live.get(row.id)!.handle!.cli.registration!.name]
           : [],
@@ -2895,13 +2930,14 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   const legacyEnvFor = (row: { sourceKind?: string }) => opts.getAppConfig?.().pluginLegacyEnv === true && row.sourceKind !== 'builtin';
   // H7 S2: dev and e2e harness only. The state is kept per plugin and published on the app snapshot.
   const sandboxStates = new Map<string, PluginSandboxState>();
-  const sandboxFor = (row: { id: string; rootDir: string }) => {
-    const env = process.env;
+  const sandboxDenyRoots = () => [process.env.ZCC_DATA_DIR, process.env.ZCC_CENTER_DIR].filter((value): value is string => typeof value === 'string' && value !== '');
+  const sandboxFor = (row: { id: string; rootDir: string }, declared?: PluginSandboxGrants) => {
+    const denyReadRoots = sandboxDenyRoots();
     return {
       enforce: opts.getAppConfig?.().pluginSandbox === 'enforce',
       spec: {
-        pluginRoot: row.rootDir, dataDir: join(kvRoot, row.id),
-        denyReadRoots: [env.ZCC_DATA_DIR, env.ZCC_CENTER_DIR].filter((value): value is string => typeof value === 'string' && value !== '')
+        pluginRoot: row.rootDir, dataDir: join(kvRoot, row.id), denyReadRoots,
+        ...(declaresSandboxGrants(declared) ? { grants: resolveSandboxGrants(declared, { denyReadRoots }) } : {})
       }
     };
   };
@@ -3122,6 +3158,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       if (!(parsed.kind === 'path' && isShippedPluginPath(parsed.path))) {
         assertInstallAllowed(installRequestFor(parsed.kind), installPolicy());
       }
+      if (parsed.kind === 'path' && !isShippedPluginPath(parsed.path)) await assertSourceWithinGrants(parsed.path);
       const row = await installParsed(parsed, options?.enable !== false);
       if (started) startBuiltinSourceWatchers();
       await emitAppsChanged();

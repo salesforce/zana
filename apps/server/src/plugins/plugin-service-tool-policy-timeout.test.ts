@@ -94,7 +94,9 @@ describe('per-plugin tool policy timeout', () => {
     const service = await setup([['patient', sleepThenAllow(8_500), 9_000]]);
     const { pending } = await decideWithin(service, 8_600);
     await expect(pending).resolves.toEqual({ action: 'allow' });
-  });
+    // The handler runs in the plugin worker on real timers (only this process's clock is faked), so it
+    // needs 8.5 s of wall time; vitest's 5 s default (apps/server config) cannot cover it.
+  }, 30_000);
 
   it('denies a default-timeout plugin that answers after 5 s', async () => {
     const service = await setup([['late', sleepThenAllow(6_000)]]);
