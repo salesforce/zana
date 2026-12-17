@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  TASK_PRIORITIES,
-  TASK_STATUSES,
   type Task,
   type TaskPriority,
   type TaskStatus,
@@ -26,13 +24,15 @@ import {
   DialogTitle,
 } from "../../vendor/shared-ui/components/ui/dialog";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../../vendor/shared-ui/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "../../vendor/shared-ui/components/ui/popover";
+  ProjectPicklist,
+  StatusPicklist,
+  PriorityPicklist,
+} from "../../components/task-picklists.js";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../vendor/shared-ui/components/ui/popover";
 import {
   Command,
   CommandEmpty,
@@ -41,11 +41,10 @@ import {
   CommandItem,
   CommandList,
 } from "../../vendor/shared-ui/components/ui/command";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+import { Button } from "../../components/button.js";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import { cn } from "../../vendor/shared-ui/lib/utils";
 import { CheckboxField, DEFAULT_COLOR } from "./shared.js";
-import { PRIORITY_LABELS, STATUS_LABELS } from "../list/lib.js";
 
 const CHIP_TRIGGER =
   "h-7 w-auto gap-1.5 rounded-md px-2 text-xs text-muted-foreground";
@@ -243,7 +242,11 @@ export function NewTaskDialog({
       <DialogContent
         className="max-w-xl gap-0 p-0"
         onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          if (
+            !event.defaultPrevented &&
+            event.key === "Enter" &&
+            (event.metaKey || event.ctrlKey)
+          ) {
             event.preventDefault();
             void submit();
           }
@@ -347,61 +350,22 @@ export function NewTaskDialog({
             createdTask && "hidden",
           )}
         >
-          <Select
-            value={effectiveProjectId ?? undefined}
-            onValueChange={changeProject}
-          >
-            <SelectTrigger
-              aria-label="Project"
-              className={cn(CHIP_TRIGGER, "max-w-44")}
-            >
-              <SelectValue placeholder="Project" />
-            </SelectTrigger>
-            <SelectContent>
-              {projectList.map((entry) => (
-                <SelectItem key={entry.id} value={entry.id}>
-                  <span className="flex items-center gap-2">
-                    <span
-                      aria-hidden
-                      className="size-2.5 rounded-sm"
-                      style={{ backgroundColor: entry.color }}
-                    />
-                    {entry.name}
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
+          <ProjectPicklist
+            projects={projectList}
+            value={effectiveProjectId ?? ""}
+            onChange={changeProject}
+            className="tasks-compact-field max-w-44"
+          />
+          <StatusPicklist
             value={status}
-            onValueChange={(value) => setStatus(value as TaskStatus)}
-          >
-            <SelectTrigger aria-label="Status" className={CHIP_TRIGGER}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {TASK_STATUSES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {STATUS_LABELS[value]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
+            onChange={setStatus}
+            className="tasks-compact-field"
+          />
+          <PriorityPicklist
             value={priority}
-            onValueChange={(value) => setPriority(value as TaskPriority)}
-          >
-            <SelectTrigger aria-label="Priority" className={CHIP_TRIGGER}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {TASK_PRIORITIES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {PRIORITY_LABELS[value]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onChange={setPriority}
+            className="tasks-compact-field"
+          />
           <Popover>
             <PopoverTrigger asChild>
               <Button

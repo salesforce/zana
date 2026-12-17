@@ -27,6 +27,8 @@
   --color-border-hairline: var(--border);
   --color-surface-recessed-solid: var(--bg-input, var(--bg-panel));
   --color-surface-selected: color-mix(in srgb, var(--accent) 14%, transparent);
+  --color-timeline-accent: var(--accent-blue);
+  --color-warning: var(--warning, #d4a72c);
   --color-attention: var(--warning, #d4a72c);
   --color-success: var(--success, #3fb950);
   --color-pr-merged: #a371f7;
@@ -34,9 +36,31 @@
 }
 .bb-tasks, [data-bb-plugin='tasks'] { font-size: 13px; color: var(--text-primary); --background: var(--bg-panel); --popover: var(--bg-elevated); --radius: .5rem; }
 :where(.bb-tasks, [data-bb-plugin='tasks'], .bb-tasks *, [data-bb-plugin='tasks'] *) { box-sizing: border-box; border-color: var(--border); border-style: solid; border-width: 0; }
-:where(.bb-tasks, [data-bb-plugin='tasks']) :where(button, input, select, textarea) { font: inherit; color: inherit; }
+:where(.bb-tasks, [data-bb-plugin='tasks']) :where(button, input, textarea) { font: inherit; color: inherit; }
 :where(.bb-tasks, [data-bb-plugin='tasks']) :where(button) { background-color: transparent; cursor: pointer; }
-:where(.bb-tasks, [data-bb-plugin='tasks']) :where(select) { background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px; }
+/* Use host action and field styles, including in task dialogs. */
+.btn.tasks-button { justify-content: center; white-space: nowrap; }
+.btn.tasks-button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.btn.tasks-button.ghost:not(:hover) { background: transparent; }
+.btn.tasks-button.ghost[aria-pressed="true"] { background: var(--bg-hover); color: var(--accent-blue); }
+.btn.tasks-button-icon { padding: 0; }
+.btn.tasks-button svg { flex-shrink: 0; }
+.btn.tasks-dispatch-main { border-radius: 6px 0 0 6px; }
+.btn.tasks-dispatch-toggle { padding-inline: 7px; border-radius: 0 6px 6px 0; border-left-color: color-mix(in srgb, white 30%, transparent); }
+.launch-model-picker-trigger { gap: 7px; min-height: 30px; }
+.launch-model-picker-trigger:hover:not(:disabled) { background: var(--bg-hover); }
+.launch-model-picker-trigger > span:not([aria-hidden]) { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.launch-model-picker-trigger > svg { flex-shrink: 0; }
+.launch-model-picker-trigger.tasks-compact-field { width: auto; }
+
+/* Picklists position against the viewport. A transformed dialog would shift the menu twice. */
+[data-bb-plugin="tasks"][role="dialog"].fixed.grid {
+  inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 24px);
+  translate: none; overflow-y: auto;
+}
+[data-bb-plugin="tasks"][data-persistent-drawer-content]:has(> .launch-model-picker-menu) {
+  transform: none !important; will-change: auto !important;
+}
 :where(.bb-tasks, [data-bb-plugin='tasks']) .ProseMirror { outline: none; min-height: 5rem; }
 :where(.bb-tasks, [data-bb-plugin='tasks']) .ProseMirror p { margin: .5em 0; }
 :where(.bb-tasks, [data-bb-plugin='tasks']) .ProseMirror ul { list-style: disc; padding-left: 1.5em; }
@@ -83,7 +107,7 @@
   .tasks-mobile-sheet-footer { flex-shrink: 0; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
   .tasks-mobile-sheet-footer button { width: 100%; min-height: 48px; border-radius: 12px; background: var(--accent-blue, var(--accent)); color: white; font-size: 16px; }
   .tasks-mobile-sheet nav button { min-height: 44px; height: auto; padding-top: 8px; padding-bottom: 8px; }
-  .tasks-mobile-sheet input, .tasks-mobile-sheet select { font-size: 16px; }
+  .tasks-mobile-sheet input, .tasks-mobile-sheet .launch-model-picker-trigger { font-size: 16px; }
   .tasks-mobile-sheet .tasks-project-search { display: flex; flex-shrink: 0; padding: 12px 16px; }
   .tasks-project-search input { min-height: 48px; width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-input); }
   .tasks-mobile-filters { display: flex; flex-direction: column; gap: 24px; padding: 16px; }
@@ -93,7 +117,7 @@
   .tasks-filter-options label { display: flex; align-items: center; gap: 8px; min-height: 44px; overflow-wrap: anywhere; font-size: 14px; }
   .tasks-filter-options input { width: 20px; height: 20px; flex-shrink: 0; }
   .tasks-mobile-sort { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
-  .tasks-mobile-sort select { min-height: 48px; padding: 8px 10px; width: 100%; }
+  .tasks-mobile-sort .launch-model-picker-trigger { min-height: 48px; padding: 8px 10px; width: 100%; }
   .tasks-detail { padding: 0; background: var(--bg-panel); }
   .tasks-detail-surface { border: 0; border-radius: 0; box-shadow: none; }
   .tasks-detail-main { padding: 20px 16px 32px; }

@@ -15,7 +15,7 @@ import {
   TextItalicIcon,
 } from "@hugeicons/core-free-icons";
 import type { SuggestionProps } from "@tiptap/suggestion";
-import { Button } from "../vendor/shared-ui/components/ui/button";
+import { Button } from "../components/button.js";
 import { usePointerCoarse } from "../vendor/shared-ui/components/ui/hooks/use-pointer-coarse";
 import { cn } from "../vendor/shared-ui/lib/utils";
 import {

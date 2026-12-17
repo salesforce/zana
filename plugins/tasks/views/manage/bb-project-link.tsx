@@ -1,11 +1,5 @@
 import type { BbProjectOption } from "../../shared/contract.js";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../../vendor/shared-ui/components/ui/select";
+import { TaskPicklist } from "../../components/task-picklists.js";
 
 const NO_LINK = "__none__";
 
@@ -13,42 +7,41 @@ export function BbProjectLinkPicker({
   value,
   onChange,
   bbProjects,
+  disabled,
   noneLabel = "Not linked",
 }: {
   value: string | null;
   onChange: (value: string | null) => void;
   bbProjects: readonly BbProjectOption[];
+  disabled?: boolean;
   noneLabel?: string;
 }) {
-  const unavailableSelection =
-    value !== null && !bbProjects.some((project) => project.id === value)
-      ? value
-      : null;
+  const selected = bbProjects.find((project) => project.id === value);
+  const unavailableSelection = selected ? null : value;
   return (
-    <Select
+    <TaskPicklist
+      ariaLabel="Linked Zana project"
+      disabled={disabled}
+      title={selected?.name ?? value ?? noneLabel}
+      searchPlaceholder="Search projects…"
       value={value ?? NO_LINK}
-      onValueChange={(next) => onChange(next === NO_LINK ? null : next)}
-    >
-      <SelectTrigger aria-label="Linked Zana project" className="h-8">
-        <SelectValue>
-          {bbProjects.find((project) => project.id === value)?.name ??
-            unavailableSelection ??
-            noneLabel}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={NO_LINK}>{noneLabel}</SelectItem>
-        {unavailableSelection !== null ? (
-          <SelectItem value={unavailableSelection}>
-            Unavailable · {unavailableSelection}
-          </SelectItem>
-        ) : null}
-        {bbProjects.map((project) => (
-          <SelectItem key={project.id} value={project.id}>
-            {project.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      onChange={(next) => onChange(next === NO_LINK ? null : next)}
+      options={[
+        { value: NO_LINK, label: noneLabel },
+        ...(unavailableSelection === null
+          ? []
+          : [
+              {
+                value: unavailableSelection,
+                label: `Unavailable · ${unavailableSelection}`,
+                compactLabel: unavailableSelection,
+              },
+            ]),
+        ...bbProjects.map((project) => ({
+          value: project.id,
+          label: project.name,
+        })),
+      ]}
+    />
   );
 }

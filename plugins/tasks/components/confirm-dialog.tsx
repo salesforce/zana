@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Button } from "../vendor/shared-ui/components/ui/button";
+import { Button } from "./button.js";
 import {
   Dialog,
   DialogContent,

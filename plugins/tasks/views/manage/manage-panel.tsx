@@ -10,14 +10,16 @@ import {
   useTasksRpc,
 } from "../../shell/data.js";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../../vendor/shared-ui/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../vendor/shared-ui/components/ui/tabs";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+  ProjectPicklist,
+  TaskPicklist,
+} from "../../components/task-picklists.js";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "../../vendor/shared-ui/components/ui/tabs";
+import { Button } from "../../components/button.js";
 import { Input } from "../../vendor/shared-ui/components/ui/input";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import { ConfirmDialog } from "../../components/confirm-dialog.js";
@@ -138,31 +140,15 @@ function LabelsSection() {
 
   return (
     <div className="space-y-3">
-      <Select
-        value={projectId ?? undefined}
-        onValueChange={(value) => {
+      <ProjectPicklist
+        projects={projectList}
+        value={projectId ?? ""}
+        className="max-w-56"
+        onChange={(value) => {
           setSelectedProjectId(value);
           setEditingId(null);
         }}
-      >
-        <SelectTrigger aria-label="Project" className="h-8 w-56">
-          <SelectValue placeholder="Project" />
-        </SelectTrigger>
-        <SelectContent>
-          {projectList.map((project) => (
-            <SelectItem key={project.id} value={project.id}>
-              <span className="flex items-center gap-2">
-                <span
-                  aria-hidden
-                  className="size-2.5 rounded-sm"
-                  style={{ backgroundColor: project.color }}
-                />
-                {project.name}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      />
       <div className="divide-y divide-border-hairline rounded-md border border-border">
         {(labels.data ?? []).map((label) => (
           <div key={label.id} className="px-3 py-2">
@@ -472,27 +458,21 @@ function FolderRow({
       ) : (
         <>
           <span className="flex-1 truncate text-sm">{folder.name}</span>
-          <Select
+          <TaskPicklist
+            ariaLabel={`Parent of ${folder.name}`}
+            className="max-w-40"
             value={folder.parentFolderId ?? ROOT_PARENT}
-            onValueChange={(value) =>
+            onChange={(value) =>
               void onMove(value === ROOT_PARENT ? null : value)
             }
-          >
-            <SelectTrigger
-              aria-label={`Parent of ${folder.name}`}
-              className="h-7 w-40 text-xs text-muted-foreground"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ROOT_PARENT}>Top level</SelectItem>
-              {parentOptions.map((parent) => (
-                <SelectItem key={parent.id} value={parent.id}>
-                  {parent.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            options={[
+              { value: ROOT_PARENT, label: "Top level" },
+              ...parentOptions.map((parent) => ({
+                value: parent.id,
+                label: parent.name,
+              })),
+            ]}
+          />
           <Button
             size="icon"
             variant="ghost"
