@@ -17,6 +17,7 @@ import {
   agentViewTerminals,
   usePersonas
 } from '@/store';
+import { isModernSquadThread } from '@/lib/squad-transport';
 import { useThreads } from '@/thread-store';
 import { useEnsureThreads } from '@/hooks/useEnsureThreads';
 import { threadIdFromPath } from '@/lib/route-paths';
@@ -80,6 +81,19 @@ export function mergeExecutionsPage(
   const freshIds = new Set(freshFirstPage.map((e) => e.executionId));
   const survivingOld = prev.filter((e) => !freshIds.has(e.executionId));
   return [...freshFirstPage, ...survivingOld];
+}
+
+type ExecutionPage = { executions: ExecutionBoardProjection[]; hasMore: boolean };
+// Keep only the first page per registered project for this desktop connection.
+// Pagination and unsuccessful reads are local to the mounted board.
+const recentPages = new WeakMap<object, Map<string, ExecutionPage>>();
+
+function withoutRun(pages: Map<string, ExecutionPage>, executionId: string) {
+  for (const [id, page] of pages) {
+    const executions = page.executions.filter(row => row.executionId !== executionId);
+    if (executions.length !== page.executions.length) pages.set(id, { ...page, executions });
+  }
+  return pages;
 }
 
 function groupSessionIdsByProject(cards: AgentCard[]): Map<string, string[]> {
@@ -151,10 +165,15 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   // Durable Job Team executions surfaced on the board. In project scope they're
   // scoped to one project (with `before`-paginated Load more); in global scope
   // they're the flattened union across every project.
-  const [executions, setExecutions] = useState<ExecutionBoardProjection[]>([]);
+  const board = hasDesktopBridge() ? window.cc.executionBoard : undefined;
+  const [initialPages] = useState(() => new Map(board && recentPages.get(board)));
+  const [pages, setPages] = useState(new Map<string, ExecutionPage>());
+  const targets = useMemo(() => scopedProject ? [scopedProject.id] : projects.map(p => p.id), [scopedProject, projects]);
+  const executions = useMemo(() => targets.flatMap(id => (pages.get(id) ?? initialPages.get(id))?.executions ?? []),
+    [targets, pages, initialPages]);
   const executionRevision = useRef(0);
   const personas = usePersonas((s) => s.personas);
-  const [hasMoreExecutions, setHasMoreExecutions] = useState(false);
+  const hasMoreExecutions = !!scopedProject && !!pages.get(scopedProject.id)?.hasMore;
   const [loadingMore, setLoadingMore] = useState(false);
   const [selectedExecution, setSelectedExecution] = useState<{ projectId: string; executionId: string } | null>(null);
 
@@ -190,7 +209,9 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
 
   const handleRunClosed = (executionId: string) => {
     executionRevision.current++;
-    setExecutions((current) => current.filter((execution) => execution.executionId !== executionId));
+    const cached = board && recentPages.get(board);
+    if (cached) withoutRun(cached, executionId);
+    setPages(current => withoutRun(new Map([...initialPages, ...current]), executionId));
     setSelectedExecution((current) => (current?.executionId === executionId ? null : current));
   };
 
@@ -205,12 +226,10 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
       const oldest = executions[executions.length - 1].createdAt;
       const next = await window.cc.executionBoard.listProject(scopedProject.id, oldest);
       if (revision !== executionRevision.current) return;
-      setExecutions((prev) => {
-        const existing = new Set(prev.map((e) => e.executionId));
-        const added = next.executions.filter((e) => !existing.has(e.executionId));
-        return [...prev, ...added];
-      });
-      setHasMoreExecutions(next.hasMore);
+      setPages(prev => new Map(prev).set(scopedProject.id, {
+        executions: mergeExecutionsPage(next.executions, prev.get(scopedProject.id)?.executions ?? []),
+        hasMore: next.hasMore
+      }));
     } finally {
       setLoadingMore(false);
     }
@@ -219,44 +238,49 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   useEffect(() => {
     // Durable execution-board queries are currently an Electron capability.
     // Browser/mobile fleet cards already come from the product HTTP stores.
-    if (!hasDesktopBridge()) return;
+    if (!board) return;
+    const cache = recentPages.get(board) ?? new Map<string, ExecutionPage>();
+    recentPages.set(board, cache);
+    const registered = new Set(projects.map(project => project.id));
+    for (const id of cache.keys()) if (!registered.has(id)) cache.delete(id);
     let cancelled = false;
-    // Single-flight guard: an interval tick that fires while the previous
-    // refresh is still in flight is skipped rather than starting an
-    // overlapping request (which could otherwise apply a stale response after
-    // a newer one, or double up on unhandled rejections).
-    let inFlight = false;
-    const refresh = async () => {
-      if (inFlight) return;
-      inFlight = true;
-      const revision = executionRevision.current;
-      try {
-        if (scopedProject) {
-          const next = await window.cc.executionBoard.listProject(scopedProject.id);
+    // Poll independently so a slow or unavailable Project never holds up the others.
+    const refreshers = targets.map(id => {
+      let inFlight = false;
+      return async () => {
+        if (inFlight) return;
+        inFlight = true;
+        const revision = executionRevision.current;
+        try {
+          const next = await board.listProject(id);
           if (cancelled || revision !== executionRevision.current) return;
-          setExecutions((prev) => mergeExecutionsPage(prev, next.executions));
-          setHasMoreExecutions(next.hasMore);
-        } else {
-          const lists = await Promise.all(
-            projects.map((project) => window.cc.executionBoard.listProject(project.id))
-          );
-          if (!cancelled && revision === executionRevision.current) setExecutions(lists.flatMap((list) => list.executions));
+          cache.set(id, next);
+          setPages(prev => {
+            const prior = prev.get(id);
+            const page = scopedProject && prior && next.hasMore
+              ? { ...next, executions: mergeExecutionsPage(prior.executions, next.executions) }
+              : next;
+            return new Map(prev).set(id, page);
+          });
+        } catch (error) {
+          if (cancelled || revision !== executionRevision.current) return;
+          console.error('[AgentsBoard] executionBoard.listProject refresh failed', error);
+          // Keep the last good page. Without one, let the user reach the raw thread.
+          setPages(prev => prev.has(id) ? prev : new Map(prev).set(id,
+            initialPages.get(id) ?? { executions: [], hasMore: false }));
+        } finally {
+          inFlight = false;
         }
-      } catch (error) {
-        console.error('[AgentsBoard] executionBoard.listProject refresh failed', error);
-      } finally {
-        inFlight = false;
-      }
-    };
-    void refresh();
-    const timer = setInterval(() => {
-      void refresh();
-    }, 5_000);
+      };
+    });
+    const refresh = () => { for (const poll of refreshers) void poll(); };
+    refresh();
+    const timer = setInterval(refresh, 5_000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [scopedProject, projects, terminals]);
+  }, [board, initialPages, targets, scopedProject, projects, terminals]);
 
   const boardPluginActions = useSyncExternalStore(
     subscribePluginSlots,
@@ -302,7 +326,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     subagentsById
   ]);
 
-  const fleet = useMemo<FleetItem[]>(() => {
+  const { fleet, pendingSquads } = useMemo(() => {
     const byProjectId = new Map(projects.map((p) => [p.id, p]));
     const items: FleetItem[] = cards.map(agentFleetItem);
     const togglePluginIds = new Set(threadToggles.map((slot) => slot.pluginId));
@@ -323,8 +347,14 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
       )
     );
     const memberExecutions = executions.filter((e) => byProjectId.has(e.projectId) && (!scopedProject || e.projectId === scopedProject.id));
-    return withModernSquadMembers(items, memberExecutions, personas);
-  }, [cards, threads, projects, scopedProject, scheduledTasks, includeScheduled, executions, personas, threadToggles, shownPluginThreads]);
+    // A saved Squad lead looks like an idle chat until its run arrives. Fold
+    // cached members first and defer only unmatched leads on the first read.
+    const grouped = withModernSquadMembers(items, memberExecutions, personas);
+    const fleet = grouped.filter(item => !(board && item.kind === 'thread' && item.state !== 'blocked'
+      && isModernSquadThread(item.thread)
+      && byProjectId.has(item.projectId) && !pages.has(item.projectId)));
+    return { fleet, pendingSquads: fleet.length < grouped.length };
+  }, [board, pages, cards, threads, projects, scopedProject, scheduledTasks, includeScheduled, executions, personas, threadToggles, shownPluginThreads]);
 
   const q = filter.trim().toLowerCase();
   const visibleFleet = q
@@ -526,7 +556,10 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
         data-execution-open={selectedExecution ? '' : undefined}
         tabIndex={selectedExecution ? -1 : undefined}
         onKeyDown={selectedExecution ? (event) => {
-          if (event.key === 'Escape' && !event.defaultPrevented) setSelectedExecution(null);
+          // Portalled confirmations handle Escape in their own focus trap.
+          if (event.key === 'Escape' && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)) {
+            setSelectedExecution(null);
+          }
         } : undefined}
       >
       {selectedExecution && (
@@ -570,6 +603,8 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
           showProject={isGlobal}
           onInspectExecution={openExecution}
         />
+      ) : pendingSquads && fleet.length === 0 && executions.length === 0 ? (
+        <div className="agents-board-empty" role="status">Loading Squads…</div>
       ) : fleet.length === 0 && executions.length === 0 ? (
         <PaneEmptyState
           className="agents-board-empty agents-board-empty--launch"

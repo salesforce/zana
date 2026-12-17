@@ -1,3 +1,6 @@
+import { Check, CircleAlert, CircleStop, FileBox, FileJson, History, ListChecks, RefreshCw, Stethoscope, TriangleAlert, X } from 'lucide-react';
+import { Modal } from './Modal.js';
+import { ExecutionWorktree } from './ExecutionWorktree.js';
 import { PopoverPicklist } from './ui/PopoverPicklist.js';
 import { boundedText, LargeTextPreview } from './LargeTextPreview.js';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -300,14 +303,13 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
   }, [openBlockerId]);
   const [assignmentDrafts, setAssignmentDrafts] = useState<Record<string, string>>({});
   const [artifactContent, setArtifactContent] = useState<Record<string, string>>({});
-  const [followUpInstruction, setFollowUpInstruction] = useState('');
-  // '' = the Squad's coordinator (main default). Main re-validates any pick against the roster.
-  const [followUpPersonaId, setFollowUpPersonaId] = useState('');
+  const artifactPanel = useRef<HTMLDetailsElement>(null);
+  const firstArtifact = useRef<HTMLDetailsElement>(null);
   const teams = useTeams((state) => state.teams);
   const personas = usePersonas((state) => state.personas);
   const recoveryReasonId = useId();
   const timeoutRecoveryReasonId = useId();
-  const workHeadingId = useId();
+  const [confirmation, setConfirmation] = useState<{ version: number; step?: Assignment }>();
   const refresh = useCallback(async (after = 0) => {
     const scope = scopeRef.current;
     if (!scope.live || scope.key !== `${projectId}:${executionId}` || scope.inFlight) return;
@@ -338,6 +340,8 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     snapshotRef.current = null;
     setSnapshot(null); setLoaded(false); setUnavailable(false);
     setArtifactContent({});
+    setAssignmentDrafts({});
+    setConfirmation(undefined);
     setBusy(false);
     setSubmittedAnswer(undefined);
     requestIdentityRef.current = undefined;
@@ -346,9 +350,9 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     return () => { scope.live = false; };
   }, [refresh, projectId, executionId]);
   useEffect(() => {
-    if (!snapshot || terminal.has(snapshot.execution.state)) return;
+    if (!snapshot || (terminal.has(snapshot.execution.state) && !snapshot.execution.retainedWorktree?.followUpActive)) return;
     return startSerialPoll(() => refresh(snapshotRef.current?.nextAfter ?? 0), 2_000, false);
-  }, [refresh, snapshot?.execution.state, snapshot?.nextAfter]);
+  }, [refresh, snapshot?.execution.state, snapshot?.execution.retainedWorktree?.followUpActive, snapshot?.nextAfter]);
   if (!snapshot) return (
     <section className="execution-details" aria-label="Squad details">
       {loaded && unavailable ? <p role="alert">Squad details unavailable.</p> : <p>Loading Squad details…</p>}
@@ -379,7 +383,6 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     {retainedRecovery?.exactNative.available && <button className="btn primary" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.recoverRetainedSquad(projectId, executionId, execution.stateVersion ?? 0, 'exact-native'))}>Resume existing Squad</button>}
     {exactNativeUnavailableReason && <><button className="btn primary" type="button" disabled title={exactNativeUnavailableReason} aria-describedby={recoveryReasonId}>Resume existing Squad</button><p id={recoveryReasonId} className="execution-details-recovery-reason">{exactNativeUnavailableReason}</p></>}
     {execution.successorExecutionId && <p role="status">Recovered successor: {execution.successorExecutionId}</p>}
-    {execution.recoveryAttention && execution.recovery?.status === 'available' && <button className="btn primary" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.relaunchMonitor(projectId, executionId))}>Recover orchestrator</button>}
   </div>;
   const currentBlocker = execution.currentBlocker;
   const localAnswer = submittedAnswer && (!currentBlocker || submittedAnswer.blocker.id === currentBlocker.id)
@@ -410,8 +413,9 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     try {
       const result = await action();
       if (!scope.live) return;
-      if (!result.ok) useUi.getState().pushToast(`Squad control failed: ${result.message ?? result.code}`, 'error');
+      if (!result.ok && result.code !== 'WORKTREE_HAS_WORK' && result.code !== 'CANCELED') useUi.getState().pushToast(`Squad control failed: ${result.message ?? result.code}`, 'error');
       await refresh();
+      if (scope.live) return result;
     } catch {
       if (scope.live) useUi.getState().pushToast('Squad control failed: response status unknown', 'error');
     } finally {
@@ -463,23 +467,6 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
   const followUpRosterIds = new Set([followUpTeam?.orchestratorPersonaId, ...(followUpTeam?.slots ?? []).map((slot) => slot.personaId)].filter((id): id is string => Boolean(id)));
   const followUpRoster = personas.filter((persona) => followUpRosterIds.has(persona.id));
   const freshSlots = freshSessionSlotIds(followUpTeam, execution.work?.rosterSlotIds ?? []);
-  const worktreeAction = async (action: 'leave' | 'instruct' | 'delete' | 'force-delete') => {
-    if (!execution.retainedWorktree || execution.stateVersion === undefined) return;
-    if ((action === 'delete' || action === 'force-delete') && !window.confirm(
-      `${action === 'force-delete' ? 'Force delete worktree' : 'Delete retained worktree'}?\n\n${execution.retainedWorktree.path}\n\n${action === 'force-delete' ? 'Uncommitted changes and unmerged commits in it will be lost. ' : ''}This cannot be undone.`
-    )) return;
-    if (action === 'instruct' && !followUpInstruction.trim()) {
-      useUi.getState().pushToast('Enter an instruction for the follow-up agent.', 'error');
-      return;
-    }
-    await mutate(() => window.cc.executionBoard.worktreeAction(
-      projectId, executionId, execution.stateVersion!, action,
-      action === 'instruct' ? followUpInstruction.trim() : undefined,
-      action === 'instruct' && followUpPersonaId ? followUpPersonaId : undefined
-    ));
-    if (action === 'instruct') setFollowUpInstruction('');
-  };
-
   const work = execution.work;
   const assignmentOwners = new Map(execution.modernMembers?.map(({ slotId, personaId }) => [slotId, personaId]));
   const personaNames = new Map(personas.map(({ id, name }) => [id, name]));
@@ -487,7 +474,115 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
     if (!slotId) return 'Unassigned';
     // Classic seats carry the configured persona between their row and seat index.
     const personaId = assignmentOwners.get(slotId) ?? /^\d+:(.+):\d+$/.exec(slotId)?.[1];
-    return (personaId && personaNames.get(personaId)) || slotId;
+    return (personaId && personaNames.get(personaId)) || (personaId ? 'Squad worker' : slotId);
+  };
+
+  const canRecover = execution.recovery?.status === 'available';
+  const needsRecovery = !isTerminal && execution.recoveryAttention;
+  const needsAnswer = !isTerminal && currentBlocker && currentBlocker.audience !== 'coordinator' && (!deliveryState || deliveryState === 'FAILED');
+  const active = work?.assignments.filter(step => step.state === 'CLAIMED' || step.state === 'BLOCKED') ?? [];
+  const currentSteps = active.length ? active : work?.assignments.filter(step => step.state === 'READY') ?? [];
+  const progressTitle = active.length > 0
+    ? (active.length === 1 ? 'Current step' : 'Current steps')
+    : (currentSteps.length ? 'Ready to start' : 'Run progress');
+  const needsReply = (step: Assignment) => needsAnswer && currentBlocker.workUnitId === step.workUnitId;
+  const stepLine = (step: Assignment) => (
+    <div className="execution-run-step-line">
+      <div><strong>{step.title}</strong><small>{ownerLabel(step.slotId)}</small></div>
+      <span className="execution-run-badge" data-state={step.state}>
+        {needsReply(step) ? 'Needs you' : stepLabels[step.state]}
+      </span>
+    </div>
+  );
+  const steps = (
+    <section className="execution-run-card" aria-label="Work steps">
+      {work?.assignments.length ? (
+        <ul className="execution-run-steps">{work.assignments.map((assignment) => {
+          const assignedSlotId = assignmentDrafts[assignment.workUnitId] ?? assignment.slotId ?? work.rosterSlotIds[0] ?? '';
+          const canManage = !isTerminal && assignment.state !== 'PENDING' && assignment.state !== 'COMPLETED' && assignment.state !== 'SKIPPED';
+          return (
+            <li key={assignment.workUnitId} data-needs-reply={needsReply(assignment) || undefined}>
+              {stepLine(assignment)}
+              {assignment.failureCode && <p>{assignment.failureCode}</p>}
+              {assignment.slotId && freshSlots.has(assignment.slotId) && <span className="scheduler-pill">Fresh session per unit</span>}
+              {assignment.loopRound !== undefined && assignment.loopMax !== undefined && <p className="execution-details-recovery-reason" role="status">{reviewRoundText(assignment.loopRound, assignment.loopMax)}</p>}
+              {assignment.recovery && <p className="execution-details-recovery-reason" role="status">Recovering engineer after API error: {RECOVERY_TEXT[assignment.recovery.step] ?? assignment.recovery.step}</p>}
+              {canManage && (
+                <details className="execution-run-step-actions">
+                  <summary>Assignment actions</summary>
+                  <div className="execution-details-actions">
+                    {(assignment.state === 'FAILED' || assignment.state === 'BLOCKED') && <>
+                      <PopoverPicklist ariaLabel={`Assignment for ${assignment.title}`} value={assignedSlotId}
+                        onChange={next => setAssignmentDrafts(current => ({ ...current, [assignment.workUnitId]: next }))}
+                        options={[{ value: '', label: 'Unassigned' }, ...work.rosterSlotIds.map(id => ({ value: id, label: id }))]}
+                      />
+                      <button className="btn" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.retryWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId, assignedSlotId || undefined))}>Retry work</button>
+                    </>}
+                    {assignment.state === 'CLAIMED' && <button className="btn" type="button" disabled={busy} onClick={() => setConfirmation({ version: execution.stateVersion ?? 0, step: assignment })}>Release work…</button>}
+                    {assignment.state === 'READY' && <>
+                      <PopoverPicklist ariaLabel={`Assignment for ${assignment.title}`} value={assignedSlotId}
+                        onChange={next => setAssignmentDrafts(current => ({ ...current, [assignment.workUnitId]: next }))}
+                        options={work.rosterSlotIds.map(id => ({ value: id, label: id }))}
+                      />
+                      <button className="btn" type="button" disabled={busy || !assignedSlotId} onClick={() => void mutate(() => window.cc.executionBoard.reassignWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId, assignedSlotId))}>Reassign work</button>
+                    </>}
+                  </div>
+                </details>
+              )}
+            </li>
+          );
+        })}</ul>
+      ) : <p className="execution-run-empty">No work steps yet.</p>}
+    </section>
+  );
+  const artifacts = (
+    <div className="execution-run-card-body">
+      {snapshot.artifacts.map((artifact, index) => <details ref={index === 0 ? firstArtifact : undefined} key={artifact.id} onToggle={(event) => {
+        if (!event.currentTarget.open || artifactContent[artifact.id] !== undefined) return;
+        const scope = scopeRef.current;
+        void window.cc.executionBoard.readArtifact(projectId, executionId, artifact.id).then((result) => {
+          if (!scope.live) return;
+          if (result.ok) setArtifactContent((current) => ({ ...current, [artifact.id]: result.value.content }));
+          else {
+            console.error(`[ExecutionJobDetails] artifact read failed (execution ${executionId}, artifact ${artifact.id}): ${result.message}`);
+            useUi.getState().pushToast(`Artifact read failed: ${result.message}`, 'error');
+            // Mirror the failure into the same state the successful path uses, so the
+            // <pre> below shows the error instead of "Loading…" forever.
+            setArtifactContent((current) => ({ ...current, [artifact.id]: `Error: ${result.message ?? 'read failed'}` }));
+          }
+        }).catch((err) => {
+          if (!scope.live) return;
+          const message = err instanceof Error ? err.message : String(err);
+          console.error(`[ExecutionJobDetails] artifact read rejected (execution ${executionId}, artifact ${artifact.id})`, err);
+          useUi.getState().pushToast(`Artifact read failed: ${message}`, 'error');
+          setArtifactContent((current) => ({ ...current, [artifact.id]: `Error: ${message}` }));
+        });
+      }}><summary>{artifact.name} · {artifact.mediaType}</summary>{artifactContent[artifact.id] && boundedText(artifactContent[artifact.id]).length < artifactContent[artifact.id].length ? <LargeTextPreview text={artifactContent[artifact.id]} /> : <pre>{artifactContent[artifact.id] ?? 'Loading…'}</pre>}</details>)}
+    </div>
+  );
+  const activity = <ExecutionRunActivity key={execution.executionId} events={snapshot.events} work={work} truncated={snapshot.truncated} />;
+  const single = work?.total === 1 ? work.assignments[0] : undefined;
+  const assembled = execution.assembledResult;
+  const summaries = [...new Set([execution.failureReason, execution.finalSummary, assembled?.summary]
+    .map(text => text?.trim()).filter((text): text is string => !!text))];
+  // The generated roll-up repeats the step list and digests. Preserve it in diagnostics.
+  const generated = summaries.filter(text => /^# Execution (completed|failed)\s+Work units: /.test(text));
+  const highlights = summaries.filter(text => !generated.includes(text));
+  // A stopped run can have saved worker results before terminal assembly.
+  const results = new Map(assembled?.units.filter(unit => unit.result?.trim()).map(unit => [unit.id, unit]));
+  for (const step of work?.assignments ?? []) {
+    if (step.result?.trim() && !results.has(step.workUnitId)) {
+      results.set(step.workUnitId, { id: step.workUnitId, title: step.title, state: step.state, result: step.result });
+    }
+  }
+  const units = [...results.values()].filter(unit => !summaries.includes(unit.result!.trim()));
+  const OutcomeIcon = execution.state === 'FAILED' ? CircleAlert : execution.state === 'STOPPED' ? CircleStop : Check;
+  const showArtifacts = () => {
+    if (!artifactPanel.current) return;
+    artifactPanel.current.open = true;
+    if (snapshot.artifacts.length === 1 && firstArtifact.current) firstArtifact.current.open = true;
+    artifactPanel.current.querySelector('summary')?.focus();
+    artifactPanel.current.scrollIntoView?.({ block: 'nearest' });
   };
 
   return (
@@ -496,14 +591,31 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
         <div className="execution-run-title"><h3>{execution.jobTitle}</h3>{execution.teamName && <p>{execution.teamName}</p>}</div>
         <div className="execution-run-header-actions">
           <span className="execution-run-badge" data-state={execution.state} data-testid="execution-run-state">{runLabels[execution.state]}</span>
-          {!isTerminal && (
-            <button className="btn danger" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.stop(projectId, executionId, execution.stateVersion ?? 0))}>Stop Squad run</button>
-          )}
-          <button className="btn execution-details-close" type="button" onClick={onClose}>Close details</button>
+          <button className="btn execution-details-close" type="button" aria-label="Close details" title="Close details" onClick={onClose}><X size={16} /></button>
         </div>
       </header>
       <div className="execution-run-layout">
         <div className="execution-run-main">
+          {isTerminal && <section className="execution-outcome" aria-label="Run outcome">
+            <div className="execution-outcome-heading">
+              <OutcomeIcon size={21} data-state={execution.state} aria-hidden="true" />
+              <div>
+                <h4>{single?.title || (execution.state === 'COMPLETED' ? 'Run completed' : execution.state === 'FAILED' ? 'Run failed' : 'Run stopped')}</h4>
+                <small>{[
+                  single?.slotId && ownerLabel(single.slotId),
+                  work?.total ? `${work.completed} of ${work.total} ${work.total === 1 ? 'step' : 'steps'} completed` : undefined,
+                  new Date(execution.updatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+                ].filter(Boolean).join(' · ')}</small>
+              </div>
+            </div>
+            {highlights.map((text, i) => <p key={i}>{text}</p>)}
+            {units.map(unit => single && units.length === 1 ? <p key={unit.id}>{unit.result}</p> :
+              <details key={unit.id}><summary>{unit.title} · {stepLabels[unit.state]}</summary><p>{unit.result}</p></details>)}
+            {!highlights.length && !units.length && <p>No detailed result was reported.</p>}
+            {snapshot.artifacts.length > 0 && <button type="button" className="execution-run-link" onClick={showArtifacts}>
+              <FileJson size={15} />{snapshot.artifacts.length === 1 ? snapshot.artifacts[0].name.startsWith('checkpoint/') ? 'View checkpoint' : 'View artifact' : 'View artifacts'}
+            </button>}
+          </section>}
           {visibleBlocker && (
             <ExecutionBlockerCard
               key={visibleBlocker.id}
@@ -513,7 +625,8 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
               closed={isTerminal}
               timedOut={execution.timeoutReason === 'unresolved-blocker'}
               answer={answer}
-              workTitle={execution.work?.assignments.find((assignment) => assignment.workUnitId === visibleBlocker.workUnitId)?.title}
+              workTitle={currentSteps.length === 1 && currentSteps[0].workUnitId === visibleBlocker.workUnitId
+                ? undefined : work?.assignments.find(step => step.workUnitId === visibleBlocker.workUnitId)?.title}
               busy={busy}
               sectionRef={blockerRef}
               onRespond={(message) => respond(visibleBlocker, message)}
@@ -523,141 +636,89 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
             />
           )}
           {recoveryActions}
-          {execution.recoveryAttention && <p role="alert">Orchestrator lost. {execution.recovery?.status === 'available'
-           ? 'Recovery available. Rotation creates a replacement credential; no cached token is required.'
-            : 'Recovery deadline expired.'}</p>}
-          {execution.retainedWorktree && <section className="execution-worktree" aria-label="Retained Squad worktree">
-            <h4>Retained worktree</h4>
-            <p><code>{execution.retainedWorktree.path}</code> · {execution.retainedWorktree.branch}</p>
-            {execution.retainedWorktree.disposition === 'left' ? <p role="status">Worktree left by user. No further lifecycle action is pending.</p> : <>
-              <p>Leave preserves this checkout. Delete requires confirmation and refuses a worktree with uncommitted changes or unmerged commits. Force delete removes it anyway and permanently discards that work.</p>
-              {followUpRoster.length > 0 && <label className="execution-follow-up-persona">Follow-up persona{' '}
-                <PopoverPicklist ariaLabel="Follow-up persona" value={followUpPersonaId} onChange={setFollowUpPersonaId}
-                  options={[
-                    { value: '', label: 'Squad coordinator (default)' },
-                    ...followUpRoster.map(persona => ({ value: persona.id, label: persona.name ?? persona.id }))
-                  ]}
-                />
-              </label>}
-              <textarea aria-label="Follow-up agent instruction" value={followUpInstruction} onChange={(event) => setFollowUpInstruction(event.target.value)} placeholder="Describe the follow-up work…" rows={3} />
-              <div className="execution-details-actions">
-                <button className="btn" type="button" disabled={busy || !followUpInstruction.trim()} onClick={() => void worktreeAction('instruct')}>Instruct an agent</button>
-                <button className="btn" type="button" disabled={busy} onClick={() => void worktreeAction('leave')}>Leave worktree</button>
-                <button className="btn danger" type="button" disabled={busy} onClick={() => void worktreeAction('delete')}>Delete worktree</button>
-                <button className="btn danger" type="button" disabled={busy} onClick={() => void worktreeAction('force-delete')}>Force delete unmerged work</button>
+          {needsRecovery && <section className="execution-outcome execution-recovery" aria-label="Coordinator recovery">
+            <div className="execution-outcome-heading">
+              <TriangleAlert size={21} aria-hidden="true" />
+              <div>
+                <h4>Coordinator disconnected</h4>
+                <p role="alert">{canRecover
+                  ? 'The run is still active. Start a replacement coordinator to manage the remaining work.'
+                  : execution.recovery?.status === 'expired' ? 'The recovery deadline has passed.' : 'Recovery is unavailable for this run.'}</p>
+                {canRecover && <button className={needsAnswer ? 'btn' : 'btn primary'} type="button" disabled={busy}
+                  onClick={() => void mutate(() => window.cc.executionBoard.relaunchMonitor(projectId, executionId))}>
+                  <RefreshCw size={15} /> Recover coordinator
+                </button>}
               </div>
-            </>}
-          </section>}
-          <section className="execution-run-card" aria-labelledby={workHeadingId}>
-            <div className="execution-run-card-heading">
-              <h4 id={workHeadingId}>Work steps</h4>
-              {!!work?.total && (
-                <div className="execution-run-progress">
-                  <span>{work.completed}/{work.total} complete</span>
-                  <progress aria-label="Work steps complete" max={work.total} value={work.completed} />
-                </div>
-              )}
             </div>
-            {work?.assignments.length ? (
-              <ul className="execution-run-steps">{work.assignments.map((assignment) => {
-                const assignedSlotId = assignmentDrafts[assignment.workUnitId] ?? assignment.slotId ?? work.rosterSlotIds[0] ?? '';
-                const asking = currentBlocker?.workUnitId === assignment.workUnitId && currentBlocker.audience !== 'coordinator';
-                const needsReply = asking && assignment.state === 'BLOCKED' && !deliveryState;
-                const route = chosenRouteText(assignment);
-                const canManage = !isTerminal && assignment.state !== 'PENDING' && assignment.state !== 'COMPLETED' && assignment.state !== 'SKIPPED';
-                return (
-                  <li key={assignment.workUnitId} data-needs-reply={needsReply || undefined}>
-                    <div className="execution-run-step-line">
-                      <div><strong>{assignment.title}</strong><small>{ownerLabel(assignment.slotId)}</small></div>
-                      <span className="execution-run-badge" data-state={assignment.state}>{needsReply ? 'Needs you' : stepLabels[assignment.state]}</span>
-                    </div>
-                    {route && <p className="execution-details-route" role="status">{route}</p>}
-                    {assignment.slotId && freshSlots.has(assignment.slotId) && <span className="scheduler-pill">Fresh session per unit</span>}
-                    {assignment.loopRound !== undefined && assignment.loopMax !== undefined && <p className="execution-details-recovery-reason" role="status">{reviewRoundText(assignment.loopRound, assignment.loopMax)}</p>}
-                    {assignment.recovery && <p className="execution-details-recovery-reason" role="status">Recovering engineer after API error: {RECOVERY_TEXT[assignment.recovery.step] ?? assignment.recovery.step}</p>}
-                    {canManage && (
-                      <details className="execution-run-step-actions">
-                        <summary>Assignment actions</summary>
-                        <div className="execution-details-actions">
-                          {(assignment.state === 'FAILED' || assignment.state === 'BLOCKED') && <>
-                            <PopoverPicklist ariaLabel={`Assignment for ${assignment.title}`} value={assignedSlotId}
-                              onChange={next => setAssignmentDrafts(current => ({ ...current, [assignment.workUnitId]: next }))}
-                              options={[{ value: '', label: 'Unassigned' }, ...work.rosterSlotIds.map(id => ({ value: id, label: id }))]}
-                            />
-                            <button className="btn" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.retryWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId, assignedSlotId || undefined))}>Retry work</button>
-                          </>}
-                          {assignment.state === 'CLAIMED' && <button className="btn" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.releaseWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId))}>Release work</button>}
-                          {assignment.state === 'READY' && <>
-                            <PopoverPicklist ariaLabel={`Assignment for ${assignment.title}`} value={assignedSlotId}
-                              onChange={next => setAssignmentDrafts(current => ({ ...current, [assignment.workUnitId]: next }))}
-                              options={work.rosterSlotIds.map(id => ({ value: id, label: id }))}
-                            />
-                            <button className="btn" type="button" disabled={busy || !assignedSlotId} onClick={() => void mutate(() => window.cc.executionBoard.reassignWork(projectId, executionId, execution.stateVersion ?? 0, assignment.workUnitId, assignedSlotId))}>Reassign work</button>
-                          </>}
-                        </div>
-                      </details>
-                    )}
-                  </li>
-                );
-              })}</ul>
-            ) : <p className="execution-run-empty">No work steps yet.</p>}
-          </section>
-          {snapshot.artifacts.length > 0 && (
-            <section className="execution-run-card" aria-label="Artifacts">
-              <div className="execution-run-card-heading"><h4>Artifacts</h4></div>
-              <div className="execution-run-card-body">
-                {snapshot.artifacts.map((artifact) => <details key={artifact.id} onToggle={(event) => {
-                  if (!event.currentTarget.open || artifactContent[artifact.id] !== undefined) return;
-                  const scope = scopeRef.current;
-                  void window.cc.executionBoard.readArtifact(projectId, executionId, artifact.id).then((result) => {
-                    if (!scope.live) return;
-                    if (result.ok) setArtifactContent((current) => ({ ...current, [artifact.id]: result.value.content }));
-                    else {
-                      console.error(`[ExecutionJobDetails] artifact read failed (execution ${executionId}, artifact ${artifact.id}): ${result.message}`);
-                      useUi.getState().pushToast(`Artifact read failed: ${result.message}`, 'error');
-                      // Mirror the failure into the same state the successful path uses, so the
-                      // <pre> below shows the error instead of "Loading…" forever.
-                      setArtifactContent((current) => ({ ...current, [artifact.id]: `Error: ${result.message ?? 'read failed'}` }));
-                    }
-                  }).catch((err) => {
-                    if (!scope.live) return;
-                    const message = err instanceof Error ? err.message : String(err);
-                    console.error(`[ExecutionJobDetails] artifact read rejected (execution ${executionId}, artifact ${artifact.id})`, err);
-                    useUi.getState().pushToast(`Artifact read failed: ${message}`, 'error');
-                    setArtifactContent((current) => ({ ...current, [artifact.id]: `Error: ${message}` }));
-                  });
-                }}><summary>{artifact.name} · {artifact.mediaType} · {artifact.contentDigest}</summary>{artifactContent[artifact.id] && boundedText(artifactContent[artifact.id]).length < artifactContent[artifact.id].length ? <LargeTextPreview text={artifactContent[artifact.id]} /> : <pre>{artifactContent[artifact.id] ?? 'Loading…'}</pre>}</details>)}
-              </div>
-            </section>
-          )}
-          {(execution.assembledResult || execution.finalSummary || execution.failureReason) && (
-            <section className="execution-run-card" aria-label="Run outcome">
-              <div className="execution-run-card-heading"><h4>Run outcome</h4></div>
-              <div className="execution-run-card-body">
-                {execution.assembledResult && <div>
-                  <h4>Assembled result</h4>
-                  <p>{execution.assembledResult.outcome} · <code>{execution.assembledResult.digest}</code></p>
-                  <p>{execution.assembledResult.summary}</p>
-                  {execution.assembledResult.units.map((unit) => <details key={unit.id}><summary>{unit.title} · {unit.state}</summary>
-                    {unit.result && <p>{unit.result}</p>}
-                  </details>)}
+          </section>}
+          {isTerminal && execution.retainedWorktree && <ExecutionWorktree
+            key={JSON.stringify([projectId, executionId, execution.retainedWorktree.path, execution.retainedWorktree.branch, execution.attempt])}
+            tree={execution.retainedWorktree} roster={followUpRoster} busy={busy || execution.stateVersion === undefined}
+            onAction={async (action, instruction, personaId) => {
+              if (execution.stateVersion === undefined) return;
+              const version = execution.stateVersion;
+              const result = await mutate(() => window.cc.executionBoard.worktreeAction(
+                projectId, executionId, version, action, instruction, personaId
+              ));
+              if (result?.code === 'WORKTREE_HAS_WORK' && snapshotRef.current?.execution.stateVersion !== version) {
+                return { ok: false, message: 'The run changed. Check the worktree before trying again.' };
+              }
+              return result;
+            }}
+          />}
+          {!isTerminal && <>
+            {execution.state === 'BLOCKED' && execution.resourceBlock && <p role="alert">{execution.resourceBlock.reason}</p>}
+            <section className="execution-current" aria-label="Run progress">
+              <div className="execution-current-heading">
+                <h4>{progressTitle}</h4>
+                {!!work?.total && <div className="execution-run-progress">
+                  <span>{work.completed} of {work.total} {work.total === 1 ? 'step' : 'steps'} completed</span>
+                  <progress aria-label="Work steps complete" max={work.total} value={work.completed} />
                 </div>}
-                {execution.failureReason && <><h4>Failure reason</h4><p>{execution.failureReason}</p></>}
-                {execution.finalSummary && <><h4>Final summary</h4><p>{execution.finalSummary}</p></>}
               </div>
+              {currentSteps.slice(0, 3).map(step => {
+                const latest = !visibleBlocker && step.state === 'CLAIMED' && execution.deliveries
+                  ?.filter(row => row.workUnitId === step.workUnitId && row.slotId === step.slotId)
+                  .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+                return <div className="execution-current-step" key={step.workUnitId}>
+                  {stepLine(step)}
+                  {latest && latest.state === 'DELIVERED' && <p>The worker acknowledged the answer at {new Date(latest.updatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}.</p>}
+                </div>;
+              })}
+              {currentSteps.length > 3 && <p>{currentSteps.length - 3} more in Work steps.</p>}
+              {!currentSteps.length && <p>{!work?.total ? 'No work steps yet.' : work.completed === work.total
+                ? 'All steps completed. Waiting for the run outcome.' : 'No steps are currently assigned.'}</p>}
             </section>
-          )}
+            {execution.failureReason && <h4>Failure reason</h4>}
+            {highlights.map((text, i) => <p key={i}>{text}</p>)}
+            {!!units.length && <details>
+              <summary>Step results ({units.length})</summary>
+              {units.map(unit => <div key={unit.id}><strong>{unit.title}</strong><p>{unit.result}</p></div>)}
+            </details>}
+          </>}
           {execution.state === 'BLOCKED' && !currentBlocker && !execution.resourceBlock && (
             <div className="execution-details-actions">
-              <button className="btn" type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.retry(projectId, executionId, execution.stateVersion ?? 0))}>Retry Squad run</button>
+              <button className={needsRecovery && canRecover ? 'btn' : 'btn primary'} type="button" disabled={busy} onClick={() => void mutate(() => window.cc.executionBoard.retry(projectId, executionId, execution.stateVersion ?? 0))}>Retry Squad run</button>
             </div>
           )}
         </div>
         <aside className="execution-run-rail" aria-label="Run activity and diagnostics">
+          <h4>Run details</h4>
+          <details className="execution-run-card execution-fold" open={execution.state === 'FAILED'}>
+            <summary><ListChecks size={16} />Work steps<small>{work?.completed ?? 0}/{work?.total ?? 0} complete</small></summary>
+            {steps}
+          </details>
+          {!!snapshot.artifacts.length && <details className="execution-run-card execution-fold" ref={artifactPanel}>
+            <summary><FileBox size={16} />Artifacts<small>{snapshot.artifacts.length}{snapshot.artifactsTruncated ? '+' : ''} {snapshot.artifacts.length === 1 ? 'file' : 'files'}</small></summary>
+            {artifacts}
+          </details>}
+          <details className="execution-run-card execution-fold">
+            <summary><History size={16} />Activity<small>{snapshot.events.length}{snapshot.truncated ? '+' : ''} {snapshot.events.length === 1 ? 'event' : 'events'}</small></summary>
+            {activity}
+          </details>
           {visibleBlocker && <ExecutionDeliveryDetails key={visibleBlocker.id} blocker={visibleBlocker} />}
-          <ExecutionRunActivity key={execution.executionId} events={snapshot.events} work={work} truncated={snapshot.truncated} />
           <details className="execution-run-card execution-run-disclosure execution-run-diagnostics">
-            <summary>Diagnostics</summary>
+            <summary><Stethoscope size={16} />Diagnostics</summary>
             <button className="btn execution-run-copy" type="button" onClick={copyJobDetails}>Copy diagnostics</button>
             <dl className="execution-details-meta">
               <dt>Run ID</dt><dd><code>{execution.executionId}</code></dd>
@@ -672,6 +733,11 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
               ) : null}
               <dt>Orchestrator</dt><dd>{execution.coordinator?.status ?? 'unknown'}{execution.coordinator?.sessionId ? ` · ${execution.coordinator.sessionId}` : ''}</dd>
             </dl>
+            {needsRecovery && canRecover && <p>Recovery issues a replacement credential automatically.</p>}
+            {assembled && <p>{assembled.outcome} · <code>{assembled.digest}</code></p>}
+            {generated.map((text, i) => <pre key={i}>{text}</pre>)}
+            {work?.assignments.map(step => chosenRouteText(step) && <p key={step.workUnitId}>{step.title} · {chosenRouteText(step)}</p>)}
+            {snapshot.artifacts.map(artifact => <p key={artifact.id}><span>{artifact.name}</span> · <code>{artifact.contentDigest}</code></p>)}
             <h4>Sources</h4>
             {execution.sources?.length ? execution.sources.map((source) => (
               <div key={source.id}>{source.name} · {source.contentDigest}{source.extractionWarnings.map((warning) => <p key={warning}>{warning}</p>)}</div>
@@ -683,8 +749,27 @@ export function ExecutionJobDetails({ projectId, executionId, onClose }: Props) 
             {execution.routeFitProposal ? <p>{execution.routeFitProposal.fit} · {execution.routeFitProposal.reason} · inactive proposal ({execution.routeFitProposal.evaluatorVersion})</p> : <p>Not evaluated.</p>}
             {execution.limits && <p data-testid="execution-limits">Run limits: {limitsSummary(execution.limits)}</p>}
           </details>
+          {!isTerminal && <button className="execution-run-link execution-run-stop" type="button" disabled={busy}
+            onClick={() => setConfirmation({ version: execution.stateVersion ?? 0 })}>
+            <CircleStop size={15} /> Stop run…
+          </button>}
         </aside>
       </div>
+      {!isTerminal && confirmation && <Modal title={confirmation.step ? 'Release this assignment?' : 'Stop this Squad run?'}
+        onClose={() => setConfirmation(undefined)} footer={<>
+          <button className="btn" type="button" onClick={() => setConfirmation(undefined)}>Cancel</button>
+          <button className="btn danger" type="button" disabled={busy} onClick={() => {
+            const { step, version } = confirmation;
+            setConfirmation(undefined);
+            void mutate(() => step
+              ? window.cc.executionBoard.releaseWork(projectId, executionId, version, step.workUnitId)
+              : window.cc.executionBoard.stop(projectId, executionId, version));
+          }}>{confirmation.step ? 'Release work' : 'Stop run'}</button>
+        </>}>
+        {confirmation.step
+          ? <p>Make “{confirmation.step.title}” available for another worker to claim?</p>
+          : <p>Stopping “{execution.jobTitle}” ends this run and stops its remaining work.</p>}
+      </Modal>}
     </section>
   );
 }

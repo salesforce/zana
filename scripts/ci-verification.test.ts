@@ -441,7 +441,7 @@ it('keeps the existing required CI check as an always-running gate over every jo
   expect(workflow.match(/CI_BASE_SHA: \$\{\{ inputs\.base_sha \|\| github\.event\.pull_request\.base\.sha \|\| github\.event\.before \|\| 'HEAD\^' \}\}/g)).toHaveLength(3);
 });
 
-it('includes the Squad proposal flow in the job-team E2E runner', async () => {
+it('includes Thread members, proposals and owner reports in the job-team E2E runner', async () => {
   vi.resetModules();
   const main = vi.fn(async () => 0);
   vi.doMock('./run-electron-e2e.mjs', () => ({ main }));
@@ -449,7 +449,9 @@ it('includes the Squad proposal flow in the job-team E2E runner', async () => {
   try {
     await import('./run-jobteam-e2e.mjs');
     expect(main).toHaveBeenCalledOnce();
-    expect(main.mock.calls[0]![0]).toEqual(expect.arrayContaining(['--build', 'e2e/squad-proposal-flow.spec.ts', 'e2e/squad-direct-report.spec.ts']));
+    expect(main.mock.calls[0]![0]).toEqual(expect.arrayContaining([
+      '--build', 'e2e/modern-member-squad.spec.ts', 'e2e/squad-proposal-flow.spec.ts', 'e2e/squad-direct-report.spec.ts'
+    ]));
   } finally {
     process.exitCode = previousExitCode;
     vi.doUnmock('./run-electron-e2e.mjs');

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { launchOptionsSchema } from '@zana-ai/zcc-domain/launch-options';
 import type { CcApi } from '@zana-ai/zcc-desktop-contract';
 import { IPC } from '@zana-ai/zcc-desktop-contract';
+import { squadWorktreeHasActiveFollowUp } from '../squad-worktree-lifecycle.js';
 import { ctx } from './ctx.js';
 import { SquadPreviewFixableError } from '../squad-proposals/service.js';
 import { createSourcePickerFolders, sourcePickerDialogOptions } from './execution-source-picker.js';
@@ -135,7 +136,11 @@ export function registerExecutionBoardIpc(): void {
       }
       const executions = projectExecutionProjection(page.records, ptys.list(project.id)).map((projection, index) => {
         const execution = withDesktopExactNativeAvailability(page.records[index]!, projection);
-        const members = modernMembers.get(execution.executionId);
+        // Hidden worker threads aren't in the renderer's thread list. Surface
+        // only the pending flag from the existing status poll, never the prompt.
+        const members = modernMembers.get(execution.executionId)?.map(member =>
+          member.live && ctx.squadMemberNeedsInput(project.id, member.threadId)
+            ? { ...member, hasPendingInteraction: true } : member);
         return {
           ...execution,
           ...(members ? { modernMembers: members } : {}),
@@ -160,6 +165,9 @@ export function registerExecutionBoardIpc(): void {
         typeof after === 'number' && Number.isInteger(after) && after >= 0 ? after : 0);
       if (!snapshot) return undefined;
       const execution = executionProjection(snapshot.execution);
+      if (execution.retainedWorktree && squadWorktreeHasActiveFollowUp(executionId)) {
+        execution.retainedWorktree.followUpActive = true;
+      }
       return {
         execution,
         events: (snapshot.events as ExecutionBoardSnapshot['events']).map(({ id, sequence, severity, summary, createdAt, detail, blocker, progress, slotId, producerRole, eventType, references }) =>
@@ -464,9 +472,9 @@ export function registerExecutionBoardIpc(): void {
         findProject: (id) => store.listProjects().find((candidate) => candidate.id === id),
         getExecution: (id, execution) => executionStore.getInProject(id, execution),
         confirm: async (record) => (await dialog.showMessageBox({
-          type: 'question', buttons: ['Launch monitor', 'Cancel'], defaultId: 1, cancelId: 1,
-          title: 'Relaunch execution monitor', message: `Launch a monitor for "${record.jobTitle}"?`,
-          detail: 'Rotation creates a replacement credential, invalidates every older credential, and grants the new monitor access until the fixed recovery deadline.'
+          type: 'question', buttons: ['Recover coordinator', 'Cancel'], defaultId: 1, cancelId: 1,
+          title: 'Recover coordinator', message: `Start a replacement coordinator for "${record.jobTitle}"?`,
+          detail: 'Recovery invalidates all previous credentials and gives the replacement coordinator access until the existing recovery deadline.'
         })).response === 0,
         rotateRecovery: async (id, execution, expectedStateVersion, expectedGeneration) => {
           const rotated = await squadExecutionService.rotateRecoveryGrant(id, execution, expectedStateVersion, expectedGeneration);

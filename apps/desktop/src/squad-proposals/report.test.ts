@@ -22,6 +22,18 @@ describe('formatSquadDuration', () => {
 });
 
 describe('buildSquadReport', () => {
+  it('identifies the run in bounded Thread reports and leaves terminal reports alone', () => {
+    const job = record({ id: 'run-1', jobTitle: 'Long'.repeat(800) });
+    const blocker = { id: 'b', question: 'Proceed?' } as never;
+    for (const text of [buildSquadReport(job, { thread: true, role: 'owner' }), buildSquadReport(job, { thread: true }),
+      buildSquadBlockerReport(job, blocker, 'proposer', true)]) {
+      expect(text).toContain('run-1');
+      expect(text.length).toBeLessThanOrEqual(2048);
+    }
+    expect(buildSquadReport(job)).not.toContain('run-1');
+    expect(buildSquadBlockerReport(job, blocker)).not.toContain('run-1');
+    expect(buildSquadReport(record({ id: 'bad\nid' }), { thread: true })).not.toContain('bad');
+  });
   it.each([['COMPLETED', 'completed'], ['FAILED', 'failed'], ['STOPPED', 'stopped'], ['RUNNING', 'ended']])('names the %s outcome', (state, word) => {
     expect(buildSquadReport(record({ state: state as never }), {})).toContain(`"Ship it" ${word} after 42 min.`);
   });

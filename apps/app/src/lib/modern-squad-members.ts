@@ -38,6 +38,8 @@ export function modernMemberCards(
           profile: 'claude',
           personaId: member.personaId,
           createdAt: item?.thread.createdAt ?? execution.createdAt,
+          ...(!member.live && ['COMPLETED', 'STOPPED', 'FAILED'].includes(execution.state)
+            ? { finishedAt: execution.updatedAt } : {}),
           cohort: {
             cohortId: execution.executionId, executionId: execution.executionId,
             teamId: execution.teamId ?? 'execution', teamName: execution.teamName ?? 'Squad',
@@ -45,7 +47,7 @@ export function modernMemberCards(
             role: member.role, slotId: member.slotId, ...(label ? { slotLabel: label } : {})
           }
         } as TerminalSession,
-        state: item?.state ?? (member.live ? 'idle' : 'done'),
+        state: member.live && member.hasPendingInteraction ? 'blocked' : item?.state ?? (member.live ? 'idle' : 'done'),
         projectId: execution.projectId,
         projectName: item?.projectName ?? threads.find((candidate) => candidate.projectId === execution.projectId)?.projectName ?? 'Project',
         ...(item?.projectColor ? { projectColor: item.projectColor } : {}),

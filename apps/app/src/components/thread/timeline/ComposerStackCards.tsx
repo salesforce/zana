@@ -12,7 +12,6 @@ import { handleHttpLinkClick } from '../../../lib/in-app-browser-link-preference
 import { formatWorkingElapsed } from '../thread-timeline-model.js';
 import { useUi } from '../../../store.js';
 import { nextTurnItemText, queuedMessagePreview } from './queued-message-text.js';
-import { queuedPeerPreview } from './peer-message.js';
 import { isQueuedEditConflict, queuedEditRejection, useQueuedMessageEditHold } from './useQueuedMessageEditHold.js';
 import { ZanaSpinner } from '../../fairy/ZanaSpinner.js';
 
@@ -244,7 +243,7 @@ export function QueuedMessagesCard({ threadId }: { threadId: string }) {
         ) : (
           <li key={item.id} className="thread-queued-ghost" data-status={item.status}>
             <div className="thread-queued-ghost-body">
-              <p className="thread-queued-item-text">{queuedPeerPreview(item.text, item.senderThreadId, queuedMessagePreview) ?? (queuedMessagePreview(item.text) || '(queued message)')}</p>
+              <p className="thread-queued-item-text">{queuedMessagePreview(item.text, item.senderThreadId) || '(queued message)'}</p>
               {item.senderThreadId ? (
                 <p className="thread-queued-sender" data-testid="thread-queued-sender">
                   From {item.senderThreadId}

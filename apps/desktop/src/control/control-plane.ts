@@ -59,6 +59,7 @@ import {
   TEAM_GOAL_MAX_CHARS,
   TEAM_PLAN_TEXT_MAX_CHARS,
   TEAM_ID_MAX_CHARS,
+  TEAM_LAUNCH_CONTROL_TIMEOUT_MS,
   TEAM_REPLY_MAX_CHARS,
   TEAM_TITLE_MAX_CHARS
 } from '@zana-ai/zcc-domain/product';
@@ -1167,6 +1168,12 @@ async function handleConnection(
       log(`[control] refused ${String(parsed.op)}: ${authd.code}`);
       finish(authd);
       return;
+    }
+    if (authd.op === 'team.launch') {
+      clearTimeout(timer);
+      timer = setTimeout(() => finish({ ok: false, code: 'TIMEOUT',
+        message: 'Squad launch timed out. Check Agents before retrying because the run may have started.'
+      }), TEAM_LAUNCH_CONTROL_TIMEOUT_MS);
     }
     if (['plugin.cli', 'plugin.install', 'plugin.update', 'plugin.outdated'].includes(authd.op)) {
       clearTimeout(timer);

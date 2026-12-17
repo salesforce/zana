@@ -48,6 +48,7 @@ it.each([
   work.rosterSlotIds = ['writer', 'reviewer'];
   vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValue(snapshot);
   mountJob();
+  fireEvent.click(await screen.findByText('Work steps', { selector: 'summary' }));
   fireEvent.click(await screen.findByText('Assignment actions'));
   const picker = screen.getByRole('button', {name: 'Assignment for Unit'});
   choosePicklistValue(picker, 'reviewer');
@@ -74,6 +75,26 @@ function mountJob() {
 }
 
 describe('Squad blocker answer card', () => {
+  it('resumes a collapsed reply and sends only on the modified Enter shortcut', async () => {
+    vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValue(questionSnapshot());
+    vi.mocked(window.cc.executionBoard.respond).mockResolvedValue({ ok: true, value: questionSnapshot({ delivery: delivery('PENDING') }).execution });
+    mountJob();
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer' }));
+    const input = screen.getByRole('textbox', { name: 'Your answer' });
+    expect(input.closest('.ui-command-composer')).toBeTruthy();
+    fireEvent.change(input, { target: { value: 'Choose Atlas' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(window.cc.executionBoard.respond).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume answer' }));
+    const restored = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(restored.value).toBe('Choose Atlas');
+    fireEvent.keyDown(restored, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(window.cc.executionBoard.respond).toHaveBeenCalledExactlyOnceWith(
+      'project-1', 'execution-1', 2, 'blocker-1', expect.any(String), 'Choose Atlas'));
+  });
+
   it('accepts free text and moves through queued to delivered with the same answer', async () => {
     const awaiting = questionSnapshot();
     const queued = questionSnapshot({ delivery: delivery('PENDING') });
@@ -100,6 +121,8 @@ describe('Squad blocker answer card', () => {
     mountJob();
 
     const card = await screen.findByRole('region', { name: blockerQuestion });
+    expect(within(card).queryByRole('textbox')).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Answer' }));
     const input = within(card).getByRole('textbox', { name: 'Your answer' });
     const send = within(card).getByRole('button', { name: 'Send answer' }) as HTMLButtonElement;
     expect(within(card).getByRole('heading').textContent).toBe(blockerQuestion);
@@ -149,6 +172,7 @@ describe('Squad blocker answer card', () => {
     });
     mountJob();
     const card = await screen.findByRole('region', { name: blockerQuestion });
+    fireEvent.click(within(card).getByRole('button', { name: 'Answer' }));
     fireEvent.change(within(card).getByRole('textbox'), { target: { value: 'My answer' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Send answer' }));
     await within(card).findByText('Answer delivered');
@@ -187,6 +211,7 @@ describe('Squad blocker answer card', () => {
       .mockResolvedValueOnce({ ok: true, value: queued.execution });
     mountJob();
     const card = await screen.findByRole('region', { name: blockerQuestion });
+    fireEvent.click(within(card).getByRole('button', { name: 'Answer' }));
     fireEvent.change(within(card).getByRole('textbox'), { target: { value: 'About Atlas' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Send answer' }));
     await within(card).findByText('Answer queued');
@@ -202,6 +227,7 @@ describe('Squad blocker answer card', () => {
     const card = await screen.findByRole('region', { name: blockerQuestion });
     expect(within(card).queryByText('Suggested answers')).toBeNull();
     expect(screen.queryByText('Delivery details')).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Answer' }));
     const input = within(card).getByRole('textbox', { name: 'Your answer' }) as HTMLTextAreaElement;
     const send = within(card).getByRole('button', { name: 'Send answer' }) as HTMLButtonElement;
     fireEvent.change(input, { target: { value: 'About Atlas' } });
@@ -227,6 +253,7 @@ describe('Squad blocker answer card', () => {
     mountJob();
 
     const card = await screen.findByRole('region', { name: blockerQuestion });
+    fireEvent.click(within(card).getByRole('button', { name: 'Answer' }));
     fireEvent.change(within(card).getByRole('textbox'), { target: { value: 'Proceed' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Send answer' }));
     await within(card).findByText('Answer recorded');
@@ -496,10 +523,50 @@ describe('ExecutionJobDetails phase 5 projection', () => {
     expect(screen.queryByRole('button', { name: 'Resume existing Squad' })).toBeNull();
   });
 
-  it('places Stop Squad run beside Close details and hides generic retry for resource blocks', async () => {
+  it('summarizes active work, scopes acknowledgement to the worker and confirms release', async () => {
+    const snap = structuredClone(baseSnapshot);
+    const work = snap.execution.work!;
+    Object.assign(snap.execution, { state: 'RUNNING', resourceBlock: undefined, recoveryAttention: true, recovery: { status: 'available' },
+      deliveries: [{ workUnitId: 'u0', slotId: 'writer', state: 'DELIVERED', updatedAt: 100 },
+        { workUnitId: 'u1', slotId: 'other', state: 'DELIVERED', updatedAt: 200 }] });
+    work.assignments = Array.from({ length: 4 }, (_, i) => ({
+      workUnitId: 'u' + i, title: 'Task ' + i, state: 'CLAIMED', slotId: 'writer', dependencies: []
+    }));
+    work.total = 4;
+    work.completed = 0;
+    vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValue(snap);
+    vi.mocked(window.cc.executionBoard.releaseWork).mockResolvedValue({ ok: true, value: snap.execution });
+    mountJob();
+    const progress = within(await screen.findByRole('region', { name: 'Run progress' }));
+    expect(progress.getByText('Current steps')).toBeTruthy();
+    expect(progress.getAllByText(/acknowledged the answer/)).toHaveLength(1);
+    expect(progress.queryByText('Task 3')).toBeNull();
+    expect(progress.getByText('1 more in Work steps.')).toBeTruthy();
+    expect(screen.getByText('Coordinator disconnected')).toBeTruthy();
+    expect(screen.getByText(/replacement credential/).closest('details')?.open).toBe(false);
+    fireEvent.click(screen.getByText('Work steps', { selector: 'summary' }));
+    fireEvent.click(screen.getAllByText('Assignment actions')[3]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Release work…' }).at(-1)!);
+    const dialog = within(screen.getByRole('dialog', { name: 'Release this assignment?' }));
+    expect(dialog.getByText(/Task 3/)).toBeTruthy();
+    expect(window.cc.executionBoard.releaseWork).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: 'Release work' }));
+    await waitFor(() => expect(window.cc.executionBoard.releaseWork).toHaveBeenCalledExactlyOnceWith('project-1', 'execution-1', 2, 'u3'));
+  });
+
+  it('keeps stop outside the header, confirms it and hides generic retry for resource blocks', async () => {
     render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
-    const stop = await screen.findByRole('button', { name: 'Stop Squad run', exact: true });
-    expect(stop.closest('header')).toBe(screen.getByRole('button', { name: 'Close details' }).closest('header'));
+    const stop = await screen.findByRole('button', { name: 'Stop run…', exact: true });
+    expect(stop.closest('aside')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Close details' }).closest('header')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('budget exhausted');
+    fireEvent.click(stop);
+    expect(window.cc.executionBoard.stop).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(stop);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop run' }));
+    expect(window.cc.executionBoard.stop).toHaveBeenCalledExactlyOnceWith('project-1', 'execution-1', 2);
     expect(screen.queryByRole('button', { name: 'Retry Squad run' })).toBeNull();
   });
 });
@@ -513,7 +580,7 @@ describe('ExecutionJobDetails copy diagnostics', () => {
   it('places the copy action inside Diagnostics, apart from Stop Squad run', async () => {
     render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
     const copyButton = await findCopyButton();
-    const stopButton = await screen.findByRole('button', { name: 'Stop Squad run', exact: true });
+    const stopButton = await screen.findByRole('button', { name: 'Stop run…', exact: true });
     expect(copyButton.className).not.toContain('danger');
     expect(copyButton.closest('details')?.querySelector('summary')?.textContent).toBe('Diagnostics');
     expect(copyButton.closest('details')?.contains(stopButton)).toBe(false);
@@ -654,7 +721,7 @@ describe('execution polling and artifact lifetimes', () => {
     if (kind === 'rejected') read.mockRejectedValue(Error('offline'));
     else read.mockResolvedValue((kind === 'denied' ? { ok: false, message: 'denied' } : { ok: true, value: { content } }) as never);
     const view = render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
-    const summary = await screen.findByText(/Result artifact/), details = summary.closest('details')!;
+    const summary = await screen.findByText(/Result artifact/, { selector: 'summary' }), details = summary.closest('details')!;
     await act(async () => { details.open = true; });
     await waitFor(() => expect(details.querySelector('pre')?.textContent).not.toBe('Loading…'));
     expect(read).toHaveBeenCalledWith('project-1', 'execution-1', 'artifact');
@@ -669,7 +736,7 @@ describe('execution polling and artifact lifetimes', () => {
     vi.mocked(window.cc.executionBoard.snapshot).mockResolvedValue(snap);
     const pending = Promise.withResolvers<any>(); vi.mocked(window.cc.executionBoard.readArtifact).mockReturnValue(pending.promise);
     const view = render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
-    const details = (await screen.findByText(/Old artifact/)).closest('details')!;
+    const details = (await screen.findByText(/Old artifact/, { selector: 'summary' })).closest('details')!;
     details.open = true; fireEvent(details, new Event('toggle')); view.unmount();
     await act(async () => { if (rejected) pending.reject(Error('late')); else pending.resolve({ ok: true, value: { content: 'stale' } }); });
     expect(useUi.getState().toasts).toEqual([]);
@@ -689,6 +756,9 @@ describe('chosen route display', () => {
     Object.assign(snapshot.execution.work!.assignments[0]!, { chosenSlotId: 'eng-2', chosenReason: 'most preferred roles' });
     (window.cc.executionBoard.snapshot as ReturnType<typeof vi.fn>).mockResolvedValue(snapshot);
     render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
-    expect(await screen.findByText('Chosen worker: eng-2 (most preferred roles)')).toBeTruthy();
+    const route = await screen.findByText(/Chosen worker: eng-2/);
+    expect(route.closest('details')?.open).toBe(false);
+    expect(route.closest('details')?.querySelector('summary')?.textContent).toBe('Diagnostics');
+    expect(route.textContent).toContain('most preferred roles');
   });
 });

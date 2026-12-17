@@ -175,6 +175,14 @@ describe('createDesktopNativeRecovery', () => {
     expect(api.availability(rec())).toEqual({ available: false, restorableSlots: out.length, totalSlots: 2, reason: 'PARTIAL_RESTORE' });
   });
 
+  it('uses the original run transport to resolve the recovery profile', () => {
+    const { api, resolveTeamProfile } = make();
+    api.compatibleSnapshots(rec({ resolvedTransport: { transport: 'MODERN' } }));
+    expect(resolveTeamProfile).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.anything(), 'MODERN');
+    api.compatibleSnapshots(rec());
+    expect(resolveTeamProfile).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.anything(), 'CLI');
+  });
+
   it('blocks partial restores and allows only when every slot is restorable', () => {
     const partial = make();
     expect(partial.api.availability(rec({ nativeRecoverySnapshots: [snap('s1')] })))

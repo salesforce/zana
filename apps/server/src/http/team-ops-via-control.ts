@@ -1,6 +1,7 @@
 import { connect } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { TEAM_LAUNCH_CONTROL_TIMEOUT_MS } from '@zana-ai/zcc-domain/product';
 import type {
   ProductTeamCaller,
   ProductTeamLaunchInput,
@@ -51,7 +52,11 @@ async function callControl(
       socket.destroy();
       resolve(value);
     };
-    const timer = setTimeout(() => done(disconnected('Team operation timed out')), CONTROL_TIMEOUT_MS);
+    // Leave room to receive the desktop's timeout and avoid ambiguous retries.
+    const launch = op === 'team.launch';
+    const timer = setTimeout(() => done(disconnected(launch
+      ? 'Squad launch timed out. Check Agents before retrying because the run may have started.'
+      : 'Team operation timed out')), launch ? TEAM_LAUNCH_CONTROL_TIMEOUT_MS + 5_000 : CONTROL_TIMEOUT_MS);
     socket.on('connect', () => {
       socket.write(JSON.stringify({
         token: token.token,

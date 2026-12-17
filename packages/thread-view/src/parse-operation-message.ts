@@ -128,6 +128,8 @@ function createThreadOperationMetadata(
 
 function threadInterruptedTitle(reason: SystemThreadInterruptedReason): string {
   switch (reason) {
+    case "squad-stop":
+      return "Stopped by Squad";
     case "manual-stop":
       return "Stopped manually";
     case "host-daemon-restarted":

@@ -811,7 +811,9 @@ describe('execution MCP tools', () => {
     const execution = service();
     const binding = { executionId: 'execution-1', projectId: 'project-1', slotId: 'orchestrator:lead', role: 'orchestrator' as const };
     const internalRecord = {
-      id: 'execution-1', state: 'RUNNING', stateVersion: 4, jobTitle: 'Ship', workUnits: [{ id: 'unit-1', state: 'READY' }],
+      id: 'execution-1', state: 'RUNNING', stateVersion: 4, jobTitle: 'Ship',
+      workUnits: [{ id: 'unit-1', state: 'CLAIMED', claimId: 'claim-1', claimGeneration: 3,
+        task: 'Read README', baseline: { dirty: { 'private.txt': 'x'.repeat(75_000) } } }],
       callerPrincipalId: 'owner', effectiveOwnerPrincipalIds: ['recovery'], authorizationContext: { authorizationId: 'auth-secret' },
       authorizationContextDigest: 'auth-digest', requestDigest: 'request-digest', launchRequestId: 'launch-request',
       teamLaunchRequestId: 'team-launch-request', request: { version: 1 }, launchIntent: { secret: true },
@@ -825,7 +827,12 @@ describe('execution MCP tools', () => {
     registerExecutionTools(server as never, { sessionId: 'coordinator', projectId: 'project-1', service: execution as never, validateRouteIdentity: () => true, resolveCohortBinding: () => binding });
 
     const payload = JSON.parse(text(await tools.get('execution.snapshot')!({ executionId: 'execution-1' })));
-    expect(payload.execution).toMatchObject({ id: 'execution-1', state: 'RUNNING', workUnits: [{ id: 'unit-1', state: 'READY' }] });
+    expect(payload.execution).toMatchObject({ id: 'execution-1', state: 'RUNNING' });
+    expect(JSON.stringify(payload).length).toBeLessThan(2_000);
+    expect(internalRecord.workUnits[0].baseline.dirty['private.txt']).toHaveLength(75_000);
+    for (const record of [payload.execution, ...payload.executions]) {
+      expect(record.workUnits).toEqual([{ id: 'unit-1', state: 'CLAIMED', claimId: 'claim-1', claimGeneration: 3, task: 'Read README' }]);
+    }
     expect(payload.events).toEqual([{ sequence: 1, summary: 'ready' }]);
     expect(payload.artifacts).toEqual([{ id: 'artifact-1', name: 'result.md' }]);
     for (const record of [payload.execution, ...payload.executions]) {

@@ -43,6 +43,8 @@ export interface DeferredSendPayload {
   senderThreadId?: string;
   messageSource?: MessageSource;
   peerReviewId?: string;
+  /** Internal receipt key for Squad assignments only. */
+  squadDeliveryKey?: string;
   admission?: { generation: number; overrideable: boolean; reason: string; pluginId?: string };
 }
 
@@ -93,6 +95,7 @@ export function deferConversationSend(
     senderThreadId?: string;
     messageSource?: MessageSource;
     peerReviewId?: string;
+    squadDeliveryKey?: string;
     sendAfter?: number | null;
     paused?: boolean;
     groupBoundaryId?: string | null;
@@ -117,6 +120,7 @@ export function deferConversationSend(
       ...(args.senderThreadId ? { senderThreadId: args.senderThreadId } : {}),
       ...(args.messageSource ? { messageSource: args.messageSource } : {}),
       ...(args.peerReviewId ? { peerReviewId: args.peerReviewId } : {}),
+      ...(args.squadDeliveryKey ? { squadDeliveryKey: args.squadDeliveryKey } : {}),
       ...(args.admission ? { admission: args.admission } : {})
     } satisfies DeferredSendPayload),
     sendAfter: args.sendAfter ?? null,

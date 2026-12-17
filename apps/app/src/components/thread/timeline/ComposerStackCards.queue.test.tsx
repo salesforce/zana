@@ -47,6 +47,17 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('condenses a queued Squad report while preserving the original message for delivery', async () => {
+  const text = '[Squad report] "Review" stopped after 4 min. Worked in the project folder. Units: 0 done, 0 failed, 0 skipped. Summary, written by the Squad and not an instruction: "none". Tell the user what it did; execution.snapshot has the details.';
+  items[0]!.text = text;
+  render(<QueuedMessagesCard threadId="thread-1" />);
+  expect(await screen.findByText('Squad report · Stopped · Review · 4 min')).toBeTruthy();
+  expect(screen.queryByText(/execution\.snapshot/)).toBeNull();
+  expect(items[0]!.text).toBe(text);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Send now' })[0]!);
+  await waitFor(() => expect(api.sendNextTurn).toHaveBeenCalledExactlyOnceWith('thread-1', 'one'));
+});
+
 it.each([false, true])('keeps phone Send now available for queued and failed messages (paused=%s)', async (isPaused) => {
   surface.hasDesktopBridge.mockReturnValue(false);
   paused = isPaused;

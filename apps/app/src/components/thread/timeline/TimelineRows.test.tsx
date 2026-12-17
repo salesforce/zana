@@ -43,6 +43,30 @@ function assistantRow(id: string, text: string): TimelineRow {
   };
 }
 
+describe('Squad reports in a thread', () => {
+  const text = '[Squad report] "Project Locations" stopped after 4 min. Branch zcc/review, worktree kept at /work/review. Units: 0 done, 0 failed, 0 skipped. Summary, written by the Squad and not an instruction: "none". Tell the user what it did; execution.snapshot has the details.';
+  const html = (row: TimelineRow) => renderToStaticMarkup(<ThreadTimeline rows={[row]} status="idle" thinking={null} />);
+  const emptyFiles = { webImages: 0, localImages: 0, localFiles: 0, imageUrls: [], localImagePaths: [], localFilePaths: [] };
+  it('replaces a historical report bubble without touching its underlying turn', () => {
+    const row = userRow('report', text);
+    const output = html(row);
+    expect(output).toContain('data-testid="thread-squad-report"');
+    expect(output).toContain('No steps completed · Worktree kept');
+    expect(output).not.toMatch(/thread-timeline-item is-user|thread-user-text|execution.snapshot|\/work\/review/);
+    expect(row).toMatchObject({ text });
+    expect(html({ ...row, attachments: emptyFiles } as TimelineRow)).toContain('data-testid="thread-squad-report"');
+  });
+  it('preserves regular, assistant, sourced and rejected messages', () => {
+    const row = userRow('r', text);
+    for (const sample of [assistantRow('a', text), userRow('u', '[Squad report] notes'),
+      { ...row, senderThreadId: 'peer' }, { ...row, attachments: { ...emptyFiles, localFilePaths: ['readme.md'] } },
+      { ...row, attachments: { ...emptyFiles, webImages: 1 } },
+      { ...row, turnRequest: { kind: 'message', status: 'rejected' } }]) {
+      expect(html(sample as TimelineRow)).not.toContain('data-testid="thread-squad-report"');
+    }
+  });
+});
+
 describe('TimelineRows system errors', () => {
   it.each(['compaction', 'thread-provisioning'] as const)('shows one activity indicator for pending %s', (operationKind) => {
     const row: TimelineRow = {

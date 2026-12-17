@@ -126,7 +126,7 @@ interface Thread {
   visibility: string;
   isWorktree: boolean;
 }
-interface TimelineRow { kind: string; role?: string; text?: string }
+interface TimelineRow { kind: string; role?: string; text?: string; title?: string }
 interface Bridge {
   url: string;
   headers: Array<{ name: string; value: string }>;
@@ -220,7 +220,7 @@ function denied(result: ToolResult, reason: RegExp): void {
   expect(toolText(result)).toMatch(reason);
 }
 
-async function setup(app: AppHandle) {
+async function setup(app: AppHandle, inheritDefaults = false) {
   const { window: page, home, electron } = app;
   const diagnostics: string[] = [];
   electron.process()?.stderr?.on('data', chunk => {
@@ -248,19 +248,20 @@ async function setup(app: AppHandle) {
     if (!result.ok) throw new Error(result.message);
     return result.value.id;
   }, root);
-  await page.evaluate(async ({ teamId, workerPersona, coordinatorPersona }) => {
+  await page.evaluate(async ({ teamId, workerPersona, coordinatorPersona, inheritDefaults }) => {
+    if (inheritDefaults) await window.cc.config.set({ squadDefaultTransport: 'MODERN', defaultThreadProviderId: 'acp-opencode' });
     for (const [id, name] of [[workerPersona, 'Modern probe worker'], [coordinatorPersona, 'Modern probe coordinator']]) {
       const result = await window.cc.personas.save({
-        id, name, baseProfile: 'opencode', model: 'fake/default', permissionMode: 'default'
+        id, name, ...(inheritDefaults ? {} : { baseProfile: 'opencode' as const }), model: 'fake/default', permissionMode: 'default'
       });
       if (!result.ok) throw new Error(JSON.stringify(result));
     }
     const result = await window.cc.teams.save({
-      id: teamId, name: 'Modern member probe', transport: 'MODERN', worktreeIsolation: true,
+      id: teamId, name: 'Modern member probe', ...(inheritDefaults ? {} : { transport: 'MODERN' as const }), worktreeIsolation: true,
       routingEnforced: false, slots: [{ personaId: workerPersona, quantity: 1 }], orchestratorPersonaId: coordinatorPersona
     });
     if (!result.ok) throw new Error(JSON.stringify(result));
-  }, { teamId, workerPersona, coordinatorPersona });
+  }, { teamId, workerPersona, coordinatorPersona, inheritDefaults });
   await expect.poll(() => page.evaluate(async () =>
     (await (await fetch('/api/v1/threads/providers')).json()).providers.map((row: { id: string }) => row.id)
   ), { timeout: 30_000 }).toContain('acp-opencode');
@@ -379,13 +380,17 @@ async function setup(app: AppHandle) {
 }
 
 test('Modern member Job Team delivers assigned work through ACP, fences role and claims, and completes without PTYs', async ({ app }) => {
-  const probe = await setup(app);
+  const probe = await setup(app, true);
   try {
     const executionId = await probe.launch('Modern member completion');
     const { worker, coordinator } = await probe.members(executionId);
     await expect.poll(async () => (await probe.snapshot(executionId)).execution.work?.assignments[0]?.state).toBe('CLAIMED');
     await expect.poll(async () => (await timeline(probe.page, worker.threadId)).filter(row => row.role === 'user')
       .map(row => row.text ?? '').join('\n')).toContain(marker);
+    const turns = (await timeline(probe.page, worker.threadId)).filter(row => row.role === 'user');
+    expect(turns[0].text).toContain('end this turn immediately without calling tools');
+    expect(turns[0].text).not.toContain('execution.snapshot');
+    expect(turns[1].text).toContain(marker);
     const workerThread = await readThread(probe.page, worker.threadId);
     await expect.poll(() => providerRequests(worker).some(request => request.method === 'session/prompt'
       && request.params?.sessionId === workerThread.providerThreadId
@@ -401,6 +406,19 @@ test('Modern member Job Team delivers assigned work through ACP, fences role and
     // Settled provider turn is delivery evidence only; idle must not finish work.
     await expect.poll(async () => (await readThread(probe.page, worker.threadId)).status).toBe('idle');
     expect((await probe.snapshot(executionId)).execution.work?.completed).toBe(0);
+    // A hidden worker can be waiting on a provider decision even when the
+    // coordinator is idle and there is no execution-level blocker.
+    await send(probe.page, worker.threadId, 'request-permission');
+    await probe.page.getByTestId('nav-agents').click();
+    const pendingWorker = probe.page.locator('.agent-squad-worker.is-modern').filter({ hasText: 'Needs you' });
+    await expect(pendingWorker).toBeVisible({ timeout: 30_000 });
+    await expect(probe.page.locator('.agent-card.has-execution.lane-blocked').filter({ hasText: 'Modern member completion' })).toBeVisible();
+    await pendingWorker.click();
+    await probe.page.getByRole('button', { name: 'Deny', exact: true }).click();
+    await expect.poll(async () => (await readThread(probe.page, worker.threadId)).status).toBe('idle');
+    await probe.page.getByTestId('nav-agents').click();
+    await expect(probe.page.locator('.agent-card.has-execution.lane-working').filter({ hasText: 'Modern member completion' }))
+      .toBeVisible({ timeout: 30_000 });
     const workerBridge = await memberBridge(probe.page, worker);
     const coordinatorBridge = await memberBridge(probe.page, coordinator);
     // Provider tool calls route through the member's active turn, as a real ACP agent's would.
@@ -444,9 +462,31 @@ test('Modern member Job Team delivers assigned work through ACP, fences role and
     // Engine auto-finalizes the last worker outcome and cancels the cohort.
     // A late coordinator call must not restore authority to a terminal binding.
     await expect.poll(() => probe.lifecycle(executionId)?.state).toBe('canceled');
+    await expect.poll(async () => (await timeline(probe.page, worker.threadId)).map(row => row.title))
+      .toContain('Stopped by Squad');
     expect((await rawBridgeCall(coordinatorBridge, 'tools/call', { name: 'execution_complete', arguments: { executionId, summary: 'Late coordinator completion' } })).status,
       'Late coordinator call must not reach a bridge tool').toBe(404);
     expect(await probe.page.evaluate(id => window.cc.terminals.list(id), probe.projectId)).toEqual([]);
+
+    // A final-state assertion alone misses a transient standalone Idle card.
+    const { page } = probe;
+    const observation = await page.evaluateHandle(() => {
+      let flashed = false;
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('.agents-board .agent-card.is-thread.is-modern.lane-idle')) flashed = true;
+      });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+      return { finish() { observer.disconnect(); return flashed; } };
+    });
+    for (let visit = 0; visit < 2; visit++) {
+      await page.getByTestId('nav-inbox').click();
+      await expect(page.locator('.agents-board')).toHaveCount(0);
+      await page.getByTestId('nav-agents').click();
+      await expect(page.locator('.agent-card.has-execution.lane-done').filter({ hasText: 'Modern member completion' }))
+        .toBeVisible({ timeout: 15_000 });
+    }
+    expect(await observation.evaluate(state => state.finish())).toBe(false);
+    await observation.dispose();
   } finally { await probe.cleanup(); }
 });
 

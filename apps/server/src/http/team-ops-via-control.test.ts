@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:net';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,7 @@ describe('createTeamOpsViaControl', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  async function boot() {
+  async function boot(stall = false) {
     const dataDir = mkdtempSync(join(tmpdir(), 'zcc-team-control-'));
     dirs.push(dataDir);
     chmodSync(dataDir, 0o700);
@@ -28,6 +28,7 @@ describe('createTeamOpsViaControl', () => {
         if (!body.includes('\n')) return;
         const request = JSON.parse(body.trim()) as Record<string, unknown>;
         seen.push(request);
+        if (stall) return;
         client.end(JSON.stringify({ ok: true, value: { id: 'ex-1', state: 'RUNNING' } }) + '\n');
       });
     });
@@ -60,6 +61,25 @@ describe('createTeamOpsViaControl', () => {
       callerCredential: 'credential-1',
       args: { goal: 'ship' }
     });
+  });
+
+  it('waits for the desktop launch deadline while status keeps its shorter timeout', async () => {
+    const { dataDir, seen } = await boot(true);
+    const ops = createTeamOpsViaControl(dataDir);
+    vi.useFakeTimers();
+    try {
+      const received = vi.fn();
+      const launch = ops.launch({ teamId: 't1', projectId: 'p1', goal: 'ship', mode: 'structured' }).then(received);
+      const status = ops.status('ex-1');
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await status).toMatchObject({ ok: false, message: 'Team operation timed out' });
+      await vi.advanceTimersByTimeAsync(70_000);
+      expect(received).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await launch;
+      expect(received).toHaveBeenCalledWith(expect.objectContaining({ ok: false, message: expect.stringContaining('Check Agents') }));
+    } finally { vi.useRealTimers(); }
   });
 
   it('fails closed when Electron main is unavailable', async () => {
