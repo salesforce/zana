@@ -58,10 +58,22 @@ export function AgentViewToggle() {
   );
 }
 
+function runningToggleLabel(action: string, running: number): string {
+  return running > 0 ? `${running} running · ${action}` : action;
+}
+
+function RunningBadge({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <span className="agents-toggle-badge nav-badge nav-badge--running" aria-hidden="true">
+      {count > 99 ? '99+' : count}
+    </span>
+  );
+}
+
 /** Button title / aria for the Calendar toggle, including a live running count. */
 export function scheduledColumnToggleLabel(includeScheduled: boolean, running: number): string {
-  const action = includeScheduled ? 'Hide scheduled agents' : 'Show scheduled agents';
-  return running > 0 ? `${running} running · ${action}` : action;
+  return runningToggleLabel(includeScheduled ? 'Hide scheduled agents' : 'Show scheduled agents', running);
 }
 
 /**
@@ -91,26 +103,22 @@ export function ScheduledColumnToggle() {
       >
         <Calendar size={14} />
         {compact && <span>Scheduled agents</span>}
-        {runningSchedules > 0 && (
-          <span className="agents-scheduled-toggle-badge nav-badge nav-badge--running" aria-hidden="true">
-            {runningSchedules > 99 ? '99+' : runningSchedules}
-          </span>
-        )}
+        <RunningBadge count={runningSchedules} />
       </button>
     </div>
   );
 }
 
 /** Button title / aria for a plugin's show/hide-threads toggle. */
-export function pluginThreadToggleLabel(title: string, shown: boolean): string {
-  return `${shown ? 'Hide' : 'Show'} ${title}`;
+export function pluginThreadToggleLabel(title: string, shown: boolean, running = 0): string {
+  return runningToggleLabel(`${shown ? 'Hide' : 'Show'} ${title}`, running);
 }
 
 /**
  * One toggle per plugin that registered `experimental_agentsBoardThreadToggle`.
  * Each shows or hides the plugin's threads outside Needs you. Defaults to off.
  */
-export function PluginThreadToggles() {
+export function PluginThreadToggles({ runningByPlugin }: { runningByPlugin: ReadonlyMap<string, number> }) {
   const compact = useCompactLayout();
   const toggles = useSyncExternalStore(subscribePluginSlots, listAgentsBoardThreadToggles, listAgentsBoardThreadToggles);
   const shown = useAgentsBoardThreadToggles((s) => s.shown);
@@ -121,7 +129,8 @@ export function PluginThreadToggles() {
       {toggles.map((slot) => {
         const on = Boolean(shown[slot.pluginId]);
         const Icon = resolveIcon(slot.icon ?? 'Puzzle');
-        const label = pluginThreadToggleLabel(slot.title, on);
+        const running = runningByPlugin.get(slot.pluginId) ?? 0;
+        const label = pluginThreadToggleLabel(slot.title, on, running);
         return (
           <button
             key={`${slot.pluginId}/${slot.id}`}
@@ -135,6 +144,7 @@ export function PluginThreadToggles() {
           >
             <Icon size={14} />
             {compact && <span>{slot.title}</span>}
+            <RunningBadge count={running} />
           </button>
         );
       })}
