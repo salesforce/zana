@@ -860,6 +860,22 @@ describe("Manage folders", () => {
     }));
   });
 
+  it("moves a top-level folder under another folder with the parent picklist", async () => {
+    const slot = renderFolders({
+      listFolders: () => ({ folders: [parentFolder, { ...childFolder, parentFolderId: null }] }),
+      moveFolder: () => ({ folder: childFolder }),
+    });
+    fireEvent.mouseDown(await slot.findByRole("tab", { name: "Folders" }));
+    const parent = await slot.findByRole("button", { name: "Parent of archive" });
+    expect(parent.textContent).toBe("Top level");
+    fireEvent.click(parent);
+    fireEvent.click(await slot.findByRole("option", { name: "bb" }));
+    await waitFor(() => expect(slot.rpcCalls).toContainEqual({
+      method: "moveFolder",
+      input: { folderId: childFolder.id, parentFolderId: parentFolder.id },
+    }));
+  });
+
   it("deletes a folder after naming what the delete unfiles", async () => {
     const deleteCalls: Array<Record<string, unknown>> = [];
     const slot = renderFolders({

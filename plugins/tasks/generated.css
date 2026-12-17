@@ -214,9 +214,6 @@
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).-mx-1 {
   margin-inline: calc(var(--spacing) * -1);
 }
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).-mx-1\.5 {
-  margin-inline: calc(var(--spacing) * -1.5);
-}
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mx-\[7px\] {
   margin-inline: 7px;
 }
@@ -246,9 +243,6 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mt-2 {
   margin-top: calc(var(--spacing) * 2);
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mt-2\.5 {
-  margin-top: calc(var(--spacing) * 2.5);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).mt-3 {
   margin-top: calc(var(--spacing) * 3);
@@ -649,9 +643,6 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).w-\[230px\] {
   width: 230px;
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).w-\[calc\(100\%\+0\.75rem\)\] {
-  width: calc(100% + 0.75rem);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).w-auto {
   width: auto;
@@ -1157,9 +1148,6 @@
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).border-primary-foreground {
   border-color: white;
-}
-:where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).border-primary-foreground\/25 {
-  border-color: color-mix(in oklab, white 25%, transparent);
 }
 :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).border-t-transparent {
   border-top-color: transparent;
@@ -1962,14 +1950,6 @@
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:bg-popover:hover {
     background-color: var(--bg-elevated);
-  }
-  :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:bg-primary\/90:hover {
-    background-color: var(--accent);
-  }
-  @supports (color: color-mix(in lab, red, red)) {
-    :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:bg-primary\/90:hover {
-      background-color: color-mix(in oklab, var(--accent) 90%, transparent);
-    }
   }
   :where(.bb-tasks, [data-bb-plugin="tasks"], .bb-tasks *, [data-bb-plugin="tasks"] *).hover\:bg-secondary\/80:hover {
     background-color: var(--bg-elevated);

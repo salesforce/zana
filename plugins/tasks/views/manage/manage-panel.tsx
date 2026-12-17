@@ -108,7 +108,7 @@ function LabelsSection() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     null,
   );
-  const projectId = selectedProjectId ?? projectList[0]?.id ?? null;
+  const projectId = selectedProjectId ?? projectList[0]?.id ?? "";
   const labels = useTasksQuery(
     async (rpc) =>
       projectId
@@ -142,7 +142,7 @@ function LabelsSection() {
     <div className="space-y-3">
       <ProjectPicklist
         projects={projectList}
-        value={projectId ?? ""}
+        value={projectId}
         className="max-w-56"
         onChange={(value) => {
           setSelectedProjectId(value);
