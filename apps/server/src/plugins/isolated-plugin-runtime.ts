@@ -8,6 +8,7 @@ import { createPluginWorkerBridge, PEER_WORKER_COMMIT_TIMEOUT_MS } from './plugi
 import { isDeniedPluginEnvName, pluginWorkerEnv } from './plugin-env.js';
 import { childProcessPort } from './plugin-process-port.js';
 import { PLUGIN_WORKER_PROCESS_FLAG } from './plugin-process-port.js';
+import { recordDenial } from './plugin-denial-shim.js';
 import { planPluginWorkerLaunch, pluginWorkerStdio, SECCOMP_FD, workerRuntimeReadRoots, type PluginSandboxSpec, type PluginSandboxState, type PluginSandboxProbe } from './plugin-sandbox.js';
 
 /**
@@ -99,7 +100,8 @@ export function createIsolatedPluginRuntime(options: {
     resolveReadRoots: () => sandboxReadRoots(entry),
     probe: options.sandbox?.probe
   });
-  const sandboxState: PluginSandboxState = launch.state;
+  // A copy: the denial summary is mutated as the worker reports, and the launch plan's state may be shared.
+  const sandboxState: PluginSandboxState = { ...launch.state };
   const worker: ChildProcess = launch.state.mode === 'enforced'
     ? (options.spawn ?? spawn)(launch.command, launch.args, { env: workerEnv, serialization: 'advanced', stdio: pluginWorkerStdio(Boolean(launch.seccomp)), windowsHide: true })
     : (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], { execArgv, env: workerEnv, serialization: 'advanced', stdio: pluginWorkerStdio(false), windowsHide: true });
@@ -186,6 +188,7 @@ export function createIsolatedPluginRuntime(options: {
     if (message.kind === 'heartbeat') lastHeartbeat = Date.now();
     if (message.kind === 'ready') { ready = true; lastHeartbeat = Date.now(); clearTimeout(startup); resolveReady(); if (message.legacy) dispose(); }
     if (message.kind === 'failure') fail(new Error(message.message));
+    if (message.kind === 'denial' && sandboxState.mode === 'enforced') recordDenial(sandboxState, message);
   });
   worker.once('error', error => { if (worker.pid === undefined) releaseSlot(); fail(error instanceof Error ? error : new Error(String(error))); });
   worker.once('exit', () => { releaseSlot(); fail(new Error('Plugin worker exited')); });
@@ -197,6 +200,7 @@ export function createIsolatedPluginRuntime(options: {
   try { port.postMessage({ kind: 'initialize', data: {
     api: bridge.encode(options.api),
     serviceCall: bridge.encode(serviceCall),
+    ...(sandboxState.mode === 'enforced' ? { denialReport: true } : {}),
     entry: options.entry, generation: options.generation, databasePath: options.databasePath, sqlite: sqliteWorkerConfiguration(),
     ...(options.localHttpBase ? { localHttpBase: options.localHttpBase } : {})
   }}); } catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }

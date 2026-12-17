@@ -2,6 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
+import { installDenialShim } from './plugin-denial-shim.js';
 import { applyPluginSqliteMigrations } from './plugin-database-migrations.js';
 import { serializeSshPreparation } from './ssh-connection-providers.js';
 import { backupCopyHandle, createPluginDatabaseBackup } from './plugin-database-backup.js';
@@ -119,6 +120,8 @@ export async function runPluginWorker(port: ProcessPort | undefined = parentProc
   heartbeat.unref();
   port.on('close', () => { clearInterval(heartbeat); backupLifetime.abort(); bridge.dispose(); database?.close(); });
   try {
+    // Before the plugin is imported, so every module it loads sees the wrapped APIs.
+    if (workerData.denialReport === true) installDenialShim(denial => port.postMessage({ kind: 'denial', ...denial }));
     const entry = workerData.entry as string;
     let mod: { default?: unknown };
     if (/\.tsx?$/.test(entry)) {

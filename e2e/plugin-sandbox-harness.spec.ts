@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { PluginAppEntry } from '@zana-ai/zcc-domain/product';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
 
 /**
@@ -10,7 +11,8 @@ import { test, expect, launchApp, closeApp } from './fixtures/app.js';
  * Seatbelt denials from profile-wrapped processes do not reach the unified log on managed machines (verified with
  * plain `ls` under a deny profile: EPERM, no log entry), so this is behavioral: a plugin that needs a path the profile
  * withholds degrades, or logs EPERM/EACCES from its worker (stderr is inherited by the app). The report lists
- * plugins that are not running, and EPERM-style stderr grouped by plugin. It goes in the PR body. It reports, and
+ * plugins that are not running, EPERM-style stderr grouped by plugin, and the denials the in-worker shim reported
+ * (it sees errors a plugin catches and ignores). It goes in the PR body. It reports, and
  * fails only when no worker was enforced at all.
  */
 // Linux needs bubblewrap and unprivileged user namespaces, which the Playwright CI container and Docker's default
@@ -19,7 +21,7 @@ const linuxOptIn = process.env.ZCC_E2E_PLUGIN_SANDBOX_LINUX === '1';
 test.skip(process.platform !== 'darwin' && !(process.platform === 'linux' && linuxOptIn),
   'macOS (Seatbelt) always; Linux (bubblewrap) only with ZCC_E2E_PLUGIN_SANDBOX_LINUX=1');
 
-type Row = { id: string; status: string; statusDetail?: string | null; sandbox?: { mode: string; reason?: string } };
+type Row = { id: string; status: string; statusDetail?: string | null; sandbox?: PluginAppEntry['sandbox'] };
 const BLOCKED = /EPERM|EACCES|operation not permitted|permission denied|sandbox/i;
 
 test('bundled plugin workers start and reload under the enforcing sandbox', async ({ home }, testInfo) => {
@@ -85,13 +87,15 @@ test('bundled plugin workers start and reload under the enforcing sandbox', asyn
       sandboxModes: [...new Set(reloaded.map(row => row.sandbox?.mode ?? 'none'))],
       notRunningAtStart: notRunning(started), notRunningAfterReload: notRunning(reloaded),
       installFailures, reloadFailures, missing: ids.filter(id => !reloaded.some(row => row.id === id)),
+      // The in-worker shim sees EPERM/EACCES/EROFS even when the plugin catches it (#1214 PR 4). EACCES may be a file mode, so these are possible denials.
+      denials: reloaded.filter(row => row.sandbox?.denials?.total).map(row => ({ id: row.id, total: row.sandbox!.denials!.total, samples: row.sandbox!.denials!.samples })),
       blockedStderr: [...blocked.values()].sort((a, b) => b.count - a.count).slice(0, 60)
     };
     mkdirSync(testInfo.outputDir, { recursive: true });
     const file = join(testInfo.outputDir, 'sandbox-report.json');
     writeFileSync(file, JSON.stringify(report, null, 2));
     await testInfo.attach('sandbox-report', { path: file, contentType: 'application/json' });
-    console.log(`sandbox harness: ${report.runningAfterReload}/${report.plugins} running after reload (${report.runningAtStart} at start), ${report.enforced} enforced, ${report.blockedStderr.length} distinct blocked-stderr lines -> ${file}`);
+    console.log(`sandbox harness: ${report.runningAfterReload}/${report.plugins} running after reload (${report.runningAtStart} at start), ${report.enforced} enforced, ${report.blockedStderr.length} distinct blocked-stderr lines, ${report.denials.length} plugins with reported denials -> ${file}`);
 
     // The profile must actually have been applied; a silent `off` would make the report meaningless.
     expect(enforced.length).toBeGreaterThan(0);

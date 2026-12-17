@@ -1,3 +1,4 @@
+import type { PluginSandboxDenials } from '@zana-ai/zcc-domain/product';
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
@@ -42,7 +43,15 @@ export interface PluginSandboxState {
   mode: PluginSandboxMode;
   /** Why the worker is not enforced, when the mode is not `off`'s default meaning. */
   reason?: string;
+  /**
+   * Operations the worker saw refused (EPERM, EACCES, EROFS), reported by the in-worker shim (#1214 PR 4). Only under
+   * `enforced`. `total` is a floor (the worker stops reporting after a cap); `samples` are distinct and capped. EACCES
+   * can be an ordinary file mode, so treat entries as "possible denial".
+   */
+  denials?: PluginSandboxDenials;
 }
+
+export type { PluginSandboxDenials };
 
 export interface PluginSandboxSpec {
   /** Plugin install root (read-only). */
