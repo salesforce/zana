@@ -1,5 +1,6 @@
 import type { PluginKvStorage } from '@zana-ai/zcc-plugin-sdk/server';
 import { HELPER_ID, HELPER_NAME, HELPER_PERSONALITY } from './helper/shared.js';
+import { gmailId, gmailRoutine, newGmailState, type GmailState } from './gmail.js';
 import { randomUUID } from 'node:crypto';
 import {
   BotValidationError,
@@ -45,8 +46,9 @@ export interface BotJob {
   routineId?: string;
   /** The run timestamp recorded on the routine, so the result updates that run. */
   runAt?: number;
+  gmailStart?: number;
   /** Frozen AI result and destination until the display-only delivery is acknowledged. */
-  pendingResult?: { requestId: string; threadId: string; text: string; result: string; digest?: string; finding?: RoutineFinding; alert?: string };
+  pendingResult?: { gmail?: GmailState; requestId: string; threadId: string; text: string; result: string; digest?: string; finding?: RoutineFinding; alert?: string };
 }
 
 /**
@@ -171,10 +173,22 @@ export class BotStore {
   }
 
   async provisionPrimaryAssistant(defaultProjectId: () => Promise<string | undefined>): Promise<string | undefined> {
-    if (this.cache?.some(bot => bot.isPrimaryAssistant)) return;
+    if (this.cache?.some(bot => bot.isPrimaryAssistant && bot.gmailProvisioned)) return;
     return this.serialize(async () => {
       const bots = await this.loadBots();
-      if (bots.some(bot => bot.isPrimaryAssistant)) return;
+      const existing = bots.find(bot => bot.isPrimaryAssistant);
+      if (existing?.gmailProvisioned) return;
+      const routine = gmailRoutine(this.now());
+      if (existing) {
+        // Keep manually configured monitors (including disabled and renamed copies) intact.
+        const configured = existing.routines.some(row => row.id === routine.id || slugify(row.name) === routine.id ||
+          (!row.topicThreadId && !row.runAt && (row.kind ?? 'agent') === 'agent' && /\bgmail\b/i.test(row.name + ' ' + row.prompt)));
+        if (!configured && existing.routines.length >= MAX_ROUTINES_PER_BOT) return;
+        const updated = { ...existing, gmailProvisioned: true as const,
+          routines: configured ? existing.routines : [...existing.routines, routine] };
+        await this.saveBots(bots.map(bot => bot === existing ? updated : bot));
+        return existing.id;
+      }
       const projectId = await defaultProjectId();
       if (!projectId) return;
       let id = 'zana-assistant';
@@ -184,7 +198,7 @@ export class BotStore {
         projectId,
         personality: 'You are Zana, the user’s everyday assistant. Help them think through ideas, plan their work, draft messages and follow up on what you discussed.'
       }, id, this.now());
-      await this.saveBots([...bots, { ...assistant, instanceId: randomUUID(), isPrimaryAssistant: true }]);
+      await this.saveBots([...bots, { ...assistant, instanceId: randomUUID(), isPrimaryAssistant: true, gmailProvisioned: true, routines: [routine] }]);
       return id;
     });
   }
@@ -313,6 +327,10 @@ export class BotStore {
       const routine = findRoutine(bot, routineRef);
       if (topicThreadId && routine.topicThreadId !== topicThreadId) throw new BotValidationError('This topic can only manage its own routines.');
       const updated = patchRoutine(routine, input);
+      if (updated.gmail && updated.enabled !== routine.enabled) {
+        updated.gmail = newGmailState(this.now());
+        delete updated.lastAlert;
+      }
       if (topicExecution) updated.topicExecution = topicExecution;
       if (updated.runAt !== undefined && updated.runAt <= this.now() &&
         (updated.runAt !== routine.runAt || (!routine.enabled && updated.enabled))) throw new BotValidationError('Choose a time in the future.');
@@ -322,6 +340,20 @@ export class BotStore {
         updatedAt: this.now()
       };
     });
+  }
+
+  async dismissGmailFollowup(botId: string, threadId: string): Promise<boolean> {
+    const id = gmailId(threadId);
+    let dismissed = false;
+    await this.mutate(botId, bot => {
+      const state = bot.routines.find(r => r.gmail)?.gmail;
+      if (state?.pending[id]) {
+        delete state.pending[id];
+        dismissed = true;
+      }
+      return bot;
+    });
+    return dismissed;
   }
 
   removeRoutine(ref: string, routineRef: string, topicThreadId?: string): Promise<Bot> {
@@ -341,6 +373,7 @@ export class BotStore {
       ...bot,
       routines: bot.routines.map(row => {
         if (row.id !== routineId) return row;
+        if (row.gmail && row.gmail.through === undefined && status === 'running') row.gmail.firstScan ??= at;
         const previous = row.runs ?? [];
         // A very fast child can deliver its terminal event before spawn returns to the timer.
         const recorded = status === 'running' && run.threadId && previous.some(entry => entry.threadId === run.threadId);
@@ -386,13 +419,21 @@ export class BotStore {
    * record it when the run was pruned, and keep the posted result for the next run.
    */
   finishRoutineRun(botId: string, routineId: string, threadId: string, at: number, status: RoutineRun['status'],
-    details: { error?: string; result?: string; digest?: string; finding?: RoutineFinding; alert?: string } = {}): Promise<Bot> {
+    details: { gmail?: GmailState; error?: string; result?: string; digest?: string; finding?: RoutineFinding; alert?: string } = {}): Promise<Bot> {
     const run: RoutineRun = { at, status, threadId, ...(details.error ? { error: details.error.slice(0, 200) } : {}) };
     return this.mutate(botId, (bot) => ({
       ...bot,
       routines: bot.routines.map(row => {
         if (row.id !== routineId) return row;
         const runs = row.runs ?? [];
+        const gmail = details.gmail;
+        if (gmail && row.gmail && row.gmail.start === gmail.start) {
+          // A dismissal made while delivery was in flight must win.
+          for (const [id, watch] of Object.entries(gmail.pending)) {
+            if (!row.gmail.pending[id] && row.gmail.recent.includes(watch.message)) delete gmail.pending[id];
+          }
+          row.gmail = gmail;
+        }
         const known = runs.some(r => r.threadId === threadId);
         return {
           ...row,

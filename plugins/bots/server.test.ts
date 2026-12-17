@@ -706,7 +706,7 @@ describe('bots plugin', () => {
   it('registers tools, CLI, schedule and instructions', async () => {
     const { harness, instructions } = await load();
     expect(harness.agentTools.map((row) => row.name).sort()).toEqual(
-      ['bot_create', 'bot_job_start', 'bot_job_status', 'bot_list', 'bot_post_update', 'bot_reply', 'bot_routines', 'bot_search_zana_guides', 'bot_send', 'bot_vault_list']
+      ['bot_create', 'bot_dismiss_gmail_followup', 'bot_job_start', 'bot_job_status', 'bot_list', 'bot_post_update', 'bot_reply', 'bot_routines', 'bot_search_zana_guides', 'bot_send', 'bot_vault_list']
     );
     await expect(harness.callRpc('desktop.botConnection', { action: 'status', bot: 'scout' })).rejects.toThrow(/unknown rpc|has no rpc method/);
     expect(harness.schedules).toEqual([
@@ -1293,6 +1293,83 @@ describe('quiet AI routines', () => {
     await run('ACTION_REQUIRED\nReconnect the integration.');
     expect(texts(home).at(-1)).toBe('**Check · Action required**\nReconnect the integration.');
     expect((await get()).routines[0]?.runs?.[0]?.status).toBe('failed');
+  });
+
+  it('gates the quarter-hour Gmail timer and retries an incomplete first window', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const start = new Date(2026, 0, 5, 9, 0).getTime();
+      vi.setSystemTime(start);
+      const { host, harness, threads, spawns } = await load({ postThreadMessage: vi.fn() });
+      await harness.runSchedule('routines');
+      expect(spawns).toHaveLength(0);
+      vi.spyOn(host.zcc.services, 'has').mockResolvedValue(true);
+      vi.setSystemTime(start + 900_000);
+      await harness.runSchedule('routines');
+      expect(spawns[0]?.prompt).toContain('after:' + start / 1000);
+      const thread = threads.get('t1')!;
+      thread.status = 'idle';
+      await harness.emitThreadEvent('thread.idle', { thread, lastAssistantText: 'RETRY' } as never);
+      vi.setSystemTime(start + 1800_000);
+      await harness.runSchedule('routines');
+      expect(spawns[1]?.prompt).toContain('after:' + start / 1000);
+      const retry = threads.get('t2')!;
+      retry.status = 'idle';
+      await harness.emitThreadEvent('thread.idle', { thread: retry, lastAssistantText: 'DISCONNECTED' } as never);
+      const count = spawns.length;
+      vi.setSystemTime(start + 2700_000);
+      await harness.runSchedule('routines');
+      expect(spawns).toHaveLength(count);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('runs the built-in Gmail monitor only with a connector and delivers and dismisses one alert', async () => {
+    const post = vi.fn(async (_message: { threadId: string; text: string }) => {});
+    const { host, harness, call, spawns, configure, threads } = await load({ postThreadMessage: post });
+    const ref = { bot: 'Zana', routineId: 'gmail-requests-and-follow-ups' };
+    const run = async () => (await harness.callRpc('runRoutine', ref) as { threadId: string }).threadId;
+    const read = async () => (await harness.callRpc('get', ref) as {bot:{routines:BotRoutine[]}}).bot.routines[0]!;
+    const finish = async (id: string, answer: string) => {
+      const thread = threads.get(id)!;
+      thread.status = 'idle';
+      await harness.emitThreadEvent('thread.idle', { thread, lastAssistantText: answer } as never);
+    };
+    await expect(run()).rejects.toThrow('Google Workspace');
+    expect(spawns).toHaveLength(0);
+    vi.spyOn(host.zcc.services, 'has').mockResolvedValue(true);
+    const id = await run();
+    expect(spawns[0]?.prompt).toContain('in:inbox -from:me after:');
+    expect(configure(id, spawns[0]!.pluginMetadata as object)).toMatchObject({
+      tools: [], instructions: expect.stringContaining('read-only Gmail')
+    });
+    await expect(call('bot_vault_list', {}, id, 'default')).rejects.toThrow('Vault');
+    const gmailThreadId = 'abcdef0123456789';
+    const alert = JSON.stringify({ alerts: [{ thread: gmailThreadId, message: '1234567890abcdef', reply: true, summary: 'Maya needs a date.' }] });
+    await finish(id, alert);
+    expect(post).toHaveBeenCalledTimes(1);
+    const home = post.mock.calls[0]![0].threadId;
+    expect(post.mock.calls[0]![0].text).toContain('Would you like me to draft a reply?');
+    expect(configure(home).tools).toContain('bot_dismiss_gmail_followup');
+    expect((await read()).gmail?.pending[gmailThreadId]).toBeDefined();
+    const listed = await call('bot_routines', { action: 'list', bot: 'Zana' }, 'other');
+    expect(JSON.stringify(listed)).not.toMatch(/Maya|abcdef0123456789/);
+    await expect(call('bot_dismiss_gmail_followup', { gmailThreadId }, 'other')).rejects.toThrow('Zana');
+    expect(await call('bot_dismiss_gmail_followup', { gmailThreadId }, home, 'default')).toEqual({dismissed:true});
+    await finish(await run(), alert);
+    expect(post).toHaveBeenCalledTimes(1);
+    const saved = (await read()).gmail!;
+    expect(saved.pending).toEqual({});
+    await finish(await run(), 'RETRY');
+    expect((await read()).runs![0]?.status).toBe('failed');
+    expect((await read()).gmail).toEqual(saved);
+    await finish(await run(), 'DISCONNECTED');
+    await finish(await run(), 'DISCONNECTED');
+    expect(post).toHaveBeenCalledTimes(2);
+    const late = await run();
+    await harness.callRpc('updateRoutine', { ...ref, patch: { enabled: false } });
+    await finish(late, alert);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect((await read()).gmail?.through).toBeUndefined();
   });
 
   it('runs in a hidden unparented thread, posts real results once and stays silent on NO_CHANGE', async () => {

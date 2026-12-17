@@ -46,6 +46,8 @@ export interface RoutineFinding {
 }
 
 export interface BotRoutine {
+  /** Only assigned by primary assistant provisioning. */
+  gmail?: import('./gmail.js').GmailState;
   /** Missing on original prompt routines. */
   kind?: RoutineKind;
   asset?: string;
@@ -105,6 +107,8 @@ export interface Bot {
   isHelper?: true;
   /** Set by built-in assistant provisioning. */
   isPrimaryAssistant?: true;
+  /** Retained when the user deletes or customizes the built-in routine. */
+  gmailProvisioned?: true;
   /** Most recently pinned bots appear first in the Basic sidebar. */
   pinnedAt?: number;
   /** Profile color for the bot's avatar blob (#rrggbb). */
@@ -529,6 +533,7 @@ export function patchRoutine(routine: BotRoutine, input: RoutineInput): BotRouti
   if (routine.pendingDelivery) next.pendingDelivery = routine.pendingDelivery;
   if (routine.topicThreadId) next.topicThreadId = routine.topicThreadId;
   if (kind === 'agent' && routine.topicExecution) next.topicExecution = routine.topicExecution;
+  if (sameKind && routine.gmail) next.gmail = routine.gmail;
   if (sameKind && next.prompt === routine.prompt) {
     if (routine.lastResult) next.lastResult = routine.lastResult;
     if (routine.lastDigest) next.lastDigest = routine.lastDigest;

@@ -1,6 +1,6 @@
 import { toolInstructions } from './instructions.js';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
-import { BotValidationError, ROUTINE_KINDS, type Bot } from './model.js';
+import { BotValidationError, ROUTINE_KINDS, type Bot, type BotRoutine } from './model.js';
 import { isBackground, type Approver, type BotService, type SessionRole } from './service.js';
 
 function record(input: unknown): Record<string, unknown> {
@@ -11,6 +11,13 @@ function str(value: unknown, field: string): string {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text) throw new BotValidationError(`${field} is required`);
   return text;
+}
+
+// Routine lists can be read from unrelated conversations. Keep Gmail identifiers and summaries private.
+export function routineInfo(row: BotRoutine): BotRoutine {
+  if (!row.gmail) return row;
+  const { gmail, lastResult, findings, ...info } = row;
+  return info;
 }
 
 export function botSummary(bot: Bot) {
@@ -42,12 +49,14 @@ export const BOT_TOOL_NAMES = ['bot_list', 'bot_send', 'bot_post_update', 'bot_r
 export function toolsFor(role: SessionRole): string[] {
   if (role.kind === 'record') return [];
   if ((role.kind === 'main' || role.kind === 'topic') && role.bot.isHelper) return ['bot_list', 'bot_search_zana_guides'];
+  const mail = (role.kind === 'main' || role.kind === 'topic') && role.bot.routines.some(r => r.gmail)
+    ? ['bot_dismiss_gmail_followup'] : [];
   if (role.kind === 'main') {
-    return [...BOT_TOOL_NAMES, 'bot_vault_list'];
+    return [...BOT_TOOL_NAMES, 'bot_vault_list', ...mail];
   }
-  if (role.kind === 'topic') return ['bot_list', 'bot_send', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_vault_list'];
+  if (role.kind === 'topic') return ['bot_list', 'bot_send', 'bot_job_start', 'bot_job_status', 'bot_routines', 'bot_vault_list', ...mail];
   if (role.kind === 'job') return ['bot_list'];
-  if (role.kind === 'routine') return ['bot_list', 'bot_vault_list'];
+  if (role.kind === 'routine') return role.gmail ? [] : ['bot_list', 'bot_vault_list'];
   return ['bot_list', 'bot_send', 'bot_routines', 'bot_create'];
 }
 
@@ -74,6 +83,19 @@ export function hostApprover(zcc: Pick<ZccPluginApi, 'ui'>): Approver {
 
 export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, service: BotService): void {
   const approve = hostApprover(zcc);
+
+  zcc.agents.registerTool({
+    name: 'bot_dismiss_gmail_followup',
+    description: 'Cancel the automatic follow-up for one Gmail conversation at the user’s request. No mailbox changes.',
+    parameters: { type: 'object', properties: { gmailThreadId: { type: 'string' } }, required: ['gmailThreadId'], additionalProperties: false },
+    execute: async (input, ctx) => {
+      const role = service.roleOf(ctx.threadId);
+      if ((role.kind !== 'main' && role.kind !== 'topic') || !role.bot.isPrimaryAssistant) {
+        throw new BotValidationError('Dismiss Gmail reminders in Zana’s conversation.');
+      }
+      return { dismissed: await service.store.dismissGmailFollowup(role.bot.id, str(record(input).gmailThreadId, 'gmailThreadId')) };
+    }
+  });
 
   zcc.agents.registerTool({
     name: 'bot_list',
@@ -206,15 +228,15 @@ export function registerBotTools(zcc: Pick<ZccPluginApi, 'agents' | 'ui'>, servi
       const fields = { name: args.name, cron: args.cron, runAt: args.runAt, timezone: args.timezone, prompt: args.prompt, enabled: args.enabled, kind: args.kind, asset: args.asset, currencies: args.currencies };
       switch (args.action) {
         case 'list':
-          return bot.routines;
+          return bot.routines.map(routineInfo);
         case 'add':
           return (await service.addRoutine(bot.id, fields, topicThreadId)).routine;
         case 'update':
           await service.updateRoutine(bot.id, routineId!, fields, topicThreadId);
-          return (await service.routineTarget(from, ref, false)).routines;
+          return (await service.routineTarget(from, ref, false)).routines.map(routineInfo);
         case 'remove':
           await service.removeRoutine(bot.id, routineId!, topicThreadId);
-          return (await service.routineTarget(from, ref, false)).routines;
+          return (await service.routineTarget(from, ref, false)).routines.map(routineInfo);
         default:
           return service.runRoutine(bot.id, routineId!, topicThreadId);
       }

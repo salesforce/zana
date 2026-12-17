@@ -1545,6 +1545,21 @@ test('Zana Helper and a custom bot open the same native chat and reuse their mai
   }
 });
 
+test('Zana includes a Gmail routine that stays off after reopening the profile', async ({ app }) => {
+  const page = app.window;
+  await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });
+  await page.locator('.sidebar--global > :first-child').click();
+  const profile = page.getByRole('button', { name: 'Open Zana profile' });
+  await profile.click();
+  const toggle = page.getByRole('switch', { name: 'Enable Gmail requests and follow-ups' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect.poll(async () => (await botsRpc(page, 'get', { bot: 'Zana' })).bot.routines[0].enabled).toBe(false);
+  await page.getByTestId('thread-secondary-hide').click();
+  await profile.click();
+  await expect(toggle).not.toBeChecked();
+});
+
 test('Advanced puts Zana first and opens the same conversation as Basic', async ({ app }) => {
   const page = app.window;
   await botsRpc(page, 'update', { bot: 'Zana', patch: { providerId: 'fake' } });

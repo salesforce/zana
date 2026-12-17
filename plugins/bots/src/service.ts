@@ -2,6 +2,7 @@ import { conversationFeed, findingSource, homeNotices, homeReplySource, noticeKe
 import { profileBot, profileBotId } from './profile-templates.js';
 import { recordThreadInstructions, jobThreadInstructions, mainThreadInstructions, routineThreadInstructions, topicThreadInstructions } from './instructions.js';
 import type { PluginSdkThreadSpawnArgs, PluginSdkThreadSummary, ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
+import { GMAIL_INSTRUCTIONS, gmailPrompt, gmailResult } from './gmail.js';
 import { randomUUID } from 'node:crypto';
 import {
   BotValidationError,
@@ -42,7 +43,7 @@ export const TICK_CATCH_UP_MINUTES = 10;
 const LAST_TICK_KEY = 'routines:lastTickAt';
 const TOPIC_PERMISSION_RANK: Record<TopicExecution['permissionMode'], number> = { 'accept-edits': 0, auto: 1, full: 2 };
 
-export type BotsApi = Pick<ZccPluginApi, 'sdk' | 'realtime' | 'log' | 'pluginId'>;
+export type BotsApi = Pick<ZccPluginApi, 'sdk' | 'realtime' | 'log' | 'pluginId'> & Partial<Pick<ZccPluginApi, 'services'>>;
 
 /** Ask the human to approve a change to a bot or its routines. */
 export type Approver = (request: { bot: Bot; summary: string }) => Promise<boolean>;
@@ -57,7 +58,7 @@ export type ThreadRole =
   | { kind: 'main'; bot: Bot }
   | { kind: 'topic'; bot: Bot; title: string; updateText?: string; originalQuestion?: string }
   | { kind: 'job'; bot: Bot; fromTopic?: boolean }
-  | { kind: 'routine'; bot: Bot }
+  | { kind: 'routine'; bot: Bot; gmail?: boolean }
   | { kind: 'thread' };
 
 export type SessionRole = ThreadRole | { kind: 'record'; bot?: Bot };
@@ -127,8 +128,13 @@ export class BotService {
     }
     if (tagged && metadata.botRole === 'main') return { kind: 'main', bot: tagged };
     if (tagged && metadata.botRole === 'job') return { kind: 'job', bot: tagged };
-    if (tagged && metadata.botRole === 'routine') return { kind: 'routine', bot: tagged };
+    if (tagged && metadata.botRole === 'routine') return this.routineRole(tagged, metadata.routineId);
     return threadId ? this.roleOf(threadId) : { kind: 'thread' };
+  }
+
+  private routineRole(bot: Bot, id: unknown): ThreadRole {
+    return bot.routines.some(r => r.id === id && r.gmail)
+      ? { kind: 'routine', bot, gmail: true } : { kind: 'routine', bot };
   }
 
   instructionsFor(role: SessionRole): string | null {
@@ -139,7 +145,7 @@ export class BotService {
         JSON.stringify({ question: role.originalQuestion, answer: role.updateText })
       : '');
     if (role.kind === 'job') return jobThreadInstructions(role.bot, role.fromTopic);
-    if (role.kind === 'routine') return routineThreadInstructions(role.bot);
+    if (role.kind === 'routine') return role.gmail ? GMAIL_INSTRUCTIONS : routineThreadInstructions(role.bot);
     return null;
   }
 
@@ -159,13 +165,13 @@ export class BotService {
     const job = this.store.jobsSnapshot().find((row) => row.threadId === threadId);
     const owner = job ? this.store.snapshot().find((bot) => bot.id === job.botId) : undefined;
     if (!owner) return { kind: 'thread' };
-    return job!.routineId ? { kind: 'routine', bot: owner } : { kind: 'job', bot: owner };
+    return job!.routineId ? this.routineRole(owner, job!.routineId) : { kind: 'job', bot: owner };
   }
 
   /** The bot a thread acts as: its main thread or one of its routine runs. */
   botActingAs(threadId: string): Bot | undefined {
     const role = this.roleOf(threadId);
-    return role.kind === 'main' || role.kind === 'routine' || role.kind === 'topic' ? role.bot : undefined;
+    return role.kind === 'main' || (role.kind === 'routine' && !role.gmail) || role.kind === 'topic' ? role.bot : undefined;
   }
 
   async create(input: BotInput): Promise<Bot> {
@@ -844,6 +850,15 @@ export class BotService {
     const usesModel = !routine.kind || routine.kind === 'agent';
     // Hosts that can post display-only messages run AI routines quietly in a hidden thread.
     const quiet = usesModel && Boolean(this.zcc.sdk.threads.postMessage);
+    if (routine.gmail) {
+      // Avoid starting a model on installations without a Gmail-capable connector.
+      if (!quiet || !await this.zcc.services?.has('enterprise-integrations')) {
+        if (force) throw new BotValidationError('Enable the Google Workspace integration for Gmail in Salesforce Internal Connectors.');
+        return null;
+      }
+      // A disconnected account needs only one notification. Run now bypasses the cooldown.
+      if (!force && routine.lastAlert && at - (routine.lastRunAt ?? 0) < 86_400_000) return null;
+    }
     if (quiet) {
       const running = await this.runningRoutineThread(botId, routineId);
       if (running) return force ? { threadId: running } : null;
@@ -943,14 +958,16 @@ export class BotService {
       ...(bot.providerId ? { providerId: bot.providerId } : { harness: 'project-default' as const }),
       ...(bot.model ? { model: bot.model } : {})
     };
+    const delivery = routineRunDelivery(routine);
+    if (routine.gmail) delivery.prompt = routine.prompt + '\n' + gmailPrompt(routine.gmail, at);
     const spawned = await this.zcc.sdk.threads.spawn({
       ...execution,
-      ...this.wire(routineRunDelivery(routine)),
+      ...this.wire(delivery),
       title: `${bot.name} · ${routine.name}`,
       visibility: 'hidden',
       pluginMetadata: { botId: bot.id, botRole: 'routine', routineId: routine.id }
     });
-    await this.store.addJob({ threadId: spawned.id, botId: bot.id, title: routine.name, startedAt: this.now(), routineId: routine.id, runAt: at });
+    await this.store.addJob({ threadId: spawned.id, botId: bot.id, title: routine.name, startedAt: this.now(), routineId: routine.id, runAt: at, gmailStart: routine.gmail?.start });
     return spawned.id;
   }
 
@@ -965,10 +982,13 @@ export class BotService {
       if (bot && routine && !settled) {
         const at = run.runAt ?? run.startedAt;
         try {
-          if (outcome.failed !== undefined && !run.pendingResult) {
+          if (run.gmailStart !== routine.gmail?.start) {
+            // Paused, reset or replaced while a Gmail check was in flight.
+            await this.store.finishRoutineRun(bot.id, routine.id, threadId, at, 'quiet');
+          } else if (outcome.failed !== undefined && !run.pendingResult) {
             const error = outcome.failed || 'the routine run failed';
             const action = routineIntervention(error);
-            if (action) await this.finishRoutineAnswer(bot, routine, run, at, `ACTION_REQUIRED\n${action}`);
+            if (action) await this.finishRoutineAnswer(bot, routine, run, at, routine.gmail ? 'DISCONNECTED' : `ACTION_REQUIRED\n${action}`);
             else await this.store.finishRoutineRun(bot.id, routine.id, threadId, at, 'failed', { error });
           } else {
             await this.finishRoutineAnswer(bot, routine, run, at, outcome.text);
@@ -1005,9 +1025,10 @@ export class BotService {
     let delivery = run.pendingResult;
     if (!delivery) {
       const output = (answer ?? (await threads.output?.({ threadId: run.threadId }))?.output ?? '').trim();
-      const result = routineResult(routine, output, bot.mainThreadId);
+      const mail = routine.gmail ? gmailResult(routine.gmail, output, at, routine.timezone) : undefined;
+      const result = routineResult(routine, mail?.answer ?? output, bot.mainThreadId);
       if (!result) {
-        await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'quiet');
+        await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'quiet', { gmail: mail?.next });
         return;
       }
       if (result.alert && result.alert === routine.lastAlert) {
@@ -1023,7 +1044,7 @@ export class BotService {
         homeId: reply?.homeId ?? threadId, deliveryHash: reply?.deliveryHash ?? digest(requestId),
         sourceSeq: reply?.sourceSeq
       } : undefined;
-      delivery = { requestId, threadId, finding, digest: result.fingerprint, alert: result.alert,
+      delivery = { requestId, threadId, finding, gmail: mail?.next, digest: result.fingerprint, alert: result.alert,
         text: message.length > 8000 ? message.slice(0, 7999) + '…' : message, result: result.text.slice(0, MAX_ROUTINE_RESULT_LENGTH) };
       if (threads.postMessageOnce) await this.store.stageRoutineResult(run.threadId, delivery);
     }
@@ -1039,7 +1060,7 @@ export class BotService {
     if (delivery.alert) {
       await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'failed', { error: result, alert: delivery.alert });
     } else {
-      await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'posted', { result, digest: delivery.digest, finding: delivery.finding });
+      await this.store.finishRoutineRun(bot.id, routine.id, run.threadId, at, 'posted', { gmail: delivery.gmail, result, digest: delivery.digest, finding: delivery.finding });
     }
   }
 

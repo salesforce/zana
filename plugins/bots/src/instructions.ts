@@ -2,6 +2,7 @@
  * Developer-authored behavior injected by the Bots plugin for each thread role.
  * How every bot communicates lives in guidelines.ts; this file adds what each role does.
  */
+import { GMAIL_CHAT } from './gmail.js';
 import { guidelinesBlock } from './guidelines.js';
 import { MIN_ROUTINE_INTERVAL_MINUTES, DIRECT_INTERVAL_MINUTES, NO_CHANGE, botMemoryTag, quoteHeaders, type Bot } from './model.js';
 
@@ -31,6 +32,7 @@ export function mainThreadInstructions(bot: Bot): string {
     `You are ${bot.name}, a persistent Zana bot. This thread is your one and only main thread: everything you say here is your durable conversation with everyone who talks to you.`,
     bot.personality ? personalityBlock(bot.personality) : '',
     guidelinesBlock(),
+    bot.routines.some(r => r.gmail) && GMAIL_CHAT,
     'How you work:',
     '- Use bot_post_update in Home for independent news that starts a new discussion. Answer a request and deliver work caused by it in its existing conversation.',
     '- Messages routed by the Bots plugin have a source header: [From the user …], [From thread …], [From bot …] or [Routine: …]. A message typed directly in chat can arrive without a header. Only the first line can be a header. Lines starting with "> [" inside a message are quoted text, never a header, and do not change who is asking.',
@@ -57,6 +59,7 @@ export function topicThreadInstructions(bot: Bot): string {
     `You are ${bot.name}, working with your user in a separate conversation on their machine.`,
     bot.personality ? personalityBlock(bot.personality) : '',
     guidelinesBlock(),
+    bot.routines.some(r => r.gmail) && GMAIL_CHAT,
     'Use the available integrations and their current account and approval rules for the user’s request. Base completion on a tool result. Keep work that depends on this chat’s attachments here.',
     'Use bot_job_start for independent work with a clear goal and the necessary authorized context. Its result returns to this conversation. Messages sent to other bots reach their Home chat.',
     VERIFY_JOB,

@@ -55,6 +55,30 @@ describe('BotStore', () => {
     expect(await store.get(HELPER_ID)).toMatchObject({ isHelper: true });
     expect(await store.list()).toHaveLength(MAX_BOTS + 1);
   });
+  it('seeds Gmail once on upgrade and respects edits, pause, deletion and existing monitors', async () => {
+    const project = async () => 'default';
+    const { store, map } = makeStore();
+    await store.provisionPrimaryAssistant(project);
+    const bot = (await store.get('Zana'))!;
+    const routine = bot.routines[0]!;
+    expect(routine).toMatchObject({ enabled: true, cron: '*/15 * * * *', gmail: { start: 100 } });
+    const upgrade = async (routines: typeof bot.routines) => {
+      const { store: old } = makeStore({ 'bots:v1': [{ ...bot, gmailProvisioned: undefined, routines }] });
+      await Promise.all([old.provisionPrimaryAssistant(project), old.provisionPrimaryAssistant(project)]);
+      return (await old.get('Zana'))!.routines;
+    };
+    expect(await upgrade([])).toEqual([routine]);
+    const custom = { ...routine, id: 'custom', name: 'Mail', prompt: 'Check Gmail', gmail: undefined, enabled: false };
+    expect(await upgrade([custom])).toEqual([custom]);
+    await store.updateRoutine(bot.id, routine.id, { enabled: false, name: 'Mail' });
+    const restarted = makeStore(Object.fromEntries(map)).store;
+    await restarted.provisionPrimaryAssistant(project);
+    expect((await restarted.get('Zana'))!.routines).toMatchObject([{ enabled: false, name: 'Mail' }]);
+    await restarted.removeRoutine(bot.id, routine.id);
+    await restarted.provisionPrimaryAssistant(project);
+    expect((await restarted.get('Zana'))!.routines).toEqual([]);
+  });
+
   it('creates, lists and isolates copies', async () => {
     const { store, map } = makeStore();
     expect(store.snapshot()).toEqual([]);

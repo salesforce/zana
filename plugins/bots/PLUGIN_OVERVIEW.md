@@ -12,6 +12,10 @@ Bots are always available. In the sidebar’s **Bots** section, choose **New bot
 - **Connected accounts.** Ask for a calendar check, a Gmail search or a Slack lookup. The bot discovers tools through the integrations enabled on your machine. Each integration determines the accounts and actions it can access.
 - **Agent tools.** Use `bot_list`, `bot_send`, `bot_create` and `bot_routines`. Bots also have role-specific tools for jobs and replies.
 
+## Gmail in Zana Home
+
+Zana includes **Gmail requests and follow-ups**. Connect and enable Google Workspace in Salesforce Internal Connectors. The routine checks the inbox every 15 minutes while Zana runs, offers drafts in chat and follows up once on important unanswered requests. Each check uses your AI provider. Sending needs separate approval. To pause or delete monitoring, open Zana’s **Overview → Routines**. Existing Gmail routines keep their settings on upgrade.
+
 ## A ten-minute Bitcoin update
 
 Ask your bot “Every ten minutes, post Bitcoin in USD and CHF.” The bot can set up one **Price check**. Each run fetches Coinbase exchange rates and posts one line. Percentages compare with the last successfully delivered price for each currency. The first update establishes the baseline.

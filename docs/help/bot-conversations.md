@@ -18,6 +18,16 @@ A new finding appears as a post in Bot Home. If the routine recognizes a follow-
 
 Temporary errors stay in run history. If you need to act, for example to sign in again, look for **Action required**. The bot won’t repeat the same alert on every failed check.
 
+## Gmail requests and follow-ups
+
+The built-in Zana assistant includes an enabled **Gmail requests and follow-ups** routine. Connect and enable **Google Workspace** in **Salesforce Internal Connectors**. The desktop Google Calendar connection alone doesn’t provide Gmail access. Without the connector plugin, scheduled checks skip the AI run. After reconnecting, use **Run now** to check immediately.
+
+While Zana is running, the routine checks for new inbox mail every 15 minutes. Each check uses your configured AI provider to review messages and related threads. The first check covers up to 15 minutes of new mail. Zana summarizes important requests in Home and offers to draft a reply. Choose **Reply in thread** to review the draft, dismiss the reminder or ask for a different time. Approve the specific reply and recipients separately before sending.
+
+Zana checks for a reply before reminding you once, normally two hours before a stated deadline or at 10 AM the next weekday when there’s no precise deadline. The routine uses the host’s time zone unless you set another one. It skips automatic reminders when the deadline is less than 30 minutes away.
+
+To stop monitoring, click **Zana** at the top of the conversation, open **Overview → Routines** and switch off **Gmail requests and follow-ups**. This clears its tracked message IDs and pending follow-ups. Existing chat history and reminders you scheduled separately remain. Turning it back on starts a fresh window. To remove the routine permanently, choose **More actions → Delete**. Upgrades preserve existing Gmail routines and leave deleted routines removed.
+
 ## Requests from connected plugins
 
 A connected plugin can route a request to a bot in a local Project. Look for the first request in Bot Home and open its replies to see the result. Follow-ups from the same source discussion go to that topic, not to new conversations in the Projects sidebar.
