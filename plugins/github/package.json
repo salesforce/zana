@@ -32,6 +32,33 @@
         "GIT_COMMITTER_NAME",
         "GIT_COMMITTER_EMAIL"
       ]
+    },
+    "sandbox": {
+      "fs": {
+        "read": [
+          "~/.config/gh"
+        ]
+      },
+      "net": true,
+      "netHosts": [
+        "api.github.com",
+        "github.com"
+      ],
+      "exec": [
+        "gh"
+      ],
+      "envFrom": [
+        {
+          "name": "GH_TOKEN",
+          "command": "gh",
+          "args": [
+            "auth",
+            "token",
+            "--hostname",
+            "github.com"
+          ]
+        }
+      ]
     }
   }
 }

@@ -770,6 +770,13 @@ describe("PresetDialog environment section", () => {
     await slot.findByLabelText("Execution environment");
     expect(slot.queryByLabelText("Base branch")).toBeNull();
     expect(slot.queryByLabelText("Machine")).toBeNull();
+    choosePicklistValue(slot.getByLabelText("Execution environment"), "new-worktree");
+    const machine = await slot.findByRole("button", { name: "Machine" });
+    expect(machine.textContent).toBe("Default machine");
+    fireEvent.click(machine);
+    fireEvent.click(await slot.findByRole("option", { name: "Default machine" }));
+    choosePicklistValue(slot.getByLabelText("Execution environment"), "project-default");
+    expect(slot.queryByLabelText("Machine")).toBeNull();
   });
 
   it("saves the host picker's provider, model, reasoning, and tier together", async () => {
@@ -839,6 +846,35 @@ describe("Manage folders", () => {
       },
     );
   }
+
+  it("moves a folder to the top level with the parent picklist", async () => {
+    const slot = renderFolders({ moveFolder: () => ({ folder: { ...childFolder, parentFolderId: null } }) });
+    fireEvent.mouseDown(await slot.findByRole("tab", { name: "Folders" }));
+    const parent = await slot.findByRole("button", { name: "Parent of archive" });
+    expect(parent.textContent).toBe("bb");
+    fireEvent.click(parent);
+    fireEvent.click(await slot.findByRole("option", { name: "Top level" }));
+    await waitFor(() => expect(slot.rpcCalls).toContainEqual({
+      method: "moveFolder",
+      input: { folderId: childFolder.id, parentFolderId: null },
+    }));
+  });
+
+  it("moves a top-level folder under another folder with the parent picklist", async () => {
+    const slot = renderFolders({
+      listFolders: () => ({ folders: [parentFolder, { ...childFolder, parentFolderId: null }] }),
+      moveFolder: () => ({ folder: childFolder }),
+    });
+    fireEvent.mouseDown(await slot.findByRole("tab", { name: "Folders" }));
+    const parent = await slot.findByRole("button", { name: "Parent of archive" });
+    expect(parent.textContent).toBe("Top level");
+    fireEvent.click(parent);
+    fireEvent.click(await slot.findByRole("option", { name: "bb" }));
+    await waitFor(() => expect(slot.rpcCalls).toContainEqual({
+      method: "moveFolder",
+      input: { folderId: childFolder.id, parentFolderId: parentFolder.id },
+    }));
+  });
 
   it("deletes a folder after naming what the delete unfiles", async () => {
     const deleteCalls: Array<Record<string, unknown>> = [];
@@ -1097,6 +1133,13 @@ describe("NewProjectDialog", () => {
     fireEvent.change(await slot.findByPlaceholderText("e.g. Tasks Plugin"), {
       target: { value: "Personal Tasks" },
     });
+    const folder = slot.getByRole("button", { name: "Folder" });
+    fireEvent.click(folder);
+    fireEvent.click(await slot.findByRole("option", { name: "New folder…" }));
+    expect(slot.getByPlaceholderText("Folder name")).toBeTruthy();
+    fireEvent.click(folder);
+    fireEvent.click(slot.getByRole("option", { name: "No folder" }));
+    expect(slot.queryByPlaceholderText("Folder name")).toBeNull();
     fireEvent.click(slot.getByLabelText("Linked Zana project"));
     fireEvent.click(await slot.findByRole("option", { name: "Personal" }));
     fireEvent.click(slot.getByRole("button", { name: "Create project" }));

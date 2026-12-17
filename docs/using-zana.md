@@ -159,9 +159,10 @@ across every project, grouped by status — *needs you*, *working*, *idle*,
 *done*. It's the answer to "which of my agents is stuck?" without tabbing
 through terminals.
 
-When a bot is waiting for your input, its conversation appears in **Needs you**
-even with the **Bots** toggle off. Open the card to respond directly in the
-conversation.
+The gold badge on **Bots** counts working bot conversations, even when the
+toggle is off. On a Project’s board, it counts only that Project’s conversations.
+Select **Bots** to show or hide them. Conversations waiting for your input
+stay in **Needs you** and don’t count as working.
 
 On macOS or Linux with Herdr and Python 3 installed, add **Herdr** from Plugins
 or run `zcc plugin install builtin:herdr-preview`. Click **Herdr view** (the

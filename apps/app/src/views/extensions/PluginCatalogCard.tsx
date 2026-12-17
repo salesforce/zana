@@ -2,6 +2,7 @@ import type { MarketplaceEntry } from '@zana-ai/zcc-domain/product';
 import { AlertTriangle, ArrowUpCircle, CheckCircle2, Download } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 import { catalogCapabilities } from './plugin-presentation.js';
+import { installedIconTone } from './installed-collection.js';
 import { PluginBrandIcon } from './PluginBrandIcon.js';
 
 export function marketplaceProvenance(entry: MarketplaceEntry): 'official' | 'community' {
@@ -75,7 +76,7 @@ export function PluginCatalogCard({
           onClick={onOpen}
           aria-label={`${entry.title} plugin details`}
         >
-          <span className="ext-browse-card-icon" data-category={entry.category}>
+          <span className={`ext-browse-card-icon ext-installed-icon--${installedIconTone(entry.id)}`} data-category={entry.category}>
             <PluginBrandIcon src={entry.iconUrl} icon={entry.icon ?? 'Package'} size={18} />
           </span>
           <span className="ext-browse-card-body">

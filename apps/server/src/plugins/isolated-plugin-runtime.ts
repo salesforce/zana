@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { sqliteWorkerConfiguration } from '@zana-ai/zcc-db';
 import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk';
 import { createPluginWorkerBridge, PEER_WORKER_COMMIT_TIMEOUT_MS } from './plugin-worker-bridge.js';
-import { pluginWorkerEnv } from './plugin-env.js';
+import { isDeniedPluginEnvName, pluginWorkerEnv } from './plugin-env.js';
 import { childProcessPort } from './plugin-process-port.js';
 import { PLUGIN_WORKER_PROCESS_FLAG } from './plugin-process-port.js';
 import { planPluginWorkerLaunch, workerRuntimeReadRoots, type PluginSandboxSpec, type PluginSandboxState, type PluginSandboxProbe } from './plugin-sandbox.js';
@@ -77,6 +77,8 @@ export function createIsolatedPluginRuntime(options: {
   legacyEnv?: boolean;
   /** Extra exact variable names for the worker (bundled plugins only; see `parseDeclaredEnvNames`). */
   declaredEnv?: readonly string[];
+  /** Values the host already resolved (`zcc.sandbox.envFrom`, bundled plugins only); added after the allowlist, denylist still wins. */
+  resolvedEnv?: Readonly<Record<string, string>>;
 }) {
   if (active >= 64) throw new Error('Plugin worker capacity exceeded');
   const entry = workerEntry();
@@ -84,7 +86,10 @@ export function createIsolatedPluginRuntime(options: {
   // Encode without exposing filesystem access or authority from a caller's free text.
   // The proxy binds each function to this already authenticated API instance.
   let bridge!: ReturnType<typeof createPluginWorkerBridge>;
-  const workerEnv = pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true, options.declaredEnv);
+  const workerEnv = {
+    ...pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true, options.declaredEnv),
+    ...Object.fromEntries(Object.entries(options.resolvedEnv ?? {}).filter(([name]) => !isDeniedPluginEnvName(name)))
+  };
   const workerStdio: ['ignore', 'inherit', 'inherit', 'ipc'] = ['ignore', 'inherit', 'inherit', 'ipc'];
   // macOS: a refused sandbox throws before anything is spawned, so no slot is taken and the plugin fails visibly (D2).
   // Linux: an unusable bwrap reports `unavailable` and the worker starts unsandboxed through the fork path (#1214).

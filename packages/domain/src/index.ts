@@ -50,12 +50,15 @@ export {
   pluginMcpServersSchema,
   pluginPackageJsonSchema,
   pluginProjectTabSchema,
+  pluginSandboxGrantsSchema,
   pluginZccManifestSchema,
   readPluginManifest,
   type PluginExtra,
   type PluginManifest,
   type PluginMcpServerContribution,
   type PluginPackageJson,
+  type PluginSandboxEnvFrom,
+  type PluginSandboxGrants,
   type PluginZccManifest
 } from './plugin-manifest.js';
 export {

@@ -5,7 +5,7 @@ import { useTasksNavigation } from "../../shell/routes.js";
 import { NewTaskDialog } from "../manage/new-task-dialog.js";
 import { DetailToasts, useDetailToasts } from "../detail/toast.js";
 import { EmptyState } from "../../components/empty-state.js";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+import { Button } from "../../components/button.js";
 import { DelayedLoading } from "../../vendor/shared-ui/components/ui/delayed-loading";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import { Skeleton } from "../../vendor/shared-ui/components/ui/skeleton";

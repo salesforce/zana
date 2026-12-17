@@ -595,7 +595,7 @@ describe("buildClaudeSessionParams plugin MCP servers", () => {
     const input = [server];
     const params = build(input);
     expect(params.mcpServers).toEqual([server]);
-    expect(params.mcpServers?.[0]).not.toBe(server);
+    expect((params.mcpServers as unknown[] | undefined)?.[0]).not.toBe(server);
     expect(params.mcpServers).not.toBe(input);
   });
 

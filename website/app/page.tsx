@@ -101,9 +101,9 @@ export default function Home() {
         >
           <div className="wrap">
             <p>
-              Your agents.
+              Already using a coding agent?
               <br />
-              <strong>Ready to work here.</strong>
+              <Link className="text-link" href="/why-zana/">Why Zana? <span aria-hidden="true">→</span></Link>
             </p>
             <ul>
               {HARNESSES.map((h) => (

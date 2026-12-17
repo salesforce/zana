@@ -937,6 +937,20 @@ export const PluginAppSnapshotSchema = z.object({
   sandbox: z.object({
     mode: z.enum(['off', 'enforced', 'unavailable']),
     reason: z.string().max(4096).optional()
+  }).strict().optional(),
+  /** `zcc.sandbox` as declared, plus what the launcher refused. Omitted when the plugin declares none. */
+  sandboxAccess: z.object({
+    fsRead: z.array(z.string().max(1024)).max(32),
+    fsWrite: z.array(z.string().max(1024)).max(32),
+    net: z.boolean(),
+    netHosts: z.array(z.string().max(253)).max(32),
+    exec: z.array(z.string().max(1024)).max(32),
+    env: z.array(z.string().max(256)).max(32),
+    envFrom: z.array(z.string().max(2048)).max(8).optional(),
+    /** False when the block only carries an `exception`: the worker keeps the default profile. */
+    declaresGrants: z.boolean(),
+    exception: z.string().max(500).optional(),
+    dropped: z.array(z.string().max(2048)).max(160)
   }).strict().optional()
 }).strict();
 

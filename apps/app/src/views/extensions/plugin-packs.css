@@ -47,3 +47,15 @@
 .ext-pack-inline h2 { margin: 0 0 6px; font-size: 17px; color: var(--text-primary); }
 .ext-pack-inline-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
 .ext-pack-inline-footer > button { margin-left: auto; }
+
+.ext-pack-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; }
+.ext-pack-heading .ext-pack-eyebrow { font-size: 10px; text-transform: none; letter-spacing: normal; color: var(--text-muted); }
+.ext-pack-card-body details { font-size: 11px; color: var(--text-muted); }
+.ext-pack-card-body summary { cursor: pointer; width: fit-content; }
+.ext-pack-card-body details p { margin: 8px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.ext-installed-collection .ext-pack-card { padding: 12px 16px; }
+.ext-installed-collection .ext-pack-card-body > .ext-pack-progress { margin: 0 0 3px; font-size: 12px; }
+@container installed-plugins (max-width: 520px) {
+  .ext-pack-card { flex-wrap: wrap; }
+  .ext-pack-card-actions { flex-basis: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; padding-left: 0; }
+}

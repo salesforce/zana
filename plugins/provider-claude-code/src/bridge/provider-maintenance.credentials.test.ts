@@ -94,3 +94,16 @@ describe('effective Claude credentials', () => {
     expect(JSON.stringify([health, usage])).not.toContain('secret-token-value');
   });
 });
+
+describe('withheld-variable notice when a probe fails', () => {
+  it('names withheld variables, never values, in health and usage failures', async () => {
+    vi.stubEnv('ZANA_PROBE_TEST_TOKEN', 'probe-secret-value');
+    fixture.probe.mockRejectedValue(new Error('probe failed'));
+    const health = JSON.stringify(await getClaudeProviderHealth());
+    const usage = JSON.stringify(await getClaudeProviderUsage());
+    for (const text of [health, usage]) {
+      expect(text).toContain('ZANA_PROBE_TEST_TOKEN');
+      expect(text).not.toContain('probe-secret-value');
+    }
+  });
+});

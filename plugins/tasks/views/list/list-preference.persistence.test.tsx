@@ -198,9 +198,9 @@ async function selectSort(
   label: string,
 ) {
   fireEvent.click(slot.getByRole("button", { name: /Sort/ }));
-  const drawer = await slot.findByRole("dialog", { name: "Sort tasks" });
+  const drawer = await slot.findByRole("listbox", { name: "Sort tasks" });
   fireEvent.click(
-    await within(drawer).findByRole("menuitemcheckbox", { name: label }),
+    await within(drawer).findByRole("option", { name: label }),
   );
 }
 

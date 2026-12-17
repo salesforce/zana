@@ -17,14 +17,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../vendor/shared-ui/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../../vendor/shared-ui/components/ui/select";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+import { TaskPicklist } from "../../components/task-picklists.js";
+import { Button } from "../../components/button.js";
 import { Input } from "../../vendor/shared-ui/components/ui/input";
 import { Textarea } from "../../vendor/shared-ui/components/ui/textarea";
 import { Field } from "./shared.js";
@@ -228,10 +222,10 @@ export function PresetDialog({
             </Field>
           </div>
           <Field label="Execution environment">
-            <Select
+            <TaskPicklist<EnvironmentKind>
+              ariaLabel="Execution environment"
               value={draft.environmentKind}
-              onValueChange={(value) => {
-                const kind = value as EnvironmentKind;
+              onChange={(kind) => {
                 setDraft((current) => ({
                   ...current,
                   environmentKind: kind,
@@ -240,18 +234,11 @@ export function PresetDialog({
                     : { baseBranch: "", machineId: "" }),
                 }));
               }}
-            >
-              <SelectTrigger aria-label="Execution environment" className="h-8">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PRESET_ENVIRONMENT_KINDS.map((kind) => (
-                  <SelectItem key={kind} value={kind}>
-                    {ENVIRONMENT_LABELS[kind]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              options={PRESET_ENVIRONMENT_KINDS.map((value) => ({
+                value,
+                label: ENVIRONMENT_LABELS[value],
+              }))}
+            />
           </Field>
           {draft.environmentKind === "new-worktree" ? (
             <div className="grid grid-cols-2 gap-3">
@@ -265,45 +252,27 @@ export function PresetDialog({
                 />
               </Field>
               <Field label="Machine">
-                <Select
-                  value={
-                    draft.machineId === ""
-                      ? DEFAULT_MACHINE_VALUE
-                      : draft.machineId
-                  }
-                  onValueChange={(value) =>
+                <TaskPicklist
+                  ariaLabel="Machine"
+                  value={draft.machineId || DEFAULT_MACHINE_VALUE}
+                  onChange={(value) =>
                     set(
                       "machineId",
                       value === DEFAULT_MACHINE_VALUE ? "" : value,
                     )
                   }
-                >
-                  <SelectTrigger aria-label="Machine" className="h-8">
-                    <SelectValue
-                      placeholder={
-                        machines === undefined ? "Loading…" : "Machine"
-                      }
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={DEFAULT_MACHINE_VALUE}>
-                      Default machine
-                    </SelectItem>
-                    {(machines ?? []).map((machine) => (
-                      <SelectItem key={machine.id} value={machine.id}>
-                        {machine.name}
-                      </SelectItem>
-                    ))}
-                    {draft.machineId !== "" &&
-                    !(machines ?? []).some(
-                      (machine) => machine.id === draft.machineId,
-                    ) ? (
-                      <SelectItem value={draft.machineId}>
-                        {draft.machineId}
-                      </SelectItem>
-                    ) : null}
-                  </SelectContent>
-                </Select>
+                  options={[
+                    { value: DEFAULT_MACHINE_VALUE, label: "Default machine" },
+                    ...(machines ?? []).map((machine) => ({
+                      value: machine.id,
+                      label: machine.name,
+                    })),
+                    ...(draft.machineId &&
+                    !machines?.some((machine) => machine.id === draft.machineId)
+                      ? [{ value: draft.machineId, label: draft.machineId }]
+                      : []),
+                  ]}
+                />
               </Field>
             </div>
           ) : null}

@@ -33,6 +33,9 @@
     "app": "./app.tsx",
     "extra": {
       "threadProvider": true
+    },
+    "sandbox": {
+      "exception": "Runs the pi CLI and installs it with npm; needs its home config and network."
     }
   }
 }

@@ -1579,6 +1579,23 @@ describe('splitTestsByConfig', () => {
     expect(run).toHaveBeenCalledWith('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--config', CONFIG, APP], expect.objectContaining({ cwd: '/snap' }));
   });
 
+  it('runs Tasks tests under the plugin config alongside root and release tests', () => {
+    const tasks = ['plugins/tasks/app.test.tsx', 'plugins/tasks/lib/model.test.ts'];
+    const root = 'apps/server/src/a.test.ts';
+    const run = lister({
+      root: `[parallel] ${root}`,
+      [CONFIG]: APP,
+      'plugins/tasks/vitest.config.ts': `[serial] ${tasks[0]}\n[parallel] ${tasks[1]}`,
+    });
+    expect(splitTestsByConfig([...tasks, root, APP], '/snap', run, {})).toEqual({
+      extra: [
+        { config: CONFIG, tests: [APP] },
+        { config: 'plugins/tasks/vitest.config.ts', tests: tasks },
+      ],
+      rest: [root],
+    });
+  });
+
   it('keeps a test on the root run when both configs include it', () => {
     const run = lister({ root: `${APP}\n`, [CONFIG]: `${APP}\n` });
     expect(splitTestsByConfig([APP], '/snap', run, {})).toEqual({ extra: [], rest: [APP] });

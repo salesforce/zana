@@ -59,13 +59,13 @@ describe('marketplaceTags', () => {
 });
 
 describe('MarketplaceView presentation', () => {
-  const source = readSourceText(new URL('./MarketplaceView.tsx', import.meta.url));
+  const source = readSourceText(new URL('./MarketplaceView.tsx', import.meta.url)) + readSourceText(new URL('./usePluginCatalog.tsx', import.meta.url));
   const card = readSourceText(new URL('./PluginCatalogCard.tsx', import.meta.url));
 
-  it('puts marketplace management in a dialog and categories in pill filters', () => {
+  it('puts marketplace management in a dialog and categories in the shared filter toolbar', () => {
     expect(source).toContain('data-testid="marketplace-catalogs"');
     expect(source).toContain('Modal title="Manage marketplaces"');
-    expect(source).toContain('ext-market-tag');
+    expect(source).toContain('ariaLabel="Filter by category"');
     expect(card).toContain('ext-browse-card-icon');
     expect(card).toContain("provenance === 'official' ? 'Official' : 'Community'");
     expect(source).not.toContain('marketplaceTags(entry)');

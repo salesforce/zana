@@ -10,7 +10,7 @@ const { load } = createRequire(import.meta.url)('js-yaml');
 const read = (name: string) => readFileSync(fileURLToPath(new URL(`../.github/workflows/${name}`, import.meta.url)), 'utf8');
 
 type Step = { id?: string; name?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string>; if?: string };
-type Job = { name?: string; if?: string; permissions?: Record<string, string>; steps: Step[] };
+type Job = { name?: string; if?: string; needs?: string; permissions?: Record<string, string>; steps: Step[] };
 type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
 
 const prText = read('org-string-scan.yml');
@@ -67,6 +67,38 @@ describe('org-string-scan PR workflow (#1118)', () => {
   });
 });
 
+describe('org-string-scan PR workflow: the required check is a job that owns its check suite', () => {
+  const job = pr.jobs.required;
+
+  it('is never skipped (no job-level condition other than always()), because a skipped required check passes', () => {
+    expect(job.if).toBe('always()');
+    expect(job.needs).toBe('scan');
+  });
+
+  it('passes only when the same-repo scan passed, and fails closed for forks', () => {
+    const run = runs(job);
+    expect(run).toContain('"${HEAD_REPO}" != "${REPO}"');
+    expect(run).toContain('"${SCAN_RESULT}" != "success"');
+    expect(run.match(/exit 1/g)).toHaveLength(2);
+    expect(job.steps.some((s) => s.uses?.startsWith('actions/checkout'))).toBe(false);
+    expect(JSON.stringify(job)).not.toContain('secrets.');
+    expect(job.steps[0].env?.SCAN_RESULT).toBe('${{ needs.scan.result }}');
+  });
+
+  it('is the only job of that name in the PR workflow, and passes in the script for a successful scan', () => {
+    expect(Object.values(pr.jobs).filter((j) => j.name === 'Org string scan (required)')).toHaveLength(1);
+    const script = runs(job);
+    const sh = (head: string, scan: string) =>
+      spawnSync('bash', ['-c', script], { env: { PATH: process.env.PATH ?? '', HEAD_REPO: head, REPO: 'o/r', SCAN_RESULT: scan }, encoding: 'utf8' }).status;
+    expect(sh('o/r', 'success')).toBe(0);
+    expect(sh('o/r', 'failure')).toBe(1);
+    expect(sh('o/r', 'skipped')).toBe(1);
+    expect(sh('o/r', 'cancelled')).toBe(1);
+    expect(sh('fork/r', 'skipped')).toBe(1);
+    expect(sh('fork/r', 'success')).toBe(1);
+  });
+});
+
 describe('org-string-scan dispatch workflow: the Dependabot sync scan is itself the required check', () => {
   const job = dispatch.jobs.scan;
 
@@ -83,7 +115,8 @@ describe('org-string-scan dispatch workflow: the Dependabot sync scan is itself 
     const files = readdirSync(dir).filter((f) => /\.ya?ml$/u.test(f));
     expect(files).toContain('ci.yml');
     const owners = files.filter((f) => Object.values((load(read(f)) as Workflow).jobs ?? {}).some((j) => j.name === 'Org string scan (required)'));
-    expect(owners).toEqual(['org-string-scan-dispatch.yml']);
+    // Only the PR workflow (never skipped, see its own describe) and the dispatch workflow may own the name.
+    expect(owners).toEqual(['org-string-scan-dispatch.yml', 'org-string-scan.yml']);
   });
 
   it('takes a required base_sha input and scans the commit it runs on, so the check and the scan share one sha', () => {
@@ -122,7 +155,8 @@ describe('org-string-scan fork workflow (#1118)', () => {
     expect(fork.on).toEqual({ workflow_run: { workflows: ['Org string scan'], types: ['completed'] } });
     const cond = fork.jobs['scan-fork'].if ?? '';
     expect(cond).toContain("workflow_run.event == 'pull_request'");
-    expect(cond).toContain("conclusion == 'success'");
+    // A fork PR run concludes `failure` (its required job cannot scan), and must still be scanned here.
+    expect(cond).toContain('"success","failure"');
     expect(cond).toContain('head_repository.full_name != github.repository');
   });
 
@@ -187,7 +221,7 @@ describe('org-string-scan fork workflow (#1118)', () => {
 });
 
 describe('org-string-scan required check posted with the workflow token (#1118)', () => {
-  const reporters = ['scan-fork', 'report-same-repo'] as const;
+  const reporters = ['scan-fork'] as const;
 
   it('both reporting jobs post with the workflow token and ask only for checks: write plus reads', () => {
     for (const name of reporters) {
@@ -208,14 +242,9 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     expect(forkText).not.toContain('pull_request_target');
   });
 
-  it('republishes same-repo PR conclusions only (dispatches are their own required check), not from a Dependabot-initiated PR run', () => {
-    const cond = fork.jobs['report-same-repo'].if ?? '';
-    expect(cond).toContain("workflow_run.event == 'pull_request'");
-    expect(cond).not.toContain('workflow_dispatch');
-    expect(cond).toContain('"success","failure","timed_out"');
-    expect(cond).toContain('head_repository.full_name == github.repository');
-    expect(cond).toContain("workflow_run.actor.login == 'dependabot[bot]'");
-    expect(fork.jobs['report-same-repo'].permissions).toEqual({ contents: 'read', checks: 'write', actions: 'read', 'pull-requests': 'read' });
+  it('no longer re-posts same-repo results through the API: that check lives in the PR workflow', () => {
+    expect(Object.keys(fork.jobs)).toEqual(['scan-fork']);
+    expect(forkText).not.toContain('report-same-repo');
   });
 
   it('the report script fails closed and posts a check run for a full sha', () => {
@@ -231,6 +260,7 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
   it('keeps the existing job names that required checks match by name', () => {
     expect(pr.jobs.scan.name).toBe('Org string scan');
     expect(pr.jobs['fork-handoff'].name).toBe('Org string scan (fork handoff)');
+    expect(pr.jobs.required.name).toBe('Org string scan (required)');
     expect(fork.jobs['scan-fork'].name).toBe('Org string scan (fork)');
   });
 
@@ -238,8 +268,10 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     const step = sync.slice(sync.indexOf('name: Scan the head commit for org strings'));
     expect(step).toContain('NEW_SHA:-$HEAD_SHA');
     expect(step).toContain("check_name='Org string scan (required)'");
-    expect(step).toContain("'.check_runs | length'");
-    expect(step).not.toContain('conclusion == "success"');
+    // Only a passing result counts: a failed PR-workflow run (missing Dependabot secret) must still be dispatched.
+    expect(step).toContain('select(.conclusion == "success")');
+    // A failed dispatch is not repeated every hour: any earlier dispatch on the head counts.
+    expect(step).toContain('gh run list --repo "$REPO" --workflow org-string-scan-dispatch.yml --commit "$head"');
     expect(step).toMatch(/gh workflow run org-string-scan-dispatch\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA"\n/);
     expect(step.slice(0, step.indexOf('run:'))).not.toMatch(/\bif:/);
     expect(sync).toContain('checks: read');
@@ -434,6 +466,23 @@ describe.skipIf(process.platform === 'win32')('Dependabot sync scan step', () =>
   it.each(['1', '2'])('does not dispatch again when the head already has %s result(s), pass or fail', (count) => {
     const r = runStep(scan, { ...base, NEW_SHA: '' }, count);
     expect(r.status).toBe(0);
-    expect(r.calls).toHaveLength(1);
+    expect(r.calls.some((c) => c.includes('workflow run'))).toBe(false);
+  });
+
+  // A failed result from the PR workflow (for example a missing Dependabot secret) is not a scan by
+  // the Actions secret, so the sync must still dispatch. Only a passing result or a prior dispatch skips.
+  it.each([
+    ['only a failed PR-workflow result and no dispatch', '0', '0', true],
+    ['a passing result', '1', '0', false],
+    ['a prior dispatch of any outcome', '0', '1', false],
+  ])('with %s', (_name, passed, dispatched, shouldDispatch) => {
+    const dir = mkdtempSync(join(tmpdir(), 'step-'));
+    const log = join(dir, 'gh.log');
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n*check-runs*) echo ${passed};;\n*"run list"*) echo ${dispatched};;\n*) echo x;;\nesac\n`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    const r = spawnSync('bash', ['-c', scan], { env: { PATH: `${dir}:/usr/bin:/bin`, ...base, NEW_SHA: '' }, encoding: 'utf8' });
+    const calls = readFileSync(log, 'utf8');
+    expect(r.status).toBe(0);
+    expect(calls.includes('workflow run org-string-scan-dispatch.yml')).toBe(shouldDispatch);
   });
 });

@@ -697,16 +697,16 @@ export function runFullVerification({ oid, root = process.cwd(), run = spawnComm
 // "No test files found" for those, so route each selected file the root config does not include
 // to the extra config that does. Root-included files always stay on the root run, so the routing
 // never depends on the two include sets being disjoint. Files no config includes keep their
-// existing behavior (they stay on the root run). Suites CI runs under other configs, such as
-// plugins/tasks and plugins/provider-pi, are not routed yet.
-const EXTRA_TEST_CONFIGS = ['vitest.release-coverage.config.ts'];
+// existing behavior (they stay on the root run).
+const EXTRA_TEST_CONFIGS = ['vitest.release-coverage.config.ts', 'plugins/tasks/vitest.config.ts'];
 
 function listIncludedTests(snapshot, run, env, config, tests) {
   const args = ['exec', 'vitest', 'list', '--filesOnly', ...(config ? ['--config', config] : []), ...tests];
   const listed = run('pnpm', args, { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env });
   if (listed.status !== 0) throw new Error(`could not list tests for ${config ?? 'the root vitest config'}`);
   return new Set(String(listed.stdout ?? '').split('\n').map((line) => {
-    const path = line.trim().replaceAll('\\', '/');
+    // Vitest prefixes paths with the project name in multi-project configs.
+    const path = line.trim().replace(/^\[[^\]]+\]\s+/, '').replaceAll('\\', '/');
     return isAbsolute(path) ? relative(snapshot, path).replaceAll('\\', '/') : path;
   }));
 }
@@ -718,6 +718,7 @@ export function splitTestsByConfig(tests, snapshot, run, env) {
   let candidates = tests.filter((test) => !rootIncluded.has(test));
   for (const config of EXTRA_TEST_CONFIGS) {
     if (!candidates.length) break;
+    if (config === 'plugins/tasks/vitest.config.ts' && !candidates.some((test) => test.startsWith('plugins/tasks/'))) continue;
     const included = listIncludedTests(snapshot, run, env, config, candidates);
     const matched = candidates.filter((test) => included.has(test));
     if (matched.length) extra.push({ config, tests: matched });

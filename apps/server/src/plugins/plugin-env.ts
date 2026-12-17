@@ -158,3 +158,8 @@ export function pluginChildEnv(source: EnvSource = process.env, options: ChildEn
   }
   return env;
 }
+
+/** True for a name the Zana credential denylist keeps out of every plugin environment, whoever declares it. */
+export function isDeniedPluginEnvName(name: string): boolean {
+  return DENY.has(name.toUpperCase());
+}

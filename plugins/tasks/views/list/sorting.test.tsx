@@ -105,9 +105,9 @@ async function rowOrder(slot: ReturnType<typeof renderList>) {
 
 async function selectSort(slot: ReturnType<typeof renderList>, label: string) {
   fireEvent.click(slot.getByRole("button", { name: /Sort/ }));
-  const drawer = await slot.findByRole("dialog", { name: "Sort tasks" });
+  const drawer = await slot.findByRole("listbox", { name: "Sort tasks" });
   fireEvent.click(
-    await within(drawer).findByRole("menuitemcheckbox", { name: label }),
+    await within(drawer).findByRole("option", { name: label }),
   );
 }
 
@@ -137,24 +137,24 @@ describe("list sorting (compact viewport)", () => {
     );
   });
 
-  it("offers every sort mode in the compact drawer and marks the active one", async () => {
+  it("offers every sort mode in the picklist and marks the active one", async () => {
     const slot = renderList();
     await slot.findByText("TSK-1");
 
     fireEvent.click(slot.getByRole("button", { name: /Sort/ }));
-    const drawer = await slot.findByRole("dialog", { name: "Sort tasks" });
-    const options = await within(drawer).findAllByRole("menuitemcheckbox");
+    const drawer = await slot.findByRole("listbox", { name: "Sort tasks" });
+    const options = await within(drawer).findAllByRole("option");
     expect(options.map((option) => option.textContent)).toEqual([
       "Manual",
       "Priority",
       "Due date",
     ]);
     expect(
-      options.map((option) => option.getAttribute("aria-checked")),
+      options.map((option) => option.getAttribute("aria-selected")),
     ).toEqual(["true", "false", "false"]);
 
     fireEvent.click(
-      await within(drawer).findByRole("menuitemcheckbox", {
+      await within(drawer).findByRole("option", {
         name: "Priority",
       }),
     );

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import type { MarketplaceEntry } from '@zana-ai/zcc-domain/product';
 const api = vi.hoisted(() => ({ list: vi.fn(), install: vi.fn(), navigate: vi.fn(), off: vi.fn(), changed: null as null | (() => void) }));
+vi.mock('@/lib/app-surface', () => ({ hasDesktopBridge: () => true }));
 vi.mock('@/lib/product-client', () => ({ product: { extensions: { marketplaceList: api.list, install: api.install, onChanged: (cb: () => void) => { api.changed = cb; return api.off; } } } }));
 vi.mock('@/lib/app-navigate', () => ({ appNavigate: api.navigate }));
 vi.mock('./MarketplaceView.js', () => ({ Marketplace: () => <input aria-label="Collection search" />, PluginInstallConfirm: ({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) => <div role="dialog"><button onClick={onConfirm}>Trust and install</button><button onClick={onCancel}>Cancel</button></div> }));

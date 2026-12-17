@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { claudeChildEnvReport, warnWithheldOnce, withheldNoticeDeltas } from "./child-env.js";
 import { resolveSessionIdentityEnv } from "../identity-env.js";
 import {
   type PendingInteractionGrantedPermissionProfile,
@@ -1215,7 +1216,10 @@ function sendMcpLaunchWarnings(
   threadId: string,
   isolation: SessionIsolation,
 ): void {
-  sendThreadDeltas(threadId, mcpLaunchWarningDeltas(isolation.mcpWarnings));
+  sendThreadDeltas(threadId, [
+    ...mcpLaunchWarningDeltas(isolation.mcpWarnings),
+    ...withheldNoticeDeltas(threadId, bridgeWithheldNames()),
+  ]);
 }
 
 function sendSessionReset(threadId: string): void {
@@ -2443,13 +2447,27 @@ function trackSessionUsage(
   }
 }
 
+/**
+ * Names the filter withholds from the bridge environment. Derived from `process.env` each time, not stashed by the env
+ * build, so a concurrent rename or another thread's launch can never consume or replace what this thread is told.
+ */
+function bridgeWithheldNames(): string[] {
+  return claudeChildEnvReport(withoutBridgeRuntimeEnv(process.env)).withheld;
+}
+
+function filteredBridgeEnv(): NodeJS.ProcessEnv {
+  const { env, withheld } = claudeChildEnvReport(withoutBridgeRuntimeEnv(process.env));
+  warnWithheldOnce(withheld);
+  return env;
+}
+
 function buildSessionEnv(
   envOverrides: Record<string, string>,
   configDir: string | null = null,
   identityEnv: Readonly<Record<string, string>> = {},
 ): NodeJS.ProcessEnv {
   const sessionEnv: NodeJS.ProcessEnv = {
-    ...withoutBridgeRuntimeEnv(process.env),
+    ...filteredBridgeEnv(),
     ...envOverrides,
     // Identity is applied after every override so a turn cannot replace it.
     ...identityEnv,
@@ -3600,6 +3618,9 @@ async function handleThreadNameSet(
   }
   const attachment = threadAttachments.get(params.threadId);
   const threadSession = attachment?.residentSession;
+  // Without an attached session the offline rename builds its own env; filter it and tell the thread what was left out.
+  const offlineEnv = attachment?.sessionOptions.env ?? filteredBridgeEnv();
+  if (!attachment?.sessionOptions.env) sendThreadDeltas(params.threadId, withheldNoticeDeltas(params.threadId, bridgeWithheldNames()));
   try {
     const renamedLive = threadSession != null && !threadSession.closing
       && await threadSession.session.rename(title);
@@ -3609,13 +3630,9 @@ async function handleThreadNameSet(
         sessionId: params.providerThreadId,
         title,
         ...(attachment
-          ? {
-              cwd: attachment.sessionOptions.cwd,
-              ...(attachment.sessionOptions.env !== undefined
-                ? { env: attachment.sessionOptions.env }
-                : {}),
-            }
+          ? { cwd: attachment.sessionOptions.cwd }
           : {}),
+        env: offlineEnv,
       });
     }
     sendResult(id, { ok: true });

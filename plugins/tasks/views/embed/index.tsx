@@ -4,7 +4,7 @@ import type {
   PluginThreadPanelProps,
 } from "../../compat/server";
 import { useBbNavigate, useRealtime } from "../../compat/app";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+import { Button } from "../../components/button.js";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import { Skeleton } from "../../vendor/shared-ui/components/ui/skeleton";
 import type { Task } from "../../shared/contract.js";

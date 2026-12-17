@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { usePluginCatalog, type PluginCatalog } from './usePluginCatalog.js';
+import type { PluginSearch } from './PluginToolbar.js';
+import { useState, type ReactNode } from 'react';
 import { PluginDetailPage } from './PluginDetailPage.js';
 import type { MarketplaceEntry } from '@zana-ai/zcc-domain/product';
 import { product } from '../../lib/product-client.js';
@@ -9,32 +11,19 @@ import { Marketplace, PluginInstallConfirm } from './MarketplaceView.js';
 
 export function PluginBrowseSplit({
   pluginId,
-  toolbarExtra
+  toolbarExtra, catalog, search
 }: {
+  catalog?: PluginCatalog;
+  search?: PluginSearch;
   pluginId: string | null;
   toolbarExtra?: ReactNode;
 }) {
-  const [entries, setEntries] = useState<MarketplaceEntry[] | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const standalone = usePluginCatalog(!catalog);
+  const snapshot = catalog ?? standalone;
+  const { entries, error: catalogError } = snapshot;
   const [pending, setPending] = useState<MarketplaceEntry | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [error, setError] = useState<Record<string, string>>({});
-
-  const refresh = useCallback(() => {
-    product.extensions
-      .marketplaceList()
-      .then((res) => {
-        if (res.ok) { setEntries(res.value); setCatalogError(null); }
-        else setCatalogError(res.message);
-      })
-      .catch((error) => setCatalogError(error instanceof Error ? error.message : 'Could not load plugin details'));
-  }, []);
-
-  useEffect(() => {
-    refresh();
-    const off = product.extensions.onChanged(() => refresh());
-    return () => off();
-  }, [refresh]);
 
   const entry = pluginId ? ((entries ?? []).find((row) => row.id === pluginId) ?? null) : null;
 
@@ -63,9 +52,10 @@ export function PluginBrowseSplit({
   };
 
   return (
-    <div className="ext-plugin-workbench" data-testid="plugin-browse-split">
+    <div className="ext-plugin-workbench ext-plugin-browse" data-testid="plugin-browse-split">
       <div className="ext-plugin-collection-main" hidden={!!pluginId}>
-        <Marketplace toolbarExtra={toolbarExtra} />
+        <Marketplace toolbarExtra={toolbarExtra} catalog={snapshot} search={search} />
+        {!catalog && snapshot.catalogsDialog}
       </div>
       {pluginId ? <PluginDetailPage key={pluginId} label="Marketplace plugin" onBack={close}>
         <div data-testid="plugin-browse-side-panel">

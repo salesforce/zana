@@ -132,6 +132,41 @@ export const pluginMcpServersSchema = z
     }
   });
 
+/**
+ * `zcc.sandbox`: what a plugin worker may reach beyond its own plugin root and data dir when the OS sandbox is
+ * enforced (H7 S4). Absence of the block keeps today's worker profile. Strict, so a typo never widens access.
+ * `net` is a switch (neither OS backend can scope by host); `netHosts` is documentation shown at consent, not enforced.
+ * `exec` is binary names or absolute paths. Paths are absolute or `~/`-relative. `env` is exact variable names.
+ */
+const sandboxPath = z.string().min(1).max(1024);
+const sandboxEntryList = (item: z.ZodString) => z.array(item).max(32).optional();
+/**
+ * A worker variable the host fills by running one fixed command outside the sandbox (bundled plugins only). The
+ * command is a bare program name and argv, never a shell string, so a plugin can hold a credential without being
+ * granted the keychain or the program that reads it.
+ */
+const sandboxEnvFromEntry = z
+  .object({
+    name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(64),
+    command: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._+-]*$/).max(64),
+    args: z.array(z.string().min(1).max(200)).max(8).optional()
+  })
+  .strict();
+export type PluginSandboxEnvFrom = z.infer<typeof sandboxEnvFromEntry>;
+export const pluginSandboxGrantsSchema = z
+  .object({
+    fs: z.object({ read: sandboxEntryList(sandboxPath), write: sandboxEntryList(sandboxPath) }).strict().optional(),
+    net: z.boolean().optional(),
+    netHosts: sandboxEntryList(z.string().min(1).max(253)),
+    exec: sandboxEntryList(z.string().min(1).max(1024)),
+    env: sandboxEntryList(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).max(256)),
+    envFrom: z.array(sandboxEnvFromEntry).max(8).optional(),
+    /** Why this plugin cannot run inside a grantable profile. Shown with the grants; the sandbox does not read it. */
+    exception: z.string().min(1).max(500).optional()
+  })
+  .strict();
+export type PluginSandboxGrants = z.infer<typeof pluginSandboxGrantsSchema>;
+
 export const pluginZccManifestSchema = z
   .object({
     name: requiredManifestString,
@@ -151,6 +186,7 @@ export const pluginZccManifestSchema = z
     peers: z.boolean().optional(),
     promptAccess: z.boolean().optional(),
     toolResults: z.literal('preview').optional(),
+    sandbox: pluginSandboxGrantsSchema.optional(),
     themes: z
       .array(
         z
@@ -227,6 +263,8 @@ export interface PluginManifest {
   /** Declares `zcc.toolResults: 'preview'`: `tool.settled` events carry a redacted, capped `outputPreview`. */
   toolResults: 'preview' | undefined;
   themes: NonNullable<PluginZccManifest['themes']>;
+  /** `zcc.sandbox` grants; undefined when the plugin declares none. */
+  sandbox: PluginSandboxGrants | undefined;
   engines: { zcc?: string; zccPluginSdk?: string };
 }
 
@@ -262,6 +300,7 @@ export function readPluginManifest(packageJson: unknown): PluginManifest {
     promptAccess: parsed.zcc.promptAccess === true,
     toolResults: parsed.zcc.toolResults === 'preview' ? 'preview' : undefined,
     themes: parsed.zcc.themes ?? [],
+    sandbox: parsed.zcc.sandbox,
     engines: {
       zcc: parsed.engines?.zcc,
       zccPluginSdk: parsed.engines?.zccPluginSdk

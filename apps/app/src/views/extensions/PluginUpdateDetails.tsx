@@ -1,7 +1,13 @@
 import type { PluginAppEntry } from '@zana-ai/zcc-domain/product';
 
-export function pluginUpdateDelivery(plugin: Pick<PluginAppEntry, 'sourceKind' | 'updatePolicy'> | null | undefined) {
-  const policy = plugin?.updatePolicy ?? (plugin?.sourceKind === 'builtin' ? 'bundled' : plugin?.sourceKind === 'path' ? 'local' : 'independent');
+type UpdateSource = Pick<PluginAppEntry, 'sourceKind' | 'updatePolicy'> | null | undefined;
+
+export function pluginUpdatePolicy(plugin: UpdateSource) {
+  return plugin?.updatePolicy ?? (plugin?.sourceKind === 'builtin' ? 'bundled' : plugin?.sourceKind === 'path' ? 'local' : 'independent');
+}
+
+export function pluginUpdateDelivery(plugin: UpdateSource) {
+  const policy = pluginUpdatePolicy(plugin);
   return policy === 'bundled' ? 'Updates with Zana releases' : policy === 'local' ? 'Local development'
     : policy === 'migration-required' ? 'Migration required before updating' : 'Automatic checks; manual updates';
 }

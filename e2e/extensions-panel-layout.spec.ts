@@ -116,10 +116,10 @@ test('Browse fills wide screens with readable cards and adapts to smaller window
 
     const panelBox = (await win.locator('.extensions-panel').boundingBox())!;
     const marketBox = (await marketplace.boundingBox())!;
-    // The catalogue fills the panel up to its 1200px readable cap (plugin-workbench.css),
-    // then centres; gutters stay small below the cap. Chromium may round just above 1200.
-    expect(marketBox.width).toBeLessThan(1201);
-    expect(marketBox.width).toBeGreaterThan(Math.min(panelBox.width - 100, 1150));
+    const headerBox = (await win.locator('.ext-installed-header').boundingBox())!;
+    expect(Math.abs(marketBox.x - headerBox.x)).toBeLessThan(2);
+    expect(Math.abs(marketBox.width - headerBox.width)).toBeLessThan(2);
+    expect(marketBox.width).toBeGreaterThan(panelBox.width - 110);
 
     const layout = await grid.evaluate((el) => {
       const style = getComputedStyle(el);

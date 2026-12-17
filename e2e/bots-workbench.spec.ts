@@ -1172,6 +1172,23 @@ async function botsRpc(page: Page, method: string, args?: Record<string, unknown
   return (await response.json()).value;
 }
 
+test('Agents counts working bot conversations while hidden and shown', async ({ app }) => {
+  const page = app.window;
+  const bot = 'Status assistant';
+  await botsRpc(page, 'create', { name: bot, providerId: 'fake' });
+  await page.getByTestId('nav-agents').click();
+  await botsRpc(page, 'send', { bot, message: 'delay:6000 Draft a status update.' });
+  const toggle = page.getByTestId('agents-board-thread-toggle-bots-threads');
+  const badge = toggle.locator('.nav-badge--running');
+  await expect(toggle).toHaveAccessibleName('1 running · Show Bots');
+  await expect(badge).toHaveText('1');
+  await toggle.click();
+  await expect(toggle).toHaveAccessibleName('1 running · Hide Bots');
+  await expect(badge).toBeVisible();
+  await expect(toggle).toHaveAccessibleName('Hide Bots', { timeout: 12_000 });
+  await expect(badge).toHaveCount(0);
+});
+
 test('Agents shows a bot waiting for an answer with the Bots toggle off', async ({ app, home }) => {
   const page = app.window;
   const path = join(home, 'bot-attention-project');
