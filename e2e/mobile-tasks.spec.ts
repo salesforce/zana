@@ -41,7 +41,10 @@ test('Tasks mobile uses full-width list, projects, filters and details with a pr
     await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
     const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
     await drawer.getByRole('button', { name: 'Tools', exact: true }).click();
-    await drawer.getByText('Tasks', { exact: true }).click();
+    // The phone loads plugin destinations asynchronously after the built-in tools.
+    const tasks = drawer.getByText('Tasks', { exact: true });
+    await expect(tasks).toBeVisible({ timeout: 45_000 });
+    await tasks.click();
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
     const panel = page.locator('.tasks-panel');
     const rows = panel.locator('.tasks-mobile-row');
