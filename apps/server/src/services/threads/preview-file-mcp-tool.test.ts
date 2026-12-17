@@ -55,6 +55,25 @@ describe('registerPreviewFileTool', () => {
     }]);
   });
 
+  it('forwards a Changes view request to the preview host', async () => {
+    const calls: unknown[] = [];
+    const { server, tools } = fakeServer();
+    registerPreviewFileTool(server as never, {
+      threadId: 'thr_1',
+      projectId: 'proj_1',
+      previewFile: async (input) => {
+        calls.push(input);
+        return { delivered: 1, path: input.path, source: input.source };
+      }
+    });
+    await tools.get('preview_file')!({ path: 'src/a.ts', view: 'changes' });
+    await tools.get('preview_file')!({ path: 'src/b.ts', view: 'file' });
+    expect(calls).toEqual([
+      expect.objectContaining({ path: 'src/a.ts', view: 'changes' }),
+      expect.not.objectContaining({ view: expect.anything() })
+    ]);
+  });
+
   it('errors when no app window is connected', async () => {
     const { server, tools } = fakeServer();
     registerPreviewFileTool(server as never, {

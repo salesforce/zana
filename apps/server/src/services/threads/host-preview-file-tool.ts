@@ -11,7 +11,7 @@
 
 import type { DynamicTool, ToolCallResponse } from '@zana-ai/zcc-domain/thread-runtime';
 import { IN_APP_PREVIEW_GUIDANCE } from '@zana-ai/zcc-domain';
-import type { PanelFileSource } from '@zana-ai/zcc-server-contract';
+import type { PanelFileSource, PanelFileView } from '@zana-ai/zcc-server-contract';
 import {
   HOST_SESSION_INSTRUCTIONS_MAX,
   HOST_SESSION_TOOLS_MAX
@@ -62,6 +62,11 @@ export const HOST_PREVIEW_FILE_TOOL: DynamicTool = {
         type: 'integer',
         minimum: 1,
         description: 'Optional 1-based line to highlight when the preview supports it.'
+      },
+      view: {
+        type: 'string',
+        enum: ['file', 'changes'],
+        description: "Set to 'changes' to open the thread's Changes view on this file's diff instead of the file itself (workspace files only). The Changes view is closed by default; open it when the user should review what changed."
       }
     }
   },
@@ -96,6 +101,7 @@ function parsePreviewFileArguments(input: unknown): {
   path: string;
   source: PanelFileSource;
   lineNumber: number | null;
+  view?: PanelFileView;
 } {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new PreviewFileError(400, 'invalid-request', 'preview_file requires an object with path');
@@ -114,7 +120,10 @@ function parsePreviewFileArguments(input: unknown): {
   const lineNumber = typeof row.lineNumber === 'number' && Number.isInteger(row.lineNumber) && row.lineNumber > 0
     ? row.lineNumber
     : null;
-  return { path: row.path, source, lineNumber };
+  if (row.view !== undefined && row.view !== 'file' && row.view !== 'changes') {
+    throw new PreviewFileError(400, 'invalid-request', "preview_file view must be 'file' or 'changes'");
+  }
+  return { path: row.path, source, lineNumber, ...(row.view === 'changes' ? { view: 'changes' as const } : {}) };
 }
 
 export function invokeHostPreviewFileTool(
@@ -128,7 +137,8 @@ export function invokeHostPreviewFileTool(
       projectId: args.projectId,
       source: parsed.source,
       path: parsed.path,
-      lineNumber: parsed.lineNumber
+      lineNumber: parsed.lineNumber,
+      view: parsed.view
     });
     if (result.delivered === 0) {
       return pluginToolResultToResponse(HOST_PREVIEW_FILE_TOOL_NAME, {

@@ -92,3 +92,22 @@ it('buffers until a thread becomes ready and ignores malformed signals', () => {
   view.rerender({ environmentId: 'env' });
   expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: 'ready.md' }));
 });
+
+it('routes a Changes request to the Changes view and falls back to a preview without one', () => {
+  const emitChanges = (threadId: string, path: string) => {
+    for (const listener of listeners) listener({
+      type: 'thread-open', projectId: 'p1', threadId, split: 'right',
+      file: { source: 'workspace', path, lineNumber: null, view: 'changes' }
+    });
+  };
+  const openTab = vi.fn();
+  const openChanges = vi.fn();
+  renderHook(() => useThreadOpenFileSignal({ threadId: 'a', environmentId: 'env', openTab, openChanges }));
+  act(() => emitChanges('a', 'src/a.ts'));
+  expect(openChanges).toHaveBeenCalledExactlyOnceWith('src/a.ts');
+  expect(openTab).not.toHaveBeenCalled();
+  const previewOnly = vi.fn();
+  renderHook(() => useThreadOpenFileSignal({ threadId: 'b', environmentId: 'env', openTab: previewOnly }));
+  act(() => emitChanges('b', 'src/b.ts'));
+  expect(previewOnly).toHaveBeenCalledWith(expect.objectContaining({ kind: 'file-preview', path: 'src/b.ts' }));
+});

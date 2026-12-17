@@ -552,6 +552,7 @@ export interface McpServerOptions {
     source: 'workspace' | 'thread-storage';
     path: string;
     lineNumber: number | null;
+    view?: 'file' | 'changes';
   }) => Promise<{ delivered: number; path: string; source: 'workspace' | 'thread-storage' }>;
   /**
    * Open a visible ZCC shell for this session. Session-scoped only.

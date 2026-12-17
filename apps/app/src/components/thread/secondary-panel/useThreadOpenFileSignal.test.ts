@@ -114,3 +114,20 @@ describe('thread-open file signal', () => {
     });
   });
 });
+
+describe('thread-open Changes requests', () => {
+  it('keeps the Changes view request for workspace files only', () => {
+    expect(parseThreadOpenFilePayload({
+      threadId: 't1',
+      file: { source: 'workspace', path: 'src/a.ts', view: 'changes' }
+    })?.file).toEqual({ source: 'workspace', path: 'src/a.ts', lineNumber: null, view: 'changes' });
+    expect(parseThreadOpenFilePayload({
+      threadId: 't1',
+      file: { source: 'thread-storage', path: 'a.md', view: 'changes' }
+    })?.file).toEqual({ source: 'thread-storage', path: 'a.md', lineNumber: null });
+    expect(parseThreadOpenFilePayload({
+      threadId: 't1',
+      file: { source: 'workspace', path: 'a.md', view: 'other' }
+    })?.file).toEqual({ source: 'workspace', path: 'a.md', lineNumber: null });
+  });
+});

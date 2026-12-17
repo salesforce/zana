@@ -33,6 +33,8 @@ export function ThreadSecondaryPanel({
   footer,
   onSelectInfo,
   onSelectDiff,
+  onCloseDiff,
+  onOpenDiff,
   onSelectPlan,
   onNewTab,
   onAddTool,
@@ -57,6 +59,10 @@ export function ThreadSecondaryPanel({
   footer?: ReactNode;
   onSelectInfo: () => void;
   onSelectDiff: () => void;
+  /** Makes the Changes view closable; it is then hidden until reopened. */
+  onCloseDiff?: () => void;
+  /** Offers Changes in the add-tool menu while it is closed. */
+  onOpenDiff?: () => void;
   onSelectPlan?: () => void;
   onNewTab: () => void;
   onAddTool?: (kind: ThreadPanelToolKind) => void;
@@ -96,8 +102,8 @@ export function ThreadSecondaryPanel({
   const basicUnsupported = basic && !basicPanelActiveSupported(state);
   const pinnedTabs = [
     ...(showInfoPin ? [{ id: 'info', title: 'Info', label: 'Show info', testId: 'thread-info-pin', icon: <Info size={15} />, select: onSelectInfo }] : []),
-    ...(showDiffPin ? [{ id: 'diff', title: 'Changes', label: 'Show workspace diff', testId: 'thread-diff-pin', icon: <GitCompare size={15} />, select: onSelectDiff }] : []),
-    ...(showPlanPin ? [{ id: 'plan', title: 'Plan', label: 'Show plan', testId: 'thread-plan-pin', icon: <ListTodo size={15} />, select: () => onSelectPlan?.() }] : [])
+    ...(showDiffPin ? [{ id: 'diff', title: 'Changes', label: 'Show workspace diff', testId: 'thread-diff-pin', icon: <GitCompare size={15} />, select: onSelectDiff, close: onCloseDiff }] : []),
+    ...(showPlanPin ? [{ id: 'plan', title: 'Plan', label: 'Show plan', testId: 'thread-plan-pin', icon: <ListTodo size={15} />, select: () => onSelectPlan?.(), close: undefined }] : [])
   ];
   const [menu, setMenu] = useState<{ kind: 'add' | 'actions'; anchor: HTMLElement; tabId?: string } | null>(null);
   const closeMenu = useCallback((restoreFocus: boolean) => {
@@ -124,6 +130,7 @@ export function ThreadSecondaryPanel({
       ...(canAddBrowser ? [{ id: 'browser', label: 'Browser', icon: <Globe />, run: () => onAddTool('browser') }] : []),
       { id: 'explorer', label: 'Files', icon: <FolderTree />, run: () => onAddTool('explorer') }
     ] : []),
+    ...(onOpenDiff && !showDiffPin ? [{ id: 'changes', label: 'Changes', icon: <GitCompare />, run: onOpenDiff }] : []),
     ...projectShortcuts,
     { id: 'more', label: 'More tools…', icon: <Plus />, run: onNewTab }
   ] : [
@@ -131,11 +138,12 @@ export function ThreadSecondaryPanel({
       icon: dock.side === 'bottom' ? <PanelRight /> : <ArrowDownToLine />, run: () => dock.onMove(menuTab.id) }] : []),
     { id: 'maximize', label: state.isMaximized ? 'Restore conversation' : 'Maximize panel', icon: <Maximize2 />, run: onToggleMaximized },
     { id: 'hide', label: hideLabel, description: 'Keeps your tools and sessions available', icon: dock?.side === 'bottom' ? <ChevronDown /> : <PanelRight />, run: hidePanel },
+    ...(menuPinnedTab?.close ? [{ id: 'close', label: `Close ${menuPinnedTab.title}`, separatorBefore: true, icon: <X />, run: menuPinnedTab.close }] : []),
     ...(menuClosableTab ? [{ id: 'close', label: `Close ${menuClosableTab.title}`, description: menuClosableTab.kind === 'terminal' ? 'Stops this terminal session' : undefined,
       separatorBefore: true, icon: <X />, run: () => onCloseTab(menuClosableTab.id) }] : []),
     ...closeActions.map((action, index) => ({
       id: action.id, label: action.label, icon: <X />, disabled: action.tabs.length === 0,
-      separatorBefore: index === 0 && !menuClosableTab,
+      separatorBefore: index === 0 && !menuClosableTab && !menuPinnedTab?.close,
       description: action.tabs.some(tab => tab.kind === 'terminal') ? 'Stops terminal sessions in these tabs' : undefined,
       run: () => {
         if (onCloseTabs) onCloseTabs(action.tabs.map(tab => tab.id));
@@ -299,6 +307,10 @@ export function ThreadSecondaryPanel({
               title={`${tab.title} · Pinned tab`} data-testid={tab.testId} aria-pressed={pin === tab.id} onClick={tab.select}>
               {tab.icon}<span>{tab.title}</span>
             </button>
+            {tab.close ? <button type="button" className="thread-secondary-tab-close" aria-label={`Close ${tab.title}`}
+              title={`Close ${tab.title}`} data-testid={`${tab.testId}-close`} onClick={tab.close}>
+              <X size={11} />
+            </button> : null}
           </span>) : null}
           {state.tabs.map((tab) => (
             <span

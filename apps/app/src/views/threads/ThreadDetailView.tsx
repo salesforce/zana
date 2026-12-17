@@ -360,7 +360,9 @@ function ThreadDetailBody({
         appendThreadRecentItem(threadId, { kind: 'file', source: 'thread-storage', path: tab.path });
       }
       panel.addTab(tab);
-    }
+    },
+    // Called after render, once openDiff below is initialized.
+    openChanges: (path) => openDiff(path)
   });
   useThreadOpenTerminalSignal({
     threadId,
@@ -756,9 +758,10 @@ function ThreadDetailBody({
     pendingInteractions,
     durablePlan
   });
+  const canShowChanges = !botChat.bot && Boolean(environmentId);
   const availablePins = [
     ...(!botChat.bot ? ['info' as const] : []),
-    ...(!botChat.bot && environmentId ? ['diff' as const] : []),
+    ...(!botChat.bot && environmentId && panel.state.changesOpen ? ['diff' as const] : []),
     ...(planDocument ? ['plan' as const] : [])
   ];
   const dockPanels = resolveToolDock(toolDock.dock, panel.state, availablePins);
@@ -851,7 +854,7 @@ function ThreadDetailBody({
         environmentId={environmentId}
         path={diffPath}
         embedded
-        onClose={() => activateTool('info')}
+        onClose={panel.closeChanges}
       />
     );
   } else if (closable?.kind === 'new-tab') {
@@ -871,6 +874,7 @@ function ThreadDetailBody({
         onOpenBrowser={() => panel.addTab({ kind: 'browser', title: 'Browser', url: '' })}
         onOpenExplorer={() => panel.addTab({ kind: 'explorer', title: 'Explorer' })}
         onOpenInbox={() => panel.addTab({ kind: 'inbox', title: 'Inbox' })}
+        onOpenChanges={canShowChanges ? () => openDiff(null) : undefined}
         onStartTerminal={() => { void startPanelTerminal().catch(error => setLoadError(threadDetailLoadError(error))); }}
         onOpenPlugin={(moduleId, title, options) => {
           appendThreadRecentItem(threadId, { kind: 'plugin', moduleId, actionId: options?.actionId, title });
@@ -959,6 +963,8 @@ function ThreadDetailBody({
           showPlanPin={pins.includes('plan') && Boolean(planDocument)}
           onSelectInfo={() => activateTool('info')}
           onSelectDiff={() => activateTool('diff')}
+          onCloseDiff={panel.closeChanges}
+          onOpenDiff={canShowChanges ? () => openDiff(null) : undefined}
           onSelectPlan={() => activateTool('plan')}
           onNewTab={() => dockEnabled ? addDockTab(side) : panel.openNewTab()}
           onAddTool={dockEnabled ? kind => addTool(side, kind) : undefined}

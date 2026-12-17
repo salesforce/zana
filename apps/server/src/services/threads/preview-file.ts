@@ -3,6 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import {
   threadOpenSignalSchema,
   type PanelFileSource,
+  type PanelFileView,
   type ThreadOpenSignal,
   type ThreadOpenSplit
 } from '@zana-ai/zcc-server-contract';
@@ -32,6 +33,8 @@ export interface PreviewFileInput {
   source: PanelFileSource;
   path: string;
   lineNumber?: number | null;
+  /** `changes` opens the thread's Changes view on this workspace file. */
+  view?: PanelFileView;
 }
 
 export interface PreviewFileResult {
@@ -105,8 +108,13 @@ export function openThreadFilePreview(deps: PreviewFileDeps, input: PreviewFileI
     throw new PreviewFileError(404, 'unknown-project', 'project is not registered');
   }
 
+  const changes = input.view === 'changes';
+  if (changes && input.source !== 'workspace') {
+    throw new PreviewFileError(400, 'invalid-request', 'the Changes view only shows workspace files');
+  }
   let localPath: string | null = null;
-  if (input.source === 'workspace' && isAbsolute(input.path)) {
+  // The Changes view diffs the thread checkout, so trusted local roots do not apply.
+  if (!changes && input.source === 'workspace' && isAbsolute(input.path)) {
     const roots = effectivePreviewRoots(
       deps.dataDir,
       thread?.projectId,
@@ -147,7 +155,8 @@ export function openThreadFilePreview(deps: PreviewFileDeps, input: PreviewFileI
     file: {
       source: input.source,
       path: confined,
-      lineNumber
+      lineNumber,
+      ...(changes ? { view: 'changes' as const } : {})
     }
   });
   const delivered = deps.emit(signal);

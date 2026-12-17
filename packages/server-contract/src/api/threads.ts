@@ -643,12 +643,20 @@ export const threadOpenSplitSchema = z.enum([
 ]);
 export type ThreadOpenSplit = z.infer<typeof threadOpenSplitSchema>;
 
+/**
+ * How a secondary-panel file opens: `file` previews it (default), `changes`
+ * opens the thread's Changes view focused on that file's diff.
+ */
+export const panelFileViewSchema = z.enum(["file", "changes"]);
+export type PanelFileView = z.infer<typeof panelFileViewSchema>;
+
 /** Optional secondary-panel file to open with a thread. */
 export const threadOpenFileSchema = z
   .object({
     source: panelFileSourceSchema,
     path: z.string().min(1),
     lineNumber: z.number().int().positive().nullable().optional(),
+    view: panelFileViewSchema.optional(),
   })
   .strict();
 export type ThreadOpenFile = z.infer<typeof threadOpenFileSchema>;
@@ -657,6 +665,7 @@ const threadOpenFileLenientSchema = z.object({
   source: panelFileSourceSchema,
   path: z.string().min(1),
   lineNumber: z.number().int().positive().nullable().optional(),
+  view: z.string().optional(),
 });
 
 /**

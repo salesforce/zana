@@ -12,6 +12,7 @@ import {
   openSecondaryPanel,
   patchClosableTab,
   selectPinnedView,
+  closeChangesView,
   setClosableTabState,
   setSecondaryPanelWidth,
   toggleSecondaryPanelMaximized,
@@ -292,6 +293,7 @@ export function createSecondaryPanelCommands(
     close: () => update(closeSecondaryPanel),
     toggleMaximized: () => update(toggleSecondaryPanelMaximized),
     selectPin: (pin: PinnedSecondaryView) => update((current) => selectPinnedView(current, pin)),
+    closeChanges: () => update(closeChangesView),
     openNewTab: () => update(openNewTab),
     addTab: (tab: Omit<ClosableSecondaryTab, 'id'> & { id?: string }) => (
       update((current) => addClosableTab(current, tab))

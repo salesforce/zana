@@ -84,6 +84,12 @@ export interface ThreadSecondaryPanelState {
   widthPx: number;
   activeId: string;
   tabs: ClosableSecondaryTab[];
+  /**
+   * The Changes (workspace diff) view is closed by default. Opening it, from the
+   * add-tool menu, a file-change row or an agent `preview_file` diff request,
+   * sets this; closing it clears it. Absent means closed.
+   */
+  changesOpen?: true;
 }
 
 export const INFO_PIN_ID = 'info';
@@ -205,6 +211,8 @@ export function parseSecondaryPanelState(raw: unknown): ThreadSecondaryPanelStat
     return true;
   });
   const activeId = typeof raw.activeId === 'string' ? raw.activeId : INFO_PIN_ID;
+  // Saved panels that were showing Changes before it became opt-in keep it open.
+  const changesOpen = raw.changesOpen === true || activeId === DIFF_PIN_ID;
   const known = new Set<string>([INFO_PIN_ID, DIFF_PIN_ID, PLAN_PIN_ID, ...tabs.map((tab) => tab.id)]);
   return {
     version: 1,
@@ -212,7 +220,8 @@ export function parseSecondaryPanelState(raw: unknown): ThreadSecondaryPanelStat
     isMaximized: raw.isMaximized === true,
     widthPx: clampWidth(typeof raw.widthPx === 'number' ? raw.widthPx : fallback.widthPx),
     activeId: known.has(activeId) ? activeId : INFO_PIN_ID,
-    tabs
+    tabs,
+    ...(changesOpen ? { changesOpen: true as const } : {})
   };
 }
 
@@ -359,8 +368,22 @@ export function selectPinnedView(
   state: ThreadSecondaryPanelState,
   pin: PinnedSecondaryView
 ): ThreadSecondaryPanelState {
+  if (pin === DIFF_PIN_ID) return openChangesView(state);
   if (state.isOpen && state.activeId === pin) return state;
   return { ...state, isOpen: true, activeId: pin };
+}
+
+/** Show the Changes view, adding it to the panel when it is closed. */
+export function openChangesView(state: ThreadSecondaryPanelState): ThreadSecondaryPanelState {
+  if (state.isOpen && state.activeId === DIFF_PIN_ID && state.changesOpen) return state;
+  return { ...state, isOpen: true, activeId: DIFF_PIN_ID, changesOpen: true };
+}
+
+/** Remove the Changes view from the panel; it can be reopened at any time. */
+export function closeChangesView(state: ThreadSecondaryPanelState): ThreadSecondaryPanelState {
+  if (!state.changesOpen && state.activeId !== DIFF_PIN_ID) return state;
+  const { changesOpen: _closed, ...rest } = state;
+  return state.activeId === DIFF_PIN_ID ? { ...rest, activeId: INFO_PIN_ID } : rest;
 }
 
 export function setSecondaryPanelWidth(

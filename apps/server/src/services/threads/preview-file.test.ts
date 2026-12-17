@@ -86,6 +86,20 @@ describe('openThreadFilePreview', () => {
     });
   });
 
+  it('asks the panel to show a workspace file in the Changes view', () => {
+    const envRoot = mkdtempSync(join(tmpdir(), 'zcc-preview-env-'));
+    const d = deps({ getEnvironmentPath: () => envRoot });
+    openThreadFilePreview(d, { threadId: 'thr-1', source: 'workspace', path: join(envRoot, 'src/a.ts'), view: 'changes' });
+    expect(threadOpenSignalSchema.parse(d.emitted[0])).toMatchObject({
+      file: { source: 'workspace', path: 'src/a.ts', lineNumber: null, view: 'changes' }
+    });
+    expect(() => openThreadFilePreview(d, { threadId: 'thr-1', source: 'thread-storage', path: 'a.md', view: 'changes' }))
+      .toThrowError('the Changes view only shows workspace files');
+    expect(() => openThreadFilePreview(d, { threadId: 'thr-1', source: 'workspace', path: '../x.ts', view: 'changes' }))
+      .toThrow(PreviewFileError);
+    expect(d.emitted).toHaveLength(1);
+  });
+
   it('rejects workspace path escapes', () => {
     const envRoot = mkdtempSync(join(tmpdir(), 'zcc-preview-env-'));
     const d = deps({ getEnvironmentPath: () => envRoot });
