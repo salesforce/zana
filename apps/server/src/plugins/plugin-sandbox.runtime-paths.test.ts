@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sqliteWorkerConfiguration } from '@zana-ai/zcc-db';
 import {
-  authorizeSpawnCommand, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, gateSpawnCommand, planPluginWorkerLaunch, probeBwrap, resolveSandboxGrants,
+  authorizeSpawnCommand, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, gateSpawnCommand, isExecutableFile, planPluginWorkerLaunch, probeBwrap, resolveSandboxGrants,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 import { createPluginProcessTracker } from './plugin-process-tracker';
 
-// #1214 PR 2: runtime-path coverage matrix (plugin-sandbox/plan.md in the design doc). Each test pins one row.
+// #1214 PR 2: runtime-path coverage matrix. Each test pins one row.
 const posix = process.platform !== 'win32';
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -57,6 +57,19 @@ describe.skipIf(!posix)('process.spawn gate: authorizeSpawnCommand', () => {
     expect(() => authorizeSpawnCommand('tool', { exec: [join(real, 'tool')] }, { pathEnv: `${decoy}:${real}` })).toThrow(/is not in the plugin's declared exec grants/);
   });
 
+  it('skips a non-executable file earlier on PATH, as a shell does, for the grant and the spawn alike', () => {
+    const shadow = tmp(); const real = binDir('tool');
+    writeFileSync(join(shadow, 'tool'), 'not executable'); chmodSync(join(shadow, 'tool'), 0o644);
+    mkdirSync(join(shadow, 'dir-tool'));
+    const pathEnv = `${shadow}:${real}`;
+    expect(resolveSandboxGrants({ exec: ['tool'] }, { pathEnv }).execPaths).toEqual([canonicalPath(join(real, 'tool'))]);
+    expect(authorizeSpawnCommand('tool', { exec: ['tool'] }, { pathEnv })).toBe(canonicalPath(join(real, 'tool')));
+    expect(isExecutableFile(join(shadow, 'tool'))).toBe(false);
+    expect(isExecutableFile(join(shadow, 'dir-tool'))).toBe(false);
+    expect(isExecutableFile(join(shadow, 'missing'))).toBe(false);
+    expect(isExecutableFile(join(real, 'tool'))).toBe(true);
+  });
+
   it('refuses relative paths with a slash and commands that cannot be found', () => {
     const bin = binDir('tool');
     expect(() => authorizeSpawnCommand('./tool', { exec: ['tool'] }, { pathEnv: bin })).toThrow(/absolute path or a bare command name/);
@@ -88,6 +101,17 @@ describe('process.spawn gate: tracker wiring', () => {
     expect(tracker.size).toBe(0);
   });
 
+  it('keeps the name the plugin used as argv[0] when the gate rewrites the path', async () => {
+    const spawnFn = vi.fn(() => { throw new Error('stop after recording'); });
+    const rewritten = createPluginProcessTracker({ pluginId: 'p', authorize: () => '/checked/path', spawnFn: spawnFn as never });
+    await expect(rewritten.spawn('tool', [])).rejects.toThrow('stop after recording');
+    expect((spawnFn.mock.calls[0] as unknown as [string, string[], { argv0?: string }])[2].argv0).toBe('tool');
+    spawnFn.mockClear();
+    const same = createPluginProcessTracker({ pluginId: 'p', authorize: (command) => command, spawnFn: spawnFn as never });
+    await expect(same.spawn('/bin/tool', [])).rejects.toThrow('stop after recording');
+    expect((spawnFn.mock.calls[0] as unknown as [string, string[], { argv0?: string }])[2].argv0).toBeUndefined();
+  });
+
   it('never spawns or claims a slot when the gate refuses', async () => {
     const spawnFn = vi.fn();
     const tracker = createPluginProcessTracker({ pluginId: 'p', authorize: () => { throw new Error('process.spawn denied: nope'); }, spawnFn: spawnFn as never, maxProcesses: 1 });
@@ -98,7 +122,7 @@ describe('process.spawn gate: tracker wiring', () => {
 });
 
 // Characterisation, not a requirement: a spawned child is a host process, so a declared binary is not confined by the worker profile.
-describe.skipIf(!posix)('process.spawn children are host processes (residual gap, plan.md PR 2)', () => {
+describe.skipIf(!posix)('process.spawn children are host processes (residual gap)', () => {
   it('can write where the worker profile would deny writes', async () => {
     const outside = join(process.cwd(), `.spawn-gap-${process.pid}`);
     const tracker = createPluginProcessTracker({ pluginId: 'gap', authorize: (command) => command });
@@ -110,7 +134,7 @@ describe.skipIf(!posix)('process.spawn children are host processes (residual gap
   });
 });
 
-// Skills and MCP launch (plan.md PR 2): the host reads the plugin's manifest and SKILL.md back on reload and deploys them for CLI
+// Skills and MCP launch (#1214 PR 2): the host reads the plugin's manifest and SKILL.md back on reload and deploys them for CLI
 // agents outside the worker, so a worker that can rewrite its own root can escalate grants or inject MCP commands.
 describe.skipIf(!posix)('plugin root is never writable by the worker (argv and profile)', () => {
   const spec = { pluginRoot: '/p/root', dataDir: '/p/data', homeDir: '/h', execPath: '/rt/node' };

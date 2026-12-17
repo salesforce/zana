@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
 import { homedir, platform as osPlatform } from 'node:os';
 import type { PluginSandboxGrants } from '@zana-ai/zcc-domain';
@@ -139,6 +139,15 @@ export function describeSandboxAccess(declared: PluginSandboxGrants, denyReadRoo
 
 const isInside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith('/') ? parent : `${parent}/`);
 
+/** A regular file the process may execute: PATH lookup skips a non-executable shadow earlier on PATH, as a shell does. */
+export function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, fsConstants.X_OK);
+    return true;
+  } catch { return false; }
+}
+
 /**
  * Turn declared grants into canonical roots. Refuses what would defeat the sandbox: a root, HOME itself or any parent
  * of HOME, anything overlapping a deny root (server data dir, token files), relative or `..` paths. A write root is also
@@ -150,7 +159,7 @@ export function resolveSandboxGrants(
 ): ResolvedSandboxGrants {
   const home = canonicalPath(options.homeDir ?? homedir());
   const denyRoots = (options.denyReadRoots ?? []).map(canonicalPath);
-  const exists = options.exists ?? existsSync;
+  const exists = options.exists ?? isExecutableFile;
   const dropped: string[] = [];
   const pathRoot = (entry: string): string | undefined => {
     const expanded = entry === '~' ? home : entry.startsWith('~/') ? join(home, entry.slice(2)) : entry;
@@ -179,7 +188,7 @@ export function resolveSandboxGrants(
  * moot without this check. Under enforcement a plugin may spawn only a binary its `exec` grant resolved to (a plugin with no
  * block, or one with only an `exception`, has none and may spawn nothing). Returns the canonical absolute path to spawn, so
  * the process that starts is the one that was checked, not a second PATH lookup. A granted binary still runs unsandboxed:
- * that residual gap is recorded in the design doc (plugin-sandbox/plan.md, PR 2).
+ * that residual gap is pinned by a test in plugin-sandbox.runtime-paths.test.ts.
  */
 export function authorizeSpawnCommand(
   command: string,
@@ -189,7 +198,7 @@ export function authorizeSpawnCommand(
   const refuse = (why: string): never => { throw new Error(`process.spawn denied: '${command}' ${why}`); };
   const execPaths = declared === undefined ? [] : resolveSandboxGrants(declared, { denyReadRoots: options.denyReadRoots, pathEnv: options.pathEnv, exists: options.exists }).execPaths;
   if (execPaths.length === 0) return refuse('is not allowed: the plugin declares no zcc.sandbox exec grant');
-  const exists = options.exists ?? existsSync;
+  const exists = options.exists ?? isExecutableFile;
   if (command.includes('/') && !command.startsWith('/')) return refuse('must be an absolute path or a bare command name');
   const dirs = (options.pathEnv ?? process.env.PATH ?? '').split(':').filter(Boolean);
   const found = (command.includes('/') ? [command] : dirs.map((dir) => join(dir, command))).find((candidate) => exists(candidate));

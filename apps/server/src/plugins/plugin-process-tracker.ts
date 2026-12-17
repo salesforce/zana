@@ -110,6 +110,9 @@ export function createPluginProcessTracker(options: {
         cwd: spawnOptions?.cwd,
         env: { ...pluginChildEnv(process.env, { legacy: options.legacyEnv === true }), ...spawnOptions?.env },
         shell: false,
+        // The gate spawns the checked canonical path; keep the name the plugin used as argv[0] so binaries that dispatch on it
+        // (volta shims, busybox applets, rustup proxies) still work.
+        argv0: resolvedCommand !== command ? command : undefined,
         // A new process group lets reaping reach grandchildren; Windows has no groups, so only the child is killed there.
         detached: process.platform !== 'win32',
         windowsHide: true,
