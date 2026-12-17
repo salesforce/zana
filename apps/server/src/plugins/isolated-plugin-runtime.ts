@@ -8,7 +8,7 @@ import { createPluginWorkerBridge, PEER_WORKER_COMMIT_TIMEOUT_MS } from './plugi
 import { isDeniedPluginEnvName, pluginWorkerEnv } from './plugin-env.js';
 import { childProcessPort } from './plugin-process-port.js';
 import { PLUGIN_WORKER_PROCESS_FLAG } from './plugin-process-port.js';
-import { planPluginWorkerLaunch, workerRuntimeReadRoots, type PluginSandboxSpec, type PluginSandboxState, type PluginSandboxProbe } from './plugin-sandbox.js';
+import { planPluginWorkerLaunch, SECCOMP_FD, workerRuntimeReadRoots, type PluginSandboxSpec, type PluginSandboxState, type PluginSandboxProbe } from './plugin-sandbox.js';
 
 /**
  * Silence tolerated from a ready plugin worker before it is declared hung. The worker runs off the server thread, so
@@ -102,9 +102,14 @@ export function createIsolatedPluginRuntime(options: {
   });
   const sandboxState: PluginSandboxState = launch.state;
   const worker: ChildProcess = launch.state.mode === 'enforced'
-    ? (options.spawn ?? spawn)(launch.command, launch.args, { env: workerEnv, serialization: 'advanced', stdio: workerStdio, windowsHide: true })
+    ? (options.spawn ?? spawn)(launch.command, launch.args, { env: workerEnv, serialization: 'advanced', stdio: launch.seccomp ? [...workerStdio, 'pipe'] : workerStdio, windowsHide: true })
     : (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], { execArgv, env: workerEnv, serialization: 'advanced', stdio: workerStdio, windowsHide: true });
   active++;
+  // bubblewrap reads its seccomp program from this pipe until end of file, then loads it before starting the worker.
+  if (launch.seccomp) {
+    const pipe = worker.stdio[SECCOMP_FD];
+    if (pipe && 'end' in pipe) { pipe.on('error', () => {}); pipe.end(launch.seccomp); }
+  }
   // A failed spawn emits `error` then `close` and never `exit`, so the slot is released on whichever ends the process first.
   let slotReleased = false;
   const releaseSlot = () => { if (!slotReleased) { slotReleased = true; active--; } };

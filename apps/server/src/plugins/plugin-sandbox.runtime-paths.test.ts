@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sqliteWorkerConfiguration } from '@zana-ai/zcc-db';
 import {
   authorizeSpawnCommand, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, gateSpawnCommand, isExecutableFile, planPluginWorkerLaunch, probeBwrap, resolveSandboxGrants,
-  SANDBOX_EXEC, workerRuntimeReadRoots
+  SANDBOX_EXEC, SECCOMP_FD, workerRuntimeReadRoots
 } from './plugin-sandbox';
 import { createPluginProcessTracker } from './plugin-process-tracker';
 
@@ -16,6 +16,17 @@ const posix = process.platform !== 'win32';
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const tmp = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), 'plugin-rt-'))); dirs.push(dir); return dir; };
+
+/** Feeds `plan.seccomp` to bubblewrap the way the runtime does, but from a file: stdio index `SECCOMP_FD` is its read end. */
+function seccompStdio(plan: { seccomp?: Buffer }, base: Array<'ignore' | 'pipe' | 'inherit' | 'ipc'>): Array<'ignore' | 'pipe' | 'inherit' | 'ipc' | number> {
+  if (!plan.seccomp) return base;
+  const file = join(tmp(), 'seccomp.bpf');
+  writeFileSync(file, plan.seccomp);
+  const padded: Array<'ignore' | 'pipe' | 'inherit' | 'ipc' | number> = [...base];
+  while (padded.length < SECCOMP_FD) padded.push('ignore');
+  padded[SECCOMP_FD] = openSync(file, 'r');
+  return padded;
+}
 
 /** A fake bin dir with executable stubs, so PATH lookups are deterministic. */
 function binDir(...names: string[]): string {
@@ -169,7 +180,7 @@ describe.runIf(backend !== null)(`worker runtime paths under the real sandbox ($
       spec: { pluginRoot: extra.root, dataDir: extra.dataDir, homeDir: extra.home, ...(extra.grants ? { grants: extra.grants } : {}) },
       resolveReadRoots: () => workerRuntimeReadRoots(entry, [sqlite.modulePath, sqlite.nativeBinding].filter((path): path is string => typeof path === 'string'))
     });
-    const result = spawnSync(plan.command, plan.args, { encoding: 'utf8', timeout: 60_000 });
+    const result = spawnSync(plan.command, plan.args, { encoding: 'utf8', timeout: 60_000, stdio: seccompStdio(plan, ['pipe', 'pipe', 'pipe']) as never });
     expect(result.status, result.stderr).toBe(0);
     return JSON.parse(result.stdout.trim().split('\n').at(-1)!);
   };
@@ -230,6 +241,39 @@ describe.runIf(backend !== null)(`worker runtime paths under the real sandbox ($
       expect(existsSync(join(granted, 'ok'))).toBe(true);
       expect(existsSync(outside)).toBe(false);
     } finally { rmSync(outside, { force: true }); }
+  });
+
+  it('exec: a plugin with no exec grant cannot start a child (fork denied), but threads still work', () => {
+    const dirs = layout();
+    const script = `
+      const cp = require('child_process'); const out = {};
+      const r = cp.spawnSync('/bin/echo', ['hi']);
+      out.spawn = r.error ? r.error.code : 'started';
+      const { Worker } = require('worker_threads');
+      const w = new Worker('require("worker_threads").parentPort.postMessage("thread-ok")', { eval: true });
+      w.once('message', (m) => { out.thread = m; console.log(JSON.stringify(out)); process.exit(0); });
+      w.once('error', (e) => { out.thread = e.code || e.message; console.log(JSON.stringify(out)); process.exit(0); });`;
+    for (const grants of [undefined, resolveSandboxGrants({ fs: { read: [dirs.root] } }, { homeDir: dirs.home })]) {
+      const result = run(script, [], { ...dirs, ...(grants ? { grants } : {}) });
+      expect(result.spawn).toBe('EPERM');
+      expect(result.thread).toBe('thread-ok');
+    }
+  });
+
+  it.skipIf(backend !== 'bwrap')('exec: the sandbox init at pid 1 runs under the filter too (the worker cannot use it to fork)', () => {
+    const dirs = layout();
+    const script = `const fs = require('fs'); const seccomp = (pid) => (fs.readFileSync('/proc/' + pid + '/status', 'utf8').match(/^Seccomp:\\s*(\\d)/m) || [])[1];
+      console.log(JSON.stringify({ self: seccomp('self'), init: seccomp(1) }));`;
+    expect(run(script, [], dirs)).toEqual({ self: '2', init: '2' });
+  });
+
+  // Pinned gap: Linux cannot filter exec by path (design doc: Landlock follow-up), so a plugin that declares any exec grant
+  // may start other binaries there. Seatbelt does filter. The test records the platform difference instead of hiding it.
+  it.skipIf(!hasBash)('exec grant: a binary outside the grants is denied on Seatbelt, and a documented gap on bubblewrap', () => {
+    const dirs = layout();
+    const grants = resolveSandboxGrants({ exec: ['/bin/bash'] }, { homeDir: dirs.home });
+    const script = `const r = require('child_process').spawnSync('/bin/echo', ['hi']); console.log(JSON.stringify({ spawn: r.error ? r.error.code : 'started' }));`;
+    expect(run(script, [], { ...dirs, grants }).spawn).toBe(backend === 'seatbelt' ? 'EPERM' : 'started');
   });
 
   it('plugin root: the worker cannot rewrite its manifest, from a scratch location or under an overlapping write grant', () => {
