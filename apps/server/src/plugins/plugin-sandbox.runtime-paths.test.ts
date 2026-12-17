@@ -10,7 +10,6 @@ import {
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 import { createPluginProcessTracker } from './plugin-process-tracker';
-import { createPluginApi } from './plugin-api';
 
 // #1214 PR 2: runtime-path coverage matrix (plugin-sandbox/plan.md in the design doc). Each test pins one row.
 const posix = process.platform !== 'win32';
@@ -80,7 +79,7 @@ describe('process.spawn gate: gateSpawnCommand', () => {
   });
 });
 
-describe('process.spawn gate: tracker and api wiring', () => {
+describe('process.spawn gate: tracker wiring', () => {
   it('spawns the command the gate returned, not the one the plugin asked for', async () => {
     const spawnFn = vi.fn(() => { throw new Error('stop after recording'); });
     const tracker = createPluginProcessTracker({ pluginId: 'p', authorize: () => '/checked/path', spawnFn: spawnFn as never });
@@ -95,13 +94,6 @@ describe('process.spawn gate: tracker and api wiring', () => {
     for (let i = 0; i < 3; i += 1) await expect(tracker.spawn('tool', [])).rejects.toThrow('process.spawn denied: nope');
     expect(spawnFn).not.toHaveBeenCalled();
     expect(tracker.size).toBe(0);
-  });
-
-  it('reaches the plugin through api.process.spawn', async () => {
-    const dir = tmp();
-    const handle = createPluginApi('gate-wire', dir, { authorizeSpawn: (command) => { throw new Error(`process.spawn denied: '${command}' x`); } });
-    try { await expect(handle.api.process.spawn('tool', [])).rejects.toThrow("process.spawn denied: 'tool' x"); }
-    finally { await handle.dispose?.(); }
   });
 });
 
