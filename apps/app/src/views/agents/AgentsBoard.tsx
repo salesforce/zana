@@ -326,16 +326,26 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     subagentsById
   ]);
 
-  const { fleet, pendingSquads } = useMemo(() => {
+  const { fleet, pendingSquads, runningByPlugin, hasHiddenThreads } = useMemo(() => {
     const byProjectId = new Map(projects.map((p) => [p.id, p]));
     const items: FleetItem[] = cards.map(agentFleetItem);
     const togglePluginIds = new Set(threadToggles.map((slot) => slot.pluginId));
+    const runningByPlugin = new Map<string, number>();
+    let hasHiddenThreads = false;
     for (const thread of threads) {
       if (!isVisibleThread(thread)) continue;
       if (scopedProject && thread.projectId !== scopedProject.id) continue;
       const item = threadFleetItem(thread, byProjectId.get(thread.projectId));
+      // Count before visibility and text filters, within this board's scope.
+      const owner = thread.originPluginId;
+      if (item.state === 'working' && owner && togglePluginIds.has(owner)) {
+        runningByPlugin.set(owner, (runningByPlugin.get(owner) ?? 0) + 1);
+      }
       // The Agents badge counts blocked threads even when their plugin toggle is off.
-      if (item.state !== 'blocked' && isThreadHiddenByPluginToggle(thread, togglePluginIds, shownPluginThreads)) continue;
+      if (item.state !== 'blocked' && isThreadHiddenByPluginToggle(thread, togglePluginIds, shownPluginThreads)) {
+        hasHiddenThreads = true;
+        continue;
+      }
       items.push(item);
     }
     items.push(
@@ -353,7 +363,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
     const fleet = grouped.filter(item => !(board && item.kind === 'thread' && item.state !== 'blocked'
       && isModernSquadThread(item.thread)
       && byProjectId.has(item.projectId) && !pages.has(item.projectId)));
-    return { fleet, pendingSquads: fleet.length < grouped.length };
+    return { fleet, pendingSquads: fleet.length < grouped.length, runningByPlugin, hasHiddenThreads };
   }, [board, pages, cards, threads, projects, scopedProject, scheduledTasks, includeScheduled, executions, personas, threadToggles, shownPluginThreads]);
 
   const q = filter.trim().toLowerCase();
@@ -387,10 +397,9 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   const activeTabId = scopedProject ? selectedTabId[scopedProject.id] : undefined;
   const activeThreadId = threadIdFromPath(location.pathname);
   const activeId = activeThreadId ?? activeTabId;
-  // Keep the toolbar (and this toggle) mounted after the user hides Scheduled
-  // so they can turn the column back on even if that was the only fleet.
+  // Keep the toggles reachable even when they hide the entire fleet.
   const showToolbar = fleet.length > 0 || executions.length > 0 || !includeScheduled
-    || pluginViews.length > 0 || boardView !== 'board' || Boolean(filter);
+    || hasHiddenThreads || pluginViews.length > 0 || boardView !== 'board' || Boolean(filter);
   const showMobileBoard = compact && boardView === 'board' && !pluginView && (fleet.length > 0 || executions.length > 0);
 
   const openThread = (threadId: string, projectId: string | null) => {
@@ -460,7 +469,7 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
   const secondaryActions = <>
     <AgentViewToggle />
     <ScheduledColumnToggle />
-    <PluginThreadToggles />
+    <PluginThreadToggles runningByPlugin={runningByPlugin} />
     {reclaimableAgents.length > 0 && (
       <button
         type="button"
@@ -609,9 +618,11 @@ export function AgentsBoard({ scope }: { scope: AgentsBoardScope }) {
         <PaneEmptyState
           className="agents-board-empty agents-board-empty--launch"
           art="agents"
-          title={isGlobal ? 'No agents' : 'No agents yet'}
+          title={hasHiddenThreads ? 'All conversations hidden' : isGlobal ? 'No agents' : 'No agents yet'}
           hint={
-            isGlobal
+            hasHiddenThreads
+              ? 'Use the toolbar to show hidden conversations.'
+              : isGlobal
               ? 'Start an agent — it will appear here, across every project.'
               : 'Start an agent in this project and watch it move across the board.'
           }

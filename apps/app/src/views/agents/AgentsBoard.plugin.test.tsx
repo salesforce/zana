@@ -5,8 +5,9 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const fixtures = vi.hoisted(() => ({ slots: [] as any[], view: 'plugin:test/world', compact: false, last: null as any, executions: [] as any[], inspect: vi.fn(), inspectThread: vi.fn() }));
-vi.mock('@/components/AgentViewToggle', () => ({
-  AgentViewToggle: () => null, ScheduledColumnToggle: () => null, PluginThreadToggles: () => null,
+vi.mock('@/components/AgentViewToggle', async importOriginal => ({
+  ...await importOriginal<typeof import('@/components/AgentViewToggle')>(),
+  AgentViewToggle: () => null, ScheduledColumnToggle: () => null,
   useAgentsBoardView: () => ({ view: fixtures.view, compact: fixtures.compact, pluginViews: fixtures.slots })
 }));
 vi.mock('@/hooks/useEnsureThreads', () => ({ useEnsureThreads: () => {} }));
@@ -327,6 +328,47 @@ it('shows the fairy spinner on Close idle while agents are closing', async () =>
   release();
   await screen.findByRole('button', { name: 'Close 1 idle agents' });
 });
+it('counts working threads before filtering, even when the toggle hides the entire board', async () => {
+  const { interpretPluginApp, clearPluginSlots } = await import('@/plugins/plugin-slots');
+  const { definePluginApp } = await import('@zana-ai/zcc-plugin-sdk');
+  const { useAgentsBoardThreadToggles } = await import('@/plugins/agents-board-thread-toggles');
+  fixtures.slots = [];
+  fixtures.executions = [];
+  fixtures.view = 'board';
+  useData.setState({ terminals: {} });
+  useAgentsBoardThreadToggles.setState({ shown: {} });
+  interpretPluginApp('owner', definePluginApp(app => {
+    app.slots.experimental_agentsBoardThreadToggle({ id: 'threads', title: 'Owned' });
+  }));
+  const active = { ...savedLead, id: 'one', title: 'First conversation', status: 'active', originPluginId: 'owner' };
+  useThreads.setState({ threads: [
+    active,
+    { ...active, id: 'two', projectId: 'p2', status: 'starting' },
+    { ...active, id: 'archived', archivedAt: 5 },
+    { ...active, id: 'idle', status: 'idle', title: 'Idle conversation' }
+  ] });
+  try {
+    const { rerender } = render(<MemoryRouter><AgentsBoard scope={{ kind: 'global' }} /></MemoryRouter>);
+    expect(screen.getByText('All conversations hidden')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '2 running · Show Owned' }).textContent).toBe('2');
+    rerender(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+    const button = screen.getByRole('button', { name: '1 running · Show Owned' });
+    fireEvent.click(button);
+    expect(button.title).toBe('1 running · Hide Owned');
+    expect(screen.getByRole('button', { name: 'First conversation' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Filter agents'), { target: { value: 'idle' } });
+    expect(screen.queryByRole('button', { name: 'First conversation' })).toBeNull();
+    expect(button.querySelector('.nav-badge--running')?.textContent).toBe('1');
+    act(() => useThreads.getState().upsert({ ...active, status: 'idle' }));
+    expect(button.title).toBe('Hide Owned');
+    expect(button.querySelector('.nav-badge')).toBeNull();
+  } finally {
+    cleanup();
+    clearPluginSlots('owner');
+    useAgentsBoardThreadToggles.getState().setShown('owner', false);
+  }
+});
+
 it('keeps threads that need you visible with their plugin toggle off', async () => {
   const { interpretPluginApp, clearPluginSlots } = await import('@/plugins/plugin-slots');
   const { definePluginApp } = await import('@zana-ai/zcc-plugin-sdk');
@@ -338,7 +380,7 @@ it('keeps threads that need you visible with their plugin toggle off', async () 
   const thread = (id: string, title: string, originPluginId: string | null) => ({ id, projectId: 'p1', hostId: 'h', environmentId: null, providerId: 'codex', status: 'idle', title, createdAt: 1, cwd: null, branchName: null, isWorktree: false, originPluginId });
   const waiting = { ...thread('t-waiting', 'Waiting bot', 'owner'), hasPendingInteraction: true };
   useThreads.setState({ threads: [
-    thread('t-own', 'Owned thread', 'owner'), thread('t-other', 'Other plugin thread', 'other'), thread('t-user', 'User thread', null),
+    thread('t-own', 'Owned thread', 'owner'), { ...thread('t-other', 'Other plugin thread', 'other'), status: 'active' }, thread('t-user', 'User thread', null),
     waiting,
     { ...thread('t-review', 'Pending bot review', 'owner'), hasPendingPeerReview: true },
     { ...waiting, id: 't-archived', title: 'Archived bot', archivedAt: 2 },
@@ -346,6 +388,7 @@ it('keeps threads that need you visible with their plugin toggle off', async () 
   ] });
   render(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
   await screen.findByRole('button', { name: 'User thread' });
+  expect(screen.getByRole('button', { name: 'Show Owned' }).querySelector('.nav-badge')).toBeNull();
   expect(screen.getByRole('button', { name: 'Other plugin thread' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Owned thread' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Waiting bot' }));
