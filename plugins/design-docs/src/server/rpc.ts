@@ -11,7 +11,7 @@ import type { PageFile } from '../shared/frame-protocol.js';
 import { normalizeDocPath } from '../shared/paths.js';
 import { buildPublishPrompt, parsePublishTarget, PublishTargetError } from '../shared/publish.js';
 import { MAX_PIN_ITEM_KEY_LENGTH, resolvePinnedDoc } from './resolve-pin.js';
-import { addFromTemplate, asInput, optionalString, readTemplate, requiredString } from './operations.js';
+import { addFromTemplate, asInput, optionalString, readTemplate, removeDoc, requiredString } from './operations.js';
 import { docPageReader, NO_KIT, renderPage, type KitReader } from './pages.js';
 import { parseRenderReport, type RenderReports } from './render-reports.js';
 import { siteFiles } from './site-files.js';
@@ -431,9 +431,7 @@ export function createRpcHandlers(deps: RpcDeps): Record<string, (args: unknown)
     },
 
     remove: (raw) => {
-      const doc = store.summary(requiredString(asInput(raw), 'doc'));
-      store.remove(doc.id, UI_USER);
-      changed(doc.id);
+      removeDoc({ store, changed }, requiredString(asInput(raw), 'doc'), UI_USER);
       return { ok: true };
     },
 

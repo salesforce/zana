@@ -313,6 +313,11 @@ pairing.
   you then edit gets a new send, which counts its own stalls from the start.
   `zcc design-docs sync status <doc>` shows the step it reached. If the same doc
   stalls again, keep the step name from the message when you report it.
+- **Deleting a doc.** Deleting a doc in the Design Docs panel, or with
+  `zcc design-docs delete <doc> --yes`, also deletes it on every paired computer,
+  with its history and comments. Without `--yes` the command only prints the doc's
+  title and file count and deletes nothing. Archived docs are hidden in the panel,
+  so find one to delete with `zcc design-docs list --status all`.
 - **When the other computer set a doc aside.** The same protection works on the
   receiving side. If receiving or applying a doc stops the sync worker on the
   other computer twice in a row, that computer stops accepting that version of the

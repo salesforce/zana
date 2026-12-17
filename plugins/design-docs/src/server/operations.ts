@@ -3,7 +3,7 @@
  * CLI so both surfaces behave identically. Each takes loosely-typed input
  * (tool JSON or parsed argv), validates it, and returns agent-readable text.
  */
-import { DOC_STATUSES, isDocStatus, type DesignDocDetail, type DocActor, type DocStatus, type TextEdit } from '../shared/contract.js';
+import { DOC_STATUSES, isDocStatus, type DesignDocDetail, type DesignDocSummary, type DocActor, type DocStatus, type TextEdit } from '../shared/contract.js';
 import { pageText } from '../shared/html-scan.js';
 import { fileKindOf, isAgentInstructionsPath, imageMediaTypeOf, relativeDocPath, renameClashingPaths, resolveDocLink } from '../shared/paths.js';
 import { renderTemplateFiles } from '../shared/templates.js';
@@ -398,6 +398,37 @@ export function docHistory(ctx: OperationContext, raw: unknown): string {
   return formatHistory(
     ctx.store.history(ref, { path: optionalString(input, 'path'), limit: optionalInteger(input, 'limit') })
   );
+}
+
+/**
+ * Delete a whole doc: files, history, comments and thread links. A paired database also records the sync
+ * tombstone, so the delete reaches the other computers. The one path behind the panel and the CLI.
+ */
+export function removeDoc(ctx: OperationContext, ref: string, actor: DocActor): DesignDocSummary {
+  const doc = ctx.store.summary(ref);
+  ctx.store.remove(doc.id, actor);
+  ctx.changed(doc.id);
+  return doc;
+}
+
+/**
+ * CLI/tool wrapper over `removeDoc`. Without `yes` it only describes what would go and changes nothing, so a
+ * caller sees the title, file count and sync reach first. Returns the text to print.
+ */
+export function deleteDoc(ctx: OperationContext, raw: unknown, actor: DocActor): string {
+  const input = asInput(raw);
+  const ref = docRef(ctx, requiredString(input, 'doc'));
+  const paired = ctx.store.isPaired();
+  const describe = (doc: DesignDocSummary) => `"${doc.title}" (${doc.id}, ${doc.fileCount} file${doc.fileCount === 1 ? '' : 's'})`;
+  if (input.yes !== true) {
+    const doc = ctx.store.summary(ref);
+    return [
+      `Not deleted. This would permanently delete ${describe(doc)}, with its history and comments.`,
+      paired ? 'This database is paired, so the delete also reaches your other computers.' : null,
+      `Run again with --yes to delete it: zcc design-docs delete ${doc.id} --yes`
+    ].filter(Boolean).join('\n');
+  }
+  return `Deleted ${describe(removeDoc(ctx, ref, actor))}${paired ? '; the delete syncs to paired computers' : ''}.`;
 }
 
 // ── Templates ───────────────────────────────────────────────────────────
