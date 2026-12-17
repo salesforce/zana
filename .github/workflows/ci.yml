@@ -101,7 +101,8 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Unit tests with coverage
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/5 --coverage --coverage.reportOnFailure --coverage.reporter=json --coverage.reportsDirectory=coverage/root-${{ matrix.shard }}
+        # The JSON report feeds scripts/ci-update-durations.mjs (see docs/ci-runtime.md).
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/5 --reporter=default --reporter=json --outputFile.json=coverage/root-${{ matrix.shard }}/test-results.json --coverage --coverage.reportOnFailure --coverage.reporter=json --coverage.reportsDirectory=coverage/root-${{ matrix.shard }}
 
       - name: Upload coverage report
         if: always()
