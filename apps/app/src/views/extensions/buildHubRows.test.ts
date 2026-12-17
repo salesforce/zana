@@ -122,7 +122,7 @@ describe('canOpenGlobalPanel', () => {
 
 describe('Installed collection chrome', () => {
   it('renders an installed-card collection with a single add menu', () => {
-    const source = ['ExtensionsHub.tsx', 'InstalledPluginCard.tsx', 'InstalledPluginCollection.tsx']
+    const source = ['ExtensionsHub.tsx', 'InstalledPluginCard.tsx', 'InstalledPluginCollection.tsx', 'PluginToolbar.tsx']
       .map((file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')).join('\n');
     expect(source).toContain('ext-installed-row');
     expect(source).toContain('Search installed plugins');
@@ -141,7 +141,7 @@ describe('Installed collection chrome', () => {
 });
 
 describe('Extensions hub More menu', () => {
-  const source = ['ExtensionsHub.tsx', 'InstalledPluginCard.tsx', 'InstalledPluginCollection.tsx']
+  const source = ['ExtensionsHub.tsx', 'InstalledPluginCard.tsx', 'InstalledPluginCollection.tsx', 'PluginToolbar.tsx']
       .map((file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')).join('\n');
 
   it('dismisses on outside mousedown and Escape', () => {
@@ -160,7 +160,7 @@ describe('Extensions hub More menu', () => {
     expect(source).toContain('pluginAvailableVersion');
     expect(source).toContain('applyHubPluginUpdate');
     expect(
-      source.split('ext-hub-browse-heading').length - 1
+      source.split('className="ext-installed-header"').length - 1
     ).toBe(1);
     expect(source).toContain('toolbarExtra={maintenanceActions}');
     expect(source).not.toContain('ext-hub-top-actions');

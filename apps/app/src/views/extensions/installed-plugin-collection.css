@@ -1,17 +1,18 @@
-/* Installed owns its layout; About/settings and disk-extension styles stay separate. */
+/* Installed and Browse share the hub chrome. Keep plugin detail and settings styles separate. */
 .extensions-panel .ext-hub-shell.ext-hub-shell--installed,
 .extensions-panel .ext-hub-shell--installed .ext-installed-collection {
   max-width: none;
 }
 .ext-installed-collection {
   container: installed-plugins / inline-size;
-  gap: 22px;
+  gap: 18px;
 }
 .ext-installed-collection .ext-installed-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 10px;
+  flex-wrap: wrap;
   padding-top: 5px;
 }
 .ext-installed-collection .ext-installed-header h3 {
@@ -22,13 +23,11 @@
   font-weight: 650;
 }
 .ext-installed-collection .ext-installed-header .settings-help { color: var(--text-muted); }
-.ext-installed-header-actions { display: flex; align-items: center; gap: 8px; }
 .ext-installed-collection-tabs {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   gap: 26px;
-  border-bottom: 1px solid var(--border);
 }
 .ext-installed-collection-tabs > button {
   position: relative;
@@ -44,8 +43,7 @@
   font-weight: 550;
   cursor: pointer;
 }
-.ext-installed-collection-tabs > button:hover,
-.ext-installed-collection-tabs > button.is-active { color: var(--text-primary); }
+.ext-installed-collection-tabs > button:hover { color: var(--text-primary); }
 .ext-installed-collection-tabs > button.is-active::after {
   content: '';
   position: absolute;
@@ -53,7 +51,7 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: var(--text-primary);
+  background: var(--accent);
 }
 .ext-installed-count {
   min-width: 19px;
@@ -64,14 +62,11 @@
   font-size: 10px;
   text-align: center;
 }
-.ext-installed-count--updates {
-  color: var(--accent-gold);
-  background: color-mix(in srgb, var(--accent-gold) 11%, transparent);
-}
-.ext-installed-collection .ext-installed-toolbar { gap: 10px; }
+.ext-installed-collection .ext-installed-toolbar { justify-content: flex-start; gap: 8px; }
 .ext-installed-collection .ext-market-search {
   flex: 1 1 210px;
-  max-width: 360px;
+  max-width: 460px;
+  height: 36px;
   margin-right: auto;
   padding: 9px 12px;
   border-radius: 8px;
@@ -103,8 +98,7 @@
 .ext-installed-publisher-filter span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-installed-publisher-filter svg { flex: none; }
 .ext-installed-publisher-filter:focus-visible { outline: 2px solid var(--accent); }
-.ext-installed-publisher-filter,
-.ext-installed-sort {
+.ext-installed-publisher-filter {
   max-width: 140px;
   padding: 6px;
   border: 0;
@@ -115,7 +109,6 @@
   font-size: 11px;
   cursor: pointer;
 }
-.ext-installed-sort { display: inline-flex; align-items: center; gap: 5px; }
 .ext-installed-section-heading { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
 .ext-installed-section-heading h4 { margin: 0; font-size: 12px; font-weight: 600; }
 .ext-installed-section-count { color: var(--text-muted); font-size: 11px; font-weight: 400; }
@@ -196,3 +189,43 @@
 .ext-installed-table-heading { display: grid; grid-template-columns: minmax(180px, 1fr) 130px 110px 125px 32px 18px; gap: 14px; padding: 9px 16px; border: 1px solid var(--border); border-bottom: 0; border-radius: 9px 9px 0 0; font-size: 10px; color: var(--text-muted); background: var(--bg-base); }
 .ext-installed-table-heading + .ext-installed-panel { border-radius: 0 0 9px 9px; }
 @container plugin-collection (max-width: 950px) { .ext-installed-table-heading { display: none; } }
+
+/* The header, navigation and search stay aligned as the collection changes. */
+.ext-installed-header-actions, .ext-collection-navigation, .ext-plugin-filter-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ext-collection-navigation { flex: none; border-bottom: 1px solid var(--border); }
+.ext-installed-collection-tabs > button.is-active { color: var(--accent); }
+.ext-installed-collection-tabs > button.is-active .ext-installed-count,
+.ext-installed-toolbar button[aria-expanded=true] { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--bg-panel)); }
+.ext-installed-toolbar .ext-market-search:focus-within { border-color: var(--accent); }
+.ext-installed-toolbar input { min-width: 0; }
+.ext-installed-toolbar input::-webkit-search-cancel-button { display: none; }
+.ext-installed-toolbar .settings-btn { min-height: 32px; }
+.ext-plugin-filter-options { flex-basis: 100%; justify-content: flex-end; }
+.ext-plugin-filter-options > button { max-width: 100%; }
+.ext-delivery-filter { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; font-size: 12px; }
+.ext-installed-collection .ext-browse-collection-heading h3,
+.ext-installed-collection .ext-installed-section-heading h4,
+.ext-installed-collection .ext-installed-group-toggle { font-size: 14px; color: var(--text-primary); letter-spacing: normal; text-transform: none; }
+.ext-installed-collection .ext-installed-section-count,
+.ext-installed-collection .ext-browse-collection-heading h3 span { font-size: 11px; padding: 2px 6px; color: var(--text-secondary); background: var(--bg-hover); border-radius: 5px; }
+.ext-installed-collection .ext-installed-row:has(.ext-installed-status--warning, .ext-installed-status--error) { box-shadow: inset 3px 0 var(--accent-gold); }
+.ext-collection-navigation > :empty { display: none; }
+.ext-collection-navigation .ext-plugin-reload-result { margin: 0 0 8px; }
+.ext-installed-header-actions .ext-catalog-fresh-pop { width: min(380px, 95cqw); }
+@container installed-plugins (max-width: 630px) {
+  .ext-installed-collection .ext-installed-header .settings-help { display: none; }
+  .ext-installed-collection-tabs { gap: 14px; }
+  .ext-installed-header-actions .ext-catalog-fresh { position: static; }
+  .ext-installed-collection .ext-installed-header { position: relative; }
+  .ext-installed-collection .ext-installed-header-actions .ext-catalog-fresh-pop { right: 0; }
+  .ext-installed-collection .ext-plugin-update-policies button { padding: 12px; gap: 8px; }
+  .ext-plugin-update-policies button > span:first-of-type { min-width: 0; }
+  .ext-plugin-filter-options { justify-content: flex-start; }
+  .ext-collection-navigation .ext-plugin-attention { margin: 0 0 5px auto; }
+}
+@container installed-plugins (max-width: 420px) {
+  .ext-installed-toolbar > button[title] > span { display: none; }
+  .ext-installed-collection .ext-installed-filters button { padding-inline: 5px; }
+  .ext-installed-collection .ext-installed-toolbar > .settings-btn { padding-inline: 7px; }
+  .ext-plugin-update-policies button > svg:first-child { display: none; }
+}

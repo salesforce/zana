@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { EXTENSION_PERMISSIONS } from '@zana-ai/zcc-extension-sdk';
 import type { AppModule } from '@zana-ai/zcc-extension-sdk/renderer';
-import type { ExtensionEntry, MarketplaceEntry, PluginAppEntry } from '@zana-ai/zcc-domain/product';
+import type { ExtensionEntry, MarketplaceEntry } from '@zana-ai/zcc-domain/product';
 import { useMergedModules } from '@/modules';
 import { PluginBrandIcon } from './PluginBrandIcon.js';
 import { installedIconUrl } from './installed-collection.js';
@@ -47,6 +47,7 @@ import { createPluginComposeNavigation } from '@/lib/compose-prompt-seed';
 import { CREATE_PLUGIN_PROMPT } from '@/lib/create-resource-prompts';
 import { requestComposerCommandsReload } from '@/lib/composer-commands-reload';
 import { InstallFromGitDialog } from '@/components/InstallFromGitDialog';
+import { installedRuntimeStatus } from './installed-row-status.js';
 import { installedSource } from './plugin-presentation.js';
 import { PluginDetailPage } from './PluginDetailPage.js';
 import { listNotificationSoundProviders } from '../../plugins/plugin-slots.js';
@@ -56,11 +57,13 @@ import { PluginHubIncludes } from './PluginHubIncludes.js';
 import { PluginSandboxAccess } from './PluginSandboxAccess.js';
 import { PluginSubmissionAction } from './PluginSubmissionAction.js';
 import { canSubmitPlugin } from './plugin-submission.js';
+import { usePluginCatalog, type PluginCatalog } from './usePluginCatalog.js';
+import { PROFILE_MARKETPLACE } from '@/lib/view-profiles';
 import { PluginBrowseSplit } from './PluginBrowseSplit.js';
 import { PluginUpdateDetails, pluginUpdateDelivery } from './PluginUpdateDetails.js';
 import { PluginMoreFromAuthor, PluginOverviewLead, PluginReleaseSection, PluginDetailsSection } from './CatalogPluginDetail.js';
 import { PluginOverviewMarkdown } from './PluginOverviewMarkdown.js';
-import { InstalledPluginCollection } from './InstalledPluginCollection.js';
+import { InstalledPluginCollection, type UpdateCheck } from './InstalledPluginCollection.js';
 import { PluginPacksCollection } from './PluginPacksCollection.js';
 import { summarizePluginHealthDetail } from './plugin-health.js';
 import { PluginLoadFailure } from '../../plugins/PluginLoadFailure.js';
@@ -112,10 +115,12 @@ export function ExtensionsHub({
   showTabs?: boolean;
 } = {}) {
   const compact = useCompactLayout();
-  const [updatesRequested, setUpdatesRequested] = useState(false);
+  const catalog = usePluginCatalog(hasDesktopBridge());
+  const [checkedAt, setCheckedAt] = useState<number>();
+  const [checkFailed, setCheckFailed] = useState(false);
   const [uncontrolledTab, setUncontrolledTab] = useState<HubTab>(initialTab);
   const tab = controlledTab ?? uncontrolledTab;
-  const catalogPluginId = useUi((s) => (tab === 'marketplace' ? s.settingsExtensionId : null));
+  const navigate = useNavigate();
   const [reloading, setReloading] = useState(false);
   const [redeploying, setRedeploying] = useState(false);
   const [redeployNote, setRedeployNote] = useState<string | null>(null);
@@ -195,27 +200,35 @@ export function ExtensionsHub({
       .checkUpdates()
       .then(async (updates) => {
         const apps = await product.pluginApps.list();
+        setCheckedAt(Date.now());
         const failed = apps.filter(app => app.updateCheck?.outcome === 'unavailable').length;
+        setCheckFailed(failed > 0);
         useUi.getState().pushToast(failed ? `${updates.length} update${updates.length === 1 ? '' : 's'} available; ${failed} source check${failed === 1 ? '' : 's'} failed` : pluginUpdatesCheckedMessage(updates.length), failed ? 'error' : undefined);
       })
       .catch(() => {
+        setCheckFailed(true);
         useUi.getState().pushToast('Could not check for plugin updates', 'error');
       })
       .finally(() => setCheckingUpdates(false));
   };
 
   const selectTab = (next: HubTab) => {
-    setUpdatesRequested(false);
     if (controlledTab === undefined) setUncontrolledTab(next);
     onTabChange?.(next);
   };
 
   const maintenanceButtons = <>
+    <button type="button" role={compact ? undefined : 'menuitem'} onClick={() => {
+      setMoreOpen(false); void navigate(PROFILE_MARKETPLACE);
+    }}>Views</button>
+    {hasDesktopBridge() && <button type="button" role={compact ? undefined : 'menuitem'} onClick={() => {
+      setMoreOpen(false); catalog.setCatalogsOpen(true);
+    }}>Catalog sources</button>}
     <button type="button" role={compact ? undefined : 'menuitem'} onClick={() => void updateAll()} disabled={updatingAll || checkingUpdates}>
       <ArrowUpCircle size={14} className={updatingAll ? 'ext-spin' : undefined} />
       {updatingAll ? 'Updating plugins…' : 'Update all independent plugins'}
     </button>
-    <button type="button" role={compact ? undefined : "menuitem"} onClick={checkUpdates} disabled={checkingUpdates}>
+    <button type="button" role={compact ? undefined : "menuitem"} onClick={checkUpdates} disabled={checkingUpdates || updatingAll}>
       <ArrowUpCircle size={14} className={checkingUpdates ? 'ext-spin' : undefined} />
       {checkingUpdates ? 'Checking for updates…' : 'Check for updates'}
     </button>
@@ -252,56 +265,29 @@ export function ExtensionsHub({
 
   return (
     <div className={`ext-hub-shell${tab === 'installed' ? ' ext-hub-shell--installed' : ''}`}>
-      {tab === 'marketplace' && !catalogPluginId ? <header className="ext-hub-browse-heading"><div><h3>Plugins</h3><p>Manage your tools, skills, and integrations.</p></div>{maintenanceActions}</header> : null}
-      {tab === 'marketplace' && !catalogPluginId ? (
-        <div className="ext-hub-tabs" role={showTabs ? "tablist" : "navigation"} aria-label={showTabs ? "Plugins" : "Plugin collections"}>
-          <button
-            type="button"
-            role={showTabs ? "tab" : undefined}
-            aria-selected={showTabs ? false : undefined}
-            aria-pressed={showTabs ? undefined : false}
-            className="ext-hub-tab"
-            onClick={() => selectTab('installed')}
-          >
-            Installed
-          </button>
-          <button
-            type="button"
-            role={showTabs ? "tab" : undefined}
-            aria-selected={showTabs ? tab === 'marketplace' : undefined}
-            aria-pressed={showTabs ? undefined : tab === 'marketplace'}
-            className={`ext-hub-tab ${tab === 'marketplace' ? 'active' : ''}`}
-            onClick={() => selectTab('marketplace')}
-          >
-            Browse
-          </button>
-          <button type="button" role={showTabs ? "tab" : undefined} aria-selected={showTabs ? false : undefined} aria-pressed={showTabs ? undefined : false} className="ext-hub-tab" onClick={() => {
-            selectTab('installed'); setUpdatesRequested(true);
-          }}>Updates</button>
-          <span className="ext-hub-tabs-spacer" />
-        </div>
-      ) : null}
       {redeployNote && (
         <div className="ext-hub-note" role="status">
           {redeployNote}
         </div>
       )}
-      {tab === 'installed' ? (
-        <InstalledView defaultUpdates={updatesRequested} toolbarExtra={maintenanceActions} mobileActions={maintenanceButtons} onBrowse={() => selectTab('marketplace')} />
-      ) : (
-        <PluginBrowseSplit
-          pluginId={catalogPluginId}
-        />
-      )}
+      <InstalledView catalog={catalog} browsing={tab === 'marketplace'} showTabs={showTabs}
+        toolbarExtra={maintenanceActions} mobileActions={maintenanceButtons}
+        onBrowse={() => selectTab('marketplace')} onInstalled={() => selectTab('installed')}
+        updateCheck={{ run: checkUpdates, checking: checkingUpdates, disabled: updatingAll, checkedAt, failed: checkFailed }} />
+      {catalog.catalogsDialog}
     </div>
   );
 }
 
-export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUpdates = false }: {
-  defaultUpdates?: boolean;
+export function InstalledView({ toolbarExtra, mobileActions, onBrowse, onInstalled, browsing, catalog, updateCheck, showTabs }: {
   toolbarExtra?: ReactNode;
   mobileActions?: ReactNode;
   onBrowse?: () => void;
+  onInstalled?: () => void;
+  browsing?: boolean;
+  catalog?: PluginCatalog;
+  updateCheck?: UpdateCheck;
+  showTabs?: boolean;
 } = {}) {
   const compact = useCompactLayout();
   const navigate = useNavigate();
@@ -347,7 +333,7 @@ export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUp
     () => buildHubRows(modules, entries, plugins),
     [modules, entries, plugins]
   );
-  const active = selectedId ? (rows.find((row) => row.module.id === selectedId) ?? null) : null;
+  const active = !browsing && selectedId ? (rows.find((row) => row.module.id === selectedId) ?? null) : null;
   const browsePlugins = () => {
     setNewMenuOpen(false);
     if (onBrowse) onBrowse();
@@ -414,10 +400,14 @@ export function InstalledView({ toolbarExtra, mobileActions, onBrowse, defaultUp
   return (
     <>
       <div className="ext-plugin-collection-page" hidden={!!active}>
-      <InstalledPluginCollection rows={rows} selectedId={active?.module.id} defaultUpdates={defaultUpdates}
+      <InstalledPluginCollection rows={rows} selectedId={active?.module.id} updateCheck={updateCheck}
+        onInstalled={onInstalled} catalogCount={catalog?.error ? undefined : catalog?.entries?.length}
+        showTabs={showTabs} hideHeading={browsing && !!selectedId}
+        renderBrowse={browsing ? search => <PluginBrowseSplit catalog={catalog} search={search} pluginId={selectedId} /> : undefined}
         onOpen={selectSettingsExtension} onBrowse={browsePlugins}
-        packs={<PluginPacksCollection mode="installed" />}
+        packs={query => <PluginPacksCollection mode="installed" query={query} catalogEntries={catalog?.entries} catalogRevision={catalog?.catalogRevision} />}
         headerActions={!compact ? <>
+          {catalog?.sources}
           <div className="ext-install-menu-wrap" ref={newMenuRef}>
             <button type="button" className="settings-btn primary" aria-haspopup="menu"
               aria-expanded={newMenuOpen} onClick={() => setNewMenuOpen((open) => !open)}>
@@ -506,31 +496,7 @@ export function canOpenGlobalPanel(module: AppModule): boolean {
   );
 }
 
-/** A short status chip for the list row. */
-function rowStatus(
-  module: AppModule & { loadError?: string },
-  entry: ExtensionEntry | null,
-  plugin?: PluginAppEntry | null
-): { label: string; tone: 'ok' | 'warn' | 'error' | 'muted' } {
-  if (module.loadError) return { label: 'Failed', tone: 'error' };
-  if (plugin) {
-    if (!plugin.enabled || plugin.status === 'disabled') return { label: 'Disabled', tone: 'muted' };
-    if (plugin.status === 'degraded' || plugin.status === 'needs-configuration') {
-      return { label: plugin.status === 'degraded' ? 'Degraded' : 'Needs setup', tone: 'warn' };
-    }
-    return { label: plugin.provenance === 'builtin' ? 'Official' : 'Enabled', tone: 'ok' };
-  }
-  if (!entry) return { label: 'Built-in', tone: 'muted' };
-  if (entry.error === 'version-mismatch') return { label: 'Incompatible', tone: 'error' };
-  if (!entry.enabled) return { label: 'Disabled', tone: 'muted' };
-  return { label: 'Enabled', tone: 'ok' };
-}
-
-/**
- * Detail pane for one module. Renders the extension's own `settingsPanel` when
- * it ships one (mounted with the module's cached host), preceded by a compact
- * "About" header. Plugin `settingsSection` slots mount here too — not on Global.
- */
+/** The installed detail keeps its header and actions mounted while switching sections. */
 function ExtensionDetail({ row }: { row: HubRow }) {
   const { module, entry, plugin } = row;
   const soundProviders = useSyncExternalStore(subscribePluginSlots, listNotificationSoundProviders, listNotificationSoundProviders).filter(provider => provider.pluginId === module.id);
@@ -558,12 +524,12 @@ function ExtensionDetail({ row }: { row: HubRow }) {
 
   if (!hasDesktopBridge() && entry && !plugin) return <DesktopOnlyPlugin entry={entry} />;
 
+  const description = plugin?.description || catalogEntry?.description;
   return (
-    <>
-      {hasSettings ? <Link className="settings-btn" to={getPluginSettingsRoutePath(module.id)}>Settings →</Link> : null}
-      <AboutCard row={row} installation={detailTab === 'installation'} onConfigure={configure} onManage={() => setDetailTab('installation')} />
+    <InstalledDetail row={row} hasSettings={hasSettings} installation={detailTab === 'installation'}
+      onConfigure={configure} onManage={() => setDetailTab('installation')}>
+      {description ? <PluginOverviewLead description={description} /> : null}
       {soundProviders.map(provider => <div key={provider.id} className="ext-plugin-section"><Link className="btn" to={soundProviderSettingsHref(provider)}>Configure sounds →</Link><p className="settings-help">{provider.title} is configured in Settings → Notifications.</p></div>)}
-      {plugin?.description ? <PluginOverviewLead description={plugin.description} /> : null}
       {module.loadError && plugin ? <PluginLoadFailure pluginId={module.id} name={module.title} detail={module.loadError} />
         : module.loadError ? <p className="modal-error" role="alert">{module.loadError}</p> : null}
       <nav className="ext-plugin-detail-tabs" role="tablist" aria-label="Plugin detail sections" onKeyDown={(event) => {
@@ -579,12 +545,9 @@ function ExtensionDetail({ row }: { row: HubRow }) {
           <button key={tab} type="button" role="tab" tabIndex={detailTab === tab ? 0 : -1} aria-selected={detailTab === tab} aria-controls={`plugin-detail-${tab}`} id={`plugin-detail-tab-${tab}`}
             onClick={() => setDetailTab(tab)}>{tab[0]!.toUpperCase() + tab.slice(1)}</button>)}
       </nav>
-      <div id="plugin-detail-overview" role="tabpanel" aria-labelledby="plugin-detail-tab-overview" hidden={detailTab !== 'overview'}>
-      {!plugin?.description && catalogEntry?.description ? <PluginOverviewLead description={catalogEntry.description} /> : null}
-      <div className="ext-plugin-detail-stack">
+      <div className="ext-plugin-detail-stack" id="plugin-detail-overview" role="tabpanel" aria-labelledby="plugin-detail-tab-overview" hidden={detailTab !== 'overview'}>
         {catalogEntry?.overview ? (
           <section className="ext-plugin-section" data-resource-detail-section="overview">
-            <h3>Overview</h3>
             <PluginOverviewMarkdown markdown={catalogEntry.overview} />
           </section>
         ) : null}
@@ -599,18 +562,7 @@ function ExtensionDetail({ row }: { row: HubRow }) {
         {plugin ? <PluginHubIncludes plugin={plugin} /> : null}
         <PluginSandboxAccess plugin={plugin} />
       </div>
-      </div>
-      <div id="plugin-detail-installation" role="tabpanel" aria-labelledby="plugin-detail-tab-installation" hidden={detailTab !== 'installation'}>
-        <section className="ext-plugin-section"><h3>Installed from</h3><p className="settings-help">{installedSource(row)}</p></section>
-        <PluginReleaseSection
-          version={entry?.manifest?.version ?? plugin?.npmResolvedVersion ?? undefined}
-          delivery={pluginUpdateDelivery(plugin)}
-        />
-        {plugin ? <PluginUpdateDetails plugin={plugin} /> : null}
-        {entry ? <InstallConfirmationCard entry={entry} /> : null}
-      </div>
-
-    </>
+    </InstalledDetail>
   );
 }
 
@@ -761,8 +713,14 @@ function PermissionsCard({ entry }: { entry: ExtensionEntry }) {
   );
 }
 
-/** Generic, core-owned header: title, provenance, version/status, enable + reveal. */
-function AboutCard({ row, installation, onConfigure, onManage }: { row: HubRow; installation: boolean; onConfigure: () => void; onManage: () => void }) {
+function InstalledDetail({ row, hasSettings, installation, onConfigure, onManage, children }: {
+  row: HubRow;
+  hasSettings: boolean;
+  installation: boolean;
+  onConfigure: () => void;
+  onManage: () => void;
+  children: ReactNode;
+}) {
   const { module, entry, plugin } = row;
   const healthCopy = summarizePluginHealthDetail(plugin?.statusDetail);
   const iconUrl = installedIconUrl(row);
@@ -775,7 +733,9 @@ function AboutCard({ row, installation, onConfigure, onManage }: { row: HubRow; 
 
   const isLocal = entry?.source === 'local';
   const isGit = entry?.source === 'git';
-  const status = rowStatus(module, entry, plugin);
+  const issue = installedRuntimeStatus(row);
+  const running = plugin ? plugin.status === 'running' : entry?.loaded;
+  const source = installedSource(row);
   // Global panels are launched from this hub instead of earning a separate
   // sidebar row. Project-only and Settings-only modules remain in their native
   // project/settings surfaces.
@@ -786,6 +746,8 @@ function AboutCard({ row, installation, onConfigure, onManage }: { row: HubRow; 
 
   const canDisableOrRemove = canChangeInstallation(row);
   const enabled = plugin ? plugin.enabled : (entry?.enabled ?? true);
+  const status = issue?.label ?? (!enabled || plugin?.status === 'disabled' ? 'Disabled'
+    : running ? 'Running' : plugin ? 'Not running' : 'Enabled');
   const toggleEnabled = () => {
     void setHubRowEnabled({ module, entry: entry ?? null, plugin: plugin ?? null }, !enabled, product)
       .then((res) => reportPluginEnabledFailure(res, useUi.getState().pushToast))
@@ -904,16 +866,16 @@ function AboutCard({ row, installation, onConfigure, onManage }: { row: HubRow; 
   };
 
   return (
-    <section className="settings-section ext-hub-about" onKeyDown={(event) => {
+    <div className="ext-hub-about" onKeyDown={(event) => {
       if (event.key === 'Escape' && aboutMenuOpen) { event.stopPropagation(); setAboutMenuOpen(false); }
     }}>
-      <div className="ext-hub-about-head">
+      <header className="ext-hub-about-head ext-plugin-detail-header">
         <span className="ext-hub-about-icon-wrap">
           <PluginBrandIcon src={iconUrl} icon={module.icon} size={28} />
         </span>
         <div className="ext-hub-about-titles">
-          <h3>
-            {module.title}
+          <div className="ext-plugin-detail-title">
+            <h3>{module.title}</h3>
             {isLocal && <span className="ext-local-chip">Local</span>}
             {plugin?.provenance === 'builtin' && (
               <span className="ext-installed-pill ext-market-item-source--official">Official</span>
@@ -921,205 +883,74 @@ function AboutCard({ row, installation, onConfigure, onManage }: { row: HubRow; 
             {plugin?.provenance === 'catalog' && (
               <span className="ext-installed-pill ext-market-item-source--community">Community</span>
             )}
-          </h3>
-          <p className="settings-help">
-            {isLocal
-              ? 'Local extension — authored in-app'
-              : plugin?.provenance === 'builtin'
-                ? 'Official plugin shipped with the app'
-                : plugin?.provenance === 'catalog'
-                  ? 'Installed from a plugin catalog'
-                  : entry
-                    ? 'Installed extension'
-                    : plugin
-                      ? 'Installed plugin'
-                      : 'Built-in module'}
-          </p>
+          </div>
+          <div className="ext-plugin-detail-meta">
+            <span className={`ext-plugin-detail-status is-${issue?.tone ?? (running && enabled ? 'running' : 'muted')}`}>{status}</span>
+            <span aria-hidden="true">·</span>
+            <span>{source === 'Bundled' ? 'Bundled with Zana' : source}</span>
+          </div>
         </div>
-        {canDisableOrRemove && (
-          <label className="ext-installed-switch ext-hub-about-switch" title={enabled ? 'Disable' : 'Enable'}>
-            <input
-              type="checkbox"
-              role="switch"
-              checked={enabled}
-              aria-label={`${enabled ? 'Disable' : 'Enable'} ${module.title}`}
-              onChange={toggleEnabled}
-            />
-            <span className="ext-installed-switch-ui" aria-hidden="true" />
-          </label>
-        )}
-        {canOpenPanel && (
-          <button type="button" className="settings-btn primary ext-hub-about-open" onClick={openPanel}>
-            <ExternalLink size={14} />
-            Open
-          </button>
-        )}
-        {(canDisableOrRemove || canSubmitPlugin(row)) && (
-          <div className="ext-hub-more-wrap">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="More plugin actions"
-              aria-haspopup="menu"
-              aria-expanded={aboutMenuOpen}
-              onClick={() => setAboutMenuOpen((open) => !open)}
-            >
-              <MoreHorizontal size={14} />
+        <div className="ext-plugin-detail-actions" role="group" aria-label="Plugin actions">
+          {hasSettings && <Link className="settings-btn" to={getPluginSettingsRoutePath(module.id)}>Settings →</Link>}
+          {plugin && !plugin.sourceRecovery && (
+            <button type="button" className="settings-btn" onClick={() => void reloadPlugin()} disabled={pluginReloading}>
+              <RefreshCw size={14} className={pluginReloading ? 'ext-spin' : undefined} />
+              {pluginReloading ? 'Reloading…' : 'Reload'}
             </button>
-            {aboutMenuOpen ? (
-              <div className="ext-hub-more-menu" role="menu" aria-label="Plugin actions">
-                <PluginSubmissionAction row={row} onChoose={() => setAboutMenuOpen(false)} />
-                {canDisableOrRemove && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setAboutMenuOpen(false);
-                      onManage();
-                      setConfirmRemove(true);
-                    }}
-                  >
-                    <Trash2 size={14} />
-                    Uninstall
-                  </button>
-                )}
-              </div>
-            ) : null}
-          </div>
-        )}
-      </div>
-      <div hidden={!installation}>
-      <div className="ext-hub-about-grid">
-        <span className="ext-hub-about-key">Status</span>
-        {plugin?.status === 'needs-configuration' ? (
-          <button
-            type="button"
-            className={`ext-hub-item-status ext-hub-item-status--${status.tone} ext-hub-status-link`}
-            onClick={focusConfigure}
-          >
-            {status.label}
-          </button>
-        ) : (
-          <span className={`ext-hub-item-status ext-hub-item-status--${status.tone}`}>{status.label}</span>
-        )}
-        <span className="ext-hub-about-key">Surface</span>
-        <span className="ext-hub-about-val" title={moduleSurface(module, entry).hint}>
-          {moduleSurface(module, entry).label}
-        </span>
-        {plugin?.toolPolicyTimeoutMs !== undefined && (
-          <>
-            <span className="ext-hub-about-key">Tool policy timeout</span>
-            <span className="ext-hub-about-val" data-testid="plugin-tool-policy-timeout">
-              {plugin.toolPolicyTimeoutMs / 1000} s; expiry denies the tool
-            </span>
-          </>
-        )}
-        {entry?.manifest?.version && (
-          <>
-            <span className="ext-hub-about-key">Version</span>
-            <span className="ext-hub-about-val">v{entry.manifest.version}</span>
-          </>
-        )}
-        {entry?.manifest?.build?.at && (
-          <>
-            <span className="ext-hub-about-key">Built</span>
-            <span className="ext-hub-about-val">
-              {fmtBuilt(entry.manifest.build.at)}
-              {entry.manifest.build.sha ? ` · ${entry.manifest.build.sha}` : ''}
-            </span>
-          </>
-        )}
-        {entry?.manifest?.engines?.zccApi && (
-          <>
-            <span className="ext-hub-about-key">API</span>
-            <span className="ext-hub-about-val ext-hub-about-val--mono">
-              {entry.manifest.engines.zccApi}
-            </span>
-          </>
-        )}
-        {entry?.path && (
-          <>
-            <span className="ext-hub-about-key">Location</span>
-            <span className="ext-hub-about-val ext-hub-about-val--mono">{entry.path}</span>
-          </>
-        )}
-      </div>
-      {/* Primary "build" cluster for a local extension — the two things you
-          actually DO with source you're authoring. Kept visually distinct (a
-          titled block with a filled primary + secondary) from the management
-          footer below so the workflow reads at a glance. */}
-      {isLocal && (
-        <div className="ext-actions-group">
-          <div className="ext-actions-group-head">
-            <span className="ext-actions-group-title">Develop</span>
-            <span className="ext-actions-group-hint">
-              This extension is connected to an editable source folder.
-            </span>
-          </div>
-          <div className="ext-local-watch-status">
-            <TerminalSquare size={15} />
-            <span>
-              Auto-reload is active while a Creator or shell session is open in this extension’s source folder.
-            </span>
-          </div>
-          <div className="ext-actions">
-            <button type="button" className="settings-btn primary" onClick={continueBuilding}>
-              <Wand2 size={14} />
-              Continue building
+          )}
+          {canOpenPanel && (
+            <button type="button" className="settings-btn primary ext-hub-about-open" onClick={openPanel}>
+              <ExternalLink size={14} />
+              Open
             </button>
-            <button
-              type="button"
-              className="settings-btn"
-              onClick={reloadFromSource}
-              disabled={reloading}
-            >
-              <RefreshCw size={14} className={reloading ? 'ext-spin' : undefined} />
-              {reloading ? 'Reloading…' : 'Reload now'}
-            </button>
-            <button
-              type="button"
-              className="settings-btn"
-              onClick={prepareForSharing}
-              disabled={sharing}
-              title="Assemble a git-ready share/ folder (manifest + dist + README) and reveal it"
-            >
-              <Share2 size={14} />
-              {sharing ? 'Preparing…' : 'Prepare for sharing'}
-            </button>
-          </div>
-          {localError && <p className="modal-error">{localError}</p>}
+          )}
+          {canDisableOrRemove && (
+            <label className="ext-installed-switch ext-hub-about-switch" title={enabled ? 'Disable' : 'Enable'}>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={enabled}
+                aria-label={`${enabled ? 'Disable' : 'Enable'} ${module.title}`}
+                onChange={toggleEnabled}
+              />
+              <span className="ext-installed-switch-ui" aria-hidden="true" />
+            </label>
+          )}
+          {(canDisableOrRemove || canSubmitPlugin(row)) && (
+            <div className="ext-hub-more-wrap">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="More plugin actions"
+                aria-haspopup="menu"
+                aria-expanded={aboutMenuOpen}
+                onClick={() => setAboutMenuOpen((open) => !open)}
+              >
+                <MoreHorizontal size={14} />
+              </button>
+              {aboutMenuOpen ? (
+                <div className="ext-hub-more-menu" role="menu" aria-label="Plugin actions">
+                  <PluginSubmissionAction row={row} onChoose={() => setAboutMenuOpen(false)} />
+                  {canDisableOrRemove && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAboutMenuOpen(false);
+                        onManage();
+                        setConfirmRemove(true);
+                      }}
+                    >
+                      <Trash2 size={14} />
+                      Uninstall
+                    </button>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )}
         </div>
-      )}
-      {/* Git-installed extension — pull the latest code from its recorded origin.
-          A widened update re-prompts consent via the existing overlay. */}
-      {isGit && (
-        <div className="ext-actions-group">
-          <div className="ext-actions-group-head">
-            <span className="ext-actions-group-title">Repository</span>
-            <span className="ext-actions-group-hint">
-              {entry?.remoteOrigin?.url
-                ? `Installed from ${entry.remoteOrigin.url}${entry.remoteOrigin.ref ? ` @ ${entry.remoteOrigin.ref}` : ''}`
-                : 'Installed from a remote repository.'}
-            </span>
-          </div>
-          <div className="ext-actions">
-            <button
-              type="button"
-              className="settings-btn primary"
-              onClick={updateFromRepo}
-              disabled={reloading}
-            >
-              <RefreshCw size={14} className={reloading ? 'ext-spin' : undefined} />
-              {reloading ? 'Updating…' : 'Update from repo'}
-            </button>
-          </div>
-          {localError && <p className="modal-error">{localError}</p>}
-        </div>
-      )}
-      </div>
-      {/* Management footer — safe utility actions on the left, the destructive
-          action pushed to the far right and separated by a hairline so it can't
-          be hit by muscle memory. Confirm/Cancel replace Uninstall in place. */}
+      </header>
       {plugin && (plugin.status === 'degraded' || plugin.status === 'needs-configuration' || plugin.statusDetail || plugin.sourceRecovery) ? (
         <div className="ext-actions-group ext-plugin-health" data-testid="plugin-health">
           <div className="ext-actions-group-head">
@@ -1134,82 +965,193 @@ function AboutCard({ row, installation, onConfigure, onManage }: { row: HubRow; 
               <details><summary>Technical details</summary><pre className="ext-plugin-health-detail">{healthCopy.technical}</pre></details>
             ) : null}
           </div>
-          {plugin.sourceRecovery ? <PluginSourceRecovery plugin={plugin} /> : <div className="ext-actions">
-            <button type="button" className="settings-btn" onClick={() => void reloadPlugin()} disabled={pluginReloading}>
-              <RefreshCw size={14} className={pluginReloading ? 'ext-spin' : undefined} />
-              {pluginReloading ? 'Reloading…' : 'Reload'}
-            </button>
-            {plugin.status === 'needs-configuration' ? (
-              <button type="button" className="settings-btn" onClick={focusConfigure}>
-                Open configure
-              </button>
-            ) : null}
-          </div>}
-          {pluginReloadError ? <p className="modal-error">{pluginReloadError}</p> : null}
-        </div>
-      ) : plugin ? (
-        <div className="ext-actions">
-          <button type="button" className="settings-btn" onClick={() => void reloadPlugin()} disabled={pluginReloading}>
-            <RefreshCw size={14} className={pluginReloading ? 'ext-spin' : undefined} />
-            {pluginReloading ? 'Reloading…' : 'Reload'}
-          </button>
-          {pluginReloadError ? <p className="modal-error">{pluginReloadError}</p> : null}
+          {plugin.sourceRecovery ? <PluginSourceRecovery plugin={plugin} /> : plugin.status === 'needs-configuration' ? (
+            <button type="button" className="settings-btn" onClick={focusConfigure}>Open configure</button>
+          ) : null}
         </div>
       ) : null}
-      {(canDisableOrRemove || entry) && (
-        <div className="ext-actions-footer" hidden={!installation}>
-          <div className="ext-actions ext-actions--start">
-            {canDisableOrRemove && (
-              <button type="button" className="settings-btn" onClick={toggleEnabled}>
-                <Power size={14} />
-                {enabled ? 'Disable' : 'Enable'}
+      {pluginReloadError ? <p className="modal-error" role="alert">{pluginReloadError}</p> : null}
+      {children}
+      <div id="plugin-detail-installation" role="tabpanel" aria-labelledby="plugin-detail-tab-installation" hidden={!installation}>
+        <div className="ext-hub-about-grid">
+          <span className="ext-hub-about-key">Installed from</span>
+          <span className="ext-hub-about-val">{source}</span>
+          <span className="ext-hub-about-key">Surface</span>
+          <span className="ext-hub-about-val" title={moduleSurface(module, entry).hint}>
+            {moduleSurface(module, entry).label}
+          </span>
+          {plugin?.toolPolicyTimeoutMs !== undefined && (
+            <>
+              <span className="ext-hub-about-key">Tool policy timeout</span>
+              <span className="ext-hub-about-val" data-testid="plugin-tool-policy-timeout">
+                {plugin.toolPolicyTimeoutMs / 1000} s; expiry denies the tool
+              </span>
+            </>
+          )}
+          {entry?.manifest?.version && (
+            <>
+              <span className="ext-hub-about-key">Version</span>
+              <span className="ext-hub-about-val">v{entry.manifest.version}</span>
+            </>
+          )}
+          {entry?.manifest?.build?.at && (
+            <>
+              <span className="ext-hub-about-key">Built</span>
+              <span className="ext-hub-about-val">
+                {fmtBuilt(entry.manifest.build.at)}
+                {entry.manifest.build.sha ? ` · ${entry.manifest.build.sha}` : ''}
+              </span>
+            </>
+          )}
+          {entry?.manifest?.engines?.zccApi && (
+            <>
+              <span className="ext-hub-about-key">API</span>
+              <span className="ext-hub-about-val ext-hub-about-val--mono">
+                {entry.manifest.engines.zccApi}
+              </span>
+            </>
+          )}
+          {entry?.path && (
+            <>
+              <span className="ext-hub-about-key">Location</span>
+              <span className="ext-hub-about-val ext-hub-about-val--mono">{entry.path}</span>
+            </>
+          )}
+        </div>
+        {/* Primary "build" cluster for a local extension — the two things you
+            actually DO with source you're authoring. Kept visually distinct (a
+            titled block with a filled primary + secondary) from the management
+            footer below so the workflow reads at a glance. */}
+        {isLocal && (
+          <div className="ext-actions-group">
+            <div className="ext-actions-group-head">
+              <span className="ext-actions-group-title">Develop</span>
+              <span className="ext-actions-group-hint">
+                This extension is connected to an editable source folder.
+              </span>
+            </div>
+            <div className="ext-local-watch-status">
+              <TerminalSquare size={15} />
+              <span>
+                Auto-reload is active while a Creator or shell session is open in this extension’s source folder.
+              </span>
+            </div>
+            <div className="ext-actions">
+              <button type="button" className="settings-btn primary" onClick={continueBuilding}>
+                <Wand2 size={14} />
+                Continue building
               </button>
-            )}
-            {entry && (
-              <button type="button" className="settings-btn" onClick={reveal}>
-                <FolderOpen size={14} />
-                Reveal in folder
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={reloadFromSource}
+                disabled={reloading}
+              >
+                <RefreshCw size={14} className={reloading ? 'ext-spin' : undefined} />
+                {reloading ? 'Reloading…' : 'Reload now'}
               </button>
-            )}
+              <button
+                type="button"
+                className="settings-btn"
+                onClick={prepareForSharing}
+                disabled={sharing}
+                title="Assemble a git-ready share/ folder (manifest + dist + README) and reveal it"
+              >
+                <Share2 size={14} />
+                {sharing ? 'Preparing…' : 'Prepare for sharing'}
+              </button>
+            </div>
+            {localError && <p className="modal-error">{localError}</p>}
           </div>
-          {canDisableOrRemove && (
-            <div className="ext-actions ext-actions--end">
-              {confirmRemove ? (
-                <>
-                  <button
-                    type="button"
-                    className="settings-btn"
-                    onClick={() => setConfirmRemove(false)}
-                    disabled={removing}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="settings-btn danger"
-                    onClick={uninstall}
-                    disabled={removing}
-                  >
-                    <Trash2 size={14} />
-                    {removing ? 'Removing…' : 'Confirm remove'}
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="settings-btn danger-ghost"
-                  onClick={() => setConfirmRemove(true)}
-                  title="Uninstall this plugin"
-                >
-                  <Trash2 size={14} />
-                  Uninstall
+        )}
+        {/* Git-installed extension — pull the latest code from its recorded origin.
+            A widened update re-prompts consent via the existing overlay. */}
+        {isGit && (
+          <div className="ext-actions-group">
+            <div className="ext-actions-group-head">
+              <span className="ext-actions-group-title">Repository</span>
+              <span className="ext-actions-group-hint">
+                {entry?.remoteOrigin?.url
+                  ? `Installed from ${entry.remoteOrigin.url}${entry.remoteOrigin.ref ? ` @ ${entry.remoteOrigin.ref}` : ''}`
+                  : 'Installed from a remote repository.'}
+              </span>
+            </div>
+            <div className="ext-actions">
+              <button
+                type="button"
+                className="settings-btn primary"
+                onClick={updateFromRepo}
+                disabled={reloading}
+              >
+                <RefreshCw size={14} className={reloading ? 'ext-spin' : undefined} />
+                {reloading ? 'Updating…' : 'Update from repo'}
+              </button>
+            </div>
+            {localError && <p className="modal-error">{localError}</p>}
+          </div>
+        )}
+        <PluginReleaseSection
+          version={entry?.manifest?.version ?? plugin?.npmResolvedVersion ?? undefined}
+          delivery={pluginUpdateDelivery(plugin)}
+        />
+        {plugin ? <PluginUpdateDetails plugin={plugin} /> : null}
+        {entry ? <InstallConfirmationCard entry={entry} /> : null}
+        {(canDisableOrRemove || entry) && (
+          <div className="ext-actions-footer">
+            <div className="ext-actions ext-actions--start">
+              {canDisableOrRemove && (
+                <button type="button" className="settings-btn" onClick={toggleEnabled}>
+                  <Power size={14} />
+                  {enabled ? 'Disable' : 'Enable'}
+                </button>
+              )}
+              {entry && (
+                <button type="button" className="settings-btn" onClick={reveal}>
+                  <FolderOpen size={14} />
+                  Reveal in folder
                 </button>
               )}
             </div>
-          )}
-          {removeError && <p className="modal-error ext-actions-error">{removeError}</p>}
-        </div>
-      )}
-    </section>
+            {canDisableOrRemove && (
+              <div className="ext-actions ext-actions--end">
+                {confirmRemove ? (
+                  <>
+                    <button
+                      type="button"
+                      className="settings-btn"
+                      autoFocus
+                      onClick={() => setConfirmRemove(false)}
+                      disabled={removing}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="settings-btn danger"
+                      onClick={uninstall}
+                      disabled={removing}
+                    >
+                      <Trash2 size={14} />
+                      {removing ? 'Removing…' : 'Confirm remove'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="settings-btn danger-ghost"
+                    onClick={() => setConfirmRemove(true)}
+                    title="Uninstall this plugin"
+                  >
+                    <Trash2 size={14} />
+                    Uninstall
+                  </button>
+                )}
+              </div>
+            )}
+            {removeError && <p className="modal-error ext-actions-error">{removeError}</p>}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

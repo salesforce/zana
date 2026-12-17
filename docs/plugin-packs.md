@@ -10,7 +10,9 @@ A plugin pack groups independently maintained plugins into one reviewed installa
 4. If a member fails, successful installations remain available. **Retry failed plugins** retries the failed members without updating or reinstalling members already present.
 5. Open each plugin's settings to finish its own configuration and sign-in.
 
-Packs appear in the installed Plugins collection. **Manage pack** reviews the current catalogue membership and links to each installed plugin's settings. A catalogue refresh can offer additional members, but installing those members always requires another review and installation action. Packs do not silently install new members or update existing ones.
+Find saved packs in **Installed**. While a pack is listed in **Browse**, both tabs show your saved selection and the installation count for the current catalog. If you selected two plugins and installed two more separately, the card can show **2 selected in your pack** and **4 of 4 catalog plugins installed**. Open **Pack details** to see a description and member names.
+
+**Manage pack** reviews the current catalogue membership and links to each installed plugin's settings. A catalogue refresh can offer additional members, but installing those members always requires another review and installation action. Packs do not silently install new members or update existing ones.
 
 **Forget pack** removes the saved grouping. Its plugins, settings and accounts remain installed. Remove an individual plugin through its own installation controls.
 

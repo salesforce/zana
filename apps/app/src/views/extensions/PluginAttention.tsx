@@ -51,16 +51,16 @@ export function PluginAttention({ rows, issuesOnly, onReview }: {
 
   return <>
     {count > 0 || progress ? <div className="ext-plugin-attention">
-      <AlertTriangle size={19} aria-hidden="true" />
-      <div><strong>{count} {count === 1 ? 'plugin needs' : 'plugins need'} attention</strong>
-        <p>Review runtime issues and configuration requests.</p></div>
       {degraded.length > 0 || progress ? <button type="button" className="settings-btn" disabled={progress !== null}
         onClick={() => void reload()}>
         <RotateCw size={13} aria-hidden="true" className={progress ? 'ext-spin' : undefined} />
         {progress ? `Reloading ${progress.current} of ${progress.total}…` : `Reload degraded plugins (${degraded.length})`}
       </button> : null}
-      {count > 0 ? <button type="button" className="settings-btn" aria-pressed={issuesOnly} onClick={onReview}>
-        {issuesOnly ? 'Show all' : `Review ${count}`}
+      {count > 0 ? <button type="button" className="settings-btn ext-attention-review" aria-pressed={issuesOnly} onClick={onReview}
+        aria-label={issuesOnly ? 'Show all' : `Review ${count}`} title="Review runtime issues and configuration requests">
+        <AlertTriangle size={14} aria-hidden="true" />
+        <span>{count} {count === 1 ? 'plugin needs' : 'plugins need'} attention</span>
+        {issuesOnly && ' · Show all'}
       </button> : null}
     </div> : null}
     <div role={progress || result ? 'status' : undefined} aria-label="Plugin reload status" aria-live="polite" aria-atomic="true">
