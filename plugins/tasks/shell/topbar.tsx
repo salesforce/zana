@@ -3,7 +3,7 @@ import type { Project, Task } from "../shared/contract.js";
 import { groupTasksByStatus } from "../views/list/lib.js";
 import { listAllTasks, useTasksQuery } from "./data.js";
 import type { ResolvedTasksRoute, TaskViewMode, TasksRoute } from "./routes.js";
-import { Button } from "../vendor/shared-ui/components/ui/button";
+import { Button } from "../components/button.js";
 import { Icon } from "../vendor/shared-ui/components/ui/icon";
 import { cn } from "../vendor/shared-ui/lib/utils";
 import {

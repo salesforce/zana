@@ -1,3 +1,4 @@
+import { TaskPicklist } from "../../components/task-picklists.js";
 import type { ReactNode } from "react";
 import {
   TASK_PRIORITIES,
@@ -75,36 +76,19 @@ function SortChip({
   sort: TaskSort;
   onChange: (sort: TaskSort) => void;
 }) {
-  const active = sort !== "manual";
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" className={chipTriggerClass(active)}>
-          <Icon name="Sort" className="size-3" />
-          Sort
-          {active ? (
-            <span className="font-medium">{SORT_LABELS[sort]}</span>
-          ) : null}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="min-w-44"
-        mobileTitle="Sort tasks"
-      >
-        {TASK_SORTS.map((option) => (
-          <DropdownMenuCheckboxItem
-            key={option}
-            checked={sort === option}
-            onCheckedChange={(checked) => {
-              if (checked === true) onChange(option);
-            }}
-          >
-            {SORT_LABELS[option]}
-          </DropdownMenuCheckboxItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <TaskPicklist<TaskSort>
+      ariaLabel="Sort tasks"
+      className="tasks-compact-field shrink-0"
+      triggerIcon={<Icon name="Sort" className="size-3.5" />}
+      value={sort}
+      onChange={onChange}
+      options={TASK_SORTS.map(value => ({
+        value,
+        label: SORT_LABELS[value],
+        compactLabel: value === "manual" ? "Sort" : SORT_LABELS[value],
+      }))}
+    />
   );
 }
 

@@ -16,15 +16,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../vendor/shared-ui/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "../../vendor/shared-ui/components/ui/select";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+import { TaskPicklist } from "../../components/task-picklists.js";
+import { Button } from "../../components/button.js";
 import { Input } from "../../vendor/shared-ui/components/ui/input";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import {
@@ -206,9 +199,10 @@ export function NewProjectDialog({
             <ColorSwatchPicker value={color} onChange={setColor} />
           </Field>
           <Field label="Folder">
-            <Select
+            <TaskPicklist
+              ariaLabel="Folder"
               value={newFolderMode ? NEW_FOLDER : (folderId ?? NO_FOLDER)}
-              onValueChange={(value) => {
+              onChange={(value) => {
                 if (value === NEW_FOLDER) {
                   setNewFolderMode(true);
                   return;
@@ -216,27 +210,15 @@ export function NewProjectDialog({
                 setNewFolderMode(false);
                 setFolderId(value === NO_FOLDER ? null : value);
               }}
-            >
-              <SelectTrigger aria-label="Folder" className="h-8">
-                <SelectValue>
-                  {newFolderMode
-                    ? "New folder…"
-                    : folderId
-                      ? folderName(folderId)
-                      : "No folder"}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_FOLDER}>No folder</SelectItem>
-                {folderList.map((folder) => (
-                  <SelectItem key={folder.id} value={folder.id}>
-                    {folderName(folder.id)}
-                  </SelectItem>
-                ))}
-                <SelectSeparator />
-                <SelectItem value={NEW_FOLDER}>New folder…</SelectItem>
-              </SelectContent>
-            </Select>
+              options={[
+                { value: NO_FOLDER, label: "No folder" },
+                ...folderList.map((folder) => ({
+                  value: folder.id,
+                  label: folderName(folder.id),
+                })),
+                { value: NEW_FOLDER, label: "New folder…", sticky: true },
+              ]}
+            />
             {newFolderMode ? (
               <div className="mt-1.5 flex items-center gap-1.5">
                 <Input

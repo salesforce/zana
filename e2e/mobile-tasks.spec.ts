@@ -95,11 +95,11 @@ test('Tasks mobile uses full-width list, projects, filters and details with a pr
       await expect(detail.locator('.tasks-detail-properties')).toBeHidden();
       await expect(detail.getByText('Task details should use the available screen width.')).toBeVisible();
       await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`${width}-tasks-detail.png`) });
-      await detail.getByRole('button', { name: 'Urgent', exact: true }).click();
-      const priority = page.getByRole('dialog', { name: 'Set priority' });
-      await expect(priority.getByRole('menuitem', { name: 'Urgent', exact: true })).toBeVisible();
-      expect((await priority.boundingBox())!.width).toBe(width);
-      await priority.getByRole('menuitem', { name: 'Urgent', exact: true }).click();
+      await detail.getByRole('button', { name: 'Priority', exact: true }).click();
+      const priority = page.getByRole('listbox', { name: 'Priority' });
+      await expect(priority.getByRole('option', { name: 'Urgent', exact: true })).toBeVisible();
+      await expect(priority).toBeInViewport({ ratio: 0.99 });
+      await priority.getByRole('option', { name: 'Urgent', exact: true }).click();
       await expect(priority).toBeHidden();
       await page.getByRole('button', { name: 'Back (Esc)' }).click();
       await expect(rows).toHaveCount(1);
