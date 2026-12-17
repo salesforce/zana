@@ -81,7 +81,7 @@ it('groups signed-in account links and keeps the Google linking continuation rea
   const continueButton = await screen.findByRole('button', { name: 'Continue to Google' });
   expect(continueButton.closest('form')?.getAttribute('action')).toBe('/api/auth/google/login/?confirmed=1');
   expect(screen.getByText('GitHub confirmed. Opening Google…')).toBeTruthy();
-  expect(submit).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
   resumed.unmount();
   window.history.replaceState({}, '', '/connect/?link=failed');
   render(<ConnectAccount googleEnabled />);
