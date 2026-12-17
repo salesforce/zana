@@ -257,7 +257,7 @@ it('preserves the endpoint from a pane link through terminal controls, chat refe
     await screen.findByRole('button', { name:'Split right' });
     const scope = { projectId: project, workspaceKind: kind };
     expect(rpc).toHaveBeenCalledWith(pluginId, 'terminalTarget', scope);
-    expect(navigate.setPageContext).toHaveBeenLastCalledWith(expect.objectContaining({ resourceId: link(kind) }));
+    await waitFor(() => expect(navigate.setPageContext).toHaveBeenLastCalledWith(expect.objectContaining({ resourceId: link(kind) })));
     links.on.mock.calls.at(-1)![1](encodeURIComponent(link(kind)));
     expect(navigate.toPluginPanel).toHaveBeenLastCalledWith('herdr', { subPath: link(kind) });
 
