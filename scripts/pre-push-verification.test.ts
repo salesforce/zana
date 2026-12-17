@@ -236,6 +236,33 @@ describe('sweepStaleTempClones', () => {
   });
 });
 
+it('stops before review and verification when the running Node is not the pinned major', () => {
+  const MESSAGE = 'Node 24.0.0 is running but this repo pins Node 22.x';
+  const input = `${feature.localRef} ${OID} ${feature.remoteRef} ${BASE}\n`;
+  const remoteUrl = 'https://github.com/salesforce/zana';
+  for (const action of ['fast', 'full'] as const) {
+    const error = vi.fn(); const verify = vi.fn(); const fastVerify = vi.fn(); const review = vi.fn();
+    const select = () => ({ action, reason: 'fallback', oid: OID, base: BASE, paths: [] });
+    expect(runPrePush({ input, remoteUrl, log: () => {}, error, select, verify, fastVerify, review, run: () => ({ status: 1 }), nodeMismatch: () => MESSAGE })).toBe(1);
+    expect(error).toHaveBeenCalledWith(`pre-push: ${MESSAGE}`);
+    expect(verify).not.toHaveBeenCalled();
+    expect(fastVerify).not.toHaveBeenCalled();
+    expect(review).not.toHaveBeenCalled();
+  }
+});
+
+it('does not require the pinned Node for pushes that run no verification, or when it matches', () => {
+  const input = `${feature.localRef} ${OID} ${feature.remoteRef} ${BASE}\n`;
+  const remoteUrl = 'https://github.com/salesforce/zana';
+  const error = vi.fn(); const nodeMismatch = vi.fn(() => 'wrong node');
+  expect(runPrePush({ input, remoteUrl, log: () => {}, error, select: () => ({ action: 'skip', reason: 'delete only' }), run: () => ({ status: 1 }), nodeMismatch })).toBe(0);
+  expect(nodeMismatch).not.toHaveBeenCalled();
+  const fastVerify = vi.fn();
+  expect(runPrePush({ input, remoteUrl, log: () => {}, error, select: () => ({ action: 'fast', reason: 'feature', oid: OID, base: BASE, paths: [] }), fastVerify, run: () => ({ status: 1 }), nodeMismatch: () => undefined })).toBe(0);
+  expect(fastVerify).toHaveBeenCalledTimes(1);
+  expect(error).not.toHaveBeenCalled();
+});
+
 it('runs snapshot verification once per selected pushed oid and surfaces failures', () => {
   const log = vi.fn(); const error = vi.fn(); const verify = vi.fn();
   const select = vi.fn().mockReturnValue({ action: 'full', reason: 'fallback', oids: [OID, 'c'.repeat(40)] });

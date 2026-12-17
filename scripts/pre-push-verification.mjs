@@ -12,6 +12,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { homedir, hostname, tmpdir } from 'node:os';
 import { basename, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { nodeMismatchMessage } from './assert-node-major.mjs';
 import { runHook as runOrgScanHook } from './org-string-scan.mjs';
 import * as tinynod from './tinynod-pre-push-review.mjs';
 
@@ -922,7 +923,7 @@ function createReviewSession({ a, target, root, common, lock, developerOrigin, e
   };
 }
 
-export function runPrePush({ input = readFileSync(0, 'utf8'), remoteUrl, platform = process.platform, root = process.cwd(), log = console.log, error = console.error, select = selectPush, verify = runFullVerification, fastVerify = runFastVerification, run = spawnCommand, review = () => null } = {}) {
+export function runPrePush({ input = readFileSync(0, 'utf8'), remoteUrl, platform = process.platform, root = process.cwd(), log = console.log, error = console.error, select = selectPush, verify = runFullVerification, fastVerify = runFastVerification, run = spawnCommand, review = () => null, nodeMismatch = nodeMismatchMessage } = {}) {
   if (!remoteUrl) {
     error('pre-push: Git did not provide remote URL; aborting push.');
     return 1;
@@ -945,6 +946,15 @@ export function runPrePush({ input = readFileSync(0, 'utf8'), remoteUrl, platfor
   });
   log(`pre-push: ${selection.action}; ${selection.reason}`);
   if (selection.paths?.length) log(`pre-push: selected paths:\n${selection.paths.map((path) => `  ${path}`).join('\n')}`);
+  // Verification runs the repo's tests, which need the pinned Node major. Say so now, before the
+  // install, typecheck and review start, instead of at the bottom of a failed Vitest run.
+  if (selection.action === 'fast' || selection.action === 'full') {
+    const mismatch = nodeMismatch();
+    if (mismatch) {
+      error(`pre-push: ${mismatch}`);
+      return 1;
+    }
+  }
   const session = selection.action === 'abort' ? null : review({
     tuples, selection, root, aliases, log, error,
     checks: { ...checks, remoteVerified: githubRepository(remoteUrl, aliases) !== null },
