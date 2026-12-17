@@ -213,6 +213,19 @@ test('thread tabs: default, project context, drafts, close safety, settings, rel
   for (const id of overflowIds) await route(page, `/threads/${id}`);
   await expect(strip.getByRole('tab', { name: /Overflow 3/ })).toBeInViewport();
   await expect(strip.getByRole('tab', { name: /Overflow 3/ }).locator('.titlebar-thread-status')).toHaveCount(0);
+  const picker = strip.locator('.work-mode-switch > summary');
+  await expect(picker).toHaveAccessibleName('View: Default');
+  const spacing = await picker.evaluate(summary => {
+    const name = summary.querySelector('span:last-of-type')!;
+    const chevron = summary.querySelector('svg:last-of-type')!;
+    return {
+      nameFits: name.clientWidth >= name.scrollWidth,
+      inset: summary.getBoundingClientRect().right - chevron.getBoundingClientRect().right,
+      padding: parseFloat(getComputedStyle(summary).paddingRight)
+    };
+  });
+  expect(spacing.nameFits).toBe(true);
+  expect(spacing.inset).toBeGreaterThanOrEqual(spacing.padding);
   await strip.getByLabel('All open tabs').click();
   await expect(strip.locator('.titlebar-threads-popover')).toBeInViewport();
   await strip.getByRole('textbox', { name: 'Find an open tab' }).fill('Landing');
