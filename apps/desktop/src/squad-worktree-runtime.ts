@@ -6,6 +6,7 @@ import type { LaunchProfileId, Persona, Project, ProjectSettings, Team, Terminal
 import { isUserOwnedSquadWorktree, type ExecutionRecord, type SquadWorktreeRecord } from '@zana-ai/zcc-server/services/execution/store';
 import type * as GitModule from '@zana-ai/zcc-server/services/projects/git';
 import type { InboxInput } from '@zana-ai/zcc-server/services/inbox/inbox-store';
+import { recordTeamTransport } from './team-launch-support.js';
 import { InboxActionOperatorError } from './inbox-actions/registry.js';
 import {
   currentRetainedSquadWorktreeAction,
@@ -526,7 +527,7 @@ export function createSquadWorktreeRuntime(deps: SquadWorktreeRuntimeDeps) {
     if (personaId !== undefined && !roster.has(personaId)) {
       throw new InboxActionOperatorError('The selected persona is not a member of this Squad. Choose one of its personas.');
     }
-    const transport = record.resolvedTransport?.transport ?? (team.transport === 'MODERN' ? 'MODERN' : 'CLI');
+    const transport = recordTeamTransport(team, record);
     if (!wanted) return { persona: undefined, transport };
     const persona = deps.personas.list().find((candidate) => candidate.id === wanted);
     if (!persona) {

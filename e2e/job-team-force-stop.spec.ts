@@ -8,13 +8,11 @@
  * which exists only in builds made by `pnpm test:e2e` (ZCC_E2E_BUILD=1). Run it with
  * `pnpm test:e2e -- e2e/job-team-force-stop.spec.ts`.
  */
-import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/app.js';
 import {
-  createJobTeamContext, findJobExecutionId, jobTeamFailure, launchSquadFixture, teardownJobTeam, type JobTeamContext
+  createJobTeamContext, findJobExecutionId, initSquadRepo, jobTeamFailure, launchSquadFixture, teardownJobTeam, type JobTeamContext
 } from './sdk/job-team-scenario.js';
 
 test.use({
@@ -42,12 +40,7 @@ const workerSessionIds = (window: Page, projectId: string, executionId: string) 
   { projectId, executionId });
 
 async function startRun(ctx: JobTeamContext, title: string, opts: { idleDeadlineMs?: number } = {}) {
-  // Squad worktree isolation needs a real repository with a commit.
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: ctx.projectDir });
-  writeFileSync(join(ctx.projectDir, 'README.md'), 'Force stop fixture\n');
-  git('init', '-b', 'main');
-  git('add', 'README.md');
-  git('-c', 'user.name=Force Stop E2E', '-c', 'user.email=force-stop@example.test', 'commit', '-m', 'Fixture setup');
+  initSquadRepo(ctx);
   // Squad launches take their idle deadline from this setting (floor 60s); set before launch so the policy carries it.
   if (opts.idleDeadlineMs) await ctx.window.evaluate((ms) => window.cc.config.set({ autonomousTimeoutMs: ms }), opts.idleDeadlineMs);
   const projectId = await launchSquadFixture(ctx, [{ label: 'force', input: { mode: 'now', title } }], { teamExtra: { worktreeIsolation: true } });

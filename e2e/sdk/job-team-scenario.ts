@@ -131,11 +131,13 @@ export async function launchJobTeamCliOwner(ctx: JobTeamContext, opts: {
   const send = modal.getByTestId('legacy-agent-command-send');
   await expect(send).toBeEnabled({ timeout: 15_000 });
   await send.click();
+  // Wait for the owner composer to finish launch before polling the terminal list.
+  // A cold provider check can still be in flight at the usual 15s assertion limit.
+  await expect(modal).toBeHidden({ timeout: 30_000 });
   const launched = await expect.poll(async () => window.evaluate(async ({ projectId, prompt }) =>
     (await window.cc.terminals.list(projectId)).some((session) => session.title.includes(prompt))
   , { projectId, prompt }), { timeout: 15_000, intervals: [500] }).toBe(true).then(() => true, () => false);
   if (!launched) throw new Error(`CLI Agent did not launch\n${diagnostics.join('\n')}`);
-  await expect(modal).toBeHidden();
   return projectId;
 }
 
