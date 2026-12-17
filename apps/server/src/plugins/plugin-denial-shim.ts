@@ -34,6 +34,8 @@ export interface ShimModules {
 
 // Not wrapped: `exists` calls back with no error, watchers and stream factories return objects whose errors are caught by the emit patch.
 const SKIP = new Set(['exists', 'watch', 'watchFile', 'unwatchFile', 'createReadStream', 'createWriteStream', 'promises', 'constants']);
+// FileHandle members that are not plain promise methods (stream and line factories, close).
+const HANDLE_SKIP = new Set(['createReadStream', 'createWriteStream', 'readLines', 'readableWebStream', 'close']);
 const SYNC_THROWERS = ['execSync', 'execFileSync'];
 
 function copyProps(from: Function, to: Function): void {
@@ -50,9 +52,13 @@ export function installDenialShim(report: (denial: DenialReport) => void, module
     childProcess: require('node:child_process'), net: require('node:net')
   };
   let sent = 0;
+  // Node's own implementations call back into the public module object (a stream opens through `fs.open`, `readFileSync`
+  // without an encoding through `fs.openSync`), so one refusal passes through several wrappers as the same error object.
+  const noted = new WeakSet<object>();
   const note = (op: string, error: unknown): void => {
     const code = (error as { code?: unknown } | null | undefined)?.code;
     if (typeof code !== 'string' || !DENIAL_CODES.has(code) || sent >= MAX_REPORTS) return;
+    if (typeof error === 'object' && error !== null) { if (noted.has(error)) return; noted.add(error); }
     sent++;
     const raw = (error as { path?: unknown; dest?: unknown }).path ?? (error as { dest?: unknown }).dest;
     try { report({ op: op.slice(0, MAX_OP), code, ...(typeof raw === 'string' ? { path: raw.slice(0, MAX_PATH) } : {}) }); } catch { /* reporting must never break the plugin */ }
@@ -94,6 +100,20 @@ export function installDenialShim(report: (denial: DenialReport) => void, module
     return wrapper;
   };
 
+  // `fs.promises.open` hands back a FileHandle whose own methods (chmod, write, truncate ...) refuse independently of
+  // the open, so the handle's prototype is wrapped once, from the first handle seen.
+  const handlePrototypes = new WeakSet<object>();
+  const wrapHandle = (handle: unknown): void => {
+    const proto = handle && typeof handle === 'object' ? Object.getPrototypeOf(handle) : undefined;
+    if (!proto || proto === Object.prototype || handlePrototypes.has(proto)) return;
+    handlePrototypes.add(proto);
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+      if (!descriptor || typeof descriptor.value !== 'function' || key === 'constructor' || key === 'close' || HANDLE_SKIP.has(key)) continue;
+      replace(proto, key, wrapPromise(`FileHandle.${key}`, descriptor.value));
+    }
+  };
+
   for (const key of Object.keys(target.fs)) {
     const value = target.fs[key];
     if (!isPlainFunction(value, key)) continue;
@@ -101,7 +121,13 @@ export function installDenialShim(report: (denial: DenialReport) => void, module
   }
   for (const key of Object.keys(target.fsPromises)) {
     const value = target.fsPromises[key];
-    if (isPlainFunction(value, key)) replace(target.fsPromises, key, wrapPromise(`fs.promises.${key}`, value));
+    if (!isPlainFunction(value, key)) continue;
+    const wrapped = wrapPromise(`fs.promises.${key}`, value);
+    if (key !== 'open') { replace(target.fsPromises, key, wrapped); continue; }
+    replace(target.fsPromises, key, function (this: unknown, ...args: unknown[]) {
+      const result = wrapped.apply(this, args);
+      return result && typeof result.then === 'function' ? result.then((handle: unknown) => { wrapHandle(handle); return handle; }) : result;
+    });
   }
   for (const key of SYNC_THROWERS) {
     if (typeof target.childProcess[key] === 'function') replace(target.childProcess, key, wrapSync(`child_process.${key}`, target.childProcess[key]));

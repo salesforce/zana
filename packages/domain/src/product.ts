@@ -6509,6 +6509,12 @@ export interface PluginUpdateStatus {
 
 export type PluginUpdatePolicy = 'bundled' | 'local' | 'independent' | 'migration-required';
 
+/** Denials a sandboxed plugin worker reported (#1214 PR 4). `total` is a floor; EACCES can be an ordinary file mode. */
+export interface PluginSandboxDenials {
+  total: number;
+  samples: Array<{ op: string; code: string; path?: string }>;
+}
+
 export interface PluginAppEntry {
   /** Runtime declared settings, without reading values. Omitted while unavailable or on older hosts. */
   hasSettings?: boolean;
@@ -6529,7 +6535,7 @@ export interface PluginAppEntry {
   status: 'running' | 'disabled' | 'degraded' | 'needs-configuration';
   statusDetail?: string | null;
   /** Server worker sandbox state (H7). `off` is what users get; `enforced` and `unavailable` appear in the dev harness. */
-  sandbox?: { mode: 'off' | 'enforced' | 'unavailable'; reason?: string };
+  sandbox?: { mode: 'off' | 'enforced' | 'unavailable'; reason?: string; denials?: PluginSandboxDenials };
   /** Host-derived recovery choices; local paths and replacement sources remain private. */
   sourceRecovery?: { canLocate: boolean; canSwitchOfficial: boolean };
   appUrl: string | null;

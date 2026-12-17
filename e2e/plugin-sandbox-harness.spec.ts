@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { PluginAppEntry } from '@zana-ai/zcc-domain/product';
 import { test, expect, launchApp, closeApp } from './fixtures/app.js';
 
 /**
@@ -20,7 +21,7 @@ const linuxOptIn = process.env.ZCC_E2E_PLUGIN_SANDBOX_LINUX === '1';
 test.skip(process.platform !== 'darwin' && !(process.platform === 'linux' && linuxOptIn),
   'macOS (Seatbelt) always; Linux (bubblewrap) only with ZCC_E2E_PLUGIN_SANDBOX_LINUX=1');
 
-type Row = { id: string; status: string; statusDetail?: string | null; sandbox?: { mode: string; reason?: string; denials?: { total: number; samples: Array<{ op: string; code: string; path?: string }> } } };
+type Row = { id: string; status: string; statusDetail?: string | null; sandbox?: PluginAppEntry['sandbox'] };
 const BLOCKED = /EPERM|EACCES|operation not permitted|permission denied|sandbox/i;
 
 test('bundled plugin workers start and reload under the enforcing sandbox', async ({ home }, testInfo) => {

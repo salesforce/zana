@@ -1,3 +1,4 @@
+import type { PluginSandboxDenials } from '@zana-ai/zcc-domain/product';
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
@@ -50,10 +51,7 @@ export interface PluginSandboxState {
   denials?: PluginSandboxDenials;
 }
 
-export interface PluginSandboxDenials {
-  total: number;
-  samples: Array<{ op: string; code: string; path?: string }>;
-}
+export type { PluginSandboxDenials };
 
 export interface PluginSandboxSpec {
   /** Plugin install root (read-only). */

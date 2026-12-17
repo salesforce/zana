@@ -68,6 +68,57 @@ describe('installDenialShim', () => {
     expect(seen.length).toBe(before);
   });
 
+  it('reports one denial once when Node calls back through a wrapped public function or a stream re-emits it', () => {
+    const m = fakes(); const seen: DenialReport[] = [];
+    const shared = denial('EPERM', '/denied'); let current = shared;
+    // readFileSync (no encoding) calls openSync, and a stream opens through fs.open then emits the same error object.
+    m.fs.openSync = () => { throw current; };
+    m.fs.readFileSync = () => m.fs.openSync('/denied');
+    m.fs.open = (_p: string, cb: (e: unknown) => void) => cb(shared);
+    installDenialShim(d => seen.push(d), m);
+    expect(() => m.fs.readFileSync('/denied')).toThrow();
+    m.fs.open('/denied', () => {});
+    const stream = new m.fs.ReadStream(); stream.on('error', () => {}); stream.emit('error', shared);
+    expect(seen).toEqual([{ op: 'fs.openSync', code: 'EPERM', path: '/denied' }]);
+    expect(() => m.fs.openSync('/denied')).toThrow();            // the same object again is still one report
+    expect(seen).toHaveLength(1);
+    current = denial('EPERM', '/denied');                         // a new error for a new attempt is a new report
+    expect(() => m.fs.openSync()).toThrow();
+    expect(seen).toHaveLength(2);
+  });
+
+  it('reports a denial from a FileHandle method after a successful open, and wraps the handle class once', async () => {
+    const m = fakes(); const seen: DenialReport[] = [];
+    class FileHandle {
+      async chmod() { throw denial('EROFS', '/ro/file'); }
+      async stat() { return { size: 1 }; }
+      async close() { throw denial('EPERM', '/never-reported'); }
+      createReadStream() { return 'stream'; }
+      get fd() { return 3; }
+    }
+    m.fsPromises.open = async () => new FileHandle();
+    installDenialShim(d => seen.push(d), m);
+    const first = await m.fsPromises.open('/ro/file');
+    await expect(first.chmod(0o600)).rejects.toMatchObject({ code: 'EROFS' });
+    expect(await first.stat()).toEqual({ size: 1 });
+    expect(first.createReadStream()).toBe('stream'); expect(first.fd).toBe(3);
+    await expect(first.close()).rejects.toMatchObject({ code: 'EPERM' });
+    const second = await m.fsPromises.open('/ro/file');
+    await expect(second.chmod(0o600)).rejects.toMatchObject({ code: 'EROFS' });
+    expect(seen).toEqual([
+      { op: 'FileHandle.chmod', code: 'EROFS', path: '/ro/file' },
+      { op: 'FileHandle.chmod', code: 'EROFS', path: '/ro/file' }
+    ]);
+  });
+
+  it('leaves a non-promise open result and a plain-object handle alone', async () => {
+    const m = fakes();
+    m.fsPromises.open = () => 'sync-result';
+    installDenialShim(() => {}, m);
+    expect(m.fsPromises.open()).toBe('sync-result');
+    m.fsPromises.open = async () => ({ plain: true });
+  });
+
   it('never lets a failing reporter change the plugin result, and stops after the report cap', () => {
     const m = fakes(); let calls = 0;
     installDenialShim(() => { calls++; throw new Error('sink down'); }, m);
