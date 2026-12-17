@@ -4,22 +4,24 @@ name: Org string scan
 # The pattern list is a repository secret, ZANA_ORG_SCAN_PATTERNS_TEXT: the public
 # repository cannot carry it.
 #
-# Same-repo PRs scan here, with the secret. Fork PRs never receive secrets, so the
-# fork job only records which PR to scan; org-string-scan-fork.yml (a workflow_run
-# job defined on the default branch) does the scan. Do NOT rename the jobs: a required
-# check is matched by name. Guard: scripts/org-string-scan-workflow.test.ts.
+# Same-repo PRs scan here, with the secret. Fork PRs never receive secrets, so they are handed off:
+# org-string-scan-handoff.yml records which PR to scan, and org-string-scan-fork.yml (a workflow_run
+# job defined on the default branch) does the scan and posts the check run "Org string scan (fork
+# result)". Do NOT rename the jobs: a required check is matched by name. Guard:
+# scripts/org-string-scan-workflow.test.ts.
 #
 # Dependabot PRs get a read-only token, and commits that dependabot-lockfile-sync.yml pushes
 # with the workflow token do not fire pull_request, so that workflow dispatches
 # org-string-scan-dispatch.yml (whose job is itself the required check) on every Dependabot PR head.
 #
-# The job "Org string scan (required)" below is the required check for same-repo PRs. It is a job of
-# this workflow, so it owns its check suite. The check used to be re-posted through the checks API
-# by org-string-scan-fork.yml; GitHub filed that run under an unrelated suite (PR #1224: "Dependency
-# review") and the merge box kept showing "Expected" although the run had passed.
+# The job "Org string scan (required)" below is the ONLY required result for PR-workflow runs, and it
+# is a job of this workflow, so it owns its check suite. A required check re-posted through the checks
+# API lands in whatever suite GitHub picks (PR #1224: an unrelated "Dependency review" suite, merge box
+# stuck on "Expected"), and a second same-named result in another suite is not "latest wins" either
+# (fork test PR #1243: the in-PR failure kept showing after the API-posted success). So for fork PRs
+# this job does not fail and wait to be overridden: it waits for the fork scan's result and reports it.
 # The job must never be skipped: a skipped required check counts as passing. So it has no job-level
-# `if`; it runs on every pull_request and fails closed for fork PRs, whose scan result is posted
-# later, under the same name, by org-string-scan-fork.yml (the latest result under a name wins).
+# `if`; it runs on every pull_request.
 
 on:
   pull_request:
@@ -69,50 +71,54 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
-  # No secrets and no fork code is run here. It only tells the privileged workflow which PR to scan.
-  fork-handoff:
-    name: Org string scan (fork handoff)
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Record the PR number and head commit
-        run: |
-          set -eu
-          mkdir handoff
-          printf '{"number":%s,"headSha":"%s"}\n' "${PR_NUMBER}" "${HEAD_SHA}" > handoff/pr.json
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: org-string-scan-handoff
-          path: handoff/pr.json
-          retention-days: 7
-          if-no-files-found: error
-
   # Never skipped (no job-level `if`, and `always()` so a skipped or failed `scan` still runs it).
-  # Passes only when the same-repo scan job passed. Fork PRs cannot be scanned here (no secret), so
-  # this fails for them and org-string-scan-fork.yml posts the result afterwards.
+  # Same-repo PRs: passes only when the scan job passed. Fork PRs cannot be scanned here (no secret):
+  # it waits for the check run "Org string scan (fork result)" that org-string-scan-fork.yml posts for
+  # this head commit and the same pull_request event (external_id = the event's updated_at, so a result
+  # from an earlier event on the same commit, e.g. before a close and reopen, is ignored), and passes
+  # or fails with it. No result within the wait fails (closed). The wait
+  # is inline, not a checked-out script: a fork's merge ref must not supply code to this job.
   required:
     name: Org string scan (required)
     needs: scan
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 25
+    permissions:
+      checks: read
     steps:
       - name: Require a passing scan
         run: |
           set -eu
-          if [ "${HEAD_REPO}" != "${REPO}" ]; then
-            echo "Fork PR: not scanned in this run. org-string-scan-fork.yml reports the result under this check name." >&2
-            exit 1
+          if [ "${HEAD_REPO}" = "${REPO}" ]; then
+            if [ "${SCAN_RESULT}" != "success" ]; then
+              echo "The Org string scan job finished as '${SCAN_RESULT}'; this PR is not cleared." >&2
+              exit 1
+            fi
+            exit 0
           fi
-          if [ "${SCAN_RESULT}" != "success" ]; then
-            echo "The Org string scan job finished as '${SCAN_RESULT}'; this PR is not cleared." >&2
-            exit 1
-          fi
+          echo "Fork PR: waiting for the fork scan result on ${HEAD_SHA}."
+          deadline=$(( $(date +%s) + ${WAIT_SECONDS:-1200} ))
+          while :; do
+            conclusion="$(gh api -X GET "repos/${REPO}/commits/${HEAD_SHA}/check-runs" \
+              -f check_name="Org string scan (fork result)" -f per_page=100 \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions" and .status == "completed" and .external_id == env.EVENT_KEY)] | sort_by(.completed_at) | last | .conclusion // empty')" || conclusion=""
+            case "${conclusion}" in
+              success) echo "Fork scan passed."; exit 0 ;;
+              "") ;;
+              *) echo "The fork scan finished as '${conclusion}'; this PR is not cleared." >&2; exit 1 ;;
+            esac
+            if [ "$(date +%s)" -ge "${deadline}" ]; then
+              echo "No fork scan result arrived in time. Push a commit, or close and reopen the PR, to scan again." >&2
+              exit 1
+            fi
+            sleep "${POLL_SECONDS:-20}"
+          done
         env:
+          GH_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Same value the handoff workflow gets from the same event: pairs this run with its own scan.
+          EVENT_KEY: ${{ github.event.pull_request.updated_at }}
           SCAN_RESULT: ${{ needs.scan.result }}

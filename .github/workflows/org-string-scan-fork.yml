@@ -7,18 +7,18 @@ name: Org string scan (fork PRs)
 # built or executed. Output is discarded: the public log carries pass or fail only,
 # never a location or matched value. Rerun locally with `pnpm scan:org:push`.
 #
-# This workflow reports the required check "Org string scan (required)" for fork PRs only, posted
-# as a check run with the workflow's own token (no GitHub App needed). Same-repo PRs are covered by
-# the job of that name in org-string-scan.yml, and the Dependabot sync's dispatched scans
-# (org-string-scan-dispatch.yml) are jobs of that name too. Both own their check suite; a posted
-# check run did not always register in the merge box. For a fork PR, the PR workflow's own job of
-# that name fails (it cannot scan, so the run concludes `failure`, which still triggers this
-# workflow), and the result posted here is the later one, which wins. A PR with no result yet (a fork PR awaiting
-# approval, a Dependabot PR waiting for the next sync) has no check and stays blocked, so a
-# skipped job can no longer read as a pass. If the fork scan job breaks after the handoff it
-# posts a failing check. If the handoff artifact is gone (expired, or a rerun of an old run), the
-# job posts nothing: a fresh scan is needed, the PR stays blocked, and an earlier result for the
-# same commit stays in force. A missing handoff is not a scan result, so it never overwrites one.
+# This workflow posts the check run "Org string scan (fork result)" for fork PRs only, with the
+# workflow's own token (no GitHub App needed). It is NOT a required check. The required check is the
+# job "Org string scan (required)" in org-string-scan.yml, which waits for this result and mirrors it,
+# so the required check always lives in a suite its own workflow owns. It is triggered by
+# org-string-scan-handoff.yml, not by the PR workflow, because the PR workflow's required job is
+# still running (waiting for this result) when the handoff finishes. A fork PR awaiting approval
+# has no result, so the required job never starts and the PR stays blocked. If the fork scan job
+# breaks after the handoff it posts a failing result. The result carries the PR event's updated_at as
+# its external_id, so the required job only accepts the result of its own event, not an earlier one on
+# the same commit (closing and reopening a PR keeps the head sha but changes updated_at). If the handoff artifact is gone (expired, or a
+# rerun of an old run), the job posts nothing: the required job times out and fails, so a fresh scan
+# is needed. A missing handoff is not a scan result, so it never overwrites one.
 #
 # Dependabot PRs are not fork PRs: they scan in the PR workflow (with the Dependabot secret), and
 # dependabot-lockfile-sync.yml dispatches a scan on every Dependabot PR head each hour.
@@ -30,7 +30,7 @@ name: Org string scan (fork PRs)
 
 on:
   workflow_run:
-    workflows: ["Org string scan"]
+    workflows: ["Org string scan handoff"]
     types: [completed]
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
     name: Org string scan (fork)
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -97,6 +97,7 @@ jobs:
           [ "$(wc -c < "${file}")" -lt 512 ] || { echo "handoff too large" >&2; exit 1; }
           number="$(jq -er '.number | select(type == "number" and . == floor and . > 0) | tostring' "${file}")"
           sha="$(jq -er '.headSha | select(test("^[0-9a-f]{40}$"))' "${file}")"
+          event="$(jq -er '.updatedAt | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))' "${file}")"
           [ "${sha}" = "${RUN_HEAD_SHA}" ] || { echo "handoff does not match the triggering run" >&2; exit 1; }
           base_ref="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .base.ref)"
           git check-ref-format --branch "${base_ref}" >/dev/null
@@ -108,6 +109,7 @@ jobs:
             exit 0
           fi
           echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          echo "event=${event}" >> "${GITHUB_OUTPUT}"
           echo "range=$(git merge-base refs/org-scan/base refs/org-scan/pr)..${sha}" >> "${GITHUB_OUTPUT}"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,4 +144,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.scan.outputs.result }}
+          CHECK_NAME: Org string scan (fork result)
+          EXTERNAL_ID: ${{ steps.pr.outputs.event }}
           HEAD_SHA: ${{ steps.pr.outputs.sha || github.event.workflow_run.head_sha }}
