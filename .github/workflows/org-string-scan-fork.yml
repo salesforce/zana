@@ -7,20 +7,21 @@ name: Org string scan (fork PRs)
 # built or executed. Output is discarded: the public log carries pass or fail only,
 # never a location or matched value. Rerun locally with `pnpm scan:org:push`.
 #
-# This workflow is the single reporter of the required check "Org string scan (required)",
-# posted as a check run with the workflow's own token (no GitHub App needed). Fork PRs get
-# the result of the scan below; same-repo PRs get the conclusion of the "Org string scan" run.
-# The Dependabot sync's dispatched scans (org-string-scan-dispatch.yml) are not reported here:
-# their job is itself named "Org string scan (required)". A PR with no result yet (a fork PR awaiting
+# This workflow reports the required check "Org string scan (required)" for fork PRs only, posted
+# as a check run with the workflow's own token (no GitHub App needed). Same-repo PRs are covered by
+# the job of that name in org-string-scan.yml, and the Dependabot sync's dispatched scans
+# (org-string-scan-dispatch.yml) are jobs of that name too. Both own their check suite; a posted
+# check run did not always register in the merge box. For a fork PR, the PR workflow's own job of
+# that name fails (it cannot scan, so the run concludes `failure`, which still triggers this
+# workflow), and the result posted here is the later one, which wins. A PR with no result yet (a fork PR awaiting
 # approval, a Dependabot PR waiting for the next sync) has no check and stays blocked, so a
 # skipped job can no longer read as a pass. If the fork scan job breaks after the handoff it
 # posts a failing check. If the handoff artifact is gone (expired, or a rerun of an old run), the
 # job posts nothing: a fresh scan is needed, the PR stays blocked, and an earlier result for the
 # same commit stays in force. A missing handoff is not a scan result, so it never overwrites one.
 #
-# Dependabot-initiated runs get a read-only token, so the report is skipped for the
-# `pull_request` run of a Dependabot PR; dependabot-lockfile-sync.yml dispatches a scan on
-# every Dependabot PR head each hour, and that run (actor github-actions) is the required check.
+# Dependabot PRs are not fork PRs: they scan in the PR workflow (with the Dependabot secret), and
+# dependabot-lockfile-sync.yml dispatches a scan on every Dependabot PR head each hour.
 #
 # The check is pinned to GitHub Actions, not to a dedicated App, so a same-named job in a PR's
 # own workflow files would also satisfy it. The main-review ruleset requires a code-owner
@@ -40,7 +41,7 @@ jobs:
     name: Org string scan (fork)
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'success' &&
+      contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion) &&
       github.event.workflow_run.head_repository.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -142,31 +143,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.scan.outputs.result }}
           HEAD_SHA: ${{ steps.pr.outputs.sha || github.event.workflow_run.head_sha }}
-
-  # Same-repo PRs: the "Org string scan" run already did the scan. Re-publish its conclusion as the
-  # required check. Dispatched scans are their own required check (org-string-scan-dispatch.yml).
-  report-same-repo:
-    name: Org string scan (report)
-    if: >-
-      github.event.workflow_run.event == 'pull_request' &&
-      contains(fromJSON('["success","failure","timed_out"]'), github.event.workflow_run.conclusion) &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      !(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.actor.login == 'dependabot[bot]')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      checks: write
-      actions: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-      - name: Report the result
-        run: bash scripts/org-string-scan-report.sh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ github.event.workflow_run.conclusion }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
