@@ -2,7 +2,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PluginAppEntry } from '@zana-ai/zcc-domain/product';
+import type { ExtensionEntry, PluginAppEntry } from '@zana-ai/zcc-domain/product';
+const disk = vi.hoisted(() => ({
+  entries: [] as ExtensionEntry[], reinstallLocal: vi.fn(), prepareShare: vi.fn(), reinstallFromGit: vi.fn(), reveal: vi.fn()
+}));
 const api = vi.hoisted(() => ({ apps: [] as PluginAppEntry[], modules: [] as Array<{ id: string; title: string; icon: string; loadError?: string }>, settings: vi.fn(), save: vi.fn(), reload: vi.fn(), reloadApp: vi.fn(), remove: vi.fn(), toggle: vi.fn(), toast: vi.fn() }));
 vi.mock('@/modules', () => ({ useMergedModules: () => api.modules }));
 vi.mock('@/modules/ModulePanelHost', () => ({ getHost: vi.fn() }));
@@ -12,8 +15,7 @@ vi.mock('@/plugins/plugin-app-loader', () => ({ reconcilePluginApps: vi.fn(), re
 vi.mock('@/plugins/PluginSettingsSections', () => ({ PluginSettingsSections: () => <input aria-label="Plugin connection filter" /> }));
 vi.mock('@/lib/product-client', () => ({ product: {
   threads: { providers: async () => ({ providers: [] }) },
-  extensions: { list: async () => [], onChanged: () => () => {}, marketplaceList: async () => ({ ok: true, value: [] }) },
-  threads: { providers: async () => ({ providers: [] }) },
+  extensions: { ...disk, list: async () => disk.entries, onChanged: () => () => {}, marketplaceList: async () => ({ ok: true, value: [] }) },
   pluginApps: { list: async () => api.apps, onChanged: () => () => {}, getSettings: api.settings, setSettings: api.save, reload: api.reload, remove: api.remove, setEnabled: api.toggle }
 } }));
 import { useUi } from '@/store';
@@ -27,7 +29,7 @@ const setup = (url = '/extensions/plugins/example?view=installed') => render(<Me
 const inspector = () => within(screen.getByRole('region', { name: 'Installed plugin' }));
 beforeEach(() => {
   clearInstalledCollectionMemory();
-  vi.clearAllMocks(); api.apps = [plugin()]; api.modules = [];
+  vi.clearAllMocks(); api.apps = [plugin()]; api.modules = []; disk.entries = [];
   api.settings.mockResolvedValue({ descriptors: { name: { type: 'string', label: 'Name' } }, values: { name: 'Before' } });
   api.save.mockImplementation(async (_id, values) => ({ descriptors: { name: { type: 'string', label: 'Name' } }, values }));
   api.reload.mockResolvedValue({ ok: true }); api.remove.mockResolvedValue({ ok: true }); api.toggle.mockResolvedValue({ ok: true });
@@ -37,6 +39,60 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => { cleanup(); clearPluginSlots('example'); clearPluginSlots('other'); });
+async function openDiskInstallation(source: 'local' | 'git', remoteOrigin?: ExtensionEntry['remoteOrigin']) {
+  api.apps = [];
+  disk.entries = [{
+    id: 'example', path: '/plugins/example', source, remoteOrigin, enabled: true, loaded: true,
+    mainActive: true, consented: true, needsConsent: null,
+    manifest: {
+      id: 'example', title: 'Example', icon: 'Box', version: '2.1.0', entry: { renderer: 'app.js' },
+      engines: { zccApi: '^1' }, build: { at: '2026-01-01T12:00:00Z', sha: source === 'git' ? 'abc1234' : null }
+    }
+  }];
+  setup();
+  fireEvent.click(await screen.findByRole('tab', { name: 'Installation' }));
+  return within(inspector().getByRole('tabpanel', { name: 'Installation' }));
+}
+
+it('shows local build details and keeps reload and sharing failures inside Installation', async () => {
+  const panel = await openDiskInstallation('local');
+  expect(panel.getByText('/plugins/example')).toBeTruthy();
+  expect(panel.getByText('^1')).toBeTruthy();
+  expect(panel.getByText('Built')).toBeTruthy();
+  expect(panel.queryByRole('button', { name: 'Update from repo' })).toBeNull();
+  disk.reveal.mockResolvedValueOnce(undefined);
+  fireEvent.click(panel.getByRole('button', { name: 'Reveal in folder' }));
+  expect(disk.reveal).toHaveBeenCalledWith('example');
+  disk.reinstallLocal.mockResolvedValueOnce({ ok: false, message: 'Build failed' });
+  fireEvent.click(panel.getByRole('button', { name: 'Reload now' }));
+  expect(panel.getByRole('button', { name: 'Reloading…' }).hasAttribute('disabled')).toBe(true);
+  await panel.findByText('Build failed');
+  expect(disk.reinstallLocal).toHaveBeenCalledWith('example');
+  disk.prepareShare.mockRejectedValueOnce(new Error('Export unavailable'));
+  fireEvent.click(panel.getByRole('button', { name: 'Prepare for sharing' }));
+  expect(panel.getByRole('button', { name: 'Preparing…' }).hasAttribute('disabled')).toBe(true);
+  await panel.findByText('Export unavailable');
+  expect(panel.queryByText('Build failed')).toBeNull();
+  expect(disk.prepareShare).toHaveBeenCalledWith('example');
+});
+
+it('shows the Git revision and allows retrying a failed repository update', async () => {
+  const panel = await openDiskInstallation('git', { url: 'https://example.org/tools.git', ref: 'stable' });
+  expect(panel.getByText('Installed from https://example.org/tools.git @ stable')).toBeTruthy();
+  expect(panel.getByText(/abc1234/)).toBeTruthy();
+  expect(panel.queryByRole('button', { name: 'Reload now' })).toBeNull();
+  disk.reinstallFromGit.mockResolvedValueOnce({ ok: false, message: 'Repository offline' }).mockResolvedValueOnce({ ok: true });
+  const update = panel.getByRole('button', { name: 'Update from repo' });
+  fireEvent.click(update);
+  expect(panel.getByRole('button', { name: 'Updating…' }).hasAttribute('disabled')).toBe(true);
+  await panel.findByText('Repository offline');
+  fireEvent.click(update);
+  await panel.findByRole('button', { name: 'Update from repo' });
+  expect(panel.queryByText('Repository offline')).toBeNull();
+  expect(disk.reinstallFromGit).toHaveBeenCalledTimes(2);
+  expect(disk.reinstallFromGit).toHaveBeenLastCalledWith('example');
+});
+
 it('keeps the plugin identity, runtime state and actions together above both detail tabs', async () => {
   api.apps = [plugin({ provenance: 'builtin', sourceKind: 'builtin' })];
   setup();
