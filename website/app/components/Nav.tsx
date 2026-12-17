@@ -10,6 +10,7 @@ import { NavAccountLink, useNavAccount } from './NavAccount';
 
 const LINKS = [
   { href: '/', label: 'Product' },
+  { href: '/why-zana/', label: 'Why' },
   { href: '/walkthrough/', label: 'Walkthrough' },
   { href: '/extensions/', label: 'Plugins' },
   { href: '/docs/', label: 'Docs' },
@@ -212,7 +213,12 @@ export function Nav({ starCount = null }: { starCount?: number | null }) {
       {open && (
         <div className="mobile-menu" id="mobile-menu">
           {LINKS.map((l) => (
-            <Link key={l.href} href={l.href}>
+            <Link
+              key={l.href}
+              href={l.href}
+              aria-current={isActive(l.href) ? 'page' : undefined}
+              onClick={() => setOpen(false)}
+            >
               {l.label}
             </Link>
           ))}
@@ -256,6 +262,7 @@ export function Footer() {
           <div className="foot-col">
             <h2>Product</h2>
             <Link href="/">Home</Link>
+            <Link href="/why-zana/">Why Zana?</Link>
             <Link href="/features/">Features</Link>
             <Link href="/walkthrough/">Walkthrough</Link>
             <Link href="/download/">Download</Link>
