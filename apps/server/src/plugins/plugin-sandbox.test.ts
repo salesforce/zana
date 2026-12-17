@@ -368,6 +368,13 @@ describe.skipIf(process.platform === 'win32')('bubblewrap probe', () => {
     expect(readFileSync(log, 'utf8')).not.toContain('--seccomp');
   });
 
+  it('keeps the real reason when bubblewrap exits before it reads the filter (stdin closed early)', () => {
+    const big = Buffer.alloc(4 * 1024 * 1024, 1); // larger than the pipe buffer, so the write is still pending when the child exits
+    const failing = fakeBwrap('echo "bwrap: No permissions to create new namespace" >&2; exit 1');
+    expect(probeBwrap([failing], undefined, big)).toEqual({ ok: false, reason: 'bubblewrap cannot create a sandbox here: bwrap: No permissions to create new namespace' });
+    expect(probeBwrap([fakeBwrap('exit 0')], undefined, big).ok).toBe(true);
+  });
+
   it('reports a binary that cannot be started', () => {
     const path = join(tmp(), 'bwrap');
     writeFileSync(path, 'not executable');

@@ -306,7 +306,9 @@ export function probeBwrap(candidates: readonly string[] = BWRAP_CANDIDATES, exi
   if (!path) return { ok: false, reason: 'bubblewrap (bwrap) not found; install the bubblewrap package' };
   // The real filter is loaded on stdin, so a bubblewrap without `--seccomp` or a kernel that rejects the program fails here, visibly.
   const run = spawnSync(path, ['--unshare-user', '--unshare-pid', ...(seccomp ? ['--seccomp', '0'] : []), '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', 'true'], { encoding: 'utf8', timeout: BWRAP_PROBE_TIMEOUT_MS, windowsHide: true, ...(seccomp ? { input: seccomp } : {}) });
-  if (run.error) return { ok: false, reason: `bubblewrap probe could not run: ${run.error.message}` };
+  // A bubblewrap that fails before it reads the filter (blocked user namespaces) closes stdin early: that EPIPE is not the failure,
+  // its exit status and stderr are, and they carry the reason users see.
+  if (run.error && (run.error as NodeJS.ErrnoException).code !== 'EPIPE') return { ok: false, reason: `bubblewrap probe could not run: ${run.error.message}` };
   if (run.status !== 0) {
     const line = String(run.stderr ?? '').split('\n').map((text) => text.trim()).find(Boolean);
     return { ok: false, reason: `bubblewrap cannot create a sandbox here: ${line ?? `exit ${run.status}`}` };
