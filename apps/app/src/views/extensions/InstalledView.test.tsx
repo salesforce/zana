@@ -24,6 +24,7 @@ vi.mock('../../lib/product-client.js', () => ({ product: {
   pluginApps: { list: async () => state.entries, onChanged: (changed: (entries: PluginAppEntry[]) => void) => { state.changed = changed; return state.offApps; } }
 } }));
 import { useUi } from '@/store';
+import { PROFILE_MARKETPLACE } from '@/lib/view-profiles';
 import { ExtensionsHub, InstalledView } from './ExtensionsHub.js';
 function Location() { const location = useLocation(); return <output data-testid="destination">{JSON.stringify(location)}</output>; }
 const toast = vi.fn(), select = vi.fn(), setTab = vi.fn();
@@ -90,7 +91,7 @@ it('loads installed cards, opens their details, and releases subscriptions on un
 it('navigates between the installed collection and Browse while retaining maintenance access', () => {
   setupHub();
   expect(document.querySelector('.ext-hub-shell--installed')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Browse', exact: true }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Browse', exact: true }));
   expect(screen.getByTestId('browse-plugins')).toBeTruthy();
   expect(document.querySelector('.ext-hub-shell--installed')).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: 'Installed' }));
@@ -104,6 +105,25 @@ it('navigates between the installed collection and Browse while retaining mainte
 });
 
 function setupHub() { return render(<MemoryRouter><ExtensionsHub /></MemoryRouter>); }
+
+it('opens catalog sources from Browse and view templates from Installed through the shared menu', async () => {
+  render(<MemoryRouter><ExtensionsHub /><Location /></MemoryRouter>);
+  const more = () => fireEvent.click(screen.getByRole('button', { name: 'More', exact: true }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Browse' }));
+  more();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Catalog sources' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Manage marketplaces' });
+  expect(screen.queryByRole('menu')).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  expect(dialog.isConnected).toBe(false);
+  fireEvent.click(screen.getByRole('tab', { name: 'Installed' }));
+  more();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Views' }));
+  await waitFor(() => {
+    const { pathname, search } = JSON.parse(screen.getByTestId('destination').textContent!);
+    expect(pathname + search).toBe(PROFILE_MARKETPLACE);
+  });
+});
 
 it('respects controlled hub navigation with the outer tabs hidden', () => {
   const onTabChange = vi.fn();

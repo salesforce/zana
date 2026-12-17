@@ -12,6 +12,14 @@ name: Org string scan
 # Dependabot PRs get a read-only token, and commits that dependabot-lockfile-sync.yml pushes
 # with the workflow token do not fire pull_request, so that workflow dispatches
 # org-string-scan-dispatch.yml (whose job is itself the required check) on every Dependabot PR head.
+#
+# The job "Org string scan (required)" below is the required check for same-repo PRs. It is a job of
+# this workflow, so it owns its check suite. The check used to be re-posted through the checks API
+# by org-string-scan-fork.yml; GitHub filed that run under an unrelated suite (PR #1224: "Dependency
+# review") and the merge box kept showing "Expected" although the run had passed.
+# The job must never be skipped: a skipped required check counts as passing. So it has no job-level
+# `if`; it runs on every pull_request and fails closed for fork PRs, whose scan result is posted
+# later, under the same name, by org-string-scan-fork.yml (the latest result under a name wins).
 
 on:
   pull_request:
@@ -82,3 +90,29 @@ jobs:
           path: handoff/pr.json
           retention-days: 7
           if-no-files-found: error
+
+  # Never skipped (no job-level `if`, and `always()` so a skipped or failed `scan` still runs it).
+  # Passes only when the same-repo scan job passed. Fork PRs cannot be scanned here (no secret), so
+  # this fails for them and org-string-scan-fork.yml posts the result afterwards.
+  required:
+    name: Org string scan (required)
+    needs: scan
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require a passing scan
+        run: |
+          set -eu
+          if [ "${HEAD_REPO}" != "${REPO}" ]; then
+            echo "Fork PR: not scanned in this run. org-string-scan-fork.yml reports the result under this check name." >&2
+            exit 1
+          fi
+          if [ "${SCAN_RESULT}" != "success" ]; then
+            echo "The Org string scan job finished as '${SCAN_RESULT}'; this PR is not cleared." >&2
+            exit 1
+          fi
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          SCAN_RESULT: ${{ needs.scan.result }}

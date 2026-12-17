@@ -26,10 +26,10 @@ describe('ScheduledColumnToggle', () => {
 
   it('badges the Calendar control with the live running-scheduler count', () => {
     expect(source).toContain('useRunningSchedulerCount');
-    expect(source).toContain('runningSchedules > 0');
-    expect(source).toContain('agents-scheduled-toggle-badge');
+    expect(source).toContain('<RunningBadge count={runningSchedules} />');
+    expect(source).toContain('agents-toggle-badge');
     expect(source).toContain('nav-badge nav-badge--running');
-    expect(css).toContain('.agents-scheduled-toggle-badge {');
+    expect(css).toContain('.agents-toggle-badge {');
   });
 });
 
