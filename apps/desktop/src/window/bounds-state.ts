@@ -5,7 +5,12 @@ export type WindowBounds = Required<NonNullable<AppConfig['windowBounds']>>;
 export type DisplayWorkArea = {
   id: number;
   workArea: WindowBounds;
+  /** Full display rectangle; Electron's `Display` provides it. */
+  bounds?: WindowBounds;
 };
+
+/** Display a window was last on, persisted so a zoomed window reopens on its own monitor. */
+export type SavedWindowDisplay = NonNullable<AppConfig['windowDisplay']>;
 
 export type RestoredWindowState = {
   bounds: WindowBounds;
@@ -45,29 +50,62 @@ function normalDisplay(
   );
 }
 
-/** Select a visible display, then fit saved dimensions and position to its work area. */
+function sameRect(a: WindowBounds, b: WindowBounds): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+/** Prefer the display the window was last on (by id, then by exact bounds). */
+function savedDisplayMatch(saved: SavedWindowDisplay | undefined, displays: DisplayWorkArea[]): DisplayWorkArea | undefined {
+  if (!saved) return undefined;
+  return displays.find((d) => d.id === saved.id) ?? displays.find((d) => d.bounds !== undefined && sameRect(d.bounds, saved.bounds));
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+/**
+ * Select a visible display, then fit saved dimensions and position to its work area.
+ * A saved display wins over the display under the saved normal bounds: a zoomed window
+ * keeps stale pre-zoom bounds, which can sit on a different monitor.
+ */
 export function restoreWindowState(
   saved: AppConfig['windowBounds'] | undefined,
   maximized: boolean | undefined,
   displays: DisplayWorkArea[],
-  primary: DisplayWorkArea
+  primary: DisplayWorkArea,
+  savedDisplay?: SavedWindowDisplay
 ): RestoredWindowState {
   const normalized = saved && saved.x !== undefined && saved.y !== undefined
     ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height }
     : undefined;
-  const display = normalDisplay(normalized, displays, primary);
+  const byOverlap = normalDisplay(normalized, displays, primary);
+  const display = savedDisplayMatch(savedDisplay, displays) ?? byOverlap;
   const area = display.workArea;
   const width = Math.min(normalized?.width ?? DEFAULT_BOUNDS.width, area.width);
   const height = Math.min(normalized?.height ?? DEFAULT_BOUNDS.height, area.height);
-  const candidate: WindowBounds = {
-    x: normalized?.x ?? area.x,
-    y: normalized?.y ?? area.y,
-    width,
-    height
-  };
+  // Normal bounds on another display than the chosen one are stale: centre on the chosen display.
+  const stale = normalized !== undefined && display.id !== byOverlap.id;
+  const candidate: WindowBounds = stale
+    ? {
+        x: area.x + Math.round((area.width - width) / 2),
+        y: area.y + Math.round((area.height - height) / 2),
+        width,
+        height
+      }
+    : { x: normalized?.x ?? area.x, y: normalized?.y ?? area.y, width, height };
+  // Nudge a partly off-screen window into view instead of snapping it to the corner.
+  // A window on a disconnected display (no overlap at all) still opens at the work-area corner.
   const bounds = contains(area, candidate)
     ? candidate
-    : { x: area.x, y: area.y, width, height };
+    : overlap(candidate, area) === 0
+    ? { x: area.x, y: area.y, width, height }
+    : {
+        x: clamp(candidate.x, area.x, area.x + area.width - width),
+        y: clamp(candidate.y, area.y, area.y + area.height - height),
+        width,
+        height
+      };
   return {
     bounds,
     // Electron must not force dimensions larger than a small display's work area.
@@ -92,6 +130,7 @@ export type BoundsWindow = {
 export type BoundsStateController = {
   restore(state: Pick<RestoredWindowState, 'bounds' | 'maximized'>): void;
   scheduleBounds(): void;
+  scheduleDisplay(): void;
   beginFullscreenTransition(): void;
   endFullscreenTransition(): void;
   setMaximized(maximized: boolean): void;
@@ -105,7 +144,9 @@ export function createBoundsStateController(options: {
   initialMaximized?: boolean;
   /** Ignore native startup events until ready-to-show applies the saved state. */
   restorePending?: boolean;
-  write: (state: Pick<AppConfig, 'windowBounds' | 'windowMaximized'>) => void;
+  /** Display currently holding the window; saved with every write so zoomed windows keep their monitor. */
+  getDisplay?: () => SavedWindowDisplay | undefined;
+  write: (state: Pick<AppConfig, 'windowBounds' | 'windowMaximized' | 'windowDisplay'>) => void;
   delayMs?: number;
 }): BoundsStateController {
   let timer: NodeJS.Timeout | null = null;
@@ -113,6 +154,7 @@ export function createBoundsStateController(options: {
   let pendingBounds: AppConfig['windowBounds'] | undefined;
   let boundsDirty = false;
   let maximizedDirty = false;
+  let displayDirty = false;
   let fullscreenTransition = false;
   let restoring = options.restorePending === true;
   let maximized = options.initialMaximized ?? options.win.isMaximized();
@@ -122,14 +164,35 @@ export function createBoundsStateController(options: {
       clearTimeout(timer);
       timer = null;
     }
-    if (restoring || options.win.isDestroyed() || (!boundsDirty && !maximizedDirty)) return;
+    if (restoring || options.win.isDestroyed() || (!boundsDirty && !maximizedDirty && !displayDirty)) return;
     if (pendingBounds) {
       bounds = pendingBounds;
       pendingBounds = undefined;
     }
-    options.write({ windowBounds: bounds, windowMaximized: maximized });
+    const display = options.getDisplay?.();
+    options.write({
+      windowBounds: bounds,
+      windowMaximized: maximized,
+      ...(display ? { windowDisplay: display } : {})
+    });
     boundsDirty = false;
     maximizedDirty = false;
+    displayDirty = false;
+  };
+
+  // A zoomed window ignores resize/move for bounds, but moving it to another monitor must still be saved.
+  const scheduleDisplay = () => {
+    if (
+      !options.getDisplay ||
+      options.win.isDestroyed() ||
+      restoring ||
+      fullscreenTransition ||
+      options.win.isMinimized() ||
+      options.win.isFullScreen()
+    ) return;
+    displayDirty = true;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(flush, options.delayMs ?? 400);
   };
 
   const scheduleBounds = () => {
@@ -163,6 +226,7 @@ export function createBoundsStateController(options: {
       pendingBounds = undefined;
       boundsDirty = false;
       maximizedDirty = false;
+      displayDirty = false;
       maximized = state.maximized;
       try {
         options.win.unmaximize();
@@ -173,6 +237,7 @@ export function createBoundsStateController(options: {
       }
     },
     scheduleBounds,
+    scheduleDisplay,
     beginFullscreenTransition() {
       if (restoring) return;
       if (!options.win.isDestroyed()) {

@@ -19,6 +19,18 @@ function windowStub(overrides: Partial<BoundsWindow> = {}): BoundsWindow {
   };
 }
 
+// External 2560x1440 above the laptop, shifted left (reporter layout from #867).
+const laptop: DisplayWorkArea = {
+  id: 10,
+  workArea: { x: 0, y: 25, width: 1512, height: 957 },
+  bounds: { x: 0, y: 0, width: 1512, height: 982 }
+};
+const external: DisplayWorkArea = {
+  id: 20,
+  workArea: { x: -436, y: -1415, width: 2560, height: 1415 },
+  bounds: { x: -436, y: -1440, width: 2560, height: 1440 }
+};
+
 afterEach(() => vi.useRealTimers());
 
 describe('createBoundsStateController', () => {
@@ -267,4 +279,120 @@ describe('restoreWindowState', () => {
     });
   });
 
+
+  it('reopens a zoomed window on the saved display even when normal bounds are on another', () => {
+    const restored = restoreWindowState(
+      { x: 100, y: 100, width: 1000, height: 700 },
+      true,
+      [laptop, external],
+      laptop,
+      { id: 20, bounds: { x: -436, y: -1440, width: 2560, height: 1440 } }
+    );
+    expect(restored.maximized).toBe(true);
+    // Centred on the external work area, so the window is created there (no laptop flash).
+    expect(restored.bounds).toEqual({ x: 344, y: -1057, width: 1000, height: 700 });
+  });
+
+  it('matches the saved display by bounds when its id changed', () => {
+    const restored = restoreWindowState(
+      { x: 100, y: 100, width: 1000, height: 700 },
+      true,
+      [laptop, external],
+      laptop,
+      { id: 999, bounds: { x: -436, y: -1440, width: 2560, height: 1440 } }
+    );
+    expect(restored.bounds.y).toBeLessThan(0);
+  });
+
+  it('restores normal bounds on a secondary display with negative coordinates', () => {
+    expect(
+      restoreWindowState({ x: -200, y: -1300, width: 1200, height: 800 }, false, [laptop, external], laptop)
+    ).toMatchObject({ bounds: { x: -200, y: -1300, width: 1200, height: 800 } });
+  });
+
+  it('falls back to overlap when the saved display is gone', () => {
+    const restored = restoreWindowState(
+      { x: 100, y: 100, width: 1000, height: 700 },
+      true,
+      [laptop],
+      laptop,
+      { id: 20, bounds: { x: -436, y: -1440, width: 2560, height: 1440 } }
+    );
+    expect(restored.bounds).toEqual({ x: 100, y: 100, width: 1000, height: 700 });
+  });
+
+  it('nudges a partly off-screen window into view instead of snapping to the corner', () => {
+    expect(
+      restoreWindowState({ x: 1000, y: 600, width: 1000, height: 700 }, false, [primary, secondary], primary)
+    ).toMatchObject({ bounds: { x: 440, y: 200, width: 1000, height: 700 } });
+  });
+
+  it('ignores a saved display that has no bounds data to match', () => {
+    const bare: DisplayWorkArea = { id: 5, workArea: { x: 0, y: 0, width: 1000, height: 800 } };
+    expect(
+      restoreWindowState({ x: 10, y: 10, width: 500, height: 500 }, false, [bare], bare, {
+        id: 6,
+        bounds: { x: 0, y: 0, width: 1000, height: 800 }
+      }).bounds
+    ).toEqual({ x: 10, y: 10, width: 500, height: 500 });
+  });
+});
+
+describe('window display persistence', () => {
+  const display = { id: 20, bounds: { x: -436, y: -1440, width: 2560, height: 1440 } };
+
+  it('saves the display with every write and when a zoomed window moves monitors', () => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    const controller = createBoundsStateController({
+      win: windowStub({ isMaximized: () => true }),
+      initialBounds: { x: 1, y: 2, width: 1000, height: 700 },
+      initialMaximized: true,
+      getDisplay: () => display,
+      write
+    });
+    controller.scheduleBounds();
+    controller.scheduleDisplay();
+    vi.advanceTimersByTime(400);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledWith({
+      windowBounds: { x: 1, y: 2, width: 1000, height: 700 },
+      windowMaximized: true,
+      windowDisplay: display
+    });
+  });
+
+  it('omits the display when none is reported', () => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    const controller = createBoundsStateController({
+      win: windowStub(), initialBounds: { x: 1, y: 2, width: 1000, height: 700 }, getDisplay: () => undefined, write
+    });
+    controller.scheduleDisplay();
+    vi.advanceTimersByTime(400);
+    expect(write).toHaveBeenCalledWith({ windowBounds: { x: 1, y: 2, width: 1000, height: 700 }, windowMaximized: false });
+  });
+
+  it.each([
+    ['restoring', { restorePending: true }, windowStub()],
+    ['minimized', {}, windowStub({ isMinimized: () => true })],
+    ['fullscreen', {}, windowStub({ isFullScreen: () => true })],
+    ['destroyed', {}, windowStub({ isDestroyed: () => true })]
+  ])('does not schedule a display write while %s', (_name, extra, win) => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    const controller = createBoundsStateController({ win, getDisplay: () => display, write, ...extra });
+    controller.scheduleDisplay();
+    vi.advanceTimersByTime(400);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('is a no-op without a display source', () => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    const controller = createBoundsStateController({ win: windowStub(), write });
+    controller.scheduleDisplay();
+    vi.advanceTimersByTime(400);
+    expect(write).not.toHaveBeenCalled();
+  });
 });

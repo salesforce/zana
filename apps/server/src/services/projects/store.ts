@@ -559,6 +559,16 @@ function normalizeBounds(
   return next;
 }
 
+function normalizeWindowDisplay(value: AppConfig['windowDisplay'] | undefined): AppConfig['windowDisplay'] | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { id, bounds } = value;
+  if (typeof id !== 'number' || !Number.isFinite(id) || !bounds || typeof bounds !== 'object') return undefined;
+  const { x, y, width, height } = bounds;
+  if (![x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n))) return undefined;
+  if (width <= 0 || height <= 0) return undefined;
+  return { id, bounds: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) } };
+}
+
 const PLUGIN_VIEW_BOUNDS_LIMIT = 24;
 // `pluginId/tabId@projectId`, as written by apps/desktop/src/window/plugin-view-windows.ts.
 const PLUGIN_VIEW_BOUNDS_KEY = /^[a-z0-9][a-z0-9-]{0,127}\/[A-Za-z0-9_-]{1,64}@(.{1,256})$/s;
@@ -1510,6 +1520,9 @@ export function normalizeConfig(input: Partial<AppConfig>): Partial<AppConfig> {
   }
   if (Object.prototype.hasOwnProperty.call(input, 'windowBounds')) {
     normalized.windowBounds = normalizeBounds(input.windowBounds);
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'windowDisplay')) {
+    normalized.windowDisplay = normalizeWindowDisplay(input.windowDisplay);
   }
   if (typeof input.windowMaximized === 'boolean') {
     normalized.windowMaximized = input.windowMaximized;

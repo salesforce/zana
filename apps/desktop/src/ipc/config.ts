@@ -56,6 +56,7 @@ export function registerConfigIpc(namedChecks?: NamedChecksSettingsService): voi
       const {
         windowBounds: _windowBounds,
         windowMaximized: _windowMaximized,
+        windowDisplay: _windowDisplay,
         pluginViewWindowBounds: _pluginViewWindowBounds,
         threadViewWindowBounds: _threadViewWindowBounds,
         // Preview trust is granted only by the folder chooser handlers below.
