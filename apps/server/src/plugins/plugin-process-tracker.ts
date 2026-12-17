@@ -68,6 +68,8 @@ export function createPluginProcessTracker(options: {
   log?: (level: 'warn' | 'error', message: string) => void;
   /** Opt-in legacy environment (Settings > Experimental): children get the server env minus the denylist. */
   legacyEnv?: boolean;
+  /** Sandbox gate (#1214 PR 2): returns the command to run, or throws to refuse it. Unset means no gate. */
+  authorize?: (command: string) => string;
   maxProcesses?: number;
   graceMs?: number;
   spawnFn?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -95,6 +97,7 @@ export function createPluginProcessTracker(options: {
     async spawn(command, args, spawnOptions) {
       if (closed) throw new Error(`plugin context is stale: ${options.pluginId}`);
       validate(command, args, spawnOptions);
+      const resolvedCommand = options.authorize ? options.authorize(command) : command;
       if (live.size + pending >= max) throw new Error(`plugin process limit reached (${max})`);
       if (globalLive + globalPending >= PLUGIN_PROCESS_GLOBAL_LIMIT) throw new Error('host plugin process limit reached');
       pending++; globalPending++;
@@ -103,7 +106,7 @@ export function createPluginProcessTracker(options: {
       // Output is discarded, not piped: Electron main can truncate piped child stdout, and a plugin that needs
       // output captures it itself (for example by redirecting to its own 0600 file).
       let child: ChildProcess;
-      try { child = spawnFn(command, args, {
+      try { child = spawnFn(resolvedCommand, args, {
         cwd: spawnOptions?.cwd,
         env: { ...pluginChildEnv(process.env, { legacy: options.legacyEnv === true }), ...spawnOptions?.env },
         shell: false,

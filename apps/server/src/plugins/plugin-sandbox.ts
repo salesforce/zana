@@ -174,6 +174,31 @@ export function resolveSandboxGrants(
   return { readRoots, writeRoots, execPaths, network: raw.net === true, dropped };
 }
 
+/**
+ * #1214 PR 2: `api.process.spawn` children run in the host, outside the worker profile, so the worker's exec denial would be
+ * moot without this check. Under enforcement a plugin may spawn only a binary its `exec` grant resolved to (a plugin with no
+ * block, or one with only an `exception`, has none and may spawn nothing). Returns the canonical absolute path to spawn, so
+ * the process that starts is the one that was checked, not a second PATH lookup. A granted binary still runs unsandboxed:
+ * that residual gap is recorded in the design doc (plugin-sandbox/plan.md, PR 2).
+ */
+export function authorizeSpawnCommand(
+  command: string,
+  declared: PluginSandboxGrants | undefined,
+  options: { denyReadRoots?: readonly string[]; pathEnv?: string; exists?: (path: string) => boolean } = {}
+): string {
+  const refuse = (why: string): never => { throw new Error(`process.spawn denied: '${command}' ${why}`); };
+  const execPaths = declared === undefined ? [] : resolveSandboxGrants(declared, { denyReadRoots: options.denyReadRoots, pathEnv: options.pathEnv, exists: options.exists }).execPaths;
+  if (execPaths.length === 0) return refuse('is not allowed: the plugin declares no zcc.sandbox exec grant');
+  const exists = options.exists ?? existsSync;
+  if (command.includes('/') && !command.startsWith('/')) return refuse('must be an absolute path or a bare command name');
+  const dirs = (options.pathEnv ?? process.env.PATH ?? '').split(':').filter(Boolean);
+  const found = (command.includes('/') ? [command] : dirs.map((dir) => join(dir, command))).find((candidate) => exists(candidate));
+  if (!found) return refuse('was not found');
+  const canonical = canonicalPath(found);
+  if (!execPaths.includes(canonical)) return refuse('is not in the plugin\'s declared exec grants');
+  return canonical;
+}
+
 /** Escape a path for a Seatbelt string literal. */
 function sbString(path: string): string {
   return `"${path.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -218,6 +243,7 @@ export function buildPluginWorkerProfile(spec: PluginSandboxSpec): string {
   const home = canonicalPath(spec.homeDir ?? homedir());
   const dataDir = canonicalPath(spec.dataDir);
   const grants = spec.grants;
+  const pluginRoot = canonicalPath(spec.pluginRoot);
   const readAllowed = [spec.pluginRoot, dataDir, ...(spec.readRoots ?? []), ...(grants?.readRoots ?? [])].map(canonicalPath);
   const denyRoots = (spec.denyReadRoots ?? []).map(canonicalPath);
   const lines = [
@@ -228,6 +254,10 @@ export function buildPluginWorkerProfile(spec: PluginSandboxSpec): string {
     ...readAllowed.map((root) => `(allow file-read-data (subpath ${sbString(root)}))`),
     '(deny file-write*)',
     ...[dataDir, ...WRITABLE_SCRATCH, ...(grants?.writeRoots ?? [])].map((root) => `(allow file-write* (subpath ${sbString(root)}))`),
+    // The plugin's own files (manifest, skills, MCP definitions) are read back by the host on reload: never writable by the worker,
+    // not even from a scratch location or under an overlapping write grant. A data dir nested in the root stays writable.
+    `(deny file-write* (subpath ${sbString(pluginRoot)}))`,
+    ...(isInside(dataDir, pluginRoot) ? [`(allow file-write* (subpath ${sbString(dataDir)}))`] : []),
     '(deny process-exec*)',
     `(allow process-exec* (literal ${sbString(canonicalPath(spec.execPath))}))`,
     ...(grants?.execPaths ?? []).map((path) => `(allow process-exec* (literal ${sbString(path)}))`),
@@ -291,6 +321,7 @@ export function buildBwrapArgs(spec: PluginSandboxSpec, probe: Pick<PluginSandbo
   const isDirectory = probe.isDirectory ?? ((path: string) => { try { return statSync(path).isDirectory(); } catch { return false; } });
   const home = canonicalPath(spec.homeDir ?? homedir());
   const dataDir = canonicalPath(spec.dataDir);
+  const pluginRoot = canonicalPath(spec.pluginRoot);
   // The runtime binary's directory is bound too: under an AppImage it lives on a mount below /tmp, which the private
   // /tmp would otherwise hide.
   const readAllowed = [spec.pluginRoot, dataDir, dirname(spec.execPath), ...(spec.readRoots ?? []), ...(spec.grants?.readRoots ?? [])].map(canonicalPath);
@@ -312,6 +343,8 @@ export function buildBwrapArgs(spec: PluginSandboxSpec, probe: Pick<PluginSandbo
     ...readAllowed.flatMap((root) => ['--ro-bind-try', root, root]),
     ...nestedDeny.flatMap(hide),
     ...(spec.grants?.writeRoots ?? []).flatMap((root) => ['--bind-try', root, root]),
+    // Same rule as the Seatbelt profile: the plugin's own files are never writable, even under an overlapping write grant.
+    '--ro-bind-try', pluginRoot, pluginRoot,
     '--bind-try', dataDir, dataDir,
     ...(spec.grants && !spec.grants.network ? ['--unshare-net'] : [])
   ];
@@ -348,4 +381,16 @@ export function planPluginWorkerLaunch(options: {
   const readRoots = [...options.spec.readRoots ?? [], ...options.resolveReadRoots?.() ?? []];
   const profile = buildPluginWorkerProfile({ ...options.spec, readRoots, execPath: options.execPath });
   return { command: SANDBOX_EXEC, args: ['-p', profile, plain.command, ...plain.args], state: { mode: 'enforced' } };
+}
+
+/**
+ * The service's one call per `process.spawn`: ungated when enforcement is off, and on Windows (no sandbox backend yet, and the
+ * grant resolver is POSIX-only, so the worker itself runs unsandboxed there); otherwise `authorizeSpawnCommand`.
+ */
+export function gateSpawnCommand(
+  command: string,
+  state: { enforce: boolean; declared: PluginSandboxGrants | undefined; denyReadRoots?: readonly string[]; platform?: NodeJS.Platform }
+): string {
+  if (!state.enforce || (state.platform ?? osPlatform()) === 'win32') return command;
+  return authorizeSpawnCommand(command, state.declared, { denyReadRoots: state.denyReadRoots });
 }

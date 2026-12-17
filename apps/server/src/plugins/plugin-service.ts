@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { scanPluginFiles } from './plugin-file-scan.js';
 import { createIsolatedPluginRuntime } from './isolated-plugin-runtime.js';
 import { formatFinding, scanPluginSource, undeclaredFindings } from './plugin-source-scan.js';
-import { declaresSandboxGrants, describeSandboxAccess, resolveSandboxDenyRoots, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
+import { declaresSandboxGrants, gateSpawnCommand, describeSandboxAccess, resolveSandboxDenyRoots, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
 import { canonicalPluginPath, createPluginActivationStore, type PluginActivationJournal } from './plugin-activation-store.js';
 import { marketplaceInstallSpec, type MarketplaceEntry } from './marketplace.js';
 import {
@@ -1854,6 +1854,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
     let runtime: ReturnType<typeof createIsolatedPluginRuntime> | undefined;
     const handle = createPluginApi(row.id, join(kvRoot, row.id), {
       legacyEnv: legacyEnvFor(row),
+      authorizeSpawn: (command) => spawnGateFor(sandboxGrants, command),
       isWorkerAlive: () => runtime?.isAlive() ?? true,
       toolPolicyRegistrationAllowed: () => {
         const active = live.get(row.id)?.handle;
@@ -2940,6 +2941,9 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
       }
     };
   };
+  // #1214 PR 2: process.spawn children run in the host, so under enforcement they are limited to the plugin's declared exec grants.
+  const spawnGateFor = (declared: PluginSandboxGrants | undefined, command: string): string =>
+    gateSpawnCommand(command, { enforce: opts.getAppConfig?.().pluginSandbox === 'enforce', declared, denyReadRoots: resolveSandboxDenyRoots() });
   let legacyEnvRefresh: Promise<void> = Promise.resolve();
   let appliedLegacyEnv = opts.getAppConfig?.().pluginLegacyEnv === true;
   let safeModeRefresh: Promise<void> = Promise.resolve();
