@@ -84,15 +84,15 @@ it('puts available plugins first, caps installed previews, and routes Manage to 
 });
 it('combines availability, marketplace, category and search filters', async () => {
   setup(); await screen.findByText('Useful tool');
-  fireEvent.click(screen.getByRole('button', { name: 'Filter by availability' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Installed', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Installed', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
   expect(screen.queryByText('Useful tool')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Filter by marketplace' }));
   fireEvent.click(screen.getByRole('option', { name: 'Official', exact: true }));
   expect(screen.getByText('No plugins match these filters.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Filter by availability' }));
-  fireEvent.click(screen.getByRole('option', { name: 'All plugins', exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Workflow management', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'All', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by category' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Workflow management', exact: true }));
   expect(screen.getByTestId('plugin-card-Available')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Search plugins'), { target: { value: 'absent' } });
   expect(screen.getByText('No plugins match “absent”.')).toBeTruthy();
@@ -150,7 +150,6 @@ it('offers only the folder install, with actionable errors, once the experimenta
 it('sorts names in both directions', async () => {
   const view = setup(); await screen.findByText('Useful tool');
   fireEvent.click(screen.getByRole('button', { name: 'Show all 7' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Sort by name descending' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sort by name descending' }));
   expect(within(screen.getByRole('region', { name: 'Already in your app' })).getAllByTestId(/^plugin-card-/)[0]?.getAttribute('data-testid')).toBe('plugin-card-Installed 6');
   view.unmount();

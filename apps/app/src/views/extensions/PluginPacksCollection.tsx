@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PluginPackCatalogEntry, PluginPackIdentity, PluginPackInstallation, PluginPackPlan } from '@zana-ai/zcc-domain';
+import type { MarketplaceEntry } from '@zana-ai/zcc-domain/product';
 import { product } from '../../lib/product-client.js';
 import { hasDesktopBridge } from '../../lib/app-surface.js';
 import { appNavigate } from '../../lib/app-navigate.js';
@@ -13,8 +14,10 @@ const memberResults = (installation: PluginPackInstallation): PluginPackMemberRe
 const INSTALL_PROGRESS_INTERVAL_MS = 750;
 
 /** A marketplace pack is a visible installation flow, never a hidden plugin dependency. */
-export function PluginPacksCollection({ mode, query = '', catalogRevision, marketplaceSource, presentation = 'catalog', footerTarget, onInstalled, onReviewChange, onBusyChange, onOpenPlugin }: {
+export function PluginPacksCollection({ mode, query = '', catalogRevision, catalogEntries, marketplaceSource, presentation = 'catalog', footerTarget, onInstalled, onReviewChange, onBusyChange, onOpenPlugin }: {
   mode: 'browse' | 'installed'; query?: string; catalogRevision?: number;
+  /** The hub already watches marketplace entries. Standalone onboarding loads its own. */
+  catalogEntries?: MarketplaceEntry[] | null;
   marketplaceSource?: string;
   presentation?: 'catalog' | 'onboarding';
   footerTarget?: HTMLElement | null;
@@ -28,8 +31,10 @@ export function PluginPacksCollection({ mode, query = '', catalogRevision, marke
   const autoOpened = useRef<string | null>(null);
   const [catalog, setCatalog] = useState<PluginPackCatalogEntry[]>([]);
   const [installations, setInstallations] = useState<PluginPackInstallation[]>([]);
-  const [installedPlugins, setInstalledPlugins] = useState<Set<string> | null>(null);
-  const [knownPlugins, setKnownPlugins] = useState<Map<string, string>>(new Map());
+  const [standaloneEntries, setStandaloneEntries] = useState<MarketplaceEntry[] | null>(null);
+  const standalone = catalogEntries === undefined;
+  const entries = standalone ? standaloneEntries : catalogEntries;
+  const knownPlugins = new Map(entries?.map(plugin => [plugin.id, plugin]));
   const [error, setError] = useState<string | null>(null);
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [review, setReview] = useState<{ plan: PluginPackPlan; model: PluginPackReviewModel } | null>(null);
@@ -52,21 +57,18 @@ export function PluginPacksCollection({ mode, query = '', catalogRevision, marke
     const generation = ++request.current;
     try {
       const [rows, saved, plugins] = await Promise.all([
-        api.list(), api.listInstalled(), product.extensions.marketplaceList()
+        api.list(), api.listInstalled(), standalone ? product.extensions.marketplaceList() : null
       ]);
       if (!mounted.current || generation !== request.current) return;
       setCatalog(rows);
       setInstallations(saved);
-      if (plugins.ok) {
-        setInstalledPlugins(new Set(plugins.value.filter((plugin) => plugin.installed).map((plugin) => plugin.id)));
-        setKnownPlugins(new Map(plugins.value.map((plugin) => [plugin.id, plugin.title])));
-      }
+      if (standalone) setStandaloneEntries(plugins?.ok ? plugins.value : null);
       setError(null);
     } catch (error) {
       if (mounted.current && generation === request.current) setError(message(error));
     }
     finally { if (mounted.current && generation === request.current) setCatalogLoading(false); }
-  }, [api, supported]);
+  }, [api, supported, standalone]);
 
   useEffect(() => {
     mounted.current = true;
@@ -91,15 +93,19 @@ export function PluginPacksCollection({ mode, query = '', catalogRevision, marke
     identities.current.set(key, identity);
     const entry = catalogByKey.get(key);
     const saved = savedByKey.get(key);
-    const members = 'pack' in row ? row.pack.members : row.members.filter((member) => member.selected);
+    const selected = saved?.members.filter(member => member.selected);
+    const members = entry?.pack.members ?? selected ?? [];
     return {
       key, id: identity.packId,
       title: 'pack' in row ? row.pack.displayName : row.displayName,
       description: 'pack' in row ? row.pack.description : row.description,
       marketplace: entry?.marketplaceDisplayName ?? 'Marketplace',
-      memberNames: members.map((member) => saved?.members.find((savedMember) => savedMember.pluginId === member.pluginId)?.displayName ?? knownPlugins.get(member.pluginId) ?? member.pluginId),
-      installedCount: installedPlugins && members.every((member) => knownPlugins.has(member.pluginId)) ? members.filter((member) => installedPlugins.has(member.pluginId)).length : undefined,
+      memberNames: members.map((member) => saved?.members.find((savedMember) => savedMember.pluginId === member.pluginId)?.displayName ?? knownPlugins.get(member.pluginId)?.title ?? member.pluginId),
+      installedCount: entries && members.every(member => knownPlugins.has(member.pluginId))
+        ? members.filter(member => knownPlugins.get(member.pluginId)?.installed).length : undefined,
       memberCount: members.length,
+      selectedCount: selected?.length,
+      catalogAvailable: !!entry,
       remembered: !!saved
     };
   }).filter((card) => !query.trim() || `${card.title} ${card.description ?? ''} ${card.memberNames.join(' ')}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));

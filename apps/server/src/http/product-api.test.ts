@@ -416,6 +416,15 @@ describe('product HTTP', () => {
     }).then((response) => response.json());
     expect(patched.config.followUpsEnabled).toBe(false);
 
+    // pluginSandbox is read-only over HTTP: a patch carrying it is applied without that field.
+    const sandboxPatched = await fetch(`${server.url}api/v1/config`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pluginSandbox: 'off', followUpsEnabled: true })
+    }).then((response) => response.json());
+    expect(sandboxPatched.config.followUpsEnabled).toBe(true);
+    expect(sandboxPatched.config).not.toHaveProperty('pluginSandbox', 'off');
+
     const launch = await fetch(`${server.url}api/v1/terminals`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

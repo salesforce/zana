@@ -14393,10 +14393,8 @@ body.resizing-col .explorer-resizer:active::after {
   cursor: pointer;
 }
 
-/* Compact running-count pip on the Calendar toggle — same gold pulse as the
-   sidebar Scheduler badge, sized to the 26×24 control so a hidden working
-   scheduled job is still obvious. */
-.agents-scheduled-toggle-badge {
+/* Keep running counts visible on the Agents toolbar even when cards are hidden. */
+.agents-toggle-badge {
   position: absolute;
   top: -5px;
   right: -5px;

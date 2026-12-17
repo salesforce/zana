@@ -19,25 +19,14 @@ import { DelayedStencilList } from '../../components/ui/Skeleton.js';
  * release comes back as a typed `NEEDS_CONSENT` failure we surface inline.
  */
 
+import { PluginToolbar, type PluginSearch } from './PluginToolbar.js';
+import { usePluginCatalog, type PluginCatalog } from './usePluginCatalog.js';
 import { isViewCollection } from '../../lib/view-profiles.js';
 import { useFolderInstallEnabled } from '@/lib/use-folder-install-enabled';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  RefreshCw,
-  Search,
-  GitBranch,
-  FolderOpen,
-  FileArchive,
-  ChevronDown,
-  Plus,
-  Package,
-  Trash2,
-  ArrowUpAZ,
-  ArrowDownAZ
-} from 'lucide-react';
+import { FolderOpen, ChevronDown, Plus } from 'lucide-react';
 import type { MarketplaceEntry } from '@zana-ai/zcc-domain/product';
-import { marketplaceCatalogNeedsAutoRefresh, type MarketplaceCatalogRow } from '@zana-ai/zcc-domain';
 import { PERMISSION_LABELS, pluginCapabilityLines } from '@/components/ExtensionConsent';
 import { InstallFromGitDialog } from '@/components/InstallFromGitDialog';
 import { Modal } from '@/components/Modal';
@@ -51,9 +40,7 @@ import { nextComposerRequestNonce } from '@/components/plugin/browse-hero/browse
 import { CREATE_PLUGIN_PROMPT } from '@/lib/create-resource-prompts';
 import { getPluginBrowseRoutePath, getPluginDetailRoutePath } from '@/lib/route-paths';
 import { filterMarketplaceEntries, type MarketplaceTag } from './marketplace-filter.js';
-import { catalogCountLabel, catalogErrorText, catalogFreshnessDetail, catalogKindLabel } from './marketplace-catalogs.js';
 import { reportHubInstallFailure } from './hub-install.js';
-import { CatalogFreshnessPill } from './CatalogFreshnessPill.js';
 import { useUi } from '@/store';
 import { PluginAuthorPage } from './PluginAuthorPage.js';
 import { PluginCatalogGrid } from './PluginCatalogCard.js';
@@ -62,8 +49,7 @@ import { PluginPacksCollection } from './PluginPacksCollection.js';
 import {
   pluginCategoryFilterId,
   pluginCategoryFilterOptions,
-  sortPluginEntries,
-  type PluginBrowseSort
+  sortPluginEntries
 } from './plugin-browse-discovery.js';
 
 const MARKET_FILTERS: { id: MarketplaceTag | 'all'; label: string }[] = [
@@ -74,8 +60,10 @@ const MARKET_FILTERS: { id: MarketplaceTag | 'all'; label: string }[] = [
 ];
 
 export function MarketplaceView({
-  toolbarExtra
+  toolbarExtra, catalog, search
 }: {
+  catalog?: PluginCatalog;
+  search?: PluginSearch;
   toolbarExtra?: ReactNode;
 } = {}) {
   const navigate = useNavigate();
@@ -87,30 +75,21 @@ export function MarketplaceView({
   const [heroRequest, setHeroRequest] = useState<{ nonce: number; seed?: string } | null>(() =>
     PLUGIN_CREATE_UI_ENABLED && creating ? { nonce: nextComposerRequestNonce(), seed: CREATE_PLUGIN_PROMPT } : null
   );
-  const [entries, setEntries] = useState<MarketplaceEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [rowError, setRowError] = useState<Record<string, string>>({});
-  const [query, setQuery] = useState('');
+  const standalone = usePluginCatalog(!catalog);
+  const { entries, setEntries, error, refresh, catalogs, catalogRevision, sources, catalogsDialog, setCatalogsOpen } = catalog ?? standalone;
+  const [localQuery, setLocalQuery] = useState('');
+  const query = search?.query ?? localQuery;
+  const setQuery = search?.setQuery ?? setLocalQuery;
   const [gitOpen, setGitOpen] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<MarketplaceEntry | null>(null);
   const [tag, setTag] = useState<MarketplaceTag | 'all'>('all');
-  const [sort, setSort] = useState<PluginBrowseSort>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [categoryFilters, setCategoryFilters] = useState<string[]>([]);
   const [showInstalled, setShowInstalled] = useState(false);
   const [availability, setAvailability] = useState('all');
-  const [catalogsOpen, setCatalogsOpen] = useState(false);
   const [npmOpen, setNpmOpen] = useState(false);
-  const [catalogs, setCatalogs] = useState<MarketplaceCatalogRow[] | null>(null);
-  const [catalogRevision, setCatalogRevision] = useState(0);
-  const [catalogSource, setCatalogSource] = useState('');
-  const [catalogBusy, setCatalogBusy] = useState<string | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [refreshingSources, setRefreshingSources] = useState<ReadonlySet<string>>(() => new Set());
-  const [clock, setClock] = useState(() => Date.now());
-  const refreshingRef = useRef(new Set<string>());
-  const autoRefreshed = useRef(false);
   const [installMenuOpen, setInstallMenuOpen] = useState(false);
   const installMenuRef = useRef<HTMLDivElement>(null);
 
@@ -129,91 +108,6 @@ export function MarketplaceView({
       document.removeEventListener('keydown', onKey);
     };
   }, [installMenuOpen]);
-
-  const refresh = useCallback(() => {
-    if (!hasDesktopBridge()) { setEntries([]); return; }
-    setError(null);
-    product.extensions
-      .marketplaceList()
-      .then((res) => {
-        if (res.ok) setEntries(res.value);
-        else {
-          setError(res.message);
-          setEntries([]);
-        }
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
-        setEntries([]);
-      });
-  }, []);
-
-  const refreshCatalogs = useCallback(() => {
-    product.marketplaces
-      .list()
-      .then((rows) => { setCatalogs(Array.isArray(rows) ? rows : []); setCatalogRevision((revision) => revision + 1); })
-      .catch(() => setCatalogs([]));
-  }, []);
-
-  /** Refresh catalog sources a few at a time; failures land on each row's lastError. */
-  const refreshSources = useCallback(async (sources: string[]) => {
-    const todo = sources.filter((source) => !refreshingRef.current.has(source));
-    if (todo.length === 0) return;
-    for (const source of todo) refreshingRef.current.add(source);
-    setRefreshingSources(new Set(refreshingRef.current));
-    let index = 0;
-    await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => {
-      while (index < todo.length) {
-        const source = todo[index++]!;
-        await Promise.resolve().then(() => product.marketplaces.refresh(source)).catch(() => undefined);
-        refreshingRef.current.delete(source);
-        setRefreshingSources(new Set(refreshingRef.current));
-      }
-    }));
-    setClock(Date.now());
-    refreshCatalogs();
-    refresh();
-  }, [refresh, refreshCatalogs]);
-
-  // Stale-while-revalidate: once per visit, quietly refresh sources that are out of date.
-  // Failed sources respect a backoff so a rate-limited catalog is not hammered on every open.
-  useEffect(() => {
-    if (autoRefreshed.current || !catalogs || catalogs.length === 0) return;
-    autoRefreshed.current = true;
-    const at = Date.now();
-    const due = catalogs.filter((row) => marketplaceCatalogNeedsAutoRefresh(row, at)).map((row) => row.source);
-    if (due.length) void refreshSources(due);
-  }, [catalogs, refreshSources]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    refresh();
-    refreshCatalogs();
-    const offExt = product.extensions.onChanged(() => refresh());
-    const offApps = product.pluginApps?.onChanged?.(() => {
-      refresh();
-      refreshCatalogs();
-    }) ?? (() => {});
-    // Background git.soma seed can finish after first paint.
-    const later = window.setTimeout(() => {
-      refresh();
-      refreshCatalogs();
-    }, 2_000);
-    const last = window.setTimeout(() => {
-      refresh();
-      refreshCatalogs();
-    }, 9_000);
-    return () => {
-      offExt();
-      offApps();
-      window.clearTimeout(later);
-      window.clearTimeout(last);
-    };
-  }, [refresh, refreshCatalogs]);
 
   const install = (entry: MarketplaceEntry) => {
     const verb = entry.hasUpdate ? 'Updating…' : 'Installing…';
@@ -259,29 +153,6 @@ export function MarketplaceView({
       );
   };
 
-  const runCatalogAction = async (label: string, work: () => Promise<unknown>) => {
-    setCatalogBusy(label);
-    setCatalogError(null);
-    try {
-      await work();
-      refreshCatalogs();
-      refresh();
-    } catch (err) {
-      setCatalogError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setCatalogBusy(null);
-    }
-  };
-
-  const addCatalog = () => {
-    const source = catalogSource.trim();
-    if (!source) return;
-    void runCatalogAction('Adding…', async () => {
-      await product.marketplaces.add(source);
-      setCatalogSource('');
-    });
-  };
-
   const filtered = useMemo(() => {
     if (!entries) return entries;
     return filterMarketplaceEntries(entries, query, tag).filter((entry) =>
@@ -301,8 +172,8 @@ export function MarketplaceView({
   }, [categoryFilters, filtered]);
 
   const gridEntries = useMemo(
-    () => (sort === 'name' ? sortPluginEntries(visibleEntries, 'name', sortDir) : visibleEntries),
-    [sort, sortDir, visibleEntries]
+    () => sortPluginEntries(visibleEntries, 'name', sortDir),
+    [sortDir, visibleEntries]
   );
 
   const openPlugin = (entry: MarketplaceEntry) => {
@@ -461,97 +332,12 @@ export function MarketplaceView({
     </div>
   );
 
-  const catalogsDialog = (
-    catalogsOpen ? <Modal title="Manage marketplaces" onClose={() => setCatalogsOpen(false)}>
-            <div className="ext-market-catalogs" data-testid="marketplace-catalogs">
-
-              <p className="settings-help">Plugins install only from these approved catalogs. Refresh a source to check for new entries.</p>
-              {/* Issue #1053: adding a custom catalog is disabled by install policy (server refuses it).
-                  Kept for when approved custom sources return.
-              <div className="ext-market-catalogs-add">
-                <input
-                  type="text"
-                  className="settings-input"
-                  value={catalogSource}
-                  onChange={(e) => setCatalogSource(e.target.value)}
-                  placeholder="https://…/catalog or git@host:owner/catalog.git"
-                  aria-label="Marketplace catalog source"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addCatalog();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="settings-btn primary"
-                  disabled={!catalogSource.trim() || catalogBusy !== null}
-                  onClick={addCatalog}
-                >
-                  Add catalog
-                </button>
-              </div>
-              */}
-              {catalogError && <p className="modal-error">{catalogError}</p>}
-              {catalogs && catalogs.length > 0 && (
-                <ul className="ext-market-catalog-list">
-                  {catalogs.map((row) => {
-                    const catalogErr = catalogErrorText(row);
-                    return (
-                      <li key={row.source} className="ext-market-catalog-row">
-                        <div className="ext-market-catalog-body">
-                          <div className="ext-market-catalog-head">
-                            <span className="ext-market-catalog-name">{row.displayName}</span>
-                            <span className="ext-market-item-source">{catalogKindLabel(row.sourceKind)}</span>
-                            {row.official && (
-                              <span className="ext-market-item-source ext-market-item-source--official">
-                                Official
-                              </span>
-                            )}
-                            <span className="ext-market-catalog-count">{catalogCountLabel(row)}</span>
-                          </div>
-                          <p className="ext-market-catalog-source">{row.source}</p>
-                          {catalogErr ? <p className="modal-error">{catalogErr}</p> : <p className="ext-market-catalog-fresh">{catalogFreshnessDetail(row, clock)}</p>}
-                        </div>
-                        <div className="ext-market-catalog-actions">
-                          <button
-                            type="button"
-                            className="settings-btn"
-                            disabled={catalogBusy !== null || refreshingSources.has(row.source)}
-                            onClick={() => void refreshSources([row.source])}
-                          >
-                            <RefreshCw size={14} className={refreshingSources.has(row.source) ? 'ext-spin' : undefined} />
-                            Refresh
-                          </button>
-                          <button
-                            type="button"
-                            className="settings-btn"
-                            disabled={row.official || catalogBusy !== null}
-                            title={row.official ? 'Official catalogs cannot be removed' : 'Remove catalog'}
-                            onClick={() =>
-                              void runCatalogAction('Removing…', () => product.marketplaces.remove(row.source))
-                            }
-                          >
-                            <Trash2 size={14} />
-                            Remove
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-            </Modal> : null
-  );
-
   const browseProfiles = () => setSearchParams({ collection: 'views' });
   if (isViewCollection(searchParams)) return <>
     <ProfileTemplates catalogs={catalogs ?? []} entries={entries ?? []} onBack={backToBrowse}
       onManageSources={hasDesktopBridge() ? () => setCatalogsOpen(true) : undefined}
       onOpenPlugin={(id, installed) => navigate(getPluginDetailRoutePath(id, installed ? { view: 'installed' } : undefined))} />
-    {catalogsDialog}
+    {!catalog && catalogsDialog}
   </>;
 
   if (!hasDesktopBridge()) return <section className="settings-section ext-market" data-testid="desktop-plugin-install-notice">
@@ -581,14 +367,26 @@ export function MarketplaceView({
 
   return (
     <section className="settings-section ext-market">
-      <div className="ext-market-toolbar">
+      {!catalog && <div className="ext-market-toolbar">
         <div className="settings-btn-row ext-market-toolbar-actions">
           {createSplit}
           <button type="button" className="settings-btn" onClick={browseProfiles}>Views</button>
           <button type="button" className="settings-btn" onClick={() => setCatalogsOpen(true)}>Catalog sources</button>
-          {toolbarExtra}
+          {sources}{toolbarExtra}
         </div>
-      </div>
+      </div>}
+      {!composing && hasCatalog && <PluginToolbar query={query} setQuery={setQuery} browse resultCount={`${visibleEntries.length} of ${entries?.length ?? 0}`}
+        sortDir={sortDir} setSortDir={setSortDir} value={availability} onChange={setAvailability}
+        options={[{ id: 'all', label: 'All' }, { id: 'available', label: 'Available' }, { id: 'installed', label: 'Installed' }]}
+        filterCount={Number(tag !== 'all') + categoryFilters.length}
+        onReset={() => { setTag('all'); setCategoryFilters([]); }}>
+        <PopoverPicklist ariaLabel="Filter by marketplace" value={tag} onChange={setTag} searchable={false}
+          options={MARKET_FILTERS.filter(filter => filter.id !== 'update')
+            .map(filter => ({ value: filter.id, label: filter.id === 'all' ? 'All marketplaces' : filter.label }))} />
+        <PopoverPicklist ariaLabel="Filter by category" value={categoryFilters[0] ?? 'all'}
+          onChange={value => setCategoryFilters(value === 'all' ? [] : [value])}
+          options={[{ value: 'all', label: 'All categories' }, ...categoryOptions.map(option => ({ value: option.id, label: option.label }))]} />
+      </PluginToolbar>}
 
       <div className="ext-market-scroller">
         {composing ? <BrowseHeroCarousel
@@ -614,66 +412,8 @@ export function MarketplaceView({
         ) : (
           <>
 
-            {hasCatalog && (
-              <div className="ext-browse-controls">
-                <div className="ext-market-search">
-                  <Search size={14} className="ext-market-search-icon" />
-                  <input
-                    type="text"
-                    className="ext-market-search-input"
-                    placeholder="Search plugins…"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    aria-label="Search plugins"
-                  />
-                  <span className="ext-market-search-count">
-                    {visibleEntries.length} of {entries?.length ?? 0}
-                  </span>
-                </div>
-                <div className="settings-btn-row">
-                  <PopoverPicklist className="ext-installed-publisher-filter" ariaLabel="Filter by marketplace"
-                    value={tag} onChange={setTag} searchable={false} options={MARKET_FILTERS.filter(filter => filter.id !== 'update')
-                      .map(filter => ({ value: filter.id, label: filter.id === 'all' ? 'All marketplaces' : filter.label }))} />
-                  <PopoverPicklist className="ext-installed-publisher-filter" ariaLabel="Filter by availability"
-                    value={availability} onChange={setAvailability} searchable={false} options={[
-                      { value: 'all', label: 'All plugins' }, { value: 'available', label: 'Not installed' }, { value: 'installed', label: 'Installed' }
-                    ]} />
-                  <button
-                    type="button"
-                    className={`settings-btn${sort === 'name' ? ' is-active' : ''}`}
-                    onClick={() => {
-                      if (sort === 'name') setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
-                      else {
-                        setSort('name');
-                        setSortDir('asc');
-                      }
-                    }}
-                    aria-label={`Sort by name ${sortDir === 'asc' ? 'descending' : 'ascending'}`}
-                  >
-                    {sortDir === 'asc' ? <ArrowUpAZ size={14} /> : <ArrowDownAZ size={14} />}
-                    Name
-                  </button>
-                  <CatalogFreshnessPill
-                    catalogs={catalogs ?? []}
-                    refreshing={refreshingSources}
-                    now={clock}
-                    onRefresh={(sources) => void refreshSources(sources)}
-                    onManage={() => setCatalogsOpen(true)}
-                  />
-                </div>
-              </div>
-            )}
-
-            {hasCatalog && (
-              <div className="ext-market-tags" role="group" aria-label="Filter by category">
-                <button type="button" className={`ext-market-tag${categoryFilters.length === 0 ? ' is-active' : ''}`} aria-pressed={categoryFilters.length === 0} onClick={() => setCategoryFilters([])}>All categories</button>
-                {categoryOptions.filter((option) => option.id !== 'all').map((option) => <button key={option.id} type="button"
-                  className={`ext-market-tag${categoryFilters.includes(option.id) ? ' is-active' : ''}`} aria-pressed={categoryFilters.includes(option.id)}
-                  onClick={() => setCategoryFilters([option.id])}>{option.label}</button>)}
-              </div>
-            )}
-
-            <PluginPacksCollection mode="browse" query={query} catalogRevision={catalogRevision} />
+            {availability === 'all' && tag === 'all' && !categoryFilters.length &&
+              <PluginPacksCollection mode="browse" query={query} catalogEntries={entries} catalogRevision={catalogRevision} />}
 
             {error && <p className="modal-error">{error}</p>}
 
@@ -681,9 +421,7 @@ export function MarketplaceView({
               <DelayedStencilList label="Loading marketplace" className="zcc-stencil-padded" />
             ) : entries.length === 0 ? (
               <p className="settings-help settings-help--muted">
-                No plugins to show. First-party plugins ship with the app; if this list is empty, the
-                bundled plugins root was not found. Add a community catalog above, or install from a
-                local folder, archive, git repository, or npm package.
+                No plugins to show. Check your catalog sources or refresh them to try again.
               </p>
             ) : visibleEntries.length === 0 ? (
               <p className="settings-help settings-help--muted">
@@ -711,7 +449,7 @@ export function MarketplaceView({
       </div>
       {installMenus}
       {confirmDialog}
-      {catalogsDialog}
+      {!catalog && catalogsDialog}
     </section>
   );
 }

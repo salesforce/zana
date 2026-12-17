@@ -535,7 +535,7 @@ host chrome, not a plugin.
 | `requires` | Other plugin ids this plugin consumes via `zcc.services.use`. Host topo-sorts load order. A missing required plugin marks the consumer `needs-configuration`. |
 | `sandbox` | What the plugin worker needs beyond its own folder and data directory when the OS sandbox is enforced (see below). Strict: an unknown key fails the manifest. |
 
-**Sandbox grants.** The OS sandbox is off in user builds today, so a `sandbox` block changes nothing there yet. It is enforced in the dev and e2e harness, and the block is shown on the plugin's page under "Sandbox access".
+**Sandbox grants.** The OS sandbox is off in user builds today, so a `sandbox` block changes nothing there yet. It is enforced in the dev and e2e harness, and the block is shown on the plugin's page under "Sandbox access". Where enforcement is on and Linux or macOS cannot provide a sandbox, the plugin does not start instead of running unsandboxed. Windows is the exception: it has no sandbox backend yet, so an enforced plugin there runs unsandboxed and the Plugins hub reports the sandbox as unavailable. On Linux that means `bubblewrap` (`/usr/bin/bwrap`) and unprivileged user namespaces must work; the plugin shows as degraded in the Plugins hub with the first line of the failed probe as its reason (common causes: an AppArmor user-namespace restriction on Ubuntu 24.04, SELinux, or a container with the default seccomp profile). The setting is read from the config file only and cannot be changed through `PATCH /api/v1/config`.
 
 ```json
 { "zcc": { "sandbox": { "fs": { "read": ["~/.config/gh"], "write": [] }, "net": true, "netHosts": ["api.github.com"], "exec": ["gh"], "env": [] } } }

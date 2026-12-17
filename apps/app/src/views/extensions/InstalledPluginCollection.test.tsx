@@ -68,6 +68,7 @@ it('combines enabled/disabled, source and sorting filters', () => {
   expect(screen.getByRole('button', { name: 'Beta' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Delta' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Alpha' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
   fireEvent.click(screen.getByRole('button', { name: 'Filter by source' }));
   fireEvent.click(screen.getByRole('option', { name: 'Local folder', exact: true }));
   expect(screen.queryByRole('button', { name: 'Delta' })).toBeNull();
@@ -83,7 +84,7 @@ it('combines enabled/disabled, source and sorting filters', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Sort by name ascending' }));
 });
 
-it('shows updates across both groups and clears filters when switching collections', () => {
+it('shows updates across both groups without filtering updates or losing the installed query', () => {
   setup();
   fireEvent.change(screen.getByLabelText('Search installed plugins'), { target: { value: 'Beta' } });
   fireEvent.click(collectionButton('Updates'));
@@ -91,7 +92,7 @@ it('shows updates across both groups and clears filters when switching collectio
   expect(screen.getAllByRole('region').map(section => section.getAttribute('aria-label'))).toEqual(['Coding agents', 'Plugin updates', 'Update delivery']);
   expect(screen.getByRole('button', { name: 'Gamma' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Beta' })).toBeNull();
-  expect((screen.getByLabelText('Search installed plugins') as HTMLInputElement).value).toBe('');
+  expect(screen.queryByLabelText('Search installed plugins')).toBeNull();
   fireEvent.click(collectionButton('Installed'));
   expect(screen.getByRole('button', { name: 'Beta' })).toBeTruthy();
 });
@@ -103,11 +104,12 @@ it('explains empty installations, current plugins, and a single enabled plugin',
   rerender(<InstalledPluginCollection rows={buildHubRows([], [], [plugin('Only')])} onOpen={vi.fn()} onBrowse={vi.fn()} />);
   expect(screen.getByText('1 plugin enabled')).toBeTruthy();
   fireEvent.click(collectionButton('Updates'));
-  expect(screen.getByRole('status').textContent).toContain('Check for updates from the More menu');
+  expect(screen.getByRole('status').textContent).toContain('No update check recorded yet.');
 });
 
 it('recovers when a source disappears after uninstall', () => {
   const { rerender } = setup();
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
   fireEvent.click(screen.getByRole('button', { name: 'Filter by source' }));
   fireEvent.click(screen.getByRole('option', { name: 'Local folder', exact: true }));
   rerender(<InstalledPluginCollection rows={buildHubRows([], [], [plugin('Only')])} onOpen={vi.fn()} onBrowse={vi.fn()} />);
@@ -126,6 +128,7 @@ it('reviews unhealthy plugins without replacing descriptions, and clears the att
 
 it('filters by capabilities and recovers when the last matching plugin is removed', () => {
   const { rerender } = setup(buildHubRows([], [], [plugin('Skills', { skillNames: ['test'] }), plugin('Panel', { projectTab: {} })]));
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
   fireEvent.click(screen.getByRole('button', { name: 'Filter by capability' }));
   fireEvent.click(screen.getByRole('option', { name: 'Skills', exact: true }));
   expect(screen.queryByRole('button', { name: 'Panel' })).toBeNull();
@@ -140,4 +143,74 @@ it('opens directly to Updates and explains distinct update policies', () => {
   expect(screen.getByText('Local development')).toBeTruthy();
   expect(screen.getByText('Updates with Zana releases')).toBeTruthy();
   expect(screen.getByText('Automatic checks; manual updates')).toBeTruthy();
+});
+
+it('keeps the same search across the shared navigation, clears it and supports keyboard switching', () => {
+  const onInstalled = vi.fn();
+  const onBrowse = vi.fn();
+  const shared = { rows: rows(), onOpen: vi.fn(), onBrowse, onInstalled, catalogCount: 7 };
+  const view = render(<InstalledPluginCollection {...shared} />);
+  fireEvent.change(screen.getByLabelText('Search installed plugins'), { target: { value: 'Beta' } });
+  fireEvent.keyDown(collectionButton('Installed'), { key: 'ArrowRight' });
+  expect(onBrowse).toHaveBeenCalledOnce();
+  view.rerender(<InstalledPluginCollection {...shared} renderBrowse={({ query, setQuery }) =>
+    <button onClick={() => setQuery('Alpha')}>{query}</button>} />);
+  expect(collectionButton('Browse').textContent).toContain('7');
+  fireEvent.click(screen.getByRole('button', { name: 'Beta' }));
+  fireEvent.keyDown(collectionButton('Browse'), { key: 'Home' });
+  expect(onInstalled).toHaveBeenCalledOnce();
+  view.rerender(<InstalledPluginCollection {...shared} />);
+  expect((screen.getByLabelText('Search installed plugins') as HTMLInputElement).value).toBe('Alpha');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+  expect(document.activeElement).toBe(screen.getByLabelText('Search installed plugins'));
+  expect(screen.getByText('4 of 4 plugins')).toBeTruthy();
+  fireEvent.keyDown(collectionButton('Installed'), { key: 'End' });
+  expect(screen.getByText('2 updates available')).toBeTruthy();
+  fireEvent.keyDown(collectionButton('Updates'), { key: 'ArrowLeft' });
+  expect(onBrowse).toHaveBeenCalledTimes(2);
+});
+
+it('shows progress, incomplete checks and the latest recorded check, then drills into update delivery', () => {
+  const run = vi.fn();
+  const input = buildHubRows([], [], [plugin('Local', { sourceKind: 'path' }), plugin('Bundled', { sourceKind: 'builtin' }),
+    plugin('Legacy', { updatePolicy: 'migration-required' }), plugin('Remote', { sourceKind: 'git' })]);
+  const renderCheck = (checking: boolean, failed = false) => <InstalledPluginCollection rows={input} defaultUpdates
+    onOpen={vi.fn()} onBrowse={vi.fn()} updateCheck={{ run, checking, failed, checkedAt: 1234 }} />;
+  const view = render(renderCheck(false));
+  expect(screen.getByText(/Last checked/).textContent).toContain(new Date(1234).toLocaleString());
+  expect(screen.queryByText('0 of 4 plugins')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+  expect(run).toHaveBeenCalledOnce();
+  view.rerender(renderCheck(true));
+  expect((screen.getByRole('button', { name: 'Check for updates' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('Checking for updates…')).toBeTruthy();
+  view.rerender(renderCheck(false, true));
+  expect(screen.getByText('Update check incomplete')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /^Local development/ }));
+  expect(screen.getByText('1 of 4 plugins')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Local' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
+  expect(screen.getByText('4 of 4 plugins')).toBeTruthy();
+});
+
+it('resets secondary filters and returns keyboard focus on Escape', () => {
+  setup();
+  const filters = screen.getByRole('button', { name: 'Filters' });
+  fireEvent.click(filters);
+  fireEvent.click(screen.getByRole('button', { name: 'Filter by source' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Local folder' }));
+  expect(screen.getByText('1 of 4 plugins')).toBeTruthy();
+  const reset = screen.getByRole('button', { name: 'Reset filters' });
+  fireEvent.click(reset);
+  expect(screen.getByText('4 of 4 plugins')).toBeTruthy();
+  fireEvent.keyDown(reset, { key: 'Escape' });
+  expect(document.activeElement).toBe(filters);
+  expect(filters.getAttribute('aria-expanded')).toBe('false');
+});
+
+it('leaves the attention filter when the last problem recovers', () => {
+  const view = setup(buildHubRows([], [], [plugin('Broken', { status: 'degraded' })]));
+  fireEvent.click(screen.getByRole('button', { name: 'Review 1' }));
+  view.rerender(<InstalledPluginCollection rows={rows()} onOpen={vi.fn()} onBrowse={vi.fn()} />);
+  expect(screen.getByText('4 of 4 plugins')).toBeTruthy();
 });

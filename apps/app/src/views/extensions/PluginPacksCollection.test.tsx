@@ -153,7 +153,7 @@ it('retains saved packs when their marketplace is removed and keeps forget reach
   render(<PluginPacksCollection mode="installed" />);
   await screen.findByRole('button', { name: 'Manage pack' });
   expect(screen.getByText('Marketplace · Plugin pack')).toBeTruthy();
-  expect(screen.getByText('2 plugins')).toBeTruthy();
+  expect(screen.getByText(/Catalog unavailable/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Forget pack' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -292,7 +292,9 @@ it('does not replace pending progress with the unchanged saved failure from a pr
   const operation = deferred<PluginPackInstallation>();
   api.listInstalled.mockResolvedValue([saved(true)]);
   api.install.mockReturnValueOnce(operation.promise);
-  render(<PluginPacksCollection mode="browse" />); await open();
+  render(<PluginPacksCollection mode="browse" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage pack' }));
+  await screen.findByRole('dialog');
   vi.useFakeTimers();
   fireEvent.click(screen.getByRole('button', { name: 'Install selected plugins' }));
   await act(async () => { await vi.advanceTimersByTimeAsync(750); });
@@ -425,4 +427,27 @@ it('clears the wizard footer when switching between bundle selection and review'
   view.unmount();
   expect(footer.childNodes).toHaveLength(0);
   footer.remove();
+});
+
+it.each(['browse', 'installed'] as const)('separates the saved selection from the current catalog in %s', async mode => {
+  const selection = saved();
+  api.listInstalled.mockResolvedValue([{ ...selection, members: selection.members.slice(0, 1) }]);
+  api.plugins.mockResolvedValue({ ok: true, value: [
+    { id: 'existing', title: 'Existing tool', installed: true }, { id: 'new', title: 'New tool', installed: true }
+  ] });
+  render(<PluginPacksCollection mode={mode} />);
+  await screen.findByRole('button', { name: 'Manage pack' });
+  expect(screen.getByText(/1 selected in your pack/)).toBeTruthy();
+  expect(screen.getByText('2 of 2 catalog plugins installed')).toBeTruthy();
+});
+
+it('uses the hub snapshot without a redundant marketplace read and updates progress as it changes', async () => {
+  const entries = ['existing', 'new'].map(id => ({
+    id, title: id, installed: false, version: '1', compatible: true, hasUpdate: false, source: 'bundled' as const
+  }));
+  const view = render(<PluginPacksCollection mode="browse" catalogEntries={entries} />);
+  expect(await screen.findByText('0 of 2 plugins installed')).toBeTruthy();
+  view.rerender(<PluginPacksCollection mode="browse" catalogEntries={entries.map(entry => ({ ...entry, installed: true }))} />);
+  expect(screen.getByText('2 of 2 plugins installed')).toBeTruthy();
+  expect(api.plugins).not.toHaveBeenCalled();
 });
