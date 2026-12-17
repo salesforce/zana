@@ -7,7 +7,7 @@ import {
   Notification02Icon,
   NotificationOff02Icon,
 } from "@hugeicons/core-free-icons";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+import { Button } from "../../components/button.js";
 import {
   Tooltip,
   TooltipContent,
@@ -403,7 +403,7 @@ export function CommentComposer({ taskId, notificationTarget }: ComposerProps) {
           size="icon"
           aria-label="Comment"
           disabled={!canSend}
-          className="size-6.5 shrink-0 rounded-md bg-foreground text-background hover:bg-foreground/90"
+          className="size-6.5 shrink-0"
           onClick={() => void send()}
         >
           <HugeiconsIcon icon={ArrowUp02Icon} className="size-3.5" />

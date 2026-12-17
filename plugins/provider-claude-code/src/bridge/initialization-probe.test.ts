@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ query: vi.fn(), resolve: vi.fn(), init: vi.fn(), close: vi.fn() }));
 vi.mock('./claude-cli-query.js', async (original) => ({ ...(await original<typeof import('./claude-cli-query.js')>()), query: fixture.query }));
 vi.mock('./session-options.js', () => ({ resolveClaudeCodeExecutable: fixture.resolve }));
-import { withInitializedClaude } from './initialization-probe.js';
+import { annotateProbeError, probeEnvironment, withInitializedClaude } from './initialization-probe.js';
 import { MissingClaudeCliError } from './missing-cli-error.js';
 beforeEach(() => {
   vi.clearAllMocks();
@@ -53,5 +53,34 @@ describe('Claude initialization-only probe', () => {
   it('propagates synchronous start failures', async () => {
     fixture.query.mockImplementation(() => { throw new Error('spawn failed'); });
     await expect(withInitializedClaude(async () => null)).rejects.toThrow('spawn failed');
+  });
+});
+
+describe('probe environment filtering', () => {
+  it('filters process.env by default so withheld secrets do not reach the probe child', async () => {
+    const saved = process.env.GH_TOKEN;
+    process.env.GH_TOKEN = 'ghp_PROBE_SECRET';
+    try {
+      await withInitializedClaude(async () => null);
+      const { options } = fixture.query.mock.calls[0][0];
+      expect(options.env.GH_TOKEN).toBeUndefined();
+      expect(options.env.PATH).toBe(process.env.PATH);
+    } finally {
+      if (saved === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = saved;
+    }
+  });
+  it('reports withheld names, not values, in a note, and annotates failures with it', () => {
+    const { env, note } = probeEnvironment({ PATH: '/bin', ANTHROPIC_API_KEY: 'k', NPM_TOKEN: 'npm_SECRETVALUE' });
+    expect(env).toEqual({ PATH: '/bin', ANTHROPIC_API_KEY: 'k' });
+    expect(note).toContain('NPM_TOKEN');
+    expect(note).not.toContain('SECRETVALUE');
+    expect((annotateProbeError(new Error('boom'), note) as Error).message).toBe(`boom${note}`);
+    expect((annotateProbeError('plain', note) as Error).message).toBe(`plain${note}`);
+  });
+  it('leaves errors alone when nothing was withheld or the CLI is missing', () => {
+    const error = new Error('boom');
+    expect(annotateProbeError(error, '')).toBe(error);
+    const missing = new MissingClaudeCliError(new Error('x'));
+    expect(annotateProbeError(missing, ' note')).toBe(missing);
   });
 });

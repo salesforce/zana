@@ -1,8 +1,15 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HostPreviewTunnel } from './preview-tunnel.js';
 const h = vi.hoisted(() => ({ connect: vi.fn(), close: vi.fn(), options: null as any }));
 vi.mock('../../../services/mobile-relay/client.mjs', () => ({ connectRelay: (options: unknown) => { h.options = options; h.connect(); return { state: () => 'connected', close: h.close }; } }));
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); });
+// The protected-port registry lives under tmpdir() and is shared by every Zana process of this user. Give each test a private one so a
+// running app (or a parallel test) that protects the sample port cannot make the result depend on the machine.
+const realTmp = process.env.TMPDIR; let privateTmp = '';
+beforeEach(() => { privateTmp = mkdtempSync(join(tmpdir(), 'preview-tunnel-test-')); process.env.TMPDIR = privateTmp; });
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); if (realTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = realTmp; rmSync(privateTmp, { recursive: true, force: true }); });
 const input = (generation = 1, port = 23457) => ({ epoch: 'owner', generation, targets: [{ port, expiresAt: Date.now() + 60_000 }] });
 it('requires Connect enrollment and an active owner connection', async () => {
   expect(await new HostPreviewTunnel('https://example.com').replace(input())).toMatchObject({ state: 'update-required' });

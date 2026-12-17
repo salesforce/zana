@@ -14,6 +14,8 @@ export interface PluginPackCardModel {
   memberNames: string[];
   installedCount?: number;
   memberCount: number;
+  selectedCount?: number;
+  catalogAvailable?: boolean;
   remembered: boolean;
 }
 
@@ -54,17 +56,28 @@ export function PluginPackCards({ packs, mode, onboarding = false, onReview, onF
   if (packs.length === 0) return null;
   const installed = mode === 'installed';
   return <section className={`ext-packs${installed ? ' ext-packs--installed' : ''}`} aria-label={installed ? 'Installed plugin packs' : onboarding ? 'Bundles' : 'Plugin packs'}>
-    <header className="ext-browse-collection-heading"><div><h3>{installed ? 'Your plugin packs' : onboarding ? 'Bundles' : 'Plugin packs'} <span>{packs.length}</span></h3>
-      {!installed ? <p className="settings-help">{onboarding ? 'Choose a bundle to see its plugins.' : 'Useful plugins together, with one installation flow.'}</p> : null}</div></header>
+    {onboarding && <header className="ext-browse-collection-heading"><div><h3>Bundles <span>{packs.length}</span></h3>
+      <p className="settings-help">Choose a bundle to see its plugins.</p></div></header>}
     <div className="ext-packs-grid">{packs.map((pack) => <article key={pack.key} className="ext-pack-card" data-testid={`plugin-pack-${pack.id}`}>
       <div className="ext-pack-icon"><Layers size={23} aria-hidden="true" /></div>
-      <div className="ext-pack-card-body"><div className="ext-pack-eyebrow">{pack.marketplace} · {onboarding ? 'Bundle' : 'Plugin pack'}</div><h4>{pack.title}</h4>
-        {pack.description ? <p>{pack.description}</p> : null}
-        <div className="ext-pack-members-preview">{pack.memberNames.slice(0, 3).map((name, index) => <span key={`${name}-${index}`}>{name}</span>)}
-          {pack.memberNames.length > 3 ? <span>+{pack.memberNames.length - 3} more</span> : null}</div>
-        <p className="ext-pack-progress">{pack.installedCount === undefined ? `${pack.memberCount} plugins` : `${pack.installedCount} of ${pack.memberCount} plugins installed`}</p>
+      <div className="ext-pack-card-body">
+        <div className="ext-pack-heading"><h4>{pack.title}</h4><span className="ext-pack-eyebrow">{pack.marketplace} · {onboarding ? 'Bundle' : 'Plugin pack'}</span></div>
+        <p className="ext-pack-progress">
+          {pack.selectedCount !== undefined && !onboarding && <span>{pack.selectedCount} selected in your pack · </span>}
+          {pack.catalogAvailable === false ? 'Catalog unavailable' : pack.installedCount === undefined
+            ? `${pack.memberCount} plugins`
+            : <span>{pack.installedCount} of {pack.memberCount} {pack.selectedCount !== undefined && !onboarding ? 'catalog ' : ''}plugins installed</span>}
+        </p>
+        <details open={onboarding}>
+          <summary>{onboarding ? 'Bundle details' : 'Pack details'}</summary>
+          {pack.description && <p>{pack.description}</p>}
+          <div className="ext-pack-members-preview">
+            {pack.memberNames.slice(0, 3).map((name, index) => <span key={`${name}-${index}`}>{name}</span>)}
+            {pack.memberNames.length > 3 && <span>+{pack.memberNames.length - 3} more</span>}
+          </div>
+        </details>
       </div>
-      <div className="ext-pack-card-actions"><button type="button" className="settings-btn" onClick={() => onReview(pack)}>{installed ? 'Manage pack' : onboarding ? 'Choose bundle' : 'Review pack'}</button>
+      <div className="ext-pack-card-actions"><button type="button" className="settings-btn" onClick={() => onReview(pack)}>{onboarding ? 'Choose bundle' : installed || pack.remembered ? 'Manage pack' : 'Review pack'}</button>
         {installed ? <button type="button" className="ext-pack-forget" onClick={() => onForget(pack)}>Forget pack</button> : null}</div>
     </article>)}</div>
   </section>;

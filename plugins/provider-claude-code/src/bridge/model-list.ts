@@ -1,17 +1,18 @@
 import { type AvailableModel } from "@zana-ai/zcc-plugin-sdk/provider-bridge";
 import { buildClaudeCodeModels } from "../model-list.js";
-import { withInitializedClaude } from "./initialization-probe.js";
+import { annotateProbeError, probeEnvironment, withInitializedClaude } from "./initialization-probe.js";
 import { translateMissingClaudeCliCatalogError } from "./missing-cli-error.js";
 
 const MODEL_PROBE_TIMEOUT_MS = 30_000;
 
 /** The model catalog from an initialize-only `claude` run; no turn, nothing persisted. */
 export async function listClaudeCodeBridgeModels(
-  env: NodeJS.ProcessEnv = process.env,
+  source: NodeJS.ProcessEnv = process.env,
 ): Promise<{
   models: AvailableModel[];
   selectedOnlyModels: AvailableModel[];
 }> {
+  const { env, note } = probeEnvironment(source);
   try {
     return await withInitializedClaude(
       async (_session, initialization) => {
@@ -24,7 +25,7 @@ export async function listClaudeCodeBridgeModels(
       { env, timeoutMs: MODEL_PROBE_TIMEOUT_MS },
     );
   } catch (error) {
-    throw translateMissingClaudeCliCatalogError(error);
+    throw translateMissingClaudeCliCatalogError(annotateProbeError(error, note));
   }
 }
 

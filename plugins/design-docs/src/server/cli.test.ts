@@ -16,7 +16,7 @@ import {
   type LocalFile
 } from './cli.js';
 import { createKitReader } from './pages.js';
-import { DesignDocStore } from './store.js';
+import { DesignDocError, DesignDocStore } from './store.js';
 import { createTestDatabase } from './test-db.js';
 import { DesignDocSyncStore } from './sync-store.js';
 
@@ -361,6 +361,34 @@ describe('zcc design-docs', () => {
     expect((await run(['mv', doc.id, 'notes.md', 'docs/notes.md'])).stdout).toMatch(/^Renamed/);
     expect((await run(['rm', doc.id, 'docs/notes.md', '--note', 'obsolete'])).stdout).toMatch(/^Deleted/);
     expect(store.get(doc.id).files.map((file) => file.path)).toEqual(['README.md', 'spec.md']);
+  });
+
+  it('delete describes the doc without --yes and removes it with --yes', async () => {
+    const { run, store, changed } = setup();
+    const doc = store.create({ title: 'Dup', files: [{ path: 'README.md', content: 'a' }, { path: 'b.md', content: 'b' }] }, { kind: 'user', label: 'You', threadId: null });
+    const preview = await run(['delete', doc.id]);
+    expect(preview).toMatchObject({ exitCode: 0, stdout: expect.stringMatching(/Not deleted.*"Dup".*2 files.*--yes/s) });
+    expect(preview.stdout).not.toMatch(/paired/);
+    expect(store.find(doc.id)).toBeTruthy();
+    expect(changed).not.toHaveBeenCalled();
+    const done = await run(['delete', doc.id, '--yes']);
+    expect(done.stdout).toMatch(/^Deleted "Dup"/);
+    expect(done.stdout).not.toMatch(/syncs/);
+    expect(store.find(doc.id)).toBeFalsy();
+    expect(changed).toHaveBeenCalledExactlyOnceWith(doc.id);
+  });
+
+  it('delete reports the sync reach when paired, and fails cleanly for a missing doc or argument', async () => {
+    const { run, store } = setup();
+    const doc = store.create({ title: 'One', files: [{ path: 'README.md', content: 'a' }] }, { kind: 'user', label: 'You', threadId: null });
+    vi.spyOn(store, 'isPaired').mockReturnValue(true);
+    expect((await run(['delete', doc.id])).stdout).toMatch(/paired.*other computers/);
+    vi.spyOn(store, 'remove').mockImplementationOnce(() => { throw new DesignDocError('conflict', 'Paired design docs cannot be deleted while sync capture is unavailable.'); });
+    expect(await run(['delete', doc.id, '--yes'])).toMatchObject({ exitCode: 1, stderr: expect.stringContaining('sync capture') });
+    vi.spyOn(store, 'remove').mockImplementationOnce(() => {});
+    expect((await run(['delete', doc.id, '--yes'])).stdout).toMatch(/syncs to paired computers/);
+    expect((await run(['delete', 'dd_missing', '--yes'])).exitCode).toBe(1);
+    expect((await run(['delete'])).stderr).toMatch(/missing <doc>/);
   });
 
   it('updates metadata, comments, resolves and prints history', async () => {

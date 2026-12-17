@@ -177,16 +177,18 @@ export function CatalogPluginDetail({
   const [section, setSection] = useState('overview');
   return (
     <div className="ext-catalog-detail" data-testid="catalog-plugin-detail">
-      <header className="ext-catalog-detail-header">
+      <header className="ext-catalog-detail-header ext-plugin-detail-header">
         <span className="ext-browse-card-icon ext-catalog-detail-logo">
           <PluginBrandIcon src={entry.iconUrl} icon={entry.icon ?? 'Package'} size={22} />
         </span>
         <div className="ext-catalog-detail-heading">
-          <h2>{entry.title}</h2>
-          <div className="ext-catalog-detail-meta">
+          <div className="ext-plugin-detail-title">
+            <h2>{entry.title}</h2>
             <span className={`ext-market-item-source ext-market-item-source--${provenance}`}>
               {provenance === 'official' ? 'Official' : 'Community'}
             </span>
+          </div>
+          <div className="ext-catalog-detail-meta ext-plugin-detail-meta">
             {entry.category ? <span className="ext-browse-category-pill">{entry.category}</span> : null}
             {entry.author ? (
               onOpenAuthor ? (
@@ -233,7 +235,6 @@ export function CatalogPluginDetail({
       <div className="ext-plugin-detail-stack" id="catalog-detail-overview" role="tabpanel" aria-labelledby="catalog-detail-tab-overview" hidden={section !== 'overview'}>
         {entry.overview ? (
           <section className="ext-plugin-section" data-resource-detail-section="overview">
-            <h3>Overview</h3>
             <PluginOverviewMarkdown markdown={entry.overview} />
           </section>
         ) : null}

@@ -65,6 +65,22 @@ test('Plugin detail pages preserve management, settings areas, list state, and n
     const page = win.getByRole('region', { name: 'Installed plugin' });
     await expect(page).toBeVisible();
     await expect(row).toBeHidden();
+    const detailHeader = page.locator('.ext-plugin-detail-header');
+    const detailActions = detailHeader.getByRole('group', { name: 'Plugin actions' });
+    await expect(detailActions.getByRole('link', { name: 'Settings →' })).toBeVisible();
+    await expect(detailActions.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
+    await expect(detailActions.getByRole('switch')).toBeChecked();
+    const detailTabs = page.getByRole('tablist', { name: 'Plugin detail sections' });
+    const overviewTop = (await detailTabs.boundingBox())!.y;
+    await detailTabs.getByRole('tab', { name: 'Installation' }).click();
+    await expect(page.getByRole('tabpanel', { name: 'Installation' })).toContainText('Installed from');
+    expect(Math.abs((await detailTabs.boundingBox())!.y - overviewTop)).toBeLessThan(2);
+    await detailTabs.getByRole('tab', { name: 'Overview' }).click();
+    for (const width of [800, 1640]) {
+      await win.setViewportSize({ width, height: 1000 });
+      await expect.poll(() => page.locator('.ext-plugin-detail-page-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(Math.abs((await detailHeader.boundingBox())!.x - (await detailTabs.boundingBox())!.x)).toBeLessThan(2);
+    }
     await page.getByRole('link', { name: 'Settings →' }).click();
     await expect(win).toHaveURL(/\/settings\/plugins\/hub-example$/);
     const settings = win.locator('.settings-panel--plugin');
@@ -203,8 +219,8 @@ test('Plugin detail pages preserve management, settings areas, list state, and n
     if (available!.category) await expect(card.locator('.ext-browse-card-body .ext-browse-card-category')).toHaveText(available!.category!);
     for (const width of [1640, 1100, 900]) {
       await win.setViewportSize({ width, height: 1000 });
-      // Chromium can report subpixel rounding just above the CSS max-width.
-      await expect.poll(async () => (await market.boundingBox())!.width).toBeLessThan(1201);
+      const header = (await win.locator('.ext-installed-header').boundingBox())!;
+      await expect.poll(async () => Math.abs((await market.boundingBox())!.width - header.width)).toBeLessThan(2);
       const metrics = await card.evaluate(el => {
         const footer = el.querySelector('.ext-browse-card-footer')!;
         const action = footer.querySelector('.ext-market-item-action')!;
@@ -225,7 +241,7 @@ test('Plugin detail pages preserve management, settings areas, list state, and n
       expect(await market.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       if (width === 1640) {
         expect(metrics.width).toBeLessThan(430);
-        expect(await grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(3);
+        expect(await grid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBeGreaterThanOrEqual(3);
       }
       await captureElectronScreenshot(handle.electron, win, testInfo.outputPath(`plugins-compact-${width}.png`));
     }
@@ -245,6 +261,9 @@ test('Plugin detail pages preserve management, settings areas, list state, and n
     await win.getByLabel('Search plugins', { exact: true }).fill('');
     await card.getByRole('button', { name: `${available!.title} plugin details` }).click();
     await expect(win.getByRole('region', { name: 'Marketplace plugin' })).toBeVisible();
+    const catalogHeader = win.getByTestId('catalog-plugin-detail').locator('.ext-plugin-detail-header');
+    await expect(catalogHeader.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
+    expect(Math.abs((await catalogHeader.boundingBox())!.x - (await win.getByRole('tablist', { name: 'Marketplace detail sections' }).boundingBox())!.x)).toBeLessThan(2);
     await expect(card).toBeHidden();
     await win.getByRole('button', { name: 'Back to Plugins' }).click();
     await card.getByRole('button', { name: 'Install', exact: true }).click();

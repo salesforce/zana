@@ -17,7 +17,7 @@ import { NewTaskDialog } from "../views/manage/new-task-dialog.js";
 import { NewProjectDialog } from "../views/manage/new-project-dialog.js";
 import { ManagePanel } from "../views/manage/manage-panel.js";
 import { EmptyState } from "../components/empty-state.js";
-import { Button } from "../vendor/shared-ui/components/ui/button";
+import { Button } from "../components/button.js";
 import { Icon } from "../vendor/shared-ui/components/ui/icon";
 import { useIsMobileTasks } from "./mobile.js";
 import { TasksRefreshProvider } from "./refresh.js";

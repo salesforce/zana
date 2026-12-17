@@ -61,11 +61,12 @@ test('installed plugin rows support search, grouping, status changes and details
   await pause();
   await captureElectronScreenshot(app.electron, win, testInfo.outputPath('plugins-rows.png'));
 
+  // The first tool can paint before any coding agent has registered.
+  const toggleGroup = collection.getByRole('button', { name: /^Coding agents/ });
+  await expect(toggleGroup).toHaveAttribute('aria-expanded', 'false');
   const snapshot = await win.evaluate(() => window.cc.pluginApps.list());
   const agents = snapshot.filter((plugin) => plugin.collection === 'coding-agents');
   expect(agents.length).toBeGreaterThan(0);
-  const toggleGroup = collection.getByRole('button', { name: /^Coding agents/ });
-  await expect(toggleGroup).toHaveAttribute('aria-expanded', 'false');
   await toggleGroup.scrollIntoViewIfNeeded();
   await toggleGroup.click();
   const agentCards = collection.getByRole('list', { name: 'Installed coding agents' });
@@ -112,9 +113,22 @@ test('installed plugin rows support search, grouping, status changes and details
   await expect(collection).toBeVisible();
 
   await collection.getByRole('navigation', { name: 'Plugin collections' }).getByRole('button', { name: /^Updates/ }).click();
-  await expect(collection.getByRole('status')).toContainText('Check for updates');
+  await expect(collection.getByRole('button', { name: 'Check for updates', exact: true })).toBeVisible();
+  await expect(search).toHaveCount(0);
+  await expect(collection.getByRole('region', { name: 'Update delivery' })).toBeVisible();
   await pause();
   await collection.getByRole('navigation', { name: 'Plugin collections' }).getByRole('button', { name: /^Installed/ }).click();
+  await expect(search).toHaveValue(ordinary.name);
+  const installedBox = (await search.boundingBox())!;
+  const tabs = collection.getByRole('navigation', { name: 'Plugin collections' });
+  await tabs.getByRole('button', { name: 'Browse', exact: true }).click();
+  const browseSearch = collection.getByLabel('Search plugins', { exact: true });
+  await expect(browseSearch).toHaveValue(ordinary.name);
+  expect(Math.abs((await browseSearch.boundingBox())!.x - installedBox.x)).toBeLessThan(2);
+  await expect(collection.getByRole('button', { name: 'Add plugin' })).toBeVisible();
+  await collection.getByRole('button', { name: 'Clear search' }).click();
+  await tabs.getByRole('button', { name: 'Installed', exact: true }).click();
+  await expect(search).toHaveValue('');
   await collection.getByRole('button', { name: 'Add plugin' }).click();
   // Plugin installs are restricted (issue 1053): create, folder and repository entries are absent.
   await expect(win.getByRole('menuitem', { name: 'Create a plugin', exact: true })).toHaveCount(0);

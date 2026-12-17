@@ -61,6 +61,8 @@ files into a doc and `export --out` writes a doc out as a site (see
 [Publishing](#publishing-to-github-pages)). `write --file`, `import` and
 `export --out` work only inside your thread's project folder. 
 
+CLI `delete <doc> --yes` deletes a whole doc (see Limits).
+
 CLI `create` and `update` accept `--project <id> | --global` to assign or move
 docs; unknown id returns the list of valid Projects. `template-read` and
 `add-from-template` read templates and add a template's files to an existing doc on the CLI.
@@ -226,5 +228,7 @@ Quick map:
 - Limits: 500 files and 24 MB per doc, 2 MB per file. History keeps the last
   25 revisions of each text file, fewer for files over 256 KB. Paths are relative,
   use `/` and cannot contain `..`.
-- Deleting a file keeps it in history. Deleting a whole doc is a user action
-  in the panel. There is no tool for it.
+- Deleting a file keeps it in history. Deleting a whole doc has no agent tool;
+  on the CLI, `zcc design-docs delete <doc>` shows the title and file count and
+  deletes only with `--yes`. It removes history and comments too, and a paired
+  database syncs the delete to other computers. Run it only when the user asked.

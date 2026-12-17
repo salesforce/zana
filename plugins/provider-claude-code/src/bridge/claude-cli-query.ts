@@ -8,6 +8,7 @@
  * control requests time out; the child is SIGTERMed then SIGKILLed on close;
  * every pending request, handler and timer is released on every exit path.
  */
+import { claudeChildEnvLogged } from "./child-env.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -482,7 +483,7 @@ function resolveExecutable(options: ClaudeQueryOptions): string {
 }
 
 function buildChildEnv(env: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv {
-  const base = { ...(env ?? process.env) };
+  const base = env ? { ...env } : claudeChildEnvLogged(process.env);
   // Claude Code tailors stream-json behaviour (no TTY prompts, control
   // channel answers) to SDK-style hosts; this host speaks that protocol.
   if (!base.CLAUDE_CODE_ENTRYPOINT) base.CLAUDE_CODE_ENTRYPOINT = "sdk-ts";

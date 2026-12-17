@@ -6550,6 +6550,13 @@ export interface PluginAppEntry {
   skillNames?: string[];
   mcpServers?: Array<{ name: string; type: string; alwaysOn?: boolean }>;
   cliNames?: string[];
+  /** `zcc.sandbox` as declared plus what the launcher refused (`dropped`). Omitted when the plugin declares none. */
+  sandboxAccess?: {
+    fsRead: string[]; fsWrite: string[]; net: boolean; netHosts: string[]; exec: string[]; env: string[];
+    /** Variables the host fills by running a fixed command outside the sandbox, as `NAME <- command args`. */
+    envFrom?: string[];
+    declaresGrants: boolean; exception?: string; dropped: string[];
+  };
   /** Installed npm version when this plugin came from the catalog, else omitted. */
   npmResolvedVersion?: string | null;
 }

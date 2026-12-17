@@ -10,6 +10,15 @@ const entry: MarketplaceEntry = {
   description: 'A useful plugin', source: 'bundled', installed: false, hasUpdate: false, compatible: true
 };
 
+it('keeps provenance next to the title and starts Overview with the plugin content', () => {
+  render(<CatalogPluginDetail entry={{ ...entry, overview: 'Example overview content' }} catalog={[]} onInstall={vi.fn()} onOpenPlugin={vi.fn()} />);
+  const title = screen.getByRole('heading', { name: 'Example' });
+  expect(title.parentElement?.textContent).toContain('Official');
+  expect(title.closest('header')?.contains(screen.getByRole('button', { name: 'Install' }))).toBe(true);
+  expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull();
+  expect(screen.getByRole('tabpanel', { name: 'Overview' }).textContent).toContain('Example overview content');
+});
+
 it('supports tab clicks and keyboard navigation with one focused tab and visible panel', () => {
   render(<CatalogPluginDetail entry={entry} catalog={[]} onInstall={vi.fn()} onOpenPlugin={vi.fn()} />);
   const overview = screen.getByRole('tab', { name: 'Overview' });

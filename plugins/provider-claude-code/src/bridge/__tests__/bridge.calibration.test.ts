@@ -10,7 +10,7 @@ import type {
 } from "../claude-wire-types.js";
 import type {
   PendingInteractionResolution,
-  PromptInput,
+  JsonValue,
   ThreadEvent,
 } from "@zana-ai/zcc-domain/thread-runtime";
 import { BRIDGE_INBOUND_REQUEST_METHODS } from "@zana-ai/zcc-provider-bridge-protocol";
@@ -252,7 +252,7 @@ const APPROVAL_RESOLUTION: PendingInteractionResolution = {
   grantedPermissions: null,
 };
 
-function promptInput(text: string): PromptInput[] {
+function promptInput(text: string): JsonValue[] {
   return [{ type: "text", text, mentions: [] }];
 }
 

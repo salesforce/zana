@@ -7,33 +7,20 @@ import type {
   TaskStatus,
   TaskThread,
 } from "../../shared/contract.js";
-import { TASK_PRIORITIES, TASK_STATUSES } from "../../shared/contract.js";
+import {
+  StatusPicklist,
+  PriorityPicklist,
+} from "../../components/task-picklists.js";
 import type { Preset } from "../../shared/contract.js";
 import { errorMessage } from "../../shared/errors.js";
 import { useTasksQuery, useTasksRpc } from "../../shell/data.js";
-import {
-  PriorityIcon,
-  StatusIcon,
-  formatDueDate,
-  isActiveThread,
-} from "./meta.js";
-import {
-  DUE_DATE_PRESETS,
-  localIsoDate,
-  PRIORITY_LABELS,
-  STATUS_LABELS,
-} from "../list/lib.js";
+import { formatDueDate, isActiveThread } from "./meta.js";
+import { DUE_DATE_PRESETS, localIsoDate } from "../list/lib.js";
 import { DispatchControl } from "./threads.js";
 import { DEFAULT_COLOR } from "../manage/shared.js";
 import { BbProjectLinkPicker } from "../manage/bb-project-link.js";
 import type { BbProjectOption } from "../../shared/contract.js";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../../vendor/shared-ui/components/ui/dropdown-menu";
+import { Button } from "../../components/button.js";
 import {
   Command,
   CommandEmpty,
@@ -42,7 +29,11 @@ import {
   CommandItem,
   CommandList,
 } from "../../vendor/shared-ui/components/ui/command";
-import { Popover, PopoverContent, PopoverTrigger } from "../../vendor/shared-ui/components/ui/popover";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../vendor/shared-ui/components/ui/popover";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import { cn } from "../../vendor/shared-ui/lib/utils";
 
@@ -74,73 +65,6 @@ function LabelChip({ label }: { label: Label }) {
   );
 }
 
-function StatusMenu({
-  task,
-  onUpdate,
-  triggerClassName,
-}: {
-  task: Task;
-  onUpdate: (update: TaskPropertyUpdate) => void;
-  triggerClassName: string;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" className={triggerClassName}>
-          <StatusIcon status={task.status} />
-          {STATUS_LABELS[task.status]}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        {TASK_STATUSES.map((status) => (
-          <DropdownMenuItem key={status} onSelect={() => onUpdate({ status })}>
-            <StatusIcon status={status} />
-            {STATUS_LABELS[status]}
-            {status === task.status ? (
-              <Icon name="Check" className="ml-auto size-3.5" />
-            ) : null}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function PriorityMenu({
-  task,
-  onUpdate,
-  triggerClassName,
-}: {
-  task: Task;
-  onUpdate: (update: TaskPropertyUpdate) => void;
-  triggerClassName: string;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" className={triggerClassName}>
-          <PriorityIcon priority={task.priority} />
-          {PRIORITY_LABELS[task.priority]}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" mobileTitle="Set priority">
-        {TASK_PRIORITIES.map((priority) => (
-          <DropdownMenuItem
-            key={priority}
-            onSelect={() => onUpdate({ priority })}
-          >
-            <PriorityIcon priority={priority} />
-            {PRIORITY_LABELS[priority]}
-            {priority === task.priority ? (
-              <Icon name="Check" className="ml-auto size-3.5" />
-            ) : null}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 function DueDateMenu({
   task,
   onUpdate,
@@ -160,7 +84,10 @@ function DueDateMenu({
       <PopoverTrigger asChild>
         <button type="button" className={triggerClassName}>
           <Icon name="Clock" className="size-3.5 shrink-0" />
-          {task.dueDate ? formatDueDate(task.dueDate) : "Set due date"}
+          <span>
+            {task.dueDate ? formatDueDate(task.dueDate) : "Set due date"}
+          </span>
+          <Icon name="ChevronDown" className="size-3.5 shrink-0" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-52 p-2">
@@ -312,106 +239,100 @@ function LabelsMenu({
   );
 }
 
-function DispatchTargetMenu({
+function DispatchTarget({
   project,
   bbProjects,
   onError,
-  triggerClassName,
+  children,
 }: {
   project: Project;
   bbProjects: readonly BbProjectOption[];
   onError: (message: string) => void;
-  triggerClassName: string;
+  children: React.ReactNode;
 }) {
   const rpc = useTasksRpc();
-  const [open, setOpen] = useState(false);
-  const [selection, setSelection] = useState<string | null>(null);
+  const [selection, setSelection] = useState(project.linkedBbProjectId);
   const [saving, setSaving] = useState(false);
-  const linkedBbProjectId = project.linkedBbProjectId;
-  const linkedName = bbProjects.find(
-    (candidate) => candidate.id === linkedBbProjectId,
-  )?.name;
-
-  const save = async (linkedId: string | null) => {
-    if (saving) return;
+  const save = async () => {
     setSaving(true);
     try {
       await rpc.call("updateProject", {
         projectId: project.id,
-        linkedBbProjectId: linkedId,
+        linkedBbProjectId: selection,
       });
-      setOpen(false);
-    } catch (saveError) {
-      onError(errorMessage(saveError));
+    } catch (error) {
+      onError(errorMessage(error));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setSelection(linkedBbProjectId);
-        setOpen(next);
-      }}
-    >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="Edit dispatch target"
-          className={triggerClassName}
-        >
-          <Icon name="ArrowUpRight" className="size-3.5 shrink-0" />
-          {linkedBbProjectId !== null ? (
-            <span className="truncate" title={linkedBbProjectId}>
-              {linkedName ?? linkedBbProjectId}
-            </span>
-          ) : (
-            <span className="truncate text-muted-foreground">
-              Link a Zana project…
-            </span>
-          )}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-3">
-        <BbProjectLinkPicker
-          value={selection}
-          onChange={setSelection}
-          bbProjects={bbProjects}
-          noneLabel={linkedBbProjectId !== null ? "Unlink" : "Not linked"}
-        />
-        <div className="mt-2.5 flex items-center justify-between gap-2">
-          {linkedBbProjectId !== null ? (
+    <div className="flex flex-col gap-1.5">
+      <BbProjectLinkPicker
+        value={selection}
+        onChange={setSelection}
+        disabled={saving}
+        bbProjects={bbProjects}
+        noneLabel={
+          project.linkedBbProjectId ? "Unlink" : "Link a Zana project…"
+        }
+      />
+      {selection === project.linkedBbProjectId ? (
+        children
+      ) : (
+        <>
+          <span className="text-xs text-muted-foreground">
+            Applies to all tasks in {project.name}.
+          </span>
+          <div className="flex justify-end gap-1.5">
             <Button
               variant="ghost"
-              size="sm"
-              className="h-7 text-muted-foreground"
               disabled={saving}
-              onClick={() => void save(null)}
+              onClick={() => setSelection(project.linkedBbProjectId)}
             >
-              <Icon name="X" className="size-3.5" />
-              Unlink
+              Cancel
             </Button>
-          ) : (
-            <span />
-          )}
-          <Button
-            size="sm"
-            className="h-7"
-            disabled={saving}
-            onClick={() => void save(selection)}
-          >
-            Save
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
+            <Button disabled={saving} onClick={() => void save()}>
+              {selection === null ? "Unlink" : "Save"}
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
-const RAIL_ROW_CLASS =
-  "-mx-1.5 flex w-[calc(100%+0.75rem)] items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm hover:bg-state-hover";
+function TaskFields({
+  task,
+  onUpdate,
+  compact = false,
+}: Pick<TaskPropertiesProps, "task" | "onUpdate"> & { compact?: boolean }) {
+  const className = compact ? "tasks-compact-field" : "";
+  return (
+    <>
+      <StatusPicklist
+        value={task.status}
+        className={className}
+        onChange={(status) => {
+          if (status !== task.status) onUpdate({ status });
+        }}
+      />
+      <PriorityPicklist
+        value={task.priority}
+        className={className}
+        onChange={(priority) => {
+          if (priority !== task.priority) onUpdate({ priority });
+        }}
+      />
+      <DueDateMenu
+        task={task}
+        onUpdate={onUpdate}
+        triggerClassName={cn("launch-model-picker-trigger", className)}
+      />
+    </>
+  );
+}
 
 export function PropertiesRail({
   task,
@@ -440,23 +361,11 @@ export function PropertiesRail({
       <h2 className="mb-1.5 text-xs font-semibold text-muted-foreground">
         Properties
       </h2>
-      <StatusMenu
-        task={task}
-        onUpdate={onUpdate}
-        triggerClassName={RAIL_ROW_CLASS}
-      />
-      <PriorityMenu
-        task={task}
-        onUpdate={onUpdate}
-        triggerClassName={RAIL_ROW_CLASS}
-      />
-      <DueDateMenu
-        task={task}
-        onUpdate={onUpdate}
-        triggerClassName={RAIL_ROW_CLASS}
-      />
+      <div className="flex flex-col gap-1.5">
+        <TaskFields task={task} onUpdate={onUpdate} />
+      </div>
 
-      <div className="mb-1 mt-3 text-2xs font-semibold text-muted-foreground">
+      <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
         Labels
       </div>
       <div className="flex flex-wrap items-center gap-1 py-0.5">
@@ -464,17 +373,14 @@ export function PropertiesRail({
           <LabelChip key={label.id} label={label} />
         ))}
         <LabelsMenu task={task} labels={labels} onUpdate={onUpdate}>
-          <button
-            type="button"
-            aria-label="Edit labels"
-            className="inline-flex items-center rounded-md border border-dashed border-border px-1.5 py-0.5 text-muted-foreground hover:border-input hover:text-foreground"
-          >
-            <Icon name="Plus" className="size-3" />
-          </button>
+          <Button variant="outline" aria-label="Edit labels" className="w-full">
+            <Icon name="Plus" className="size-3.5" />
+            {taskLabels.length ? "Edit labels" : "Add label"}
+          </Button>
         </LabelsMenu>
       </div>
 
-      <div className="mb-1 mt-3 text-2xs font-semibold text-muted-foreground">
+      <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
         Project
       </div>
       <div className="flex items-center gap-2 py-0.5 text-sm">
@@ -486,31 +392,29 @@ export function PropertiesRail({
         <span className="truncate">{project?.name ?? "…"}</span>
       </div>
 
-      <div className="mb-1 mt-3 text-2xs font-semibold text-muted-foreground">
+      <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
         Dispatch target
       </div>
-      {project !== undefined ? (
-        <DispatchTargetMenu
+      {project ? (
+        <DispatchTarget
+          key={JSON.stringify([project.id, project.linkedBbProjectId])}
           project={project}
           bbProjects={bbProjects.data ?? []}
           onError={onError}
-          triggerClassName={RAIL_ROW_CLASS}
-        />
+        >
+          <DispatchControl
+            taskId={task.id}
+            presets={presets}
+            onError={onError}
+            align="start"
+            className="w-full"
+          />
+        </DispatchTarget>
       ) : (
         <div className="py-0.5 text-sm text-muted-foreground">…</div>
       )}
 
-      <div className="mt-2.5 py-0.5">
-        <DispatchControl
-          taskId={task.id}
-          presets={presets}
-          onError={onError}
-          align="start"
-          className="w-full"
-        />
-      </div>
-
-      <div className="mb-1 mt-3 text-2xs font-semibold text-muted-foreground">
+      <div className="mb-1.5 mt-4 text-xs font-semibold text-muted-foreground">
         Agents
       </div>
       <div className="flex flex-col gap-1 py-0.5 text-xs">
@@ -531,15 +435,12 @@ export function PropertiesRail({
             </span>
           ))
         ) : (
-          <span className="text-muted-foreground">none active</span>
+          <span className="text-muted-foreground">None active</span>
         )}
       </div>
     </aside>
   );
 }
-
-const CHIP_CLASS =
-  "inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-2.5 py-0.5 text-xs text-foreground hover:border-input";
 
 export function InlineProperties({
   task,
@@ -558,32 +459,15 @@ export function InlineProperties({
   );
   return (
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
-      <StatusMenu
-        task={task}
-        onUpdate={onUpdate}
-        triggerClassName={CHIP_CLASS}
-      />
-      <PriorityMenu
-        task={task}
-        onUpdate={onUpdate}
-        triggerClassName={CHIP_CLASS}
-      />
-      <DueDateMenu
-        task={task}
-        onUpdate={onUpdate}
-        triggerClassName={CHIP_CLASS}
-      />
+      <TaskFields task={task} onUpdate={onUpdate} compact />
       {taskLabels.map((label) => (
         <LabelChip key={label.id} label={label} />
       ))}
       <LabelsMenu task={task} labels={labels} onUpdate={onUpdate}>
-        <button
-          type="button"
-          aria-label="Edit labels"
-          className="inline-flex items-center rounded-md border border-dashed border-border px-2 py-1 text-muted-foreground hover:border-input hover:text-foreground"
-        >
-          <Icon name="Plus" className="size-3" />
-        </button>
+        <Button variant="outline" aria-label="Edit labels">
+          <Icon name="Plus" className="size-3.5" />
+          Labels
+        </Button>
       </LabelsMenu>
       <DispatchControl
         taskId={task.id}

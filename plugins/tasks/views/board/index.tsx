@@ -28,7 +28,7 @@ import {
 import { PriorityIcon, StatusIcon } from "./icons.js";
 import { useLabels, useTaskListMeta } from "../list/data.js";
 import { STATUS_LABELS } from "../list/lib.js";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+import { Button } from "../../components/button.js";
 import { DelayedLoading } from "../../vendor/shared-ui/components/ui/delayed-loading";
 import { Icon } from "../../vendor/shared-ui/components/ui/icon";
 import { Skeleton } from "../../vendor/shared-ui/components/ui/skeleton";

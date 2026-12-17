@@ -40,6 +40,9 @@
     "host": "./src/host.ts",
     "extra": {
       "threadProvider": true
+    },
+    "sandbox": {
+      "exception": "Runs several agent CLIs and reads their auth files, including the Cursor login token from ~/.cursor or the macOS keychain item cursor-access-token, which it sends only to Cursor; one profile does not cover them."
     }
   }
 }

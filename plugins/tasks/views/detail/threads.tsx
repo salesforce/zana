@@ -16,7 +16,7 @@ import {
 import { PresetDialog, savePresetDraft } from "../manage/preset-dialog.js";
 import { ConfirmDialog } from "../../components/confirm-dialog.js";
 import { useTasksRpc } from "../../shell/data.js";
-import { Button } from "../../vendor/shared-ui/components/ui/button";
+import { Button } from "../../components/button.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -178,15 +178,13 @@ export function DispatchControl({
     void dispatch(preset.id);
   };
 
-  const primarySegment =
-    "bg-primary text-primary-foreground hover:bg-primary/90";
-
   if (presets !== undefined && presets.length === 0) {
     return (
       <>
         <Button
           size="sm"
-          className={cn("h-7 gap-1.5", primarySegment, className)}
+          variant="outline"
+          className={cn("h-8", className)}
           onClick={() => setCreateDialogKey(Date.now())}
         >
           <Icon name="Plus" className="size-3.5 shrink-0" />
@@ -219,10 +217,7 @@ export function DispatchControl({
         <Button
           size="sm"
           disabled={dispatching || !current}
-          className={cn(
-            "h-7 min-w-0 flex-1 gap-1.5 rounded-r-none",
-            primarySegment,
-          )}
+          className="tasks-dispatch-main min-w-0 flex-1"
           onClick={() => {
             if (current) pickPreset(current);
           }}
@@ -236,10 +231,7 @@ export function DispatchControl({
             <Button
               size="sm"
               aria-label="Choose dispatch preset"
-              className={cn(
-                "h-7 shrink-0 rounded-l-none border-l border-primary-foreground/25 px-1",
-                primarySegment,
-              )}
+              className="tasks-dispatch-toggle shrink-0"
             >
               <Icon name="ChevronDown" className="size-3.5" />
             </Button>

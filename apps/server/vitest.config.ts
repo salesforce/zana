@@ -43,6 +43,10 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Match the root config (20 s): several plugin tests need real wall time (8 s worker execution
+    // cap, 8.5 s handler) and vitest's 5 s default fails them only when run from this package.
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
     // Scrub inherited GIT_* repo-context vars per worker (the documented git-env
     // leak defense — see vitest.setup.ts + git-env-scrub.guard.test.ts). The
     // per-package config runs standalone (turbo `vitest run --config`), so it
