@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MODERN_SQUAD_THREAD_ORIGIN } from '@zana-ai/zcc-domain/squad-origin';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -38,7 +39,7 @@ vi.mock('@/components/AgentBoard', async importOriginal => ({
   }) => <div data-testid="board-lanes">
     {mobileSearch}
     {mobileCohorts}
-    {cards.map((card) => <button key={card.id} onClick={() => onInspect(card)}>{card.title}</button>)}
+    {cards.map((card) => <button key={card.id} data-kind={card.kind} onClick={() => onInspect(card)}>{card.title}</button>)}
     {executions.map((row) => <span key={row.executionId}>{row.jobTitle}</span>)}
     {hasMoreExecutions && <button type="button" onClick={onLoadMoreExecutions}>Load older runs</button>}
   </div>
@@ -89,6 +90,63 @@ it('projects the scoped fleet, preserves runtime provenance and routes inspect c
   expect(screen.queryByTestId('execution')).toBeNull();
   expect(document.activeElement).toBe(run);
 });
+const savedLead = {
+  id: 'lead', projectId: 'p1', hostId: 'h', environmentId: null, providerId: 'claude-code',
+  status: 'idle', title: 'Saved lead', createdAt: 1, cwd: null, branchName: null, isWorktree: false,
+  originPluginId: MODERN_SQUAD_THREAD_ORIGIN
+};
+
+it('never presents a finished Squad as a solo Idle thread on first load or reopen', async () => {
+  fixtures.view = 'board';
+  useThreads.setState({ threads: [savedLead, { ...savedLead, id: 'solo', title: 'Solo', originPluginId: null }] });
+  const run = { projectId: 'p1', executionId: 'run', jobTitle: 'Finished review', state: 'COMPLETED',
+    createdAt: 1, updatedAt: 4000, modernMembers: [
+      { threadId: 'lead', slotId: 'lead', personaId: 'lead', role: 'orchestrator', live: false }
+    ] };
+  const page = { executions: [run], hasMore: false };
+  let resolve!: (p: typeof page) => void;
+  window.cc.executionBoard.listProject = vi.fn(id => new Promise<any>(done => {
+    if (id === 'p1') resolve = done; // p2 stays pending throughout.
+  }));
+  const board = <MemoryRouter><AgentsBoard scope={{ kind: 'global' }} /></MemoryRouter>;
+  const first = render(board);
+  expect(screen.getByText('Solo')).toBeTruthy();
+  expect(screen.queryByText('Saved lead')).toBeNull();
+  await act(async () => resolve(page));
+  expect(screen.getByText('Finished review')).toBeTruthy();
+  expect(screen.getByText('Saved lead').getAttribute('data-kind')).toBe('agent');
+  first.unmount();
+  render(board);
+  expect(screen.getByText('Finished review')).toBeTruthy();
+  expect(screen.getByText('Saved lead').getAttribute('data-kind')).toBe('agent');
+  await act(async () => resolve({ ...page, executions: [] }));
+  expect(screen.queryByText('Finished review')).toBeNull();
+  expect(screen.getByText('Saved lead').getAttribute('data-kind')).toBe('thread');
+});
+
+it('keeps a lone Squad out of the empty and idle states, then falls back if history fails', async () => {
+  fixtures.view = 'board';
+  useData.setState({ terminals: {} });
+  useThreads.setState({ threads: [savedLead] });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    window.cc.executionBoard.listProject = vi.fn().mockRejectedValue(new Error('unavailable'));
+    render(<MemoryRouter><AgentsBoard scope={{ kind: 'project', project: projects[0] }} /></MemoryRouter>);
+    expect(screen.getByText('Loading Squads…')).toBeTruthy();
+    expect(screen.queryByText('Saved lead')).toBeNull();
+    expect(await screen.findByText('Saved lead')).toBeTruthy();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('refresh failed'), expect.any(Error));
+  } finally { log.mockRestore(); }
+});
+
+it('keeps actionable Squad threads available while the board is waiting', () => {
+  fixtures.view = 'board';
+  useThreads.setState({ threads: [{ ...savedLead, hasPendingInteraction: true }] });
+  window.cc.executionBoard.listProject = vi.fn(() => new Promise<never>(() => {}));
+  render(<MemoryRouter><AgentsBoard scope={{ kind: 'global' }} /></MemoryRouter>);
+  expect(screen.getByText('Saved lead')).toBeTruthy();
+});
+
 it('routes a Modern squad worker to its thread and the Modern host to Job details', async () => {
   fixtures.executions = [{
     projectId: 'p1', executionId: 'jm', jobTitle: 'Modern job', state: 'RUNNING', teamId: 'modern',

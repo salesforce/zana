@@ -6,7 +6,7 @@ How to create, configure, and launch multi-agent teams in Zana (ZCC).
 
 ## Overview
 
-ZCC's Teams system lets you define a bundle of named agent personas that launch together into a project. Each **Persona** is a reusable Claude Code flag bundle (model, permissions, system prompt, tools). A **Team** references multiple personas by id and opens one terminal tab per slot — optionally running autonomously toward a goal.
+A **Squad** brings a coordinator and workers together in a Project. Each **Persona** supplies reusable instructions, model preferences, permissions and tools. A Squad can run as Threads (shown as **Modern**) or as CLI Agents.
 
 Key files:
 - `packages/domain/src/product.ts` — shared Persona, Team, slot, and launch contracts
@@ -153,6 +153,22 @@ A Team bundles multiple personas into a single-click launch:
 Same pattern as personas: `builtin ⊕ ~/.zcc/teams/*.json ⊕ <project>/.zcc/teams/*.json ⊕ extension registrations`.
 
 ### Squad execution model
+
+Choose **Modern** under **All Squads** to use Threads by default. For a Squad that must always run as Threads, set its own launch mode to **Modern** (`"transport": "MODERN"`). This pin takes precedence over the caller and launch picker. A pinned Thread Squad refuses a remote Project or a CLI-only seat option such as on-demand startup or a fresh session per unit. An inherited default can fall back to CLI in those cases.
+
+Explicit Persona profiles and configured harness choices keep their precedence. When a member would otherwise use the compatibility fallback, a Thread Squad uses the Project’s Thread provider, then the global Thread provider, if it maps to a supported harness. For providers with model tier rules, Zana matches the rules against the Project’s Thread catalog and reuses the result when checking and starting the run. Explicit model choices still take precedence.
+
+When you reopen **Agents**, the board shows recently loaded Squad groups immediately and refreshes each Project independently. On first load, it waits for the run details before placing a Squad in a column. Threads that need your attention remain visible.
+
+If a Thread worker is waiting for your approval, the whole Squad moves to **Needs you**. Open the member marked **Needs you** to review the request. Once you respond, the board refreshes the Squad’s status.
+
+Fresh Thread workers acknowledge standby and end their first turn so the queued assignment can start. The assignment carries the task and claim identifiers. A worker resuming a native session checks the current claim before continuing. Execution snapshots omit internal file-change baselines, which Zana retains for verification.
+
+A worker can finish while a copy of its assignment is still queued. Zana removes that copy when it saves the result. After a successful run, Zana gives the final Thread worker up to eight seconds to finish its reply before closing the workers. Manual stops and failed runs skip this wait.
+
+When a Squad closes its workers, it clears pending Squad deliveries and preserves your own queued follow-ups. An active turn closed this way shows **Stopped by Squad**. Check the work unit in Squad details for the saved result. **Stopped manually** refers to a direct Thread stop.
+
+Only the coordinator can read Squad source attachments through the source tools. If a worker needs an excerpt, its assignment directs it to ask the coordinator through `execution.work.block` and keep the work open. Completion summaries are limited to 2,048 characters. Include `structuredResult` only when the work unit declares an output.
 
 A durable Squad run is not the legacy tab-launch flow. Zana validates the Project
 and plan, persists the execution in SQLite, starts its coordinator and workers,
@@ -544,10 +560,12 @@ security boundary against a hostile one. Bounds: a repeat launch
 within 10 minutes returns the same run, one launch is in flight per conversation,
 and an agent owns at most 3 active runs.
 
+In a Thread, a **Squad report** shows the run name, status and elapsed time. Expand **Summary** to read the result, or select **View run details** to inspect the steps and activity in Agents. A question shows **Needs you** and the question itself. Queued reports use a short preview above the composer. The agent still receives the full message. Older reports may lack a link if Zana cannot identify the run.
+
 An owner that starts the run with `notify: true` (the bundled skills do) gets the
 same `[Squad report]` when its run finishes or needs a human answer, so it doesn't
 have to poll; the reports follow it to a fresh session that takes the run over
-with `execution.resume_binding` (Recover orchestrator relaunches the run's coordinator
+with `execution.resume_binding` (**Recover coordinator** relaunches the run's coordinator
 and leaves the reports with the owner's session). It may answer
 such a question itself with `execution.respond` when what you told it decides it;
 otherwise it asks you, and the question is in your Inbox too. An owner gets no

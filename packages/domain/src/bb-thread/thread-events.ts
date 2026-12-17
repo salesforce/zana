@@ -218,6 +218,7 @@ export const systemUserQuestionLifecycleEventDataSchema = z.object({
 
 const systemThreadInterruptedReasonValues = [
   "manual-stop",
+  "squad-stop",
   "host-daemon-restarted",
   // Legacy persisted watchdog interruption; retained for read/replay only,
   // with no current producer.

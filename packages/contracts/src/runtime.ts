@@ -428,6 +428,7 @@ export type SquadMemberResumeResult = z.infer<typeof SquadMemberResumeResultSche
 
 export const SquadMemberStatusSchema = SquadMemberControlRequestSchema.extend({
   live: z.boolean(),
+  hasPendingInteraction: z.boolean().optional(),
   status: z.enum(['starting', 'active', 'idle', 'stopping', 'error', 'stopped', 'unknown']),
   hostOnline: z.boolean(),
   providerStarted: z.boolean(),

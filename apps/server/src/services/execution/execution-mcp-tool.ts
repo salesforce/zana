@@ -174,7 +174,8 @@ const executionWorkAssignSchema = { ...executionIdSchema, workUnitId: z.string()
 // A schema max never bounded memory (the transport parses the body before validation), and the
 // store keeps at most MAX_STRING characters, so dropping the old 64 KiB bound loses no protection.
 const EXECUTION_RESULT_MAX_CHARS = 2048;
-const executionWorkResultSchema = { ...executionWorkSchema, result: z.string().min(1), structuredResult: z.unknown().optional() };
+const executionWorkResultSchema = { ...executionWorkSchema, result: z.string().trim().min(1).describe('Summary of performed work, at most 2048 characters.'),
+  structuredResult: z.unknown().optional().describe('Only for a declared work output schema.') };
 const executionWorkFailureSchema = {
   ...executionWorkSchema,
   failure: z.string().min(1).max(EXECUTION_FAILURE_DETAIL_MAX_CHARS),
@@ -310,11 +311,13 @@ function toBoundSnapshotExecution(record: ExecutionRecord): BoundSnapshotExecuti
   }) as BoundSnapshotExecutionRecord;
 }
 
+// The dirty-file baseline is private evidence for the claim verifier. Returning
+// it for every unit can push even a single-step snapshot past tool output limits.
 function sanitizeStructuredResults(record: Omit<ExecutionRecord, 'deliveries'> | BoundSnapshotExecutionRecord): unknown {
   const { resolvedChecks: _resolvedChecks, usageObservations: _usageObservations, usageBaseline: _usageBaseline, authorizationContext: _authorizationContext, launchIntent: _launchIntent, ...publicRecord } = record as typeof record & Record<string, unknown>;
   return {
     ...publicRecord,
-    ...(record.workUnits ? { workUnits: record.workUnits.map(({ structuredResult: _structuredResult, retryFeedback: _retryFeedback, failureRetry, ...unit }) => ({ ...unit, ...(failureRetry ? { failureRetry: { retries: failureRetry.retries, iterations: failureRetry.iterations, identicalFailures: failureRetry.identicalFailures, stopped: failureRetry.stopped } } : {}) })) } : {}),
+    ...(record.workUnits ? { workUnits: record.workUnits.map(({ baseline: _baseline, structuredResult: _structuredResult, retryFeedback: _retryFeedback, failureRetry, ...unit }) => ({ ...unit, ...(failureRetry ? { failureRetry: { retries: failureRetry.retries, iterations: failureRetry.iterations, identicalFailures: failureRetry.identicalFailures, stopped: failureRetry.stopped } } : {}) })) } : {}),
     ...('assembledResult' in record && record.assembledResult ? { assembledResult: assembledResultProjection(record as ExecutionRecord) } : {})
   };
 }
@@ -531,7 +534,7 @@ export function registerExecutionTools(server: McpServer, options: RegisterExecu
     if (!await authorized()) return denied('execution.work.dispatch_ready'); const bound = await binding(executionId); if (!bound) return boundDenied('execution.work.dispatch_ready');
     return boundResult('execution.work.dispatch_ready', await options.service.dispatchReady(bound));
   });
-  register('execution.work.complete', { description: 'Complete one assigned work unit. Preserve required prose result and include structuredResult when plan declares bounded output schema. A loop review unit passes structuredResult { "verdict": "PASS" | "CHANGES" }.', inputSchema: executionWorkResultSchema }, async ({ executionId, workUnitId, result, structuredResult, claimId, claimGeneration }) => {
+  register('execution.work.complete', { description: 'Complete only work actually performed. Block on missing inputs. Supply a result of at most 2048 characters. Include structuredResult only when the plan declares an output schema. A loop review unit passes structuredResult { "verdict": "PASS" | "CHANGES" }.', inputSchema: executionWorkResultSchema }, async ({ executionId, workUnitId, result, structuredResult, claimId, claimGeneration }) => {
     if (!await authorized()) return denied('execution.work.complete'); const bound = await binding(executionId); if (!bound) return boundDenied('execution.work.complete');
     if (result.length > EXECUTION_RESULT_MAX_CHARS) {
       // structuredResult is only accepted for a unit that declares an output, so only then is it advice that works.

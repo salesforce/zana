@@ -53,7 +53,7 @@ describe('API-error recovery in Squad details', () => {
 
   it('shows nothing without recovery', async () => {
     load();
-    const unit = await screen.findByText('Unit', { exact: true });
+    const unit = await screen.findByText('Unit', { selector: 'li strong' });
     expect(unit.closest('li')?.textContent).toContain('slot-1');
     expect(screen.queryByRole('status')).toBeNull();
     expect(buildJobDetailsText('project-1', snapshot())).not.toContain('recovery:');

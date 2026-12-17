@@ -186,7 +186,8 @@ test('The shared Agents filter follows view changes and Squads opens the real bl
       await expect(page.locator('.agents-board-content[data-execution-open]')).toBeFocused();
       const detailLayout = page.locator('.execution-run-layout');
       await expect.poll(() => detailLayout.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1);
-      await expect(page.locator('.execution-run-header').getByRole('button', { name: 'Stop Squad run', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.execution-run-header').getByRole('button', { name: 'Close details', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Answer', exact: true })).toBeInViewport();
       await page.keyboard.press('Escape');
       await expect(attention).toBeFocused();
       await app.electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900));
@@ -194,17 +195,36 @@ test('The shared Agents filter follows view changes and Squads opens the real bl
     await click(page, attention);
     const job = page.getByLabel('Squad details', { exact: true });
     const closeDetails = job.getByRole('button', { name: 'Close details', exact: true });
-    await expect(job.locator('.execution-run-header').getByRole('button', { name: 'Stop Squad run', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(job.locator('.execution-run-header').getByRole('button', { name: /Stop run/ })).toHaveCount(0);
     await expect(squads).toBeHidden();
     const blocker = job.getByRole('region', { name: question, exact: true });
     const work = job.getByRole('region', { name: 'Work steps', exact: true });
     const rail = job.getByRole('complementary', { name: 'Run activity and diagnostics' });
-    await expect(work.getByRole('progressbar')).toHaveAttribute('value', '2');
-    await expect(rail.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
+    await expect(job.getByRole('progressbar')).toHaveAttribute('value', '2');
+    await expect(rail.getByRole('heading', { name: 'Run details' })).toBeVisible();
+    await expect(work).toBeHidden();
+    const stepsToggle = rail.locator('summary').filter({ hasText: /^Work steps/ });
+    await click(page, stepsToggle);
+    await expect(work).toBeVisible();
+    await click(page, stepsToggle);
+    await click(page, rail.getByRole('button', { name: 'Stop run…' }));
+    const stopDialog = page.getByRole('dialog', { name: 'Stop this Squad run?' });
+    await expect(stopDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(stopDialog).toBeHidden();
     await expect.poll(() => job.locator('.execution-run-layout').evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(2);
     await expect(blocker.getByRole('heading', { name: question })).toBeVisible();
     const response = blocker.getByRole('textbox', { name: 'Your answer' });
-    await expect(response).toBeVisible();
+    await expect(response).toHaveCount(0);
+    await click(page, blocker.getByRole('button', { name: 'Answer', exact: true }));
+    await expect(response).toBeFocused();
+    if (!recording) {
+      await response.fill('Draft reply');
+      await response.press('Escape');
+      await click(page, blocker.getByRole('button', { name: 'Resume answer' }));
+      await expect(response).toHaveValue('Draft reply');
+      await response.fill('');
+    }
     await expect(blocker.getByText('About · About Atlas', { exact: true })).toBeVisible();
     await expect(blocker.getByRole('radio')).toHaveCount(0);
     await response.scrollIntoViewIfNeeded();
@@ -219,6 +239,8 @@ test('The shared Agents filter follows view changes and Squads opens the real bl
     if (!recording) await page.screenshot({ path: testInfo.outputPath('blocker-diagnostics.png') });
     await caption('Delivery details opens in the side column while the reply stays in place.');
     await click(page, diagnostics);
+    const activityToggle = rail.locator('summary').filter({ hasText: /^Activity/ });
+    await click(page, activityToggle);
     const allEvents = rail.getByText(/^(All|Recent) events \(\d+\)$/);
     await click(page, allEvents);
     const eventLog = rail.getByRole('list', { name: 'Event log' });
@@ -228,6 +250,7 @@ test('The shared Agents filter follows view changes and Squads opens the real bl
     await expect(eventLog.getByText('Execution reserved', { exact: false })).toHaveCount(0);
     await caption('Recent activity shows milestones. All events keeps the full log, with a warnings filter.');
     await click(page, allEvents);
+    await click(page, activityToggle);
     const runDiagnostics = rail.getByText('Diagnostics', { exact: true });
     await expect(rail.getByRole('button', { name: 'Copy diagnostics' })).toBeHidden();
     await click(page, runDiagnostics);

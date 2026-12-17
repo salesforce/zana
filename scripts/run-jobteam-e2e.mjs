@@ -8,6 +8,7 @@ const JOBTEAM_SPECS = [
   'e2e/job-team-failed-dag.spec.ts',
   'e2e/cli-agent-job-team-run.spec.ts',
   'e2e/modern-owner-job-team-run.spec.ts',
+  'e2e/modern-member-squad.spec.ts',
   'e2e/squad-proposal-flow.spec.ts',
   'e2e/squad-direct-report.spec.ts',
   'e2e/job-team-stuck-worker-reclaim.spec.ts',

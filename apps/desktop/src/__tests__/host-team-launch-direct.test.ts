@@ -980,6 +980,24 @@ describe('launchTeam Modern structured path', () => {
     expect(names(workers[0]).every((name: string) => name !== 'review')).toBe(true);
   });
 
+  it.each([
+    [null, 'codex', 'codex'],
+    ['acp-opencode', 'codex', 'acp-opencode'],
+    [null, 'unmapped-plugin', 'claude-code']
+  ] as const)('uses Thread defaults for neutral members (%s, %s) and keeps explicit pins', async (projectDefault, globalDefault, providerId) => {
+    delete h.teams[0].transport;
+    h.config.squadDefaultTransport = 'MODERN';
+    h.config.defaultThreadProviderId = globalDefault;
+    h.projects[0].defaultThreadProviderId = projectDefault;
+    h.personas[1] = persona('w1', { baseProfile: undefined });
+    const result = await launchTeam('team1', 'p1', structuredReq());
+    expect(result).toMatchObject({ ok: true });
+    const members = h.runtime.createSquadMember.mock.calls.map(([request]) => request);
+    expect(members.map(member => member.providerId)).toEqual([providerId, providerId, 'claude-code', 'claude-code']);
+    expect(members[0].prompt).toContain('end this turn immediately without calling tools');
+    expect(h.creates).toEqual([]);
+  });
+
   it.each(['runtime', 'provider'] as const)('refuses %s preflight for every slot before any ACP create or PTY', async (refusal) => {
     h.personas[2] = persona('w2', { baseProfile: 'opencode' });
     const req = structuredReq();
@@ -1092,6 +1110,25 @@ describe('launchTeam Modern structured path', () => {
       release();
       await launching;
     }
+  });
+
+  it.each(['prepared', 'unavailable'])('keeps a new binding authorized during a %s status poll until activation settles', async mode => {
+    const req = structuredReq();
+    h.runtime.getSquadMemberStatus.mockImplementation(async request => {
+      if (mode === 'unavailable') throw new Error('runtime starting');
+      return { ...statusFor(request), status: 'idle', live: false, providerStarted: false };
+    });
+    let first: string | undefined;
+    h.afterModernAck = async (_recordId, slotId, acknowledged) => {
+      if (first || !acknowledged) return;
+      first = slotId;
+      await host.reconcileModernMembers();
+    };
+    expect((await launchTeam('team1', 'p1', req)).ok).toBe(true);
+    const worker = () => lifecycle(req.launchRequestId).workers.find(candidate => candidate.slotId === first);
+    expect(worker()).toMatchObject({ bindingState: 'BOUND', capacityReleased: false });
+    await host.reconcileModernMembers();
+    expect(worker()).toMatchObject({ bindingState: 'UNCERTAIN', capacityReleased: false });
   });
 
   it('stops a member canceled between acknowledge and activate without activating or releasing capacity early', async () => {
@@ -1518,7 +1555,13 @@ describe('launchTeam Modern structured path', () => {
     it('settles completion receipts only for the bound member and rejects a refused receipt', async () => {
       const { execution, member } = await launchBound();
       const settled = { ...correlation(execution.id), workerSessionId: member.bindingId };
-      await expect(h.squadOpts.onWorkSettled(settled)).resolves.toBeUndefined();
+      const receipt = await h.squadOpts.onWorkSettled(settled);
+      h.runtime.getSquadMemberStatus.mockImplementationOnce(async request => ({ ...statusFor(request), status: 'active' }));
+      await expect(receipt.isTurnActive()).resolves.toBe(true);
+      await expect(receipt.isTurnActive()).resolves.toBe(false);
+      expect(h.runtime.getSquadMemberStatus).toHaveBeenLastCalledWith({
+        bindingId: member.bindingId, generation: member.generation, projectId: 'p1'
+      });
       expect(h.runtime.completeSquadMemberDelivery).toHaveBeenCalledWith({ bindingId: member.bindingId, generation: member.generation,
         projectId: 'p1', assignmentId: 'assignment-1', idempotencyKey: 'key-1' });
 

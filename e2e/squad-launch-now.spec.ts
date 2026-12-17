@@ -464,7 +464,8 @@ test.describe('Modern launcher', () => {
         baseProfile: 'claude', permissionMode: 'default', systemPrompt: ''
       }));
       await window.evaluate(() => window.cc.teams.save({
-        id: 'e2e-job-team', name: 'E2E Job Team', description: 'Modern launcher team',
+        // The owner is a Modern thread. The fake coordinator and workers speak CLI.
+        id: 'e2e-job-team', name: 'E2E Job Team', description: 'Modern launcher team', transport: 'CLI',
         slots: [{ personaId: 'e2e-worker', quantity: 2 }], orchestratorPersonaId: 'e2e-orchestrator', defaultPlanning: 'provided'
       }));
       projectId = await window.evaluate(async (path) => {
@@ -503,6 +504,21 @@ test.describe('Modern launcher', () => {
       await expect.poll(() => existsSync(join(projectDir, 'result.txt')), { timeout: 60_000 }).toBe(true);
       expect(readFileSync(join(projectDir, 'result.txt'), 'utf8')).toContain('LABEL: About Atlas');
       await expectThreadCompletionReport(window, threadId);
+
+      // Keep the full agent prompt in the event log, but render a Squad event
+      // in the owning thread and open the same run from its details link.
+      await window.evaluate(id => {
+        history.pushState({}, '', `/threads/${id}`);
+        dispatchEvent(new PopStateEvent('popstate'));
+      }, threadId);
+      const reports = window.getByTestId('thread-squad-report');
+      await expect(reports.filter({ hasText: 'Which label should result.txt use?' })).toBeVisible({ timeout: 15_000 });
+      const completed = reports.filter({ hasText: 'Completed' });
+      await expect(completed).toContainText('Atlas site build');
+      await expect(window.getByTestId('thread-user-text').filter({ hasText: '[Squad report]' })).toHaveCount(0);
+      await expect(reports.filter({ hasText: /execution\.(respond|snapshot)|Tell the user/ })).toHaveCount(0);
+      await completed.getByRole('button', { name: 'View run details' }).click();
+      await expect(window.getByRole('region', { name: 'Squad details' }).getByRole('heading', { name: 'Atlas site build' })).toBeVisible();
 
       // No Inbox proposal card: the thread owns the run.
       expect((await inboxEntries(window, projectId)).filter((entry) => entry.squadProposal)).toEqual([]);

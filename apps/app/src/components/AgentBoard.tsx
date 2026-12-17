@@ -459,7 +459,8 @@ function executionHost(member: AgentCard | undefined, execution: ExecutionBoardP
     },
     // A live execution can still report RUNNING while a worker waits for a human
     // answer. The actionable Details prompt wins until delivery is in flight.
-    state: retainedLive ? 'idle' : terminal ? 'done' : executionNeedsAttention(execution) ? 'blocked'
+    state: retainedLive ? 'idle' : terminal ? 'done'
+      : executionNeedsAttention(execution) || execution.modernMembers?.some(m => m.live && m.hasPendingInteraction) ? 'blocked'
       : execution.state === 'RUNNING' || execution.state === 'STARTING' ? 'working' : 'idle',
     stateSince: execution.updatedAt,
     liveSubagents: 0,
@@ -719,7 +720,8 @@ function SquadWorkers({
   personas: Persona[];
   execution?: ExecutionBoardProjection;
 }) {
-  const visible = workers.slice(0, MAX_VISIBLE_WORKERS);
+  const needsInput = (w: AgentCard) => !!w.modernThreadId && w.session.status !== 'exited' && w.state === 'blocked';
+  const visible = [...workers].sort((a, b) => Number(needsInput(b)) - Number(needsInput(a))).slice(0, MAX_VISIBLE_WORKERS);
   const hidden = workers.length - visible.length;
   return (
     <div className="agent-squad-workers">
@@ -750,7 +752,7 @@ function SquadWorkers({
             title={withModernSquadLabel(`${slotLabel} · ${activity} · ${exited ? `ran ${dur}` : dur}`, Boolean(w.modernThreadId))}
           >
             <span className={`tab-agent-dot agent-${exited ? 'done' : w.state}`} aria-hidden="true" />
-            <span className="agent-squad-worker-label">{slotLabel}</span>
+            <span className="agent-squad-worker-label">{slotLabel}{needsInput(w) && ' · Needs you'}</span>
             <FleetKindChip kind={w.modernThreadId ? 'thread' : 'agent'} />
             <span className="agent-squad-worker-dur">{exited ? `ran ${dur}` : dur}</span>
             {visibility && visibilityText && (

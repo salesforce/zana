@@ -122,9 +122,12 @@ test('the Force stop button appears after CANCEL_INCOMPLETE and, once confirmed,
     const alert = details.getByTestId('execution-stop-incomplete');
     // The panel can remount while its first snapshot loads and drop a click's result, so repeat the Stop until the alert shows.
     await expect(async () => {
-      const stopButton = details.getByRole('button', { name: 'Stop Squad run', exact: true });
+      const stopButton = details.getByRole('button', { name: 'Stop run…', exact: true });
       await expect(stopButton).toBeEnabled();
-      if (!(await alert.count())) await stopButton.click();
+      if (!(await alert.count())) {
+        await stopButton.click();
+        await window.getByRole('dialog', { name: 'Stop this Squad run?' }).getByRole('button', { name: 'Stop run', exact: true }).click();
+      }
       await expect(alert).toBeVisible({ timeout: 5_000 });
     }).toPass({ timeout: 45_000 });
     expect((await runState(window, projectId, executionId)).state).not.toBe('STOPPED');

@@ -1,6 +1,7 @@
 import { connect } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { TEAM_LAUNCH_CONTROL_TIMEOUT_MS } from '@zana-ai/zcc-domain/product';
 import type {
   ProductTeamCaller,
   ProductTeamLaunchInput,
@@ -8,8 +9,6 @@ import type {
 } from '@zana-ai/zcc-domain/product';
 
 const CONTROL_TIMEOUT_MS = 20_000;
-/** Must exceed the desktop control plane's LAUNCH_REQUEST_TIMEOUT_MS (30s) for `team.launch`. */
-const LAUNCH_CONTROL_TIMEOUT_MS = 40_000;
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
 interface ControlToken {
@@ -53,7 +52,11 @@ async function callControl(
       socket.destroy();
       resolve(value);
     };
-    const timer = setTimeout(() => done(disconnected('Team operation timed out')), op === 'team.launch' ? LAUNCH_CONTROL_TIMEOUT_MS : CONTROL_TIMEOUT_MS);
+    // Leave room to receive the desktop's timeout and avoid ambiguous retries.
+    const launch = op === 'team.launch';
+    const timer = setTimeout(() => done(disconnected(launch
+      ? 'Squad launch timed out. Check Agents before retrying because the run may have started.'
+      : 'Team operation timed out')), launch ? TEAM_LAUNCH_CONTROL_TIMEOUT_MS + 5_000 : CONTROL_TIMEOUT_MS);
     socket.on('connect', () => {
       socket.write(JSON.stringify({
         token: token.token,

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ExecutionService, KeyedColdStartSemaphore, type ExecutionRequestV1, SquadExecutionService, deriveJobTitle, dependencyResultsSection, deterministicTerminalSummary, withDurableClaimWallClockBackstop, MAX_DEP_RESULT_CHARS, AUTO_FAIL_SUMMARY } from '../service.js';
+import { assignmentText, ExecutionService, KeyedColdStartSemaphore, type ExecutionRequestV1, SquadExecutionService, deriveJobTitle, dependencyResultsSection, deterministicTerminalSummary, withDurableClaimWallClockBackstop, MAX_DEP_RESULT_CHARS, AUTO_FAIL_SUMMARY } from '../service.js';
 import { createExecutionStore, KICKOFF_FAILURE_BLOCK_THRESHOLD, type ExecutionRecord } from '../store.js';
 import { createExecutionArtifactStore } from '../artifact-store.js';
 import { createResumeGrantStore } from '../resume-grant-store.js';
@@ -297,6 +297,63 @@ describe('execution assignment transports', () => {
     expect(deliverAssignment).not.toHaveBeenCalled();
     expect(replyToSession).not.toHaveBeenCalledWith(worker.principalId, expect.anything());
     expect((await store.get(coordinator.executionId))?.workUnits?.[0].state).toBe('READY');
+  }));
+
+  it('returns the saved result before the provider finishes and only then stops the Squad', async () => fixture(async filePath => {
+    const isTurnActive = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const cancelTeamLaunch = vi.fn(async () => ({ ok: true as const }));
+    const { service, store } = await setup(filePath, { onWorkSettled: async () => ({ isTurnActive }), cancelTeamLaunch });
+    await service.dispatchReady(coordinator);
+    const unit = (await store.get(coordinator.executionId))!.workUnits![0];
+    try {
+      const result = await service.completeWork(worker, 'a', 'done', { claimId: unit.claimId!, claimGeneration: unit.claimGeneration! }, true);
+      expect(result.ok).toBe(true);
+      expect((await store.get(coordinator.executionId))?.state).toBe('COMPLETED');
+      await vi.waitFor(() => expect(isTurnActive).toHaveBeenCalled());
+      expect(cancelTeamLaunch).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(cancelTeamLaunch).toHaveBeenCalledOnce(), { timeout: 2000 });
+      expect(isTurnActive).toHaveBeenCalledTimes(2);
+    } finally { service.dispose(); }
+  }));
+
+  it.each(['timeout', 'error', 'dispose'])('still cleans up the final Thread on status %s', async mode => fixture(async filePath => {
+    const isTurnActive = vi.fn(async () => {
+      if (mode === 'error') throw new Error('unavailable');
+      return new Promise<boolean>(() => {});
+    });
+    const cancelTeamLaunch = vi.fn(async () => ({ ok: true as const }));
+    const { service } = await setup(filePath, { onWorkSettled: async () => ({ isTurnActive }), cancelTeamLaunch });
+    await service.dispatchReady(coordinator);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      expect(await service.completeWork(worker, 'a', 'done')).toMatchObject({ ok: true });
+      await vi.waitFor(() => expect(isTurnActive).toHaveBeenCalledOnce());
+      if (mode === 'dispose') service.dispose();
+      if (mode === 'timeout') await vi.advanceTimersByTimeAsync(8000);
+      await vi.waitFor(() => expect(cancelTeamLaunch).toHaveBeenCalledOnce());
+    } finally { service.dispose(); vi.useRealTimers(); }
+  }));
+
+  it('routes missing attachment requests to the coordinator without closing the work', async () => fixture(async filePath => {
+    const input = deps(filePath);
+    const service = new ExecutionService(input);
+    const task = 'Review the supplied sources.txt.';
+    const start = await service.start('owner', 'project-1', { ...request, workUnits: [{ ...work, task }],
+      sourceBundle: { contentRef: 'request-1/sources.json', sources: [{ id: 'source-1', name: 'sources.txt', mediaType: 'text/plain', byteSize: 5, contentDigest: `sha256:${'1'.repeat(64)}`, extractionStatus: 'READY', extractionWarnings: [] }] } });
+    expect(start.ok).toBe(true);
+    await service.claimWork(worker, 'a');
+    const record = (await input.store.get(worker.executionId))!;
+    const assignment = { workUnitId: 'a', title: 'A', slotId: worker.slotId, task };
+    expect(assignmentText(record, assignment)).toContain('execution.work.block with audience "coordinator"');
+    const unit = record.workUnits![0];
+    const claim = { claimId: unit.claimId!, claimGeneration: unit.claimGeneration! };
+    expect(await service.blockWork(worker, 'a', {
+      id: 'excerpt', question: 'Please send the sources.txt excerpt', audience: 'coordinator'
+    }, claim, true)).toMatchObject({ ok: true });
+    const blocked = await input.store.get(worker.executionId);
+    expect(blocked?.workUnits?.[0].state).toBe('BLOCKED');
+    expect(blocked?.blockers?.[0]).toMatchObject({ id: 'excerpt', audience: 'coordinator', resolved: false });
+    service.dispose();
   }));
 
   it('awaits receipt settlement after durable completion and before dependent dispatch', async () => fixture(async (filePath) => {

@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   appendConversationThreadEvent, listConversationThreadEvents, createConversationThread, createEnvironment, getConversationThread,
   deleteConversationThreadEventsAfter, getEnvironment, getThreadPluginMetadata, listDeferredThreadMessages,
-  openDatabase, patchThreadPluginMetadata, upsertHost, type ZccDatabase
+  openDatabase, patchThreadPluginMetadata, upsertHost, createPendingInteraction, type ZccDatabase
 } from '@zana-ai/zcc-db';
 import { threadPluginMetadataQuerySchema, updateThreadPluginMetadataRequestSchema } from '@zana-ai/zcc-server-contract';
 import type { ProductHttpContext } from '../../http/product-context.js';
 import { PluginHostArtifactRegistry } from '../../plugins/plugin-host-artifact-registry.js';
+import { deferConversationSend } from './conversation-deferred-messages.js';
+import { flushHeldConversationSends, reconcileStoppingConversationThreadsOnHostConnect } from './conversation-lifecycle.js';
 import { createConversationFromRequest } from './conversation-create.js';
 import { readConversationPluginMetadata, updateConversationPluginMetadata } from './conversation-plugin-metadata.js';
 import { registerThreadProvider } from './thread-provider-catalog.js';
@@ -194,6 +196,12 @@ describe('trusted Modern member runtime', () => {
     expect(commands.findIndex(command => command.type === 'environment.provision')).toBeLessThan(commands.findIndex(command => command.type === 'thread.start'));
     expect(ctx.plugins!.sessionTools).toHaveBeenCalledTimes(1);
     expect(squadMemberStatus(ctx, control)).toMatchObject({ live: true, providerStarted: true });
+    expect(squadMemberStatus(ctx, control)).not.toHaveProperty('hasPendingInteraction');
+    createPendingInteraction(db, { threadId: bindingId, turnId: 'turn', providerId: 'codex',
+      providerThreadId: 'native-thread', providerRequestId: 'approval', payload: '{"sensitive":"test-only"}' });
+    const pending = squadMemberStatus(ctx, control);
+    expect(pending.hasPendingInteraction).toBe(true);
+    expect(JSON.stringify(pending)).not.toContain('test-only');
     await expect(createSquadMemberConversation(ctx, request)).resolves.toEqual({ threadId: bindingId });
     await expect(activateSquadMemberConversation(ctx, request)).resolves.toEqual({ threadId: bindingId });
     expect(commands.filter(command => command.type === 'thread.start')).toHaveLength(1);
@@ -704,6 +712,52 @@ describe('trusted Modern member runtime', () => {
     expect(squadMemberStatus(ctx, control)).toMatchObject({ live: false, status: 'stopping' });
   });
 
+  it('retires only the settled assignment, and removes remaining Squad rows on shutdown', async () => {
+    await createSquadMemberConversation(ctx, member);
+    await activateSquadMemberConversation(ctx, member);
+    await deliverSquadMemberConversation(ctx, delivery);
+    const followUp = deferConversationSend(ctx, { threadId: bindingId, input: delivery.message, mode: 'queue-if-active' });
+    await deliverSquadMemberConversation(ctx, { ...delivery, assignmentId: 'other', idempotencyKey: 'other' });
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(3);
+    expect(completeSquadMemberDelivery(ctx, { ...completion, assignmentId: 'wrong' }).state).toBe('rejected');
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(3);
+    expect(completeSquadMemberDelivery(ctx, completion).state).toBe('completed');
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(2);
+    await stopSquadMemberConversation(ctx, control);
+    expect(listDeferredThreadMessages(db, bindingId)).toMatchObject([{ id: followUp.id, paused: true }]);
+    expect(listConversationThreadEvents(db, bindingId)).toContainEqual(expect.objectContaining({
+      type: 'system/thread/interrupted', payload: expect.objectContaining({ reason: 'squad-stop' })
+    }));
+  });
+
+  it('retains the Squad stop reason through reconnect', async () => {
+    await createSquadMemberConversation(ctx, member);
+    await activateSquadMemberConversation(ctx, member);
+    patchThreadPluginMetadata(db, { threadId: bindingId, pluginId: privateNamespace, set: { squadStopRequested: true }, remove: [] });
+    db.sqlite.prepare("UPDATE threads SET status = 'stopping' WHERE id = ?").run(bindingId);
+    await reconcileStoppingConversationThreadsOnHostConnect(ctx, hostId);
+    expect(listConversationThreadEvents(db, bindingId)).toContainEqual(expect.objectContaining({
+      type: 'system/thread/interrupted', payload: expect.objectContaining({ reason: 'squad-stop' })
+    }));
+  });
+
+  it('does not dispatch a row that settles while an idle drain awaits admission', async () => {
+    await createSquadMemberConversation(ctx, member);
+    await activateSquadMemberConversation(ctx, member);
+    await deliverSquadMemberConversation(ctx, delivery);
+    db.sqlite.prepare("UPDATE threads SET status = 'idle' WHERE id = ?").run(bindingId);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    ctx.plugins!.admitDispatch = vi.fn(async () => { await pending; return { action: 'proceed' }; });
+    const draining = flushHeldConversationSends(ctx, bindingId);
+    await vi.waitFor(() => expect(ctx.plugins!.admitDispatch).toHaveBeenCalled());
+    completeSquadMemberDelivery(ctx, completion);
+    release();
+    await draining;
+    expect(commands.some(command => command.type === 'turn.submit')).toBe(false);
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
+  });
+
   it('durably dedupes delivery and rejects changed assignment correlation', async () => {
     await createSquadMemberConversation(ctx, member);
     await activateSquadMemberConversation(ctx, member);
@@ -804,6 +858,7 @@ describe('trusted Modern member runtime', () => {
     expect(completeSquadMemberDelivery(ctx, completion)).toMatchObject({ state: 'completed' });
     release();
     expect(await sending).toMatchObject({ state: 'completed' });
+    expect(listDeferredThreadMessages(db, bindingId)).toHaveLength(0);
     expect(await deliverSquadMemberConversation(ctx, delivery)).toMatchObject({ state: 'completed' });
     expect(ctx.plugins!.admitDispatch).toHaveBeenCalledTimes(1);
   });

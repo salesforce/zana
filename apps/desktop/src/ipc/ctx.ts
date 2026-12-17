@@ -152,6 +152,7 @@ export interface IpcCtx {
   syncCompanionMenu: any;
   teams: any;
   teamLifecycle: any;
+  squadMemberNeedsInput: (projectId: string, threadId: string) => boolean;
   squadWorkerRestarter: any;
   /** Starts a new session for a Squad worker whose session is over (`respawn(recordId, slotId)`). */
   squadWorkerRespawner: any;

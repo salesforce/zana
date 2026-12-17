@@ -29,6 +29,9 @@ import {
 
 export const SQUAD_WORKTREE_ACTION = 'squad-worktree-lifecycle';
 
+// Only these two Git conditions warrant offering a separate destructive confirmation.
+class UnpreservedWorkError extends InboxActionOperatorError {}
+
 const ACTIVE_FOLLOW_UP_MESSAGE = 'Worktree is in use by an active follow-up agent. Wait for it to exit, then try again.';
 const RETAINED_UNAVAILABLE_MESSAGE = 'Retained Squad worktree or branch is unavailable.';
 const CONFIRMATION_UNAVAILABLE_MESSAGE = 'This confirmation is unavailable because the retained Squad worktree or branch no longer exists.';
@@ -615,10 +618,10 @@ export function createSquadWorktreeRuntime(deps: SquadWorktreeRuntimeDeps) {
       }
       const state = await git.worktreeState(retained.worktree.path);
       if (state.dirty && disposition !== 'force') {
-        throw new InboxActionOperatorError('Worktree has uncommitted changes. Clean or commit them, then try again.');
+        throw new UnpreservedWorkError('Worktree has uncommitted changes. Clean or commit them, then try again.');
       }
       if (state.commits > 0 && disposition !== 'force') {
-        throw new InboxActionOperatorError('Worktree has unmerged commits. Choose Force delete unmerged work to continue.');
+        throw new UnpreservedWorkError('Worktree has unmerged commits. Choose Force delete unmerged work to continue.');
       }
       let latest: { project: Project; worktree: SquadWorktreeRecord };
       try {
@@ -712,6 +715,7 @@ export function createSquadWorktreeRuntime(deps: SquadWorktreeRuntimeDeps) {
       });
       return { ok: true, value: true };
     } catch (error) {
+      if (error instanceof UnpreservedWorkError) return { ok: false, code: 'WORKTREE_HAS_WORK', message: error.message };
       return { ok: false, code: error instanceof InboxActionOperatorError ? 'CONFLICT' : 'UNAVAILABLE', message: error instanceof Error ? error.message : 'squad worktree action failed' };
     }
   }

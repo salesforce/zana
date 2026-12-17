@@ -46,15 +46,15 @@ describe('REQ-1 the job details mark a fresh-session seat', () => {
   it('shows "Fresh session per unit" next to the unit assigned to such a seat only', async () => {
     useTeams.setState({ teams: [{ id: 'team-1', name: 'T', orchestratorPersonaId: 'o', source: 'user', slots: [{ personaId: 'w', freshContextPerUnit: true }, { personaId: 'v' }] }] as never });
     render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
-    await screen.findByText(/Fresh unit/);
+    await screen.findByText(/Fresh unit/, { selector: 'li strong' });
     expect(screen.getAllByText('Fresh session per unit')).toHaveLength(1);
-    expect(screen.getByText(/Fresh unit/).closest('li')?.textContent).toContain('Fresh session per unit');
+    expect(screen.getByText(/Fresh unit/, { selector: 'li strong' }).closest('li')?.textContent).toContain('Fresh session per unit');
   });
 
   it('shows no label for a team without the setting', async () => {
     useTeams.setState({ teams: [{ id: 'team-1', name: 'T', orchestratorPersonaId: 'o', source: 'user', slots: [{ personaId: 'w' }, { personaId: 'v' }] }] as never });
     render(<ExecutionJobDetails projectId="project-1" executionId="execution-1" onClose={() => {}} />);
-    await screen.findByText(/Fresh unit/);
+    await screen.findByText(/Fresh unit/, { selector: 'li strong' });
     expect(screen.queryByText('Fresh session per unit')).toBeNull();
   });
 });

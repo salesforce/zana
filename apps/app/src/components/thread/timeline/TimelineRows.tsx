@@ -15,6 +15,8 @@ import { TIMELINE_WINDOW_SIZE, windowTimelineRows } from './timeline-window.js';
 import type { ThreadChatMessageAction } from '@zana-ai/zcc-plugin-sdk/app';
 import { ExpandableTimelineRow } from './ExpandableTimelineRow.js';
 import { ConversationRow } from './ConversationRow.js';
+import { SquadReportRow } from './SquadReportRow.js';
+import { parseSquadReport } from './squad-report.js';
 import { ThreadActivityLabel } from './ThreadActivityLabel.js';
 import { TimelineTitleView } from './TimelineTitleView.js';
 import { TimelineWorkGlyph } from './TimelineWorkGlyph.js';
@@ -134,24 +136,25 @@ export function TimelineRows(props: TimelineRowsProps) {
   const renderItems = (slice: readonly ThreadTimelineViewRow[]) =>
     slice.map((row) => {
       const title = titles.get(row.id)!;
+      const report = squadReportForRow(row);
       return (
         <div
           key={row.id}
-          className={`thread-timeline-item${row.kind === 'conversation' ? ` is-${row.role}` : ''}`}
+          className={`thread-timeline-item${row.kind === 'conversation' && !report ? ` is-${row.role}` : ''}`}
         >
           {unreadRowId === row.id ? (
             <div className="thread-unread-divider" data-testid="thread-unread-divider">
               New
             </div>
           ) : null}
-          <TimelineRowView
+          {report ? <SquadReportRow id={row.id} projectId={props.projectId} report={report} /> : <TimelineRowView
             {...rowProps}
             {...(props.botPostActions && row.id.startsWith('bot-post/') && {onFork: undefined, threadId: undefined, includePluginMessageActions: false})}
             row={row}
             title={title}
             activeLatestBundleId={activeLatestBundleId}
             planExecution={row.id === latestUserRowId ? latestPlan : null}
-          />
+          />}
         </div>
       );
     });
@@ -183,6 +186,17 @@ export function TimelineRows(props: TimelineRowsProps) {
     return <div className="thread-timeline-nested">{boundedList}</div>;
   }
   return <div ref={windowRef} className="thread-timeline-window">{boundedList}</div>;
+}
+
+function squadReportForRow(row: ThreadTimelineViewRow) {
+  if (row.kind !== 'conversation' || row.role !== 'user' || row.messageSource || row.senderThreadId
+    || row.references?.length || row.mentions?.length || row.turnRequest.status === 'rejected'
+    || row.turnRequest.status === 'cancelled') return null;
+  // The event projection supplies zero counts and empty arrays even for plain text.
+  const files = row.attachments;
+  if (files && (files.webImages || files.localImages || files.localFiles
+    || files.imageUrls?.length || files.localImagePaths?.length || files.localFilePaths?.length)) return null;
+  return parseSquadReport(row.text);
 }
 
 function TimelineRowView({

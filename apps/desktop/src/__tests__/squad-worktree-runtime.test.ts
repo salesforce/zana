@@ -1032,6 +1032,15 @@ describe('squadWorktreeAction (Squad details IPC)', () => {
     expect(await runtime.squadWorktreeAction('proj', 'e', 3, 'leave')).toMatchObject({ ok: false, code: 'CONFLICT' });
   });
 
+  it.each([{ dirty: true, commits: 0 }, { dirty: false, commits: 2 }])('identifies unsafe deletion for the separate force confirmation (%o)', async state => {
+    const { deps, runtime } = setup();
+    const r = rec();
+    serve(deps, r);
+    deps.git.worktreeState.mockResolvedValue(state);
+    expect(await runtime.squadWorktreeAction('proj', r.id, 3, 'delete')).toMatchObject({ ok: false, code: 'WORKTREE_HAS_WORK' });
+    expect(deps.git.removeWorktree).not.toHaveBeenCalled();
+  });
+
   it('runs leave / instruct / delete / force-delete mappings', async () => {
     const { deps, runtime } = setup();
     const r = rec();

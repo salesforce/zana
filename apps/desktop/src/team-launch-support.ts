@@ -31,7 +31,7 @@ export interface DesktopNativeRecoveryDeps {
   teams: { list(): Team[] };
   personas: { list(): Persona[] };
   expandTeamSlots(team: Team): ReadonlyArray<{ slotId: string; role: 'worker' | 'orchestrator'; personaId: string }>;
-  resolveTeamProfile(project: Project, personas: readonly Persona[], persona: Persona): LaunchProfileId;
+  resolveTeamProfile(project: Project, personas: readonly Persona[], persona: Persona, transport: 'CLI' | 'MODERN'): LaunchProfileId;
   /** Slots of this run whose on-demand seat never got a session, from the lifecycle record. */
   neverStartedSlots?(record: ExecutionRecord): readonly string[];
   /**
@@ -64,7 +64,7 @@ export function createDesktopNativeRecovery(deps: DesktopNativeRecoveryDeps) {
     const slots = deps.expandTeamSlots(team).flatMap((slot) => {
       const persona = personasById.get(slot.personaId);
       if (!persona) return [];
-      const profile = deps.resolveTeamProfile(project, personaSnapshot, persona);
+      const profile = deps.resolveTeamProfile(project, personaSnapshot, persona, team.transport === 'MODERN' ? 'MODERN' : 'CLI');
       const modern = team.transport === 'MODERN' ? deps.modernSlotExpectation?.(record, project, profile) : undefined;
       return [{ ...slot, profile, ...(modern ? { modern } : {}) }];
     });
