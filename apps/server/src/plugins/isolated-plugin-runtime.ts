@@ -8,7 +8,7 @@ import { createPluginWorkerBridge, PEER_WORKER_COMMIT_TIMEOUT_MS } from './plugi
 import { isDeniedPluginEnvName, pluginWorkerEnv } from './plugin-env.js';
 import { childProcessPort } from './plugin-process-port.js';
 import { PLUGIN_WORKER_PROCESS_FLAG } from './plugin-process-port.js';
-import { planPluginWorkerLaunch, SECCOMP_FD, workerRuntimeReadRoots, type PluginSandboxSpec, type PluginSandboxState, type PluginSandboxProbe } from './plugin-sandbox.js';
+import { planPluginWorkerLaunch, pluginWorkerStdio, SECCOMP_FD, workerRuntimeReadRoots, type PluginSandboxSpec, type PluginSandboxState, type PluginSandboxProbe } from './plugin-sandbox.js';
 
 /**
  * Silence tolerated from a ready plugin worker before it is declared hung. The worker runs off the server thread, so
@@ -90,7 +90,6 @@ export function createIsolatedPluginRuntime(options: {
     ...pluginWorkerProcessEnv(process.env, Boolean(process.versions.electron), options.legacyEnv === true, options.declaredEnv),
     ...Object.fromEntries(Object.entries(options.resolvedEnv ?? {}).filter(([name]) => !isDeniedPluginEnvName(name)))
   };
-  const workerStdio: ['ignore', 'inherit', 'inherit', 'ipc'] = ['ignore', 'inherit', 'inherit', 'ipc'];
   // macOS: a refused sandbox throws before anything is spawned, so no slot is taken and the plugin fails visibly (D2).
   // Linux: an unusable bwrap throws the same way (#1214). Only an OS with no backend (Windows) starts unsandboxed via fork.
   const launch = planPluginWorkerLaunch({
@@ -102,14 +101,20 @@ export function createIsolatedPluginRuntime(options: {
   });
   const sandboxState: PluginSandboxState = launch.state;
   const worker: ChildProcess = launch.state.mode === 'enforced'
-    ? (options.spawn ?? spawn)(launch.command, launch.args, { env: workerEnv, serialization: 'advanced', stdio: launch.seccomp ? [...workerStdio, 'pipe'] : workerStdio, windowsHide: true })
-    : (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], { execArgv, env: workerEnv, serialization: 'advanced', stdio: workerStdio, windowsHide: true });
-  active++;
+    ? (options.spawn ?? spawn)(launch.command, launch.args, { env: workerEnv, serialization: 'advanced', stdio: pluginWorkerStdio(Boolean(launch.seccomp)), windowsHide: true })
+    : (options.fork ?? fork)(entry, [PLUGIN_WORKER_PROCESS_FLAG], { execArgv, env: workerEnv, serialization: 'advanced', stdio: pluginWorkerStdio(false), windowsHide: true });
   // bubblewrap reads its seccomp program from this pipe until end of file, then loads it before starting the worker.
+  // Without the program the worker would run unfiltered or not start, so a missing pipe stops the launch.
   if (launch.seccomp) {
-    const pipe = worker.stdio[SECCOMP_FD];
-    if (pipe && 'end' in pipe) { pipe.on('error', () => {}); pipe.end(launch.seccomp); }
+    const pipe = worker.stdio?.[SECCOMP_FD];
+    if (!pipe || !('end' in pipe)) {
+      try { worker.kill('SIGKILL'); } catch { /* already gone */ }
+      throw new Error(`Plugin sandbox unavailable: the seccomp program could not be delivered to bubblewrap (no pipe on fd ${SECCOMP_FD})`);
+    }
+    pipe.on('error', (error: Error) => console.warn(`[plugin-sandbox] seccomp program delivery on fd ${SECCOMP_FD} failed: ${error.message}`));
+    pipe.end(launch.seccomp);
   }
+  active++;
   // A failed spawn emits `error` then `close` and never `exit`, so the slot is released on whichever ends the process first.
   let slotReleased = false;
   const releaseSlot = () => { if (!slotReleased) { slotReleased = true; active--; } };

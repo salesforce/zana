@@ -16,6 +16,7 @@ vi.mock('./plugin-worker-bridge.js', () => ({
   createPluginWorkerBridge: () => ({ activeCommits: 0, dispose: vi.fn(), encode: vi.fn(() => ({})), retainedFunctions: 0, isBusy: () => false })
 }));
 const { createIsolatedPluginRuntime } = await import('./isolated-plugin-runtime.js');
+const { SECCOMP_FD } = await import('./plugin-sandbox.js');
 
 afterEach(() => { state.workers.length = 0; });
 
@@ -66,4 +67,47 @@ it('refuses to start, spawning nothing, when macOS has no sandbox-exec', () => {
   expect(() => createIsolatedPluginRuntime({ ...base, fork: fork as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: { platform: 'darwin', exists: () => false } } })).toThrow('Plugin sandbox unavailable');
   expect(fork).not.toHaveBeenCalled();
   expect(spawn).not.toHaveBeenCalled();
+});
+
+const linuxProbe = { platform: 'linux' as const, exists: () => false, bwrap: () => ({ ok: true, path: '/usr/bin/bwrap' }) };
+const grants = { readRoots: [], writeRoots: [], execPaths: ['/usr/bin/git'], network: true, dropped: [] };
+
+it('Linux: puts a pipe at the seccomp fd and writes the program to it, ending the stream', () => {
+  const written: unknown[] = [];
+  const spawn = vi.fn(() => { const child = new FakeChild() as FakeChild & { stdio?: unknown[] }; child.stdio = [null, null, null, null, { on: vi.fn(), end: (data: unknown) => written.push(data) }]; state.workers.push(child); return child; });
+  createIsolatedPluginRuntime({ ...base, fork: launcher() as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: linuxProbe } });
+  const [, args, options] = spawn.mock.calls[0] as unknown as [string, string[], { stdio: unknown[] }];
+  expect(options.stdio).toEqual(['ignore', 'inherit', 'inherit', 'ipc', 'pipe']);
+  expect(options.stdio[SECCOMP_FD]).toBe('pipe');
+  expect(args).toContain('--seccomp');
+  expect(args[args.indexOf('--seccomp') + 1]).toBe(String(SECCOMP_FD));
+  expect(written).toHaveLength(1);
+  expect(Buffer.isBuffer(written[0])).toBe(true);
+});
+
+it('Linux: logs a failed delivery of the program instead of swallowing it', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const pipe = new EventEmitter() as EventEmitter & { end: () => void };
+  pipe.end = () => {};
+  const spawn = vi.fn(() => { const child = new FakeChild() as FakeChild & { stdio?: unknown[] }; child.stdio = [null, null, null, null, pipe]; state.workers.push(child); return child; });
+  createIsolatedPluginRuntime({ ...base, fork: launcher() as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: linuxProbe } });
+  pipe.emit('error', new Error('EPIPE'));
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('seccomp program delivery on fd 4 failed: EPIPE'));
+  warn.mockRestore();
+});
+
+it('Linux: stops the launch and kills the worker when the seccomp pipe is missing', async () => {
+  const spawn = launcher();
+  expect(() => createIsolatedPluginRuntime({ ...base, fork: launcher() as never, spawn: spawn as never, sandbox: { ...sandbox, enforce: true, probe: linuxProbe } }))
+    .toThrow('seccomp program could not be delivered');
+  await Promise.resolve();
+  expect(state.workers[0]?.signalCode).toBe('SIGKILL');
+});
+
+it('Linux: a plugin that declares exec gets the four plain stdio entries and no seccomp program', () => {
+  const spawn = launcher();
+  createIsolatedPluginRuntime({ ...base, fork: launcher() as never, spawn: spawn as never, sandbox: { spec: { ...sandbox.spec, grants }, enforce: true, probe: linuxProbe } });
+  const [, args, options] = spawn.mock.calls[0] as unknown as [string, string[], { stdio: unknown[] }];
+  expect(options.stdio).toEqual(['ignore', 'inherit', 'inherit', 'ipc']);
+  expect(args).not.toContain('--seccomp');
 });

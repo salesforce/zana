@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ancestorNodeModules, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
+  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
@@ -307,6 +307,13 @@ describe('bubblewrap launch plan', () => {
     expect(plan.seccomp).toBeUndefined();
     expect(plan.args).not.toContain('--seccomp');
     expect(seccomp).not.toHaveBeenCalled();
+  });
+
+  it('builds the worker stdio in one place; the seccomp pipe sits at SECCOMP_FD, right after the IPC channel', () => {
+    expect(pluginWorkerStdio(false)).toEqual(['ignore', 'inherit', 'inherit', 'ipc']);
+    expect(pluginWorkerStdio(true)[SECCOMP_FD]).toBe('pipe');
+    expect(pluginWorkerStdio(true)).toHaveLength(SECCOMP_FD + 1);
+    expect(pluginWorkerStdio(true)[SECCOMP_FD - 1]).toBe('ipc');
   });
 
   it('refuses when no seccomp program exists for this architecture', () => {

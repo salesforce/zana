@@ -287,8 +287,14 @@ export interface PluginWorkerLaunch {
   seccomp?: Buffer;
 }
 
-/** stdio index the worker is spawned with for bubblewrap's `--seccomp` (0 to 2 are the worker's, 3 is the IPC channel). */
-export const SECCOMP_FD = 4;
+/** The worker's own stdio: stdin, stdout, stderr and the IPC channel. */
+const WORKER_STDIO = ['ignore', 'inherit', 'inherit', 'ipc'] as const;
+/** stdio index bubblewrap reads its seccomp program from: the first one after the worker's own. Derived, so it cannot drift from `pluginWorkerStdio`. */
+export const SECCOMP_FD = WORKER_STDIO.length;
+/** The one place the worker's stdio is built; with a seccomp program the pipe bubblewrap reads it from sits at `SECCOMP_FD`. */
+export function pluginWorkerStdio(withSeccomp: boolean): Array<'ignore' | 'inherit' | 'ipc' | 'pipe'> {
+  return withSeccomp ? [...WORKER_STDIO, 'pipe'] : [...WORKER_STDIO];
+}
 
 /**
  * Start a real, minimal sandbox of the shape the worker uses. A binary-exists check is not enough: containers with the
