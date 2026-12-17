@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
+  ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
@@ -174,13 +174,21 @@ describe.runIf(process.platform === 'darwin' && existsSync(SANDBOX_EXEC))('enfor
         write: t(() => fs.writeFileSync(${JSON.stringify(config)}, '{"pluginSandbox":"off"}')),
         replace: t(() => { fs.writeFileSync(${JSON.stringify(config + '.tmp')}, '{}'); fs.renameSync(${JSON.stringify(config + '.tmp')}, ${JSON.stringify(config)}); })
       }));`;
-    const profile = buildPluginWorkerProfile({ pluginRoot, dataDir, homeDir: home, execPath: process.execPath, readRoots: [], denyReadRoots: [serverData] });
+    const profile = buildPluginWorkerProfile({ pluginRoot, dataDir, homeDir: home, execPath: process.execPath, readRoots: [], denyReadRoots: resolveSandboxDenyRoots({ ZCC_DATA_DIR: serverData }, home) });
     const run = spawnSync(SANDBOX_EXEC, ['-p', profile, process.execPath, '-e', script], { encoding: 'utf8' });
     try {
       expect(run.status, run.stderr).toBe(0);
       expect(JSON.parse(run.stdout.trim().split('\n').at(-1)!)).toEqual({ read: 'EPERM', write: 'EPERM', replace: 'EPERM' });
       expect(readFileSync(config, 'utf8')).toBe('{"pluginSandbox":"enforce"}');
     } finally { rmSync(serverData, { recursive: true, force: true }); }
+  });
+
+  it('production deny roots include the config dir with and without the env overrides', () => {
+    expect(resolveSandboxDenyRoots({}, '/h')).toEqual([join('/h', '.zcc')]);
+    expect(resolveSandboxDenyRoots({ ZCC_DATA_DIR: '/d' }, '/h')).toEqual(['/d']);
+    expect(resolveSandboxDenyRoots({ ZCC_DATA_DIR: '/d', ZCC_CENTER_DIR: '/c' }, '/h')).toEqual(['/d', '/c']);
+    expect(resolveSandboxDenyRoots({ ZCC_CENTER_DIR: '/c' }, '/h')).toEqual(['/c']);
+    expect(resolveSandboxDenyRoots({ ZCC_DATA_DIR: '  ' }, '/h')).toEqual([join('/h', '.zcc')]);
   });
 
   it('does not deny anything without the wrapper', () => {

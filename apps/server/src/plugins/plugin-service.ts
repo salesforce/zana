@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { scanPluginFiles } from './plugin-file-scan.js';
 import { createIsolatedPluginRuntime } from './isolated-plugin-runtime.js';
 import { formatFinding, scanPluginSource, undeclaredFindings } from './plugin-source-scan.js';
-import { declaresSandboxGrants, describeSandboxAccess, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
+import { declaresSandboxGrants, describeSandboxAccess, resolveSandboxDenyRoots, resolveSandboxGrants, type PluginSandboxState } from './plugin-sandbox.js';
 import { canonicalPluginPath, createPluginActivationStore, type PluginActivationJournal } from './plugin-activation-store.js';
 import { marketplaceInstallSpec, type MarketplaceEntry } from './marketplace.js';
 import {
@@ -2669,7 +2669,7 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
         extra = manifest.extra;
         projectTab = manifest.projectTab;
         peers = manifest.peers;
-        if (manifest.sandbox) sandboxAccess = describeSandboxAccess(manifest.sandbox, sandboxDenyRoots());
+        if (manifest.sandbox) sandboxAccess = describeSandboxAccess(manifest.sandbox, resolveSandboxDenyRoots());
         if (manifest.toolPolicy === true) toolPolicyTimeoutMs = manifest.toolPolicyTimeoutMs;
         mcpServers = manifest.mcpServers.map((server) => ({
           name: server.name,
@@ -2930,9 +2930,8 @@ export function createPluginService(opts: PluginServiceOptions): PluginService {
   const legacyEnvFor = (row: { sourceKind?: string }) => opts.getAppConfig?.().pluginLegacyEnv === true && row.sourceKind !== 'builtin';
   // H7 S2: dev and e2e harness only. The state is kept per plugin and published on the app snapshot.
   const sandboxStates = new Map<string, PluginSandboxState>();
-  const sandboxDenyRoots = () => [process.env.ZCC_DATA_DIR, process.env.ZCC_CENTER_DIR].filter((value): value is string => typeof value === 'string' && value !== '');
   const sandboxFor = (row: { id: string; rootDir: string }, declared?: PluginSandboxGrants) => {
-    const denyReadRoots = sandboxDenyRoots();
+    const denyReadRoots = resolveSandboxDenyRoots();
     return {
       enforce: opts.getAppConfig?.().pluginSandbox === 'enforce',
       spec: {
