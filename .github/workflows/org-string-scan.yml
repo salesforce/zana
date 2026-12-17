@@ -74,7 +74,9 @@ jobs:
   # Never skipped (no job-level `if`, and `always()` so a skipped or failed `scan` still runs it).
   # Same-repo PRs: passes only when the scan job passed. Fork PRs cannot be scanned here (no secret):
   # it waits for the check run "Org string scan (fork result)" that org-string-scan-fork.yml posts for
-  # this head commit, and passes or fails with it. No result within the wait fails (closed). The wait
+  # this head commit and the same pull_request event (external_id = the event's updated_at, so a result
+  # from an earlier event on the same commit, e.g. before a close and reopen, is ignored), and passes
+  # or fails with it. No result within the wait fails (closed). The wait
   # is inline, not a checked-out script: a fork's merge ref must not supply code to this job.
   required:
     name: Org string scan (required)
@@ -100,7 +102,7 @@ jobs:
           while :; do
             conclusion="$(gh api -X GET "repos/${REPO}/commits/${HEAD_SHA}/check-runs" \
               -f check_name="Org string scan (fork result)" -f per_page=100 \
-              --jq '[.check_runs[] | select(.app.slug == "github-actions" and .status == "completed")] | sort_by(.completed_at) | last | .conclusion // empty')" || conclusion=""
+              --jq '[.check_runs[] | select(.app.slug == "github-actions" and .status == "completed" and .external_id == env.EVENT_KEY)] | sort_by(.completed_at) | last | .conclusion // empty')" || conclusion=""
             case "${conclusion}" in
               success) echo "Fork scan passed."; exit 0 ;;
               "") ;;
@@ -117,4 +119,6 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Same value the handoff workflow gets from the same event: pairs this run with its own scan.
+          EVENT_KEY: ${{ github.event.pull_request.updated_at }}
           SCAN_RESULT: ${{ needs.scan.result }}

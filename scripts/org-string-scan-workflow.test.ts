@@ -90,6 +90,7 @@ describe('org-string-scan PR workflow: the required check is a job that owns its
     expect(job.steps.some((s) => s.uses?.startsWith('actions/checkout'))).toBe(false);
     expect(JSON.stringify(job)).not.toContain('secrets.');
     expect(job.steps[0].env?.SCAN_RESULT).toBe('${{ needs.scan.result }}');
+    expect(job.steps[0].env?.EVENT_KEY).toBe('${{ github.event.pull_request.updated_at }}');
     expect(job.steps[0].env?.HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
     expect(job.permissions).toEqual({ checks: 'read' });
     expect(job['timeout-minutes']).toBeGreaterThan(20);
@@ -128,6 +129,22 @@ describe('org-string-scan PR workflow: the required check is a job that owns its
       const r = sh('fork/r', 'skipped', 'success');
       expect(r.calls).toContain(`repos/o/r/commits/${'a'.repeat(40)}/check-runs`);
       expect(r.calls).toContain('check_name=Org string scan (fork result)');
+    });
+
+    it('fork: only a result of this event counts; an earlier failure on the same commit is ignored', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'req3-'));
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\nwhile [ "$1" != --jq ]; do shift; done\nprintf '%s' "$STUB_JSON" | jq -r "$2"\n`);
+      chmodSync(join(dir, 'gh'), 0o755);
+      const runs3 = (checks: unknown[]) => spawnSync('bash', ['-c', script], {
+        env: { PATH: `${dir}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin`, HEAD_REPO: 'f/r', REPO: 'o/r', SCAN_RESULT: 'skipped', HEAD_SHA: 'a'.repeat(40), EVENT_KEY: 'NEW', POLL_SECONDS: '0', WAIT_SECONDS: '0', STUB_JSON: JSON.stringify({ check_runs: checks }) },
+        encoding: 'utf8',
+      });
+      const c = (conclusion: string, external_id: string, completed_at: string) => ({ app: { slug: 'github-actions' }, status: 'completed', conclusion, external_id, completed_at });
+      expect(runs3([c('failure', 'OLD', '2026-01-01T00:00:00Z')]).status).toBe(1);
+      expect(runs3([c('failure', 'OLD', '2026-01-01T00:00:00Z')]).stderr).toContain('No fork scan result arrived in time');
+      expect(runs3([c('failure', 'OLD', '2026-01-01T00:00:00Z'), c('success', 'NEW', '2026-01-02T00:00:00Z')]).status).toBe(0);
+      expect(runs3([c('success', 'OLD', '2026-01-01T00:00:00Z'), c('failure', 'NEW', '2026-01-02T00:00:00Z')]).status).toBe(1);
+      expect(runs3([{ ...c('success', 'NEW', '2026-01-02T00:00:00Z'), app: { slug: 'other' } }]).status).toBe(1);
     });
 
     it('fork: no result within the wait fails closed', () => {
@@ -200,6 +217,14 @@ describe('org-string-scan dispatch workflow: the Dependabot sync scan is itself 
 
   it('queues a second dispatch for the same head instead of cancelling a scan', () => {
     expect(dispatchText).toMatch(/cancel-in-progress: false/);
+  });
+});
+
+describe('org-string-scan handoff carries the event key', () => {
+  it('records updatedAt, and the fork scan validates it and passes it as the external id', () => {
+    expect(runs(handoff.jobs['fork-handoff'])).toContain('"updatedAt":"%s"');
+    expect(handoff.jobs['fork-handoff'].steps[0].env?.UPDATED_AT).toBe('${{ github.event.pull_request.updated_at }}');
+    expect(runs(fork.jobs['scan-fork'])).toContain('.updatedAt');
   });
 });
 
@@ -380,7 +405,7 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behavio
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\n`);
     chmodSync(join(dir, 'gh'), 0o755);
     const script = fileURLToPath(new URL('./org-string-scan-report.sh', import.meta.url));
-    const r = spawnSync('bash', [script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: 'o/r', VERIFY_DELAY_SECONDS: '0', ...env }, encoding: 'utf8' });
+    const r = spawnSync('bash', [script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: 'o/r', ...env }, encoding: 'utf8' });
     let calls = '';
     try { calls = readFileSync(log, 'utf8'); } catch { /* gh never ran */ }
     return { status: r.status, calls, stderr: r.stderr };
@@ -395,12 +420,14 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behavio
     expect(r.calls).toContain('conclusion=success');
   });
 
-  it('posts under CHECK_NAME when set, and the fork workflow uses the non-required fork result name without verification', () => {
+  it('posts under CHECK_NAME and EXTERNAL_ID when set; the fork workflow uses the non-required fork result name', () => {
     const r = run({ GH_TOKEN: 't', HEAD_SHA: sha, RESULT: 'success', CHECK_NAME: 'Org string scan (fork result)' });
     expect(r.calls).toContain('name=Org string scan (fork result)');
+    expect(run({ GH_TOKEN: 't', HEAD_SHA: sha, RESULT: 'success', EXTERNAL_ID: '2026-01-02T03:04:05Z' }).calls).toContain('external_id=2026-01-02T03:04:05Z');
+    expect(r.calls).not.toContain('external_id');
     const report = fork.jobs['scan-fork'].steps.find((s) => s.run?.includes('org-string-scan-report.sh'));
     expect(report?.env?.CHECK_NAME).toBe('Org string scan (fork result)');
-    expect(report?.env?.VERIFY_ATTEMPTS).toBe('0');
+    expect(report?.env?.EXTERNAL_ID).toBe('${{ steps.pr.outputs.event }}');
   });
 
   it.each(['failure', '', 'cancelled'])('posts a failing check run and exits 1 for result %j', (result) => {
@@ -413,76 +440,6 @@ describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh behavio
     expect(run({ GH_TOKEN: '', HEAD_SHA: sha, RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
     expect(run({ GH_TOKEN: 't', HEAD_SHA: 'abc', RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
     expect(run({ GH_TOKEN: 't', HEAD_SHA: `${sha};x`, RESULT: 'success' })).toMatchObject({ status: 1, calls: '' });
-  });
-});
-
-// A gh stub that answers the verification calls: `states` lists, per GraphQL call, what the PR
-// rollup reports for the check ("ok" | "missing" | "moved"); the last entry repeats.
-describe.skipIf(process.platform === 'win32')('org-string-scan-report.sh merge-box verification', () => {
-  const sha = 'a'.repeat(40);
-  const run = (states: string[], env: Record<string, string> = {}, prs: string[] = ['7']) => {
-    const dir = mkdtempSync(join(tmpdir(), 'osv-'));
-    const log = join(dir, 'gh.log');
-    writeFileSync(join(dir, 'states'), states.join('\n') + '\n');
-    writeFileSync(join(dir, 'prs'), prs.join('\n') + '\n');
-    writeFileSync(join(dir, 'gh'), [
-      '#!/bin/sh',
-      `printf '%s\\n' "$*" >> "${log}"`,
-      'case "$*" in',
-      `  *"/pulls"*) n=$(grep -c '/pulls' "${log}"); line=$(sed -n "\${n}p" "${join(dir, 'prs')}"); [ -n "$line" ] || line=$(tail -n 1 "${join(dir, 'prs')}"); printf '%s\\n' "$line" ;;`,
-      '  *graphql*)',
-      `    n=$(grep -c graphql "${log}"); line=$(sed -n "\${n}p" "${join(dir, 'states')}"); [ -n "$line" ] || line=$(tail -n 1 "${join(dir, 'states')}")`,
-      '    printf \'%s\\n\' "$line" ;;',
-      'esac', ''].join('\n'));
-    chmodSync(join(dir, 'gh'), 0o755);
-    const script = fileURLToPath(new URL('./org-string-scan-report.sh', import.meta.url));
-    const r = spawnSync('bash', [script], { env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_REPOSITORY: 'o/r', GH_TOKEN: 't', HEAD_SHA: sha, RESULT: 'success', VERIFY_DELAY_SECONDS: '0', ...env }, encoding: 'utf8' });
-    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    return { status: r.status, posts: calls.filter((c) => c.includes('/check-runs')).length, stderr: r.stderr, queries: calls.filter((c) => c.includes('graphql')).length };
-  };
-
-  it('posts once when the pull request counts the check', () => {
-    expect(run(['ok'])).toMatchObject({ status: 0, posts: 1 });
-  });
-
-  it('reposts when the first result is not counted, then succeeds', () => {
-    expect(run(['missing', 'ok'])).toMatchObject({ status: 0, posts: 2 });
-  });
-
-  it('fails loudly after the attempts when the check is never counted', () => {
-    const r = run(['missing']);
-    expect(r.status).toBe(1);
-    expect(r.posts).toBe(3);
-    expect(r.stderr).toContain('does not count it as required');
-  });
-
-  it('treats a PR that moved to a newer head as verified by that head', () => {
-    expect(run(['moved'])).toMatchObject({ status: 0, posts: 1 });
-  });
-
-  it('does not pass vacuously when no open pull request is linked yet: it warns after the attempts', () => {
-    const r = run(['ok'], {}, ['']);
-    expect(r).toMatchObject({ status: 0, posts: 1, queries: 0 });
-    expect(r.stderr).toContain('::warning::');
-    expect(r.stderr).toContain('could not be verified');
-  });
-
-  it('waits for a lagging commit-to-PR link, then verifies it', () => {
-    expect(run(['ok'], {}, ['', '7'])).toMatchObject({ status: 0, posts: 1, queries: 1 });
-    expect(run(['missing'], {}, ['', '7'])).toMatchObject({ status: 1 });
-  });
-
-  it('reads the check by name, per check suite, so it cannot fall off a 100-context page', () => {
-    expect(reportScript).toContain('checkRuns(first:100,filterBy:{checkName:"Org string scan (required)"})');
-    expect(reportScript).not.toContain('contexts(first:100)');
-  });
-
-  it('skips verification when VERIFY_ATTEMPTS is 0', () => {
-    expect(run(['missing'], { VERIFY_ATTEMPTS: '0' })).toMatchObject({ status: 0, posts: 1 });
-  });
-
-  it('still exits 1 for a failing scan even once the failure is registered', () => {
-    expect(run(['ok'], { RESULT: 'failure' })).toMatchObject({ status: 1, posts: 1 });
   });
 });
 

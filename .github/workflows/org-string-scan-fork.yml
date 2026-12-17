@@ -14,7 +14,9 @@ name: Org string scan (fork PRs)
 # org-string-scan-handoff.yml, not by the PR workflow, because the PR workflow's required job is
 # still running (waiting for this result) when the handoff finishes. A fork PR awaiting approval
 # has no result, so the required job never starts and the PR stays blocked. If the fork scan job
-# breaks after the handoff it posts a failing result. If the handoff artifact is gone (expired, or a
+# breaks after the handoff it posts a failing result. The result carries the PR event's updated_at as
+# its external_id, so the required job only accepts the result of its own event, not an earlier one on
+# the same commit (closing and reopening a PR keeps the head sha but changes updated_at). If the handoff artifact is gone (expired, or a
 # rerun of an old run), the job posts nothing: the required job times out and fails, so a fresh scan
 # is needed. A missing handoff is not a scan result, so it never overwrites one.
 #
@@ -95,6 +97,7 @@ jobs:
           [ "$(wc -c < "${file}")" -lt 512 ] || { echo "handoff too large" >&2; exit 1; }
           number="$(jq -er '.number | select(type == "number" and . == floor and . > 0) | tostring' "${file}")"
           sha="$(jq -er '.headSha | select(test("^[0-9a-f]{40}$"))' "${file}")"
+          event="$(jq -er '.updatedAt | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))' "${file}")"
           [ "${sha}" = "${RUN_HEAD_SHA}" ] || { echo "handoff does not match the triggering run" >&2; exit 1; }
           base_ref="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq .base.ref)"
           git check-ref-format --branch "${base_ref}" >/dev/null
@@ -106,6 +109,7 @@ jobs:
             exit 0
           fi
           echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          echo "event=${event}" >> "${GITHUB_OUTPUT}"
           echo "range=$(git merge-base refs/org-scan/base refs/org-scan/pr)..${sha}" >> "${GITHUB_OUTPUT}"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -141,5 +145,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.scan.outputs.result }}
           CHECK_NAME: Org string scan (fork result)
-          VERIFY_ATTEMPTS: "0"
+          EXTERNAL_ID: ${{ steps.pr.outputs.event }}
           HEAD_SHA: ${{ steps.pr.outputs.sha || github.event.workflow_run.head_sha }}

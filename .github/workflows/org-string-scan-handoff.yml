@@ -30,10 +30,11 @@ jobs:
         run: |
           set -eu
           mkdir handoff
-          printf '{"number":%s,"headSha":"%s"}\n' "${PR_NUMBER}" "${HEAD_SHA}" > handoff/pr.json
+          printf '{"number":%s,"headSha":"%s","updatedAt":"%s"}\n' "${PR_NUMBER}" "${HEAD_SHA}" "${UPDATED_AT}" > handoff/pr.json
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          UPDATED_AT: ${{ github.event.pull_request.updated_at }}
       - uses: actions/upload-artifact@v7
         with:
           name: org-string-scan-handoff
