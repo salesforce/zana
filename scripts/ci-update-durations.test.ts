@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { FLOOR_MS, findReports, mergeDurations, updateDurationsFile } from './ci-update-durations.mjs';
+import { FLOOR_MS, findReports, mergeDurations, parseArgs, rebase, refresh, updateDurationsFile } from './ci-update-durations.mjs';
 
 const file = (name: string, status: string, span: number, tests: number[] = []) => ({
   name, status, startTime: 1000, endTime: 1000 + span, assertionResults: tests.map(duration => ({ duration }))
@@ -64,4 +64,35 @@ it('exits non-zero with usage on bad arguments and when no reports exist', () =>
   const result = run('--run', '123', empty);
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('no test-results.json');
+});
+
+it('parses --run and the report directory, rejecting anything else', () => {
+  expect(parseArgs(['--run', '42', '/tmp/x'])).toEqual({ runId: '42', dir: '/tmp/x' });
+  expect(parseArgs(['/tmp/x', '--run', '42'])).toEqual({ runId: '42', dir: '/tmp/x' });
+  for (const bad of [[], ['/tmp/x'], ['--run', '42'], ['--run', 'abc', '/tmp/x'], ['--run', '4 2', '/tmp/x']]) expect(parseArgs(bad)).toBeNull();
+});
+
+it('rebases CI runner paths onto the checkout and leaves unknown paths alone', () => {
+  expect(rebase('/r/apps/app/a.test.ts', '/r')).toBe('/r/apps/app/a.test.ts');
+  expect(rebase('/home/runner/work/zana/zana/apps/app/a.test.ts', '/r')).toBe('/r/apps/app/a.test.ts');
+  expect(rebase('/home/runner/work/zana/zana/plugins/x/b.test.ts', '/r')).toBe('/r/plugins/x/b.test.ts');
+  expect(rebase('/somewhere/else/c.test.ts', '/r')).toBe('/somewhere/else/c.test.ts');
+});
+
+it('refreshes a durations file from shard reports and refuses an empty directory', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'durations-refresh-'));
+  dirs.push(dir);
+  const target = join(dir, 'durations.json');
+  writeFileSync(target, JSON.stringify({ source: 'old', e2e: { 'e2e/a.spec.ts': 1 }, unit: { 'stale.test.ts': 9 } }));
+  expect(() => refresh({ dir, runId: '9', root: '/r', target, date: '2026-12-17' })).toThrow('no test-results.json');
+  mkdirSync(join(dir, 'root-1'));
+  writeFileSync(join(dir, 'root-1', 'test-results.json'), JSON.stringify({ testResults: [
+    file('/home/runner/work/zana/zana/apps/a.test.ts', 'passed', 4000),
+    file('/home/runner/work/zana/zana/apps/b.test.ts', 'failed', 4000)
+  ] }));
+  writeFileSync(join(dir, 'root-1', 'ignored.json'), '{}');
+  expect(refresh({ dir, runId: '9', root: '/r', target, date: '2026-12-17' })).toEqual({ files: 1, reports: 1 });
+  const written = JSON.parse(readFileSync(target, 'utf8'));
+  expect(written).toMatchObject({ e2e: { 'e2e/a.spec.ts': 1 }, unit: { 'apps/a.test.ts': 4000 } });
+  expect(written.source).toContain('run 9, 2026-12-17');
 });

@@ -60,37 +60,55 @@ export function updateDurationsFile(existing, unit, runId, date) {
   };
 }
 
-function main(argv) {
-  const args = argv.slice(2);
+/** @returns {{runId: string, dir: string} | null} */
+export function parseArgs(argv) {
+  const args = [...argv];
   const runIndex = args.indexOf('--run');
   const runId = runIndex === -1 ? null : args.splice(runIndex, 2)[1];
   const dir = args[0];
-  if (!runId || !/^\d+$/.test(runId) || !dir) {
-    console.error('usage: ci-update-durations.mjs --run <actions-run-id> <dir-with-test-results>');
-    process.exit(2);
-  }
-  const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-  const reports = findReports(dir).map(path => JSON.parse(readFileSync(path, 'utf8')));
-  if (reports.length === 0) {
-    console.error(`no test-results.json found under ${dir}`);
-    process.exit(1);
-  }
-  // Report paths are absolute on the CI runner; rebase them onto this checkout.
-  const rebased = reports.map(report => ({
-    testResults: (report.testResults ?? []).map(file => ({ ...file, name: rebase(file.name, root) }))
-  }));
-  const target = join(root, 'scripts', 'ci-test-durations.json');
-  const next = updateDurationsFile(JSON.parse(readFileSync(target, 'utf8')), mergeDurations(rebased, root), runId, new Date().toISOString().slice(0, 10));
-  writeFileSync(target, `${JSON.stringify(next, null, 2)}\n`);
-  console.log(`wrote ${Object.keys(next.unit).length} unit durations from ${reports.length} report(s)`);
+  return runId && /^\d+$/.test(runId) && dir ? { runId, dir } : null;
 }
 
 /** CI checkouts live under .../<repo>/; keep the repo-relative tail. */
-function rebase(name, root) {
+export function rebase(name, root) {
   if (name.startsWith(root)) return name;
   const marker = ['/apps/', '/packages/', '/plugins/', '/scripts/', '/website/', '/e2e/', '/extensions/', '/services/', '/marketplace/']
     .map(part => name.indexOf(part)).filter(i => i >= 0).sort((a, b) => a - b)[0];
   return marker === undefined ? name : join(root, name.slice(marker));
 }
 
+/**
+ * Read every report under dir and rewrite the durations file at target.
+ * @returns {{files: number, reports: number}}
+ */
+export function refresh({ dir, runId, root, target, date }) {
+  const reports = findReports(dir).map(path => JSON.parse(readFileSync(path, 'utf8')));
+  if (reports.length === 0) throw new Error(`no test-results.json found under ${dir}`);
+  // Report paths are absolute on the CI runner; rebase them onto this checkout.
+  const rebased = reports.map(report => ({
+    testResults: (report.testResults ?? []).map(file => ({ ...file, name: rebase(file.name, root) }))
+  }));
+  const next = updateDurationsFile(JSON.parse(readFileSync(target, 'utf8')), mergeDurations(rebased, root), runId, date);
+  writeFileSync(target, `${JSON.stringify(next, null, 2)}\n`);
+  return { files: Object.keys(next.unit).length, reports: reports.length };
+}
+
+/* c8 ignore start -- thin CLI wrapper, exercised through spawnSync in the test */
+function main(argv) {
+  const parsed = parseArgs(argv.slice(2));
+  if (!parsed) {
+    console.error('usage: ci-update-durations.mjs --run <actions-run-id> <dir-with-test-results>');
+    process.exit(2);
+  }
+  const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+  try {
+    const { files, reports } = refresh({ ...parsed, root, target: join(root, 'scripts', 'ci-test-durations.json'), date: new Date().toISOString().slice(0, 10) });
+    console.log(`wrote ${files} unit durations from ${reports} report(s)`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv);
+/* c8 ignore stop */
