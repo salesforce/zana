@@ -106,6 +106,18 @@ describe('invokeHostPreviewFileTool', () => {
     );
   });
 
+  it('forwards a Changes view request and rejects unknown views', () => {
+    vi.mocked(openThreadFilePreview).mockReturnValue({
+      delivered: 1, path: 'src/a.ts', source: 'workspace', threadId: 'thr-1', projectId: 'proj-1'
+    });
+    const ok = invokeHostPreviewFileTool({} as never, { threadId: 'thr-1', projectId: 'proj-1', input: { path: 'src/a.ts', view: 'changes' } });
+    expect(ok.success).toBe(true);
+    expect(vi.mocked(openThreadFilePreview).mock.lastCall?.[1]).toMatchObject({ path: 'src/a.ts', view: 'changes' });
+    const bad = invokeHostPreviewFileTool({} as never, { threadId: 'thr-1', projectId: 'proj-1', input: { path: 'src/a.ts', view: 'diff' } });
+    expect(bad.success).toBe(false);
+    expect(bad.contentItems[0]?.text).toContain("view must be 'file' or 'changes'");
+  });
+
   it('errors when no app window is connected', () => {
     vi.mocked(openThreadFilePreview).mockReturnValue({
       delivered: 0,

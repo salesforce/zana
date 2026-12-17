@@ -20,6 +20,8 @@ import {
   restoreSecondaryPanel,
   secondaryPanelStatesEqual,
   selectPinnedView,
+  openChangesView,
+  closeChangesView,
   setSecondaryPanelWidth,
   storageKeyForThread,
   toggleSecondaryPanelMaximized,
@@ -129,10 +131,34 @@ describe('thread secondary panel state', () => {
     });
   });
 
+  it('keeps the Changes view closed until it is opened, and closable afterwards', () => {
+    const empty = emptySecondaryPanelState();
+    expect(empty.changesOpen).toBeUndefined();
+    expect(parseSecondaryPanelState({ version: 1, activeId: 'info', tabs: [] }).changesOpen).toBeUndefined();
+    const opened = openChangesView(empty);
+    expect(opened).toMatchObject({ isOpen: true, activeId: 'diff', changesOpen: true });
+    expect(openChangesView(opened)).toBe(opened);
+    expect(parseSecondaryPanelState(opened).changesOpen).toBe(true);
+    const closed = closeChangesView(opened);
+    expect(closed.changesOpen).toBeUndefined();
+    expect(closed.activeId).toBe(INFO_PIN_ID);
+    expect(closeChangesView(closed)).toBe(closed);
+    const browsing = addClosableTab(opened, { kind: 'browser', title: 'Browser', url: '' });
+    const closedBehind = closeChangesView(browsing);
+    expect(closedBehind.activeId).toBe(browsing.activeId);
+    expect(closedBehind.changesOpen).toBeUndefined();
+  });
+
+  it('keeps Changes open for panels saved while it was the active view', () => {
+    expect(parseSecondaryPanelState({ version: 1, isOpen: true, activeId: 'diff', tabs: [] }))
+      .toMatchObject({ activeId: 'diff', changesOpen: true });
+  });
+
   it('selects the Diff pin and opens the panel', () => {
     const next = selectPinnedView(emptySecondaryPanelState(), 'diff');
     expect(next.isOpen).toBe(true);
     expect(next.activeId).toBe('diff');
+    expect(next.changesOpen).toBe(true);
   });
 
   it('returns the same state when the pin is already active and open', () => {

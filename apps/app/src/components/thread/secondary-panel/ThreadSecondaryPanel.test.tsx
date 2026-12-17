@@ -17,6 +17,29 @@ afterEach(() => {
 });
 
 describe('ThreadSecondaryPanel chrome', () => {
+  it('offers Changes from the add menu while closed and closes it from its tab or the actions menu', () => {
+    const dock = { side: 'right' as const, onMove: noop, onDragStart: noop, onDragEnd: noop, onDrop: noop, onDragOver: noop };
+    const onOpenDiff = vi.fn();
+    const onCloseDiff = vi.fn();
+    const props = { onSelectInfo: noop, onSelectDiff: noop, onNewTab: noop, onCloseTab: noop, onAddTool: noop,
+      onActivateTab: noop, onToggleMaximized: noop, onHide: noop, onResize: noop, onOpenDiff, onCloseDiff, dock };
+    const closed = openSecondaryPanel(emptySecondaryPanelState());
+    const view = render(<ThreadSecondaryPanel {...props} state={closed} showDiffPin={false}>Body</ThreadSecondaryPanel>);
+    expect(screen.queryByTestId('thread-diff-pin')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add tool to right panel' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Changes' }));
+    expect(onOpenDiff).toHaveBeenCalledOnce();
+    const opened = selectPinnedView(closed, 'diff');
+    view.rerender(<ThreadSecondaryPanel {...props} state={opened} showDiffPin>Body</ThreadSecondaryPanel>);
+    fireEvent.click(screen.getByRole('button', { name: 'Add tool to right panel' }));
+    expect(screen.queryByRole('menuitem', { name: 'Changes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add tool to right panel' }));
+    fireEvent.click(screen.getByTestId('thread-diff-pin-close'));
+    expect(onCloseDiff).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Right panel actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close Changes' }));
+    expect(onCloseDiff).toHaveBeenCalledTimes(2);
+  });
   it('keeps native content mounted across Basic switches and hides unsupported tool controls', () => {
     const onOpenAdvanced = vi.fn();
     const state = { ...openSecondaryPanel(emptySecondaryPanelState()), activeId: 'shell', tabs: [

@@ -1844,7 +1844,8 @@ export async function handleProductHttp(
             split: parsed.data.split,
             source: parsed.data.file.source,
             path: parsed.data.file.path,
-            lineNumber: parsed.data.file.lineNumber
+            lineNumber: parsed.data.file.lineNumber,
+            view: parsed.data.file.view
           });
           sendJson(response, 200, {
             delivered: opened.delivered,

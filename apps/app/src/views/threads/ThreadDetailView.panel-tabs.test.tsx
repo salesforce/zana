@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach,expect,it,vi } from 'vitest';
 import type { BotReplySource } from '../../components/thread/secondary-panel/BotReplyDraft.js';
 import { buildOptimisticUserTimelineRow } from '../../components/thread/timeline/optimistic-timeline-row.js';
-const h=vi.hoisted(() => ({botHome:false,primaryAssistant:false,botSend:vi.fn(),openBotReply:null as ((id: string | undefined, title: string, source?: BotReplySource) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),close:vi.fn(),closeTab:vi.fn(async () => {}),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
+const h=vi.hoisted(() => ({botHome:false,primaryAssistant:false,botSend:vi.fn(),openBotReply:null as ((id: string | undefined, title: string, source?: BotReplySource) => void) | null,resolveBotReply:vi.fn(),patchTab:vi.fn(),close:vi.fn(),closeTab:vi.fn(async () => {}),event:(_:any) => {},updated:(_:any) => {},reconnect:() => {},off:vi.fn(),get:vi.fn(),createTerminal:vi.fn(),addTab:vi.fn(),selectPin:vi.fn(),closeChanges:vi.fn(),panelProps:null as any,bottomProps:null as any,diffProps:null as any,newTabProps:null as any,browserProps:[] as any[],activateTab:vi.fn(),setTabState:vi.fn(),dockEnabled:false,basicCompact:false,compact:false,open:vi.fn(),timeline:vi.fn(),upsert:vi.fn(),state:{tabs:[] as any[],isOpen:true,isMaximized:false,activeId:'info' as string | null,widthPx:320}}));
 vi.mock('../../hooks/useHosts.js', () => ({ useHosts: () => [] }));
 vi.mock('../../lib/product-client.js',() => ({product:{environments:{status:vi.fn(async () => ({branchName:null})),pullRequest:vi.fn(async () => ({pullRequest:null}))},terminals:{create:h.createTerminal},threads:{get:h.get,timeline:h.timeline,onEvent:(fn:any) => {h.event=fn;return h.off;},onUpdated:(fn:any) => {h.updated=fn;return h.off;}}}}));
 vi.mock('../../lib/product-ws.js',() => ({subscribeProductReconnect:(fn:any) => {h.reconnect=fn;return h.off;}}));
@@ -14,7 +14,7 @@ vi.mock('../../hooks/useRouteState.js',() => ({useRouteState:() => ({threadId:'a
 vi.mock('../../hooks/useBasicPanelLayout.js', () => ({useBasicPanelLayout: (_ref:any, basic:boolean) => basic && h.basicCompact}));
 vi.mock('../../hooks/useCompactLayout.js',() => ({useCompactLayout:() => h.compact}));
 vi.mock('../../components/useMobileThreadTitleTarget.js',() => ({useMobileThreadTitleTarget:() => null,useMobileThreadActionsTarget:() => null,useMobileThreadControlsTarget:() => null}));
-vi.mock('../../components/thread/secondary-panel/useThreadSecondaryPanel.js',() => ({useThreadSecondaryPanel:() => ({state:h.state,open:h.open,close:h.close,closeTab:h.closeTab,addTab:h.addTab,selectPin:h.selectPin,activateTab:h.activateTab,patchTab:h.patchTab,setTabState:h.setTabState})}));
+vi.mock('../../components/thread/secondary-panel/useThreadSecondaryPanel.js',() => ({useThreadSecondaryPanel:() => ({state:h.state,open:h.open,close:h.close,closeTab:h.closeTab,addTab:h.addTab,selectPin:h.selectPin,closeChanges:h.closeChanges,activateTab:h.activateTab,patchTab:h.patchTab,setTabState:h.setTabState})}));
 vi.mock('../../components/thread/secondary-panel/ThreadSecondaryPanel.js',() => ({ThreadSecondaryPanel:(props:any) => { if (props.dock?.side !== 'bottom') h.panelProps=props; else h.bottomProps=props; return <aside data-testid="secondary-panel">{props.children}</aside>; }}));
 vi.mock('../../components/thread/secondary-panel/BrowserTabDeck.js',() => ({BrowserTabDeck:(props:any) => {h.browserProps.push(props);return null;}}));
 vi.mock('../../components/thread/secondary-panel/useInAppBrowserPanel.js',() => ({useInAppBrowserPanel:() => {}}));
@@ -164,9 +164,27 @@ it('quick-add appends tools to the chosen dock and reports terminal creation fai
   expect(h.addTab).toHaveBeenCalledTimes(added);
 });
 
-it('moves pinned views between panes and keeps independent selections without closable tool tabs', async () => {
+it('hides Changes until it is opened, then lets it close again', async () => {
   h.dockEnabled = true;
   h.state = { tabs: [], isOpen: true, isMaximized: false, activeId: 'info', widthPx: 320 };
+  h.get.mockResolvedValue({ thread: { id: 'a', title: 'Closed changes', status: 'idle', createdAt: 1, projectId: 'p', hostId: 'host', environmentId: 'env' } });
+  h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
+  const content = () => <MemoryRouter><ThreadDetail threadId="a"/></MemoryRouter>;
+  const view = render(content());
+  await waitFor(() => expect(h.panelProps.onOpenDiff).toBeTypeOf('function'));
+  expect(h.panelProps.showDiffPin).toBe(false);
+  act(() => h.panelProps.onOpenDiff());
+  expect(h.selectPin).toHaveBeenLastCalledWith('diff');
+  h.state = { ...h.state, activeId: 'diff', changesOpen: true } as typeof h.state;
+  view.rerender(content());
+  expect(h.panelProps.showDiffPin).toBe(true);
+  act(() => h.panelProps.onCloseDiff());
+  expect(h.closeChanges).toHaveBeenCalled();
+});
+
+it('moves pinned views between panes and keeps independent selections without closable tool tabs', async () => {
+  h.dockEnabled = true;
+  h.state = { tabs: [], isOpen: true, isMaximized: false, activeId: 'info', widthPx: 320, changesOpen: true } as typeof h.state;
   h.get.mockResolvedValue({ thread: { id: 'a', title: 'Pinned tabs', status: 'idle', createdAt: 1, projectId: 'p', hostId: 'host', environmentId: 'env' } });
   h.timeline.mockResolvedValue({ rows: [], maxSeq: 0, status: 'idle' });
   const content = () => <MemoryRouter><ThreadDetail threadId="a"/></MemoryRouter>;
@@ -184,6 +202,7 @@ it('moves pinned views between panes and keeps independent selections without cl
   expect(h.panelProps.state.activeId).toBe('diff');
   expect(h.bottomProps.state.activeId).toBe('info');
   act(() => h.diffProps.onClose());
+  expect(h.closeChanges).toHaveBeenCalledTimes(1);
   expect(h.bottomProps.state.activeId).toBe('info');
   expect(h.panelProps.state.activeId).toBe('diff');
   act(() => h.bottomProps.dock.onToggleCollapsed());

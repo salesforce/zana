@@ -10518,13 +10518,13 @@ async function bootstrapNormal() {
     port: readMcpPort(mcpPortFile),
     inboxStore,
     suggestionsStore,
-    previewFile: async ({ threadId, projectId, source, path, lineNumber }) => {
+    previewFile: async ({ threadId, projectId, source, path, lineNumber, view }) => {
       const response = await fetch(new URL(`api/v1/threads/${encodeURIComponent(threadId)}/open`, productServerUrl()), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           projectId,
-          file: { source, path, lineNumber }
+          file: { source, path, lineNumber, ...(view === 'changes' ? { view } : {}) }
         })
       });
       const body = await response.json() as {

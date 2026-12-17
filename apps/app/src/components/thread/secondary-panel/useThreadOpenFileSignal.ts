@@ -6,6 +6,8 @@ export type ThreadOpenFileIntent = {
   source: 'workspace' | 'thread-storage';
   path: string;
   lineNumber: number | null;
+  /** The agent asked for this file's diff in the Changes view. */
+  view?: 'changes';
 };
 
 const pendingByThread = new Map<string, ThreadOpenFileIntent[]>();
@@ -91,7 +93,8 @@ export function parseThreadOpenFilePayload(payload: unknown): {
     file: {
       source: file.source,
       path: file.path,
-      lineNumber: typeof file.lineNumber === 'number' && file.lineNumber > 0 ? file.lineNumber : null
+      lineNumber: typeof file.lineNumber === 'number' && file.lineNumber > 0 ? file.lineNumber : null,
+      ...(file.view === 'changes' && file.source === 'workspace' ? { view: 'changes' as const } : {})
     }
   };
 }
@@ -127,18 +130,27 @@ export function tabFromOpenFile(file: ThreadOpenFileIntent): Omit<ClosableSecond
 export function useThreadOpenFileSignal({
   threadId,
   environmentId,
-  openTab
+  openTab,
+  openChanges
 }: {
   threadId: string | null | undefined;
   environmentId: string | null | undefined;
   openTab: (tab: Omit<ClosableSecondaryTab, 'id'>) => void;
+  /** Opens the Changes view on a file; without it, diff requests preview the file. */
+  openChanges?: (path: string) => void;
 }): void {
   const openTabRef = useRef(openTab);
   openTabRef.current = openTab;
+  const openChangesRef = useRef(openChanges);
+  openChangesRef.current = openChanges;
 
   useEffect(() => {
     if (threadId == null || environmentId === undefined) return;
-    const consume = (file: ThreadOpenFileIntent) => openTabRef.current(tabFromOpenFile(file));
+    const consume = (file: ThreadOpenFileIntent) => {
+      const showChanges = file.view === 'changes' ? openChangesRef.current : undefined;
+      if (showChanges) showChanges(file.path);
+      else openTabRef.current(tabFromOpenFile(file));
+    };
     const consumers = consumersByThread.get(threadId) ?? new Set();
     consumers.add(consume);
     consumersByThread.set(threadId, consumers);

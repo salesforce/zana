@@ -1,5 +1,5 @@
 import { useId, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Bot, ChevronDown, FileText, FolderTree, Globe, Inbox, Puzzle, Search, Terminal } from 'lucide-react';
+import { Bot, ChevronDown, FileText, FolderTree, GitCompare, Globe, Inbox, Puzzle, Search, Terminal } from 'lucide-react';
 import type { JsonValue } from '@zana-ai/zcc-domain/thread-runtime';
 import { resolveIcon } from '../../../lib/resolveIcon.js';
 import './thread-new-tab.css';
@@ -43,6 +43,7 @@ export function ThreadNewTabView({
   onOpenAgent,
   onOpenExplorer,
   onOpenInbox,
+  onOpenChanges,
   onStartTerminal,
   onOpenPlugin,
   onOpenRecent,
@@ -66,6 +67,8 @@ export function ThreadNewTabView({
   onOpenAgent?: () => void;
   onOpenExplorer?: () => void;
   onOpenInbox?: () => void;
+  /** Reopens the workspace Changes view; offered only while a thread has an environment. */
+  onOpenChanges?: () => void;
   onStartTerminal?: () => void;
   onOpenPlugin: (moduleId: string, title: string, options?: OpenPluginOptions) => void;
   onOpenRecent?: (item: ThreadRecentItem) => void;
@@ -85,6 +88,7 @@ export function ThreadNewTabView({
     { id: 'browser', title: 'Open browser', icon: Globe, visible: desktop, run: onOpenBrowser },
     { id: 'explorer', title: 'Open Explorer', icon: FolderTree, visible: allowExplorer, run: onOpenExplorer },
     { id: 'inbox', title: 'Open Inbox', icon: Inbox, visible: allowInbox, run: onOpenInbox },
+    { id: 'changes', title: 'Show changes', icon: GitCompare, visible: Boolean(onOpenChanges), run: onOpenChanges },
     { id: 'terminal', title: 'Start terminal', icon: Terminal, visible: allowSidecarTerminal, run: onStartTerminal }
   ].filter((action) => action.visible && matchesSearch(action.title, 'Essentials'));
   const categories = new Map<string, { title: string; actions: typeof actions }>();
@@ -241,6 +245,7 @@ export function ThreadNewTabPage({
   onOpenAgent,
   onOpenExplorer,
   onOpenInbox,
+  onOpenChanges,
   onStartTerminal,
   onOpenPlugin,
   onOpenRecent,
@@ -258,6 +263,8 @@ export function ThreadNewTabPage({
   onOpenAgent?: () => void;
   onOpenExplorer?: () => void;
   onOpenInbox?: () => void;
+  /** Reopens the workspace Changes view; offered only while a thread has an environment. */
+  onOpenChanges?: () => void;
   onStartTerminal?: () => void;
   onOpenPlugin: (moduleId: string, title: string, options?: OpenPluginOptions) => void;
   onOpenRecent?: (item: ThreadRecentItem) => void;
@@ -378,6 +385,7 @@ export function ThreadNewTabPage({
       onOpenAgent={onOpenAgent}
       onOpenExplorer={onOpenExplorer}
       onOpenInbox={onOpenInbox}
+      onOpenChanges={onOpenChanges}
       onStartTerminal={onStartTerminal}
       onOpenPlugin={handleOpenPlugin}
       onOpenRecent={onOpenRecent}
