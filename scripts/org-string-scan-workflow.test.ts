@@ -268,8 +268,10 @@ describe('org-string-scan required check posted with the workflow token (#1118)'
     const step = sync.slice(sync.indexOf('name: Scan the head commit for org strings'));
     expect(step).toContain('NEW_SHA:-$HEAD_SHA');
     expect(step).toContain("check_name='Org string scan (required)'");
-    expect(step).toContain("'.check_runs | length'");
-    expect(step).not.toContain('conclusion == "success"');
+    // Only a passing result counts: a failed PR-workflow run (missing Dependabot secret) must still be dispatched.
+    expect(step).toContain('select(.conclusion == "success")');
+    // A failed dispatch is not repeated every hour: any earlier dispatch on the head counts.
+    expect(step).toContain('gh run list --repo "$REPO" --workflow org-string-scan-dispatch.yml --commit "$head"');
     expect(step).toMatch(/gh workflow run org-string-scan-dispatch\.yml --repo "\$REPO" --ref "\$BRANCH" -f base_sha="\$BASE_SHA"\n/);
     expect(step.slice(0, step.indexOf('run:'))).not.toMatch(/\bif:/);
     expect(sync).toContain('checks: read');
@@ -464,6 +466,23 @@ describe.skipIf(process.platform === 'win32')('Dependabot sync scan step', () =>
   it.each(['1', '2'])('does not dispatch again when the head already has %s result(s), pass or fail', (count) => {
     const r = runStep(scan, { ...base, NEW_SHA: '' }, count);
     expect(r.status).toBe(0);
-    expect(r.calls).toHaveLength(1);
+    expect(r.calls.some((c) => c.includes('workflow run'))).toBe(false);
+  });
+
+  // A failed result from the PR workflow (for example a missing Dependabot secret) is not a scan by
+  // the Actions secret, so the sync must still dispatch. Only a passing result or a prior dispatch skips.
+  it.each([
+    ['only a failed PR-workflow result and no dispatch', '0', '0', true],
+    ['a passing result', '1', '0', false],
+    ['a prior dispatch of any outcome', '0', '1', false],
+  ])('with %s', (_name, passed, dispatched, shouldDispatch) => {
+    const dir = mkdtempSync(join(tmpdir(), 'step-'));
+    const log = join(dir, 'gh.log');
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in\n*check-runs*) echo ${passed};;\n*"run list"*) echo ${dispatched};;\n*) echo x;;\nesac\n`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    const r = spawnSync('bash', ['-c', scan], { env: { PATH: `${dir}:/usr/bin:/bin`, ...base, NEW_SHA: '' }, encoding: 'utf8' });
+    const calls = readFileSync(log, 'utf8');
+    expect(r.status).toBe(0);
+    expect(calls.includes('workflow run org-string-scan-dispatch.yml')).toBe(shouldDispatch);
   });
 });
