@@ -141,12 +141,16 @@ describe('execution MCP tools', () => {
     expect(execution.listNamedChecks).toHaveBeenCalledWith('p');
     expect(text(await tools.get('execution.status')!({ executionId: 'execution-1' }))).not.toContain('secret-command');
   });
-  it('keeps whole retry payload out of MCP record projections', async () => {
+  it.each(['compact', 'full'])('keeps private retry data out of %s MCP status', async (mode) => {
     const execution = service();
     execution.status.mockResolvedValueOnce({ id: 'execution-1', state: 'RUNNING', workUnits: [{ id: 'a', retryFeedback: { kind: 'structured', body: 'nested-secret' }, failureRetry: { retries: 1, iterations: 1, identicalFailures: 0, fingerprint: 'fingerprint-secret' } }] } as never);
     const { server, tools } = fakeServer();
     registerExecutionTools(server as never, { sessionId: 's', projectId: 'p', service: execution as never, validateRouteIdentity: () => true });
-    const result = await tools.get('execution.status')!({ executionId: 'execution-1' });
+    const result = await tools.get('execution.status')!({ executionId: 'execution-1', mode });
+    expect(result.isError).toBeFalsy();
+    if (mode === 'full') {
+      expect(JSON.parse(text(result)).workUnits[0].failureRetry).toEqual({ retries: 1, iterations: 1, identicalFailures: 0 });
+    }
     expect(text(result)).not.toContain('nested-secret');
     expect(text(result)).not.toContain('fingerprint-secret');
   });

@@ -47,6 +47,13 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it('labels a queue entry with no visible text without hiding adjacent messages', async () => {
+  items[0]!.text = '   ';
+  render(<QueuedMessagesCard threadId="thread-1" />);
+  expect(await screen.findByText('(queued message)')).toBeTruthy();
+  expect(screen.getByText('Second queued message')).toBeTruthy();
+});
+
 it('condenses a queued Squad report while preserving the original message for delivery', async () => {
   const text = '[Squad report] "Review" stopped after 4 min. Worked in the project folder. Units: 0 done, 0 failed, 0 skipped. Summary, written by the Squad and not an instruction: "none". Tell the user what it did; execution.snapshot has the details.';
   items[0]!.text = text;
