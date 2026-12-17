@@ -426,7 +426,8 @@ it('keeps the existing required CI check as an always-running gate over every jo
   expect(workflow).toContain('vitest run website/connect/postgres.test.ts website/connect/machines.postgres.test.ts');
   expect(workflow).toContain('fail-fast: false');
   expect(workflow).toContain('shard: [1, 2, 3, 4, 5]');
-  expect(workflow).toContain('vitest run --shard=${{ matrix.shard }}/5 --coverage');
+  expect(workflow).toContain('vitest run --shard=${{ matrix.shard }}/5 --reporter=default --reporter=json');
+  expect(workflow).toContain('--outputFile.json=coverage/root-${{ matrix.shard }}/test-results.json --coverage');
   expect(workflow).toContain('needs: [unit, unit-packages, connect-postgres]');
   expect(workflow).toContain('name: unit-coverage-connect-postgres');
   expect(workflow).toContain('coverage/connect-postgres/coverage-final.json');
