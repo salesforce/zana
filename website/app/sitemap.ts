@@ -11,6 +11,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const base = site.publicBaseUrl.replace(/\/$/, '');
   const staticPaths = [
     '/',
+    '/why-zana/',
     '/extensions/',
     '/extensions/getting-started/',
     '/extensions/install/',

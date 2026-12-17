@@ -361,13 +361,13 @@ section .section-lede { color: var(--muted); margin: 0; font-size: 15px; }
 .nav-links { display: flex; min-width: 0; gap: 2px; margin-left: auto; align-items: center; font-size: 13px; }
 .nav-links a:not(.zcc-btn):not(.btn) {
   flex: none; white-space: nowrap; color: var(--muted); font-weight: 500;
-  padding: 5px 10px; border-radius: 7px; border: 1px solid transparent;
+  padding: 5px 7px; border-radius: 7px; border: 1px solid transparent;
 }
 .nav-links a:not(.zcc-btn):not(.btn):hover { color: var(--text); background: var(--bg-hover); }
 .nav-links a.active {
   color: var(--text); background: var(--bg-elevated); border-color: var(--border);
 }
-.nav-cta { display: flex; align-items: center; gap: 8px; margin-left: 6px; }
+.nav-cta { display: flex; align-items: center; min-width: 0; gap: 8px; margin-left: 6px; }
 .nav .nav-account-link { gap: 0.35em; min-width: 0; white-space: nowrap; }
 .nav-account-name { max-width: 12ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .nav-icon-link, .nav-star-link {
@@ -410,14 +410,16 @@ section .section-lede { color: var(--muted); margin: 0; font-size: 15px; }
 }
 .mobile-menu { display: none; }
 .mobile-only-controls { display: none !important; }
-@media (max-width: 960px) {
+@media (max-width: 1090px) {
+  .brand-full { display: none; }
+  .brand-short { display: inline; }
+}
+@media (max-width: 1000px) {
   .nav-links.desktop { display: none; }
   .mobile-only-controls { display: flex !important; }
   .nav-burger { display: grid; }
-  .brand-full { display: none; }
-  .brand-short { display: inline; }
   .mobile-menu {
-    display: block; overflow: hidden; border-bottom: 1px solid var(--border);
+    display: block; max-height: calc(100dvh - var(--nav-h)); overflow-y: auto; border-bottom: 1px solid var(--border);
     background: var(--bg-base);
   }
   .mobile-menu a {
@@ -425,6 +427,7 @@ section .section-lede { color: var(--muted); margin: 0; font-size: 15px; }
     color: var(--text-2); font-weight: 500; border-top: 1px solid var(--border);
   }
   .mobile-menu a:first-child { border-top: none; }
+  .mobile-menu a[aria-current="page"]:not(.zcc-btn) { color: var(--accent-blue); background: var(--bg-elevated); }
   .mobile-menu .zcc-btn, .mobile-menu .btn { margin: 12px 24px; display: flex; justify-content: center; }
 }
 
