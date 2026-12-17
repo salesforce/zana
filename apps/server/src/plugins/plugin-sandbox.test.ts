@@ -1,17 +1,28 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync, openSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ancestorNodeModules, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
+  ancestorNodeModules, pluginWorkerStdio, SECCOMP_FD, buildBwrapArgs, buildPluginWorkerProfile, canonicalPath, resolveSandboxDenyRoots, isSandboxAvailable, planPluginWorkerLaunch, probeBwrap, resetBwrapProbeCache, resolveSandboxGrants, declaresSandboxGrants, describeSandboxAccess,
   SANDBOX_EXEC, workerRuntimeReadRoots
 } from './plugin-sandbox';
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const tmp = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), 'plugin-sandbox-'))); dirs.push(dir); return dir; };
+
+/** Feeds `plan.seccomp` to bubblewrap the way the runtime does, but from a file: stdio index `SECCOMP_FD` is its read end. */
+function seccompStdio(plan: { seccomp?: Buffer }, base: Array<'ignore' | 'pipe' | 'inherit' | 'ipc'>): Array<'ignore' | 'pipe' | 'inherit' | 'ipc' | number> {
+  if (!plan.seccomp) return base;
+  const file = join(tmp(), 'seccomp.bpf');
+  writeFileSync(file, plan.seccomp);
+  const padded: Array<'ignore' | 'pipe' | 'inherit' | 'ipc' | number> = [...base];
+  while (padded.length < SECCOMP_FD) padded.push('ignore');
+  padded[SECCOMP_FD] = openSync(file, 'r');
+  return padded;
+}
 
 const spec = { pluginRoot: '/p/root', dataDir: '/p/data', homeDir: '/h', execPath: '/rt/node' };
 
@@ -279,6 +290,37 @@ describe('bubblewrap launch plan', () => {
     expect(plan.args.slice(plan.args.indexOf('--') + 1)).toEqual(['/rt/node', '--max-old-space-size=384', '/w/worker.js', '--flag']);
   });
 
+  it('adds a seccomp program on fd 4 that denies fork when the plugin declares no exec grant', () => {
+    const filter = Buffer.from('filter');
+    const bwrap = () => ({ ok: true, path: '/usr/bin/bwrap' });
+    for (const grants of [undefined, { readRoots: [], writeRoots: [], execPaths: [], network: true, dropped: [] }]) {
+      const plan = planPluginWorkerLaunch({ ...base, spec: { ...base.spec, ...(grants ? { grants } : {}) }, enforce: true, seccomp: () => filter, probe: { ...probe, bwrap } });
+      expect(plan.seccomp).toBe(filter);
+      expect(plan.args.join(' ')).toContain(`--seccomp ${SECCOMP_FD} -- /rt/node`);
+    }
+  });
+
+  it('leaves exec-grant plugins without a seccomp program (bubblewrap cannot filter by path)', () => {
+    const grants = { readRoots: [], writeRoots: [], execPaths: ['/usr/bin/git'], network: true, dropped: [] };
+    const seccomp = vi.fn(() => Buffer.from('x'));
+    const plan = planPluginWorkerLaunch({ ...base, spec: { ...base.spec, grants }, enforce: true, seccomp, probe: { ...probe, bwrap: () => ({ ok: true, path: '/usr/bin/bwrap' }) } });
+    expect(plan.seccomp).toBeUndefined();
+    expect(plan.args).not.toContain('--seccomp');
+    expect(seccomp).not.toHaveBeenCalled();
+  });
+
+  it('builds the worker stdio in one place; the seccomp pipe sits at SECCOMP_FD, right after the IPC channel', () => {
+    expect(pluginWorkerStdio(false)).toEqual(['ignore', 'inherit', 'inherit', 'ipc']);
+    expect(pluginWorkerStdio(true)[SECCOMP_FD]).toBe('pipe');
+    expect(pluginWorkerStdio(true)).toHaveLength(SECCOMP_FD + 1);
+    expect(pluginWorkerStdio(true)[SECCOMP_FD - 1]).toBe('ipc');
+  });
+
+  it('refuses when no seccomp program exists for this architecture', () => {
+    expect(() => planPluginWorkerLaunch({ ...base, enforce: true, seccomp: () => undefined, probe: { ...probe, bwrap: () => ({ ok: true, path: '/usr/bin/bwrap' }) } }))
+      .toThrow('Plugin sandbox unavailable: seccomp filter is not available for this CPU architecture');
+  });
+
   it('runs the real probe once per process when none is injected', () => {
     resetBwrapProbeCache();
     const run = () => { try { return planPluginWorkerLaunch({ ...base, enforce: true, probe: { platform: 'linux' } }); } catch (error) { return (error as Error).message; } };
@@ -316,6 +358,23 @@ describe.skipIf(process.platform === 'win32')('bubblewrap probe', () => {
     expect(probeBwrap([fakeBwrap('exit 3')]).reason).toBe('bubblewrap cannot create a sandbox here: exit 3');
   });
 
+  it('loads the seccomp program on stdin, and skips it when the architecture has none', () => {
+    const log = join(tmp(), 'args');
+    const path = fakeBwrap(`echo "$@" > ${log}; cat > ${log}.in`);
+    expect(probeBwrap([path], undefined, Buffer.from('prog')).ok).toBe(true);
+    expect(readFileSync(log, 'utf8')).toContain('--seccomp 0');
+    expect(readFileSync(`${log}.in`, 'utf8')).toBe('prog');
+    expect(probeBwrap([path], undefined, null).ok).toBe(true);
+    expect(readFileSync(log, 'utf8')).not.toContain('--seccomp');
+  });
+
+  it('keeps the real reason when bubblewrap exits before it reads the filter (stdin closed early)', () => {
+    const big = Buffer.alloc(4 * 1024 * 1024, 1); // larger than the pipe buffer, so the write is still pending when the child exits
+    const failing = fakeBwrap('echo "bwrap: No permissions to create new namespace" >&2; exit 1');
+    expect(probeBwrap([failing], undefined, big)).toEqual({ ok: false, reason: 'bubblewrap cannot create a sandbox here: bwrap: No permissions to create new namespace' });
+    expect(probeBwrap([fakeBwrap('exit 0')], undefined, big).ok).toBe(true);
+  });
+
   it('reports a binary that cannot be started', () => {
     const path = join(tmp(), 'bwrap');
     writeFileSync(path, 'not executable');
@@ -345,7 +404,7 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
       try { fs.writeFileSync('/usr/zz-plugin', 'x'); out.outside = 'written'; } catch (e) { out.outside = e.code; }
       out.pids = fs.readdirSync('/proc').filter((name) => /^\\d+$/.test(name)).length;
       console.log(JSON.stringify(out));`, [dirs.home, dirs.dataDir], dirs);
-    const run = spawnSync(plan.command, plan.args, { encoding: 'utf8', timeout: 30_000 });
+    const run = spawnSync(plan.command, plan.args, { encoding: 'utf8', timeout: 30_000, stdio: seccompStdio(plan, ['pipe', 'pipe', 'pipe']) as never });
     const result = JSON.parse(run.stdout.trim().split('\n').at(-1)!);
     expect(result).toMatchObject({ secret: 'ENOENT', data: 'written' });
     expect(['EROFS', 'EACCES', 'EPERM']).toContain(result.outside);
@@ -380,7 +439,7 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
       });
       return new Promise<Record<string, string>>((resolve, reject) => {
         let stdout = '';
-        const child = spawn(plan.command, plan.args, { stdio: ['ignore', 'pipe', 'inherit'] });
+        const child = spawn(plan.command, plan.args, { stdio: seccompStdio(plan, ['ignore', 'pipe', 'inherit']) as never });
         child.stdout.on('data', (chunk) => { stdout += chunk; });
         child.once('error', reject);
         child.once('exit', () => resolve(JSON.parse(stdout.trim().split('\n').at(-1)!)));
@@ -396,7 +455,7 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
   it('keeps the IPC channel to the parent working through the wrapper', async () => {
     const dirs = dirsFor();
     const plan = launch(`process.send({ hello: 'from worker' }); setTimeout(() => process.exit(0), 50);`, [], dirs);
-    const child = spawn(plan.command, plan.args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'advanced' });
+    const child = spawn(plan.command, plan.args, { stdio: seccompStdio(plan, ['ignore', 'inherit', 'inherit', 'ipc']) as never, serialization: 'advanced' });
     const message = await new Promise((resolve, reject) => { child.once('message', resolve); child.once('error', reject); setTimeout(() => reject(new Error('no IPC message')), 15_000); });
     expect(message).toEqual({ hello: 'from worker' });
     child.kill('SIGKILL');
@@ -408,7 +467,7 @@ describe.runIf(realBwrap.ok)('enforcement under bubblewrap', () => {
     const plan = launch(`const fs = require('fs'); setInterval(() => fs.writeFileSync(process.argv[2] + '/beat', String(process.hrtime.bigint())), 50);`, [dirs.dataDir], dirs);
     const beat = join(dirs.dataDir, 'beat');
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-    const child = spawn(plan.command, plan.args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    const child = spawn(plan.command, plan.args, { stdio: seccompStdio(plan, ['ignore', 'inherit', 'inherit', 'ipc']) as never });
     await sleep(1000);
     const alive = readFileSync(beat, 'utf8');
     await sleep(300);

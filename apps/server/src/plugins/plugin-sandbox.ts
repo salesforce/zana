@@ -4,6 +4,7 @@ import { dirname, join, parse, resolve } from 'node:path';
 import { homedir, platform as osPlatform } from 'node:os';
 import type { PluginSandboxGrants } from '@zana-ai/zcc-domain';
 import { resolveZccDataDir } from '@zana-ai/zcc-host-daemon/host-config';
+import { buildForkDenySeccomp, SECCOMP_FILTER_UNSUPPORTED } from './plugin-sandbox-seccomp.js';
 
 /**
  * OS sandbox launcher for the plugin worker process (H7): macOS Seatbelt (S2) and Linux bubblewrap (S3).
@@ -282,6 +283,17 @@ export interface PluginWorkerLaunch {
   command: string;
   args: string[];
   state: PluginSandboxState;
+  /** Linux: the seccomp program bubblewrap reads from `SECCOMP_FD`; the caller writes it to that stdio pipe and closes it. */
+  seccomp?: Buffer;
+}
+
+/** The worker's own stdio: stdin, stdout, stderr and the IPC channel. */
+const WORKER_STDIO = ['ignore', 'inherit', 'inherit', 'ipc'] as const;
+/** stdio index bubblewrap reads its seccomp program from: the first one after the worker's own. Derived, so it cannot drift from `pluginWorkerStdio`. */
+export const SECCOMP_FD = WORKER_STDIO.length;
+/** The one place the worker's stdio is built; with a seccomp program the pipe bubblewrap reads it from sits at `SECCOMP_FD`. */
+export function pluginWorkerStdio(withSeccomp: boolean): Array<'ignore' | 'inherit' | 'ipc' | 'pipe'> {
+  return withSeccomp ? [...WORKER_STDIO, 'pipe'] : [...WORKER_STDIO];
 }
 
 /**
@@ -289,11 +301,14 @@ export interface PluginWorkerLaunch {
  * default seccomp profile and hosts that block unprivileged user namespaces have `bwrap` but cannot create the
  * namespaces (it is the failure that matters, so its first stderr line becomes the visible reason).
  */
-export function probeBwrap(candidates: readonly string[] = BWRAP_CANDIDATES, exists: (path: string) => boolean = existsSync): BwrapProbeResult {
+export function probeBwrap(candidates: readonly string[] = BWRAP_CANDIDATES, exists: (path: string) => boolean = existsSync, seccomp: Buffer | null = buildForkDenySeccomp() ?? null): BwrapProbeResult {
   const path = candidates.find((candidate) => exists(candidate));
   if (!path) return { ok: false, reason: 'bubblewrap (bwrap) not found; install the bubblewrap package' };
-  const run = spawnSync(path, ['--unshare-user', '--unshare-pid', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', 'true'], { encoding: 'utf8', timeout: BWRAP_PROBE_TIMEOUT_MS, windowsHide: true });
-  if (run.error) return { ok: false, reason: `bubblewrap probe could not run: ${run.error.message}` };
+  // The real filter is loaded on stdin, so a bubblewrap without `--seccomp` or a kernel that rejects the program fails here, visibly.
+  const run = spawnSync(path, ['--unshare-user', '--unshare-pid', ...(seccomp ? ['--seccomp', '0'] : []), '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', 'true'], { encoding: 'utf8', timeout: BWRAP_PROBE_TIMEOUT_MS, windowsHide: true, ...(seccomp ? { input: seccomp } : {}) });
+  // A bubblewrap that fails before it reads the filter (blocked user namespaces) closes stdin early: that EPIPE is not the failure,
+  // its exit status and stderr are, and they carry the reason users see.
+  if (run.error && (run.error as NodeJS.ErrnoException).code !== 'EPIPE') return { ok: false, reason: `bubblewrap probe could not run: ${run.error.message}` };
   if (run.status !== 0) {
     const line = String(run.stderr ?? '').split('\n').map((text) => text.trim()).find(Boolean);
     return { ok: false, reason: `bubblewrap cannot create a sandbox here: ${line ?? `exit ${run.status}`}` };
@@ -320,8 +335,9 @@ export function resetBwrapProbeCache(): void {
  *   writes   everything is read-only except the plugin's data dir and a private /tmp.
  *   process  `--unshare-pid` with a fresh /proc hides the server's `/proc/<pid>/environ` and every other process.
  *   network  stays shared: plugins call plain `fetch`.
- *   exec     NOT restricted: bubblewrap has no exec or fork filter (that needs a seccomp program), so unlike Seatbelt
- *            a worker can still start binaries visible in the read-only root. Known gap, documented in the plan.
+ *   exec     bubblewrap cannot filter by program path. `planPluginWorkerLaunch` adds a seccomp program (not part of
+ *            these args) that denies fork for a plugin with no exec grant; a plugin that declares exec stays unfiltered
+ *            and only filesystem-confined. Known gap until Landlock, documented in the plan.
  *
  * `-try` binds skip a source that does not exist instead of failing the whole launch.
  */
@@ -373,6 +389,8 @@ export function planPluginWorkerLaunch(options: {
   /** Extra read roots, computed only when the profile is built (a filesystem walk the other states do not need). */
   resolveReadRoots?: () => readonly string[];
   probe?: PluginSandboxProbe;
+  /** Test seam: the seccomp program for this host (`undefined` means unsupported architecture). */
+  seccomp?: () => Buffer | undefined;
 }): PluginWorkerLaunch {
   const plain: Omit<PluginWorkerLaunch, 'state'> = { command: options.execPath, args: [...options.execArgv, options.entry, ...options.entryArgs] };
   if (!options.enforce) return { ...plain, state: { mode: 'off' } };
@@ -383,7 +401,11 @@ export function planPluginWorkerLaunch(options: {
     if (!found.ok || !found.path) throw new Error(`Plugin sandbox unavailable: ${found.reason ?? 'bubblewrap is not usable'}. Plugin workers cannot start without a working bubblewrap and unprivileged user namespaces (see the extensions SDK reference, Sandbox grants).`);
     const readRoots = [...options.spec.readRoots ?? [], ...options.resolveReadRoots?.() ?? []];
     const bwrapArgs = buildBwrapArgs({ ...options.spec, readRoots, execPath: options.execPath }, options.probe);
-    return { command: found.path, args: [...bwrapArgs, '--', plain.command, ...plain.args], state: { mode: 'enforced' } };
+    // Same rule as the Seatbelt profile: fork is denied unless the plugin declares an exec grant.
+    if (options.spec.grants?.execPaths.length) return { command: found.path, args: [...bwrapArgs, '--', plain.command, ...plain.args], state: { mode: 'enforced' } };
+    const seccomp = (options.seccomp ?? buildForkDenySeccomp)();
+    if (!seccomp) throw new Error(`Plugin sandbox unavailable: ${SECCOMP_FILTER_UNSUPPORTED}.`);
+    return { command: found.path, args: [...bwrapArgs, '--seccomp', String(SECCOMP_FD), '--', plain.command, ...plain.args], state: { mode: 'enforced' }, seccomp };
   }
   if (platform !== 'darwin') return { ...plain, state: { mode: 'unavailable', reason: `plugin sandbox is not supported on ${platform} yet` } };
   if (!isSandboxAvailable(options.probe)) throw new Error('Plugin sandbox unavailable: /usr/bin/sandbox-exec not found');
