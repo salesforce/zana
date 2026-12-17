@@ -37,6 +37,31 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => { cleanup(); clearPluginSlots('example'); clearPluginSlots('other'); });
+it('keeps the plugin identity, runtime state and actions together above both detail tabs', async () => {
+  api.apps = [plugin({ provenance: 'builtin', sourceKind: 'builtin' })];
+  setup();
+  const actions = await screen.findByRole('group', { name: 'Plugin actions' });
+  const header = actions.closest('header')!;
+  expect(within(header).getByRole('heading', { name: 'Example' })).toBeTruthy();
+  expect(within(header).getByText('Official')).toBeTruthy();
+  expect(within(header).getByText('Running')).toBeTruthy();
+  expect(within(header).getByText('Bundled with Zana')).toBeTruthy();
+  expect(within(actions).getByRole('link', { name: 'Settings →' })).toBeTruthy();
+  expect(within(actions).getByRole('button', { name: 'Reload' })).toBeTruthy();
+  expect(within(actions).getByRole('switch', { name: 'Disable Example' })).toBeTruthy();
+  expect(within(actions).getByRole('button', { name: 'More plugin actions' })).toBeTruthy();
+  fireEvent.click(inspector().getByRole('tab', { name: 'Installation' }));
+  expect(inspector().getByRole('group', { name: 'Plugin actions' })).toBe(actions);
+  expect(inspector().getByRole('tabpanel', { name: 'Installation' }).contains(header)).toBe(false);
+});
+it('shows a disabled plugin without settings or an incorrect running indicator', async () => {
+  api.apps = [plugin({ enabled: false, status: 'disabled', hasSettings: false })];
+  setup();
+  const actions = await screen.findByRole('group', { name: 'Plugin actions' });
+  expect(within(actions).queryByRole('link', { name: 'Settings →' })).toBeNull();
+  expect(within(actions).getByRole('switch', { name: 'Enable Example' })).toBeTruthy();
+  expect(within(actions.closest('header')!).getByText('Disabled')).toBeTruthy();
+});
 it('opens Settings from management without reading settings values and returns to the list', async () => {
   setup();
   const link = await screen.findByRole('link', { name: 'Settings →' });
@@ -44,7 +69,9 @@ it('opens Settings from management without reading settings values and returns t
   expect(api.settings).not.toHaveBeenCalled();
   expect(screen.queryByRole('tab', { name: 'Settings', exact: true })).toBeNull();
   fireEvent.click(inspector().getByRole('tab', { name: 'Installation' }));
-  expect(inspector().getByText('Local folder')).toBeTruthy();
+  const installation = inspector().getByRole('tabpanel', { name: 'Installation' });
+  expect(within(installation).getByText('Local folder')).toBeTruthy();
+  expect(within(installation).getByText('Surface')).toBeTruthy();
   fireEvent.keyDown(inspector().getByRole('tab', { name: 'Installation' }), { key: 'Home' });
   expect(inspector().getByRole('tab', { name: 'Overview', exact: true }).getAttribute('aria-selected')).toBe('true');
   fireEvent.click(inspector().getByRole('button', { name: 'Back to Plugins' }));
