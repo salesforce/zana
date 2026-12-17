@@ -471,9 +471,11 @@ test('Advanced bot row actions appear on hover and keyboard focus', async ({ app
     const response = await page.request.post(rpc, { data: { method: 'create', args: { name } } });
     expect(response.ok()).toBe(true);
   }
+  await page.reload();
   const section = page.locator('.sidebar--global').getByRole('region', { name: 'Bots', exact: true });
   const row = section.locator('.project-terminal-row').filter({ hasText: 'Menu Bot' });
   const actions = section.getByRole('button', { name: 'Actions for Menu Bot' });
+  await expect(row).toBeVisible();
   await row.scrollIntoViewIfNeeded();
   const away = page.getByRole('link', { name: 'New Chat', exact: true });
   await away.focus();
