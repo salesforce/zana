@@ -150,6 +150,10 @@ direction. Hebrew and English can appear in the same message, with list
 markers and quote borders on the corresponding side. Code blocks stay
 left-to-right.
 
+You can write prices like `$50/month for compute and $5/month for storage`
+directly in a message. For inline math, put dollar signs next to the formula,
+as in `$2x + 1 = 5$`.
+
 ---
 
 ## Agents
